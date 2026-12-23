@@ -36,18 +36,22 @@ build() {
         -u APPLE_ID -u APPLE_PASSWORD -u APPLE_API_ISSUER -u APPLE_API_KEY -u APPLE_API_KEY_PATH cargo build --release --locked "$@"
 }
 target=$(rustc --print host-tuple)
-build --manifest-path ../Cargo.toml --bin collab --features packaged-cli
+mkdir -p "$CARGO_TARGET_DIR/sidecars"
 messages="$CARGO_TARGET_DIR/collab-desktop-build.json"
 build --bin collab-desktop --features packaged --message-format=json-render-diagnostics > "$messages"
-mkdir -p "$CARGO_TARGET_DIR/sidecars"
-install -m 755 "$CARGO_TARGET_DIR/release/collab" "$CARGO_TARGET_DIR/sidecars/collab-$target"
-# The Dock and notifications show the bundle's icon. Take the one this build's script drew, not an older build's.
+# Take the icon and the Web page that this build's script made, not an older build's.
 out=$(node -e '
 const lines = require("fs").readFileSync(process.argv[1], "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line));
 const app = lines.find(m => m.reason === "compiler-artifact" && m.target.name === "collab-desktop" && m.executable);
 const build = app && lines.find(m => m.reason === "build-script-executed" && m.package_id === app.package_id);
 if (!build) process.exit(1);
 console.log(build.out_dir);' "$messages") || fail 'The desktop build reported no build script output.'
+# The CLI embeds the page that the desktop build made, so the app holds one version of it.
+[ -f "$out/web/SHA256SUMS" ] || fail 'The desktop build made no Web page for the CLI.'
+export COLLAB_WEB_PACKAGE="$out/web"
+build --manifest-path ../Cargo.toml --bin collab --features packaged-cli,embedded-web
+install -m 755 "$CARGO_TARGET_DIR/release/collab" "$CARGO_TARGET_DIR/sidecars/collab-$target"
+# The Dock and notifications show the bundle's icon.
 # icns keeps a 1024 px image only as 512 pt at 2x. The bundler reads the scale from the @2x name.
 install -m 644 "$out/icon-macos.png" "$CARGO_TARGET_DIR/icon@2x.png"
 # An older build's packages must not pass for this one's.
@@ -59,3 +63,4 @@ else
     unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID APPLE_API_ISSUER APPLE_API_KEY APPLE_API_KEY_PATH
     tauri bundle --bundles app --ci --no-binary-patching
 fi
+sh ../tests/release-smoke.sh "$CARGO_TARGET_DIR/release/bundle/macos/Collab.app/Contents/MacOS/collab" "$COLLAB_WEB_PACKAGE"

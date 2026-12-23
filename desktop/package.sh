@@ -19,7 +19,6 @@ fi
 cd "$(dirname "$0")"
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$PWD/target}
 CARGO_TARGET_DIR=$(realpath -m "$CARGO_TARGET_DIR")
-cargo build --release --locked --manifest-path ../Cargo.toml --bin collab --features packaged-cli
 
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
@@ -33,6 +32,9 @@ const build = app && lines.find(m => m.reason === "build-script-executed" && m.p
 if (!build) process.exit(1);
 console.log(build.out_dir);' "$stage/build.json") || { echo 'The desktop build reported no build script output.' >&2; exit 1; }
 rm "$stage/build.json"
+# The CLI embeds the page that the desktop build made, so the package holds one version of it.
+[ -f "$out/web/SHA256SUMS" ] || { echo 'The desktop build made no Web page for the CLI.' >&2; exit 1; }
+COLLAB_WEB_PACKAGE="$out/web" cargo build --release --locked --manifest-path ../Cargo.toml --bin collab --features packaged-cli,embedded-web
 install -Dm755 "$CARGO_TARGET_DIR/release/collab" "$stage/usr/lib/collab-desktop/collab"
 install -Dm755 "$CARGO_TARGET_DIR/release/collab-desktop" "$stage/usr/bin/collab-desktop"
 install -Dm644 collab-desktop.desktop "$stage/usr/share/applications/collab-desktop.desktop"
@@ -41,6 +43,7 @@ version=$("$stage/usr/lib/collab-desktop/collab" --version)
 version=${version#collab }
 app=$(cargo pkgid --locked)
 [ "${app##*@}" = "$version" ] || { echo 'The packaged CLI and desktop versions differ.' >&2; exit 1; }
+sh ../tests/release-smoke.sh "$stage/usr/lib/collab-desktop/collab" "$out/web"
 mkdir "$stage/DEBIAN"
 cat >"$stage/DEBIAN/control" <<EOF
 Package: collab-desktop

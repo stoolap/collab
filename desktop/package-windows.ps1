@@ -4,6 +4,7 @@ $ErrorActionPreference = 'Stop'
 
 Push-Location -LiteralPath $PSScriptRoot
 $previousTarget = $env:CARGO_TARGET_DIR
+$previousPage = $env:COLLAB_WEB_PACKAGE
 try {
     $version = & tauri --version
     if ($LASTEXITCODE -ne 0 -or $version -ne 'tauri-cli 2.12.6') {
@@ -14,8 +15,6 @@ try {
         throw 'Run this script with a native Windows MSVC Rust toolchain.'
     }
     $env:CARGO_TARGET_DIR = Join-Path $PSScriptRoot 'target/windows'
-    & cargo build --release --locked --target $target --manifest-path ../Cargo.toml --bin collab --features packaged-cli
-    if ($LASTEXITCODE -ne 0) { throw 'Could not build the Collab CLI.' }
     $messages = & cargo build --release --locked --target $target --bin collab-desktop --features packaged --message-format=json-render-diagnostics |
         ConvertFrom-Json
     if ($LASTEXITCODE -ne 0) { throw 'Could not build the Collab desktop app.' }
@@ -26,6 +25,20 @@ try {
     $noticeIcon = Join-Path $build.out_dir 'web\assets\icon-192.png'
     $release = Split-Path -Parent $app.executable
 
+    # The CLI embeds the page that the desktop build made, so the package holds one version of it.
+    $env:COLLAB_WEB_PACKAGE = Join-Path $build.out_dir 'web'
+    if (-not (Test-Path -LiteralPath (Join-Path $env:COLLAB_WEB_PACKAGE 'SHA256SUMS'))) {
+        throw 'The desktop build made no Web page for the CLI.'
+    }
+    & cargo build --release --locked --target $target --manifest-path ../Cargo.toml --bin collab --features 'packaged-cli,embedded-web'
+    if ($LASTEXITCODE -ne 0) { throw 'Could not build the Collab CLI.' }
+    $cli = Join-Path $release 'collab.exe'
+    # Git for Windows brings the shell for this check. Its bash.exe is not on PATH.
+    $bash = Join-Path (& git --exec-path) '../../../bin/bash.exe'
+    if (-not (Test-Path -LiteralPath $bash)) { throw 'Install Git for Windows. The package check needs its Git Bash.' }
+    & $bash ../tests/release-smoke.sh $cli.Replace('\', '/') $env:COLLAB_WEB_PACKAGE.Replace('\', '/')
+    if ($LASTEXITCODE -ne 0) { throw 'The packaged CLI failed its check.' }
+
     # Pass this only to the bundler. A plain Cargo build must not require the staged CLI.
     $config = Join-Path $env:CARGO_TARGET_DIR 'tauri-local-nsis.json'
     $json = @{
@@ -35,7 +48,7 @@ try {
             useLocalToolsDir = $true
             icon = @($icon)
             # The CLI's own folder goes on PATH. externalBin would put it beside the app.
-            resources = @{ (Join-Path $release 'collab.exe') = 'bin/collab.exe'; $noticeIcon = 'notice-icon.png' }
+            resources = @{ $cli = 'bin/collab.exe'; $noticeIcon = 'notice-icon.png' }
             windows = @{
                 webviewInstallMode = @{ type = 'skip' }
                 nsis = @{ installerIcon = $icon }
@@ -47,5 +60,6 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Could not bundle the local NSIS installer.' }
 } finally {
     $env:CARGO_TARGET_DIR = $previousTarget
+    $env:COLLAB_WEB_PACKAGE = $previousPage
     Pop-Location
 }

@@ -84,7 +84,10 @@ collab() {
 }
 cd "$work/repo"
 git init -q
-git -c user.name=smoke -c user.email=smoke@invalid commit -q --allow-empty -m init
+# `collab web serve` starts only where Git has a name and email for commits
+git config user.name smoke
+git config user.email smoke@invalid
+git commit -q --allow-empty -m init
 
 # a runner has no Claude Code: doctor says so and ends 1; 0 with it
 rc=0
@@ -127,11 +130,19 @@ if [ -n "$package" ]; then
   while read -r _hash asset; do
     case $asset in live.html) asset_url= ;; *) asset_url=$asset ;; esac
     curl -qfsS --noproxy '*' --max-time 5 "$address$asset_url" -o "$work/asset" || fail "cannot fetch $asset"
-    # the server names the install manifest's app after the project folder
-    if [ "$asset" = assets/manifest.webmanifest ]; then
-      grep -q '"name":"Collab' "$work/asset" && grep -q '"start_url":"/"' "$work/asset" || fail "wrong install manifest"
-      continue
-    fi
+    # the server puts the project folder's name in the install manifest and
+    # in the page's title and install name
+    case $asset in
+      assets/manifest.webmanifest)
+        grep -q '"name":"repo · collab"' "$work/asset" && grep -q '"start_url":"/"' "$work/asset" || fail "wrong install manifest"
+        continue
+        ;;
+      live.html)
+        grep -q '<title>repo · collab</title>' "$work/asset" || fail 'wrong page title'
+        sed 's/repo · collab/collab/' "$work/asset" >"$work/page"
+        mv "$work/page" "$work/asset"
+        ;;
+    esac
     cmp -s "$package/$asset" "$work/asset" || fail "wrong bytes for $asset"
   done <"$package/SHA256SUMS"
   stop_serve 'web serve'
