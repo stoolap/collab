@@ -35,6 +35,8 @@ pub(crate) const KEYS: &[KeyGroup] = &[
             (&["alt+enter", "ctrl+j"], words("Add a new line", "")),
             (&["$"], words("Run a shell command in the main checkout", "No member spend. /stop $ ends it.")),
             (&["paste"], words("Paste an image path for members to open", ".png, .jpg, .gif, .webp")),
+            (&["ctrl+z"], words("Undo in the draft", "⌘Z on a Mac.")),
+            (&["ctrl+shift+z"], words("Redo in the draft", "Shift+⌘Z on a Mac. Alt+Z in Tern and a terminal.")),
             (&["up", "down"], words("Browse what you sent", "Past the newest: your draft.")),
             (&["ctrl+r"], words("Search sent messages", "Enter takes the pick. Esc restores your draft.")),
             (&["alt+up"], words("Take back your newest message to edit", "Only while no member has it.")),

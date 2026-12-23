@@ -91,6 +91,7 @@ impl App {
             close_screen: Default::default(),
             restart: false,
             pasted: Vec::new(),
+            drafts: Default::default(),
             sent: Vec::new(),
             searching: None,
             tx: None,

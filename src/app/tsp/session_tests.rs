@@ -498,6 +498,40 @@ fn edits_typed_before_the_page_knows_its_send_was_refused_join_the_kept_draft() 
     assert!(!output.contains(r#""kept""#), "Tern gets no count");
 }
 
+/// What a page or Tern sends once the hello declares `undo`: the `undo`
+/// event, then Ctrl+Shift+Z as a key.
+#[test]
+fn undo_and_redo_from_a_page_and_from_tern() {
+    use serde_json::json;
+    let edit = |from: usize, to: usize, text: &str, len: usize| json!({"ev":"edit","sf":"s1","id":EDITOR,"from":from,"to":to,"text":text,"cursor":from + text.encode_utf16().count(),"len":len});
+    let undo = |id: &str| json!({"ev":"undo","sf":"s1","id":id});
+    let key = |data: &str| json!(data);
+    let (redo, command_undo, command_redo) = ("\x1b[122;6u", "\x1b[122;9u", "\x1b[122;10u");
+    for browser in [false, true] {
+        let after = |events: Script| {
+            let mut app = conversation();
+            app.tern = true;
+            app.surface.browser = browser;
+            let output = run(&mut app, true, events).concat();
+            assert!(output.contains(r#""features":["send","edit","undo"]"#));
+            (app.input.text().to_owned(), app.input.cursor())
+        };
+        let typed = || vec![edit(0, 0, "one", 0), edit(3, 3, " ", 3), edit(4, 4, "t", 4), edit(5, 5, "w", 5)];
+        let with = |more: Script| after(typed().into_iter().chain(more).collect());
+        assert_eq!(with(vec![undo(EDITOR)]), ("one ".into(), 4));
+        assert_eq!(with(vec![undo(EDITOR), key(redo)]), ("one tw".into(), 6));
+        // edits still on their way when undo and redo are pressed
+        assert_eq!(with(vec![undo(EDITOR), key(redo), edit(6, 6, "o", 6)]), ("one two".into(), 7));
+        assert_eq!(with(vec![key(command_undo), key(command_redo), key(command_undo)]), ("one ".into(), 4));
+        // a field that is not open
+        assert_eq!(with(vec![undo(REPLY)]), ("one tw".into(), 6));
+        // select all, then type
+        assert_eq!(with(vec![key("\x1b[97;9u"), key("x"), undo(EDITOR)]), ("one tw".into(), 6));
+        // sent
+        assert_eq!(with(vec![json!({"ev":"send","sf":"s1","id":EDITOR,"text":"one tw"}), undo(EDITOR), key(redo)]), (String::new(), 0));
+    }
+}
+
 /// A question to the person comes 5 s in, while tests/tern-returned-reply.sh
 /// shows another tab; back on this one, its reply has the keys (#26518).
 /// The project check card open on an empty command over a draft of the

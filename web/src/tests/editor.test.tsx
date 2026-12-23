@@ -607,6 +607,8 @@ test.each([false, true])("macOS Edit menu reaches the drawn composer (undo suppo
     expect(view.node("draft").querySelector(".cb-ed-sel")?.textContent).toBe(composer.p.text);
     act(() => { menu("undo"); menu("redo"); });
     expect(view.events()).toEqual(expected);
+    // An older program declares no `undo` and gets nothing.
+    expect(view.keys()).toBe(undo ? "\x1b[122;6u" : "");
     expect(view.ime().value).toBe("");
     view.frame([["set", "draft", { text: "" }]]);
     act(() => { menu("selectAll"); });

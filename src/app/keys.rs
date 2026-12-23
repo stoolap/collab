@@ -109,7 +109,7 @@ impl App {
         }
         let copy_key = ctrl && k.code == KeyCode::Char('c');
         // Esc that did nothing else can explain how to stop a member.
-        let bare_escape = k.code == KeyCode::Esc && !canceled_check && self.input.is_empty() && self.pasted.is_empty();
+        let bare_escape = k.code == KeyCode::Esc && !canceled_check && self.input.is_empty();
         if (copy_key || bare_escape) && !self.tern && self.panel.is_none() && self.detail.is_none() && self.searching.is_none() && !self.card() {
             let working = self.agents.iter().any(|a| !a.removed && matches!(a.status, Status::Working | Status::Asking));
             if copy_key || working {
@@ -317,7 +317,12 @@ impl App {
             {
                 self.input.insert_str(super::commands::SHELL_PREFIX);
             }
-            KeyCode::Char(c) if !ctrl => self.input.insert(c),
+            // Ctrl+Y answers a permission request, so it is no redo
+            KeyCode::Char('z' | 'Z') if ctrl && !alt => self.undo_draft(k.modifiers.contains(KeyModifiers::SHIFT)),
+            // most terminals send Ctrl+Shift+Z as Ctrl+Z, and Tern keeps its own main key with Shift+Z
+            KeyCode::Char('z') if k.modifiers == KeyModifiers::ALT && !self.surface.browser => self.undo_draft(true),
+            // Windows sends AltGr as Ctrl+Alt: "@", "€" and "\" are text
+            KeyCode::Char(c) if !ctrl || (alt && !c.is_ascii_alphanumeric()) => self.input.insert(c),
             // a pick in the composer votes, the why after it if any
             KeyCode::Enter if !self.tern && self.voting().is_some() && self.cast() => {}
             KeyCode::Enter if !self.input.is_empty() => self.submit_input(true),
@@ -359,11 +364,10 @@ impl App {
                     {
                         return;
                     }
-                    if self.tern && k.modifiers.is_empty() && self.panel.is_none() && self.input.is_empty() && self.pasted.is_empty() {
+                    if self.tern && k.modifiers.is_empty() && self.panel.is_none() && self.input.is_empty() {
                         self.filter = Filter::All;
                     } else {
                         self.input.clear();
-                        self.pasted.clear();
                     }
                 }
             }
@@ -411,7 +415,7 @@ impl App {
             match self.submit_skill(&draft, watched.as_deref(), reply_in_inbox) {
                 Some(Submission::Sent) => {
                     self.input.take();
-                    self.pasted.clear();
+                    self.draft_sent();
                     self.sel = None;
                     if !self.tern {
                         self.unread.clear();
@@ -438,7 +442,7 @@ impl App {
         if let Some(addressed) = watched.and_then(|name| self.address_to(&name, &text)) {
             text = addressed;
         }
-        self.pasted.clear();
+        self.draft_sent();
         self.submit_text(&text, reply_in_inbox);
         self.sel = None;
         // Tern My messages keeps each message unread until it is opened there.
@@ -461,6 +465,22 @@ impl App {
             n += 1;
         }
         self.pasted.push((mark.clone(), format!("[image: {path} (open it with Read)]")));
+        mark
+    }
+
+    pub(super) fn mark_text(&mut self, text: String) -> String {
+        let lines = text.lines().count();
+        let mut n = 1;
+        // Neither another paste nor text typed in the draft has its number.
+        let head = loop {
+            let head = format!("[Pasted text #{n} ");
+            if !self.input.text().contains(&head) && !self.pasted.iter().any(|(used, _)| used.starts_with(&head)) {
+                break head;
+            }
+            n += 1;
+        };
+        let mark = if lines > 1 { format!("{head}+{lines} lines]") } else { format!("{head}{} chars]", text.chars().count()) };
+        self.pasted.push((mark.clone(), text));
         mark
     }
 

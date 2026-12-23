@@ -202,6 +202,8 @@ fn an_expired_plan_window_or_departing_waiter_does_not_expose_api_input() {
     app.key(KeyEvent::from(KeyCode::Backspace));
     app.handle(Ev::Paste("sk-test-do-not-send".into()));
     app.key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE));
+    // a secret has no history: undo takes nothing back
+    app.handle(Ev::Key(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL)));
     assert_eq!(app.sign_in.as_ref().unwrap().window.input, "sk-test-do-not-send1");
     assert_eq!(app.input.text(), "keep the draft");
     assert!(app.entries.iter().all(|entry| !entry.text.contains("sk-test-do-not-send")));

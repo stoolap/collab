@@ -101,6 +101,16 @@ pub(super) fn terminal_key(key: Event) -> Option<KeyEvent> {
     if !(key.modifiers - (Mod::SHIFT | Mod::CONTROL | Mod::ALT | Mod::SUPER)).is_empty() {
         modifiers |= KeyModifiers::OTHER;
     }
+    // ⌘ is no text: ⌘Z and ⇧⌘Z are Ctrl+Z and Ctrl+Shift+Z, its other letters do nothing
+    let code = match code {
+        KeyCode::Char('z' | 'Z') if key.modifiers - Mod::SHIFT == Mod::SUPER => {
+            let shift = if key.modifiers.contains(Mod::SHIFT) { KeyModifiers::SHIFT } else { KeyModifiers::NONE };
+            modifiers = KeyModifiers::CONTROL | shift;
+            KeyCode::Char('z')
+        }
+        KeyCode::Char(_) if modifiers.contains(KeyModifiers::SUPER) => KeyCode::Other,
+        code => code,
+    };
     Some(KeyEvent { code, modifiers, repeat: key.is_repeat() })
 }
 
@@ -123,5 +133,14 @@ mod tests {
         assert_eq!(terminal_key(Event::new_with_kind(Code::Esc, Mod::NONE, KeyEventKind::Release)), None);
         assert_eq!(terminal_key(Event::new(Code::F(4), Mod::SUPER)), Some(KeyEvent::new(KeyCode::Other, KeyModifiers::SUPER)));
         assert_eq!(terminal_key(Event::new(Code::BackTab, Mod::SHIFT)), Some(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT)));
+    }
+
+    #[test]
+    fn command_letters_are_no_text_and_command_z_is_ctrl_z() {
+        let command = |c, more| terminal_key(Event::new(Code::Char(c), Mod::SUPER | more)).unwrap();
+        assert_eq!(command('z', Mod::NONE), KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL));
+        assert_eq!(command('Z', Mod::SHIFT), KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL | KeyModifiers::SHIFT));
+        assert_eq!(command('s', Mod::NONE), KeyEvent::new(KeyCode::Other, KeyModifiers::SUPER));
+        assert_eq!(command('z', Mod::ALT), KeyEvent::new(KeyCode::Other, KeyModifiers::SUPER | KeyModifiers::ALT));
     }
 }

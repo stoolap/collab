@@ -585,7 +585,8 @@ impl App {
                 .sendable(true)
                 .on_send(move |_| Msg::Cast(id))
                 .on_focus(Msg::FocusField(WHY))
-                .on_edit(|e| Msg::WhyEdit(e.from, e.to, e.text.clone(), e.cursor, e.len));
+                .on_edit(|e| Msg::WhyEdit(e.from, e.to, e.text.clone(), e.cursor, e.len))
+                .on_undo(Msg::Undo(self.draft_field()));
             // Enter sends the composer's "/vote N n why", as Vote does
             let vote = ui::button("Vote")
                 .key(format!("vote{id}"))
@@ -768,7 +769,8 @@ impl App {
                     .sendable(true)
                     .on_send(|t| Msg::Send(t.to_owned()))
                     .on_focus(Msg::FocusField(REPLY))
-                    .on_edit(|e| Msg::Edit(e.from, e.to, e.text.clone(), e.cursor, e.len));
+                    .on_edit(|e| Msg::Edit(e.from, e.to, e.text.clone(), e.cursor, e.len))
+                    .on_undo(Msg::Undo(self.draft_field()));
                 if self.surface.browser {
                     reply = reply.prop("ref", format!("reply:{}", e.post));
                 }
@@ -1254,6 +1256,7 @@ impl App {
                 move |t| Msg::ComposerSend(t.to_owned(), watched.clone())
             })
             .on_edit(|e| Msg::Edit(e.from, e.to, e.text.clone(), e.cursor, e.len))
+            .on_undo(Msg::Undo(self.draft_field()))
             .on_focus(Msg::Focus);
         let mut ed = if suggest && let Some(g) = self.ghosts.last() {
             ed.placeholder(suggestion_placeholder(&g.text, suggestion_width))

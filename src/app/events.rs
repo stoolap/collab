@@ -141,13 +141,13 @@ impl App {
             }
             // as in tern: ↑↓ walk what was sent, Alt+↑ takes back a queued
             // post; Shift+↑↓ and PgUp/PgDn pick an entry
-            Ev::Key(k) => {
-                if self.secret_window() || self.terminal_question().is_some() || (!self.edit_queued(&k) && !self.recall(&k)) {
-                    self.key(k);
+            Ev::Key(k) => self.recording(false, |app| {
+                if app.secret_window() || app.terminal_question().is_some() || (!app.edit_queued(&k) && !app.recall(&k)) {
+                    app.key(k);
                 } else {
-                    self.terminal_hint = None;
+                    app.terminal_hint = None;
                 }
-            }
+            }),
             #[cfg(test)]
             Ev::Click(..) => {}
             Ev::Mouse(_) | Ev::Scroll(_) => {}
@@ -165,29 +165,21 @@ impl App {
             Ev::Paste(s) if self.question_editing() => self.paste_question(&s),
             Ev::Paste(s) if self.check_terminal_open() => self.check_paste(&s),
             Ev::Paste(s) if Provider::is_return_address(&s) => self.error(harness::sign_in::CLOSED_ADDRESS.into()),
-            Ev::Paste(s) => {
+            Ev::Paste(s) => self.recording(true, |app| {
                 // terminals paste line ends as \r, as insert_str mends them
                 let s = s.replace("\r\n", "\n").replace('\r', "\n");
-                match image_path(&s) {
-                    Some(path) => {
-                        let mark = self.mark_image(&path);
-                        self.input.insert_str(&mark);
-                    }
+                let shown = match image_path(&s) {
+                    Some(path) => app.mark_image(&path),
                     // a long text fits the composer as a short mark, as in
                     // Claude Code
-                    None if s.lines().count() > PASTE_LINES || s.len() > PASTE_BYTES => {
-                        let n = self.pasted.iter().filter(|(m, _)| m.starts_with("[Pasted")).count() + 1;
-                        let lines = s.lines().count();
-                        let mark =
-                            if lines > 1 { format!("[Pasted text #{n} +{lines} lines]") } else { format!("[Pasted text #{n} {} chars]", s.chars().count()) };
-                        self.input.insert_str(&mark);
-                        self.pasted.push((mark, s));
-                    }
-                    None => self.input.insert_str(&s),
-                }
-                self.sel = None;
-                self.refresh_review_draft();
-            }
+                    None if s.lines().count() > PASTE_LINES || s.len() > PASTE_BYTES => app.mark_text(s),
+                    None => s,
+                };
+                app.input.clear_selected();
+                app.input.insert_str(&shown);
+                app.sel = None;
+                app.refresh_review_draft();
+            }),
             Ev::Redraw | Ev::TerminalResize => {}
             Ev::Pr(url, read) => self.pr_read(url, read),
             Ev::BranchRead(log) => self.branch_read_ready(log),

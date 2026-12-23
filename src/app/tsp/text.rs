@@ -496,9 +496,11 @@ pub(crate) fn measure(m: &crate::store::Measured) -> String {
 
 /// A Tern key for the shared `App::key` handler.
 pub(super) fn key_event(k: &Key) -> Option<KeyEvent> {
-    // Cmd (Super) chords are tern's and the system's; typed, they would insert their letter
+    // Cmd (Super) chords are tern's and the system's; typed, they would
+    // insert their letter. ⌘Z and ⇧⌘Z are Ctrl+Z and Ctrl+Shift+Z.
     if k.meta {
-        return None;
+        let shift = if k.shift { KeyModifiers::SHIFT } else { KeyModifiers::NONE };
+        return (k.name == "z" && !k.ctrl && !k.alt).then(|| KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL | shift));
     }
     let code = match k.name.as_str() {
         "enter" => KeyCode::Enter,

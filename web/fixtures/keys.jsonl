@@ -15,6 +15,7 @@
 {"key":"c","code":"KeyC","alt":true,"data":"\u001b[99;3u","sdk":"alt+c"}
 {"key":"b","code":"KeyB","alt":true,"data":"\u001b[98;3u","sdk":"alt+b"}
 {"key":"A","code":"KeyA","meta":true,"shift":true,"data":"\u001b[97;10u","sdk":"shift+meta+a"}
+{"key":"Z","code":"KeyZ","ctrl":true,"shift":true,"data":"\u001b[122;6u","sdk":"ctrl+shift+z"}
 {"key":"z","code":"KeyZ","ctrl":true,"meta":true,"data":"\u001b[122;13u","sdk":"ctrl+meta+z"}
 {"key":"ArrowUp","code":"ArrowUp","data":"\u001b[A","sdk":"up"}
 {"key":"ArrowLeft","code":"ArrowLeft","data":"\u001b[D","sdk":"left"}

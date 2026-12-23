@@ -25,6 +25,8 @@ const cases = {
   beside: { ms: 400, beside: true }, kept: { ms: 400, kept: true }, two: { ms: 400, two: true },
   // The program changes the text itself: a listed name, an emoji, a reference, a shell command.
   changed: { ms: 400, changed: true },
+  // Undo and redo over letters that are still on their way, with Ctrl and, on a page that believes it is on a Mac, with ⌘.
+  undo: { ms: 400, undo: "Control" }, undomac: { ms: 150, undo: "Meta" },
   // A slow page: the CPU throttle in Chromium, a main thread that blocks in bursts of 100 to 300 ms in WebKit.
   cpu4: { ms: 0, cpu: 4 }, cpu6: { ms: 0, cpu: 6 }, slow400: { ms: 400, cpu: 4 },
   // A late program: only its answers wait.
@@ -80,7 +82,7 @@ async function until(label, test, timeout = 20000) {
 }
 
 /** The script's steps, and the text and caret after each. */
-function script(prefix, changed) {
+function script(prefix, changed, undo) {
   const steps = [], sent = [];
   let text = prefix, at = text.length;
   // With a kept draft no send leaves: each Enter keeps the text. Until the group says so, the page can show only what came after it.
@@ -113,6 +115,26 @@ function script(prefix, changed) {
     type("true");
     program({ press: "Enter" }, "");
     type("bitti");
+    enter();
+    return { steps, states, sent, left: text };
+  }
+  if (undo) {
+    const back = { press: `${undo}+z` }, again = { press: `${undo}+Shift+z` };
+    type("bir iki");
+    program({ ...back }, "bir ");
+    program({ ...again }, "bir iki");
+    type(" üç");
+    program({ ...back }, "bir iki ");
+    type("dört");
+    enter();
+    // A sent message leaves no history.
+    program({ ...back }, "");
+    program({ ...again }, "");
+    type("son");
+    paste(" söz");
+    program({ ...back }, "son");
+    program({ ...back }, "");
+    program({ ...again }, "son");
     enter();
     return { steps, states, sent, left: text };
   }
@@ -154,7 +176,7 @@ const recorder = () => {
 };
 
 async function run(engine, name) {
-  const { ms, back, cpu, hold, beside, kept, two, changed } = cases[name];
+  const { ms, back, cpu, hold, beside, kept, two, changed, undo } = cases[name];
   const dir = join(root, `${engine.name()}-${name}`), repo = join(dir, "repo");
   mkdirSync(join(dir, "plays"), { recursive: true });
   mkdirSync(repo);
@@ -187,6 +209,10 @@ async function run(engine, name) {
       ? { executablePath: process.env.CHROMIUM, args: process.env.CHROMIUM_NO_SANDBOX ? ["--no-sandbox"] : [] } : {});
     const context = await browser.newContext({ viewport: { width: beside ? 1440 : 1120, height: 800 } });
     const page = await context.newPage();
+    if (undo === "Meta") await page.addInitScript(() => {
+      Object.defineProperty(navigator, "platform", { get: () => "MacIntel" });
+      Object.defineProperty(navigator, "userAgentData", { get: () => undefined });
+    });
     await page.goto(`http://127.0.0.1:${link.port}/`);
     await page.waitForFunction(() => document.querySelector("#pair")?.hidden === false);
     await page.keyboard.type(ready[2].replace(" ", ""));
@@ -212,7 +238,7 @@ async function run(engine, name) {
       await delay(700);
       prefix = "/review ";
     }
-    const plan = script(prefix, changed);
+    const plan = script(prefix, changed, undo);
     await page.evaluate(recorder);
     link.ms = ms;
     link.back = back;

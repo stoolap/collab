@@ -51,7 +51,7 @@ fn utf16(text: &str) -> usize {
 }
 
 impl App {
-    pub(super) fn reply_index(&self) -> Option<usize> {
+    pub(in crate::app) fn reply_index(&self) -> Option<usize> {
         self.reading.filter(|&i| matches!(self.panel, Some((Panel::Inbox, _))) && i < self.entries.len())
     }
 
@@ -313,7 +313,10 @@ impl App {
             return fx;
         }
         if self.secret_window()
-            && matches!(&m, Msg::Edit(..) | Msg::WhyEdit(..) | Msg::ComposerSend(..) | Msg::Send(_) | Msg::Focus | Msg::FocusField(_) | Msg::Submit(_))
+            && matches!(
+                &m,
+                Msg::Edit(..) | Msg::WhyEdit(..) | Msg::Undo(_) | Msg::ComposerSend(..) | Msg::Send(_) | Msg::Focus | Msg::FocusField(_) | Msg::Submit(_)
+            )
         {
             if let Msg::ComposerSend(text, _) | Msg::Send(text) = &m
                 && (text == "/stop" || text.starts_with("/stop "))
@@ -532,7 +535,7 @@ impl App {
             }
             // with a vote's why in its card, the composer shows none
             // and sending is Vote, not the TUI's /vote
-            Msg::ComposerSend(..) | Msg::Send(_) | Msg::Submit(_) | Msg::Edit(..) if self.tern_question_editing() => {}
+            Msg::ComposerSend(..) | Msg::Send(_) | Msg::Submit(_) | Msg::Edit(..) | Msg::Undo(_) if self.tern_question_editing() => {}
             Msg::Submit(watched) if self.tern => self.send_composer(None, watched),
             Msg::Send(_) | Msg::Submit(_) if self.why_open() => {
                 if self.voting().is_some_and(|(id, _)| self.decision_is_ready(Decision::Poll(id), now)) {
@@ -587,6 +590,12 @@ impl App {
                     if len + p == self.input.text().encode_utf16().count() {
                         self.input.edit(from + p, to + p, &text, cursor + p);
                     }
+                }
+            }
+            // of a field that has closed since, it is stale
+            Msg::Undo(field) => {
+                if field == self.draft_field() {
+                    self.undo_draft(false);
                 }
             }
             Msg::Focus => {
@@ -1483,6 +1492,14 @@ impl App {
     }
 
     pub(super) fn tsp_input(&mut self, input: Input<Msg>, surface: &str, visible: &mut bool) -> Effect {
+        if matches!(input, Input::Key(_) | Input::Msg(..)) {
+            self.recording(false, |app| app.take_input(input, surface, visible))
+        } else {
+            self.take_input(input, surface, visible)
+        }
+    }
+
+    fn take_input(&mut self, input: Input<Msg>, surface: &str, visible: &mut bool) -> Effect {
         let mut effect = Effect::default();
         self.surface.returned &= self.reply_editor_open();
         match input {
@@ -1552,7 +1569,6 @@ impl App {
                 } else if self.tern_question_editing() {
                     self.paste_question(&k.text.unwrap_or_default());
                 } else {
-                    self.input.clear_selected();
                     self.handle(Ev::Paste(k.text.unwrap_or_default()));
                 }
             }

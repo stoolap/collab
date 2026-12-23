@@ -279,6 +279,7 @@ fn begin(
         close_screen,
         restart: false,
         pasted: Vec::new(),
+        drafts: Default::default(),
         sent: Vec::new(),
         searching: None,
         tx: Some(tx.clone()),

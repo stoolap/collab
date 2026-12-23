@@ -147,7 +147,7 @@ impl App {
                 self.close_review_panel();
             } else {
                 self.input.clear();
-                self.pasted.clear();
+                self.draft_sent();
             }
             self.sel = None;
         }

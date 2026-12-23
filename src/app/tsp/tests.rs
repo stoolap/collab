@@ -3584,7 +3584,7 @@ fn help_opens_the_keys_panel() {
     let sections = keyed(layout, "sections")["c"].as_array().unwrap().iter().filter(|node| node["p"]["role"] == "collab.help.section").collect::<Vec<_>>();
     assert_eq!(
         sections.iter().map(|node| node["p"]["text"].as_str().unwrap()).collect::<Vec<_>>(),
-        ["Writing  9", "Panels  6", "A member asks  3", "Group  9", "Members  16", "Tasks  13", "Session  4", "Rules  5"]
+        ["Writing  11", "Panels  6", "A member asks  3", "Group  9", "Members  16", "Tasks  13", "Session  4", "Rules  5"]
     );
     assert_eq!(sections[0]["p"]["on"], true);
     let writing = keyed(layout, "detail0").to_string();
@@ -11013,6 +11013,10 @@ fn tern_keys_reach_the_app_as_its_own() {
     assert_eq!(key_event(&Key::named("page_up")).map(|k| k.code), Some(KeyCode::PageUp));
     assert_eq!(key_event(&Key::named("f5")), None);
     assert_eq!(key_event(&Key { meta: true, ..Key::named("t") }), None);
+    let undo = Key { meta: true, ..Key::named("z") };
+    assert_eq!(key_event(&undo), Some(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL)));
+    let redo = Key { shift: true, ..undo };
+    assert_eq!(key_event(&redo), Some(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL | KeyModifiers::SHIFT)));
 }
 
 #[test]

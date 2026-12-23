@@ -81,6 +81,7 @@ mod stopped_jobs;
 pub(crate) mod testrun;
 pub(crate) mod trust;
 pub(crate) mod tsp;
+mod undo;
 #[cfg(all(any(target_os = "linux", target_os = "macos"), not(feature = "embedded-web")))]
 mod web_package;
 
@@ -843,6 +844,8 @@ pub(crate) struct App {
     /// Images and long texts pasted into the message line: the mark shown
     /// there, what it stands for in the message sent.
     pasted: Vec<(String, String)>,
+    /// The steps ⌘Z and Ctrl+Z take back in the message line.
+    drafts: undo::Drafts,
     /// What the person sent, oldest first, for ↑ and ↓ in tern's composer.
     sent: Vec<String>,
     /// While Ctrl+R searches `sent`: the draft Esc gives back.

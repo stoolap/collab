@@ -286,7 +286,7 @@ fn nodes<'a>(node: &'a Value, out: &mut Vec<&'a Value>) {
 
 fn validate_day(log: &str) {
     let messages: Vec<Value> = log.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
-    assert_eq!(messages[0]["body"], json!({"q":"hello","v":[1],"app":"collab","ver":"fixture","features":["send","edit"]}));
+    assert_eq!(messages[0]["body"], json!({"q":"hello","v":[1],"app":"collab","ver":"fixture","features":["send","edit","undo"]}));
     let hello = messages.iter().find(|m| m["verb"] == "r").unwrap();
     assert_eq!(hello["body"], json!({"r":"hello","v":1,"term":"tern","apc":65536,"credits":1000,"cols":100}));
     for marker in ["/home/", "/Users/", "/tmp/", "https://", "accountId", "api_key", "unit test starts no", "database error:"] {

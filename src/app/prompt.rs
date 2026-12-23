@@ -110,6 +110,14 @@ impl Prompt {
         self.text = text;
     }
 
+    /// Undo's edit: `range` and `cursor` are byte offsets of a text the
+    /// prompt had.
+    pub(super) fn put_back(&mut self, range: std::ops::Range<usize>, s: &str, cursor: usize) {
+        self.all = false;
+        self.text.replace_range(range, s);
+        self.cur = cursor;
+    }
+
     /// Replaces UTF-16 `[from, to)` with `s` and puts the cursor at UTF-16
     /// `cursor`, as tern's native editing reports a click or a selection
     /// typed over; offsets past the text are clamped.

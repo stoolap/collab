@@ -271,7 +271,7 @@ impl App {
                 // voted, the cards a seg click put aside come back
                 if voted {
                     self.input.set(String::new());
-                    self.pasted.clear();
+                    self.draft_sent();
                     self.put_off.clear();
                 }
                 self.info(out);

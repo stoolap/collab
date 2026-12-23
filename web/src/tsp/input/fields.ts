@@ -395,11 +395,13 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
       }
     }
     if (local(node) && editKey(e, node)) return e.preventDefault(), keys();
-    const undo = program.features.has("undo") && local(node) && e.code === "KeyZ" && !e.shiftKey && !e.altKey &&
+    const undo = program.features.has("undo") && local(node) && e.code === "KeyZ" && !e.altKey &&
       (primary || program.mac && e.ctrlKey);
     if (undo) {
       e.preventDefault();
-      store.emit({ ev: "undo", id: node!.id });
+      // Tern has no redo event: the program gets Ctrl+Shift+Z, for ⇧⌘Z too.
+      if (e.shiftKey) write("\x1b[122;6u", { type: "unknown" });
+      else store.emit({ ev: "undo", id: node!.id });
       patch(store, node!.id, { sel: undefined });
       return keys();
     }

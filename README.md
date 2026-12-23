@@ -291,6 +291,7 @@ compact between turns to limit context growth.
 | Key | What it does |
 | --- | --- |
 | Enter | send; Alt+Enter or Ctrl+J adds a new line |
+| Ctrl+Z, Ctrl+Shift+Z | undo or redo in the draft (⌘Z, ⇧⌘Z on a Mac); in Tern and the terminal front end, Alt+Z also does redo |
 | ↑ ↓, Ctrl+R | go through or search what you sent |
 | Alt+↑ | take back your newest message that no member has, to edit it |
 | Tab | complete a command or name; with an empty main draft, take the newest suggestion |

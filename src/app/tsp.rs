@@ -96,9 +96,9 @@ pub(crate) struct State {
     /// Log each discarded Tern action once per target in this session.
     discarded_entry_actions: std::collections::HashSet<(&'static str, u64)>,
     /// The position in sent messages and the draft to restore after recall.
-    recall: Option<(usize, String)>,
+    pub(super) recall: Option<(usize, String)>,
     /// The composer's draft while a post is open for a reply.
-    draft: Option<String>,
+    pub(super) draft: Option<String>,
     /// The answer from a task's question link targets that question, not a later post in its thread.
     pub(crate) task_wait_reply: Option<i64>,
     /// The Tape's task lanes and next message ID when they were read.
@@ -419,6 +419,8 @@ pub(crate) enum Msg {
     Edit(usize, usize, String, usize, usize),
     /// The same in a poll card's why field: offsets past "/vote N n ".
     WhyEdit(usize, usize, String, usize, usize),
+    /// Undo in the field the frame drew.
+    Undo(super::undo::Field),
     ProjectCheck(u64, super::project_check::Action),
     /// The composer's Stop: every member at work stops.
     StopAll,
@@ -650,6 +652,7 @@ pub(crate) fn button(m: &Msg) -> Option<String> {
             | Msg::Send(_)
             | Msg::Edit(..)
             | Msg::WhyEdit(..)
+            | Msg::Undo(_)
             | Msg::InboxSearchEdit(..)
             | Msg::InboxSearchFocus
             | Msg::ProjectCheck(..)
@@ -701,7 +704,7 @@ pub(super) fn connect_counted() -> Option<(Session<Msg>, Frames)> {
 }
 
 fn options() -> Options {
-    Options::new().app("collab").version(env!("CARGO_PKG_VERSION")).feature(feature::SEND).feature(feature::EDIT)
+    Options::new().app("collab").version(env!("CARGO_PKG_VERSION")).feature(feature::SEND).feature(feature::EDIT).feature(feature::UNDO)
 }
 
 fn log_terminal_error(error: &tern_sdk::wire::ErrorEvent) {

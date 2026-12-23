@@ -243,7 +243,7 @@ The program's last `hello` lists the features: with `edit`, a field without
 `mode` and not `readonly` gets native editing, Tern's selection, keys and
 caret moves as `edit` events. `len` counts the text after the edits sent
 since the program last drew the field. With `undo`, Ctrl+Z (⌘Z) sends
-`undo`. `send(sf, id, text)` sends `send` to a `sendable` field of a program
+`undo`, and ⇧⌘Z the key Ctrl+Shift+Z: Tern has no redo event. `send(sf, id, text)` sends `send` to a `sendable` field of a program
 with `send`. Ctrl is the primary modifier, and ⌘ on a Mac. Ctrl+C or ⌘C
 copies a page selection in the browser; a paste goes only as a paste. The
 browser keeps Ctrl+W, Ctrl+T, Ctrl+N and Ctrl+Tab, so the program never

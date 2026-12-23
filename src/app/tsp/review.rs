@@ -138,6 +138,11 @@ impl App {
         }
     }
 
+    /// The draft of My messages while a review opened from there shows.
+    pub(in crate::app) fn review_draft_aside(&self) -> Option<&str> {
+        self.review.inbox_return.as_ref().map(|back| back.draft.text())
+    }
+
     fn take_review_return(&mut self) -> Option<u16> {
         let back = self.review.inbox_return.take()?;
         self.input = back.draft;
@@ -614,7 +619,8 @@ impl App {
                 .sendable(true)
                 .on_send(move |t| if back { Msg::PlanSendBack(post, t.to_owned()) } else { Msg::Send(t.to_owned()) })
                 .on_focus(Msg::FocusField(PLAN_NOTE))
-                .on_edit(|e| Msg::Edit(e.from, e.to, e.text.clone(), e.cursor, e.len));
+                .on_edit(|e| Msg::Edit(e.from, e.to, e.text.clone(), e.cursor, e.len))
+                .on_undo(Msg::Undo(self.draft_field()));
             if web {
                 field = field.prop("reviewTarget", if back { "Whole plan".to_owned() } else { format!("Line {}", row + 1) });
             }
@@ -1285,7 +1291,8 @@ impl App {
                 .sendable(true)
                 .on_send(|t| Msg::Send(t.to_owned()))
                 .on_focus(Msg::FocusField(NOTE))
-                .on_edit(|e| Msg::Edit(e.from, e.to, e.text.clone(), e.cursor, e.len));
+                .on_edit(|e| Msg::Edit(e.from, e.to, e.text.clone(), e.cursor, e.len))
+                .on_undo(Msg::Undo(self.draft_field()));
             if web_task.is_some() {
                 field = field.placeholder(format!("A note on {at}")).prop("reviewTarget", at);
             }
