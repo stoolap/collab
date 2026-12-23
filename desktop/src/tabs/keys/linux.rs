@@ -173,6 +173,7 @@ fn read(event: &EventKey) -> Option<super::Shortcut> {
         // The digit row by its place: on some keyboards it gives a digit only with Shift.
         (code @ 10..=18, _) => Key::Digit(usize::from(code) - 9),
         (_, key::Tab | key::ISO_Left_Tab) => Key::Tab,
+        (_, key::n | key::N) => Key::N,
         (_, key::w | key::W) => Key::W,
         _ => return None,
     };

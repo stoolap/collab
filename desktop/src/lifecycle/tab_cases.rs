@@ -824,6 +824,68 @@ fn only_a_key_of_the_person_changes_or_closes_a_tab() {
 }
 
 #[test]
+fn ctrl_n_opens_one_list_and_no_page_gets_the_key() {
+    use gtk::gdk::{ModifierType, keys::Key, keys::constants as keys};
+    use gtk::prelude::WidgetExt;
+    const N: (Key, u16) = (keys::n, 57);
+    const CTRL: ModifierType = ModifierType::CONTROL_MASK;
+    run("lifecycle::tests::tab_cases::ctrl_n_opens_one_list_and_no_page_gets_the_key", 0, |app, start| {
+        page_shows(start, "new-start", "!document.getElementById('project-empty').hidden");
+        let (orders, _) = project(app, "orders");
+        tabs::raise(start);
+        enter(start, &site(page));
+        let remote = opened(app);
+        until(|| list(app).is_none() && remote.is_front());
+        let press = |held| {
+            key(app, N, held, true);
+            key(app, N, held, false);
+        };
+        let one_list = || list(app).is_some_and(|list| list.is_front()) && tabs::order(app).len() == 3;
+
+        // The key goes to no page, and its letter to no draft. A plain `n` does both.
+        for page in [&remote, &orders] {
+            tabs::raise(page);
+            page.eval(
+                "window.keys = []; addEventListener('keydown', event => window.keys.push(event.key), true);
+                 window.draft = document.createElement('textarea'); document.body.append(draft); draft.focus()",
+            )
+            .unwrap();
+            page_shows(page, "new-ready", "document.activeElement === window.draft");
+            for _ in 0..20 {
+                press(CTRL);
+                until(one_list);
+                tabs::raise(page);
+                until(|| page.is_front());
+            }
+            press(ModifierType::empty());
+            page_shows(page, "new-typed", "window.keys.join() === 'n' && window.draft.value === 'n'");
+            for held in [CTRL | ModifierType::SHIFT_MASK, CTRL | ModifierType::MOD1_MASK, CTRL | ModifierType::MOD5_MASK] {
+                press(held);
+            }
+            page_shows(page, "new-others", "window.keys.length === 4");
+            settled(app);
+            assert!(page.is_front(), "another key than Ctrl+N opened the list");
+        }
+
+        // Also from the list and from the row, and once for a held key.
+        press(CTRL);
+        until(one_list);
+        press(CTRL);
+        settled(app);
+        assert!(one_list(), "the list opened again");
+        tabs::close(&list(app).unwrap());
+        until(|| list(app).is_none());
+        row(app).with_webview(|view| view.inner().grab_focus()).unwrap();
+        on_main(app, |app| (0..5).for_each(|_| send_key(app, &N, CTRL, true)));
+        until(one_list);
+        settled(app);
+        assert!(one_list(), "a held key opened two lists");
+        app.state::<Projects>().release(&orders);
+        app.exit(0);
+    });
+}
+
+#[test]
 fn a_page_that_closes_itself_stays_in_its_tab() {
     run("lifecycle::tests::tab_cases::a_page_that_closes_itself_stays_in_its_tab", 0, |app, start| {
         // WebKit obeys only a page with one history entry, and `page_shows` adds one. So this is the first question to each page.

@@ -441,6 +441,7 @@ row opens a list of all projects.
 
 | Tab shortcut | macOS | Windows and Linux |
 |---|---|---|
+| new tab | ⌘N | Ctrl+N |
 | tab 1 to 9 | ⌘1 … ⌘9 | Ctrl+1 … Ctrl+9 |
 | next tab | ⇧⌘] | Ctrl+Tab |
 | previous tab | ⇧⌘[ | Ctrl+Shift+Tab |

@@ -230,6 +230,8 @@ list.addEventListener("scroll", fade, { passive: true });
 addEventListener("resize", fit);
 all.addEventListener("mousedown", event => event.preventDefault());
 all.addEventListener("click", () => invoke("tab_menu", { left: all.getBoundingClientRect().left }));
-onPress(/** @type {HTMLButtonElement} */ (document.getElementById("new-tab")), () => invoke("tab_new"));
+const plus = /** @type {HTMLButtonElement} */ (document.getElementById("new-tab"));
+plus.title = `Projects (${navigator.platform.startsWith("Mac") ? "⌘N" : "Ctrl+N"})`;
+onPress(plus, () => invoke("tab_new"));
 // The app can draw a newer list before this answer comes.
 window.__TAURI_INTERNALS__.invoke("tab_list").catch(console.error).then(snapshot => { if (!drawn && snapshot) window.collabTabs(snapshot); });

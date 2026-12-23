@@ -24,6 +24,9 @@ pub(crate) enum Shortcut {
     Tab(usize),
     Previous,
     Next,
+    /// The Projects list, as the row's `+` opens it.
+    #[cfg(not(target_os = "macos"))]
+    New,
     Close,
 }
 
@@ -33,6 +36,10 @@ impl Shortcut {
         later(app, move |app| {
             if app.try_state::<Projects>().is_none_or(|projects| projects.quitting()) {
                 return;
+            }
+            #[cfg(not(target_os = "macos"))]
+            if self == Self::New {
+                return crate::show_projects(app);
             }
             if self == Self::Close {
                 return front(app).iter().for_each(Projects::close_tab);
@@ -55,6 +62,8 @@ impl Shortcut {
             Self::Tab(place) => place,
             Self::Next => (at + 1) % row.len(),
             Self::Previous => (at + row.len() - 1) % row.len(),
+            #[cfg(not(target_os = "macos"))]
+            Self::New => at,
             Self::Close => at,
         };
         row.get(place).filter(|label| *label != front)
@@ -68,6 +77,7 @@ enum Key {
     /// 1 to 9.
     Digit(usize),
     Tab,
+    N,
     W,
 }
 
@@ -77,6 +87,7 @@ fn windows_key(code: u32) -> Option<Key> {
     const TAB: u32 = 0x09;
     match u8::try_from(code).ok()? {
         digit @ b'1'..=b'9' => Some(Key::Digit(usize::from(digit - b'0'))),
+        b'N' => Some(Key::N),
         b'W' => Some(Key::W),
         _ if code == TAB => Some(Key::Tab),
         _ => None,
@@ -100,6 +111,7 @@ fn shortcut(key: Key, held: &Held) -> Option<Shortcut> {
         (Key::Digit(digit), false) => Some(Shortcut::Tab(digit - 1)),
         (Key::Tab, false) => Some(Shortcut::Next),
         (Key::Tab, true) => Some(Shortcut::Previous),
+        (Key::N, false) => Some(Shortcut::New),
         (Key::W, false) => Some(Shortcut::Close),
         _ => None,
     }
@@ -127,7 +139,8 @@ mod tests {
         assert_eq!([read(Key::Digit(1), ctrl), read(Key::Digit(9), ctrl)], [Some(Shortcut::Tab(0)), Some(Shortcut::Tab(8))]);
         assert_eq!([read(Key::Tab, ctrl), read(Key::Tab, [true, false, true])], [Some(Shortcut::Next), Some(Shortcut::Previous)]);
         assert_eq!([read(Key::W, ctrl), read(Key::W, [true, false, true])], [Some(Shortcut::Close), None]);
-        for key in [Key::Digit(4), Key::Tab, Key::W] {
+        assert_eq!([read(Key::N, ctrl), read(Key::N, [true, false, true])], [Some(Shortcut::New), None]);
+        for key in [Key::Digit(4), Key::Tab, Key::N, Key::W] {
             for held in [[false, false, false], [false, true, false], [true, true, false], [true, true, true]] {
                 assert_eq!(read(key, held), None, "{held:?}");
             }
@@ -141,7 +154,8 @@ mod tests {
         let ctrl = Held { ctrl: true, alt: false, shift: false };
         let read = |code| windows_key(code).and_then(|key| shortcut(key, &ctrl));
         assert_eq!(read(VK_PROCESSKEY), None);
-        assert_eq!([0x31, 0x39, 0x09, 0x57].map(read), [Shortcut::Tab(0), Shortcut::Tab(8), Shortcut::Next, Shortcut::Close].map(Some));
+        let known = [Shortcut::Tab(0), Shortcut::Tab(8), Shortcut::Next, Shortcut::New, Shortcut::Close];
+        assert_eq!([0x31, 0x39, 0x09, 0x4E, 0x57].map(read), known.map(Some));
         assert_eq!([0x30, 0x3A, 0x77, 0x131].map(read), [None; 4]);
     }
 }
