@@ -545,10 +545,16 @@ impl Browser {
     /// Sends collab's OSC 7501 `record` to the tab when it changed, at
     /// once, frame or no frame. With `quiet` the person sees it in Tern:
     /// the copy says so, and the page counts it seen without a notice.
-    pub(super) fn status(&mut self, record: &str, quiet: bool) {
+    pub(super) fn status(&mut self, app: &App, record: &str, quiet: bool) {
         let Some(worker) = self.worker.as_ref().filter(|_| self.connected()) else { return };
         let body = record.strip_suffix("\x1b\\").unwrap_or(record);
-        let tail = status_tail(quiet);
+        let working = app.agents.iter().any(crate::runtime::hub::MemberState::is_busy);
+        let tail = match (working, quiet) {
+            (false, false) => ":working=0\x1b\\",
+            (true, false) => ":working=1\x1b\\",
+            (false, true) => ":working=0:quiet=1\x1b\\",
+            (true, true) => ":working=1:quiet=1\x1b\\",
+        };
         if self.status.strip_suffix(tail) == Some(body) {
             return;
         }

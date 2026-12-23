@@ -41,6 +41,7 @@ const cut = (text: string) => text.length > bodyLimit ? `${text.slice(0, bodyLim
  */
 export class SystemNotices {
   #open?: { note: Notification; done: boolean };
+  #last?: ProgramStatus;
   #missed = false;
   #listeners = new Set<() => void>();
 
@@ -60,6 +61,11 @@ export class SystemNotices {
   }
 
   status(status: ProgramStatus) {
+    const last = this.#last;
+    this.#last = status;
+    // A change to the desktop tab's working mark is not a new notice.
+    if (last?.working !== undefined && status.working !== undefined && last.working !== status.working &&
+      last.state === status.state && last.kind === status.kind && last.msg === status.msg && last.quiet === status.quiet) return;
     if (!loud.has(status.state)) {
       // Working or idle: the event is over, and the same text later is a new one. All work finished stays until read.
       write(this.env.session, seenKey, null);

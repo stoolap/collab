@@ -333,6 +333,12 @@ async function verifyReconnect(base, browser, recording, shots, colorScheme) {
     page.setDefaultTimeout(5000);
     const faults = [];
     page.on("pageerror", error => faults.push(error.message));
+    await page.addInitScript(() => {
+      window.workingEvents = [];
+      window.addEventListener("collab-working", event => window.workingEvents.push(event.detail));
+    });
+    const report = fields => `\x1b]7501;${fields}\x1b\\`;
+    const workingEvents = () => page.evaluate(() => window.workingEvents);
     await page.routeWebSocket("**/live", socket => {
       peers.push(socket);
       const reply = data => socket.send(JSON.stringify(data));
@@ -341,6 +347,8 @@ async function verifyReconnect(base, browser, recording, shots, colorScheme) {
         const message = JSON.parse(data);
         if (message.t === "code") {
           reply({ t: "open", key });
+          // An older group never has the field. Even its "working" state sends no event.
+          socket.send(Buffer.from(report("state=working")));
           socket.send(recording);
         } else if (message.t === "resume") {
           if (peers.length > 3) return;
@@ -361,6 +369,10 @@ async function verifyReconnect(base, browser, recording, shots, colorScheme) {
     const viewport = reader.locator(".cb-main-viewport");
     const reconnect = page.locator("#reconnect");
     await viewport.waitFor();
+    assert.deepEqual(await workingEvents(), []);
+    peers[0].send(Buffer.from(report("state=idle:working=0") +
+      report("state=idle:working=1").repeat(32) + report("state=done") + report("state=idle")));
+    await page.waitForFunction(() => window.workingEvents.includes(true));
     if (colorScheme === "dark") await reader.locator('[data-id="layer.inbox"]').waitFor();
     const point = await viewport.boundingBox();
     await page.mouse.move(point.x + point.width / 2, point.y + 110);
@@ -394,6 +406,7 @@ async function verifyReconnect(base, browser, recording, shots, colorScheme) {
     await reader.locator("textarea.cb-ime:focus-visible").waitFor({ state: "attached" });
     await peers[0].close({ code: 4002 });
     await reconnect.waitFor();
+    assert.deepEqual(await workingEvents(), [false, true, false]);
     assert.ok(await reconnect.evaluate(el => el.matches(":focus-visible")), "the modal has keyboard-visible focus");
     assert.equal(await reconnect.getByRole("status").innerText(), "Connection lost");
     assert.equal(await surface.evaluate(el => el.inert), true);
@@ -425,8 +438,9 @@ async function verifyReconnect(base, browser, recording, shots, colorScheme) {
     assert.equal(outgoing.some(packet => packet === "a"), false);
     assert.equal(await reconnect.isVisible(), true);
 
-    peers[1].send(recording);
+    peers[1].send(Buffer.concat([Buffer.from(report("state=idle:working=1")), recording]));
     await reconnect.waitFor({ state: "hidden" });
+    assert.deepEqual(await workingEvents(), [false, true, false, true]);
     assert.equal(await surface.evaluate(el => el.inert), false);
     assert.equal(await old.evaluate(el => el.isConnected), false);
     await checkReadingPosition(1);

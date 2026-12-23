@@ -2,7 +2,7 @@ import type { RecordedMessage } from "./recording";
 
 type Message = Omit<RecordedMessage, "t">;
 /** A program's OSC 7501 status, as Tern reads it: `state` such as `blocked`, its `kind`, and the base64 `title` and `msg` decoded. */
-export type ProgramStatus = { state: string; kind?: string; title?: string; msg?: string; quiet: boolean };
+export type ProgramStatus = { state: string; kind?: string; title?: string; msg?: string; quiet: boolean; working?: boolean };
 type Events = { message(message: Message): void; clipboard(text: string): void; error(message: string): void; status?(status: ProgramStatus): void };
 type Chunks = { verb: string; id: string; params: Record<string, string>; parts: Uint8Array[]; length: number };
 
@@ -132,6 +132,7 @@ export class TerminalWire {
         if (equal > 0) fields[field.slice(0, equal)] = field.slice(equal + 1);
       }
       status = { state: fields.state, kind: fields.kind, title: text(fields.title), msg: text(fields.msg), quiet: fields.quiet === "1" };
+      if (fields.working === "0" || fields.working === "1") status.working = fields.working === "1";
     } catch { return; }
     if (status.state) this.events.status(status);
   }

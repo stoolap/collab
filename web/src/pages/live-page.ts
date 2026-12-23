@@ -175,10 +175,19 @@ function disposeView(view: View | undefined) {
   view?.host.remove();
 }
 
+let working: boolean | undefined;
+function updateWorking(next: boolean | undefined) {
+  if (next === undefined || next === working) return;
+  working = next;
+  window.dispatchEvent(new CustomEvent("collab-working", { detail: next }));
+}
+
 function stopTransport() {
   const interrupted = attachments?.cancel();
   attachments = undefined;
   wire = undefined;
+  if (working === true) updateWorking(false);
+  working = undefined;
   view?.stopSending();
   if (view !== displayed) disposeView(view);
   view = undefined;
@@ -357,7 +366,10 @@ const link = liveLink(endpoint, saved, {
         catch { if (view === next) showNotice("Could not copy to the clipboard. Check browser permissions."); }
       },
       error: showNotice,
-      status: status => notices.status(status),
+      status(status) {
+        updateWorking(status.working);
+        notices.status(status);
+      },
     });
     // The server needs these capabilities before its SDK session can send its own query.
     term.accept({ dir: "out", verb: "q", body: { q: "hello", v: [1] } });

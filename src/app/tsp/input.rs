@@ -1195,7 +1195,7 @@ impl App {
                 self.program_status(&mut status, &mut scratch);
             }
             if let Some(web) = web.as_mut().filter(|_| web_status) {
-                web.status(&status, web.quiet(tern.is_some() && visible, tern_pressed_at));
+                web.status(self, &status, web.quiet(tern.is_some() && visible, tern_pressed_at));
             }
             let hidden_question = if visible { None } else { self.hidden_question(scratch.question_entry()) };
             let hidden_serial = hidden_question.map(|i| self.entries[i].serial);

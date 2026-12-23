@@ -108,6 +108,20 @@ test("the same event turning quiet closes its notice and brings no offer", () =>
   expect(asked.notices.back()).toBe(false);
 });
 
+test("working alone leaves a notice open, but quiet still closes it and done still notifies", () => {
+  const { notices, shown } = fixture();
+  notices.status({ ...ask, working: true });
+  notices.status({ ...ask, working: false });
+  expect(shown).toHaveLength(1);
+  expect(shown[0].closed).toBe(false);
+  notices.status({ ...ask, working: true, quiet: true });
+  expect(shown).toHaveLength(1);
+  expect(shown[0].closed).toBe(true);
+  notices.status(done);
+  expect(shown).toHaveLength(2);
+  expect(shown[1].closed).toBe(false);
+});
+
 test("a resolved event closes its notice; finished work stays until the person is back or a new one comes", () => {
   const { notices, shown, page } = fixture();
   notices.status(ask);
