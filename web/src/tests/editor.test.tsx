@@ -472,6 +472,101 @@ test("IME text belongs to the field and secret it started in: a change of either
   view.done();
 });
 
+test("a dead key's letter goes once when it ends a composition that never started, as in WebKitGTK", () => {
+  const view = mount(["edit"], [composer, { id: "key", k: "input", p: { text: "", secret: true } }]);
+  // The events that WebKitGTK 2.52 sends for a dead key and its letter.
+  const deadKey = (text: string) => act(() => {
+    const box = view.ime();
+    fireEvent.keyDown(box, { key: "Unidentified", keyCode: 229 });
+    fireEvent(box, new InputEvent("beforeinput", { data: text, inputType: "insertFromComposition", isComposing: true, bubbles: true, cancelable: true }));
+    box.value += text;
+    fireEvent(box, new InputEvent("input", { data: text, inputType: "insertFromComposition", isComposing: true, bubbles: true }));
+    fireEvent.compositionEnd(box, { data: text });
+    fireEvent.keyUp(box, { key: "e" });
+  });
+  view.frame([["focus", "draft"]]);
+  view.type("a");
+  deadKey("é");
+  view.type("b");
+  expect(view.keys()).toBe("aéb");
+  view.frame([["focus", "key"]]);
+  deadKey("ü");
+  expect(view.keys()).toBe("aébü");
+  view.done();
+});
+
+test("WebKitGTK's own end with an IME's text goes once, and nowhere when the composition lost its field", () => {
+  const view = mount(["edit"], [{ id: "t", k: "input", p: { text: "", secret: true } }, composer]);
+  const compose = () => act(() => {
+    fireEvent.compositionStart(view.ime());
+    fireEvent.compositionUpdate(view.ime(), { data: "gizl" });
+  });
+  // An empty end first, then the text in an end that no start came before, then the release of the key.
+  const commit = (text: string) => act(() => {
+    fireEvent.compositionEnd(view.ime(), { data: "" });
+    fireEvent.compositionEnd(view.ime(), { data: text });
+    fireEvent.keyUp(view.ime(), { key: " " });
+  });
+  view.frame([["focus", "draft"]]);
+  compose();
+  commit("açık");
+  expect(view.keys()).toBe("açık");
+  view.frame([["focus", "t"]]);
+  compose();
+  view.frame([["focus", "draft"]]);
+  commit("gizli");
+  expect(view.keys()).toBe("açık");
+  act(() => { fireEvent.compositionEnd(view.ime(), { data: "é" }); });
+  expect(view.keys()).toBe("açıké");
+  view.done();
+});
+
+test.each([["password box", true], ["text box", false]])("a late end with the text of a field in the %s goes nowhere after the focus moves", (_, secret) => {
+  const view = mount(["edit"], [{ id: "t", k: "input", p: { text: "", ...(secret && { secret }) } }, composer]);
+  const key = (box: HTMLElement) => fireEvent.keyDown(box, { key: "Unidentified", keyCode: 229 });
+  const end = (box: HTMLElement, data: string) => fireEvent.compositionEnd(box, { data });
+  const from = (run: (old: HTMLElement) => void) => {
+    view.frame([["focus", "t"]]);
+    const old = view.ime();
+    act(() => run(old));
+    view.frame([["focus", "draft"]]);
+    expect(view.ime() === old).toBe(!secret);
+    return old;
+  };
+  const composition = (old: HTMLElement) => {
+    key(old);
+    fireEvent.compositionStart(old);
+    fireEvent.compositionUpdate(old, { data: "gizl" });
+    end(old, "");
+  };
+  // The focus moves between the empty end and the end with the text.
+  let old = from(composition);
+  act(() => { end(old, "gizli"); });
+  // The key that commits comes after the move.
+  act(() => { fireEvent.keyUp(view.ime(), { key: " " }); });
+  old = from(composition);
+  act(() => { key(view.ime()); end(old, "gizli"); });
+  act(() => { fireEvent.keyUp(view.ime(), { key: " " }); });
+  // The focus moves between a dead key's letter and its end.
+  old = from(key);
+  act(() => { end(old, "gizli"); });
+  act(() => { fireEvent.keyUp(view.ime(), { key: "e" }); });
+  if (secret) {
+    // The release of the key comes first.
+    act(() => { end(old, "gizli"); });
+    // So does the next key, in the new field.
+    act(() => { key(view.ime()); end(old, "gizli"); });
+    act(() => { fireEvent.keyUp(view.ime(), { key: "e" }); });
+  }
+  expect(view.keys()).toBe("");
+  expect(JSON.stringify(view.events())).not.toContain("gizli");
+  // The field that has the keys still gets a letter with no start, and an IME's text, once.
+  act(() => { key(view.ime()); end(view.ime(), "é"); fireEvent.keyUp(view.ime(), { key: "e" }); });
+  act(() => { composition(view.ime()); key(view.ime()); end(view.ime(), "açık"); });
+  expect(view.keys()).toBe("éaçık");
+  view.done();
+});
+
 test("a readonly input's IME text is composed in the password box and drawn as dots, as its program may mask it", () => {
   const view = mount(["edit"], [{ id: "key", k: "input", p: { text: "••••", readonly: true, mono: true, placeholder: "Enter or paste an API key" } }]);
   view.frame([["focus", "key"]]);

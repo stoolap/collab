@@ -454,22 +454,41 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
     typed(value);
   };
   let composing = false;
+  /** A key's composed text has its field, until the release of the key. */
+  let held = false;
   // The composed text belongs to the field it started in: once the store ends the composition, it goes nowhere.
-  const start = () => {
-    composing = true;
+  const hold = () => {
+    held = true;
     const node = focused();
     store.composition = { id: node?.id ?? null, secret: masked(node) };
   };
+  const start = () => {
+    composing = true;
+    hold();
+  };
+  // A dead key's letter has no start in WebKitGTK, only this key. The key of a composition that ended keeps its field.
+  const composed = (e: Event) => { if (!held && (e as KeyboardEvent).keyCode === 229) hold(); };
   const update = (e: CompositionEvent) => {
     const id = store.composition?.id;
     if (id) store.setLocal(id, { ...store.local(id), preedit: e.data || undefined });
   };
   const end = (e: CompositionEvent) => {
+    const box = e.currentTarget as HTMLTextAreaElement | HTMLInputElement;
+    const owner = store.composition;
+    // Text of the box that another field left does not go to the field that has the keys now.
+    const owned = (owner || !held) && box === (masked(focused()) ? boxes.secret : boxes.text);
     composing = false;
-    (e.currentTarget as HTMLTextAreaElement | HTMLInputElement).value = "";
-    const owned = !!store.composition;
+    box.value = "";
     store.endComposition();
+    // WebKitGTK can send an IME's text in a second end, with no start, after the empty end of its composition.
+    store.composition = owner;
     if (owned) typed(e.data);
+  };
+  // The text comes before the release of its key.
+  const keyup = () => {
+    if (composing) return;
+    held = false;
+    store.endComposition();
   };
   const fileField = (node?: Node): node is Node => node?.kind === "editor" && local(node) && !!store.files?.accepts(node.id, node.props.ref);
   const addFiles = (node: Node, files: FileList) => {
@@ -577,7 +596,7 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
   for (const [type, listener] of listeners) top.addEventListener(type, listener);
   const boxListeners: [string, EventListener][] = [
     ["beforeinput", beforeInput], ["input", inputted], ["compositionstart", start], ["compositionupdate", update as EventListener], ["compositionend", end as EventListener],
-    ["beforecopy", beforeCopy], ["beforecut", beforeCopy],
+    ["beforecopy", beforeCopy], ["beforecut", beforeCopy], ["keydown", composed], ["keyup", keyup],
   ];
   for (const box of [boxes.text, boxes.secret]) for (const [type, listener] of boxListeners) box.addEventListener(type, listener);
   return {
