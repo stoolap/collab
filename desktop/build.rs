@@ -20,6 +20,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=projects.html");
     println!("cargo:rerun-if-changed=projects.css");
     println!("cargo:rerun-if-changed=projects.js");
+    println!("cargo:rerun-if-changed=tabs.html");
+    println!("cargo:rerun-if-changed=tabs.css");
+    println!("cargo:rerun-if-changed=tabs.js");
     for name in ["NODE_ENV", "NODE_OPTIONS", "BROWSERSLIST", "BROWSERSLIST_ENV", "BROWSERSLIST_CONFIG"] {
         println!("cargo:rerun-if-env-changed={name}");
     }
@@ -35,8 +38,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         .map(str::trim_start)
         .find(|line| line.starts_with("<link rel=\"stylesheet\"") && line.contains("href=\"/assets/live-"))
         .ok_or_else(|| io::Error::other("Missing live stylesheet"))?;
-    for (name, page) in [("shell.html", include_str!("shell.html")), ("lost.html", include_str!("lost.html")), ("projects.html", include_str!("projects.html"))]
-    {
+    for (name, page) in [
+        ("shell.html", include_str!("shell.html")),
+        ("lost.html", include_str!("lost.html")),
+        ("projects.html", include_str!("projects.html")),
+        ("tabs.html", include_str!("tabs.html")),
+    ] {
         let page = page.replace("<!-- live-styles -->", stylesheet).replace("<!-- collab-logo -->", include_str!("../src/app/logo.svg"));
         write_changed(&web.join(name), page.as_bytes())?;
     }
@@ -45,6 +52,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     write_changed(&web.join("shell.js"), include_bytes!("shell.js"))?;
     write_changed(&web.join("projects.css"), include_bytes!("projects.css"))?;
     write_changed(&web.join("projects.js"), include_bytes!("projects.js"))?;
+    write_changed(&web.join("tabs.css"), include_bytes!("tabs.css"))?;
+    write_changed(&web.join("tabs.js"), include_bytes!("tabs.js"))?;
 
     let mut config: serde_json::Value = serde_json::from_str(include_str!("tauri.conf.json"))?;
     config["build"] = serde_json::json!({"frontendDist": "web"});

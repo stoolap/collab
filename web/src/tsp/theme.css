@@ -218,9 +218,6 @@
   --theme-safari-body-dark: rgb(11 19 31);
   --theme-safari-body: light-dark(var(--theme-safari-body-light), var(--theme-safari-body-dark));
   --theme-native-frame: color-mix(in srgb, var(--theme-safari-body) 60%, transparent);
-  /* Untinted Windows 11 Mica measured in the light and dark frame. */
-  --theme-mica-base-light: rgb(243 243 243);
-  --theme-mica-base-dark: rgb(32 32 32);
   /* Unbordered blocks still need a fill when the page and panels match. */
   --theme-inset-fill: light-dark(color-mix(in srgb, black 3.5%, var(--theme-page)), var(--theme-panel));
   --theme-message-bubble-fill: light-dark(color-mix(in srgb, var(--theme-text) 6.5%, var(--theme-page)), color-mix(in srgb, var(--theme-text) 8.5%, var(--theme-page)));

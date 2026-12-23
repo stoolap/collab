@@ -1,4 +1,4 @@
-//! One project can keep running while its window is hidden.
+//! One project can keep running while its tab is closed.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -11,14 +11,15 @@ use collab::platform::paths::Paths;
 use collab::platform::search_path::Search;
 #[cfg(target_os = "linux")]
 use gtk::prelude::*;
-use tauri::{Manager, Url, Webview, WindowEvent};
+use tauri::{Manager, Url, Webview};
 
 use crate::notices::Notifications;
 #[cfg(all(test, target_os = "linux"))]
 use crate::projects::resolve;
 use crate::projects::{HideWarning, Projects};
 use crate::recent::{Active, Status};
-use crate::{tabs, transport, unsaved};
+use crate::tabs::{self, Dot};
+use crate::{transport, unsaved};
 
 mod child;
 
@@ -129,15 +130,46 @@ impl Lifecycle {
         true
     }
 
-    fn request_close(&self, window: &Webview, projects: &Projects) {
+    /// The person closes the project's tab.
+    pub fn request_close(&self, page: &Webview, projects: &Projects) {
+        let phase = self.lock().phase;
+        match phase {
+            Phase::Idle | Phase::Stopped => close_page(page),
+            Phase::Starting => {
+                self.stop(page);
+            }
+            Phase::Running => self.ask_close(page, projects),
+            Phase::Stopping => {
+                self.request_force(page);
+            }
+        }
+    }
+
+    /// The page is gone, so its project ends without a question.
+    pub fn abandon(&self) {
+        let worker = {
+            let mut state = self.lock();
+            match state.begin_stop() {
+                Ok(worker) => worker,
+                Err(Phase::Stopping) => state.worker.clone(),
+                Err(_) => None,
+            }
+        };
+        if let Some(worker) = worker {
+            worker.force();
+        }
+    }
+
+    fn ask_close(&self, window: &Webview, projects: &Projects) {
         let generation = self.lock().generation;
         match projects.begin_hide(window.label()) {
-            HideWarning::Accepted => hide(window, projects),
+            HideWarning::Accepted => tabs::hide(window),
             HideWarning::Open => {}
             HideWarning::Needed => {
+                tabs::raise(window);
                 let target = window.clone();
                 let lifecycle = self.clone();
-                close_dialog(window, CLOSE_TITLE, WINDOW_CLOSED, &[DialogChoice::KeepRunning, DialogChoice::Stop], move |choice| {
+                close_dialog(window, CLOSE_TITLE, TAB_CLOSED, &[DialogChoice::KeepRunning, DialogChoice::Stop], move |choice| {
                     lifecycle.finish_close(&target, generation, choice);
                 });
             }
@@ -150,7 +182,7 @@ impl Lifecycle {
         let active = state.generation == generation && matches!(state.phase, Phase::Starting | Phase::Running);
         if projects.finish_warning(window.label(), active && choice == DialogChoice::KeepRunning) {
             drop(state);
-            hide(window, &projects);
+            tabs::hide(window);
         } else if active && choice == DialogChoice::Stop && !projects.quitting() {
             drop(state);
             let (lifecycle, target) = (self.clone(), window.clone());
@@ -174,11 +206,7 @@ impl Lifecycle {
             }
             state.force_dialog = true;
         }
-        if let Some(projects) = window.try_state::<Projects>()
-            && let Err(error) = projects.show_if_hidden(window)
-        {
-            eprintln!("Could not show the Collab project window: {error}");
-        }
+        tabs::raise(window);
         let lifecycle = self.clone();
         let project = window.try_state::<Projects>().and_then(|projects| projects.project_name(window.label()));
         let (title, message) = project.map_or_else(
@@ -205,57 +233,15 @@ impl Lifecycle {
     }
 
     pub fn open_paths(&self, window: &Webview, project: io::Result<Option<Paths>>) {
-        let lifecycle = self.clone();
-        let closing_window = window.clone();
-        window.window().on_window_event(move |event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                let phase = lifecycle.lock().phase;
-                match phase {
-                    Phase::Idle | Phase::Stopped => transport::retire(&closing_window),
-                    Phase::Starting => {
-                        api.prevent_close();
-                        lifecycle.stop(&closing_window);
-                    }
-                    Phase::Running => {
-                        api.prevent_close();
-                        if let Some(projects) = closing_window.try_state::<Projects>() {
-                            lifecycle.request_close(&closing_window, &projects);
-                        }
-                    }
-                    Phase::Stopping => {
-                        api.prevent_close();
-                        lifecycle.request_force(&closing_window);
-                    }
-                }
-            }
-            if matches!(event, WindowEvent::Destroyed) {
-                let target = {
-                    let mut state = lifecycle.lock();
-                    match state.begin_stop() {
-                        Ok(target) => target,
-                        Err(Phase::Stopping) => state.worker.clone(),
-                        Err(_) => None,
-                    }
-                };
-                if let Some(target) = target {
-                    target.force();
-                }
-            }
-        });
-
-        self.open_project(window, project);
-    }
-
-    fn open_project(&self, window: &Webview, choice: io::Result<Option<Paths>>) {
-        match choice {
+        match project {
             Ok(Some(paths)) => {
                 if window.try_state::<Projects>().is_none_or(|projects| projects.claim(window, &paths)) {
                     self.start(window, paths);
                 } else {
-                    close_window(window);
+                    close_page(window);
                 }
             }
-            Ok(None) => close_window(window),
+            Ok(None) => close_page(window),
             Err(error) => self.start_failed(window, error),
         }
     }
@@ -339,12 +325,8 @@ impl Lifecycle {
                     let lifecycle = self.clone();
                     window
                         .run_on_main_thread(move || {
-                            if lifecycle.accepts_notice(generation)
-                                && let Some(projects) = target.try_state::<Projects>()
-                                && let Err(error) = projects.show_if_hidden(&target)
-                            {
-                                eprintln!("Could not show the Collab startup page: {error}");
-                                lifecycle.stop(&target);
+                            if lifecycle.accepts_notice(generation) {
+                                tabs::show(&target);
                             }
                         })
                         .map_err(io::Error::other)?;
@@ -352,10 +334,6 @@ impl Lifecycle {
                 Kind::Running => {
                     if let Err(error) = crate::recent::opened(paths) {
                         eprintln!("Could not save the recent Collab project: {error}");
-                    }
-                    // On a first open, the user can move the window before the record exists.
-                    if let Some(keeper) = window.try_state::<Projects>().and_then(|projects| projects.keeper(window.label())) {
-                        keeper.write();
                     }
                     let mut state = self.lock();
                     if state.phase != Phase::Stopping {
@@ -396,6 +374,8 @@ impl Lifecycle {
             // A finished task brings no status, so it has no name to read.
             if event == StatusEvent::Changed {
                 projects.rename(&target, status.name);
+                let working = (!status.working.is_empty()).then_some(Dot::Working);
+                tabs::mark(&target, if status.waiting.is_empty() { working } else { Some(Dot::Waiting) });
             }
             if target.try_state::<Notifications>().is_some()
                 && let Some(name) = projects.project_name(target.label())
@@ -433,7 +413,7 @@ impl Lifecycle {
         release_project(window);
         if !quitting {
             if close {
-                close_window(window);
+                close_page(window);
             } else {
                 show_shell(window);
             }
@@ -457,52 +437,51 @@ fn signal_stop(window: &Webview, worker: Option<Arc<child::Signal>>) {
     }
 }
 
+/// The project's process ends or starts again: nothing works or waits in it.
 fn retire_notices(window: &Webview) {
+    tabs::mark(window, None);
     if window.try_state::<Notifications>().is_some() {
         let target = window.clone();
         let _ = window.run_on_main_thread(move || Notifications::retire(target.app_handle(), target.label()));
     }
 }
 
-pub(crate) fn close_window(window: &Webview) {
+fn close_page(window: &Webview) {
     transport::retire(window);
-    if let Err(error) = tabs::close(window) {
-        eprintln!("Could not close the Collab project window: {error}");
-    }
+    tabs::close(window);
 }
 
 fn show_shell(window: &Webview) {
     let target = window.clone();
     if let Err(error) = window.run_on_main_thread(move || {
-        let projects = target.try_state::<Projects>();
-        if projects.as_ref().is_some_and(|projects| projects.quitting()) {
+        if target.try_state::<Projects>().is_some_and(|projects| projects.quitting()) {
             return;
         }
-        let shown = (|| {
-            if target.url().is_ok_and(|url| url.path() != "/shell.html") {
-                navigate(&target, "shell.html")?;
-            }
-            projects.map_or(Ok(()), |projects| projects.show_if_hidden(&target).map_err(io::Error::other))
-        })();
-        if let Err(error) = shown {
-            eprintln!("Could not show the Collab project window: {error}");
-            close_window(&target);
+        if target.url().is_ok_and(|url| url.path() != "/shell.html")
+            && let Err(error) = navigate(&target, "shell.html")
+        {
+            eprintln!("Could not show why a Collab project stopped: {error}");
+            close_page(&target);
+            return;
         }
+        tabs::show(&target);
     }) {
         eprintln!("Could not show the Collab project shell: {error}");
     }
 }
 
-fn hide(window: &Webview, projects: &Projects) {
-    if let Err(error) = projects.hide(window) {
-        eprintln!("Could not hide the Collab project window: {error}");
-    }
+const CLOSE_TITLE: &str = "Close project tab?";
+const TAB_CLOSED: &str =
+    "If you choose Keep running, members can keep working and using your plan or API credits. Open the project from the Projects list to return.";
+pub(crate) const CLOSE_WINDOW_TITLE: &str = "Close Collab?";
+
+pub(crate) fn window_closed(running: usize) -> String {
+    let projects = if running == 1 { "1 project is running".to_owned() } else { format!("{running} projects are running") };
+    format!("{projects}. If you choose Keep running, members can keep working and using your plan or API credits. Open Collab again to return.")
 }
 
-const CLOSE_TITLE: &str = "Close project window?";
-const WINDOW_CLOSED: &str = "If you choose Keep running, members can keep working and using your plan or API credits. Open Collab again to return.";
 #[cfg(any(test, target_os = "macos"))]
-pub(crate) const STOP_DETAIL: &str = "Collab will stop this project’s members and close its window. Other projects keep running.";
+pub(crate) const STOP_DETAIL: &str = "Collab will stop this project’s members and close its tab. Other projects keep running.";
 const FORCE_TITLE: &str = "Force stop this project?";
 const FORCE_MESSAGE: &str = "Collab will give this project up to five seconds to stop. It will then end the project and its child processes.";
 
@@ -511,6 +490,7 @@ pub(crate) enum DialogChoice {
     Cancel,
     KeepRunning,
     Stop,
+    StopAll,
     Force,
     Discard,
 }
@@ -521,6 +501,7 @@ impl DialogChoice {
             Self::Cancel => "Cancel",
             Self::KeepRunning => "Keep running",
             Self::Stop => "Stop project",
+            Self::StopAll => "Stop projects",
             Self::Force => "Force stop",
             Self::Discard => "Discard changes",
         }
@@ -531,7 +512,7 @@ impl DialogChoice {
         match self {
             Self::Cancel => gtk::ResponseType::Cancel,
             Self::KeepRunning => gtk::ResponseType::Accept,
-            Self::Stop | Self::Force | Self::Discard => gtk::ResponseType::Reject,
+            Self::Stop | Self::StopAll | Self::Force | Self::Discard => gtk::ResponseType::Reject,
         }
     }
 }

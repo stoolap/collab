@@ -1,4 +1,4 @@
-//! App-owned rows for menus that switch between open windows.
+//! App-owned rows for menus that switch between open projects.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -17,11 +17,6 @@ pub(crate) struct Switcher(AtomicBool);
 
 pub(crate) fn row_id(label: &str) -> String {
     format!("{ROW}{label}")
-}
-
-#[cfg(all(test, target_os = "linux"))]
-pub(crate) fn showing(window: &Webview) -> bool {
-    window.state::<Switcher>().0.load(Ordering::Relaxed)
 }
 
 #[tauri::command]
@@ -73,14 +68,12 @@ fn menu(window: &Webview) -> tauri::Result<Menu<tauri::Wry>> {
 
 pub(crate) fn selected(app: &AppHandle, event: MenuEvent) {
     match event.id().as_ref() {
-        PROJECTS => crate::show_project(app, Ok(None)),
+        PROJECTS => crate::show_projects(app),
         OPEN => transport::open_start_action(app, transport::StartAction::OpenProject),
         SSH => transport::open_start_action(app, transport::StartAction::ConnectSsh),
         id => {
-            if let Some(label) = id.strip_prefix(ROW)
-                && let Err(error) = raise(app, label)
-            {
-                eprintln!("Could not raise the Collab window: {error}");
+            if let Some(label) = id.strip_prefix(ROW) {
+                raise(app, label);
             }
         }
     }
@@ -112,11 +105,11 @@ fn menu_text(title: &str, status: &str) -> String {
 }
 
 fn by_opening(rows: &mut [(String, String)]) {
-    // Projects assigns the sequence before it creates a local or remote window.
+    // Projects assigns the sequence before it creates a local or remote page.
     rows.sort_unstable_by_key(|(label, _)| label.rsplit_once('-').and_then(|(_, number)| number.parse::<u64>().ok()).unwrap_or(u64::MAX));
 }
 
-pub(crate) fn raise(app: &AppHandle, label: &str) -> tauri::Result<()> {
+pub(crate) fn raise(app: &AppHandle, label: &str) {
     let projects = app.state::<Projects>();
     if !projects.quitting()
         && let Some(window) = tabs::page(app, label)
@@ -124,9 +117,8 @@ pub(crate) fn raise(app: &AppHandle, label: &str) -> tauri::Result<()> {
             || projects.open_addresses().iter().any(|address| address == label)
             || remote::open_windows(app).iter().any(|(remote, _, _)| remote == label))
     {
-        projects.focus(&window)?;
+        tabs::raise(&window);
     }
-    Ok(())
 }
 
 #[cfg(test)]

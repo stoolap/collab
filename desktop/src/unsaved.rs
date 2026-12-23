@@ -10,9 +10,10 @@ use tauri::{AppHandle, Manager, Webview};
 
 use crate::lifecycle::{DialogChoice, close_dialog};
 use crate::projects::Projects;
+use crate::tabs;
 
 pub(crate) const TITLE: &str = "Discard unsaved changes?";
-/// A page that hangs cannot keep its window open for longer.
+/// A page that hangs cannot keep its tab open for longer.
 const LIMIT: Duration = Duration::from_secs(1);
 /// The page answers with one bit: whether it would ask before it goes away.
 const CHECK: &str = "!window.dispatchEvent(new Event('beforeunload', { cancelable: true }))";
@@ -38,10 +39,10 @@ pub(crate) fn guard(app: &AppHandle, key: &str, windows: Vec<Webview>, end: impl
                     }
                 }
             };
+            // A page can close while the others answer.
+            let unsaved: Vec<_> = unsaved.into_iter().filter(|page| tabs::page(&ui, page.label()).is_some()).collect();
             let Some(window) = unsaved.first() else { return finish(true) };
-            if let Err(error) = ui.state::<Projects>().focus(window) {
-                eprintln!("Could not raise the Collab window with unsaved changes: {error}");
-            }
+            tabs::raise(window);
             close_dialog(window, TITLE, &message(unsaved.len()), &[DialogChoice::Discard], move |choice| finish(choice == DialogChoice::Discard));
         });
     });
@@ -49,12 +50,12 @@ pub(crate) fn guard(app: &AppHandle, key: &str, windows: Vec<Webview>, end: impl
 
 fn message(windows: usize) -> String {
     match windows {
-        1 => "This window has unsaved changes. They will be lost.".into(),
-        _ => format!("{windows} windows have unsaved changes. They will be lost."),
+        1 => "This tab has unsaved changes. They will be lost.".into(),
+        _ => format!("{windows} tabs have unsaved changes. They will be lost."),
     }
 }
 
-/// The windows whose page holds unsaved text. It waits for the pages, so not on the app thread.
+/// The pages that hold unsaved text. It waits for the pages, so not on the app thread.
 pub(crate) fn unsaved(windows: Vec<Webview>) -> Vec<Webview> {
     let (send, answers) = channel();
     let asked = windows

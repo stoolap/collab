@@ -21,16 +21,19 @@ mod round_trip_tests;
 mod ssh_cases;
 #[path = "start_button_cases.rs"]
 mod start_button_cases;
+#[path = "tab_cases.rs"]
+mod tab_cases;
 #[path = "terminal_cli_cases.rs"]
 mod terminal_cli_cases;
 #[path = "update_cases.rs"]
 mod update_cases;
 
-/// What the person sees of a page. `Webview` has its own `show`, `hide`, `close` and `set_size`,
-/// which act on the page inside its window, so the cases call `window()` for those.
+/// What the person sees of a page.
 trait Shown {
     fn title(&self) -> tauri::Result<String>;
+    /// Whether the page has a tab in the open window.
     fn is_visible(&self) -> tauri::Result<bool>;
+    fn is_front(&self) -> bool;
 }
 
 impl Shown for Webview {
@@ -39,8 +42,41 @@ impl Shown for Webview {
     }
 
     fn is_visible(&self) -> tauri::Result<bool> {
-        self.window().is_visible()
+        Ok(tabs::in_row(self) && self.window().is_visible()?)
     }
+
+    fn is_front(&self) -> bool {
+        tabs::front(self.app_handle()).is_some_and(|page| page.label() == self.label())
+    }
+}
+
+/// The tab row draws `condition`. In it, `NAMES` is the text of the tabs and `FRONT` the one in front.
+#[track_caller]
+fn row_shows(app: &tauri::AppHandle, marker: &str, condition: &str) {
+    let condition = condition
+        .replace("NAMES", "[...document.querySelectorAll('.tab-name')].map(name => name.textContent).join('|')")
+        .replace("FRONT", "document.querySelector('.tab[data-front] .tab-name')?.textContent");
+    page_shows(&app.get_webview("tabs").unwrap(), marker, &condition);
+}
+
+/// The person presses the tab's close button.
+fn close_tab(page: &Webview) {
+    let target = page.clone();
+    page.run_on_main_thread(move || Projects::close_tab(&target)).unwrap();
+}
+
+/// The person presses the window's close button.
+fn close_window(app: &tauri::AppHandle) {
+    app.get_window(tabs::window::LABEL).unwrap().close().unwrap();
+}
+
+/// The person presses `+`. Return the list once it shows its projects.
+fn new_list(app: &tauri::AppHandle, marker: &str) -> Webview {
+    crate::show_projects(app);
+    until(|| app.state::<Projects>().chooser(app).is_some_and(|list| list.is_front()));
+    let list = app.state::<Projects>().chooser(app).unwrap();
+    page_shows(&list, marker, "typeof busy !== 'undefined' && !busy && document.getElementById('app-version').textContent !== ''");
+    list
 }
 
 #[test]
@@ -55,7 +91,10 @@ fn the_shell_centers_status_and_wraps_long_errors() {
     let lifecycle = Lifecycle::default();
     let shell = lifecycle.clone();
     let app = transport::builder(tauri::Builder::default().any_thread())
-        .setup(move |app| transport::worker_window(app, "main", shell, None).map(|_| ()).map_err(Into::into))
+        .setup(move |app| {
+            tabs::raise(&transport::worker_page(app.handle(), "main", shell)?);
+            Ok(())
+        })
         .build(tauri::tauri_build_context!())
         .unwrap();
     let (send, result) = channel();
@@ -205,7 +244,7 @@ fn run_window_test(test: &str, case_dir: &Path, home: &Path, tools: &Path, proje
 fn reopen(app: &tauri::AppHandle, root: &Path) {
     let ui = app.clone();
     let root = root.to_owned();
-    app.run_on_main_thread(move || ui.state::<Projects>().open(&ui, Ok(Some(root))).unwrap()).unwrap();
+    app.run_on_main_thread(move || drop(ui.state::<Projects>().open(&ui, Ok(Some(root))).unwrap())).unwrap();
 }
 
 fn warning_dialog(app: &tauri::AppHandle, response: Option<gtk::ResponseType>) -> bool {

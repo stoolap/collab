@@ -72,12 +72,12 @@ fn a_lost_connection_keeps_unsaved_text_and_loads_nothing() {
         assert_eq!(foreign.accept().unwrap_err().kind(), io::ErrorKind::WouldBlock);
         drop(foreign);
         window.eval("window.from = Infinity").unwrap();
-        // `Reconnect` opens a new window, and the text stays in this one.
+        // `Reconnect` opens a new tab, and the text stays in this one.
         window.eval("location.href = 'collab-reconnect://group/'").unwrap();
         until(|| addresses(app).iter().any(|new| new.label() != window.label() && new.is_visible().unwrap()));
         let again = addresses(app).into_iter().find(|new| new.label() != window.label()).unwrap();
         page_shows(&again, "again", &format!("JSON.stringify(codes) === '[\"{CODE}\"]'"));
-        server.ends(|| again.window().close().unwrap());
+        server.ends(|| close_tab(&again));
         assert!(!project_dialog(app, crate::unsaved::TITLE, None));
         // The page cannot load again, so it asks before its text goes.
         window.eval("location.reload()").unwrap();
@@ -92,10 +92,10 @@ fn a_lost_connection_keeps_unsaved_text_and_loads_nothing() {
 }
 
 #[test]
-fn ssh_ends_with_its_window() {
-    run_ssh("lifecycle::tests::ssh_cases::ssh_ends_with_its_window", |app, start, server| {
+fn ssh_ends_with_its_tab() {
+    run_ssh("lifecycle::tests::ssh_cases::ssh_ends_with_its_tab", |app, start, server| {
         let window = remote_window(app, start, server);
-        server.ends(|| window.window().close().unwrap());
+        server.ends(|| close_tab(&window));
         app.exit(0);
     });
 }
@@ -109,10 +109,17 @@ fn ssh_ends_with_quit() {
 }
 
 #[test]
-fn ssh_ends_with_its_dialog_and_with_the_start_window() {
-    run_ssh("lifecycle::tests::ssh_cases::ssh_ends_with_its_dialog_and_with_the_start_window", |app, start, server| {
+fn ssh_ends_with_its_dialog_and_with_the_projects_tab() {
+    run_ssh("lifecycle::tests::ssh_cases::ssh_ends_with_its_dialog_and_with_the_projects_tab", |app, start, server| {
         server.group_in("first", PAGE, json!({ "web": true, "connected": true }));
+        // A question that comes while another tab is in front waits in the list.
+        let (orders, _) = super::tab_cases::project(app, "orders");
         type_host(start, "trial");
+        step(start, "host_key");
+        assert!(orders.is_front(), "the question took the front");
+        tabs::raise(start);
+        app.state::<Projects>().release(&orders);
+        tabs::close(&orders);
         step(start, "host_key");
         server.leaves_nothing(|| start.eval("document.getElementById('ssh-cancel').click()").unwrap());
         page_shows(start, "cancelled", CLOSED);
@@ -124,8 +131,8 @@ fn ssh_ends_with_its_dialog_and_with_the_start_window() {
         type_host(start, "trial");
         step(start, "groups");
         assert!(addresses(app).is_empty());
-        // The app ends with its last window.
-        server.ends(|| start.window().close().unwrap());
+        // A list that is alone closes the window, and with no local project the app ends.
+        server.ends(|| close_tab(start));
     });
 }
 
@@ -234,7 +241,7 @@ fn failed(start: &Webview, marker: &str, text: &str) {
     screenshot(start, marker, &shown);
 }
 
-/// The group's page in a window of its own, through the dialog.
+/// The group's page in the place of the list, through the dialog.
 fn remote_window(app: &tauri::AppHandle, start: &Webview, server: &Server) -> Webview {
     server.known();
     server.group_in("first", PAGE, json!({ "web": true, "connected": false }));
@@ -242,7 +249,7 @@ fn remote_window(app: &tauri::AppHandle, start: &Webview, server: &Server) -> We
     step(start, "groups");
     start.eval("document.querySelector('#ssh-groups button').click()").unwrap();
     let window = opened(app);
-    page_shows(start, "ssh-opened", CLOSED);
+    until(|| app.state::<Projects>().chooser(app).is_none());
     window
 }
 
@@ -306,7 +313,7 @@ fn open_case(app: &tauri::AppHandle, start: &Webview, server: &Server) {
     let row = |name: &str| format!("[...document.querySelectorAll('#ssh-groups button')].find(row => row.textContent.startsWith('{name}'))");
     start.eval(format!("{}.click()", row("collab"))).unwrap();
     let window = opened(app);
-    page_shows(start, "ssh-closed", &format!("{CLOSED} && document.getElementById('ssh-secret').value === ''"));
+    until(|| window.is_front() && app.state::<Projects>().chooser(app).is_none());
     assert_eq!(window.title().unwrap(), "collab — trial");
     assert_eq!(crate::switcher::rows(app), [(window.label().to_owned(), "collab — trial — Connected".to_owned())]);
     page_shows(&window, "ssh-paired", &format!("JSON.stringify(codes) === '[\"{CODE}\"]'"));
@@ -332,13 +339,12 @@ fn open_case(app: &tauri::AppHandle, start: &Webview, server: &Server) {
 
     const ROW: &str = "document.querySelector('#host-rows .project-row')";
     let listed = format!("{ROW}?.textContent.includes('trial') && {ROW}.textContent.includes({})", json!(folder));
+    let start = &new_list(app, "list-beside-ssh");
     page_shows(start, "ssh-row", &listed);
-    // The window is still connected, so its row raises it.
-    window.window().hide().unwrap();
+    // The tab is still connected, so its row raises it.
     screenshot(start, "ssh-row", &listed);
     start.eval(format!("{ROW}.click()")).unwrap();
-    until(|| window.is_visible().unwrap());
-    page_shows(start, "ssh-raised", CLOSED);
+    until(|| window.is_front() && app.state::<Projects>().chooser(app).is_none());
 
     server.ends(|| server.kill_ssh());
     page_shows(&window, "ssh-lost", LOST);
@@ -356,18 +362,22 @@ fn open_case(app: &tauri::AppHandle, start: &Webview, server: &Server) {
 
     // Reconnect asks ssh's question again and opens the same group on the same port.
     window.eval("document.getElementById('connection-reload').click()").unwrap();
+    until(|| app.state::<Projects>().chooser(app).is_some_and(|list| list.is_front()));
+    let start = &app.state::<Projects>().chooser(app).unwrap();
     step(start, "secret");
     answer(start, PHRASE);
     until(|| matches!(&addresses(app)[..], [new] if new.label() != window.label() && new.is_visible().unwrap()));
     let window = addresses(app).remove(0);
     page_shows(&window, "ssh-again", &format!("JSON.stringify(codes) === '[\"{CODE}\"]'"));
     assert_eq!(window.url().unwrap().port(), Some(port));
-    page_shows(start, "ssh-again-closed", CLOSED);
+    until(|| app.state::<Projects>().chooser(app).is_none());
 
+    let start = &new_list(app, "list-to-remove");
+    page_shows(start, "ssh-row-again", &listed);
     start.eval("document.querySelector('#host-rows .remove-project').click()").unwrap();
     page_shows(start, "ssh-removed", "document.getElementById('saved-hosts').hidden");
     assert!(saved().is_empty() && addresses(app).len() == 1);
-    server.ends(|| window.window().close().unwrap());
+    server.ends(|| close_tab(&window));
     for secret in [CODE, PHRASE] {
         assert!(!server.holds(secret), "{secret} is in a file");
     }

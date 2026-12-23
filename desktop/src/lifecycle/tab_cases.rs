@@ -1,0 +1,516 @@
+//! The one window: its row of tabs, and what each close does.
+//! The projects have no process here: the case ends them itself.
+
+use collab::app::{StatusEvent, WaitKind, Waiting};
+
+use super::address_cases::{addresses, enter, opened, page, run, site};
+use super::*;
+
+const CANCEL: Option<gtk::ResponseType> = Some(gtk::ResponseType::Cancel);
+const KEEP: Option<gtk::ResponseType> = Some(gtk::ResponseType::Accept);
+const STOP: Option<gtk::ResponseType> = Some(gtk::ResponseType::Reject);
+
+/// Run `act` on the main thread and wait for its answer.
+fn on_main<T: Send + 'static>(app: &tauri::AppHandle, act: impl FnOnce(&tauri::AppHandle) -> T + Send + 'static) -> T {
+    let (send, answer) = channel();
+    let ui = app.clone();
+    app.run_on_main_thread(move || send.send(act(&ui)).unwrap()).unwrap();
+    answer.recv_timeout(Duration::from_secs(5)).unwrap()
+}
+
+/// A running project named `name`, in the last tab and in front.
+pub(super) fn project(app: &tauri::AppHandle, name: &str) -> (Webview, Lifecycle) {
+    let root = collab::platform::paths::collab_home().unwrap().join("work").join(name);
+    fs::create_dir_all(&root).unwrap();
+    let label = format!("project-of-{name}");
+    let made = on_main(app, move |app| {
+        let lifecycle = Lifecycle::default();
+        let page = transport::worker_page(app, &label, lifecycle.clone()).unwrap();
+        assert!(app.state::<Projects>().claim(&page, &Paths::for_dir(&root).unwrap()));
+        lifecycle.lock().phase = Phase::Running;
+        tabs::raise(&page);
+        (page, lifecycle)
+    });
+    page_shows(&made.0, "project-ready", "document.getElementById('connection-message')");
+    made
+}
+
+/// The process of a project that was asked to stop ends.
+fn end(page: &Webview, lifecycle: &Lifecycle) {
+    until(|| lifecycle.lock().phase == Phase::Stopping);
+    lifecycle.finish(page, Ok(()));
+}
+
+fn list(app: &tauri::AppHandle) -> Option<Webview> {
+    app.state::<Projects>().chooser(app)
+}
+
+fn list_alone(app: &tauri::AppHandle) -> bool {
+    list(app).is_some_and(|list| tabs::alone(&list) && list.is_front())
+}
+
+fn row(app: &tauri::AppHandle) -> Webview {
+    app.get_webview("tabs").unwrap()
+}
+
+/// Press an element of the row as the mouse does.
+fn press(app: &tauri::AppHandle, element: &str) {
+    row(app)
+        .eval(format!(
+            "(part => ['mousedown', 'mouseup', 'click'].forEach(kind =>
+                part.dispatchEvent(new MouseEvent(kind, {{ bubbles: true, cancelable: true, detail: 1 }}))))({element})"
+        ))
+        .unwrap();
+}
+
+fn tab(name: &str, part: &str) -> String {
+    format!("[...document.querySelectorAll('.tab')].find(tab => tab.querySelector('.tab-name').textContent === '{name}').querySelector('{part}')")
+}
+
+fn window_open(app: &tauri::AppHandle) -> bool {
+    app.get_window(tabs::window::LABEL).unwrap().is_visible().unwrap()
+}
+
+pub(super) fn dark(page: &Webview) {
+    if std::env::var("COLLAB_DESKTOP_SHOT_THEME").as_deref() == Ok("dark") {
+        page.eval("for (let i = 0; i < 3 && !collabTheme.snapshot().dark; i++) collabTheme.advance()").unwrap();
+    }
+}
+
+#[test]
+fn a_press_on_a_tab_or_the_plus_button_changes_the_page_in_front() {
+    run("lifecycle::tests::tab_cases::a_press_on_a_tab_or_the_plus_button_changes_the_page_in_front", 0, |app, start| {
+        page_shows(start, "tabs-start", "!document.getElementById('project-empty').hidden");
+        dark(start);
+        row_shows(app, "one-tab", "NAMES === 'Projects' && FRONT === 'Projects' &&document.querySelector('.tab-close').hidden");
+        screenshot(start, "tabs-one", "true");
+        let (orders, _) = project(app, "orders");
+        let (website, _) = project(app, "website");
+        row_shows(
+            app,
+            "three-tabs",
+            "NAMES === 'Projects|orders|website' && FRONT === 'website' && document.querySelectorAll('.tab-close:not([hidden])').length === 1
+             && [...document.querySelectorAll('.tab')].every(tab => tab.offsetWidth === 210)",
+        );
+
+        press(app, &tab("orders", "[role=tab]"));
+        until(|| orders.is_front());
+        assert_eq!(orders.window().title().unwrap(), "orders");
+        assert_eq!(on_main(app, shown_pages), [orders.label()], "two pages are drawn, or none");
+        press(app, "document.getElementById('new-tab')");
+        until(|| start.is_front());
+        press(app, "document.getElementById('new-tab')");
+        row_shows(app, "still-three-tabs", "NAMES === 'Projects|orders|website' && FRONT === 'Projects'");
+        assert_eq!(start.window().title().unwrap(), "Collab");
+
+        // Two fast presses keep their order.
+        let (send, turns) = channel();
+        for turn in 0..100 {
+            let send = send.clone();
+            tabs::later(app, move |_| send.send(turn).unwrap());
+        }
+        let ran: Vec<i32> = (0..100).map(|_| turns.recv_timeout(Duration::from_secs(5)).unwrap()).collect();
+        assert!(ran.is_sorted(), "{ran:?}");
+
+        press(app, &tab("Projects", ".tab-close"));
+        until(|| list(app).is_none());
+        assert!(orders.is_front(), "the next tab did not come to the front");
+        // A late answer asks for the page that closed.
+        tabs::raise(start);
+        tabs::show(start);
+        on_main(app, |_| ());
+        assert!(orders.is_front(), "a closed page took the front");
+        assert_eq!(on_main(app, shown_pages), [orders.label()]);
+        press(app, "document.getElementById('new-tab')");
+        until(|| list(app).is_some_and(|list| list.is_front()));
+        row_shows(app, "list-is-last", "NAMES === 'orders|website|Projects'");
+        app.state::<Projects>().release(&orders);
+        app.state::<Projects>().release(&website);
+        app.exit(0);
+    });
+}
+
+#[test]
+fn a_folder_opens_in_the_place_of_the_list_and_its_error_stays_in_the_list() {
+    run("lifecycle::tests::tab_cases::a_folder_opens_in_the_place_of_the_list_and_its_error_stays_in_the_list", 0, |app, start| {
+        page_shows(start, "folder-start", "!document.getElementById('project-empty').hidden");
+        let from_list = |start: &Webview, root: PathBuf| {
+            let start = start.clone();
+            on_main(app, move |app| app.state::<Projects>().open_from(app, &start, root).map_err(|error| error.to_string()))
+        };
+        let work = collab::platform::paths::collab_home().unwrap().join("work");
+        let error = from_list(start, work.join("gone")).unwrap_err();
+        start.eval(format!("showProblem({})", serde_json::json!(error))).unwrap();
+        page_shows(
+            start,
+            "folder-error",
+            &format!(
+                "!document.getElementById('projects-error').hidden && document.getElementById('projects-error').textContent === {}",
+                serde_json::json!(error)
+            ),
+        );
+        assert!(list_alone(app));
+
+        // An open project comes to the front from the list, and the list closes.
+        let (orders, _) = project(app, "orders");
+        let (website, _) = project(app, "website");
+        tabs::raise(start);
+        from_list(start, work.join("orders")).unwrap();
+        until(|| orders.is_front() && list(app).is_none());
+        row_shows(app, "no-second-tab", "NAMES === 'orders|website'");
+        app.state::<Projects>().release(&orders);
+        app.state::<Projects>().release(&website);
+        app.exit(0);
+    });
+}
+
+#[test]
+fn the_row_keeps_its_page_and_its_buttons_and_opens_no_menu() {
+    run("lifecycle::tests::tab_cases::the_row_keeps_its_page_and_its_buttons_and_opens_no_menu", 0, |app, start| {
+        page_shows(start, "row-start", "!document.getElementById('project-empty').hidden");
+        let (orders, _) = project(app, "orders");
+        row_shows(app, "row-ready", "NAMES === 'Projects|orders'");
+        let row = row(app);
+        // A redraw between the press and the release must not take the button away.
+        row.eval("window.kept = [...document.querySelectorAll('.tab')]").unwrap();
+        tabs::mark(&orders, Some(Dot::Working));
+        row_shows(app, "row-kept", "document.querySelector('[data-dot=working]') && kept.every((tab, i) => tab === document.querySelectorAll('.tab')[i])");
+        // Only the main button acts, and `✕` waits for the release.
+        row.eval(format!(
+            "{}.dispatchEvent(new MouseEvent('mousedown', {{ button: 2, bubbles: true, cancelable: true }}));
+             {}.dispatchEvent(new MouseEvent('mousedown', {{ button: 0, bubbles: true, cancelable: true }}));",
+            tab("Projects", "[role=tab]"),
+            tab("orders", ".tab-close")
+        ))
+        .unwrap();
+        row_shows(
+            app,
+            "row-no-menu",
+            "['#drag', '#new-tab', '.tab-name'].every(part => !document.querySelector(part).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })))",
+        );
+        // A dropped file or link is a navigation to it.
+        row.eval("location.href = '/projects.html'").unwrap();
+        row.eval("location.href = 'file:///etc/hostname'").unwrap();
+        row_shows(app, "row-still-here", "FRONT === 'orders'");
+        assert!(orders.is_front() && !warning_dialog(app, None));
+        app.state::<Projects>().release(&orders);
+        app.exit(0);
+    });
+}
+
+/// The pages that GTK draws, without the row.
+fn shown_pages(app: &tauri::AppHandle) -> Vec<String> {
+    use gtk::prelude::*;
+    let (send, seen) = channel();
+    for page in tabs::pages(app) {
+        let (send, label) = (send.clone(), page.label().to_owned());
+        page.with_webview(move |view| {
+            if view.inner().is_visible() {
+                send.send(label).unwrap();
+            }
+        })
+        .unwrap();
+    }
+    drop(send);
+    seen.iter().collect()
+}
+
+#[test]
+fn the_row_shows_the_state_of_each_project_and_ten_tabs_fit() {
+    run("lifecycle::tests::tab_cases::the_row_shows_the_state_of_each_project_and_ten_tabs_fit", 0, |app, start| {
+        page_shows(start, "dots-start", "!document.getElementById('project-empty').hidden");
+        dark(start);
+        let (orders, orders_life) = project(app, "orders");
+        let (website, _) = project(app, "website");
+        let dot = |name: &str| format!("({})", tab(name, ".tab-dot"));
+        tabs::mark(&orders, Some(Dot::Waiting));
+        tabs::mark(&website, Some(Dot::Working));
+        let marked = format!(
+            "{}.dataset.dot === 'waiting' && {}.dataset.dot === 'working' && {}.hidden && {}.getAttribute('aria-label') === 'orders, waiting for you'",
+            dot("orders"),
+            dot("website"),
+            dot("Projects"),
+            tab("orders", "[role=tab]")
+        );
+        row_shows(app, "dots", &marked);
+        screenshot(&website, "tabs-three", "true");
+        // The dot goes with the process.
+        orders_life.lock().phase = Phase::Stopping;
+        orders_life.finish(&orders, Err(io::Error::other("The fixture failed")));
+        row_shows(app, "dot-ended", &format!("{}.hidden", dot("orders")));
+        assert!(website.is_front() && orders.is_visible().unwrap(), "an error took the front");
+        tabs::raise(&orders);
+        page_shows(&orders, "error-in-its-tab", "document.getElementById('connection-message')?.textContent === 'The fixture failed'");
+
+        let more: Vec<_> = (4..=10).map(|i| project(app, &format!("a-longer-project-name-{i}")).0).collect();
+        row_shows(
+            app,
+            "ten-tabs",
+            "document.querySelectorAll('.tab').length === 10 && document.documentElement.scrollWidth <= innerWidth
+             && [...document.querySelectorAll('.tab, #new-tab')].every(part => { const box = part.getBoundingClientRect(); return box.width >= 24 && box.left >= 0 && box.right <= innerWidth; })",
+        );
+        // The fill under the pointer touches neither the tab's edge nor the page.
+        row_shows(
+            app,
+            "button-room",
+            "(() => { const [tab, close, plus] = ['.tab[data-front]', '.tab[data-front] .tab-close', '#new-tab'].map(part => document.querySelector(part).getBoundingClientRect());
+             return [tab.right - close.right, close.top - tab.top, tab.bottom - close.bottom].every(room => Math.abs(room - 6) < 0.1) && close.width === 20
+                && [plus.left - tab.right, plus.top - tab.top, tab.bottom - plus.bottom].every(room => Math.abs(room - 4) < 0.1) && plus.width === 24; })()",
+        );
+        screenshot(more.last().unwrap(), "tabs-ten", "true");
+        more.iter().chain([&website]).for_each(|page| app.state::<Projects>().release(page));
+        app.exit(0);
+    });
+}
+
+#[test]
+fn only_the_shown_page_is_in_the_window_after_a_tab_change_and_a_resize() {
+    run("lifecycle::tests::tab_cases::only_the_shown_page_is_in_the_window_after_a_tab_change_and_a_resize", 0, |app, start| {
+        page_shows(start, "bounds-start", "!document.getElementById('project-empty').hidden");
+        let (orders, _) = project(app, "orders");
+        let window = orders.window();
+        // `kept` is the window's size when the other page was last in front.
+        let fills = |page: &Webview, marker: &str, other: &Webview, kept: tauri::PhysicalSize<u32>| {
+            until(|| page.is_front());
+            let size = window.inner_size().unwrap();
+            let height = size.height - tabs::HEIGHT as u32;
+            let below_row = |size: tauri::PhysicalSize<u32>| tauri::LogicalSize::new(f64::from(size.width), f64::from(size.height) - tabs::HEIGHT);
+            until(|| tabs::framed(page) == (tauri::LogicalPosition::new(0.0, tabs::HEIGHT).into(), below_row(size)));
+            let (at, away) = tabs::framed(other);
+            assert_eq!(away, below_row(kept), "{marker}: the hidden page has another size");
+            let right = at.to_logical::<f64>(1.0).x + away.width;
+            assert!(right <= 0.0, "{marker}: the hidden page ends at {right}");
+            page_shows(page, marker, &format!("innerWidth === {} && innerHeight === {height}", size.width));
+            row_shows(app, marker, &format!("innerWidth === {} && innerHeight === {}", size.width, tabs::HEIGHT));
+            assert_eq!(on_main(app, shown_pages), [page.label()], "{marker}: {} is in the window", other.label());
+        };
+        let first = window.inner_size().unwrap();
+        fills(&orders, "bounds-made", start, first);
+        tabs::raise(start);
+        fills(start, "bounds-changed", &orders, first);
+        let small = tauri::PhysicalSize::new(720, 500);
+        window.set_size(small).unwrap();
+        until(|| window.inner_size().unwrap() == small);
+        fills(start, "bounds-resized", &orders, first);
+        tabs::raise(&orders);
+        fills(&orders, "bounds-resized-behind", start, small);
+        // Fullscreen needs a window manager, and this screen has none. The pages only get its new size.
+        let full = *window.current_monitor().unwrap().unwrap().size();
+        window.set_size(full).unwrap();
+        until(|| window.inner_size().unwrap() == full);
+        fills(&orders, "bounds-screen", start, small);
+        tabs::raise(start);
+        fills(start, "bounds-screen-changed", &orders, full);
+        app.state::<Projects>().release(&orders);
+        app.exit(0);
+    });
+}
+
+#[test]
+fn a_closed_tab_keeps_its_project_and_draft_or_stops_only_that_project() {
+    run("lifecycle::tests::tab_cases::a_closed_tab_keeps_its_project_and_draft_or_stops_only_that_project", 0, |app, start| {
+        page_shows(start, "close-start", "!document.getElementById('project-empty').hidden");
+        let (orders, orders_life) = project(app, "orders");
+        let (website, website_life) = project(app, "website");
+        tabs::close(start);
+        orders.eval("document.body.dataset.draft = 'a composer draft'").unwrap();
+        assert!(!suspended(&orders) && !suspended(&website), "a tab behind gets no updates");
+
+        press(app, &tab("website", ".tab-close"));
+        until(|| warning_dialog(app, CANCEL));
+        assert!(website.is_front() && website_life.is_running());
+        tabs::raise(&orders);
+        until(|| orders.is_front());
+        press(app, &tab("orders", ".tab-close"));
+        until(|| warning_dialog(app, KEEP));
+        until(|| !orders.is_visible().unwrap());
+        assert!(website.is_front() && orders_life.is_running() && suspended(&orders));
+        // The question comes once. The last tab gives its place to the list, and the window stays.
+        press(app, &tab("website", ".tab-close"));
+        until(|| list_alone(app));
+        assert!(window_open(app) && website_life.is_running());
+
+        crate::switcher::raise(app, orders.label());
+        until(|| orders.is_front() && !suspended(&orders));
+        page_shows(&orders, "draft-kept", "document.body.dataset.draft === 'a composer draft'");
+        app.run_on_main_thread({
+            let (orders, life) = (orders.clone(), orders_life.clone());
+            move || life.finish_close(&orders, 0, DialogChoice::Stop)
+        })
+        .unwrap();
+        end(&orders, &orders_life);
+        until(|| tabs::page(app, orders.label()).is_none());
+        assert!(website_life.is_running() && list_alone(app));
+        app.state::<Projects>().release(&website);
+        app.exit(0);
+    });
+}
+
+fn suspended(page: &Webview) -> bool {
+    transport::is_suspended(page)
+}
+
+#[test]
+fn the_window_asks_once_for_all_projects_and_hides_with_its_tabs() {
+    run("lifecycle::tests::tab_cases::the_window_asks_once_for_all_projects_and_hides_with_its_tabs", 0, |app, start| {
+        page_shows(start, "window-start", "!document.getElementById('project-empty').hidden");
+        let asks = |text: &str, answer| until(|| project_dialog_text(app, CLOSE_WINDOW_TITLE, Some(text.into()), answer));
+        let (orders, orders_life) = project(app, "orders");
+        close_window(app);
+        asks("1 project is running.", CANCEL);
+        assert!(window_open(app) && orders_life.is_running());
+
+        // A project without a tab counts too.
+        let (website, website_life) = project(app, "website");
+        tabs::hide(&website);
+        enter(start, &site(page));
+        let remote = opened(app);
+        until(|| list(app).is_none());
+        close_window(app);
+        asks("2 projects are running.", KEEP);
+        until(|| !window_open(app));
+        assert!(suspended(&orders) && suspended(&website) && orders_life.is_running() && website_life.is_running());
+        page_shows(&remote, "remote-lives", "document.getElementById('remote')");
+
+        // It returns as it was, and the answer holds for this run.
+        on_main(app, crate::show_window);
+        until(|| window_open(app) && !suspended(&orders));
+        assert!(suspended(&website) && remote.is_front());
+        row_shows(app, "window-back", "document.querySelectorAll('.tab').length === 2");
+        close_window(app);
+        until(|| !window_open(app));
+
+        // A notification brings the window back with its own tab. A tab behind another one notifies too.
+        for (page, name) in [(&website, "website"), (&orders, "orders")] {
+            let waiting = [Waiting { kind: WaitKind::Question, key: 1, member: "alice".into(), text: "Fixture".into() }];
+            let target = page.clone();
+            let id = on_main(app, move |app| {
+                crate::notices::Notifications::change(&target, 0, name, StatusEvent::Changed, &waiting);
+                crate::notices::Notifications::notice_of(app, target.label()).expect("a project that no one sees showed no notice")
+            });
+            on_main(app, move |app| crate::notices::Notifications::activate(app, id));
+            until(|| window_open(app) && page.is_front() && !suspended(page));
+        }
+
+        // `Stop projects` quits: it stops both.
+        app.run_on_main_thread({
+            let app = app.clone();
+            move || Projects::quit(&app)
+        })
+        .unwrap();
+        end(&orders, &orders_life);
+        end(&website, &website_life);
+    });
+}
+
+#[test]
+fn stop_projects_asks_for_unsaved_editor_changes_once_and_then_stops_every_project() {
+    run("lifecycle::tests::tab_cases::stop_projects_asks_for_unsaved_editor_changes_once_and_then_stops_every_project", 0, |app, start| {
+        page_shows(start, "stop-start", "!document.getElementById('project-empty').hidden");
+        let (orders, orders_life) = project(app, "orders");
+        let (website, website_life) = project(app, "website");
+        edit(&orders);
+        edit(&website);
+        close_window(app);
+        until(|| project_dialog_text(app, CLOSE_WINDOW_TITLE, Some("2 projects are running.".into()), STOP));
+        until(|| project_dialog_text(app, unsaved::TITLE, Some("2 tabs have".into()), CANCEL));
+        until(|| !project_dialog(app, unsaved::TITLE, None));
+        assert!(orders_life.is_running() && website_life.is_running() && window_open(app));
+        close_window(app);
+        until(|| project_dialog(app, CLOSE_WINDOW_TITLE, STOP));
+        until(|| project_dialog(app, unsaved::TITLE, STOP));
+        end(&orders, &orders_life);
+        end(&website, &website_life);
+    });
+}
+
+#[test]
+fn a_hidden_window_comes_back_for_its_remote_tabs_when_the_last_project_ends() {
+    run("lifecycle::tests::tab_cases::a_hidden_window_comes_back_for_its_remote_tabs_when_the_last_project_ends", 0, |app, start| {
+        page_shows(start, "hidden-start", "!document.getElementById('project-empty').hidden");
+        let (orders, life) = project(app, "orders");
+        enter(start, &site(page));
+        let remote = opened(app);
+        until(|| list(app).is_none());
+        tabs::raise(&orders);
+        close_window(app);
+        until(|| project_dialog(app, CLOSE_WINDOW_TITLE, KEEP));
+        until(|| !window_open(app));
+        life.lock().phase = Phase::Stopping;
+        end(&orders, &life);
+        until(|| window_open(app) && remote.is_front());
+        let asks_focus = |app: &tauri::AppHandle| app.get_window(tabs::window::LABEL).unwrap().gtk_window().unwrap().gets_focus_on_map();
+        assert!(!on_main(app, asks_focus), "the window takes the focus from another app");
+        on_main(app, |app| assert!(tabs::window::raise(app)));
+        assert!(on_main(app, asks_focus), "the person asked for the window");
+        // No local project is left, so the close asks nothing and ends the app.
+        close_window(app);
+    });
+}
+
+#[test]
+fn a_hidden_window_without_remote_tabs_ends_the_app_with_its_last_project() {
+    run("lifecycle::tests::tab_cases::a_hidden_window_without_remote_tabs_ends_the_app_with_its_last_project", 0, |app, start| {
+        page_shows(start, "hidden-start", "!document.getElementById('project-empty').hidden");
+        let (orders, life) = project(app, "orders");
+        close_window(app);
+        until(|| project_dialog(app, CLOSE_WINDOW_TITLE, KEEP));
+        until(|| !window_open(app));
+        life.lock().phase = Phase::Stopping;
+        end(&orders, &life);
+    });
+}
+
+#[test]
+fn a_stop_question_keeps_its_project_when_the_tab_in_front_changes() {
+    run("lifecycle::tests::tab_cases::a_stop_question_keeps_its_project_when_the_tab_in_front_changes", 0, |app, start| {
+        page_shows(start, "target-start", "!document.getElementById('project-empty').hidden");
+        let (orders, orders_life) = project(app, "orders");
+        let (website, website_life) = project(app, "website");
+        for (page, life) in [(&orders, &orders_life), (&website, &website_life)] {
+            assert!(life.is_running());
+            tabs::raise(page);
+        }
+        let expected = transport::live_project(app, orders.label()).unwrap().1;
+        tabs::raise(&website);
+        let (target, late) = (expected.clone(), expected);
+        on_main(app, move |app| transport::stop_project(app, target));
+        end(&orders, &orders_life);
+        until(|| tabs::page(app, orders.label()).is_none());
+        // Its answer comes after the project is gone.
+        on_main(app, move |app| transport::stop_project(app, late));
+        assert!(website_life.is_running() && website.is_front());
+        app.state::<Projects>().release(&website);
+        app.exit(0);
+    });
+}
+
+#[test]
+fn a_page_of_the_app_or_of_a_group_gets_no_command_of_the_row() {
+    run("lifecycle::tests::tab_cases::a_page_of_the_app_or_of_a_group_gets_no_command_of_the_row", 0, |app, start| {
+        page_shows(start, "refuse-start", "!document.getElementById('project-empty').hidden");
+        let (orders, _) = project(app, "orders");
+        enter(start, &site(page));
+        let remote = opened(app);
+        until(|| list(app).is_none());
+        for page in [&orders, &remote] {
+            tabs::raise(page);
+            for command in ["tab_list", "tab_show", "tab_close", "tab_new", "plugin:window|start_dragging", "plugin:window|set_theme", "plugin:window|close"] {
+                let marker = format!("no-{}", command.replace([':', '|'], "-"));
+                page.eval(format!(
+                    "window.__TAURI_INTERNALS__.invoke('{command}', {{ label: '{}', value: 'dark' }}).then(() => {{ window.answer = 'ran' }}, () => {{ window.answer = '{marker}' }})",
+                    orders.label()
+                ))
+                .unwrap();
+                page_shows(page, &marker, &format!("window.answer === '{marker}'"));
+            }
+        }
+        assert!(list(app).is_none() && orders.is_visible().unwrap());
+        // A press on a tab that is gone does nothing.
+        row(app).eval("window.__TAURI_INTERNALS__.invoke('tab_close', { label: 'project-gone' })").unwrap();
+        close_tab(&remote);
+        until(|| addresses(app).is_empty());
+        app.state::<Projects>().release(&orders);
+        app.exit(0);
+    });
+}

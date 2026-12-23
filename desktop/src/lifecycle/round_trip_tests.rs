@@ -162,7 +162,8 @@ fn desktop(dir: &Path, cli: &Path, stage: &str) {
         .manage(Notifications::default())
         .manage(TestCli(cli.to_owned()))
         .setup(move |app| {
-            let window = crate::transport::worker_window(app, "main", view.clone(), None)?;
+            let window = crate::transport::worker_page(app.handle(), "main", view.clone())?;
+            tabs::raise(&window);
             view.open(&window, Ok(Some(project.clone())));
             Ok(())
         })
@@ -173,10 +174,8 @@ fn desktop(dir: &Path, cli: &Path, stage: &str) {
     let cli = cli.to_owned();
     let stage = stage.to_owned();
     app.run_return(move |app, event| {
-        match &event {
-            tauri::RunEvent::WindowEvent { label, event: WindowEvent::Destroyed, .. } => app.state::<Projects>().destroyed(label),
-            tauri::RunEvent::ExitRequested { code, api, .. } => app.state::<Projects>().exit_requested(app, *code, api),
-            _ => {}
+        if let tauri::RunEvent::ExitRequested { code, api, .. } = &event {
+            app.state::<Projects>().exit_requested(app, *code, api);
         }
         if !matches!(event, tauri::RunEvent::Ready) {
             return;
@@ -194,14 +193,12 @@ fn desktop(dir: &Path, cli: &Path, stage: &str) {
                     screenshot(&window, "project-already-running", &format!("document.getElementById('connection-message')?.textContent.includes({text})"));
                     fs::write(dir.join("desktop-denied"), []).unwrap();
                     until(|| dir.join("retry-desktop").is_file());
-                    let ui = app.clone();
-                    let project = paths.root.clone();
-                    app.run_on_main_thread(move || ui.state::<Projects>().open(&ui, Ok(Some(project))).unwrap()).unwrap();
+                    reopen(&app, &paths.root);
                     until(|| app.get_webview("project-1").is_some());
                     let resumed = app.get_webview("project-1").unwrap();
                     let post = serde_json::to_string(CLI_POST).unwrap();
                     page_shows(&resumed, "previous-cli-message", &format!("document.querySelector('.tsp-surface')?.shadowRoot?.textContent.includes({post})"));
-                    window.window().close().unwrap();
+                    close_tab(&window);
                     until(|| app.get_webview("main").is_none());
                     let ui = app.clone();
                     let project = paths.root.clone();
@@ -211,7 +208,7 @@ fn desktop(dir: &Path, cli: &Path, stage: &str) {
                         opened.send(ui.get_webview("project-2").is_none()).unwrap();
                     })
                     .unwrap();
-                    assert!(routed.recv_timeout(Duration::from_secs(5)).unwrap(), "closing the error window released the running project's claim");
+                    assert!(routed.recv_timeout(Duration::from_secs(5)).unwrap(), "closing the error tab released the running project's claim");
                     submit(&resumed, DESKTOP_POST);
                     until(|| starts(&dir).lines().count() == 2);
                     assert!(history(&cli).contains(DESKTOP_POST));
@@ -250,9 +247,12 @@ fn desktop(dir: &Path, cli: &Path, stage: &str) {
             send.send(checked).unwrap();
             if ok {
                 if stage == "window-first" {
-                    app.get_webview("project-1").unwrap().eval("document.getElementById('quit-collab').click()").unwrap();
+                    app.state::<Projects>().chooser(&app).unwrap().eval("document.getElementById('quit-collab').click()").unwrap();
                 } else {
+                    // The project ends, and the Projects tab takes its place in the window.
                     submit(&app.get_webview("project-1").unwrap(), "/quit");
+                    until(|| app.state::<Projects>().chooser(&app).is_some_and(|start| start.is_front()) && !app.state::<Projects>().has_projects());
+                    close_window(&app);
                 }
             } else {
                 app.exit(1);
@@ -286,24 +286,22 @@ fn check_start_screen(app: &tauri::AppHandle, running: &Webview, dir: &Path) {
 
     submit(running, "/rename Kite 2");
     until(|| running.title().unwrap() == "Kite 2");
-    running.window().close().unwrap();
+    // The Projects tab takes the place of the last tab.
+    close_tab(running);
     until(|| warning_dialog(app, Some(gtk::ResponseType::Accept)));
-    until(|| !running.is_visible().unwrap());
-    let ui = app.clone();
+    until(|| !running.is_visible().unwrap() && app.state::<Projects>().chooser(app).is_some_and(|start| start.is_front()));
+    let start = app.state::<Projects>().chooser(app).unwrap();
+    let window = start.window();
     app.run_on_main_thread(move || {
-        ui.state::<Projects>().open(&ui, Ok(None)).unwrap();
-        let start = ui.get_webview("project-1").unwrap();
         if let Some(theme) = std::env::var_os("COLLAB_DESKTOP_SHOT_THEME") {
-            start.window().gtk_window().unwrap().settings().unwrap().set_gtk_application_prefer_dark_theme(theme == "dark");
+            window.gtk_window().unwrap().settings().unwrap().set_gtk_application_prefer_dark_theme(theme == "dark");
         }
         if let Ok(size) = std::env::var("COLLAB_DESKTOP_SHOT_SIZE") {
             let (width, height) = size.split_once('x').unwrap();
-            start.window().set_size(tauri::PhysicalSize::new(width.parse::<u32>().unwrap(), height.parse::<u32>().unwrap())).unwrap();
+            window.set_size(tauri::PhysicalSize::new(width.parse::<u32>().unwrap(), height.parse::<u32>().unwrap())).unwrap();
         }
     })
     .unwrap();
-    until(|| app.get_webview("project-1").is_some_and(|start| start.url().is_ok_and(|url| url.path() == "/projects.html")));
-    let start = app.get_webview("project-1").unwrap();
     let drawn = r#"document.querySelectorAll('#project-rows li').length === 3 && document.querySelector('.project-status')?.dataset.state === 'running' && document.querySelector('.remove-project')"#;
     page_shows(&start, "start-list", drawn);
     assert!(!running.is_visible().unwrap(), "opening the list showed the hidden project");
@@ -351,15 +349,21 @@ fn check_start_screen(app: &tauri::AppHandle, running: &Webview, dir: &Path) {
     assert_eq!(fs::read(paths.data.join("saved")).unwrap(), b"keep this");
 
     start.eval("document.querySelector('button.project-row').click()").unwrap();
-    until(|| running.is_visible().unwrap());
-    assert!(app.get_webview("project-2").is_none(), "the running row opened a duplicate window");
+    until(|| running.is_front() && app.state::<Projects>().chooser(app).is_none());
+    assert_eq!(tabs::pages(app).len(), 1, "the running row opened a duplicate tab");
     let post = serde_json::to_string(DESKTOP_POST).unwrap();
     page_shows(running, "worker-shown-again", &format!("document.querySelector('.tsp-surface')?.shadowRoot?.textContent.includes({post})"));
 
+    let start = new_list(app, "list-again");
+    page_shows(&start, "stopped-row", "document.querySelector('[data-state=stopped]')");
     start.eval("[...document.querySelectorAll('button.project-row')].find(row => row.querySelector('[data-state=stopped]')).click()").unwrap();
-    until(|| app.get_webview("project-2").is_some());
-    let new = app.get_webview("project-2").unwrap();
+    let root = Paths::for_dir(&idle).unwrap().root;
+    until(|| app.state::<Projects>().project_window(app, &root).is_some_and(|new| new.is_front()));
+    let new = app.state::<Projects>().project_window(app, &root).unwrap();
+    until(|| app.state::<Projects>().chooser(app).is_none());
+    let open = || tabs::page(app, new.label()).is_some();
     page_shows(&new, "startup-from-list", "document.querySelector('.tsp-surface')?.shadowRoot?.textContent.includes('benchmark fixtures')");
+    let start = new_list(app, "list-beside-startup");
     let new_row =
         "[...document.querySelectorAll('#project-rows li')].find(row => row.querySelector('.project-name')?.textContent.includes('benchmark fixtures'))";
     page_shows(&start, "starting-row", &format!("({new_row})?.querySelector('[data-state=starting]')"));
@@ -371,12 +375,13 @@ fn check_start_screen(app: &tauri::AppHandle, running: &Webview, dir: &Path) {
     );
     start.eval("document.querySelector('#stop-dialog button[value=cancel]').click()").unwrap();
     page_shows(&start, "cancel-stop", "!document.getElementById('stop-dialog').open && document.querySelector('[data-state=starting]')");
-    assert!(app.get_webview("project-2").is_some());
+    assert!(open());
     start.eval(format!("window.oldStartingRow = ({new_row}); window.oldStartingRow.querySelector('.stop-project').click(); window.__TAURI_INTERNALS__.invoke('recent_list').then(() => document.querySelector('#stop-dialog button[value=stop]').click())")).unwrap();
     page_shows(&start, "stale-stop", "window.oldStartingRow && !window.oldStartingRow.isConnected && document.querySelector('[data-state=starting]')");
-    assert!(app.get_webview("project-2").is_some());
+    assert!(open());
     start.eval(format!("({new_row}).querySelector('.stop-project').click(); document.querySelector('#stop-dialog button[value=stop]').click()")).unwrap();
-    until(|| app.get_webview("project-2").is_none());
+    until(|| !open());
+    assert!(start.is_front(), "a tab behind ended, so the list stays in front");
     assert!(transport::workspace(running).unwrap().lifecycle.is_running());
 }
 

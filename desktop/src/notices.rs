@@ -192,17 +192,21 @@ impl Notifications {
     pub(crate) fn activate(app: &AppHandle, id: u64) {
         #[cfg(not(target_os = "linux"))]
         if Self::is_update(app, id) {
-            crate::show_project(app, Ok(None));
+            crate::show_projects(app);
             return;
         }
         let Some(window) = Self::window(app, id) else { return };
-        if let Err(error) = app.state::<Projects>().focus(&window) {
-            eprintln!("Could not raise the Collab project window: {error}");
-        }
+        tabs::raise(&window);
         if window.label().starts_with(ADDRESS) {
             // Never put text of the page or of the notice in this script.
             let _ = window.eval("window.__collabNoticeClick?.()");
         }
+    }
+
+    /// An open notice of the project `label`.
+    #[cfg(all(test, target_os = "linux"))]
+    pub fn notice_of(app: &AppHandle, label: &str) -> Option<u64> {
+        app.state::<Self>().notices.lock().unwrap_or_else(PoisonError::into_inner).projects.get(label).and_then(|project| project.notifications().next())
     }
 
     /// The open notice of the address window `label`.

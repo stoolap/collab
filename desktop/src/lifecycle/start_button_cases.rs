@@ -19,12 +19,14 @@ fn switcher_start_case(app: &tauri::AppHandle, start: &Webview) {
 
     let (send, shell) = channel();
     let ui = app.clone();
-    app.run_on_main_thread(move || send.send(transport::worker_window(&ui, "switcher-test-shell", Lifecycle::default(), None).unwrap()).unwrap()).unwrap();
+    app.run_on_main_thread(move || send.send(transport::worker_page(&ui, "switcher-test-shell", Lifecycle::default()).unwrap()).unwrap()).unwrap();
     let shell = shell.recv_timeout(Duration::from_secs(3)).unwrap();
     page_shows(&shell, "shell-is-ready", "document.getElementById('connection-message')");
     shell.eval(reject).unwrap();
     page_shows(&shell, "shell-cannot-open-switcher", REFUSED);
-    tabs::close(start).unwrap();
+    // Another tab stays, so no new list takes the place of the closed one.
+    tabs::raise(&shell);
+    tabs::close(start);
     until(|| app.state::<Projects>().chooser(app).is_none());
 
     let ui = app.clone();
@@ -35,7 +37,7 @@ fn switcher_start_case(app: &tauri::AppHandle, start: &Webview) {
     assert!(fresh.is_visible().unwrap());
     fresh.eval("location.reload()").unwrap();
     page_shows(&fresh, "switcher-no-replay", "!document.getElementById('project-empty').hidden && !document.getElementById('ssh-dialog').open");
-    tabs::close(&fresh).unwrap();
+    tabs::close(&fresh);
     until(|| app.state::<Projects>().chooser(app).is_none());
 
     let ui = app.clone();
@@ -45,7 +47,7 @@ fn switcher_start_case(app: &tauri::AppHandle, start: &Webview) {
     page_shows(&fresh, "file-address-ready", "document.getElementById('address-dialog').open && document.activeElement.id === 'address-field'");
     fresh.eval("document.getElementById('address-cancel').click()").unwrap();
     page_shows(&fresh, "file-address-cancel", "!document.getElementById('address-dialog').open");
-    fresh.window().destroy().unwrap();
+    tabs::close(&fresh);
     until(|| app.state::<Projects>().chooser(app).is_none());
 
     let ui = app.clone();
@@ -313,7 +315,7 @@ fn point(start: &Webview, x: i32, y: i32) {
             let native = window.window().gtk_window().unwrap();
             let (_, left, top) = native.window().unwrap().origin();
             let pointer = native.display().default_seat().unwrap().pointer().unwrap();
-            pointer.warp(&native.display().default_screen(), left + x, top + y);
+            pointer.warp(&native.display().default_screen(), left + x, top + tabs::HEIGHT as i32 + y);
         })
         .unwrap();
 }

@@ -10,21 +10,17 @@ document.addEventListener("DOMContentLoaded", () => {
   let pixel, lastCaption;
   const caption = () => {
     if (root.dataset.windowBackdrop !== "windows") return;
-    const { choice, dark } = theme.snapshot();
+    const { choice } = theme.snapshot();
     let rgb = null;
     if (!forced.matches) {
-      const style = window.getComputedStyle(root);
-      const base = style.getPropertyValue(dark ? "--theme-mica-base-dark" : "--theme-mica-base-light");
-      if (!base) return;
       if (!pixel) {
         const canvas = document.createElement("canvas");
         canvas.width = canvas.height = 1;
         pixel = canvas.getContext("2d");
         if (!pixel) return;
       }
-      pixel.fillStyle = base;
-      pixel.fillRect(0, 0, 1, 1);
-      pixel.fillStyle = style.backgroundColor;
+      // The title bar and the tab row below it are one band.
+      pixel.fillStyle = window.getComputedStyle(document.body).backgroundColor;
       pixel.fillRect(0, 0, 1, 1);
       rgb = Array.from(pixel.getImageData(0, 0, 1, 1).data.slice(0, 3));
     }
@@ -42,7 +38,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     caption();
   };
-  for (const query of [forced, window.matchMedia("(prefers-reduced-transparency: reduce)"), window.matchMedia("(prefers-color-scheme: dark)")]) {
+  for (const query of [forced, window.matchMedia("(prefers-color-scheme: dark)")]) {
     query.addEventListener("change", caption);
   }
   new MutationObserver(caption).observe(root, { attributes: true, attributeFilter: ["data-window-backdrop"] });

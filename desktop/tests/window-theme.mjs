@@ -28,8 +28,8 @@ test("the window takes each theme choice once and System gives it back", () => {
   assert.deepEqual(calls, ["dark", "light", null, "light"].map(value => ["plugin:window|set_theme", value]));
 });
 
-test("the Mica caption tracks the frame when system colors, transparency or contrast change", () => {
-  const queries = new Map(["(prefers-color-scheme: dark)", "(prefers-reduced-transparency: reduce)", "(forced-colors: active)"]
+test("the Windows title bar has the color of the tab row when system colors or contrast change", () => {
+  const queries = new Map(["(prefers-color-scheme: dark)", "(forced-colors: active)"]
     .map(query => [query, Object.assign(new EventTarget(), { matches: false })]));
   const change = (name, matches) => {
     const query = queries.get(name);
@@ -37,21 +37,18 @@ test("the Mica caption tracks the frame when system colors, transparency or cont
     query.dispatchEvent(new Event("change"));
   };
   const calls = [];
-  const fills = [];
+  let filled;
   const pixel = {
-    fillRect() { fills.push(this.fillStyle); },
-    getImageData() { return { data: [Number(fills.at(-2)), Number(fills.at(-1)), 0, 255] }; },
+    fillRect() { filled = this.fillStyle; },
+    getImageData() { return { data: [Number(filled), 0, 0, 255] }; },
   };
-  const root = { dataset: {} };
+  const root = { dataset: {} }, body = {};
   const document = Object.assign(new EventTarget(), {
-    documentElement: root, querySelectorAll: () => [], createElement: () => ({ getContext: () => pixel }),
+    documentElement: root, body, querySelectorAll: () => [], createElement: () => ({ getContext: () => pixel }),
   });
   const window = Object.assign(new EventTarget(), {
     matchMedia: query => queries.get(query),
-    getComputedStyle: () => ({
-      getPropertyValue: name => name === "--theme-mica-base-dark" ? "12" : "11",
-      backgroundColor: queries.get("(prefers-reduced-transparency: reduce)").matches ? "22" : "21",
-    }),
+    getComputedStyle: part => ({ backgroundColor: part !== body ? "0" : queries.get("(prefers-color-scheme: dark)").matches ? "12" : "11" }),
     __TAURI_INTERNALS__: { invoke: async (command, args) => { calls.push([command, JSON.stringify(args)]); } },
   });
   let marked;
@@ -64,25 +61,23 @@ test("the Mica caption tracks the frame when system colors, transparency or cont
   root.dataset.windowBackdrop = "windows";
   marked();
   change("(prefers-color-scheme: dark)", true);
-  change("(prefers-reduced-transparency: reduce)", true);
   change("(forced-colors: active)", true);
   change("(forced-colors: active)", false);
   assert.deepEqual(calls.slice(1), [
-    '{"rgb":[11,21,0]}', '{"rgb":[12,21,0]}', '{"rgb":[12,22,0]}', '{"rgb":null}', '{"rgb":[12,22,0]}',
+    '{"rgb":[11,0,0]}', '{"rgb":[12,0,0]}', '{"rgb":null}', '{"rgb":[12,0,0]}',
   ].map(args => ["windows_caption", args]));
 });
 
-test("a Mac window reports its own appearance and suppresses motion when requested", () => {
+test("a Mac window reports its own appearance", () => {
   const calls = [];
   const system = Object.assign(new EventTarget(), { matches: true });
-  const reduced = { matches: false };
   const document = Object.assign(new EventTarget(), { documentElement: { dataset: {} }, querySelectorAll: () => [] });
   const window = Object.assign(new EventTarget(), {
-    matchMedia: query => query.includes("reduced-motion") ? reduced : system,
+    matchMedia: () => system,
     localStorage: { getItem: () => "light", setItem() {} },
     __TAURI_INTERNALS__: { invoke: async (command, args) => { calls.push([command, JSON.stringify(args)]); } },
   });
-  for (const path of ["../macos-theme.js", "../../web/public/assets/theme-preference.js"]) {
+  for (const path of ["../macos-theme.js","../../web/public/assets/theme-preference.js"]) {
     runInNewContext(read(path), { window, document, console });
   }
   document.dispatchEvent(new Event("DOMContentLoaded"));
@@ -93,14 +88,8 @@ test("a Mac window reports its own appearance and suppresses motion when request
   system.matches = true;
   system.dispatchEvent(new Event("change"));
   assert.equal(window.collabTheme.snapshot().dark, true);
-  window.collabMacRail(true);
-  reduced.matches = true;
-  window.collabMacRail(false);
   assert.deepEqual(calls, [
     ["macos_appearance", '{"dark":false}'],
     ["macos_appearance", '{"dark":true}'],
-    ["macos_appearance", '{"dark":null}'],
-    ["macos_rail", '{"expanded":true,"animate":true}'],
-    ["macos_rail", '{"expanded":false,"animate":false}'],
-  ]);
+    ["macos_appearance", '{"dark":null}'],  ]);
 });

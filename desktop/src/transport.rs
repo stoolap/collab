@@ -6,11 +6,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
-use crate::{files, lifecycle::Lifecycle, placement::Placement, projects, recent, tabs};
+use crate::{files, lifecycle::Lifecycle, projects, recent, tabs};
 use collab::platform::ipc::project::{Kind, Queue, Record};
 use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody, Request};
-use tauri::webview::{NewWindowResponse, PageLoadEvent};
-use tauri::{Manager, Url, Webview, WebviewWindowBuilder, WindowEvent, Wry};
+use tauri::webview::{NewWindowResponse, PageLoadEvent, WebviewBuilder};
+use tauri::{Manager, Url, Webview, WebviewUrl, Wry};
 
 const CLOSED: &str = "Desktop terminal is closed";
 const RELOAD: &str = "Reload project page";
@@ -22,8 +22,6 @@ pub(crate) struct Workspace {
     pub(crate) lifecycle: Lifecycle,
     pub(crate) transport: Arc<Transport>,
     recent: Option<Arc<RecentPage>>,
-    #[cfg(windows)]
-    backdrop: Arc<AtomicBool>,
 }
 
 impl Workspace {
@@ -70,7 +68,7 @@ impl StartAction {
         if recent_page(start).is_err() || start.state::<projects::Projects>().quitting() {
             return Ok(());
         }
-        start.state::<projects::Projects>().focus(start).map_err(|error| error.to_string())?;
+        tabs::raise(start);
         match self {
             // The start page may still be refreshing and ignore a button click.
             Self::OpenProject => recent_pick(start.clone()),
@@ -82,25 +80,24 @@ impl StartAction {
 }
 
 pub(crate) fn open_start_action(app: &tauri::AppHandle, action: StartAction) {
-    let result = (|| {
-        let projects = app.state::<projects::Projects>();
-        projects.open(app, Ok(None)).map_err(|error| error.to_string())?;
-        if let Some(start) = projects.chooser(app)
-            && let Some(recent) = workspace(&start).and_then(|workspace| workspace.recent.clone())
-        {
-            let mut updates = recent.updates();
-            if updates.channel.is_some() {
-                drop(updates);
-                action.run(&start)?;
-            } else {
-                updates.start = Some(action);
+    tabs::later(app, move |app| {
+        let result = (|| {
+            let start = app.state::<projects::Projects>().open(app, Ok(None)).map_err(|error| error.to_string())?;
+            if let Some(recent) = workspace(&start).and_then(|workspace| workspace.recent.clone()) {
+                let mut updates = recent.updates();
+                if updates.channel.is_some() {
+                    drop(updates);
+                    action.run(&start)?;
+                } else {
+                    updates.start = Some(action);
+                }
             }
+            Ok::<_, String>(())
+        })();
+        if let Err(error) = result {
+            eprintln!("Could not show the Collab start action: {error}");
         }
-        Ok::<_, String>(())
-    })();
-    if let Err(error) = result {
-        eprintln!("Could not show the Collab start action: {error}");
-    }
+    });
 }
 
 pub(crate) fn workspace(window: &Webview) -> Option<Arc<Workspace>> {
@@ -270,61 +267,26 @@ fn page(window: &Webview, path: &str) -> Result<Arc<Workspace>, &'static str> {
     Err("Command requires its local Collab page")
 }
 
-#[cfg(target_os = "macos")]
-#[tauri::command]
-fn macos_rail(window: Webview, expanded: bool, animate: bool) -> Result<(), String> {
-    authorize(&window)?;
-    let target = window.clone();
-    window
-        .run_on_main_thread(move || {
-            if authorize(&target).is_ok() {
-                crate::macos_backdrop::rail(target.label(), expanded, animate);
-            }
-        })
-        .map_err(|error| error.to_string())
-}
-
+/// The row speaks for the theme of the whole window.
 #[cfg(target_os = "macos")]
 #[tauri::command]
 fn macos_appearance(window: Webview, dark: Option<bool>) -> Result<(), String> {
-    fn allowed(window: &Webview) -> bool {
-        window.url().is_ok_and(|url| is_app(&url, APP_ORIGIN) && matches!(url.path(), "/shell.html" | "/live.html" | "/projects.html"))
-            && workspace(window).is_some()
-    }
-    if !allowed(&window) {
-        return Err("Command requires its local Collab page".into());
-    }
-    let target = window.clone();
-    window
-        .run_on_main_thread(move || {
-            if allowed(&target) {
-                crate::macos_backdrop::appearance(&target, dark);
-            }
-        })
-        .map_err(|error| error.to_string())
-}
-
-#[cfg(any(windows, test))]
-fn can_set_windows_caption(label: &str, url: Option<&Url>, mica: bool) -> bool {
-    mica && (label == "main" || label.starts_with("project-"))
-        && url.is_some_and(|url| is_app(url, app_origin(true, false)) && matches!(url.path(), "/shell.html" | "/live.html" | "/projects.html"))
+    tabs::authorize(&window)?;
+    let target = window.window();
+    window.run_on_main_thread(move || crate::macos_backdrop::appearance(&target, dark)).map_err(|error| error.to_string())
 }
 
 #[cfg(windows)]
 #[tauri::command]
 fn windows_caption(window: Webview, rgb: Option<[u8; 3]>) -> Result<(), String> {
-    fn allowed(window: &Webview) -> bool {
-        can_set_windows_caption(window.label(), window.url().ok().as_ref(), workspace(window).is_some_and(|w| w.backdrop.load(Ordering::Acquire)))
+    tabs::authorize(&window)?;
+    if !tabs::window::has_backdrop(window.app_handle()) {
+        return Err("Command requires a Collab window with Mica".into());
     }
-    if !allowed(&window) {
-        return Err("Command requires its local Collab window with Mica".into());
-    }
-    let target = window.clone();
+    let target = window.window();
     window
         .run_on_main_thread(move || {
-            if allowed(&target)
-                && let Err(error) = crate::mica::caption(&target.window(), rgb)
-            {
+            if let Err(error) = crate::mica::caption(&target, rgb) {
                 eprintln!("Could not set the Mica caption color: {error}");
             }
         })
@@ -453,6 +415,11 @@ pub(crate) fn suspend(window: &Webview, suspended: bool) {
     }
 }
 
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) fn is_suspended(window: &Webview) -> bool {
+    workspace(window).is_some_and(|workspace| workspace.transport.lock().suspended)
+}
+
 pub(crate) fn frame(window: &Webview, record: Record) {
     let Some(workspace) = workspace(window) else { return };
     let channel = workspace.transport.lock().frame_channel(record.page);
@@ -476,6 +443,15 @@ pub(crate) fn page_ended(window: &Webview, id: u64) {
 pub(crate) fn retire(window: &Webview) {
     if let Some(workspace) = workspace(window) {
         workspace.transport.lock().retire();
+    }
+}
+
+/// The page `label` is gone, so nothing may reach it, and its project cannot live on.
+pub(crate) fn closed(app: &tauri::AppHandle, label: &str) {
+    let workspace = app.state::<Windows>().0.write().unwrap_or_else(PoisonError::into_inner).remove(label);
+    if let Some(workspace) = workspace {
+        workspace.end_page();
+        workspace.lifecycle.abandon();
     }
 }
 
@@ -659,10 +635,11 @@ fn open_row(window: &Webview, id: &str) -> Result<(), String> {
     if projects.quitting() {
         return Err("Collab is quitting".into());
     }
-    if let Some(window) = projects.project_window(app, &root) {
-        return projects.focus(&window).map_err(|error| error.to_string());
+    if let Some(page) = projects.project_window(app, &root) {
+        tabs::raise_from(&page, Some(window.clone()));
+        return Ok(());
     }
-    projects.open(app, Ok(Some(root))).map_err(|error| error.to_string())
+    projects.open_from(app, window, root).map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -705,12 +682,16 @@ fn recent_pick(window: Webview) -> Result<(), String> {
     if !recent.picking.swap(true, Ordering::Relaxed) {
         pick_folder(&window, move |window, choice| {
             recent.picking.store(false, Ordering::Relaxed);
-            if !matches!(choice, Ok(None)) {
-                let app = window.app_handle();
-                if let Err(error) = app.state::<projects::Projects>().open(app, choice) {
-                    eprintln!("Could not open a Collab window: {error}");
+            let start = window.clone();
+            tabs::later(window.app_handle(), move |app| {
+                let opened = choice.map_err(tauri::Error::from).and_then(|root| match root {
+                    Some(root) => app.state::<projects::Projects>().open_from(app, &start, root),
+                    None => Ok(()),
+                });
+                if let Err(error) = opened {
+                    let _ = start.eval(format!("showProblem({})", serde_json::json!(error.to_string())));
                 }
-            }
+            });
         });
     }
     Ok(())
@@ -768,26 +749,8 @@ pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
         .manage(Windows::default())
         .manage(crate::terminal_cli::Terminal::default())
         .manage(crate::switcher::Switcher::default())
+        .manage(tabs::Tabs::default())
         .on_menu_event(crate::switcher::selected)
-        .on_window_event(|window, event| {
-            #[cfg(target_os = "macos")]
-            if matches!(event, WindowEvent::Focused(_)) {
-                crate::menu::refresh_stop(window.app_handle());
-            }
-            if matches!(event, WindowEvent::Destroyed) {
-                #[cfg(target_os = "macos")]
-                if objc2::MainThreadMarker::new().is_some() {
-                    crate::macos_backdrop::forget(window.label());
-                } else {
-                    let label = window.label().to_owned();
-                    let _ = window.run_on_main_thread(move || crate::macos_backdrop::forget(&label));
-                }
-                let workspace = window.state::<Windows>().0.write().unwrap_or_else(PoisonError::into_inner).remove(window.label());
-                if let Some(workspace) = workspace {
-                    workspace.end_page();
-                }
-            }
-        })
         .register_asynchronous_uri_scheme_protocol("collab-files", files::receive)
         .invoke_handler(tauri::generate_handler![
             terminal_connect,
@@ -805,6 +768,10 @@ pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
             crate::remote::ssh_cancel,
             crate::remote::ssh_remove,
             crate::switcher::project_switcher,
+            tabs::tab_list,
+            tabs::tab_show,
+            tabs::tab_close,
+            tabs::tab_new,
             startup_view,
             recent_watch,
             recent_list,
@@ -818,8 +785,6 @@ pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
             #[cfg(not(target_os = "macos"))]
             start_releases,
             #[cfg(target_os = "macos")]
-            macos_rail,
-            #[cfg(target_os = "macos")]
             macos_appearance,
             #[cfg(windows)]
             windows_caption,
@@ -829,12 +794,12 @@ pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
         ])
 }
 
-pub fn worker_window(app: &impl Manager<Wry>, label: &str, lifecycle: Lifecycle, place: Option<Placement>) -> tauri::Result<Webview> {
-    window_for(app, label, lifecycle, None, place)
+pub fn worker_page(app: &tauri::AppHandle, label: &str, lifecycle: Lifecycle) -> tauri::Result<Webview> {
+    page_for(app, label, lifecycle, None)
 }
 
-pub fn start_window(app: &impl Manager<Wry>, label: &str) -> tauri::Result<Webview> {
-    window_for(app, label, Lifecycle::default(), Some(RecentPage::default()), None)
+pub fn start_page(app: &tauri::AppHandle, label: &str) -> tauri::Result<Webview> {
+    page_for(app, label, Lifecycle::default(), Some(RecentPage::default()))
 }
 
 pub(crate) fn context_menu_script() -> String {
@@ -842,47 +807,18 @@ pub(crate) fn context_menu_script() -> String {
     format!("({})({});", include_str!("../context-menu.js"), !cfg!(windows))
 }
 
-fn window_for(app: &impl Manager<Wry>, label: &str, lifecycle: Lifecycle, recent: Option<RecentPage>, place: Option<Placement>) -> tauri::Result<Webview> {
+fn page_for(app: &tauri::AppHandle, label: &str, lifecycle: Lifecycle, recent: Option<RecentPage>) -> tauri::Result<Webview> {
     let mut config = window_config(app);
     config.label = label.to_owned();
-    // A window shown before it has its saved size opens at the default size and then jumps.
-    config.visible = place.is_none();
     if recent.is_some() {
-        config.url = tauri::WebviewUrl::App("projects.html".into());
+        config.url = WebviewUrl::App("projects.html".into());
     }
-    #[cfg(target_os = "macos")]
-    {
-        config.title_bar_style = tauri::TitleBarStyle::Overlay;
-        config.hidden_title = true;
-        config.visible = false;
-        config.transparent = true;
-    }
-    #[cfg(windows)]
-    let transparent = crate::mica::supported();
-    #[cfg(windows)]
-    if transparent {
-        config.visible = false;
-        config.transparent = true;
-    }
-    #[cfg(any(windows, target_os = "macos"))]
-    let backdrop = Arc::new(AtomicBool::new(false));
-    let hidden = !config.visible;
-    let builder = WebviewWindowBuilder::from_config(app, &config)?.initialization_script_for_all_frames(context_menu_script());
-    #[cfg(windows)]
-    let builder = builder.initialization_script(include_str!("../window-theme.js"));
-    #[cfg(target_os = "macos")]
-    let builder = builder.initialization_script(include_str!("../macos-theme.js"));
-    #[cfg(any(windows, target_os = "macos"))]
-    let page_backdrop = backdrop.clone();
-    #[cfg(target_os = "macos")]
-    let project = recent.is_none();
-    let workspace = Arc::new(Workspace {
-        lifecycle,
-        transport: Arc::default(),
-        recent: recent.map(Arc::new),
-        #[cfg(windows)]
-        backdrop: backdrop.clone(),
-    });
+    config.transparent = tabs::window::transparent();
+    let builder = WebviewBuilder::from_config(&config).initialization_script_for_all_frames(context_menu_script());
+    // theme-preference.js reads this mark: the row gives the window the person's choice, and the page's own query then reports it.
+    #[cfg(not(target_os = "linux"))]
+    let builder = builder.initialization_script("window.collabWindowTheme = true;");
+    let workspace = Arc::new(Workspace { lifecycle, transport: Arc::default(), recent: recent.map(Arc::new) });
     let windows = app.state::<Windows>();
     // The first page can invoke commands as soon as the builder creates the webview.
     {
@@ -891,87 +827,31 @@ fn window_for(app: &impl Manager<Wry>, label: &str, lifecycle: Lifecycle, recent
             Entry::Vacant(entry) => {
                 entry.insert(workspace.clone());
             }
-            Entry::Occupied(_) => return Err(tauri::Error::WindowLabelAlreadyExists(label.to_owned())),
+            Entry::Occupied(_) => return Err(tauri::Error::WebviewLabelAlreadyExists(label.to_owned())),
         }
     }
-    let window = builder
-        .on_navigation(|url| can_navigate(url, APP_ORIGIN, cfg!(windows)))
-        .on_new_window(|_, _| NewWindowResponse::Deny)
-        .on_page_load(move |_window, payload| {
+    let builder = builder.on_navigation(|url| can_navigate(url, APP_ORIGIN, cfg!(windows))).on_new_window(|_, _| NewWindowResponse::Deny).on_page_load(
+        move |_page, payload| {
             if payload.event() == PageLoadEvent::Started {
                 workspace.end_page();
-                #[cfg(target_os = "macos")]
-                {
-                    crate::macos_backdrop::collapse(_window.label());
-                    if matches!(payload.url().path(), "/shell.html" | "/live.html" | "/projects.html") {
-                        crate::caption::page_started(_window.as_ref());
-                    }
-                }
             }
-            #[cfg(windows)]
-            if payload.event() == PageLoadEvent::Finished && page_backdrop.load(Ordering::Acquire) {
-                crate::mica::mark(_window.as_ref());
+            #[cfg(not(target_os = "linux"))]
+            if payload.event() == PageLoadEvent::Finished {
+                tabs::window::mark(&_page);
             }
-            #[cfg(not(target_os = "macos"))]
-            if payload.event() == PageLoadEvent::Finished && payload.url().path() == "/live.html" {
-                _window.state::<projects::Projects>().publish_title(_window.as_ref());
-            }
-            #[cfg(target_os = "macos")]
-            if payload.event() == PageLoadEvent::Finished && page_backdrop.load(Ordering::Acquire) {
-                crate::macos_backdrop::mark(_window.as_ref());
-            }
-        })
-        .build();
-    let window = match window {
-        Ok(window) => window.as_ref().clone(),
-        Err(error) => {
-            windows.0.write().unwrap_or_else(PoisonError::into_inner).remove(label);
-            return Err(error);
-        }
-    };
-    #[cfg(target_os = "macos")]
-    crate::caption::install(&window)?;
-    #[cfg(target_os = "macos")]
-    if project {
-        crate::menu::watch_focus(&window);
-    }
-    #[cfg(windows)]
-    if transparent && crate::mica::install(&window) {
-        backdrop.store(true, Ordering::Release);
-        crate::mica::mark(&window);
-    }
-    #[cfg(target_os = "macos")]
-    if crate::macos_backdrop::install(&window) {
-        backdrop.store(true, Ordering::Release);
-        crate::macos_backdrop::mark(&window);
-    } else {
-        let _ = window.set_background_color(Some(tauri::window::Color(255, 255, 255, 255)));
-    }
-    if let Some(place) = place
-        && let Err(error) = place.apply(&window.window())
-    {
-        eprintln!("Could not restore the Collab project window's place: {error}");
-    }
-    if hidden {
-        tabs::show(&window)?;
-    }
-    Ok(window)
+        },
+    );
+    let page = tabs::add(app, "Collab", builder, label).inspect_err(|_| {
+        windows.0.write().unwrap_or_else(PoisonError::into_inner).remove(label);
+    })?;
+    #[cfg(not(target_os = "linux"))]
+    tabs::window::mark(&page);
+    Ok(page)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_a_local_window_with_mica_can_set_its_caption() {
-        let local = Url::parse("http://tauri.localhost/live.html").unwrap();
-        let remote = Url::parse("http://127.0.0.1:9000/live.html").unwrap();
-        assert!(can_set_windows_caption("main", Some(&local), true));
-        assert!(can_set_windows_caption("project-1", Some(&local), true));
-        assert!(!can_set_windows_caption("main", Some(&local), false));
-        assert!(!can_set_windows_caption("address-1", Some(&local), true));
-        assert!(!can_set_windows_caption("project-1", Some(&remote), true));
-    }
 
     #[test]
     fn a_child_page_closure_cannot_end_its_replacement_or_deliver_more_frames() {
@@ -999,13 +879,7 @@ mod tests {
         }
         let open = Arc::new(());
         let recent = RecentPage { updates: Mutex::new(RecentUpdates { channel: Some(channel(&open)), pending: true, start: None }), ..RecentPage::default() };
-        let workspace = Arc::new(Workspace {
-            lifecycle: Lifecycle::default(),
-            transport: Arc::default(),
-            recent: Some(Arc::new(recent)),
-            #[cfg(windows)]
-            backdrop: Arc::default(),
-        });
+        let workspace = Arc::new(Workspace { lifecycle: Lifecycle::default(), transport: Arc::default(), recent: Some(Arc::new(recent)) });
         let page = RemotePage { channel: channel(&open), stopped: channel(&open), attached: true, credited: 0, sent: 0, deadline: None };
         workspace.transport.lock().remote = Some(page);
         assert_eq!(Arc::strong_count(&open), 4);

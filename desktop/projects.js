@@ -248,6 +248,12 @@ function requestRefresh() {
   if (!busy) void act();
 }
 
+/** The app calls this too, when a folder cannot open after its dialog closed. */
+function showProblem(problem) {
+  error.textContent = String(problem);
+  error.hidden = false;
+}
+
 async function act(command, args, focusAfter = false) {
   if (busy) return;
   busy = true;
@@ -260,8 +266,7 @@ async function act(command, args, focusAfter = false) {
     } while (dirty);
     if (focusAfter) open.focus();
   } catch (problem) {
-    error.textContent = String(problem);
-    error.hidden = false;
+    showProblem(problem);
   } finally {
     busy = false;
   }

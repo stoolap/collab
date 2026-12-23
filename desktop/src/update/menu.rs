@@ -13,10 +13,10 @@ pub fn item(app: &AppHandle) -> tauri::Result<MenuItem<tauri::Wry>> {
     app.manage(CheckItem(item.clone()));
     app.on_menu_event(|app, event| {
         if event.id().as_ref() == CHECK && can_check(app) {
-            match app.state::<Projects>().open(app, Ok(None)) {
-                Ok(()) => Updates::act(app, Action::Check),
-                Err(error) => eprintln!("Could not open the Collab start window: {error}"),
-            }
+            crate::tabs::later(app, |app| match app.state::<Projects>().open(app, Ok(None)) {
+                Ok(_) => Updates::act(app, Action::Check),
+                Err(error) => eprintln!("Could not open the Collab Projects tab: {error}"),
+            });
         }
     });
     Ok(item)

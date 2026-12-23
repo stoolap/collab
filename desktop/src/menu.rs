@@ -3,7 +3,7 @@
 use std::sync::{Mutex, PoisonError};
 
 use tauri::menu::{AboutMetadata, HELP_SUBMENU_ID, MenuBuilder, MenuItem, Submenu, SubmenuBuilder, WINDOW_SUBMENU_ID};
-use tauri::{AppHandle, Manager, Webview, WindowEvent, Wry};
+use tauri::{AppHandle, Manager, Webview, Wry};
 
 use crate::lifecycle::{DialogChoice, STOP_DETAIL, close_dialog};
 use crate::projects::Projects;
@@ -18,6 +18,8 @@ const RELEASES: &str = "collab-menu-releases";
 const OPEN_FOLDER: &str = "collab-menu-open-folder";
 const OPEN_ADDRESS: &str = "collab-menu-open-address";
 const CONNECT_SSH: &str = "collab-menu-connect-ssh";
+const CLOSE_TAB: &str = "collab-menu-close-tab";
+const CLOSE_WINDOW: &str = "collab-menu-close-window";
 const STOP: &str = "collab-menu-stop-project";
 
 pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
@@ -47,7 +49,10 @@ pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
     let open_address = MenuItem::with_id(app, OPEN_ADDRESS, "Open Address…", true, None::<&str>)?;
     let connect_ssh = MenuItem::with_id(app, CONNECT_SSH, "Connect over SSH…", true, None::<&str>)?;
     let stop = MenuItem::with_id(app, STOP, "Stop Project…", false, None::<&str>)?;
-    let file = SubmenuBuilder::new(app, "File").items(&[&open_folder, &open_address, &connect_ssh]).separator().close_window().item(&stop).build()?;
+    let close_tab = MenuItem::with_id(app, CLOSE_TAB, "Close Tab", true, Some("Cmd+W"))?;
+    let close_window = MenuItem::with_id(app, CLOSE_WINDOW, "Close Window", true, Some("Cmd+Shift+W"))?;
+    let file =
+        SubmenuBuilder::new(app, "File").items(&[&open_folder, &open_address, &connect_ssh]).separator().items(&[&close_tab, &close_window, &stop]).build()?;
     let edit = SubmenuBuilder::new(app, "Edit").undo().redo().separator().cut().copy().paste().select_all().build()?;
     let view = SubmenuBuilder::new(app, "View").fullscreen_with_text("Enter Full Screen").build()?;
     let projects = MenuItem::with_id(app, PROJECTS, "Projects", true, None::<&str>)?;
@@ -72,7 +77,14 @@ pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
     app.manage(StopItem(stop));
     app.on_menu_event(|app, event| {
         let result = match event.id().as_ref() {
-            PROJECTS => return crate::show_project(app, Ok(None)),
+            PROJECTS => return crate::show_projects(app),
+            CLOSE_TAB => return front(app).iter().for_each(Projects::close_tab),
+            CLOSE_WINDOW => {
+                if front(app).is_some() {
+                    app.state::<Projects>().close_window(app);
+                }
+                return;
+            }
             PREVIOUS => return previous_project(app),
             OPEN_FOLDER => return transport::open_start_action(app, StartAction::OpenProject),
             OPEN_ADDRESS => return transport::open_start_action(app, StartAction::OpenAddress),
@@ -91,18 +103,24 @@ pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
 
 struct StopItem(MenuItem<Wry>);
 
-fn focused_project(app: &AppHandle) -> Option<(Webview, Active)> {
+/// The tab in front, while the Collab window has the keyboard. A panel as About takes it.
+fn front(app: &AppHandle) -> Option<Webview> {
+    tabs::front(app).filter(|page| page.window().is_focused().unwrap_or(false))
+}
+
+/// The running project whose tab the person sees.
+fn front_project(app: &AppHandle) -> Option<(Webview, Active)> {
     if app.state::<Projects>().quitting() {
         return None;
     }
-    let front = tabs::pages(app).into_iter().find(|page| page.window().is_focused().unwrap_or(false))?;
+    let front = front(app)?;
     let active = transport::workspace(&front)?.lifecycle.recent(&front)?;
     (active.state == Status::Running).then_some((front, active))
 }
 
 pub(crate) fn refresh_stop(app: &AppHandle) {
     if let Some(stop) = app.try_state::<StopItem>()
-        && let Err(error) = stop.0.set_enabled(focused_project(app).is_some())
+        && let Err(error) = stop.0.set_enabled(front_project(app).is_some())
     {
         eprintln!("Could not update Stop Project in the Collab File menu: {error}");
     }
@@ -110,7 +128,7 @@ pub(crate) fn refresh_stop(app: &AppHandle) {
 
 fn confirm_stop(app: &AppHandle) {
     let projects = app.state::<Projects>();
-    let Some((window, expected)) = focused_project(app) else { return };
+    let Some((window, expected)) = front_project(app) else { return };
     let Some(name) = projects.project_name(window.label()) else { return };
     if !projects.begin_question(window.label()) {
         return;
@@ -151,40 +169,35 @@ pub(crate) fn refresh(app: &AppHandle, rows: &[(String, String)]) -> tauri::Resu
     menu.previous.set_enabled(rows.len() > 1)
 }
 
-pub(crate) fn watch_focus(window: &Webview) {
-    let app = window.app_handle().clone();
-    let label = window.label().to_owned();
-    window.window().on_window_event(move |event| {
-        if let Some(menu) = app.try_state::<WindowMenu>() {
-            match event {
-                WindowEvent::Focused(true) => {
-                    let mut history = menu.history.lock().unwrap_or_else(PoisonError::into_inner);
-                    if history.first() != Some(&label) {
-                        history.retain(|seen| seen != &label);
-                        history.insert(0, label.clone());
-                    }
-                }
-                WindowEvent::Destroyed => menu.history.lock().unwrap_or_else(PoisonError::into_inner).retain(|seen| seen != &label),
-                _ => {}
-            }
-        }
-    });
+/// The tab `label` came to the front.
+pub(crate) fn fronted(app: &AppHandle, label: &str) {
+    if let Some(menu) = app.try_state::<WindowMenu>() {
+        let mut history = menu.history.lock().unwrap_or_else(PoisonError::into_inner);
+        history.retain(|seen| seen != label);
+        history.insert(0, label.to_owned());
+    }
+    refresh_stop(app);
+}
+
+pub(crate) fn closed(app: &AppHandle, label: &str) {
+    if let Some(menu) = app.try_state::<WindowMenu>() {
+        menu.history.lock().unwrap_or_else(PoisonError::into_inner).retain(|seen| seen != label);
+    }
 }
 
 fn previous_project(app: &AppHandle) {
     let menu = app.state::<WindowMenu>();
+    let front = tabs::front(app);
     let label = {
         let history = menu.history.lock().unwrap_or_else(PoisonError::into_inner);
         let shown = menu.shown.lock().unwrap_or_else(PoisonError::into_inner);
         history
             .iter()
-            .filter(|label| shown.iter().any(|(open, _)| open == *label))
-            .find(|label| tabs::page(app, label).is_some_and(|page| !page.window().is_focused().unwrap_or(true)))
+            .filter(|label| front.as_ref().is_none_or(|front| front.label() != label.as_str()))
+            .find(|label| shown.iter().any(|(open, _)| open == *label))
             .cloned()
     };
-    if let Some(label) = label
-        && let Err(error) = switcher::raise(app, &label)
-    {
-        eprintln!("Could not raise the previous Collab project: {error}");
+    if let Some(label) = label {
+        switcher::raise(app, &label);
     }
 }

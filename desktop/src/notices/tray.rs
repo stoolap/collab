@@ -34,18 +34,14 @@ pub(super) fn setup(app: &AppHandle) -> tauri::Result<()> {
         .menu(&menu)
         .show_menu_on_left_click(cfg!(target_os = "macos"))
         .on_menu_event(|app, event| match event.id().as_ref() {
-            SHOW => crate::show_project(app, Ok(None)),
+            SHOW => crate::show_window(app),
             QUIT => Projects::quit(app),
-            label => {
-                if let Err(error) = switcher::raise(app, label) {
-                    eprintln!("Could not raise the Collab window: {error}");
-                }
-            }
+            label => switcher::raise(app, label),
         });
     #[cfg(windows)]
     let tray = tray.on_tray_icon_event(|tray, event| {
         if matches!(event, TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. }) {
-            crate::show_project(tray.app_handle(), Ok(None));
+            crate::show_window(tray.app_handle());
         }
     });
     tray.build(app)?;

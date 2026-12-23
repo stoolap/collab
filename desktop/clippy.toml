@@ -1,4 +1,4 @@
-# A page can share its window with others. `tabs` is the one module that goes from a page to its window.
+# All pages share one window. `tabs` decides which page is in front; the others use the window only for a dialog, a menu or its frame.
 disallowed-methods = [
     { path = "tauri::Manager::get_webview_window", reason = "it finds no page that shares a window; use tabs::page" },
     { path = "tauri::Manager::webview_windows", reason = "it leaves out pages that share a window; use tabs::pages" },

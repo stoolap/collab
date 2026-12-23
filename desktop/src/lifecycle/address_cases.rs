@@ -26,8 +26,8 @@ fn a_saved_address_opens_from_its_row_until_it_is_removed() {
 }
 
 #[test]
-fn an_address_window_asks_before_it_drops_unsaved_text() {
-    run("lifecycle::tests::address_cases::an_address_window_asks_before_it_drops_unsaved_text", 0, unsaved_case);
+fn a_tab_with_unsaved_editor_changes_asks_before_it_closes_also_from_behind() {
+    run("lifecycle::tests::address_cases::a_tab_with_unsaved_editor_changes_asks_before_it_closes_also_from_behind", 0, unsaved_case);
 }
 
 pub(super) fn run(test: &str, exit: i32, case: fn(&tauri::AppHandle, &Webview)) {
@@ -50,12 +50,6 @@ pub(super) fn run(test: &str, exit: i32, case: fn(&tauri::AppHandle, &Webview)) 
     let (send, result) = channel();
     let code = app.run_return(move |app, event| match event {
         tauri::RunEvent::ExitRequested { code, api, .. } => app.state::<Projects>().exit_requested(app, code, &api),
-        tauri::RunEvent::WindowEvent { label, event: WindowEvent::Destroyed, .. } => {
-            app.state::<Projects>().destroyed(&label);
-            if app.try_state::<Hosts>().is_some() {
-                crate::remote::destroyed(app, &label);
-            }
-        }
         tauri::RunEvent::Exit => {
             if let Some(hosts) = app.try_state::<Hosts>() {
                 hosts.stop();
@@ -82,7 +76,7 @@ pub(super) fn run(test: &str, exit: i32, case: fn(&tauri::AppHandle, &Webview)) 
 }
 
 /// A page on a loopback port that answers each request with `answer`.
-fn site(answer: impl Fn() -> String + Send + 'static) -> String {
+pub(super) fn site(answer: impl Fn() -> String + Send + 'static) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
     thread::spawn(move || {
@@ -98,12 +92,12 @@ fn site(answer: impl Fn() -> String + Send + 'static) -> String {
     origin
 }
 
-fn page() -> String {
+pub(super) fn page() -> String {
     let body = "<!doctype html><title>collab</title><p id=remote>A group's own page";
     format!("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
 }
 
-fn enter(start: &Webview, address: &str) {
+pub(super) fn enter(start: &Webview, address: &str) {
     let address = serde_json::json!(address);
     start
         .eval(format!(
@@ -156,7 +150,7 @@ fn site_case(app: &tauri::AppHandle, start: &Webview) {
 
     enter(start, &format!("{remote}/"));
     let window = opened(app);
-    page_shows(start, "address-dialog-closed", CLOSED);
+    until(|| window.is_front() && app.state::<Projects>().chooser(app).is_none());
     let host = remote.strip_prefix("http://").unwrap();
     assert_eq!(window.title().unwrap(), host);
     window.eval("document.title = 'remote-project · collab'").unwrap();
@@ -164,12 +158,12 @@ fn site_case(app: &tauri::AppHandle, start: &Webview) {
     page_shows(&window, "remote-page", "document.getElementById('remote')");
     context_menu_probe(&window, true);
     screenshot(&window, "address-window", "document.getElementById('remote')");
-    // The switcher lists this window without treating it as a local project.
+    // The switcher lists this page without treating it as a local project.
     assert!(app.state::<Projects>().claimed().is_empty());
     assert_eq!(crate::switcher::rows(app), [(window.label().to_owned(), format!("remote-project — {host} — Open"))]);
-    window.window().hide().unwrap();
-    crate::switcher::raise(app, window.label()).unwrap();
-    until(|| window.is_visible().unwrap());
+    let start = &new_list(app, "list-beside-address");
+    crate::switcher::raise(app, window.label());
+    until(|| window.is_front());
     let ssh = ["ssh_connect", "ssh_answer", "ssh_open", "ssh_cancel", "ssh_remove"];
     let others = [
         "recent_list",
@@ -182,6 +176,13 @@ fn site_case(app: &tauri::AppHandle, start: &Webview) {
         "start_releases",
         "plugin:window|set_title",
         "project_switcher",
+        "tab_list",
+        "tab_show",
+        "tab_close",
+        "tab_new",
+        "plugin:window|start_dragging",
+        "plugin:window|set_theme",
+        "plugin:webview|create_webview",
     ];
     for command in others.into_iter().chain(ssh) {
         let marker = format!("refused-{}", command.replace([':', '|'], "-"));
@@ -201,8 +202,9 @@ fn site_case(app: &tauri::AppHandle, start: &Webview) {
     page_shows(&window, "still-here", "document.getElementById('remote') && window.opened === 'null'");
     assert_eq!(window.url().unwrap().origin().ascii_serialization(), remote);
 
-    // A click on the page's notification raises the window and reaches the page, which stays through many of them.
-    window.window().hide().unwrap();
+    // A click on the page's notification raises the tab and reaches the page, which stays through many of them.
+    tabs::raise(start);
+    until(|| start.is_front());
     let notify = |i: u32| window.eval(format!("new Notification('Notice', {{ body: 'text' }}).onclick = () => {{ window.clicked = {i}; }}")).unwrap();
     let open = || Notifications::page_notice(app, window.label());
     for i in 1..=6 {
@@ -217,18 +219,19 @@ fn site_case(app: &tauri::AppHandle, start: &Webview) {
     assert_eq!(open(), Some(sixth));
     Notifications::activate(app, sixth);
     page_shows(&window, "notice-clicked", "window.clicked === 6");
-    assert!(window.is_visible().unwrap());
+    assert!(window.is_front());
 
+    // The address is open already: its tab comes to the front, and the list closes.
     enter(start, &remote);
-    page_shows(start, "address-raised", CLOSED);
+    until(|| app.state::<Projects>().chooser(app).is_none());
+    assert!(window.is_front());
     assert_eq!(addresses(app).iter().map(Webview::label).collect::<Vec<_>>(), [window.label()]);
 
-    start.window().close().unwrap();
-    until(|| app.state::<Projects>().chooser(app).is_none());
-    page_shows(&window, "alone", "document.getElementById('remote')");
     let mut group = std::net::TcpStream::connect(host).unwrap();
-    // The last window's close ends the app, as the start window's does.
-    window.window().close().unwrap();
+    // The last tab gives its place to the list. With no local project, the window's close ends the app.
+    close_tab(&window);
+    until(|| addresses(app).is_empty() && app.state::<Projects>().chooser(app).is_some_and(|list| list.is_visible().unwrap() && tabs::alone(&list)));
+    close_window(app);
     group.write_all(b"GET / HTTP/1.1\r\n\r\n").unwrap();
     let mut answer = String::new();
     group.read_to_string(&mut answer).unwrap();
@@ -262,7 +265,7 @@ fn cancel_case(app: &tauri::AppHandle, start: &Webview) {
     start.eval("document.getElementById('address-cancel').click()").unwrap();
     page_shows(start, "address-cancelled", &format!("{CLOSED} && !document.getElementById('address-open').disabled"));
 
-    // The late answer neither shows the window nor touches the dialog that is open again.
+    // The late answer neither shows the page nor touches the dialog that is open again.
     start.eval("document.getElementById('open-address').click(); document.getElementById('address-field').value = 'next'").unwrap();
     page_shows(start, "address-again", READY);
     drop(hold);
@@ -285,17 +288,19 @@ fn cancel_case(app: &tauri::AppHandle, start: &Webview) {
     drop(hold);
     let second = opened(app);
     assert_ne!(second.label(), first.label());
-    page_shows(start, "address-opened", CLOSED);
-    second.window().close().unwrap();
-    until(|| addresses(app).is_empty());
+    until(|| app.state::<Projects>().chooser(app).is_none());
 
-    // Closing the start window cancels too, and then no window is left.
+    // Closing the list cancels too.
+    let start = &new_list(app, "list-to-close");
     let (slow, hold, asked) = slow_site();
     enter(start, &slow);
     asked.recv_timeout(WAIT).unwrap();
-    start.window().close().unwrap();
+    close_tab(start);
     until(|| app.state::<Projects>().chooser(app).is_none());
     drop(hold);
+    until(|| addresses(app).len() == 1);
+    assert!(second.is_front());
+    app.exit(0);
 }
 
 fn home() -> PathBuf {
@@ -358,32 +363,34 @@ fn saved_case(app: &tauri::AppHandle, start: &Webview) {
     rows_show(start, "saved-live-first", &[&live, &gone]);
     start.eval(FIRST_ROW).unwrap();
     let window = opened(app);
-    page_shows(start, "saved-opened", CLOSED);
-    // Raising the open window counts as an opening too.
+    // Raising the open tab counts as an opening too.
     write([(&live, 1), (&gone, 2)]);
+    until(|| app.state::<Projects>().chooser(app).is_none());
+    let start = &new_list(app, "list-after-open");
     rows_show(start, "saved-gone-first", &[&gone, &live]);
     enter(start, &live);
+    until(|| app.state::<Projects>().chooser(app).is_none());
+    let start = &new_list(app, "list-after-raise");
     rows_show(start, "saved-raised", &[&live, &gone]);
-    page_shows(start, "saved-raised-closed", CLOSED);
 
     start.eval("document.querySelector('#address-rows .remove-project').click()").unwrap();
     rows_show(start, "saved-removed", &[&gone]);
     assert_eq!(saved(), [gone.as_str()]);
-    assert_eq!(addresses(app).len(), 1, "Remove closed the open window");
+    assert_eq!(addresses(app).len(), 1, "Remove closed the open tab");
     start.eval("document.querySelector('#address-rows .remove-project').click()").unwrap();
     page_shows(start, "saved-none", "document.getElementById('saved-addresses').hidden");
-    window.window().close().unwrap();
+    close_tab(&window);
     until(|| addresses(app).is_empty());
 
     // An address opens although its record cannot be written or read.
     fs::remove_file(&record).unwrap();
     fs::create_dir(&record).unwrap();
     enter(start, &live);
-    let window = opened(app);
-    page_shows(start, "saved-unwritten", &format!("{CLOSED} && document.querySelectorAll('#project-rows li').length === 2"));
-    start.window().close().unwrap();
+    opened(app);
     until(|| app.state::<Projects>().chooser(app).is_none());
-    window.window().close().unwrap();
+    let start = &new_list(app, "list-unwritten");
+    page_shows(start, "saved-unwritten", "document.querySelectorAll('#project-rows li').length === 2");
+    app.exit(0);
 }
 
 fn unsaved_case(app: &tauri::AppHandle, start: &Webview) {
@@ -399,31 +406,36 @@ fn unsaved_case(app: &tauri::AppHandle, start: &Webview) {
     edit(&window);
     window.eval("for (const end = Date.now() + 2000; Date.now() < end;);").unwrap();
     let asked = std::time::Instant::now();
-    window.window().close().unwrap();
+    close_tab(&window);
     until(|| addresses(app).is_empty());
     let waited = asked.elapsed();
     println!("a page that hangs closed after {waited:?}");
     assert!(waited >= Duration::from_secs(1) && waited < Duration::from_secs(2), "{waited:?}");
 
-    enter(start, &remote);
+    enter(&new_list(app, "unsaved-list-1"), &remote);
     let window = opened(app);
     edit(&window);
-    window.window().close().unwrap();
+    close_tab(&window);
     asks(None);
     screenshot(&window, "unsaved-close", "true");
     // One question at a time, and Cancel keeps the page as it is.
-    window.window().close().unwrap();
+    close_tab(&window);
     asks(CANCEL);
     until(|| !project_dialog(app, crate::unsaved::TITLE, None));
     page_shows(&window, "unsaved-kept", "document.getElementById('remote')");
 
-    // Quit asks too, for a window that is not in front.
-    window.window().hide().unwrap();
+    // Quit asks too, for a tab that is not in front. The question brings it there.
+    let start = &new_list(app, "unsaved-list-2");
     Projects::quit(app);
     asks(CANCEL);
-    assert!(!app.state::<Projects>().quitting() && window.is_visible().unwrap());
+    assert!(!app.state::<Projects>().quitting() && window.is_front());
 
-    window.window().close().unwrap();
+    // Its own close button is the same, from behind another tab.
+    tabs::raise(start);
+    until(|| start.is_front());
+    close_tab(&window);
+    asks(None);
+    assert!(window.is_front());
     asks(DISCARD);
     until(|| addresses(app).is_empty());
 

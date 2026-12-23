@@ -1,7 +1,7 @@
-//! `Connect over SSH…` of the start screen, and the windows it opens.
+//! `Connect over SSH…` of the start screen, and the tabs it opens.
 //!
 //! The start page shows one attempt at a time and gets its steps on one
-//! channel. A window it opened has no command: a page of the app takes the
+//! channel. A page it opened has no command: a page of the app takes the
 //! group's place when ssh ends, and its button is a navigation that this
 //! module reads and refuses.
 
@@ -172,8 +172,8 @@ pub(crate) fn named(app: &AppHandle, label: &str, place: &Place, name: Option<&s
     Some(title)
 }
 
-/// The connection of a window ends with it, and an attempt with the start window.
-pub(crate) fn destroyed(app: &AppHandle, label: &str) {
+/// The connection of a page ends with it, and an attempt with the list.
+pub(crate) fn closed(app: &AppHandle, label: &str) {
     let remote = app.state::<Remote>();
     {
         let mut inner = remote.lock();
@@ -183,7 +183,9 @@ pub(crate) fn destroyed(app: &AppHandle, label: &str) {
     if app.state::<Projects>().chooser(app).is_none() {
         remote.cancel(None);
     }
-    app.state::<Hosts>().closed(label);
+    if let Some(hosts) = app.try_state::<Hosts>() {
+        hosts.closed(label);
+    }
 }
 
 impl Inner {
@@ -252,8 +254,9 @@ pub(crate) fn ssh_connect(window: Webview, host: String, folder: Option<String>,
     if let Some(folder) = folder
         && let Some(open) = remote.window(&app, &Place { host: host.as_str().to_owned(), folder })
     {
-        app.state::<Projects>().focus(&open).map_err(|error| error.to_string())?;
         let _ = steps.send(Step::Opened);
+        // The list closes, so not inside its own command.
+        tabs::later(&app, move |_| tabs::raise_from(&open, Some(window)));
         return Ok(());
     }
     let process = app.state::<Hosts>().attempt();
@@ -360,29 +363,23 @@ pub(crate) fn ssh_open(window: Webview, attempt: u64, id: String) -> Result<(), 
 fn open(app: &AppHandle, number: u64, mut connection: Connection, id: &str, place: Place) -> Result<(), Option<(String, String)>> {
     let (remote, projects) = (app.state::<Remote>(), app.state::<Projects>());
     let detail = |error: String| Some((String::new(), error));
-    let shown = |window: &Webview, dialog: &Dialog| {
+    let shown = |page: &Webview, dialog: &Dialog| {
         let _ = dialog.steps.send(Step::Opened);
-        projects.focus(window).map_err(|error| detail(error.to_string()))
+        tabs::raise_from(page, projects.chooser(app));
     };
-    if let Some(window) = remote.window(app, &place) {
-        return remote.finish(number).map_or(Ok(()), |dialog| shown(&window, &dialog));
+    if let Some(page) = remote.window(app, &place) {
+        if let Some(dialog) = remote.finish(number) {
+            shown(&page, &dialog);
+        }
+        return Ok(());
     }
     let code = connection.open(id).map_err(|failure| failure.text(&place.host))?;
     let home = Url::parse(&connection.origin()).map_err(|error| detail(error.to_string()))?;
-    #[cfg(target_os = "macos")]
-    let caption = address::caption::State::default();
-    let site = address::Site {
-        home: home.clone(),
-        name: format!("{} · {}", place.host, place.folder_name()),
-        ssh: Some(place.clone()),
-        rule: goes,
-        #[cfg(target_os = "macos")]
-        caption: caption.clone(),
-    };
+    let site = address::Site { home: home.clone(), name: format!("{} · {}", place.host, place.folder_name()), ssh: Some(place.clone()), rule: goes };
     let window = address::load(app, site).map_err(detail)?;
-    // The code goes to no window that the person does not want any more.
+    // The code goes to no page that the person does not want any more.
     let Some(dialog) = remote.finish(number) else {
-        let _ = tabs::close(&window);
+        tabs::close(&window);
         return Ok(());
     };
     pair(&window, &home, &code);
@@ -390,24 +387,15 @@ fn open(app: &AppHandle, number: u64, mut connection: Connection, id: &str, plac
     let older = remote.lost(app, &place);
     remote.lock().windows.insert(label.clone(), Shown { place: place.clone(), state: State::Connected });
     let ui = app.clone();
-    #[cfg(target_os = "macos")]
-    let refresh_title = move |window: &Webview, title: String| {
-        let view = window.clone();
-        let _ = window.run_on_main_thread(move || caption.publish(&view, &home, &title));
-    };
-    #[cfg(not(target_os = "macos"))]
-    let refresh_title = |_: &Webview, _: String| {};
-    app.state::<Hosts>().hold(&label.clone(), connection, move || ended(&ui, &label, refresh_title));
+    app.state::<Hosts>().hold(&label.clone(), connection, move || ended(&ui, &label));
     // The page is there, so a record that cannot be written must not fail the opening.
     if let Err(error) = collab_home().and_then(|home| saved::opened(&home, &place, port)) {
         eprintln!("Could not save an SSH host: {error}");
     }
     transport::recent_changed(app);
-    let focused = shown(&window, &dialog);
-    for window in older {
-        let _ = tabs::close(&window);
-    }
-    focused
+    shown(&window, &dialog);
+    older.iter().for_each(tabs::close);
+    Ok(())
 }
 
 /// Gives the page its code, once. A page of another origin gets none.
@@ -436,7 +424,7 @@ const CUT: &str = "{
 const KEEP: &str = "dispatchEvent(new Event('collab-lost'))";
 
 /// The host's page has lost its forward. Another program can get the port, so nothing loads from it again.
-fn ended(app: &AppHandle, label: &str, refresh_title: impl FnOnce(&Webview, String)) {
+fn ended(app: &AppHandle, label: &str) {
     let title = {
         let remote = app.state::<Remote>();
         let mut inner = remote.lock();
@@ -450,12 +438,11 @@ fn ended(app: &AppHandle, label: &str, refresh_title: impl FnOnce(&Webview, Stri
     #[cfg(not(target_os = "linux"))]
     crate::notices::Notifications::projects_changed(app);
     let _ = window.eval(CUT);
-    let title = format!("{title} (Disconnected)");
-    let _ = tabs::retitle(&window, &title);
+    tabs::retitle(&window, &format!("{title} (Disconnected)"));
+    tabs::mark(&window, Some(tabs::Dot::Lost));
     if unsaved::unsaved(vec![window.clone()]).is_empty() {
         lose(app, &window);
     } else {
-        refresh_title(&window, title);
         let _ = window.eval(KEEP);
     }
 }
@@ -506,15 +493,10 @@ fn ask(app: &AppHandle, label: &str) {
 /// The start page does it: ssh can ask for the password again.
 fn reconnect(app: &AppHandle, place: Place) {
     app.state::<Remote>().lock().again = Some(place);
-    let app = app.clone();
-    // A window cannot be made inside the web view's question about a navigation.
-    thread::spawn(move || {
-        let ui = app.clone();
-        let _ = app.run_on_main_thread(move || {
-            if let Err(error) = ui.state::<Projects>().open(&ui, Ok(None)) {
-                eprintln!("Could not open the Collab start window: {error}");
-            }
-            transport::recent_changed(&ui);
-        });
+    tabs::later(app, |app| {
+        if let Err(error) = app.state::<Projects>().open(app, Ok(None)) {
+            eprintln!("Could not open the Collab Projects tab: {error}");
+        }
+        transport::recent_changed(app);
     });
 }

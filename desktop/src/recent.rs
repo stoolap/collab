@@ -9,7 +9,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use collab::platform::paths::{Paths, session_name, write_secret};
 use serde::{Deserialize, Serialize};
 
-use crate::placement::Placement;
 use crate::projects::shown_name;
 
 const FILE: &str = "desktop-recent.json";
@@ -26,8 +25,6 @@ pub(super) fn display_path(path: &Path, home: Option<&Path>) -> String {
 struct Recent {
     last_opened: Option<u64>,
     removed: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    window: Option<Placement>,
 }
 
 impl Recent {
@@ -182,18 +179,6 @@ impl Project {
     }
 }
 
-pub(super) fn window(data: &Path) -> Option<Placement> {
-    Recent::read(data).window
-}
-
-/// Return false for a project that has not run yet. Its data directory must not appear before it does.
-pub(super) fn keep_window(data: &Path, window: Placement) -> io::Result<bool> {
-    if !data.join(FILE).is_file() {
-        return Ok(false);
-    }
-    Recent::update(data, |recent| recent.window = Some(window)).map(|()| true)
-}
-
 pub(super) fn opened(paths: &Paths) -> io::Result<()> {
     let last_opened = SystemTime::now().duration_since(UNIX_EPOCH).ok().map(|elapsed| elapsed.as_secs());
     Recent::update(&paths.data, |recent| {
@@ -229,35 +214,20 @@ mod tests {
     }
 
     #[test]
-    fn each_writer_keeps_the_other_writers_fields() {
+    fn a_record_with_the_old_window_field_still_counts_and_loses_it_at_the_next_write() {
         let dir = tempfile::tempdir().unwrap();
         let (home, root) = (dir.path().join("home"), dir.path().join("project"));
-        let place = Placement { x: 40.0, y: 60.0, width: 802.4, height: 520.0, maximized: true };
         let data = record(&home, &root, None);
-        assert!(!keep_window(&data, place).unwrap());
-        assert!(!data.join(FILE).exists(), "a window alone must not make a record");
-        assert!(!keep_window(&home.join("absent"), place).unwrap());
-        assert!(!home.join("absent").exists());
-
-        fs::write(data.join(FILE), br#"{"last_opened":7,"removed":false}"#).unwrap();
-        assert_eq!(window(&data), None, "an old record has no window");
-        assert!(keep_window(&data, place).unwrap());
-        assert_eq!(window(&data), Some(place));
-        assert_eq!(Recent::read(&data).last_opened, Some(7));
+        let old = br#"{"last_opened":7,"removed":false,"window":{"x":40.0,"y":60.0,"width":802.4,"height":520.0,"maximized":true}}"#;
+        fs::write(data.join(FILE), old).unwrap();
+        assert_eq!(list(&home).unwrap()[0].last_opened, Some(7));
 
         list(&home).unwrap().pop().unwrap().remove().unwrap();
-        assert_eq!(window(&data), Some(place), "removal dropped the window");
-        assert!(keep_window(&data, Placement { maximized: false, ..place }).unwrap());
-        assert!(Recent::read(&data).removed, "a window write put a removed project back in the list");
-
-        fs::create_dir(&root).unwrap();
-        opened(&Paths { data: data.clone(), ..Paths::new(root, dir.path().join("sock")) }).unwrap();
+        assert!(!fs::read_to_string(data.join(FILE)).unwrap().contains("window"));
         let recent = Recent::read(&data);
-        assert!(!recent.removed && recent.last_opened > Some(7));
-        assert_eq!(recent.window, Some(Placement { maximized: false, ..place }), "an open dropped the window");
+        assert!(recent.removed && recent.last_opened == Some(7));
 
         fs::write(data.join(FILE), br#"{"last_opened":7,"remo"#).unwrap();
-        assert_eq!(window(&data), None);
         assert_eq!(list(&home).unwrap().len(), 1, "a cut record hid the project");
     }
 

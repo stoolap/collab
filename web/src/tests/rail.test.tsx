@@ -4,12 +4,10 @@ import { useRef } from "react";
 import { expect, test, vi } from "vitest";
 import { useRailWidth } from "../tsp/kinds/rail";
 
-test("the native rail opens only when the page docks its expanded rail", () => {
+test("an open rail takes only the width that the reader leaves", () => {
   let width = 1000;
   let measure: () => void = () => {};
   const clientWidth = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(() => width);
-  const native = vi.fn();
-  vi.stubGlobal("collabMacRail", native);
   vi.stubGlobal("ResizeObserver", class { constructor(run: () => void) { measure = run; } observe() {} disconnect() {} });
   const key = "fixture-rail";
   localStorage.setItem(key, "open");
@@ -27,8 +25,8 @@ test("the native rail opens only when the page docks its expanded rail", () => {
     resize(620);
     expect(view.container.textContent).toBe("0");
     resize(1000);
+    expect(view.container.textContent).toBe("232");
     view.unmount();
-    expect(native.mock.calls).toEqual([[true], [false], [true], [false]]);
   } finally {
     localStorage.removeItem(key);
     clientWidth.mockRestore();

@@ -1,0 +1,87 @@
+.tab-row {
+  --tab-height: 32px;
+  /* The tab in front has the color of the member bar below it. The row is one shade away. */
+  --front: var(--theme-page);
+  --shade: light-dark(color-mix(in srgb, var(--theme-text) 8%, var(--theme-page)), var(--theme-docked-panel));
+  --divider: color-mix(in srgb, var(--theme-text) 20%, transparent);
+  display: flex;
+  align-items: flex-end;
+  height: 100dvh;
+  padding-inline-start: var(--theme-space-8);
+  overflow: hidden;
+  background: var(--shade);
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+:root[data-window-controls="left"] .tab-row { padding-inline-start: var(--theme-window-controls-inset); }
+@media (forced-colors: active) {
+  .tab-row { --front: Canvas !important; --shade: Canvas !important; --divider: CanvasText; }
+}
+
+.tab-row button { margin: 0; border: 0; background: none; color: inherit; font: inherit; cursor: inherit; }
+.tab-row button:focus-visible { outline: 2px solid var(--theme-focus-ring); outline-offset: -2px; }
+
+#tabs { display: flex; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+#tabs::-webkit-scrollbar { display: none; }
+.tab {
+  display: flex;
+  align-items: center;
+  flex: 0 1 auto;
+  /* The list takes its width from this. A flex basis does not count there. */
+  width: 210px;
+  min-width: 60px;
+  height: var(--tab-height);
+  background: linear-gradient(var(--divider) 0 0) 100% 50% / 1px 16px no-repeat;
+  color: var(--theme-muted);
+}
+/* The tab in front and the tab under the pointer have edges of their own. */
+.tab:hover, .tab:has(+ :is([data-front], :hover)) { --divider: transparent; }
+.tab:not([data-front]) > [role="tab"]:hover { background: var(--theme-hover-fill); }
+.tab[data-front] {
+  border-radius: 8px 8px 0 0;
+  background: var(--front);
+  color: var(--theme-text);
+  font-weight: var(--theme-semibold);
+}
+.tab > [role="tab"] {
+  display: flex;
+  align-items: center;
+  gap: var(--theme-space-8);
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 var(--theme-space-12);
+  border-radius: 8px 8px 0 0;
+  text-align: start;
+}
+.tab-dot { flex: none; box-sizing: border-box; width: 7px; height: 7px; border-radius: 50%; }
+.tab-dot[data-dot="working"] { background: var(--theme-accent); }
+.tab-dot[data-dot="waiting"] { background: var(--theme-warning); }
+.tab-dot[data-dot="lost"] { border: 1px solid var(--theme-muted); }
+.tab-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tab-row :is(.tab-close, #new-tab) {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: calc(var(--tab-height) - 2 * var(--room));
+  height: calc(var(--tab-height) - 2 * var(--room));
+  margin: var(--room);
+  padding: 0;
+  border-radius: 6px;
+  color: var(--theme-muted);
+}
+.tab-row :is(.tab-close, #new-tab):hover { background: var(--theme-hover-fill); color: var(--theme-text); }
+/* Two lines draw the icon, so it has the same size with each system's font. A border also shows in forced colors. */
+:is(.tab-close, #new-tab)::before, :is(.tab-close, #new-tab)::after {
+  content: "";
+  grid-area: 1 / 1;
+  width: var(--line);
+  border-top: 1.5px solid;
+  transform: rotate(var(--turn));
+}
+:is(.tab-close, #new-tab)::after { transform: rotate(calc(var(--turn) + 90deg)); }
+/* Both icons are 10px wide. */
+.tab-close { --room: 6px; --turn: 45deg; --line: 12.6px; }
+#new-tab { --room: 4px; --turn: 0deg; --line: 10px; }
+#drag { flex: 1; align-self: stretch; min-width: 24px; }

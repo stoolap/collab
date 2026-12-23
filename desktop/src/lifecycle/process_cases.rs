@@ -41,7 +41,6 @@ fn pair(project: &Path, cli: &Path, dir: &Path) {
     let fixture = projects.clone();
     let code = app.run_return(move |app, event| match event {
         tauri::RunEvent::ExitRequested { code, api, .. } => app.state::<Projects>().exit_requested(app, code, &api),
-        tauri::RunEvent::WindowEvent { label, event: WindowEvent::Destroyed, .. } => app.state::<Projects>().destroyed(&label),
         tauri::RunEvent::Ready => {
             let app = app.clone();
             let dir = dir.clone();
@@ -76,23 +75,24 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
     let ui = app.clone();
     app.run_on_main_thread(move || {
         let lifecycle = Lifecycle::default();
-        let window = transport::worker_window(&ui, "pending", lifecycle.clone(), None).unwrap();
-        ui.state::<Projects>().hide(&window).unwrap();
-        send.send((window, lifecycle)).unwrap();
+        let page = transport::worker_page(&ui, "pending", lifecycle.clone()).unwrap();
+        send.send((page, lifecycle)).unwrap();
     })
     .unwrap();
     let (pending, lifecycle) = pending.recv_timeout(Duration::from_secs(5)).unwrap();
-    until(|| !pending.is_visible().unwrap());
+    assert!(!pending.is_visible().unwrap());
     let window = pending.clone();
     let path = empty.clone();
     app.run_on_main_thread(move || lifecycle.open(&window, Ok(Some(path)))).unwrap();
     until(|| pending.is_visible().unwrap());
+    assert!(second.is_front(), "a project that asks for its setup took the front");
+    tabs::raise(&pending);
     page_shows(&pending, "worker-startup-before-close", setup);
-    pending.window().close().unwrap();
+    close_tab(&pending);
     until(|| app.get_webview(pending.label()).is_none());
     assert!(!Paths::near(&empty).unwrap().data.join("db").exists());
 
-    first.window().set_focus().unwrap();
+    tabs::raise(&first);
     page_shows(&first, "worker-setup", setup);
     screenshot(&first, "worker-setup", setup);
     first
@@ -109,6 +109,7 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
     first.eval("document.body.dataset.oldPage = '1'; location.reload()").unwrap();
     page_shows(&first, "worker-setup-reloaded", &format!("!document.body.dataset.oldPage && ({setup})"));
     for (window, paths) in [(&first, &projects[0]), (&second, &projects[1])] {
+        tabs::raise(window);
         for (step, suffix) in [("setup", "row-1"), ("first-commit", "actions.shared"), ("trust", "actions.skip")] {
             let button = format!(r#"document.querySelector('.tsp-surface')?.shadowRoot?.querySelector('[data-id$="{suffix}"]')"#);
             let name = serde_json::json!(paths.root);
@@ -128,20 +129,38 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
         page_shows(window, "worker-running", DOCK);
     }
 
-    let button = "document.querySelector('.tsp-surface')?.shadowRoot?.querySelector('.cb-project-switcher')";
-    page_shows(&first, "worker-project-switcher", &format!("({button})?.matches(':not([hidden])') && ({button}).title === 'project <not-html>'"));
+    // A page draws only while its tab is in front. Neither page knows the other project.
+    let folders = projects.each_ref().map(|paths| paths.root.file_name().unwrap().to_str().unwrap().to_owned());
+    for (window, other) in [(&second, &folders[0]), (&first, &folders[1])] {
+        tabs::raise(window);
+        page_shows(
+            window,
+            "worker-knows-only-itself",
+            &format!(
+                "({DOCK}) && ![document.documentElement, document.querySelector('.tsp-surface').shadowRoot]
+                    .some(part => (part.textContent + part.innerHTML).includes({}))",
+                serde_json::json!(other)
+            ),
+        );
+    }
 
     let order = || crate::switcher::rows(app).into_iter().map(|(label, _)| label).collect::<Vec<_>>();
     assert_eq!(order(), [first.label(), second.label()]);
-    first.window().hide().unwrap();
-    crate::switcher::raise(app, second.label()).unwrap();
-    assert_eq!(order(), [first.label(), second.label()], "a hidden project keeps its position");
-    crate::switcher::raise(app, first.label()).unwrap();
-    until(|| first.is_visible().unwrap());
+    tabs::hide(&first);
+    until(|| !first.is_visible().unwrap());
+    crate::switcher::raise(app, second.label());
+    assert_eq!(order(), [first.label(), second.label()], "a project without a tab keeps its position");
+    crate::switcher::raise(app, first.label());
+    until(|| first.is_front());
     assert_eq!(order(), [first.label(), second.label()]);
-    crate::switcher::raise(app, "project-999999").unwrap();
+    crate::switcher::raise(app, "project-999999");
+    // The page opens a new channel when it comes back.
+    until(|| {
+        let workspace = transport::workspace(&first).unwrap();
+        let channel = workspace.transport.lock();
+        channel.live(channel.id)
+    });
 
-    let folders = projects.each_ref().map(|paths| paths.root.file_name().unwrap().to_str().unwrap().to_owned());
     let shown = || {
         let rows = crate::switcher::rows(app).into_iter().map(|(_, row)| row.rsplit_once(" — ").unwrap().0.to_owned());
         ([&first, &second].map(|window| window.title().unwrap()), rows.collect::<Vec<_>>())
@@ -150,23 +169,21 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
         submit(&first, &format!("/rename {}", if name == folders[0] { "-" } else { name }));
         let names = [name.to_owned(), folders[1].clone()];
         until(|| shown() == (names.clone(), names.to_vec()));
-        page_shows(&first, &format!("button-{}", name.len()), &format!("({button}).title === '{name}'"));
+        assert_eq!(first.window().title().unwrap(), name, "the window has the name of the tab in front");
+        // The first project came back as the last tab.
+        row_shows(app, &format!("row-{}", name.len()), &format!("NAMES === {}", serde_json::json!(format!("{}|{name}", folders[1]))));
     }
     // It stays over the restart below.
     submit(&first, "/rename Paper Kite");
     until(|| first.title().unwrap() == "Paper Kite");
-    page_shows(&second, "button-other", &format!("({button}).title === '{}'", folders[1]));
-    if std::env::var_os("COLLAB_DESKTOP_SHOTS").is_some() {
-        second.window().hide().unwrap();
-        first.window().set_focus().unwrap();
-        switcher_shots(&first, button);
-        second.window().show().unwrap();
-    }
+    screenshot(&first, "tabs-projects", DOCK);
 
     for (window, text) in [(&first, "first window"), (&second, "second window")] {
         let id = transport::workspace(window).unwrap().transport.lock().id;
+        tabs::raise(window);
         file_cases::check_own_file(window, text, id);
     }
+    tabs::raise(&first);
     assert!(tcp_listeners(std::process::id()).is_empty());
     assert!(tcp_listeners(worker_pid(&one)).is_empty());
     assert!(tcp_listeners(worker_pid(&two)).is_empty());
@@ -211,12 +228,17 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
     page_shows(&first, "worker-reloaded-after-retry-limit", DOCK);
 
     assert_eq!(Notifications::waiting(&first, 0), 0);
-    first.window().close().unwrap();
+    close_tab(&first);
     until(|| warning_dialog(app, Some(gtk::ResponseType::Cancel)));
     assert!(first.is_visible().unwrap() && one.is_running());
-    first.window().close().unwrap();
+    close_tab(&first);
     until(|| warning_dialog(app, Some(gtk::ResponseType::Accept)));
     until(|| !first.is_visible().unwrap());
+    let suspended = || {
+        let current = workspace.transport.lock();
+        !current.live(current.id)
+    };
+    assert!(second.is_front() && suspended(), "the page without a tab still gets updates");
     fs::write(dir.join("emit"), []).unwrap();
     until(|| Notifications::waiting(&first, 0) > 0);
     reopen(app, &projects[0].root);
@@ -226,8 +248,8 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
         "backdrop-live",
         &format!("{shadow}?.querySelector('.cb-main-area')"),
         &format!(
-            "['.cb-member-bar', '.cb-rail'].every(selector => {{ const part = {shadow}?.querySelector(selector);
-            return part && getComputedStyle(part).backgroundColor === 'rgba(0, 0, 0, 0)'; }})"
+            "(() => {{ const [rail, bar, card] = ['.cb-rail', '.cb-member-bar', '.cb-main-area'].map(part => getComputedStyle({shadow}.querySelector(part)).backgroundColor);
+            return rail === 'rgba(0, 0, 0, 0)' && bar === card; }})()"
         ),
     );
 
@@ -247,6 +269,14 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
     page_shows(&first, "worker-restarted-in-place", DOCK);
     assert_eq!(first.title().unwrap(), "Paper Kite");
     screenshot(&first, "worker-restarted-in-place", DOCK);
+    tab_cases::dark(&first);
+    let rail = "document.querySelector('.tsp-surface').shadowRoot.querySelector('.cb-rail')";
+    for (scene, open) in [("rail-open", true), ("rail-closed", false)] {
+        first.eval(format!("{rail}.querySelector('.cb-rail-toggle').click()")).unwrap();
+        let settled = format!("!{rail}.dataset.moving && !!{rail}.dataset.expanded === {open}");
+        page_shows(&first, scene, &settled);
+        screenshot(&first, scene, &settled);
+    }
     assert!(two.is_running());
     file_cases::check_restarted_files(&first, &projects[0].root, old);
 
@@ -260,7 +290,7 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
     edit(&first);
     edit(&second);
     Projects::quit(app);
-    until(|| project_dialog_text(app, unsaved::TITLE, Some("2 windows have".into()), Some(gtk::ResponseType::Cancel)));
+    until(|| project_dialog_text(app, unsaved::TITLE, Some("2 tabs have".into()), Some(gtk::ResponseType::Cancel)));
     assert!(!app.state::<Projects>().quitting() && one.is_running() && two.is_running());
     assert!(Command::new("kill").args(["-STOP", &worker.to_string()]).status().unwrap().success());
     app.exit(7);
@@ -272,61 +302,6 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
     screenshot(&first, "worker-quit-force", "true");
     assert!(project_dialog(app, title, Some(gtk::ResponseType::Reject)));
     until(|| !process_is_alive(worker));
-}
-
-fn switcher_shots(window: &Webview, button: &str) {
-    let original = window.window().inner_size().unwrap();
-    for (theme, dark) in [("light", false), ("dark", true)] {
-        window.eval(format!("for (let i = 0; i < 3 && collabTheme.snapshot().dark !== {dark}; i++) collabTheme.advance()")).unwrap();
-        for width in [1440, 390] {
-            window.window().set_size(tauri::LogicalSize::new(width, 700)).unwrap();
-            let name = if width == 390 { "none" } else { "block" };
-            let check = format!(
-                "(() => {{
-                const button = ({button});
-                return innerWidth === {width} && collabTheme.snapshot().dark === {dark}
-                    && getComputedStyle(button.querySelector('span')).display === '{name}'
-                    && getComputedStyle(button).textDecorationLine === 'none'
-                    && button.querySelector('svg').getBoundingClientRect().width > 0
-                    && button.getBoundingClientRect().right <= innerWidth;
-            }})()"
-            );
-            screenshot(window, &format!("switcher-{theme}-{width}"), &check);
-            if !dark && width == 1440 {
-                switcher_popup_shot(window, button);
-            }
-        }
-    }
-    window.window().set_size(original).unwrap();
-}
-
-fn switcher_popup_shot(window: &Webview, button: &str) {
-    window
-        .eval(format!(
-            "(() => {{
-        const button = ({button});
-        const box = button.getBoundingClientRect();
-        button.focus();
-        location.hash = 'switcher-at/' + Math.round(box.x + box.width / 2) + '/' + Math.round(box.y + box.height / 2);
-    }})()"
-        ))
-        .unwrap();
-    until(|| window.url().is_ok_and(|url| url.fragment().is_some_and(|hash| hash.starts_with("switcher-at/"))));
-    let url = window.url().unwrap();
-    let (x, y) = url.fragment().unwrap().strip_prefix("switcher-at/").unwrap().split_once('/').unwrap();
-    let origin = window.window().inner_position().unwrap();
-    let (x, y) = (origin.x + x.parse::<i32>().unwrap(), origin.y + y.parse::<i32>().unwrap());
-    let input = |args: &[&str]| assert!(Command::new("xdotool").args(args).status().unwrap().success());
-    input(&["mousemove", &x.to_string(), &y.to_string()]);
-    screenshot(window, "switcher-hover", &format!("({button}).matches(':hover') && getComputedStyle({button}).textDecorationLine === 'none'"));
-    input(&["search", "--name", "^Paper Kite$", "windowfocus"]);
-    window.eval(format!("({button}).focus()")).unwrap();
-    page_shows(window, "switcher-keyboard-ready", &format!("document.hasFocus() && ({button}).matches(':focus')"));
-    input(&["key", "Return"]);
-    until(|| crate::switcher::showing(window));
-    screenshot_pixels(std::env::var_os("COLLAB_DESKTOP_SHOTS").unwrap(), "switcher-popup");
-    input(&["key", "Escape"]);
-    until(|| !crate::switcher::showing(window));
 }
 
 fn isolate_project_actions(app: &tauri::AppHandle, projects: &[Paths; 2], first: &Webview, second: &Webview, one: &Lifecycle, two: &Lifecycle) -> Webview {
@@ -369,18 +344,18 @@ fn isolate_project_actions(app: &tauri::AppHandle, projects: &[Paths; 2], first:
     until(|| app.get_webview(first.label()).is_none());
     isolated("normal Stop");
     assert_eq!(crate::switcher::rows(app).iter().map(|(label, _)| label.as_str()).collect::<Vec<_>>(), [second.label()]);
-    crate::switcher::raise(app, first.label()).unwrap();
+    crate::switcher::raise(app, first.label());
 
     let (forced, lifecycle) = reopen_ready(app, a);
     let worker = worker_pid(&lifecycle);
     assert!(Command::new("kill").args(["-STOP", &worker.to_string()]).status().unwrap().success());
     assert!(lifecycle.stop(&forced));
-    forced.window().close().unwrap();
+    close_tab(&forced);
     until(|| project_dialog(app, "Force stop Paper Kite?", Some(gtk::ResponseType::Reject)));
     until(|| !process_is_alive(worker) && lifecycle.lock().phase == Phase::Stopped);
     isolated("Force stop");
     assert!(server::start(a).is_ok(), "Force stop left A's project lock held");
-    forced.window().close().unwrap();
+    close_tab(&forced);
     until(|| app.get_webview(forced.label()).is_none());
 
     let (aborted, lifecycle) = reopen_ready(app, a);
@@ -388,7 +363,7 @@ fn isolate_project_actions(app: &tauri::AppHandle, projects: &[Paths; 2], first:
     assert!(Command::new("kill").args(["-ABRT", &worker.to_string()]).status().unwrap().success());
     until(|| !process_is_alive(worker) && lifecycle.lock().phase == Phase::Stopped);
     isolated("abort");
-    aborted.window().close().unwrap();
+    close_tab(&aborted);
     until(|| app.get_webview(aborted.label()).is_none());
 
     fs::write(b.root.join("release-call"), []).unwrap();

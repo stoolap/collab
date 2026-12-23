@@ -427,6 +427,12 @@ keep N. In a terminal without Tern, use `collab web serve --port N`. A new app w
 ask for a pairing code. If both a tab and the app connect, the last window
 to complete authentication stays connected.
 
+The desktop app has one window with a tab for each open project and remote
+group. **+** opens the start screen in its own tab. When you close the tab
+of a project, the app asks whether to keep the project running. When you
+close the window, it asks once for all running projects. A dot on a tab
+shows that members work, or that the project waits for you.
+
 The desktop app connects to a group on a remote host by itself. The host
 needs Collab 0.9.0 or later and a running group, for example from
 `collab web serve DIR`. On the start screen, select **Connect over SSH…**
@@ -446,13 +452,13 @@ the list of the start screen. **Remove** deletes only that entry.
   saves it. It saves the host, the folder, the local port and the time.
 - If Collab on the host is too old, the app says so. Run `collab update`
   there and restart the group.
-- `ssh` ends with the window and with the app. The group keeps running. If
-  the connection ends first, the window offers **Reconnect**. Unsaved text in
+- `ssh` ends with the tab and with the app. The group keeps running. If
+  the connection ends first, the tab offers **Reconnect**. Unsaved text in
   the file editor stays there, so you can copy it. The app notices a network
   that is cut after about a minute. You can reconnect before the host
   notices it too.
 - If your SSH settings have a `LocalForward` for this host, the app's `ssh`
-  holds that port too while the window is open.
+  holds that port too while the tab is open.
 - The SSH server must allow the forward to a Unix socket. These settings
   refuse it: `AllowTcpForwarding no`, `AllowStreamLocalForwarding no`,
   `DisableForwarding yes`, a `PermitOpen` limit, and `restrict` or
@@ -472,24 +478,23 @@ expose the port on a public or shared interface. The handshake does not
 protect against a program that takes over the forwarded port and relays
 live traffic.
 
-The desktop app also opens such an address in a window. On the start screen,
+The desktop app also opens such an address in a tab. On the start screen,
 select **Open Address…** and enter `http://127.0.0.1:48123` or the group's
 HTTPS address. Then enter the code from the terminal of the group. The
 address stays under **Saved addresses**. **Remove** deletes only that entry.
-Closing the window does not stop the group.
+Closing the tab does not stop the group.
 
 - For an address, the app does not start the SSH forward. Keep `ssh` running.
-- Each opened window needs a new code. The app saves the address, but not
+- Each opened tab needs a new code. The app saves the address, but not
   the code or the key.
 - An HTTPS address that redirects to a sign-in page on another site does not
   open. Use a browser for it.
 - To get system notifications from the group, turn on the bell of its page.
-  The app shows them while the window is not in front, with the address as
+  The app shows them while the tab is not in front, with the address as
   their title. If none come, allow Collab in the notification settings of
   your system: the page cannot tell that they are off there.
-- If a file in the window has unsaved changes, the app asks before the
-  window closes and before it quits.
-- The app does not keep the size and place of an address window.
+- If a file in the tab has unsaved changes, the app asks before the tab
+  closes and before it quits.
 
 The paired browser has the full authority of the group, including the power
 to read and write project files and to approve tools. The server listens only on loopback and checks the origin.

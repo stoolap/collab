@@ -1,15 +1,15 @@
-//! Open each project window at the size and place it last had.
+//! Open the window at the size and place it last had.
 
+use std::fs;
 use std::path::PathBuf;
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use collab::platform::paths::write_secret;
 use serde::{Deserialize, Serialize};
 use tauri::{LogicalPosition, LogicalSize, PhysicalPosition, Window, WindowEvent};
-
-use crate::recent;
 
 #[cfg(target_os = "macos")]
 mod macos;
@@ -18,6 +18,8 @@ use macos::maximize;
 #[cfg(target_os = "macos")]
 pub use macos::watch_fullscreen_exit;
 
+/// In the person's Collab folder.
+const FILE: &str = "desktop-window.json";
 /// A drag sends an event per step. Save once it has stopped for this long.
 const SETTLE: Duration = Duration::from_millis(300);
 /// The part of the title bar that must be on a screen for the user to drag the window.
@@ -202,19 +204,20 @@ impl Settle {
     }
 }
 
-/// Saves the placement of one project window in the project's recent record.
+/// Saves the window's placement in the person's Collab folder.
 pub struct Keeper {
-    data: PathBuf,
+    home: PathBuf,
     track: Mutex<Track>,
     saved: Mutex<Option<Placement>>,
     settle: Settle,
 }
 
 impl Keeper {
-    pub fn new(data: PathBuf) -> Arc<Self> {
-        let saved = recent::window(&data);
+    /// A record that cannot be read counts as none.
+    pub fn new(home: PathBuf) -> Arc<Self> {
+        let saved = fs::read(home.join(FILE)).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
         let track = Mutex::new(Track { last: saved, before: None });
-        Arc::new(Self { data, track, saved: Mutex::new(saved), settle: Settle::default() })
+        Arc::new(Self { home, track, saved: Mutex::new(saved), settle: Settle::default() })
     }
 
     pub fn placement(&self) -> Option<Placement> {
@@ -234,7 +237,7 @@ impl Keeper {
                 keeper.write_later(&target);
             });
             if let Err(error) = watched {
-                eprintln!("Could not watch the Collab project window's size: {error}");
+                eprintln!("Could not watch the Collab window's size: {error}");
             }
         }
         let (keeper, target) = (self.clone(), window.clone());
@@ -254,7 +257,7 @@ impl Keeper {
         let (keeper, target) = (self.clone(), window.clone());
         if let Err(error) = thread::Builder::new().name("window-place".into()).spawn(move || keeper.settled(target)) {
             *lock(&self.settle.0) = None;
-            eprintln!("Could not watch the Collab project window: {error}");
+            eprintln!("Could not watch the Collab window: {error}");
         }
     }
 
@@ -289,7 +292,7 @@ impl Keeper {
             tauri::Result::Ok(())
         };
         if let Err(error) = read() {
-            eprintln!("Could not read the Collab project window's place: {error}");
+            eprintln!("Could not read the Collab window's place: {error}");
         }
     }
 
@@ -299,13 +302,12 @@ impl Keeper {
         self.write();
     }
 
-    pub fn write(&self) {
+    fn write(&self) {
         let mut saved = lock(&self.saved);
         let Some(last) = self.placement().filter(|last| Some(*last) != *saved) else { return };
-        match recent::keep_window(&self.data, last) {
-            Ok(true) => *saved = Some(last),
-            Ok(false) => {}
-            Err(error) => eprintln!("Could not save the Collab project window's place: {error}"),
+        match write_secret(&self.home, FILE, &last) {
+            Ok(()) => *saved = Some(last),
+            Err(error) => eprintln!("Could not save the Collab window's place: {error}"),
         }
     }
 }
@@ -364,6 +366,21 @@ mod tests {
             reports.iter().for_each(|&(now, fullscreen)| track.report(now, fullscreen, &[MAIN]));
             assert_eq!(track.last, expected, "{case}");
         }
+    }
+
+    #[test]
+    fn the_window_place_lasts_and_an_unreadable_record_counts_as_none() {
+        let home = tempfile::tempdir().unwrap();
+        let keeper = Keeper::new(home.path().join("home"));
+        assert_eq!(keeper.placement(), None);
+        keeper.write();
+        assert!(!home.path().join("home").exists(), "no place is known yet");
+        let place = Placement { maximized: true, ..at(40.0, 60.0, 802.4, 520.0) };
+        lock(&keeper.track).last = Some(place);
+        keeper.write();
+        assert_eq!(Keeper::new(home.path().join("home")).placement(), Some(place));
+        fs::write(home.path().join("home").join(FILE), br#"{"x":4"#).unwrap();
+        assert_eq!(Keeper::new(home.path().join("home")).placement(), None);
     }
 
     #[test]

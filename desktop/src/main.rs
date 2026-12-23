@@ -6,7 +6,7 @@ mod caption;
 mod files;
 mod launch;
 mod lifecycle;
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 mod macos_backdrop;
 #[cfg(target_os = "macos")]
 mod menu;
@@ -33,7 +33,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use collab::runtime::askpass;
-use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
+use tauri::{AppHandle, Manager, RunEvent};
 
 fn main() -> tauri::Result<()> {
     let mut args = std::env::args_os();
@@ -109,13 +109,6 @@ fn main() -> tauri::Result<()> {
                 show_project(app, project);
             }
         }
-        RunEvent::WindowEvent { label, event: WindowEvent::Destroyed, .. } => {
-            notices::Notifications::retire(app, &label);
-            app.state::<projects::Projects>().destroyed(&label);
-            remote::destroyed(app, &label);
-            #[cfg(not(target_os = "linux"))]
-            notices::Notifications::projects_changed(app);
-        }
         RunEvent::ExitRequested { code, api, .. } => {
             #[cfg(any(test, not(target_os = "linux")))]
             if app.state::<update::Updates>().installing() {
@@ -145,7 +138,7 @@ fn main() -> tauri::Result<()> {
             }
         }
         #[cfg(target_os = "macos")]
-        RunEvent::Reopen { has_visible_windows: false, .. } => show_project(app, Ok(None)),
+        RunEvent::Reopen { has_visible_windows: false, .. } => show_window(app),
         _ => {}
     });
     let listener = server.lock().unwrap_or_else(PoisonError::into_inner).take();
@@ -170,7 +163,8 @@ fn queue_launch(handle: &AppHandle, request: launch::Request) -> bool {
     !handle.state::<projects::Projects>().quitting()
         && handle
             .run_on_main_thread(move || match request {
-                launch::Request::Open(project) => show_project(&app, Ok(project)),
+                launch::Request::Open(Some(project)) => show_project(&app, Ok(Some(project))),
+                launch::Request::Open(None) => show_window(&app),
                 #[cfg(windows)]
                 launch::Request::Activate(click) => notices::Notifications::activate_click(&app, click),
                 #[cfg(all(test, not(windows)))]
@@ -180,8 +174,21 @@ fn queue_launch(handle: &AppHandle, request: launch::Request) -> bool {
 }
 
 fn show_project(app: &AppHandle, project: io::Result<Option<PathBuf>>) {
-    if let Err(error) = app.state::<projects::Projects>().open(app, project) {
-        eprintln!("Could not open a Collab window: {error}");
+    tabs::later(app, |app| {
+        if let Err(error) = app.state::<projects::Projects>().open(app, project) {
+            eprintln!("Could not open a Collab tab: {error}");
+        }
+    });
+}
+
+pub(crate) fn show_projects(app: &AppHandle) {
+    show_project(app, Ok(None));
+}
+
+/// Bring the window back with the tabs that it has.
+pub(crate) fn show_window(app: &AppHandle) {
+    if !app.state::<projects::Projects>().quitting() && !tabs::window::raise(app) {
+        show_projects(app);
     }
 }
 
@@ -216,7 +223,7 @@ fn show_launch_error(error: &io::Error) -> tauri::Result<()> {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn the_local_page_may_only_move_a_mac_window_and_theme_a_windows_one() {
+    fn only_the_tab_row_may_move_a_mac_window_and_theme_a_windows_one() {
         use tauri::utils::{
             acl::{ExecutionContext, get_capabilities, resolved::Resolved},
             platform::Target,
@@ -237,10 +244,8 @@ mod tests {
             for command in commands {
                 let [scope] = &resolved.allowed_commands[*command][..] else { panic!("Expected just one scope for {command}") };
                 assert!(matches!(scope.context, ExecutionContext::Local));
-                assert_eq!(scope.windows.iter().map(|label| label.as_str()).collect::<Vec<_>>(), ["main", "project-*"]);
-                let address = format!("{}-1", crate::projects::ADDRESS);
-                assert!(!scope.windows.iter().any(|label| label.matches(&address)), "a group's own page must have no capability");
-                assert!(scope.webviews.is_empty());
+                assert_eq!(scope.webviews.iter().map(|label| label.as_str()).collect::<Vec<_>>(), ["tabs"]);
+                assert!(scope.windows.is_empty(), "a right of the window would go to every page in it, also to a group's own page");
             }
         }
     }

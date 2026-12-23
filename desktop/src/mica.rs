@@ -14,19 +14,15 @@ pub fn supported() -> bool {
 }
 
 #[cfg(windows)]
-pub fn install(page: &Webview) -> bool {
-    let window = page.window();
-    if let Err(error) = window_vibrancy::apply_mica(&window, None) {
+pub fn install(window: &Window) -> bool {
+    if let Err(error) = window_vibrancy::apply_mica(window, None) {
         eprintln!("Could not set Mica: {error}");
-        // A transparent builder gives WebView2 a clear background before DWM
-        // answers. Restore its default opaque background on refusal.
-        let _ = page.set_background_color(None);
         return false;
     }
-    let webview = page.clone();
+    let target = window.clone();
     window.on_window_event(move |event| {
         if matches!(event, WindowEvent::Resized(_) | WindowEvent::Focused(true)) {
-            clear(&webview);
+            target.webviews().iter().filter(|page| !page.label().starts_with(crate::projects::ADDRESS)).for_each(clear);
         }
     });
     true

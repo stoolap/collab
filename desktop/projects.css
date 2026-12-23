@@ -16,6 +16,7 @@ body:has(.projects) {
   height: var(--theme-window-caption-height);
   padding-inline: var(--theme-space-20);
   border-bottom: var(--theme-panel-divider);
+  background: var(--theme-page);
   font-weight: var(--theme-semibold);
 }
 :root[data-window-controls="left"] .projects-caption { padding-inline-start: var(--cb-window-controls-inset); }
