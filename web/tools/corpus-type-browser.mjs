@@ -128,11 +128,6 @@ function typeErrors(root) {
     }
     if (within(':is([data-plan-row="note"], [data-diff-row="note"]) .cb-item-label')) return weight(activity, 400);
     if (within('[data-role="collab.view.review.task"] [data-id="layer.diff.body.acts.step"]')) return [px('detail-size'), ui[1], 400];
-    // The approval band marks the step the reviewer takes next.
-    const band = '[data-role="collab.view.review.plan"][data-review-state="yours"]:not(:has(.cb-review-target[data-target="Whole plan"])) [data-id^="layer.plan.body.acts.ok"], '
-      + '[data-role="collab.view.review.plan"][data-review-state="yours"]:has(.cb-review-target[data-target="Whole plan"]) [data-id^="layer.plan.body.acts.back"], '
-      + '[data-role="collab.view.review.task"][data-review-state="yours"] [data-id="layer.diff.body.acts.ok"]';
-    if (within(band)) return weight(ui, 600);
     if (within('.cb-task-line, .cb-task-history, .cb-task-stages')) {
       return [13, 20, bold(el) && !within('.cb-task-stages li:not([aria-current], [data-stage="finished"], [data-stage="dropped"]) > strong') ? 600 : 400];
     }
@@ -164,7 +159,6 @@ function typeErrors(root) {
     if (within('.cb-card-head :is(.cb-head, .cb-card-meta)')) return bold(el) ? weight(ui, 600) : ui;
     if (within('.cb-field-t')) return weight(ui, 500);
     if (within('.cb-work-line, .cb-work-head, .cb-tool-target, .cb-tool-title')) return ui;
-    if (within(':is([data-role="collab.view.plan.approval"], .cb-decision-band) .cb-button[data-variant="primary"]')) return weight(ui, 600);
     if (within('[data-role="collab.view.plan.approval"] .cb-button[data-size="sm"]')) return [14, 18, 500];
     if (within('.cb-more, .cb-code-more, .cb-ansi-more, .cb-tape-zv, .cb-button[data-size="sm"]')) return weight(detail, 500);
     if (within('button, [role="button"]')) return weight(ui, 500);

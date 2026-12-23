@@ -94,7 +94,7 @@
   background: color-mix(in srgb, var(--decision-ink) 12%, transparent);
 }
 :is(.cb-row[data-role="collab.view.plan.approval"], .cb-decision-band) .cb-button[data-variant="primary"] {
-  color: var(--decision-primary-ink); background: var(--decision-primary-fill); font-weight: var(--theme-semibold);
+  color: var(--decision-primary-ink); background: var(--decision-primary-fill);
 }
 :is(.cb-row[data-role="collab.view.plan.approval"], .cb-decision-band) .cb-button[data-variant="primary"]:is(:hover, :active):where(:not(:disabled, [aria-disabled="true"])) {
   background: color-mix(in srgb, var(--decision-primary-fill) 85%, var(--decision-primary-ink));

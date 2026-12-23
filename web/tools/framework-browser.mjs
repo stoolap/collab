@@ -37,7 +37,7 @@ import { verifyFocusRings } from "./ring-browser.mjs";
 import { verifyScrolling, verifyThoughtScrolling, verifyThoughtSteps } from "./scroll-browser.mjs";
 import { verifySheetMotion } from "./sheet-browser.mjs";
 import { verifyApprovalLooks, verifyDeniedOutput, verifyTaskList, verifyWorkPermission, verifyWorkRows, verifyWorkThoughts } from "./work-browser.mjs";
-import { capturePalette, verifyDisabledHover, verifyKindStyles, verifyRichSpans, verifyStyles } from "./style-browser.mjs";
+import { capturePalette, verifyButtonWeights, verifyDisabledHover, verifyKindStyles, verifyRichSpans, verifyStyles } from "./style-browser.mjs";
 import { verifyHoverGeometry } from "./hover-browser.mjs";
 import { verifyNarrowTape } from "./tape-browser.mjs";
 import { verifyTaskProgress, verifyTasksPanel } from "./tasks-browser.mjs";
@@ -270,6 +270,7 @@ async function chromiumChecks({ base, corpus, shots, kinds, send, family }) {
   if (run("styles") || run("layout") || run("recordings")) await installRecordingPage(evaluate);
   if (run("styles")) {
     await verifyDisabledHover(ctx);
+    await verifyButtonWeights(ctx);
     await verifyInboxSearch(ctx);
     await verifyThemeMeasures(evaluate);
     await verifyReaderTypography(ctx);

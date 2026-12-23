@@ -80,7 +80,7 @@ body:has(.projects) {
   border-radius: var(--theme-inbox-row-radius);
   white-space: nowrap;
 }
-.projects .open-folder { display: inline-flex; color: var(--theme-on-accent); background: var(--theme-accent-fill); font-weight: var(--theme-semibold); }
+.projects .open-folder { display: inline-flex; color: var(--theme-on-accent); background: var(--theme-accent-fill); }
 .open-folder svg { width: var(--theme-space-16); height: var(--theme-space-16); }
 .start-rows {
   margin: var(--theme-space-8) 0 0;

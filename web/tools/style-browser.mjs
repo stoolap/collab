@@ -1,9 +1,70 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { verifyAccentFills } from "./accent-browser.mjs";
 import { readJsonl, readKind } from "./kind-browser.mjs";
 import { corpusScene } from "./recording-browser.mjs";
 import { verifyPalette, visibleContrast } from "./theme-browser.mjs";
 import { verifyTypography } from "./type-browser.mjs";
+
+/** A main action button has the weight of the button beside it: its fill marks it, not its text. */
+export async function verifyButtonWeights({ corpus, evaluate, shots, capture }) {
+  if (!corpus) return;
+  const band = ".cb-decision-band", plan = '[data-id^="layer.plan.body.acts.', task = '[data-id="layer.diff.body.acts.';
+  const cases = [
+    ["permission", "browser-permission-command", `${band} [title^="Allow once"]`, `${band} [title^="Deny"]`],
+    ["ask", "browser-question-single", `${band} [data-variant="primary"]`, `${band} button:not([data-variant="primary"])`],
+    ["poll", null, `${band} [data-variant="primary"]`, `${band} button:not([data-variant="primary"])`],
+    ["plan-approval", "browser-approval", '[data-role="collab.view.plan.approval"] [data-variant="primary"]',
+      '[data-role="collab.view.plan.approval"] button:not([data-variant="primary"])'],
+    ["plan-panel", "browser-plan-window", `${plan}ok"]`, `${plan}back"]`],
+    ["plan-panel-whole-note", "browser-plan-window", `${plan}back"]`, `${plan}ok"]`],
+    ["task-panel", "browser-task-diff", `${task}ok"]`, `${task}back"]`],
+  ];
+  const failures = [];
+  for (const dark of [false, true]) for (const [name, scene, main, beside] of cases) {
+    const records = scene ? corpusScene(corpus, scene) : readKind("poll");
+    await evaluate(`window.drawRecording(${JSON.stringify(records)}, null, ${dark}, true)`);
+    const weights = await evaluate(`(() => {
+      const root = document.querySelector('main .tsp-surface').shadowRoot;
+      // The band fill needs the reviewer's own turn, which the task scene does not have.
+      const panel = root.querySelector('[data-role="collab.view.review.plan"], [data-role="collab.view.review.task"]');
+      if (panel) panel.dataset.reviewState = 'yours';
+      if (${JSON.stringify(name)} === 'plan-panel-whole-note') root.querySelector('.cb-review-target').dataset.target = 'Whole plan';
+      const styles = ${JSON.stringify([main, beside])}.map(selector => getComputedStyle(root.querySelector(selector)));
+      return { weights: styles.map(style => style.fontWeight), marked: styles[0].backgroundColor !== styles[1].backgroundColor || styles[0].boxShadow !== styles[1].boxShadow };
+    })()`);
+    const label = `button-weight-${name}-${dark ? "dark" : "light"}`;
+    if (shots) await capture(label);
+    if (!weights.marked || weights.weights.join() !== "500,500") failures.push({ label, ...weights });
+  }
+  const projects = await projectsWeights(evaluate);
+  if (projects.join() !== "400,400") failures.push({ label: "button-weight-projects", weights: projects });
+  assert.deepEqual(failures, [], "a main action button has the weight of the button beside it");
+  console.log("Chromium: seven main action buttons have the weight of the button beside them in both themes, and Open Folder on the desktop's Projects page");
+}
+
+/** The computed weights of Open Folder and Open Address, on the desktop's page with its own styles and no scripts. */
+function projectsWeights(evaluate) {
+  const desktop = file => readFileSync(join(process.env.COLLAB_WEB_BROWSER_REPO || resolve(".."), "desktop", file), "utf8");
+  const html = desktop("projects.html").replace(/<script\b[^>]*><\/script>/g, "")
+    .replace("<!-- live-styles -->", '<link rel="stylesheet" href="/src/pages/live.css">')
+    .replace(/<link rel="stylesheet" href="\/(shell|projects)\.css">/g, (_, name) => `<style>${desktop(`${name}.css`)}</style>`);
+  return evaluate(`(async () => {
+    const frame = document.createElement('iframe');
+    frame.srcdoc = ${JSON.stringify(html)};
+    const loaded = new Promise(resolve => { frame.onload = resolve; });
+    document.body.append(frame);
+    await loaded;
+    const page = frame.contentDocument;
+    const weights = ['button.open-folder', '#open-address'].map(selector => frame.contentWindow.getComputedStyle(page.querySelector(selector)).fontWeight);
+    // Without its own styles the page would pass with the browser's defaults.
+    const sheets = [...page.styleSheets].filter(sheet => sheet.cssRules.length).length;
+    if (sheets !== 3) throw new Error("The Projects page has " + sheets + " of its 3 style sheets");
+    frame.remove();
+    return weights;
+  })()`);
+}
 
 export async function verifyDisabledHover({ corpus, evaluate, send, shots, capture }) {
   if (!corpus) return;

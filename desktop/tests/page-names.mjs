@@ -121,6 +121,20 @@ function issues(html, scripts, styles, theme, sharedEditorClass) {
   return [...new Set(invalid)];
 }
 
+test("Open Folder has the weight of Open Address beside it", () => {
+  const { document } = new (require("jsdom").JSDOM)(read("projects.html")).window;
+  const fonts = button => {
+    const found = [];
+    for (const file of ["shell.css", "projects.css"]) postcss.parse(read(file)).walkDecls(/^font(-weight)?$/, decl => {
+      if (decl.parent.type === "rule" && button.matches(decl.parent.selector)) found.push(`${decl.prop}: ${decl.value}`);
+    });
+    return found;
+  };
+  const beside = fonts(document.querySelector("#open-address"));
+  assert.deepEqual(beside, ["font: inherit"]);
+  assert.deepEqual(fonts(document.querySelector("button.open-folder")), beside);
+});
+
 test("desktop styles and scripts use names that the pages define", () => {
   const theme = read("../web/src/tsp/theme.css");
   const editor = read("../web/src/tsp/view.tsx");
