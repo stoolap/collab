@@ -3,9 +3,9 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use tauri::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
-use tauri::{AppHandle, Manager, WebviewWindow};
+use tauri::{AppHandle, Manager, Webview};
 
-use crate::{projects::Projects, remote, transport};
+use crate::{projects::Projects, remote, tabs, transport};
 
 const ROW: &str = "switcher-row:";
 const PROJECTS: &str = "switcher-projects";
@@ -20,12 +20,12 @@ pub(crate) fn row_id(label: &str) -> String {
 }
 
 #[cfg(all(test, target_os = "linux"))]
-pub(crate) fn showing(window: &WebviewWindow) -> bool {
+pub(crate) fn showing(window: &Webview) -> bool {
     window.state::<Switcher>().0.load(Ordering::Relaxed)
 }
 
 #[tauri::command]
-pub(crate) fn project_switcher(window: WebviewWindow) -> Result<(), String> {
+pub(crate) fn project_switcher(window: Webview) -> Result<(), String> {
     transport::authorize(&window)?;
     let ui = window.clone();
     window
@@ -40,17 +40,17 @@ pub(crate) fn project_switcher(window: WebviewWindow) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
-fn popup(window: &WebviewWindow) -> tauri::Result<()> {
+fn popup(window: &Webview) -> tauri::Result<()> {
     let showing = window.state::<Switcher>();
     if window.state::<Projects>().quitting() || showing.0.swap(true, Ordering::Relaxed) {
         return Ok(());
     }
-    let result = menu(window).and_then(|menu| window.popup_menu(&menu));
+    let result = menu(window).and_then(|menu| window.window().popup_menu(&menu));
     showing.0.store(false, Ordering::Relaxed);
     result
 }
 
-fn menu(window: &WebviewWindow) -> tauri::Result<Menu<tauri::Wry>> {
+fn menu(window: &Webview) -> tauri::Result<Menu<tauri::Wry>> {
     let app = window.app_handle();
     let menu = Menu::new(app)?;
     let rows = rows(app);
@@ -94,11 +94,11 @@ pub(crate) fn rows(app: &AppHandle) -> Vec<(String, String)> {
         Some((label, menu_text(&name, &active.status_text())))
     });
     let address = projects.open_addresses().into_iter().filter_map(|label| {
-        let title = app.get_webview_window(&label)?.title().ok()?;
+        let title = tabs::title(&tabs::page(app, &label)?).ok()?;
         Some((label, menu_text(&title, "Open")))
     });
     let ssh = remote::open_windows(app).into_iter().filter_map(|(label, name, status)| {
-        app.get_webview_window(&label)?;
+        tabs::page(app, &label)?;
         Some((label, menu_text(&name, status)))
     });
     let mut rows: Vec<_> = local.chain(address).chain(ssh).collect();
@@ -119,7 +119,7 @@ fn by_opening(rows: &mut [(String, String)]) {
 pub(crate) fn raise(app: &AppHandle, label: &str) -> tauri::Result<()> {
     let projects = app.state::<Projects>();
     if !projects.quitting()
-        && let Some(window) = app.get_webview_window(label)
+        && let Some(window) = tabs::page(app, label)
         && (transport::live_project(app, label).is_some()
             || projects.open_addresses().iter().any(|address| address == label)
             || remote::open_windows(app).iter().any(|(remote, _, _)| remote == label))

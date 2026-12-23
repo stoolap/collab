@@ -9,12 +9,12 @@ use std::time::Duration;
 use collab::platform::paths::collab_home;
 use collab::text::plain;
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
-use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Manager, Url, Webview, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 use crate::notices::{self, Notifications};
 use crate::projects::Projects;
 use crate::remote::{self, Place};
-use crate::{files, transport, unsaved};
+use crate::{files, tabs, transport, unsaved};
 
 #[cfg(any(test, target_os = "macos"))]
 pub(crate) mod caption;
@@ -26,7 +26,7 @@ const LOAD: Duration = Duration::from_secs(10);
 type Loaded = Result<(), String>;
 
 #[tauri::command]
-pub(crate) async fn address_open(window: WebviewWindow, address: String, attempt: u64) -> Loaded {
+pub(crate) async fn address_open(window: Webview, address: String, attempt: u64) -> Loaded {
     transport::recent_page(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
         let opened = open(&window, &address, attempt);
@@ -39,7 +39,7 @@ pub(crate) async fn address_open(window: WebviewWindow, address: String, attempt
 
 /// The attempt goes on until its next step, but it shows no window.
 #[tauri::command]
-pub(crate) fn address_cancel(window: WebviewWindow, attempt: u64) -> Loaded {
+pub(crate) fn address_cancel(window: Webview, attempt: u64) -> Loaded {
     transport::recent_page(&window)?;
     window.state::<Projects>().cancel_address(attempt);
     Ok(())
@@ -47,7 +47,7 @@ pub(crate) fn address_cancel(window: WebviewWindow, attempt: u64) -> Loaded {
 
 /// Remove the record only: an open window of this address stays.
 #[tauri::command]
-pub(crate) fn address_remove(window: WebviewWindow, address: String) -> Loaded {
+pub(crate) fn address_remove(window: Webview, address: String) -> Loaded {
     transport::recent_page(&window)?;
     collab_home().and_then(|home| saved::remove(&home, &address)).map_err(|error| error.to_string())?;
     transport::recent_changed(window.app_handle());
@@ -55,13 +55,13 @@ pub(crate) fn address_remove(window: WebviewWindow, address: String) -> Loaded {
 }
 
 /// Show the window only when its page is there, so that no failure leaves a blank one.
-fn open(start: &WebviewWindow, address: &str, attempt: u64) -> Loaded {
+fn open(start: &Webview, address: &str, attempt: u64) -> Loaded {
     let origin = collab::web::address(address).map_err(|error| error.to_string())?;
     let url = Url::parse(&origin).map_err(|error| error.to_string())?;
     let app = start.app_handle();
     let projects = app.state::<Projects>();
     // Closing the start window cancels too.
-    let cancelled = || projects.address_cancelled(attempt) || app.get_webview_window(start.label()).is_none();
+    let cancelled = || projects.address_cancelled(attempt) || tabs::page(app, start.label()).is_none();
     if let Some(window) = projects.address_window(app, &url) {
         keep(app, &origin);
         return projects.focus(&window).map_err(|error| error.to_string());
@@ -86,7 +86,7 @@ fn open(start: &WebviewWindow, address: &str, attempt: u64) -> Loaded {
         },
     )?;
     if cancelled() {
-        let _ = window.destroy();
+        let _ = tabs::close(&window);
         return Ok(());
     }
     projects.address_loaded(url, &window);
@@ -108,7 +108,7 @@ pub(crate) struct Site {
 }
 
 /// A hidden window whose page is there. A failure leaves no window.
-pub(crate) fn load(app: &AppHandle, site: Site) -> Result<WebviewWindow, String> {
+pub(crate) fn load(app: &AppHandle, site: Site) -> Result<Webview, String> {
     let origin = site.home.origin().ascii_serialization();
     let (load, loaded) = channel();
     let (send, built) = channel();
@@ -120,7 +120,7 @@ pub(crate) fn load(app: &AppHandle, site: Site) -> Result<WebviewWindow, String>
     let window = built.recv().map_err(|_| "Collab is quitting")?.map_err(|error| error.to_string())?;
     let loaded = loaded.recv_timeout(LOAD).unwrap_or_else(|_| Err(format!("The page at {origin} did not load. Try again.")));
     if let Err(error) = loaded {
-        let _ = window.destroy();
+        let _ = tabs::close(&window);
         return Err(error);
     }
     Ok(window)
@@ -166,7 +166,7 @@ fn address_title(host: &str, title: &str) -> String {
     page_name(title).map_or_else(|| host.to_owned(), |project| format!("{project} — {host}"))
 }
 
-pub(crate) fn window(app: &AppHandle, label: &str, site: Site, load: Sender<Loaded>) -> tauri::Result<WebviewWindow> {
+pub(crate) fn window(app: &AppHandle, label: &str, site: Site, load: Sender<Loaded>) -> tauri::Result<Webview> {
     #[cfg(target_os = "macos")]
     let caption = site.caption;
     let Site { home, name, ssh, rule, .. } = site;
@@ -228,11 +228,11 @@ pub(crate) fn window(app: &AppHandle, label: &str, site: Site, load: Sender<Load
         .on_page_load(move |_window, payload| {
             #[cfg(target_os = "macos")]
             if payload.event() == PageLoadEvent::Started {
-                caption::started(&document, &_window);
+                caption::started(&document, _window.as_ref());
             }
             if payload.event() == PageLoadEvent::Finished && same_site(payload.url(), &page) {
                 #[cfg(target_os = "macos")]
-                caption::finished(&document, &_window, payload.url(), &load);
+                caption::finished(&document, _window.as_ref(), payload.url(), &load);
                 #[cfg(not(target_os = "macos"))]
                 let _ = load.send(Ok(()));
             }
@@ -247,31 +247,31 @@ pub(crate) fn window(app: &AppHandle, label: &str, site: Site, load: Sender<Load
                 None => Some(address_title(&host, &title)),
             };
             let Some(title) = title else { return };
-            let renamed = window.set_title(&title);
+            let renamed = tabs::retitle(window.as_ref(), &title);
             #[cfg(not(target_os = "linux"))]
             if renamed.is_ok() {
                 #[cfg(target_os = "macos")]
-                title_state.publish(&window, &title_home, &title);
+                title_state.publish(window.as_ref(), &title_home, &title);
                 Notifications::projects_changed(window.app_handle());
             }
             if let Err(error) = renamed {
                 eprintln!("Could not name the Collab address window: {error}");
             }
         });
-    let window = builder.build()?;
+    let window = builder.build()?.as_ref().clone();
     #[cfg(target_os = "macos")]
     {
-        crate::caption::exclude_from_window_list(&window)?;
+        crate::caption::exclude_from_window_list(&window.window())?;
         crate::menu::watch_focus(&window);
         crate::caption::watch(&window, move || caption.active());
     }
     let closing = window.clone();
-    window.on_window_event(move |event| {
+    window.window().on_window_event(move |event| {
         if let WindowEvent::CloseRequested { api, .. } = event {
             api.prevent_close();
             let window = closing.clone();
             unsaved::guard(closing.app_handle(), closing.label(), vec![closing.clone()], move || {
-                if let Err(error) = window.destroy() {
+                if let Err(error) = tabs::close(&window) {
                     eprintln!("Could not close the Collab address window: {error}");
                 }
             });

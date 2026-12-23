@@ -1,5 +1,5 @@
 #[cfg(windows)]
-use tauri::{Webview, WebviewWindow, WindowEvent, Wry, window::Color};
+use tauri::{Webview, Window, WindowEvent, window::Color};
 
 fn supports_transparent_window(build: &str) -> bool {
     build.parse::<u32>().is_ok_and(|build| build >= 22000)
@@ -14,15 +14,16 @@ pub fn supported() -> bool {
 }
 
 #[cfg(windows)]
-pub fn install(window: &WebviewWindow) -> bool {
-    if let Err(error) = window_vibrancy::apply_mica(window, None) {
+pub fn install(page: &Webview) -> bool {
+    let window = page.window();
+    if let Err(error) = window_vibrancy::apply_mica(&window, None) {
         eprintln!("Could not set Mica: {error}");
         // A transparent builder gives WebView2 a clear background before DWM
         // answers. Restore its default opaque background on refusal.
-        let _ = window.as_ref().set_background_color(None);
+        let _ = page.set_background_color(None);
         return false;
     }
-    let webview = window.as_ref().clone();
+    let webview = page.clone();
     window.on_window_event(move |event| {
         if matches!(event, WindowEvent::Resized(_) | WindowEvent::Focused(true)) {
             clear(&webview);
@@ -32,18 +33,18 @@ pub fn install(window: &WebviewWindow) -> bool {
 }
 
 #[cfg(windows)]
-fn clear(webview: &Webview<Wry>) {
+fn clear(webview: &Webview) {
     let _ = webview.set_background_color(Some(Color(0, 0, 0, 0)));
 }
 
 #[cfg(windows)]
-pub fn mark(webview: &Webview<Wry>) {
+pub fn mark(webview: &Webview) {
     clear(webview);
     let _ = webview.eval("if (location.origin === 'http://tauri.localhost') document.documentElement?.setAttribute('data-window-backdrop', 'windows')");
 }
 
 #[cfg(windows)]
-pub fn caption(window: &WebviewWindow, rgb: Option<[u8; 3]>) -> tauri::Result<()> {
+pub fn caption(window: &Window, rgb: Option<[u8; 3]>) -> tauri::Result<()> {
     use windows::Win32::Graphics::Dwm::{DWMWA_CAPTION_COLOR, DWMWA_COLOR_DEFAULT, DwmSetWindowAttribute};
 
     let hwnd = window.hwnd()?;

@@ -30,7 +30,7 @@ fn an_address_window_asks_before_it_drops_unsaved_text() {
     run("lifecycle::tests::address_cases::an_address_window_asks_before_it_drops_unsaved_text", 0, unsaved_case);
 }
 
-pub(super) fn run(test: &str, exit: i32, case: fn(&tauri::AppHandle, &WebviewWindow)) {
+pub(super) fn run(test: &str, exit: i32, case: fn(&tauri::AppHandle, &Webview)) {
     let Ok(dir) = std::env::var("COLLAB_DESKTOP_TEST_DIR") else {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().join("home");
@@ -103,7 +103,7 @@ fn page() -> String {
     format!("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
 }
 
-fn enter(start: &WebviewWindow, address: &str) {
+fn enter(start: &Webview, address: &str) {
     let address = serde_json::json!(address);
     start
         .eval(format!(
@@ -114,18 +114,18 @@ fn enter(start: &WebviewWindow, address: &str) {
         .unwrap();
 }
 
-fn refused(start: &WebviewWindow, marker: &str, text: &str) {
+fn refused(start: &Webview, marker: &str, text: &str) {
     let text = serde_json::json!(text);
     let shown = format!("(error => !error.hidden && error.textContent.includes({text}))(document.getElementById('address-error'))");
     page_shows(start, marker, &shown);
     screenshot(start, marker, &shown);
 }
 
-pub(super) fn addresses(app: &tauri::AppHandle) -> Vec<WebviewWindow> {
-    app.webview_windows().into_values().filter(|window| window.label().starts_with("address-")).collect()
+pub(super) fn addresses(app: &tauri::AppHandle) -> Vec<Webview> {
+    tabs::pages(app).into_iter().filter(|window| window.label().starts_with("address-")).collect()
 }
 
-pub(super) fn opened(app: &tauri::AppHandle) -> WebviewWindow {
+pub(super) fn opened(app: &tauri::AppHandle) -> Webview {
     until(|| matches!(&addresses(app)[..], [window] if window.is_visible().unwrap()));
     addresses(app).remove(0)
 }
@@ -133,7 +133,7 @@ pub(super) fn opened(app: &tauri::AppHandle) -> WebviewWindow {
 const LISTED: &str = "!document.getElementById('project-empty').hidden";
 const CLOSED: &str = "!document.getElementById('address-dialog').open";
 
-fn site_case(app: &tauri::AppHandle, start: &WebviewWindow) {
+fn site_case(app: &tauri::AppHandle, start: &Webview) {
     page_shows(start, "address-start", LISTED);
     if std::env::var("COLLAB_DESKTOP_SHOT_THEME").as_deref() == Ok("dark") {
         start.eval("for (let i = 0; i < 3 && !collabTheme.snapshot().dark; i++) collabTheme.advance()").unwrap();
@@ -167,7 +167,7 @@ fn site_case(app: &tauri::AppHandle, start: &WebviewWindow) {
     // The switcher lists this window without treating it as a local project.
     assert!(app.state::<Projects>().claimed().is_empty());
     assert_eq!(crate::switcher::rows(app), [(window.label().to_owned(), format!("remote-project — {host} — Open"))]);
-    window.hide().unwrap();
+    window.window().hide().unwrap();
     crate::switcher::raise(app, window.label()).unwrap();
     until(|| window.is_visible().unwrap());
     let ssh = ["ssh_connect", "ssh_answer", "ssh_open", "ssh_cancel", "ssh_remove"];
@@ -202,7 +202,7 @@ fn site_case(app: &tauri::AppHandle, start: &WebviewWindow) {
     assert_eq!(window.url().unwrap().origin().ascii_serialization(), remote);
 
     // A click on the page's notification raises the window and reaches the page, which stays through many of them.
-    window.hide().unwrap();
+    window.window().hide().unwrap();
     let notify = |i: u32| window.eval(format!("new Notification('Notice', {{ body: 'text' }}).onclick = () => {{ window.clicked = {i}; }}")).unwrap();
     let open = || Notifications::page_notice(app, window.label());
     for i in 1..=6 {
@@ -221,14 +221,14 @@ fn site_case(app: &tauri::AppHandle, start: &WebviewWindow) {
 
     enter(start, &remote);
     page_shows(start, "address-raised", CLOSED);
-    assert_eq!(addresses(app).iter().map(WebviewWindow::label).collect::<Vec<_>>(), [window.label()]);
+    assert_eq!(addresses(app).iter().map(Webview::label).collect::<Vec<_>>(), [window.label()]);
 
-    start.close().unwrap();
+    start.window().close().unwrap();
     until(|| app.state::<Projects>().chooser(app).is_none());
     page_shows(&window, "alone", "document.getElementById('remote')");
     let mut group = std::net::TcpStream::connect(host).unwrap();
     // The last window's close ends the app, as the start window's does.
-    window.close().unwrap();
+    window.window().close().unwrap();
     group.write_all(b"GET / HTTP/1.1\r\n\r\n").unwrap();
     let mut answer = String::new();
     group.read_to_string(&mut answer).unwrap();
@@ -247,7 +247,7 @@ fn slow_site() -> (String, std::sync::mpsc::Sender<()>, std::sync::mpsc::Receive
     (origin, hold, asked)
 }
 
-fn cancel_case(app: &tauri::AppHandle, start: &WebviewWindow) {
+fn cancel_case(app: &tauri::AppHandle, start: &Webview) {
     const WAIT: Duration = Duration::from_secs(10);
     const PENDING: &str = "document.getElementById('address-open').disabled && document.getElementById('address-field').readOnly";
     const READY: &str = "document.getElementById('address-dialog').open && document.getElementById('address-error').hidden
@@ -286,14 +286,14 @@ fn cancel_case(app: &tauri::AppHandle, start: &WebviewWindow) {
     let second = opened(app);
     assert_ne!(second.label(), first.label());
     page_shows(start, "address-opened", CLOSED);
-    second.close().unwrap();
+    second.window().close().unwrap();
     until(|| addresses(app).is_empty());
 
     // Closing the start window cancels too, and then no window is left.
     let (slow, hold, asked) = slow_site();
     enter(start, &slow);
     asked.recv_timeout(WAIT).unwrap();
-    start.close().unwrap();
+    start.window().close().unwrap();
     until(|| app.state::<Projects>().chooser(app).is_none());
     drop(hold);
 }
@@ -307,7 +307,7 @@ fn saved() -> Vec<String> {
 }
 
 /// The start screen shows these address rows, in this order.
-fn rows_show(start: &WebviewWindow, marker: &str, addresses: &[&str]) {
+fn rows_show(start: &Webview, marker: &str, addresses: &[&str]) {
     let names = serde_json::json!(addresses);
     page_shows(
         start,
@@ -316,7 +316,7 @@ fn rows_show(start: &WebviewWindow, marker: &str, addresses: &[&str]) {
     );
 }
 
-fn saved_case(app: &tauri::AppHandle, start: &WebviewWindow) {
+fn saved_case(app: &tauri::AppHandle, start: &Webview) {
     const FIRST_ROW: &str = "document.querySelector('#address-rows .project-row').click()";
     page_shows(start, "saved-start", LISTED);
     if std::env::var("COLLAB_DESKTOP_SHOT_THEME").as_deref() == Ok("dark") {
@@ -372,7 +372,7 @@ fn saved_case(app: &tauri::AppHandle, start: &WebviewWindow) {
     assert_eq!(addresses(app).len(), 1, "Remove closed the open window");
     start.eval("document.querySelector('#address-rows .remove-project').click()").unwrap();
     page_shows(start, "saved-none", "document.getElementById('saved-addresses').hidden");
-    window.close().unwrap();
+    window.window().close().unwrap();
     until(|| addresses(app).is_empty());
 
     // An address opens although its record cannot be written or read.
@@ -381,12 +381,12 @@ fn saved_case(app: &tauri::AppHandle, start: &WebviewWindow) {
     enter(start, &live);
     let window = opened(app);
     page_shows(start, "saved-unwritten", &format!("{CLOSED} && document.querySelectorAll('#project-rows li').length === 2"));
-    start.close().unwrap();
+    start.window().close().unwrap();
     until(|| app.state::<Projects>().chooser(app).is_none());
-    window.close().unwrap();
+    window.window().close().unwrap();
 }
 
-fn unsaved_case(app: &tauri::AppHandle, start: &WebviewWindow) {
+fn unsaved_case(app: &tauri::AppHandle, start: &Webview) {
     const CANCEL: Option<gtk::ResponseType> = Some(gtk::ResponseType::Cancel);
     const DISCARD: Option<gtk::ResponseType> = Some(gtk::ResponseType::Reject);
     let asks = |answer| until(|| project_dialog(app, crate::unsaved::TITLE, answer));
@@ -399,7 +399,7 @@ fn unsaved_case(app: &tauri::AppHandle, start: &WebviewWindow) {
     edit(&window);
     window.eval("for (const end = Date.now() + 2000; Date.now() < end;);").unwrap();
     let asked = std::time::Instant::now();
-    window.close().unwrap();
+    window.window().close().unwrap();
     until(|| addresses(app).is_empty());
     let waited = asked.elapsed();
     println!("a page that hangs closed after {waited:?}");
@@ -408,22 +408,22 @@ fn unsaved_case(app: &tauri::AppHandle, start: &WebviewWindow) {
     enter(start, &remote);
     let window = opened(app);
     edit(&window);
-    window.close().unwrap();
+    window.window().close().unwrap();
     asks(None);
     screenshot(&window, "unsaved-close", "true");
     // One question at a time, and Cancel keeps the page as it is.
-    window.close().unwrap();
+    window.window().close().unwrap();
     asks(CANCEL);
     until(|| !project_dialog(app, crate::unsaved::TITLE, None));
     page_shows(&window, "unsaved-kept", "document.getElementById('remote')");
 
     // Quit asks too, for a window that is not in front.
-    window.hide().unwrap();
+    window.window().hide().unwrap();
     Projects::quit(app);
     asks(CANCEL);
     assert!(!app.state::<Projects>().quitting() && window.is_visible().unwrap());
 
-    window.close().unwrap();
+    window.window().close().unwrap();
     asks(DISCARD);
     until(|| addresses(app).is_empty());
 
@@ -433,7 +433,7 @@ fn unsaved_case(app: &tauri::AppHandle, start: &WebviewWindow) {
     asks(DISCARD);
 }
 
-fn quit_case(app: &tauri::AppHandle, start: &WebviewWindow) {
+fn quit_case(app: &tauri::AppHandle, start: &Webview) {
     page_shows(start, "address-start", LISTED);
     enter(start, &site(page));
     opened(app);

@@ -7,9 +7,9 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use collab::platform::paths::{Paths, session_name};
-use tauri::{AppHandle, Manager, Url, WebviewWindow};
+use tauri::{AppHandle, Manager, Url, Webview};
 
-use crate::{address, lifecycle::Lifecycle, placement::Keeper, transport, unsaved};
+use crate::{address, lifecycle::Lifecycle, placement::Keeper, tabs, transport, unsaved};
 
 /// The label of an address window starts with this, which no capability may match.
 pub const ADDRESS: &str = "address";
@@ -117,7 +117,7 @@ impl Projects {
             Err(_) => None,
         };
         if let Some(label) = existing
-            && let Some(window) = app.get_webview_window(&label)
+            && let Some(window) = tabs::page(app, &label)
         {
             return self.focus(&window);
         }
@@ -125,7 +125,7 @@ impl Projects {
         if matches!(paths, Ok(None)) {
             let window = transport::start_window(app, &label)?;
             self.state().chooser = Some(label);
-            return window.set_focus();
+            return tabs::raise(&window);
         }
         let lifecycle = Lifecycle::default();
         let keeper = paths.as_ref().ok().and_then(Option::as_ref).map(|paths| Keeper::new(paths.data.clone()));
@@ -133,13 +133,13 @@ impl Projects {
         #[cfg(target_os = "macos")]
         {
             let target = window.clone();
-            let watched = crate::placement::watch_fullscreen_exit(&window, move || target.state::<Self>().left_fullscreen(&target));
+            let watched = crate::placement::watch_fullscreen_exit(&window.window(), move || target.state::<Self>().left_fullscreen(&target));
             if let Err(error) = watched {
                 eprintln!("Could not watch the Collab project window's fullscreen: {error}");
             }
         }
         if let Some(keeper) = keeper {
-            keeper.watch(&window);
+            keeper.watch(&window.window());
             self.state().keepers.insert(label, keeper);
         }
         lifecycle.open_paths(&window, paths);
@@ -153,7 +153,7 @@ impl Projects {
     }
 
     /// An address window is no local project: Quit does not wait for it.
-    pub fn open_address(&self, app: &AppHandle, site: address::Site, load: Sender<Result<(), String>>) -> tauri::Result<WebviewWindow> {
+    pub fn open_address(&self, app: &AppHandle, site: address::Site, load: Sender<Result<(), String>>) -> tauri::Result<Webview> {
         if self.quitting() {
             return Err(io::Error::other("Collab is quitting").into());
         }
@@ -162,7 +162,7 @@ impl Projects {
     }
 
     /// Until now a second attempt must not find the hidden window: a cancelled first one destroys it.
-    pub fn address_loaded(&self, url: Url, window: &WebviewWindow) {
+    pub fn address_loaded(&self, url: Url, window: &Webview) {
         self.state().addresses.insert(url, window.label().to_owned());
     }
 
@@ -182,24 +182,24 @@ impl Projects {
         self.state().cancelled.remove(&attempt);
     }
 
-    pub fn address_window(&self, app: &AppHandle, url: &Url) -> Option<WebviewWindow> {
+    pub fn address_window(&self, app: &AppHandle, url: &Url) -> Option<Webview> {
         let label = self.state().addresses.get(url)?.clone();
-        app.get_webview_window(&label)
+        tabs::page(app, &label)
     }
 
     pub fn keeper(&self, label: &str) -> Option<Arc<Keeper>> {
         self.state().keepers.get(label).cloned()
     }
 
-    fn save_place(&self, window: &WebviewWindow) {
+    fn save_place(&self, window: &Webview) {
         if let Some(keeper) = self.keeper(window.label()) {
-            keeper.save(window);
+            keeper.save(&window.window());
         }
     }
 
-    pub fn project_window(&self, app: &AppHandle, root: &Path) -> Option<WebviewWindow> {
+    pub fn project_window(&self, app: &AppHandle, root: &Path) -> Option<Webview> {
         let label = self.state().windows.iter().find(|(path, _)| path == root)?.1.clone();
-        app.get_webview_window(&label)
+        tabs::page(app, &label)
     }
 
     pub fn claimed(&self) -> Vec<(PathBuf, String)> {
@@ -211,9 +211,9 @@ impl Projects {
         !self.state().windows.is_empty()
     }
 
-    pub fn chooser(&self, app: &AppHandle) -> Option<WebviewWindow> {
+    pub fn chooser(&self, app: &AppHandle) -> Option<Webview> {
         let label = self.state().chooser.clone()?;
-        app.get_webview_window(&label)
+        tabs::page(app, &label)
     }
 
     /// What each title, menu row and notice calls the project in `label`.
@@ -224,7 +224,7 @@ impl Projects {
     }
 
     /// The person's `/rename` name of the project in `window` is now `name`. Call it on the main thread.
-    pub fn rename(&self, window: &WebviewWindow, name: Option<String>) {
+    pub fn rename(&self, window: &Webview, name: Option<String>) {
         if self.set_name(window.label(), name) {
             self.show_name(window);
             transport::recent_changed(window.app_handle());
@@ -244,9 +244,9 @@ impl Projects {
         true
     }
 
-    fn show_name(&self, window: &WebviewWindow) {
+    fn show_name(&self, window: &Webview) {
         if let Some(name) = self.project_name(window.label())
-            && let Err(error) = window.set_title(&name)
+            && let Err(error) = tabs::retitle(window, &name)
         {
             eprintln!("Could not name the Collab project window: {error}");
         }
@@ -257,21 +257,21 @@ impl Projects {
         self.project_name(label).as_deref().map(|name| caption_title_script(name, usize::MAX))
     }
 
-    pub(crate) fn publish_title(&self, window: &WebviewWindow) {
+    pub(crate) fn publish_title(&self, window: &Webview) {
         if let Some(script) = self.caption_title_script(window.label()) {
             let _ = window.eval(script);
         }
     }
 
     /// Return false after raising the existing project instead of claiming it.
-    pub fn claim(&self, window: &WebviewWindow, paths: &Paths) -> bool {
+    pub fn claim(&self, window: &Webview, paths: &Paths) -> bool {
         if self.quitting() {
             return false;
         }
         let current = window.label();
         if let Some(label) = self.existing(paths)
             && label != current
-            && let Some(existing) = window.app_handle().get_webview_window(&label)
+            && let Some(existing) = tabs::page(window.app_handle(), &label)
         {
             if let Err(error) = self.focus(&existing) {
                 eprintln!("Could not raise the Collab project window: {error}");
@@ -305,7 +305,7 @@ impl Projects {
         }
     }
 
-    pub fn release(&self, window: &WebviewWindow) {
+    pub fn release(&self, window: &Webview) {
         let code = {
             let mut state = self.state();
             let had_projects = !state.windows.is_empty();
@@ -341,7 +341,7 @@ impl Projects {
         accepted && state.exit_code.is_none()
     }
 
-    pub fn hide(&self, window: &WebviewWindow) -> tauri::Result<()> {
+    pub fn hide(&self, window: &Webview) -> tauri::Result<()> {
         #[cfg(target_os = "macos")]
         if self.leave_fullscreen(window)? {
             return Ok(());
@@ -350,8 +350,8 @@ impl Projects {
         self.conceal(window)
     }
 
-    fn conceal(&self, window: &WebviewWindow) -> tauri::Result<()> {
-        window.hide()?;
+    fn conceal(&self, window: &Webview) -> tauri::Result<()> {
+        tabs::hide(window)?;
         self.state().hidden.insert(window.label().to_owned());
         transport::suspend(window, true);
         Ok(())
@@ -359,12 +359,12 @@ impl Projects {
 
     /// Return whether the window hides later, when it is out of fullscreen.
     #[cfg(target_os = "macos")]
-    fn leave_fullscreen(&self, window: &WebviewWindow) -> tauri::Result<bool> {
+    fn leave_fullscreen(&self, window: &Webview) -> tauri::Result<bool> {
         let label = window.label();
         if self.state().leaving.windows.contains_key(label) {
             return Ok(true);
         }
-        if !window.is_fullscreen()? {
+        if !window.window().is_fullscreen()? {
             return Ok(false);
         }
         let Some(turn) = self.state().leaving.begin(label) else { return Ok(true) };
@@ -381,7 +381,7 @@ impl Projects {
                 }
             });
         });
-        if let Err(error) = started.map_err(tauri::Error::from).and_then(|_| window.set_fullscreen(false)) {
+        if let Err(error) = started.map_err(tauri::Error::from).and_then(|_| window.window().set_fullscreen(false)) {
             eprintln!("Could not take the Collab project window out of fullscreen: {error}");
             self.state().leaving.end(label);
             return Ok(false);
@@ -390,7 +390,7 @@ impl Projects {
     }
 
     #[cfg(target_os = "macos")]
-    fn left_fullscreen(&self, window: &WebviewWindow) {
+    fn left_fullscreen(&self, window: &Webview) {
         let waited = self.state().leaving.end(window.label());
         if waited {
             self.save_place(window);
@@ -401,30 +401,29 @@ impl Projects {
     }
 
     /// The person wants the window, so it does not hide after fullscreen.
-    fn keep_shown(&self, window: &WebviewWindow) {
+    fn keep_shown(&self, window: &Webview) {
         #[cfg(any(test, target_os = "macos"))]
         self.state().leaving.end(window.label());
         #[cfg(not(any(test, target_os = "macos")))]
         let _ = window;
     }
 
-    pub fn show_if_hidden(&self, window: &WebviewWindow) -> tauri::Result<()> {
+    pub fn show_if_hidden(&self, window: &Webview) -> tauri::Result<()> {
         self.keep_shown(window);
         if self.state().hidden.remove(window.label()) {
             transport::suspend(window, false);
-            window.show()?;
+            tabs::show(window)?;
         }
         Ok(())
     }
 
-    pub fn focus(&self, window: &WebviewWindow) -> tauri::Result<()> {
+    pub fn focus(&self, window: &Webview) -> tauri::Result<()> {
         self.keep_shown(window);
         transport::suspend(window, false);
-        window.show()?;
+        tabs::show(window)?;
         self.state().hidden.remove(window.label());
-        window.unminimize()?;
         transport::recent_shown(window);
-        window.set_focus()
+        tabs::raise(window)
     }
 
     /// The person asks to quit. A repeated request goes on to the force stop.
@@ -434,7 +433,7 @@ impl Projects {
             return;
         }
         let target = app.clone();
-        unsaved::guard(app, "quit", app.webview_windows().into_values().collect(), move || target.exit(0));
+        unsaved::guard(app, "quit", tabs::pages(app), move || target.exit(0));
     }
 
     pub fn begin_question(&self, key: &str) -> bool {
@@ -451,7 +450,7 @@ impl Projects {
 
     pub fn exit_requested(&self, app: &AppHandle, code: Option<i32>, api: &tauri::ExitRequestApi) {
         if code.is_some() && !self.quitting() {
-            app.webview_windows().values().for_each(|window| self.save_place(window));
+            tabs::pages(app).iter().for_each(|window| self.save_place(window));
         }
         let repeat = {
             let mut state = self.state();
@@ -469,7 +468,7 @@ impl Projects {
             api.prevent_exit();
             repeat
         };
-        let windows = app.webview_windows().into_values();
+        let windows = tabs::pages(app);
         if repeat {
             windows.into_iter().any(|window| transport::workspace(&window).is_some_and(|workspace| workspace.lifecycle.request_force(&window)));
         } else {
@@ -483,9 +482,8 @@ impl Projects {
                 std::thread::sleep(collab::platform::proc::PROJECT_FORCE_GRACE);
                 let target = app.clone();
                 let _ = app.run_on_main_thread(move || {
-                    target
-                        .webview_windows()
-                        .into_values()
+                    tabs::pages(&target)
+                        .into_iter()
                         .any(|window| transport::workspace(&window).is_some_and(|workspace| workspace.lifecycle.request_force(&window)));
                 });
             }) {

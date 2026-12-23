@@ -49,7 +49,7 @@ fn the_start_window_shows_a_terminal_cli_without_waiting_for_it() {
     fs::write(dir.join("returned"), []).unwrap();
 }
 
-fn exercise(app: &tauri::AppHandle, window: &WebviewWindow, dir: &Path) {
+fn exercise(app: &tauri::AppHandle, window: &Webview, dir: &Path) {
     let home = collab::platform::paths::user_home().unwrap();
     let bin = home.join("<standalone>");
     fs::create_dir(&bin).unwrap();
@@ -88,7 +88,7 @@ fn exercise(app: &tauri::AppHandle, window: &WebviewWindow, dir: &Path) {
 }
 
 /// An installed app with an account in a temporary home.
-fn installed(app: &tauri::AppHandle, window: &WebviewWindow, dir: &Path, bundle: &Path, go: &AtomicBool) {
+fn installed(app: &tauri::AppHandle, window: &Webview, dir: &Path, bundle: &Path, go: &AtomicBool) {
     let shown = |text: &str| {
         format!("!document.getElementById('terminal-cli').hidden && document.getElementById('terminal-cli').innerText.replace(/\\s+/g, ' ').includes({text:?})")
     };

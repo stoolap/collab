@@ -49,7 +49,7 @@ impl Backend {
     }
 
     fn show(&self, app: &AppHandle, bus: DBusConnection, notice: Notice) {
-        if !Notifications::window(app, notice.id).is_some_and(|window| !super::in_front(&window)) {
+        if !Notifications::window(app, notice.id).is_some_and(|page| !crate::tabs::in_front(&page)) {
             self.state().ids.remove(&notice.id);
             return;
         }

@@ -19,7 +19,7 @@ mod native {
         NSWindowOrderingMode,
     };
     use tauri::{
-        WebviewWindow,
+        Webview,
         window::{Effect, EffectsBuilder},
     };
 
@@ -35,17 +35,18 @@ mod native {
         static SIDEBARS: RefCell<HashMap<String, Sidebar>> = RefCell::default();
     }
 
-    fn with_window<T>(window: &WebviewWindow, use_window: impl FnOnce(&NSWindow, MainThreadMarker) -> T) -> Option<T> {
+    fn with_window<T>(page: &Webview, use_window: impl FnOnce(&NSWindow, MainThreadMarker) -> T) -> Option<T> {
         let main = MainThreadMarker::new()?;
+        let window = page.window();
         // The Tauri window owns this NSWindow. Use it only on the main thread.
         let native = unsafe { &*window.ns_window().ok()?.cast::<NSWindow>() };
         Some(use_window(native, main))
     }
 
-    pub fn install(window: &WebviewWindow) -> bool {
+    pub fn install(window: &Webview) -> bool {
         // AppKit exports this version number as a scalar constant.
         if !native_sidebar(unsafe { NSAppKitVersionNumber }) {
-            return window.set_effects(EffectsBuilder::new().effect(Effect::Sidebar).build()).is_ok();
+            return window.window().set_effects(EffectsBuilder::new().effect(Effect::Sidebar).build()).is_ok();
         }
         let sidebar = with_window(window, |native, main| {
             let content = native.contentView()?;
@@ -105,7 +106,7 @@ mod native {
         }
     }
 
-    pub fn appearance(window: &WebviewWindow, dark: Option<bool>) {
+    pub fn appearance(window: &Webview, dark: Option<bool>) {
         with_window(window, |native, _| {
             // These AppKit appearance names are immutable framework constants.
             let appearance = dark.and_then(|dark| NSAppearance::appearanceNamed(unsafe { if dark { NSAppearanceNameDarkAqua } else { NSAppearanceNameAqua } }));
@@ -113,7 +114,7 @@ mod native {
         });
     }
 
-    pub fn mark(window: &WebviewWindow) {
+    pub fn mark(window: &Webview) {
         let _ = window
             .eval("if(location.protocol==='tauri:'&&location.hostname==='localhost')document.documentElement?.setAttribute('data-window-backdrop','macos')");
     }

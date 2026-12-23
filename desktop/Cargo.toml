@@ -13,7 +13,8 @@ packaged = []
 collab = { path = ".." }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
-tauri = { version = "=2.12.7", features = ["custom-protocol"] }
+# `unstable`: several pages in one window. Each Tauri upgrade runs the tab checks again.
+tauri = { version = "=2.12.7", features = ["custom-protocol", "unstable"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18.2"

@@ -13,14 +13,14 @@ const CLOSED: &str = "!document.getElementById('ssh-dialog').open";
 const LOST: &str = "document.getElementById('connection-title')?.textContent === 'The connection to trial ended'";
 
 /// The retained page cannot navigate, and its title is no longer the window's title.
-fn page_title(window: &WebviewWindow) -> Option<String> {
+fn page_title(window: &Webview) -> Option<String> {
     let (send, title) = channel();
     window.with_webview(move |view| send.send(view.inner().property("title")).unwrap()).unwrap();
     title.recv_timeout(Duration::from_secs(3)).unwrap()
 }
 
 /// The page's title changes, and the window and its menu row follow it.
-fn named(window: &WebviewWindow, page: &str, title: &str) {
+fn named(window: &Webview, page: &str, title: &str) {
     window.eval(format!("document.title = {}", json!(page))).unwrap();
     until(|| window.title().unwrap() == title);
     let row = (window.label().to_owned(), format!("{title} — Connected"));
@@ -77,7 +77,7 @@ fn a_lost_connection_keeps_unsaved_text_and_loads_nothing() {
         until(|| addresses(app).iter().any(|new| new.label() != window.label() && new.is_visible().unwrap()));
         let again = addresses(app).into_iter().find(|new| new.label() != window.label()).unwrap();
         page_shows(&again, "again", &format!("JSON.stringify(codes) === '[\"{CODE}\"]'"));
-        server.ends(|| again.close().unwrap());
+        server.ends(|| again.window().close().unwrap());
         assert!(!project_dialog(app, crate::unsaved::TITLE, None));
         // The page cannot load again, so it asks before its text goes.
         window.eval("location.reload()").unwrap();
@@ -95,7 +95,7 @@ fn a_lost_connection_keeps_unsaved_text_and_loads_nothing() {
 fn ssh_ends_with_its_window() {
     run_ssh("lifecycle::tests::ssh_cases::ssh_ends_with_its_window", |app, start, server| {
         let window = remote_window(app, start, server);
-        server.ends(|| window.close().unwrap());
+        server.ends(|| window.window().close().unwrap());
         app.exit(0);
     });
 }
@@ -125,7 +125,7 @@ fn ssh_ends_with_its_dialog_and_with_the_start_window() {
         step(start, "groups");
         assert!(addresses(app).is_empty());
         // The app ends with its last window.
-        server.ends(|| start.close().unwrap());
+        server.ends(|| start.window().close().unwrap());
     });
 }
 
@@ -182,7 +182,7 @@ fn the_start_page_keeps_its_caption_and_names_the_host_it_waits_for() {
 /// 60 characters.
 const LONG_HOST: &str = "robin@build-server-with-a-long-name.internal.example.invalid";
 
-fn run_ssh(test: &str, case: fn(&tauri::AppHandle, &WebviewWindow, &Server)) {
+fn run_ssh(test: &str, case: fn(&tauri::AppHandle, &Webview, &Server)) {
     if std::env::var_os("COLLAB_DESKTOP_TEST_DIR").is_none() {
         // SAFETY: nextest runs each test in its own process, and this one has no other thread yet.
         unsafe { std::env::set_var("COLLAB_DESKTOP_TEST_CLI", build_cli()) };
@@ -199,10 +199,10 @@ fn run_ssh(test: &str, case: fn(&tauri::AppHandle, &WebviewWindow, &Server)) {
     });
 }
 
-type Case = fn(&tauri::AppHandle, &WebviewWindow, &Server);
+type Case = fn(&tauri::AppHandle, &Webview, &Server);
 static CASE: std::sync::OnceLock<Case> = std::sync::OnceLock::new();
 
-fn type_host(start: &WebviewWindow, host: &str) {
+fn type_host(start: &Webview, host: &str) {
     let host = json!(host);
     start
         .eval(format!(
@@ -215,19 +215,19 @@ fn type_host(start: &WebviewWindow, host: &str) {
 
 /// The dialog is at this step.
 #[track_caller]
-fn step(start: &WebviewWindow, name: &str) {
+fn step(start: &Webview, name: &str) {
     let marker = format!("ssh-{name}-{}", MARKERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
     page_shows(start, &marker, &format!("document.getElementById('ssh-dialog').dataset.step === '{name}'"));
 }
 
 static MARKERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-fn answer(start: &WebviewWindow, secret: &str) {
+fn answer(start: &Webview, secret: &str) {
     let secret = json!(secret);
     start.eval(format!("document.getElementById('ssh-secret').value = {secret}; document.getElementById('ssh-next').click();")).unwrap();
 }
 
-fn failed(start: &WebviewWindow, marker: &str, text: &str) {
+fn failed(start: &Webview, marker: &str, text: &str) {
     let text = json!(text);
     let shown = format!("(error => !error.hidden && error.textContent.includes({text}))(document.getElementById('ssh-error'))");
     page_shows(start, marker, &shown);
@@ -235,7 +235,7 @@ fn failed(start: &WebviewWindow, marker: &str, text: &str) {
 }
 
 /// The group's page in a window of its own, through the dialog.
-fn remote_window(app: &tauri::AppHandle, start: &WebviewWindow, server: &Server) -> WebviewWindow {
+fn remote_window(app: &tauri::AppHandle, start: &Webview, server: &Server) -> Webview {
     server.known();
     server.group_in("first", PAGE, json!({ "web": true, "connected": false }));
     type_host(start, "trial");
@@ -252,7 +252,7 @@ fn saved() -> Vec<serde_json::Value> {
     fs::read(file).map_or_else(|_| Vec::new(), |bytes| serde_json::from_slice(&bytes).unwrap())
 }
 
-fn open_case(app: &tauri::AppHandle, start: &WebviewWindow, server: &Server) {
+fn open_case(app: &tauri::AppHandle, start: &Webview, server: &Server) {
     server.group_in("orders", "never", json!({ "web": true, "connected": true }));
     server.group_in("collab", PAGE, json!({ "web": true, "connected": false }));
     server.group_in("terminal", "never", json!({ "web": false, "connected": false, "why": "This group runs in a terminal without Web." }));
@@ -294,14 +294,14 @@ fn open_case(app: &tauri::AppHandle, start: &WebviewWindow, server: &Server) {
         && document.getElementById('ssh-groups').textContent.includes('This group runs in a terminal without Web.')";
     page_shows(start, "ssh-groups", GROUPS);
     screenshot(start, "ssh-groups", GROUPS);
-    let wide = start.inner_size().unwrap();
-    start.set_size(tauri::PhysicalSize::new(390, 700)).unwrap();
+    let wide = start.window().inner_size().unwrap();
+    start.window().set_size(tauri::PhysicalSize::new(390, 700)).unwrap();
     let narrow = "innerWidth <= 390 && document.documentElement.scrollWidth <= innerWidth
         && [...document.querySelectorAll('.projects-intro button:not([hidden]), #ssh-dialog, #ssh-dialog button:not([hidden])')]
             .every(part => { const box = part.getBoundingClientRect(); return box.left >= 0 && box.right <= innerWidth; })";
     page_shows(start, "ssh-narrow", narrow);
     screenshot(start, "ssh-narrow", narrow);
-    start.set_size(wide).unwrap();
+    start.window().set_size(wide).unwrap();
     assert!(saved().is_empty() && addresses(app).is_empty());
     let row = |name: &str| format!("[...document.querySelectorAll('#ssh-groups button')].find(row => row.textContent.startsWith('{name}'))");
     start.eval(format!("{}.click()", row("collab"))).unwrap();
@@ -334,7 +334,7 @@ fn open_case(app: &tauri::AppHandle, start: &WebviewWindow, server: &Server) {
     let listed = format!("{ROW}?.textContent.includes('trial') && {ROW}.textContent.includes({})", json!(folder));
     page_shows(start, "ssh-row", &listed);
     // The window is still connected, so its row raises it.
-    window.hide().unwrap();
+    window.window().hide().unwrap();
     screenshot(start, "ssh-row", &listed);
     start.eval(format!("{ROW}.click()")).unwrap();
     until(|| window.is_visible().unwrap());
@@ -367,7 +367,7 @@ fn open_case(app: &tauri::AppHandle, start: &WebviewWindow, server: &Server) {
     start.eval("document.querySelector('#host-rows .remove-project').click()").unwrap();
     page_shows(start, "ssh-removed", "document.getElementById('saved-hosts').hidden");
     assert!(saved().is_empty() && addresses(app).len() == 1);
-    server.ends(|| window.close().unwrap());
+    server.ends(|| window.window().close().unwrap());
     for secret in [CODE, PHRASE] {
         assert!(!server.holds(secret), "{secret} is in a file");
     }

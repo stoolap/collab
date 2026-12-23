@@ -7,7 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use tauri::{LogicalPosition, LogicalSize, PhysicalPosition, WebviewWindow, WindowEvent};
+use tauri::{LogicalPosition, LogicalSize, PhysicalPosition, Window, WindowEvent};
 
 use crate::recent;
 
@@ -90,7 +90,7 @@ impl Placement {
     }
 
     /// Return none for a hidden or minimized window.
-    fn of(window: &WebviewWindow) -> tauri::Result<Option<Self>> {
+    fn of(window: &Window) -> tauri::Result<Option<Self>> {
         if !window.is_visible()? || window.is_minimized()? {
             return Ok(None);
         }
@@ -107,7 +107,7 @@ impl Placement {
     }
 
     /// Place a hidden window. Show it after this.
-    pub fn apply(self, window: &WebviewWindow) -> tauri::Result<()> {
+    pub fn apply(self, window: &Window) -> tauri::Result<()> {
         let (outer, inner) = (window.outer_size()?, window.inner_size()?);
         let scale = window.scale_factor()?;
         let frame = |outer: u32, inner: u32| f64::from(outer.saturating_sub(inner)) / scale;
@@ -124,7 +124,7 @@ impl Placement {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn maximize(window: &WebviewWindow) -> tauri::Result<()> {
+fn maximize(window: &Window) -> tauri::Result<()> {
     window.maximize()
 }
 
@@ -155,7 +155,7 @@ impl Track {
 }
 
 /// The primary screen comes first.
-fn screens(window: &WebviewWindow) -> tauri::Result<Vec<Screen>> {
+fn screens(window: &Window) -> tauri::Result<Vec<Screen>> {
     let screens = window.primary_monitor()?.into_iter().chain(window.available_monitors()?);
     Ok(screens
         .map(|monitor| {
@@ -221,7 +221,7 @@ impl Keeper {
         lock(&self.track).last
     }
 
-    pub fn watch(self: &Arc<Self>, window: &WebviewWindow) {
+    pub fn watch(self: &Arc<Self>, window: &Window) {
         if self.placement().is_none() {
             // The first event can already report a maximized window.
             self.look(window);
@@ -247,7 +247,7 @@ impl Keeper {
         });
     }
 
-    fn write_later(self: &Arc<Self>, window: &WebviewWindow) {
+    fn write_later(self: &Arc<Self>, window: &Window) {
         if !self.settle.event() {
             return;
         }
@@ -258,7 +258,7 @@ impl Keeper {
         }
     }
 
-    fn settled(self: Arc<Self>, window: WebviewWindow) {
+    fn settled(self: Arc<Self>, window: Window) {
         self.settle.wait();
         // Read every value in one turn of the main thread, then write the file off it.
         let (send, looked) = channel();
@@ -272,7 +272,7 @@ impl Keeper {
         }
     }
 
-    fn look(&self, window: &WebviewWindow) {
+    fn look(&self, window: &Window) {
         #[cfg(target_os = "macos")]
         if macos::in_live_resize(window).unwrap_or(false) {
             return;
@@ -280,7 +280,7 @@ impl Keeper {
         self.read(window);
     }
 
-    fn read(&self, window: &WebviewWindow) {
+    fn read(&self, window: &Window) {
         let read = || {
             if let Some(now) = Placement::of(window)? {
                 let (fullscreen, screens) = (window.is_fullscreen()?, screens(window)?);
@@ -294,7 +294,7 @@ impl Keeper {
     }
 
     /// Save on the main thread, before the window hides or the app quits.
-    pub fn save(&self, window: &WebviewWindow) {
+    pub fn save(&self, window: &Window) {
         self.look(window);
         self.write();
     }

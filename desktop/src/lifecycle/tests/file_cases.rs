@@ -22,7 +22,7 @@ pub(super) fn fake_browser(tools: &Path, home: &Path) {
     fs::write(home.join("config/mimeapps.list"), "[Default Applications]\nx-scheme-handler/https=fixture-browser.desktop\n").unwrap();
 }
 
-pub(super) fn exercise(window: &WebviewWindow, paths: &Paths, dir: &Path) {
+pub(super) fn exercise(window: &Webview, paths: &Paths, dir: &Path) {
     let root = &paths.root;
     let text = root.join("sample.txt");
     let outside = dir.join("outside.png");
@@ -98,11 +98,11 @@ pub(super) fn exercise(window: &WebviewWindow, paths: &Paths, dir: &Path) {
     assert_eq!(window.url().unwrap().path(), "/live.html");
 }
 
-fn ready(window: &WebviewWindow, id: u64) {
+fn ready(window: &Webview, id: u64) {
     until(|| crate::transport::workspace(window).unwrap().transport.lock().live(id));
 }
 
-pub(super) fn check_own_file(window: &WebviewWindow, content: &str, id: u64) {
+pub(super) fn check_own_file(window: &Webview, content: &str, id: u64) {
     ready(window, id);
     js(
         window,
@@ -118,7 +118,7 @@ pub(super) fn check_own_file(window: &WebviewWindow, content: &str, id: u64) {
         ),
     );
 }
-pub(super) fn check_restarted_files(window: &WebviewWindow, root: &Path, old: u64) {
+pub(super) fn check_restarted_files(window: &Webview, root: &Path, old: u64) {
     assert_eq!(fs::read_to_string(root.join("notes.txt")).unwrap(), "first window");
     let transport = &transport::workspace(window).unwrap().transport;
     let current = transport.lock().id;
@@ -141,12 +141,12 @@ pub(super) fn check_restarted_files(window: &WebviewWindow, root: &Path, old: u6
     let reloaded = transport.lock().id;
     check_own_file(window, "first window", reloaded);
 }
-fn js(window: &WebviewWindow, marker: &str, test: &str) {
+fn js(window: &Webview, marker: &str, test: &str) {
     eval(window, marker, test);
     success(window, marker);
 }
 
-fn eval(window: &WebviewWindow, marker: &str, test: &str) {
+fn eval(window: &Webview, marker: &str, test: &str) {
     let page = transport::workspace(window).unwrap().transport.lock().id;
     window.eval(format!(r#"
         void (async () => {{
@@ -164,7 +164,7 @@ fn eval(window: &WebviewWindow, marker: &str, test: &str) {
     "#)).unwrap();
 }
 
-fn success(window: &WebviewWindow, marker: &str) {
+fn success(window: &Webview, marker: &str) {
     until(|| {
         let url = window.url().unwrap();
         let fragment = url.fragment().unwrap_or_default();

@@ -50,7 +50,7 @@ fn the_start_window_shows_update_status_and_sends_cancel() {
     fs::write(dir.join("returned"), []).unwrap();
 }
 
-fn exercise(app: &tauri::AppHandle, window: &WebviewWindow) {
+fn exercise(app: &tauri::AppHandle, window: &Webview) {
     page_shows(window, "update-disabled", "!document.getElementById('project-empty').hidden && document.getElementById('desktop-update').hidden");
     if std::env::var("COLLAB_DESKTOP_SHOT_THEME").as_deref() == Ok("dark") {
         window.eval("for (let i = 0; i < 3 && !collabTheme.snapshot().dark; i++) collabTheme.advance()").unwrap();

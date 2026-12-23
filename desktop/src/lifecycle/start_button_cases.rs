@@ -10,7 +10,7 @@ fn a_switcher_start_action_runs_once_after_the_start_page_is_ready() {
     address_cases::run("lifecycle::tests::start_button_cases::a_switcher_start_action_runs_once_after_the_start_page_is_ready", 0, switcher_start_case);
 }
 
-fn switcher_start_case(app: &tauri::AppHandle, start: &WebviewWindow) {
+fn switcher_start_case(app: &tauri::AppHandle, start: &Webview) {
     const REFUSED: &str = "document.body.dataset.refused === 'Command requires its local Collab page'";
     let reject = "window.__TAURI_INTERNALS__.invoke('project_switcher').catch(error => { document.body.dataset.refused = String(error); })";
     page_shows(start, "start-is-ready", "document.getElementById('project-empty')");
@@ -24,7 +24,7 @@ fn switcher_start_case(app: &tauri::AppHandle, start: &WebviewWindow) {
     page_shows(&shell, "shell-is-ready", "document.getElementById('connection-message')");
     shell.eval(reject).unwrap();
     page_shows(&shell, "shell-cannot-open-switcher", REFUSED);
-    start.destroy().unwrap();
+    tabs::close(start).unwrap();
     until(|| app.state::<Projects>().chooser(app).is_none());
 
     let ui = app.clone();
@@ -35,7 +35,7 @@ fn switcher_start_case(app: &tauri::AppHandle, start: &WebviewWindow) {
     assert!(fresh.is_visible().unwrap());
     fresh.eval("location.reload()").unwrap();
     page_shows(&fresh, "switcher-no-replay", "!document.getElementById('project-empty').hidden && !document.getElementById('ssh-dialog').open");
-    fresh.destroy().unwrap();
+    tabs::close(&fresh).unwrap();
     until(|| app.state::<Projects>().chooser(app).is_none());
 
     let ui = app.clone();
@@ -45,7 +45,7 @@ fn switcher_start_case(app: &tauri::AppHandle, start: &WebviewWindow) {
     page_shows(&fresh, "file-address-ready", "document.getElementById('address-dialog').open && document.activeElement.id === 'address-field'");
     fresh.eval("document.getElementById('address-cancel').click()").unwrap();
     page_shows(&fresh, "file-address-cancel", "!document.getElementById('address-dialog').open");
-    fresh.destroy().unwrap();
+    fresh.window().destroy().unwrap();
     until(|| app.state::<Projects>().chooser(app).is_none());
 
     let ui = app.clone();
@@ -60,12 +60,12 @@ fn switcher_start_case(app: &tauri::AppHandle, start: &WebviewWindow) {
     app.exit(0);
 }
 
-fn folder_dialog(start: &WebviewWindow, cancel: bool) -> bool {
+fn folder_dialog(start: &Webview, cancel: bool) -> bool {
     let (send, receive) = channel();
     let parent = start.clone();
     // The native chooser runs a nested GTK loop while the Tauri event waits.
     gtk::glib::idle_add_once(move || {
-        let parent = parent.gtk_window().unwrap().upcast::<gtk::Window>();
+        let parent = parent.window().gtk_window().unwrap().upcast::<gtk::Window>();
         let dialog = gtk::Window::list_toplevels()
             .into_iter()
             .filter_map(|window| window.downcast::<gtk::FileChooserDialog>().ok())
@@ -83,7 +83,7 @@ fn the_start_page_keeps_only_allowed_native_context_menus() {
     address_cases::run("lifecycle::tests::start_button_cases::the_start_page_keeps_only_allowed_native_context_menus", 0, context_menu_case);
 }
 
-fn context_menu_case(app: &tauri::AppHandle, start: &WebviewWindow) {
+fn context_menu_case(app: &tauri::AppHandle, start: &Webview) {
     page_shows(start, "context-menu-ready", "!document.getElementById('project-empty').hidden");
     context_menu_probe(start, true);
     // On Windows both kinds of native menus are off. The same script handles that setting.
@@ -140,7 +140,7 @@ window.checks = {
 };
 "##;
 
-fn buttons_case(app: &tauri::AppHandle, start: &WebviewWindow) {
+fn buttons_case(app: &tauri::AppHandle, start: &Webview) {
     page_shows(start, "buttons-start", "!document.getElementById('project-empty').hidden");
     start.eval(SETUP).unwrap();
     for dark in [false, true] {
@@ -178,7 +178,7 @@ fn start_help_opens_only_the_two_fixed_addresses_after_a_click() {
     address_cases::run("lifecycle::tests::start_button_cases::start_help_opens_only_the_two_fixed_addresses_after_a_click", 0, help_case);
 }
 
-fn help_case(app: &tauri::AppHandle, start: &WebviewWindow) {
+fn help_case(app: &tauri::AppHandle, start: &Webview) {
     let result = PathBuf::from(std::env::var_os("COLLAB_DESKTOP_TEST_DIR").unwrap()).join("opened-url");
     let visible = "!document.getElementById('start-help').hidden";
     page_shows(start, "help-ready", visible);
@@ -199,11 +199,11 @@ fn help_case(app: &tauri::AppHandle, start: &WebviewWindow) {
     }
     // The registered browser can no longer start. Report that in the existing page.
     fs::remove_file(result.with_file_name("browser-fixture")).unwrap();
-    let windows = app.webview_windows().len();
+    let windows = tabs::pages(app).len();
     start.eval("document.getElementById('open-help').click()").unwrap();
     page_shows(start, "help-browser-error", "!busy && !error.hidden && error.textContent.length > 0");
     assert!(!result.exists());
-    assert_eq!(app.webview_windows().len(), windows);
+    assert_eq!(tabs::pages(app).len(), windows);
     assert_eq!(start.url().unwrap().path(), "/projects.html");
     app.exit(0);
 }
@@ -225,7 +225,7 @@ cli = { title: 'Move Collab to Applications', lines: ['Collab runs from a folder
 renderCli();
 "##;
 
-fn backdrop_case(app: &tauri::AppHandle, start: &WebviewWindow) {
+fn backdrop_case(app: &tauri::AppHandle, start: &Webview) {
     page_shows(start, "backdrop-start", "!document.getElementById('project-empty').hidden");
     if std::env::var("COLLAB_DESKTOP_SHOT_THEME").as_deref() == Ok("dark") {
         start.eval("for (let i = 0; i < 3 && !collabTheme.snapshot().dark; i++) collabTheme.advance()").unwrap();
@@ -262,7 +262,7 @@ fn an_error_of_ssh_draws_only_the_apps_own_marks_as_code() {
     address_cases::run("lifecycle::tests::start_button_cases::an_error_of_ssh_draws_only_the_apps_own_marks_as_code", 0, error_case);
 }
 
-fn error_case(app: &tauri::AppHandle, start: &WebviewWindow) {
+fn error_case(app: &tauri::AppHandle, start: &Webview) {
     use crate::ssh::Failure;
     page_shows(start, "error-start", "!document.getElementById('project-empty').hidden");
     if std::env::var("COLLAB_DESKTOP_SHOT_THEME").as_deref() == Ok("dark") {
@@ -292,7 +292,7 @@ fn error_case(app: &tauri::AppHandle, start: &WebviewWindow) {
 }
 
 /// Choose a button and return a point in it, or none after the last one.
-fn pick(start: &WebviewWindow, part: usize, index: usize) -> Option<(i32, i32)> {
+fn pick(start: &Webview, part: usize, index: usize) -> Option<(i32, i32)> {
     start.eval(format!("checks.pick({part}, {index})")).unwrap();
     let (prefix, none) = (format!("at/{part}/{index}/"), format!("none/{part}/{index}"));
     let mut point = None;
@@ -306,11 +306,11 @@ fn pick(start: &WebviewWindow, part: usize, index: usize) -> Option<(i32, i32)> 
 }
 
 /// Move the real pointer to a point of the page.
-fn point(start: &WebviewWindow, x: i32, y: i32) {
+fn point(start: &Webview, x: i32, y: i32) {
     let window = start.clone();
     start
         .run_on_main_thread(move || {
-            let native = window.gtk_window().unwrap();
+            let native = window.window().gtk_window().unwrap();
             let (_, left, top) = native.window().unwrap().origin();
             let pointer = native.display().default_seat().unwrap().pointer().unwrap();
             pointer.warp(&native.display().default_screen(), left + x, top + y);

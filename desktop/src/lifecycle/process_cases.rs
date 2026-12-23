@@ -88,11 +88,11 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
     app.run_on_main_thread(move || lifecycle.open(&window, Ok(Some(path)))).unwrap();
     until(|| pending.is_visible().unwrap());
     page_shows(&pending, "worker-startup-before-close", setup);
-    pending.close().unwrap();
-    until(|| app.get_webview_window(pending.label()).is_none());
+    pending.window().close().unwrap();
+    until(|| app.get_webview(pending.label()).is_none());
     assert!(!Paths::near(&empty).unwrap().data.join("db").exists());
 
-    first.set_focus().unwrap();
+    first.window().set_focus().unwrap();
     page_shows(&first, "worker-setup", setup);
     screenshot(&first, "worker-setup", setup);
     first
@@ -133,7 +133,7 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
 
     let order = || crate::switcher::rows(app).into_iter().map(|(label, _)| label).collect::<Vec<_>>();
     assert_eq!(order(), [first.label(), second.label()]);
-    first.hide().unwrap();
+    first.window().hide().unwrap();
     crate::switcher::raise(app, second.label()).unwrap();
     assert_eq!(order(), [first.label(), second.label()], "a hidden project keeps its position");
     crate::switcher::raise(app, first.label()).unwrap();
@@ -157,10 +157,10 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
     until(|| first.title().unwrap() == "Paper Kite");
     page_shows(&second, "button-other", &format!("({button}).title === '{}'", folders[1]));
     if std::env::var_os("COLLAB_DESKTOP_SHOTS").is_some() {
-        second.hide().unwrap();
-        first.set_focus().unwrap();
+        second.window().hide().unwrap();
+        first.window().set_focus().unwrap();
         switcher_shots(&first, button);
-        second.show().unwrap();
+        second.window().show().unwrap();
     }
 
     for (window, text) in [(&first, "first window"), (&second, "second window")] {
@@ -211,10 +211,10 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
     page_shows(&first, "worker-reloaded-after-retry-limit", DOCK);
 
     assert_eq!(Notifications::waiting(&first, 0), 0);
-    first.close().unwrap();
+    first.window().close().unwrap();
     until(|| warning_dialog(app, Some(gtk::ResponseType::Cancel)));
     assert!(first.is_visible().unwrap() && one.is_running());
-    first.close().unwrap();
+    first.window().close().unwrap();
     until(|| warning_dialog(app, Some(gtk::ResponseType::Accept)));
     until(|| !first.is_visible().unwrap());
     fs::write(dir.join("emit"), []).unwrap();
@@ -274,12 +274,12 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
     until(|| !process_is_alive(worker));
 }
 
-fn switcher_shots(window: &WebviewWindow, button: &str) {
-    let original = window.inner_size().unwrap();
+fn switcher_shots(window: &Webview, button: &str) {
+    let original = window.window().inner_size().unwrap();
     for (theme, dark) in [("light", false), ("dark", true)] {
         window.eval(format!("for (let i = 0; i < 3 && collabTheme.snapshot().dark !== {dark}; i++) collabTheme.advance()")).unwrap();
         for width in [1440, 390] {
-            window.set_size(tauri::LogicalSize::new(width, 700)).unwrap();
+            window.window().set_size(tauri::LogicalSize::new(width, 700)).unwrap();
             let name = if width == 390 { "none" } else { "block" };
             let check = format!(
                 "(() => {{
@@ -297,10 +297,10 @@ fn switcher_shots(window: &WebviewWindow, button: &str) {
             }
         }
     }
-    window.set_size(original).unwrap();
+    window.window().set_size(original).unwrap();
 }
 
-fn switcher_popup_shot(window: &WebviewWindow, button: &str) {
+fn switcher_popup_shot(window: &Webview, button: &str) {
     window
         .eval(format!(
             "(() => {{
@@ -314,7 +314,7 @@ fn switcher_popup_shot(window: &WebviewWindow, button: &str) {
     until(|| window.url().is_ok_and(|url| url.fragment().is_some_and(|hash| hash.starts_with("switcher-at/"))));
     let url = window.url().unwrap();
     let (x, y) = url.fragment().unwrap().strip_prefix("switcher-at/").unwrap().split_once('/').unwrap();
-    let origin = window.inner_position().unwrap();
+    let origin = window.window().inner_position().unwrap();
     let (x, y) = (origin.x + x.parse::<i32>().unwrap(), origin.y + y.parse::<i32>().unwrap());
     let input = |args: &[&str]| assert!(Command::new("xdotool").args(args).status().unwrap().success());
     input(&["mousemove", &x.to_string(), &y.to_string()]);
@@ -329,14 +329,7 @@ fn switcher_popup_shot(window: &WebviewWindow, button: &str) {
     until(|| !crate::switcher::showing(window));
 }
 
-fn isolate_project_actions(
-    app: &tauri::AppHandle,
-    projects: &[Paths; 2],
-    first: &WebviewWindow,
-    second: &WebviewWindow,
-    one: &Lifecycle,
-    two: &Lifecycle,
-) -> WebviewWindow {
+fn isolate_project_actions(app: &tauri::AppHandle, projects: &[Paths; 2], first: &Webview, second: &Webview, one: &Lifecycle, two: &Lifecycle) -> Webview {
     let [a, b] = projects;
     let b_worker = worker_pid(two);
     until(|| matches!(Notifications::waiting_keys(second).as_slice(), [(WaitKind::Permission, _)]));
@@ -373,7 +366,7 @@ fn isolate_project_actions(
         .unwrap();
         until(|| project_dialog(app, unsaved::TITLE, Some(answer)));
     }
-    until(|| app.get_webview_window(first.label()).is_none());
+    until(|| app.get_webview(first.label()).is_none());
     isolated("normal Stop");
     assert_eq!(crate::switcher::rows(app).iter().map(|(label, _)| label.as_str()).collect::<Vec<_>>(), [second.label()]);
     crate::switcher::raise(app, first.label()).unwrap();
@@ -382,28 +375,28 @@ fn isolate_project_actions(
     let worker = worker_pid(&lifecycle);
     assert!(Command::new("kill").args(["-STOP", &worker.to_string()]).status().unwrap().success());
     assert!(lifecycle.stop(&forced));
-    forced.close().unwrap();
+    forced.window().close().unwrap();
     until(|| project_dialog(app, "Force stop Paper Kite?", Some(gtk::ResponseType::Reject)));
     until(|| !process_is_alive(worker) && lifecycle.lock().phase == Phase::Stopped);
     isolated("Force stop");
     assert!(server::start(a).is_ok(), "Force stop left A's project lock held");
-    forced.close().unwrap();
-    until(|| app.get_webview_window(forced.label()).is_none());
+    forced.window().close().unwrap();
+    until(|| app.get_webview(forced.label()).is_none());
 
     let (aborted, lifecycle) = reopen_ready(app, a);
     let worker = worker_pid(&lifecycle);
     assert!(Command::new("kill").args(["-ABRT", &worker.to_string()]).status().unwrap().success());
     until(|| !process_is_alive(worker) && lifecycle.lock().phase == Phase::Stopped);
     isolated("abort");
-    aborted.close().unwrap();
-    until(|| app.get_webview_window(aborted.label()).is_none());
+    aborted.window().close().unwrap();
+    until(|| app.get_webview(aborted.label()).is_none());
 
     fs::write(b.root.join("release-call"), []).unwrap();
     until(|| b.root.join("call-ended").exists());
     reopen_ready(app, a).0
 }
 
-fn reopen_ready(app: &tauri::AppHandle, paths: &Paths) -> (WebviewWindow, Lifecycle) {
+fn reopen_ready(app: &tauri::AppHandle, paths: &Paths) -> (Webview, Lifecycle) {
     reopen(app, &paths.root);
     until(|| app.state::<Projects>().project_window(app, &paths.root).is_some());
     let window = app.state::<Projects>().project_window(app, &paths.root).unwrap();
@@ -416,7 +409,7 @@ fn reopen_ready(app: &tauri::AppHandle, paths: &Paths) -> (WebviewWindow, Lifecy
     (window, lifecycle)
 }
 
-fn local_commands(window: &WebviewWindow) {
+fn local_commands(window: &Webview) {
     const SURFACE: &str = "document.querySelector('.tsp-surface')?.shadowRoot";
     for (command, reply) in [
         ("/model", "/model @name MODEL"),

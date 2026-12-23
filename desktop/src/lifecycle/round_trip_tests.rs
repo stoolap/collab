@@ -182,7 +182,7 @@ fn desktop(dir: &Path, cli: &Path, stage: &str) {
             return;
         }
         let app = app.clone();
-        let window = app.get_webview_window("main").unwrap();
+        let window = app.get_webview("main").unwrap();
         let (lifecycle, send, dir, cli, stage) = (lifecycle.clone(), send.clone(), dir.clone(), cli.clone(), stage.clone());
         thread::spawn(move || {
             let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -197,18 +197,18 @@ fn desktop(dir: &Path, cli: &Path, stage: &str) {
                     let ui = app.clone();
                     let project = paths.root.clone();
                     app.run_on_main_thread(move || ui.state::<Projects>().open(&ui, Ok(Some(project))).unwrap()).unwrap();
-                    until(|| app.get_webview_window("project-1").is_some());
-                    let resumed = app.get_webview_window("project-1").unwrap();
+                    until(|| app.get_webview("project-1").is_some());
+                    let resumed = app.get_webview("project-1").unwrap();
                     let post = serde_json::to_string(CLI_POST).unwrap();
                     page_shows(&resumed, "previous-cli-message", &format!("document.querySelector('.tsp-surface')?.shadowRoot?.textContent.includes({post})"));
-                    window.close().unwrap();
-                    until(|| app.get_webview_window("main").is_none());
+                    window.window().close().unwrap();
+                    until(|| app.get_webview("main").is_none());
                     let ui = app.clone();
                     let project = paths.root.clone();
                     let (opened, routed) = channel();
                     app.run_on_main_thread(move || {
                         ui.state::<Projects>().open(&ui, Ok(Some(project))).unwrap();
-                        opened.send(ui.get_webview_window("project-2").is_none()).unwrap();
+                        opened.send(ui.get_webview("project-2").is_none()).unwrap();
                     })
                     .unwrap();
                     assert!(routed.recv_timeout(Duration::from_secs(5)).unwrap(), "closing the error window released the running project's claim");
@@ -250,9 +250,9 @@ fn desktop(dir: &Path, cli: &Path, stage: &str) {
             send.send(checked).unwrap();
             if ok {
                 if stage == "window-first" {
-                    app.get_webview_window("project-1").unwrap().eval("document.getElementById('quit-collab').click()").unwrap();
+                    app.get_webview("project-1").unwrap().eval("document.getElementById('quit-collab').click()").unwrap();
                 } else {
-                    submit(&app.get_webview_window("project-1").unwrap(), "/quit");
+                    submit(&app.get_webview("project-1").unwrap(), "/quit");
                 }
             } else {
                 app.exit(1);
@@ -264,7 +264,7 @@ fn desktop(dir: &Path, cli: &Path, stage: &str) {
     }
 }
 
-fn check_start_screen(app: &tauri::AppHandle, running: &WebviewWindow, dir: &Path) {
+fn check_start_screen(app: &tauri::AppHandle, running: &Webview, dir: &Path) {
     assert_eq!(running.title().unwrap(), "project");
     let idle = dir.join("home/Storage performance and cross-platform benchmark fixtures");
     fs::create_dir(&idle).unwrap();
@@ -286,24 +286,24 @@ fn check_start_screen(app: &tauri::AppHandle, running: &WebviewWindow, dir: &Pat
 
     submit(running, "/rename Kite 2");
     until(|| running.title().unwrap() == "Kite 2");
-    running.close().unwrap();
+    running.window().close().unwrap();
     until(|| warning_dialog(app, Some(gtk::ResponseType::Accept)));
     until(|| !running.is_visible().unwrap());
     let ui = app.clone();
     app.run_on_main_thread(move || {
         ui.state::<Projects>().open(&ui, Ok(None)).unwrap();
-        let start = ui.get_webview_window("project-1").unwrap();
+        let start = ui.get_webview("project-1").unwrap();
         if let Some(theme) = std::env::var_os("COLLAB_DESKTOP_SHOT_THEME") {
-            start.gtk_window().unwrap().settings().unwrap().set_gtk_application_prefer_dark_theme(theme == "dark");
+            start.window().gtk_window().unwrap().settings().unwrap().set_gtk_application_prefer_dark_theme(theme == "dark");
         }
         if let Ok(size) = std::env::var("COLLAB_DESKTOP_SHOT_SIZE") {
             let (width, height) = size.split_once('x').unwrap();
-            start.set_size(tauri::PhysicalSize::new(width.parse::<u32>().unwrap(), height.parse::<u32>().unwrap())).unwrap();
+            start.window().set_size(tauri::PhysicalSize::new(width.parse::<u32>().unwrap(), height.parse::<u32>().unwrap())).unwrap();
         }
     })
     .unwrap();
-    until(|| app.get_webview_window("project-1").is_some_and(|start| start.url().is_ok_and(|url| url.path() == "/projects.html")));
-    let start = app.get_webview_window("project-1").unwrap();
+    until(|| app.get_webview("project-1").is_some_and(|start| start.url().is_ok_and(|url| url.path() == "/projects.html")));
+    let start = app.get_webview("project-1").unwrap();
     let drawn = r#"document.querySelectorAll('#project-rows li').length === 3 && document.querySelector('.project-status')?.dataset.state === 'running' && document.querySelector('.remove-project')"#;
     page_shows(&start, "start-list", drawn);
     assert!(!running.is_visible().unwrap(), "opening the list showed the hidden project");
@@ -352,13 +352,13 @@ fn check_start_screen(app: &tauri::AppHandle, running: &WebviewWindow, dir: &Pat
 
     start.eval("document.querySelector('button.project-row').click()").unwrap();
     until(|| running.is_visible().unwrap());
-    assert!(app.get_webview_window("project-2").is_none(), "the running row opened a duplicate window");
+    assert!(app.get_webview("project-2").is_none(), "the running row opened a duplicate window");
     let post = serde_json::to_string(DESKTOP_POST).unwrap();
     page_shows(running, "worker-shown-again", &format!("document.querySelector('.tsp-surface')?.shadowRoot?.textContent.includes({post})"));
 
     start.eval("[...document.querySelectorAll('button.project-row')].find(row => row.querySelector('[data-state=stopped]')).click()").unwrap();
-    until(|| app.get_webview_window("project-2").is_some());
-    let new = app.get_webview_window("project-2").unwrap();
+    until(|| app.get_webview("project-2").is_some());
+    let new = app.get_webview("project-2").unwrap();
     page_shows(&new, "startup-from-list", "document.querySelector('.tsp-surface')?.shadowRoot?.textContent.includes('benchmark fixtures')");
     let new_row =
         "[...document.querySelectorAll('#project-rows li')].find(row => row.querySelector('.project-name')?.textContent.includes('benchmark fixtures'))";
@@ -371,22 +371,22 @@ fn check_start_screen(app: &tauri::AppHandle, running: &WebviewWindow, dir: &Pat
     );
     start.eval("document.querySelector('#stop-dialog button[value=cancel]').click()").unwrap();
     page_shows(&start, "cancel-stop", "!document.getElementById('stop-dialog').open && document.querySelector('[data-state=starting]')");
-    assert!(app.get_webview_window("project-2").is_some());
+    assert!(app.get_webview("project-2").is_some());
     start.eval(format!("window.oldStartingRow = ({new_row}); window.oldStartingRow.querySelector('.stop-project').click(); window.__TAURI_INTERNALS__.invoke('recent_list').then(() => document.querySelector('#stop-dialog button[value=stop]').click())")).unwrap();
     page_shows(&start, "stale-stop", "window.oldStartingRow && !window.oldStartingRow.isConnected && document.querySelector('[data-state=starting]')");
-    assert!(app.get_webview_window("project-2").is_some());
+    assert!(app.get_webview("project-2").is_some());
     start.eval(format!("({new_row}).querySelector('.stop-project').click(); document.querySelector('#stop-dialog button[value=stop]').click()")).unwrap();
-    until(|| app.get_webview_window("project-2").is_none());
+    until(|| app.get_webview("project-2").is_none());
     assert!(transport::workspace(running).unwrap().lifecycle.is_running());
 }
 
 /// No button is cut and nothing scrolls sideways, from the narrowest window to the default one.
-fn fits_every_width(start: &WebviewWindow) {
+fn fits_every_width(start: &Webview) {
     const NARROWEST: u32 = 390;
-    let size = start.inner_size().unwrap();
+    let size = start.window().inner_size().unwrap();
     // The first width is below the minimum, so the window stops at it.
     for (asked, width) in [(100, NARROWEST), (420, 420), (486, 486), (700, 700), (1000, 1000)] {
-        start.set_size(tauri::PhysicalSize::new(asked, size.height)).unwrap();
+        start.window().set_size(tauri::PhysicalSize::new(asked, size.height)).unwrap();
         // One more action must fit too.
         for (more, dialog) in [(false, ""), (true, ""), (true, "address-dialog"), (true, "stop-dialog")] {
             start
@@ -408,7 +408,7 @@ fn fits_every_width(start: &WebviewWindow) {
         }
     }
     start.eval("document.querySelector('dialog[open]')?.close(); document.getElementById('one-more').remove()").unwrap();
-    start.set_size(size).unwrap();
+    start.window().set_size(size).unwrap();
 }
 
 fn rejected(paths: &Paths) {

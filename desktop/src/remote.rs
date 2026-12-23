@@ -13,11 +13,11 @@ use collab::platform::paths::collab_home;
 use collab::text::plain;
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
-use tauri::{AppHandle, Manager, Url, WebviewWindow};
+use tauri::{AppHandle, Manager, Url, Webview};
 
 use crate::projects::Projects;
 use crate::ssh::{Attempt, Code, Connection, Failure, Group, Host, Hosts, Prompt};
-use crate::{address, transport, unsaved};
+use crate::{address, tabs, transport, unsaved};
 
 mod saved;
 
@@ -228,22 +228,22 @@ impl Remote {
     }
 
     /// The window of a group that is still connected.
-    fn window(&self, app: &AppHandle, place: &Place) -> Option<WebviewWindow> {
+    fn window(&self, app: &AppHandle, place: &Place) -> Option<Webview> {
         let label = self.lock().windows.iter().find(|(_, shown)| shown.place == *place && shown.state == State::Connected)?.0.clone();
-        app.get_webview_window(&label)
+        tabs::page(app, &label)
     }
 
     /// The windows whose page is the app's own one for this group.
-    fn lost(&self, app: &AppHandle, place: &Place) -> Vec<WebviewWindow> {
+    fn lost(&self, app: &AppHandle, place: &Place) -> Vec<Webview> {
         let inner = self.lock();
         let labels = inner.windows.iter().filter(|(_, shown)| shown.place == *place && shown.state == State::Lost);
-        labels.filter_map(|(label, _)| app.get_webview_window(label)).collect()
+        labels.filter_map(|(label, _)| tabs::page(app, label)).collect()
     }
 }
 
 /// `folder` names the group of a saved row, whose window can still be open.
 #[tauri::command]
-pub(crate) fn ssh_connect(window: WebviewWindow, host: String, folder: Option<String>, attempt: u64, steps: Channel<Step>) -> Result<(), String> {
+pub(crate) fn ssh_connect(window: Webview, host: String, folder: Option<String>, attempt: u64, steps: Channel<Step>) -> Result<(), String> {
     transport::recent_page(&window)?;
     let host = Host::parse(&host)?;
     let app = window.app_handle().clone();
@@ -311,7 +311,7 @@ fn connect(app: &AppHandle, number: u64, host: &Host, attempt: &Arc<Attempt>, st
 }
 
 #[tauri::command]
-pub(crate) fn ssh_answer(window: WebviewWindow, attempt: u64, question: u64, answer: Answer) -> Result<(), &'static str> {
+pub(crate) fn ssh_answer(window: Webview, attempt: u64, question: u64, answer: Answer) -> Result<(), &'static str> {
     transport::recent_page(&window)?;
     let prompt = window.state::<Remote>().with(attempt, |dialog| dialog.questions.remove(&question)).flatten();
     match (prompt, answer) {
@@ -323,7 +323,7 @@ pub(crate) fn ssh_answer(window: WebviewWindow, attempt: u64, question: u64, ans
 }
 
 #[tauri::command]
-pub(crate) fn ssh_cancel(window: WebviewWindow, attempt: u64) -> Result<(), &'static str> {
+pub(crate) fn ssh_cancel(window: Webview, attempt: u64) -> Result<(), &'static str> {
     transport::recent_page(&window)?;
     window.state::<Remote>().cancel(Some(attempt));
     Ok(())
@@ -331,7 +331,7 @@ pub(crate) fn ssh_cancel(window: WebviewWindow, attempt: u64) -> Result<(), &'st
 
 /// Remove the record only: an open window of this group stays.
 #[tauri::command]
-pub(crate) fn ssh_remove(window: WebviewWindow, place: Place) -> Result<(), String> {
+pub(crate) fn ssh_remove(window: Webview, place: Place) -> Result<(), String> {
     transport::recent_page(&window)?;
     collab_home().and_then(|home| saved::remove(&home, &place)).map_err(|error| error.to_string())?;
     transport::recent_changed(window.app_handle());
@@ -339,7 +339,7 @@ pub(crate) fn ssh_remove(window: WebviewWindow, place: Place) -> Result<(), Stri
 }
 
 #[tauri::command]
-pub(crate) fn ssh_open(window: WebviewWindow, attempt: u64, id: String) -> Result<(), &'static str> {
+pub(crate) fn ssh_open(window: Webview, attempt: u64, id: String) -> Result<(), &'static str> {
     transport::recent_page(&window)?;
     let (number, app) = (attempt, window.app_handle().clone());
     let taken = app.state::<Remote>().with(number, |dialog| {
@@ -360,7 +360,7 @@ pub(crate) fn ssh_open(window: WebviewWindow, attempt: u64, id: String) -> Resul
 fn open(app: &AppHandle, number: u64, mut connection: Connection, id: &str, place: Place) -> Result<(), Option<(String, String)>> {
     let (remote, projects) = (app.state::<Remote>(), app.state::<Projects>());
     let detail = |error: String| Some((String::new(), error));
-    let shown = |window: &WebviewWindow, dialog: &Dialog| {
+    let shown = |window: &Webview, dialog: &Dialog| {
         let _ = dialog.steps.send(Step::Opened);
         projects.focus(window).map_err(|error| detail(error.to_string()))
     };
@@ -382,7 +382,7 @@ fn open(app: &AppHandle, number: u64, mut connection: Connection, id: &str, plac
     let window = address::load(app, site).map_err(detail)?;
     // The code goes to no window that the person does not want any more.
     let Some(dialog) = remote.finish(number) else {
-        let _ = window.destroy();
+        let _ = tabs::close(&window);
         return Ok(());
     };
     pair(&window, &home, &code);
@@ -391,12 +391,12 @@ fn open(app: &AppHandle, number: u64, mut connection: Connection, id: &str, plac
     remote.lock().windows.insert(label.clone(), Shown { place: place.clone(), state: State::Connected });
     let ui = app.clone();
     #[cfg(target_os = "macos")]
-    let refresh_title = move |window: &WebviewWindow, title: String| {
+    let refresh_title = move |window: &Webview, title: String| {
         let view = window.clone();
         let _ = window.run_on_main_thread(move || caption.publish(&view, &home, &title));
     };
     #[cfg(not(target_os = "macos"))]
-    let refresh_title = |_: &WebviewWindow, _: String| {};
+    let refresh_title = |_: &Webview, _: String| {};
     app.state::<Hosts>().hold(&label.clone(), connection, move || ended(&ui, &label, refresh_title));
     // The page is there, so a record that cannot be written must not fail the opening.
     if let Err(error) = collab_home().and_then(|home| saved::opened(&home, &place, port)) {
@@ -405,14 +405,14 @@ fn open(app: &AppHandle, number: u64, mut connection: Connection, id: &str, plac
     transport::recent_changed(app);
     let focused = shown(&window, &dialog);
     for window in older {
-        let _ = window.destroy();
+        let _ = tabs::close(&window);
     }
     focused
 }
 
 /// Gives the page its code, once. A page of another origin gets none.
 /// WebKit names a page finished before its modules ran, so the script waits for the page's own `load`.
-fn pair(window: &WebviewWindow, home: &Url, code: &Code) {
+fn pair(window: &Webview, home: &Url, code: &Code) {
     let origin = home.origin().ascii_serialization();
     if window.url().is_ok_and(|url| url.origin() == home.origin()) {
         let _ = window.eval(format!(
@@ -436,7 +436,7 @@ const CUT: &str = "{
 const KEEP: &str = "dispatchEvent(new Event('collab-lost'))";
 
 /// The host's page has lost its forward. Another program can get the port, so nothing loads from it again.
-fn ended(app: &AppHandle, label: &str, refresh_title: impl FnOnce(&WebviewWindow, String)) {
+fn ended(app: &AppHandle, label: &str, refresh_title: impl FnOnce(&Webview, String)) {
     let title = {
         let remote = app.state::<Remote>();
         let mut inner = remote.lock();
@@ -446,12 +446,12 @@ fn ended(app: &AppHandle, label: &str, refresh_title: impl FnOnce(&WebviewWindow
         });
         place.map(|place| inner.title(label, &place))
     };
-    let (Some(title), Some(window)) = (title, app.get_webview_window(label)) else { return };
+    let (Some(title), Some(window)) = (title, tabs::page(app, label)) else { return };
     #[cfg(not(target_os = "linux"))]
     crate::notices::Notifications::projects_changed(app);
     let _ = window.eval(CUT);
     let title = format!("{title} (Disconnected)");
-    let _ = window.set_title(&title);
+    let _ = tabs::retitle(&window, &title);
     if unsaved::unsaved(vec![window.clone()]).is_empty() {
         lose(app, &window);
     } else {
@@ -461,7 +461,7 @@ fn ended(app: &AppHandle, label: &str, refresh_title: impl FnOnce(&WebviewWindow
 }
 
 /// Puts the app's own page in the window.
-fn lose(app: &AppHandle, window: &WebviewWindow) {
+fn lose(app: &AppHandle, window: &Webview) {
     let place = {
         let remote = app.state::<Remote>();
         let mut inner = remote.lock();
@@ -497,7 +497,7 @@ fn goes(app: &AppHandle, label: &str, url: &Url) -> Option<bool> {
 
 /// The page with unsaved text wants to load again.
 fn ask(app: &AppHandle, label: &str) {
-    if let Some(window) = app.get_webview_window(label) {
+    if let Some(window) = tabs::page(app, label) {
         let ui = app.clone();
         unsaved::guard(app, label, vec![window.clone()], move || lose(&ui, &window));
     }

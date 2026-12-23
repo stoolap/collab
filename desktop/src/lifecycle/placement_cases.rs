@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use tauri::{LogicalPosition, LogicalSize};
+use tauri::{LogicalPosition, LogicalSize, Window};
 
 use super::*;
 
@@ -61,14 +61,14 @@ fn each_project_window_opens_where_it_was_when_the_app_quit() {
 }
 
 /// Open a project on the main thread. Return its window and its size when it first appeared.
-fn open(app: &tauri::AppHandle, root: &Path) -> (WebviewWindow, (i32, i32)) {
+fn open(app: &tauri::AppHandle, root: &Path) -> (Window, (i32, i32)) {
     fs::create_dir_all(root).unwrap();
     let (send, opened) = channel();
     let (ui, root) = (app.clone(), root.canonicalize().unwrap());
     app.run_on_main_thread(move || {
         let projects = ui.state::<Projects>();
         projects.open(&ui, Ok(Some(root.clone()))).unwrap();
-        let window = projects.project_window(&ui, &root).unwrap();
+        let window = projects.project_window(&ui, &root).unwrap().window();
         let native = window.gtk_window().unwrap();
         if native.is_mapped() {
             send.send((window, native.size())).unwrap();
@@ -96,12 +96,12 @@ fn saved(dir: &Path, name: &'static str) -> Option<Place> {
     Some((name, (number("x")?, number("y")?), (number("width")?, number("height")?)))
 }
 
-fn place(window: &WebviewWindow, (x, y): (i32, i32), (width, height): (i32, i32)) {
+fn place(window: &Window, (x, y): (i32, i32), (width, height): (i32, i32)) {
     window.set_position(LogicalPosition::new(x, y)).unwrap();
     window.set_size(LogicalSize::new(width, height)).unwrap();
 }
 
-fn is_at(window: &WebviewWindow, (x, y): (i32, i32), (width, height): (i32, i32)) -> bool {
+fn is_at(window: &Window, (x, y): (i32, i32), (width, height): (i32, i32)) -> bool {
     let (position, size) = (window.outer_position().unwrap(), window.inner_size().unwrap());
     (position.x, position.y, size.width as i32, size.height as i32) == (x, y, width, height)
 }

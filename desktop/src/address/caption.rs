@@ -87,11 +87,11 @@ mod mac {
     use std::sync::{Arc, Mutex, MutexGuard, mpsc::Sender};
 
     use dispatch2::{DispatchQueue, DispatchTime};
-    use tauri::{AppHandle, Manager, WebviewWindow};
+    use tauri::{AppHandle, Webview};
 
     use super::*;
     use crate::address::{Loaded, same_site};
-    use crate::caption;
+    use crate::{caption, tabs};
 
     // WebKit evaluates this in the main frame. Nothing in the result is executable.
     const MARKER: &str = r#"document.head?.querySelector('meta[name="collab-window-controls"]')?.content ?? ''"#;
@@ -108,7 +108,7 @@ mod mac {
             matches!(self.lock().phase, Phase::Overlay)
         }
 
-        pub(crate) fn publish(&self, view: &WebviewWindow, home: &Url, title: &str) {
+        pub(crate) fn publish(&self, view: &Webview, home: &Url, title: &str) {
             let script = view.url().ok().and_then(|current| self.lock().title(&current, home, title));
             if let Some(script) = script {
                 let _ = view.eval(script);
@@ -116,30 +116,30 @@ mod mac {
         }
     }
 
-    pub(crate) fn started(state: &State, view: &WebviewWindow) {
+    pub(crate) fn started(state: &State, view: &Webview) {
         let was_overlay = state.lock().start();
-        if was_overlay && let Err(error) = caption::remote(view, false) {
+        if was_overlay && let Err(error) = caption::remote(&view.window(), false) {
             eprintln!("Could not restore the address title bar: {error}");
         }
     }
 
-    pub(crate) fn finished(state: &State, view: &WebviewWindow, url: &Url, load: &Sender<Loaded>) {
+    pub(crate) fn finished(state: &State, view: &Webview, url: &Url, load: &Sender<Loaded>) {
         let Some(generation) = state.lock().probe(Instant::now()) else { return };
         let settle = {
             let (state, view, url, load) = (state.clone(), view.clone(), url.clone(), load.clone());
             move |marker: &str| {
                 let Some(overlay) = state.lock().settle(generation, marker, Instant::now()) else { return };
                 if overlay && view.url().is_ok_and(|current| current == url) {
-                    let result = view.is_fullscreen().and_then(|fullscreen| {
+                    let result = view.window().is_fullscreen().and_then(|fullscreen| {
                         view.eval(caption::script(fullscreen))?;
-                        caption::remote(&view, true)
+                        caption::remote(&view.window(), true)
                     });
                     if let Err(error) = result {
                         let _ = view.eval(caption::script(true));
                         eprintln!("Could not install the address title strip: {error}");
                     } else {
                         state.lock().phase = Phase::Overlay;
-                        if let Ok(title) = view.title() {
+                        if let Ok(title) = tabs::title(&view) {
                             state.publish(&view, &url, &title);
                         }
                     }
@@ -166,16 +166,17 @@ mod mac {
         if !state.active() {
             return;
         }
-        let Some(view) = app.get_webview_window(label) else { return };
-        if !view.is_focused().unwrap_or(false) || view.is_fullscreen().unwrap_or(true) || !view.url().is_ok_and(|url| same_site(&url, home)) {
+        let Some(view) = tabs::page(app, label) else { return };
+        let window = view.window();
+        if !window.is_focused().unwrap_or(false) || window.is_fullscreen().unwrap_or(true) || !view.url().is_ok_and(|url| same_site(&url, home)) {
             return;
         }
         if state.lock().take_action(action, Instant::now()) {
             let _ = match action {
-                Action::Drag => view.start_dragging(),
-                Action::Zoom if view.is_resizable().unwrap_or(false) => match view.is_maximized() {
-                    Ok(true) => view.unmaximize(),
-                    Ok(false) if view.is_maximizable().unwrap_or(false) => view.maximize(),
+                Action::Drag => window.start_dragging(),
+                Action::Zoom if window.is_resizable().unwrap_or(false) => match window.is_maximized() {
+                    Ok(true) => window.unmaximize(),
+                    Ok(false) if window.is_maximizable().unwrap_or(false) => window.maximize(),
                     _ => Ok(()),
                 },
                 Action::Zoom => Ok(()),

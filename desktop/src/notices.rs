@@ -7,10 +7,10 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
 
 use collab::app::{StatusEvent, WaitKind, Waiting};
-use tauri::{AppHandle, Manager, Url, WebviewWindow};
+use tauri::{AppHandle, Manager, Url, Webview};
 
 use crate::projects::{ADDRESS, Projects};
-use crate::transport;
+use crate::{tabs, transport};
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -37,16 +37,6 @@ pub(crate) struct Notifications {
     macos: macos::Backend,
     #[cfg(windows)]
     windows: windows::Backend,
-}
-
-/// Whether the person works in `window`: its events then need no notification.
-fn in_front(window: &WebviewWindow) -> bool {
-    // On Windows the page holds the keyboard focus, not its window, and a minimized window can still report focus.
-    #[cfg(windows)]
-    let focused = window.hwnd().map(|window| window.0 == unsafe { ::windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() }.0);
-    #[cfg(not(windows))]
-    let focused = window.is_focused();
-    focused.unwrap_or(true) && window.is_visible().unwrap_or(true)
 }
 
 impl Notifications {
@@ -82,16 +72,16 @@ impl Notifications {
         }
     }
 
-    pub fn change(window: &WebviewWindow, generation: u64, name: &str, event: StatusEvent, waiting: &[Waiting]) {
+    pub fn change(window: &Webview, generation: u64, name: &str, event: StatusEvent, waiting: &[Waiting]) {
         let app = window.app_handle();
         if app.state::<Projects>().quitting() {
             return;
         }
         let state = app.state::<Self>();
         #[cfg(windows)]
-        let focused = state.windows.session().is_none() || in_front(window);
+        let focused = state.windows.session().is_none() || tabs::in_front(window);
         #[cfg(not(windows))]
-        let focused = in_front(window);
+        let focused = tabs::in_front(window);
         let changes = state.notices.lock().unwrap_or_else(PoisonError::into_inner).change(window.label(), generation, name, focused, event, waiting);
         // Only this project's wait count can change the badge in this update.
         if changes.badge.is_some() {
@@ -105,11 +95,11 @@ impl Notifications {
         if app.state::<Projects>().quitting() {
             return;
         }
-        let Some(window) = app.get_webview_window(label) else { return };
+        let Some(window) = tabs::page(app, label) else { return };
         let mut shown = false;
         if let Some(request) = Request::read(url) {
             let state = app.state::<Self>();
-            let focused = in_front(&window);
+            let focused = tabs::in_front(&window);
             let changes = state.notices.lock().unwrap_or_else(PoisonError::into_inner).page(label, site, focused, Instant::now(), request);
             shown = !changes.show.is_empty();
             state.apply(app, changes);
@@ -118,12 +108,12 @@ impl Notifications {
         let _ = window.eval(if shown { "window.__collabNoticeAnswer?.(true)" } else { "window.__collabNoticeAnswer?.(false)" });
     }
 
-    pub fn waiting(window: &WebviewWindow, generation: u64) -> usize {
+    pub fn waiting(window: &Webview, generation: u64) -> usize {
         window.try_state::<Self>().map_or(0, |state| state.notices.lock().unwrap_or_else(PoisonError::into_inner).waiting(window.label(), generation))
     }
 
     #[cfg(all(test, target_os = "linux"))]
-    pub(crate) fn waiting_keys(window: &WebviewWindow) -> Vec<(WaitKind, i64)> {
+    pub(crate) fn waiting_keys(window: &Webview) -> Vec<(WaitKind, i64)> {
         let state = window.state::<Self>();
         let notices = state.notices.lock().unwrap_or_else(PoisonError::into_inner);
         notices.projects.get(window.label()).map_or_else(Vec::new, |project| project.waiting.iter().map(|(key, _)| *key).collect())
@@ -146,7 +136,7 @@ impl Notifications {
             return;
         }
         let state = app.state::<Self>();
-        let visible = projects.chooser(app).is_some_and(|window| window.is_visible().unwrap_or(true) && !window.is_minimized().unwrap_or(false));
+        let visible = projects.chooser(app).is_some_and(|start| tabs::visible(&start));
         let changes = state.notices.lock().unwrap_or_else(PoisonError::into_inner).update_ready(version, visible);
         if !changes.show.is_empty() {
             state.apply(app, changes);
@@ -181,7 +171,7 @@ impl Notifications {
         app.state::<Self>().windows.clear();
     }
 
-    fn window(app: &AppHandle, id: u64) -> Option<WebviewWindow> {
+    fn window(app: &AppHandle, id: u64) -> Option<Webview> {
         if app.state::<Projects>().quitting() {
             return None;
         }
@@ -191,10 +181,10 @@ impl Notifications {
         let target = notices.target(id).map(|(label, generation)| (label.to_owned(), generation));
         drop(notices);
         if let Some(label) = page {
-            return app.get_webview_window(&label);
+            return tabs::page(app, &label);
         }
         let (label, generation) = target?;
-        let window = app.get_webview_window(&label)?;
+        let window = tabs::page(app, &label)?;
         transport::workspace(&window).is_some_and(|workspace| workspace.lifecycle.accepts_notice(generation)).then_some(window)
     }
 

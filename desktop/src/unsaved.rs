@@ -6,7 +6,7 @@ use std::sync::mpsc::channel;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use tauri::{AppHandle, Manager, WebviewWindow};
+use tauri::{AppHandle, Manager, Webview};
 
 use crate::lifecycle::{DialogChoice, close_dialog};
 use crate::projects::Projects;
@@ -19,7 +19,7 @@ const CHECK: &str = "!window.dispatchEvent(new Event('beforeunload', { cancelabl
 
 /// Run `end` on the app thread, after the person agrees if a page in `windows` holds unsaved text.
 /// A second request with the same `key` does nothing while the first one is open.
-pub(crate) fn guard(app: &AppHandle, key: &str, windows: Vec<WebviewWindow>, end: impl FnOnce() + Send + 'static) {
+pub(crate) fn guard(app: &AppHandle, key: &str, windows: Vec<Webview>, end: impl FnOnce() + Send + 'static) {
     if !app.state::<Projects>().begin_question(key) {
         return;
     }
@@ -55,7 +55,7 @@ fn message(windows: usize) -> String {
 }
 
 /// The windows whose page holds unsaved text. It waits for the pages, so not on the app thread.
-pub(crate) fn unsaved(windows: Vec<WebviewWindow>) -> Vec<WebviewWindow> {
+pub(crate) fn unsaved(windows: Vec<Webview>) -> Vec<Webview> {
     let (send, answers) = channel();
     let asked = windows
         .iter()

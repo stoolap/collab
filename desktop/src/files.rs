@@ -6,7 +6,7 @@ use collab::platform::ipc::project::Queue;
 use collab::web::FileOperation;
 use serde::Serialize;
 use tauri::http::{HeaderMap, Method, Request, Response};
-use tauri::{Manager, UriSchemeContext, UriSchemeResponder, Url, WebviewWindow, Wry};
+use tauri::{UriSchemeContext, UriSchemeResponder, Url, Webview, Wry};
 
 use crate::transport::{APP_ORIGIN, Transport, authorize};
 
@@ -85,7 +85,7 @@ fn id(headers: &HeaderMap, name: &str) -> Option<u64> {
 
 pub(crate) fn receive(context: UriSchemeContext<'_, Wry>, request: Request<Vec<u8>>, responder: UriSchemeResponder) {
     let responder: Responder = Box::new(move |response| responder.respond(response));
-    let Some(window) = context.app_handle().get_webview_window(context.webview_label()) else { return fail(responder, 403, "forbidden") };
+    let Some(window) = crate::tabs::page(context.app_handle(), context.webview_label()) else { return fail(responder, 403, "forbidden") };
     if request.headers().get("origin").is_none_or(|origin| origin != APP_ORIGIN) {
         return fail(responder, 403, "forbidden");
     }
@@ -131,7 +131,7 @@ fn respond(responder: Responder, status: u16, mime: &str, version: Option<String
 }
 
 #[tauri::command]
-pub(crate) fn file_cancel(window: WebviewWindow, id: u64, sequence: u64, path: &str) -> Result<(), &'static str> {
+pub(crate) fn file_cancel(window: Webview, id: u64, sequence: u64, path: &str) -> Result<(), &'static str> {
     let workspace = authorize(&window)?;
     let (index, _) = route(path, false).ok_or("Unknown file operation")?;
     pipe::cancel(&workspace.transport, index, Stamp { page: id, request: sequence });
@@ -139,7 +139,7 @@ pub(crate) fn file_cancel(window: WebviewWindow, id: u64, sequence: u64, path: &
 }
 
 #[tauri::command]
-pub(crate) fn open_external(window: WebviewWindow, id: u64, url: &str) -> Result<(), String> {
+pub(crate) fn open_external(window: Webview, id: u64, url: &str) -> Result<(), String> {
     let workspace = authorize(&window)?;
     if !workspace.transport.lock().live(id) {
         return Err("Desktop terminal is closed".into());

@@ -11,14 +11,14 @@ use collab::platform::paths::Paths;
 use collab::platform::search_path::Search;
 #[cfg(target_os = "linux")]
 use gtk::prelude::*;
-use tauri::{Manager, Url, WebviewWindow, WindowEvent};
+use tauri::{Manager, Url, Webview, WindowEvent};
 
 use crate::notices::Notifications;
 #[cfg(all(test, target_os = "linux"))]
 use crate::projects::resolve;
 use crate::projects::{HideWarning, Projects};
 use crate::recent::{Active, Status};
-use crate::{transport, unsaved};
+use crate::{tabs, transport, unsaved};
 
 mod child;
 
@@ -38,7 +38,7 @@ struct State {
 }
 
 impl State {
-    fn recent(&self, window: &WebviewWindow) -> Option<Active> {
+    fn recent(&self, window: &Webview) -> Option<Active> {
         let waiting = match self.phase {
             Phase::Starting | Phase::Running => Notifications::waiting(window, self.generation),
             _ => 0,
@@ -88,7 +88,7 @@ impl Lifecycle {
         self.lock().stopped.clone()
     }
 
-    pub fn recent(&self, window: &WebviewWindow) -> Option<Active> {
+    pub fn recent(&self, window: &Webview) -> Option<Active> {
         self.lock().recent(window)
     }
 
@@ -101,7 +101,7 @@ impl Lifecycle {
         self.lock().matches_stop(label, expected)
     }
 
-    pub fn stop_recent(&self, window: &WebviewWindow, expected: &Active) {
+    pub fn stop_recent(&self, window: &Webview, expected: &Active) {
         let control = {
             let mut state = self.lock();
             if !state.matches_stop(window.label(), expected) {
@@ -120,7 +120,7 @@ impl Lifecycle {
     }
 
     /// Request a normal stop. A repeated request does not force the project to stop.
-    pub fn stop(&self, window: &WebviewWindow) -> bool {
+    pub fn stop(&self, window: &Webview) -> bool {
         let control = match self.lock().begin_stop() {
             Ok(control) => control,
             Err(phase) => return phase == Phase::Stopping,
@@ -129,7 +129,7 @@ impl Lifecycle {
         true
     }
 
-    fn request_close(&self, window: &WebviewWindow, projects: &Projects) {
+    fn request_close(&self, window: &Webview, projects: &Projects) {
         let generation = self.lock().generation;
         match projects.begin_hide(window.label()) {
             HideWarning::Accepted => hide(window, projects),
@@ -144,7 +144,7 @@ impl Lifecycle {
         }
     }
 
-    fn finish_close(&self, window: &WebviewWindow, generation: u64, choice: DialogChoice) {
+    fn finish_close(&self, window: &Webview, generation: u64, choice: DialogChoice) {
         let projects = window.state::<Projects>();
         let state = self.lock();
         let active = state.generation == generation && matches!(state.phase, Phase::Starting | Phase::Running);
@@ -163,7 +163,7 @@ impl Lifecycle {
         }
     }
 
-    pub(crate) fn request_force(&self, window: &WebviewWindow) -> bool {
+    pub(crate) fn request_force(&self, window: &Webview) -> bool {
         {
             let mut state = self.lock();
             if state.phase != Phase::Stopping || state.worker.is_none() {
@@ -200,14 +200,14 @@ impl Lifecycle {
     }
 
     #[cfg(all(test, target_os = "linux"))]
-    pub fn open(&self, window: &WebviewWindow, project: io::Result<Option<PathBuf>>) {
+    pub fn open(&self, window: &Webview, project: io::Result<Option<PathBuf>>) {
         self.open_paths(window, project.and_then(|project| project.as_deref().map(resolve).transpose()));
     }
 
-    pub fn open_paths(&self, window: &WebviewWindow, project: io::Result<Option<Paths>>) {
+    pub fn open_paths(&self, window: &Webview, project: io::Result<Option<Paths>>) {
         let lifecycle = self.clone();
         let closing_window = window.clone();
-        window.on_window_event(move |event| {
+        window.window().on_window_event(move |event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let phase = lifecycle.lock().phase;
                 match phase {
@@ -246,7 +246,7 @@ impl Lifecycle {
         self.open_project(window, project);
     }
 
-    fn open_project(&self, window: &WebviewWindow, choice: io::Result<Option<Paths>>) {
+    fn open_project(&self, window: &Webview, choice: io::Result<Option<Paths>>) {
         match choice {
             Ok(Some(paths)) => {
                 if window.try_state::<Projects>().is_none_or(|projects| projects.claim(window, &paths)) {
@@ -260,7 +260,7 @@ impl Lifecycle {
         }
     }
 
-    fn start(&self, window: &WebviewWindow, paths: Paths) {
+    fn start(&self, window: &Webview, paths: Paths) {
         self.lock().phase = Phase::Starting;
         transport::recent_changed(window.app_handle());
         let window = window.clone();
@@ -277,7 +277,7 @@ impl Lifecycle {
         }
     }
 
-    fn start_failed(&self, window: &WebviewWindow, error: io::Error) {
+    fn start_failed(&self, window: &Webview, error: io::Error) {
         // The shell is already the initial page. Do not query the webview during setup.
         release_project(window);
         let mut state = self.lock();
@@ -285,7 +285,7 @@ impl Lifecycle {
         state.stopped = Some(error.to_string());
     }
 
-    fn run(&self, window: &WebviewWindow, paths: Paths) -> io::Result<()> {
+    fn run(&self, window: &Webview, paths: Paths) -> io::Result<()> {
         let mut generation = 0;
         let mut page = "live.html".to_owned();
         loop {
@@ -309,7 +309,7 @@ impl Lifecycle {
         }
     }
 
-    fn run_worker(&self, window: &WebviewWindow, paths: &Paths, cli: &Path, page: &str, generation: u64) -> io::Result<bool> {
+    fn run_worker(&self, window: &Webview, paths: &Paths, cli: &Path, page: &str, generation: u64) -> io::Result<bool> {
         let Some(path) = child::search_path(|| self.lock().phase == Phase::Stopping) else { return Ok(false) };
         if cfg!(target_os = "macos") {
             let access = crate::projects::check_folder_access(&paths.root);
@@ -388,7 +388,7 @@ impl Lifecycle {
         result
     }
 
-    fn worker_notice(&self, window: &WebviewWindow, generation: u64, event: StatusEvent, status: ProjectStatus) {
+    fn worker_notice(&self, window: &Webview, generation: u64, event: StatusEvent, status: ProjectStatus) {
         let lifecycle = self.clone();
         let target = window.clone();
         let _ = window.run_on_main_thread(move || {
@@ -405,7 +405,7 @@ impl Lifecycle {
         });
     }
 
-    fn finish(&self, window: &WebviewWindow, result: io::Result<()>) {
+    fn finish(&self, window: &Webview, result: io::Result<()>) {
         transport::file_event(window, true);
         let (quitting, close) = {
             let mut state = self.lock();
@@ -441,14 +441,14 @@ impl Lifecycle {
     }
 }
 
-fn release_project(window: &WebviewWindow) {
+fn release_project(window: &Webview) {
     retire_notices(window);
     if let Some(projects) = window.try_state::<Projects>() {
         projects.release(window);
     }
 }
 
-fn signal_stop(window: &WebviewWindow, worker: Option<Arc<child::Signal>>) {
+fn signal_stop(window: &Webview, worker: Option<Arc<child::Signal>>) {
     retire_notices(window);
     transport::recent_changed(window.app_handle());
     transport::file_event(window, true);
@@ -457,21 +457,21 @@ fn signal_stop(window: &WebviewWindow, worker: Option<Arc<child::Signal>>) {
     }
 }
 
-fn retire_notices(window: &WebviewWindow) {
+fn retire_notices(window: &Webview) {
     if window.try_state::<Notifications>().is_some() {
         let target = window.clone();
         let _ = window.run_on_main_thread(move || Notifications::retire(target.app_handle(), target.label()));
     }
 }
 
-pub(crate) fn close_window(window: &WebviewWindow) {
+pub(crate) fn close_window(window: &Webview) {
     transport::retire(window);
-    if let Err(error) = window.destroy() {
+    if let Err(error) = tabs::close(window) {
         eprintln!("Could not close the Collab project window: {error}");
     }
 }
 
-fn show_shell(window: &WebviewWindow) {
+fn show_shell(window: &Webview) {
     let target = window.clone();
     if let Err(error) = window.run_on_main_thread(move || {
         let projects = target.try_state::<Projects>();
@@ -493,7 +493,7 @@ fn show_shell(window: &WebviewWindow) {
     }
 }
 
-fn hide(window: &WebviewWindow, projects: &Projects) {
+fn hide(window: &Webview, projects: &Projects) {
     if let Err(error) = projects.hide(window) {
         eprintln!("Could not hide the Collab project window: {error}");
     }
@@ -537,14 +537,8 @@ impl DialogChoice {
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn close_dialog(
-    window: &WebviewWindow,
-    title: &str,
-    message: &str,
-    actions: &'static [DialogChoice],
-    complete: impl FnOnce(DialogChoice) + 'static,
-) {
-    let Ok(parent) = window.gtk_window() else {
+pub(crate) fn close_dialog(window: &Webview, title: &str, message: &str, actions: &'static [DialogChoice], complete: impl FnOnce(DialogChoice) + 'static) {
+    let Ok(parent) = window.window().gtk_window() else {
         complete(DialogChoice::Cancel);
         return;
     };
@@ -569,7 +563,7 @@ pub(crate) fn close_dialog(
 
 #[cfg(not(target_os = "linux"))]
 pub(crate) fn close_dialog(
-    window: &WebviewWindow,
+    window: &Webview,
     title: &str,
     message: &str,
     actions: &'static [DialogChoice],
@@ -589,7 +583,7 @@ pub(crate) fn close_dialog(
             // the close box as the second button, so its library `rfd` is asked: it tells them from a press.
             let buttons = rfd::MessageButtons::OkCancelCustom(cancel, choice.label().into());
             let dialog = rfd::AsyncMessageDialog::new().set_level(rfd::MessageLevel::Warning).set_title(title).set_description(message);
-            let shown = dialog.set_buttons(buttons).set_parent(window).show();
+            let shown = dialog.set_buttons(buttons).set_parent(&window.window()).show();
             std::thread::spawn(move || answer(tauri::async_runtime::block_on(shown).into()));
             return;
         }
@@ -597,7 +591,7 @@ pub(crate) fn close_dialog(
         [first] => MessageDialogButtons::OkCancelCustom(first.label().into(), cancel),
         _ => unreachable!(),
     };
-    window.dialog().message(message).title(title).parent(window).buttons(buttons).show_with_result(answer);
+    window.dialog().message(message).title(title).parent(&window.window()).buttons(buttons).show_with_result(answer);
 }
 
 #[test]
@@ -630,7 +624,7 @@ fn pressed(actions: &[DialogChoice], result: &tauri_plugin_dialog::MessageDialog
     actions.iter().copied().find(|choice| choice.label() == label).unwrap_or(DialogChoice::Cancel)
 }
 
-fn navigate(window: &WebviewWindow, page: &str) -> io::Result<()> {
+fn navigate(window: &Webview, page: &str) -> io::Result<()> {
     let url = Url::parse(transport::APP_ORIGIN).and_then(|url| url.join(page)).map_err(io::Error::other)?;
     window.navigate(url).map_err(io::Error::other)
 }
@@ -659,7 +653,7 @@ fn packaged_cli(bin: &Path, os: &str) -> io::Result<PathBuf> {
     Ok(cli)
 }
 
-fn bundled_cli(_window: &WebviewWindow) -> io::Result<PathBuf> {
+fn bundled_cli(_window: &Webview) -> io::Result<PathBuf> {
     #[cfg(all(test, target_os = "linux"))]
     if let Some(cli) = _window.try_state::<TestCli>() {
         return Ok(cli.0.clone());

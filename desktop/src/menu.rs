@@ -3,13 +3,13 @@
 use std::sync::{Mutex, PoisonError};
 
 use tauri::menu::{AboutMetadata, HELP_SUBMENU_ID, MenuBuilder, MenuItem, Submenu, SubmenuBuilder, WINDOW_SUBMENU_ID};
-use tauri::{AppHandle, Manager, WebviewWindow, WindowEvent, Wry};
+use tauri::{AppHandle, Manager, Webview, WindowEvent, Wry};
 
 use crate::lifecycle::{DialogChoice, STOP_DETAIL, close_dialog};
 use crate::projects::Projects;
 use crate::recent::{Active, Status};
-use crate::switcher;
 use crate::transport::{self, StartAction};
+use crate::{switcher, tabs};
 
 const PROJECTS: &str = "collab-menu-projects";
 const PREVIOUS: &str = "collab-menu-previous-project";
@@ -91,11 +91,11 @@ pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
 
 struct StopItem(MenuItem<Wry>);
 
-fn focused_project(app: &AppHandle) -> Option<(WebviewWindow, Active)> {
+fn focused_project(app: &AppHandle) -> Option<(Webview, Active)> {
     if app.state::<Projects>().quitting() {
         return None;
     }
-    let front = app.webview_windows().into_values().find(|window| window.is_focused().unwrap_or(false))?;
+    let front = tabs::pages(app).into_iter().find(|page| page.window().is_focused().unwrap_or(false))?;
     let active = transport::workspace(&front)?.lifecycle.recent(&front)?;
     (active.state == Status::Running).then_some((front, active))
 }
@@ -151,10 +151,10 @@ pub(crate) fn refresh(app: &AppHandle, rows: &[(String, String)]) -> tauri::Resu
     menu.previous.set_enabled(rows.len() > 1)
 }
 
-pub(crate) fn watch_focus(window: &WebviewWindow) {
+pub(crate) fn watch_focus(window: &Webview) {
     let app = window.app_handle().clone();
     let label = window.label().to_owned();
-    window.on_window_event(move |event| {
+    window.window().on_window_event(move |event| {
         if let Some(menu) = app.try_state::<WindowMenu>() {
             match event {
                 WindowEvent::Focused(true) => {
@@ -179,7 +179,7 @@ fn previous_project(app: &AppHandle) {
         history
             .iter()
             .filter(|label| shown.iter().any(|(open, _)| open == *label))
-            .find(|label| app.get_webview_window(label).is_some_and(|window| !window.is_focused().unwrap_or(true)))
+            .find(|label| tabs::page(app, label).is_some_and(|page| !page.window().is_focused().unwrap_or(true)))
             .cloned()
     };
     if let Some(label) = label

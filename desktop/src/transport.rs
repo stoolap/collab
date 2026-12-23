@@ -6,11 +6,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
-use crate::{files, lifecycle::Lifecycle, placement::Placement, projects, recent};
+use crate::{files, lifecycle::Lifecycle, placement::Placement, projects, recent, tabs};
 use collab::platform::ipc::project::{Kind, Queue, Record};
 use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody, Request};
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
-use tauri::{Manager, Url, WebviewWindow, WebviewWindowBuilder, WindowEvent, Wry};
+use tauri::{Manager, Url, Webview, WebviewWindowBuilder, WindowEvent, Wry};
 
 const CLOSED: &str = "Desktop terminal is closed";
 const RELOAD: &str = "Reload project page";
@@ -66,7 +66,7 @@ pub(crate) enum StartAction {
 }
 
 impl StartAction {
-    fn run(self, start: &WebviewWindow) -> Result<(), String> {
+    fn run(self, start: &Webview) -> Result<(), String> {
         if recent_page(start).is_err() || start.state::<projects::Projects>().quitting() {
             return Ok(());
         }
@@ -103,7 +103,7 @@ pub(crate) fn open_start_action(app: &tauri::AppHandle, action: StartAction) {
     }
 }
 
-pub(crate) fn workspace(window: &WebviewWindow) -> Option<Arc<Workspace>> {
+pub(crate) fn workspace(window: &Webview) -> Option<Arc<Workspace>> {
     // Tauri supplies the invoking window. Request data cannot select another project.
     window.state::<Windows>().0.read().unwrap_or_else(PoisonError::into_inner).get(window.label()).cloned()
 }
@@ -257,11 +257,11 @@ pub(crate) fn window_config(app: &impl Manager<Wry>) -> tauri::utils::config::Wi
     config
 }
 
-pub(crate) fn authorize(window: &WebviewWindow) -> Result<Arc<Workspace>, &'static str> {
+pub(crate) fn authorize(window: &Webview) -> Result<Arc<Workspace>, &'static str> {
     page(window, "/live.html")
 }
 
-fn page(window: &WebviewWindow, path: &str) -> Result<Arc<Workspace>, &'static str> {
+fn page(window: &Webview, path: &str) -> Result<Arc<Workspace>, &'static str> {
     if window.url().is_ok_and(|url| is_app(&url, APP_ORIGIN) && url.path() == path)
         && let Some(workspace) = workspace(window)
     {
@@ -272,7 +272,7 @@ fn page(window: &WebviewWindow, path: &str) -> Result<Arc<Workspace>, &'static s
 
 #[cfg(target_os = "macos")]
 #[tauri::command]
-fn macos_rail(window: WebviewWindow, expanded: bool, animate: bool) -> Result<(), String> {
+fn macos_rail(window: Webview, expanded: bool, animate: bool) -> Result<(), String> {
     authorize(&window)?;
     let target = window.clone();
     window
@@ -286,8 +286,8 @@ fn macos_rail(window: WebviewWindow, expanded: bool, animate: bool) -> Result<()
 
 #[cfg(target_os = "macos")]
 #[tauri::command]
-fn macos_appearance(window: WebviewWindow, dark: Option<bool>) -> Result<(), String> {
-    fn allowed(window: &WebviewWindow) -> bool {
+fn macos_appearance(window: Webview, dark: Option<bool>) -> Result<(), String> {
+    fn allowed(window: &Webview) -> bool {
         window.url().is_ok_and(|url| is_app(&url, APP_ORIGIN) && matches!(url.path(), "/shell.html" | "/live.html" | "/projects.html"))
             && workspace(window).is_some()
     }
@@ -312,8 +312,8 @@ fn can_set_windows_caption(label: &str, url: Option<&Url>, mica: bool) -> bool {
 
 #[cfg(windows)]
 #[tauri::command]
-fn windows_caption(window: WebviewWindow, rgb: Option<[u8; 3]>) -> Result<(), String> {
-    fn allowed(window: &WebviewWindow) -> bool {
+fn windows_caption(window: Webview, rgb: Option<[u8; 3]>) -> Result<(), String> {
+    fn allowed(window: &Webview) -> bool {
         can_set_windows_caption(window.label(), window.url().ok().as_ref(), workspace(window).is_some_and(|w| w.backdrop.load(Ordering::Acquire)))
     }
     if !allowed(&window) {
@@ -323,7 +323,7 @@ fn windows_caption(window: WebviewWindow, rgb: Option<[u8; 3]>) -> Result<(), St
     window
         .run_on_main_thread(move || {
             if allowed(&target)
-                && let Err(error) = crate::mica::caption(&target, rgb)
+                && let Err(error) = crate::mica::caption(&target.window(), rgb)
             {
                 eprintln!("Could not set the Mica caption color: {error}");
             }
@@ -332,7 +332,7 @@ fn windows_caption(window: WebviewWindow, rgb: Option<[u8; 3]>) -> Result<(), St
 }
 
 #[tauri::command]
-fn terminal_connect(window: WebviewWindow, channel: Channel, attachment_stopped: Channel<()>, generation: Option<&str>) -> Result<files::Connected, String> {
+fn terminal_connect(window: Webview, channel: Channel, attachment_stopped: Channel<()>, generation: Option<&str>) -> Result<files::Connected, String> {
     let workspace = authorize(&window)?;
     let transport = &workspace.transport;
     let mut state = transport.lock();
@@ -353,7 +353,7 @@ fn terminal_connect(window: WebviewWindow, channel: Channel, attachment_stopped:
 }
 
 #[tauri::command]
-fn terminal_input(window: WebviewWindow, request: Request<'_>) -> Result<(), &'static str> {
+fn terminal_input(window: Webview, request: Request<'_>) -> Result<(), &'static str> {
     let workspace = authorize(&window)?;
     let transport = &workspace.transport;
     let id = request.headers().get("collab-terminal").and_then(|value| value.to_str().ok()).and_then(|id| id.parse::<u64>().ok());
@@ -381,7 +381,7 @@ fn terminal_input(window: WebviewWindow, request: Request<'_>) -> Result<(), &'s
 }
 
 #[tauri::command]
-fn terminal_ack(window: WebviewWindow, id: u64, count: u64) -> Result<(), &'static str> {
+fn terminal_ack(window: Webview, id: u64, count: u64) -> Result<(), &'static str> {
     let workspace = authorize(&window)?;
     let mut state = workspace.transport.lock();
     if id != state.id {
@@ -402,7 +402,7 @@ fn terminal_ack(window: WebviewWindow, id: u64, count: u64) -> Result<(), &'stat
 }
 
 #[tauri::command]
-fn terminal_disconnect(window: WebviewWindow, id: u64) -> Result<(), &'static str> {
+fn terminal_disconnect(window: Webview, id: u64) -> Result<(), &'static str> {
     let workspace = authorize(&window)?;
     let mut state = workspace.transport.lock();
     if id == state.id {
@@ -411,7 +411,7 @@ fn terminal_disconnect(window: WebviewWindow, id: u64) -> Result<(), &'static st
     Ok(())
 }
 
-pub(crate) fn file_event(window: &WebviewWindow, close: bool) {
+pub(crate) fn file_event(window: &Webview, close: bool) {
     let Some(workspace) = workspace(window) else { return };
     let channel = {
         let mut current = workspace.transport.lock();
@@ -428,7 +428,7 @@ pub(crate) fn file_event(window: &WebviewWindow, close: bool) {
     }
 }
 
-pub(crate) fn install_child(window: &WebviewWindow, child: Option<Queue>) {
+pub(crate) fn install_child(window: &Webview, child: Option<Queue>) {
     if let Some(workspace) = workspace(window) {
         let mut current = workspace.transport.lock();
         current.retire();
@@ -437,13 +437,13 @@ pub(crate) fn install_child(window: &WebviewWindow, child: Option<Queue>) {
     }
 }
 
-pub(crate) fn child_ready(window: &WebviewWindow) {
+pub(crate) fn child_ready(window: &Webview) {
     if let Some(workspace) = workspace(window) {
         workspace.transport.lock().running = true;
     }
 }
 
-pub(crate) fn suspend(window: &WebviewWindow, suspended: bool) {
+pub(crate) fn suspend(window: &Webview, suspended: bool) {
     if let Some(workspace) = workspace(window) {
         let mut current = workspace.transport.lock();
         current.suspended = suspended;
@@ -453,7 +453,7 @@ pub(crate) fn suspend(window: &WebviewWindow, suspended: bool) {
     }
 }
 
-pub(crate) fn frame(window: &WebviewWindow, record: Record) {
+pub(crate) fn frame(window: &Webview, record: Record) {
     let Some(workspace) = workspace(window) else { return };
     let channel = workspace.transport.lock().frame_channel(record.page);
     let Some(channel) = channel else { return };
@@ -465,7 +465,7 @@ pub(crate) fn frame(window: &WebviewWindow, record: Record) {
     }
 }
 
-pub(crate) fn page_ended(window: &WebviewWindow, id: u64) {
+pub(crate) fn page_ended(window: &Webview, id: u64) {
     let Some(workspace) = workspace(window) else { return };
     let channel = workspace.transport.lock().page_ended(id);
     if let Some(channel) = channel {
@@ -473,13 +473,13 @@ pub(crate) fn page_ended(window: &WebviewWindow, id: u64) {
     }
 }
 
-pub(crate) fn retire(window: &WebviewWindow) {
+pub(crate) fn retire(window: &Webview) {
     if let Some(workspace) = workspace(window) {
         workspace.transport.lock().retire();
     }
 }
 
-pub(crate) fn restart_page(window: &WebviewWindow, generation: u64) -> std::io::Result<()> {
+pub(crate) fn restart_page(window: &Webview, generation: u64) -> std::io::Result<()> {
     let workspace = workspace(window).ok_or_else(|| std::io::Error::other(CLOSED))?;
     let mut state = workspace.transport.lock();
     state.retire();
@@ -488,31 +488,31 @@ pub(crate) fn restart_page(window: &WebviewWindow, generation: u64) -> std::io::
 }
 
 #[tauri::command]
-fn startup_view(window: WebviewWindow) -> Result<Option<String>, &'static str> {
+fn startup_view(window: Webview) -> Result<Option<String>, &'static str> {
     Ok(page(&window, "/shell.html")?.lifecycle.view())
 }
 
-pub(crate) fn recent_page(window: &WebviewWindow) -> Result<Arc<RecentPage>, &'static str> {
+pub(crate) fn recent_page(window: &Webview) -> Result<Arc<RecentPage>, &'static str> {
     page(window, "/projects.html")?.recent.clone().ok_or("Command requires the Collab start window")
 }
 
 #[cfg(not(target_os = "macos"))]
 #[tauri::command]
-fn start_help(window: WebviewWindow) -> Result<(), String> {
+fn start_help(window: Webview) -> Result<(), String> {
     recent_page(&window)?;
     files::collab_help()
 }
 
 #[cfg(not(target_os = "macos"))]
 #[tauri::command]
-fn start_releases(window: WebviewWindow) -> Result<(), String> {
+fn start_releases(window: Webview) -> Result<(), String> {
     recent_page(&window)?;
     files::collab_releases()
 }
 
 #[cfg(any(test, not(target_os = "linux")))]
 #[tauri::command]
-fn desktop_update(window: WebviewWindow, action: crate::update::Action) -> Result<(), String> {
+fn desktop_update(window: Webview, action: crate::update::Action) -> Result<(), String> {
     recent_page(&window)?;
     let app = window.app_handle().clone();
     window.run_on_main_thread(move || crate::update::Updates::act(&app, action)).map_err(|error| error.to_string())
@@ -552,7 +552,7 @@ pub fn recent_changed(app: &tauri::AppHandle) {
     crate::notices::Notifications::projects_changed(app);
 }
 
-pub fn recent_shown(window: &WebviewWindow) {
+pub fn recent_shown(window: &Webview) {
     if let Some(recent) = workspace(window).and_then(|workspace| workspace.recent.clone()) {
         notify_recent(&recent, true);
     }
@@ -568,8 +568,8 @@ fn live_projects(app: &tauri::AppHandle) -> HashMap<std::path::PathBuf, recent::
 }
 
 /// The window of a project that is starting, running or stopping.
-pub fn live_project(app: &tauri::AppHandle, label: &str) -> Option<(WebviewWindow, recent::Active)> {
-    let window = app.get_webview_window(label)?;
+pub fn live_project(app: &tauri::AppHandle, label: &str) -> Option<(Webview, recent::Active)> {
+    let window = tabs::page(app, label)?;
     let active = workspace(&window)?.lifecycle.recent(&window)?;
     Some((window, active))
 }
@@ -588,7 +588,7 @@ struct RecentList {
 }
 
 #[tauri::command]
-fn recent_watch(window: WebviewWindow, updates: Channel<()>) -> Result<(), &'static str> {
+fn recent_watch(window: Webview, updates: Channel<()>) -> Result<(), &'static str> {
     let start = {
         let recent = recent_page(&window)?;
         let mut current = recent.updates();
@@ -611,7 +611,7 @@ fn recent_watch(window: WebviewWindow, updates: Channel<()>) -> Result<(), &'sta
 }
 
 #[tauri::command]
-fn recent_list(window: WebviewWindow) -> Result<RecentList, String> {
+fn recent_list(window: Webview) -> Result<RecentList, String> {
     let recent = recent_page(&window)?;
     recent.updates().pending = false;
     let app = window.app_handle();
@@ -639,7 +639,7 @@ fn recent_list(window: WebviewWindow) -> Result<RecentList, String> {
 }
 
 #[tauri::command]
-async fn recent_open(window: WebviewWindow, id: String) -> Result<(), String> {
+async fn recent_open(window: Webview, id: String) -> Result<(), String> {
     // WebView2 cannot create a new window inside synchronous IPC dispatch.
     let (reply, mut result) = tauri::async_runtime::channel(1);
     let start = window.clone();
@@ -651,7 +651,7 @@ async fn recent_open(window: WebviewWindow, id: String) -> Result<(), String> {
     result.recv().await.ok_or_else(|| "The Collab start window closed".to_owned())?
 }
 
-fn open_row(window: &WebviewWindow, id: &str) -> Result<(), String> {
+fn open_row(window: &Webview, id: &str) -> Result<(), String> {
     let recent = recent_page(window)?;
     let root = recent.rows().get(id).map_err(|error| error.to_string())?.root.clone();
     let app = window.app_handle();
@@ -666,9 +666,11 @@ fn open_row(window: &WebviewWindow, id: &str) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn recent_stop(window: WebviewWindow, id: String) -> Result<(), &'static str> {
+fn recent_stop(window: Webview, id: String) -> Result<(), &'static str> {
     let recent = recent_page(&window)?;
-    if let Some(expected) = recent.rows().active(&id).filter(|active| active.can_stop()).cloned() {
+    // Release the rows before the stop reaches the project's window.
+    let expected = recent.rows().active(&id).filter(|active| active.can_stop()).cloned();
+    if let Some(expected) = expected {
         stop_project(window.app_handle(), expected);
     }
     Ok(())
@@ -676,7 +678,7 @@ fn recent_stop(window: WebviewWindow, id: String) -> Result<(), &'static str> {
 
 pub(crate) fn stop_project(app: &tauri::AppHandle, expected: recent::Active) {
     if !app.state::<projects::Projects>().quitting()
-        && let Some(target) = app.get_webview_window(&expected.label)
+        && let Some(target) = tabs::page(app, &expected.label)
         && let Some(workspace) = workspace(&target)
         && workspace.lifecycle.matches_stop(target.label(), &expected)
     {
@@ -687,7 +689,7 @@ pub(crate) fn stop_project(app: &tauri::AppHandle, expected: recent::Active) {
 }
 
 #[tauri::command]
-fn recent_remove(window: WebviewWindow, id: String) -> Result<(), String> {
+fn recent_remove(window: Webview, id: String) -> Result<(), String> {
     let recent = recent_page(&window)?;
     let rows = recent.rows();
     let project = rows.get(&id).map_err(|error| error.to_string())?;
@@ -695,7 +697,7 @@ fn recent_remove(window: WebviewWindow, id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn recent_pick(window: WebviewWindow) -> Result<(), String> {
+fn recent_pick(window: Webview) -> Result<(), String> {
     let recent = recent_page(&window)?;
     if window.state::<projects::Projects>().quitting() {
         return Err("Collab is quitting".into());
@@ -715,7 +717,7 @@ fn recent_pick(window: WebviewWindow) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn terminal_command(window: WebviewWindow, action: crate::terminal_cli::Action) -> Result<(), String> {
+async fn terminal_command(window: Webview, action: crate::terminal_cli::Action) -> Result<(), String> {
     recent_page(&window)?;
     let app = window.app_handle().clone();
     let change = move || app.state::<crate::terminal_cli::Terminal>().act(action);
@@ -723,7 +725,7 @@ async fn terminal_command(window: WebviewWindow, action: crate::terminal_cli::Ac
 }
 
 #[tauri::command]
-fn quit_app(window: WebviewWindow) -> Result<(), &'static str> {
+fn quit_app(window: Webview) -> Result<(), &'static str> {
     recent_page(&window)?;
     projects::Projects::quit(window.app_handle());
     Ok(())
@@ -732,10 +734,10 @@ fn quit_app(window: WebviewWindow) -> Result<(), &'static str> {
 type FolderChoice = std::io::Result<Option<std::path::PathBuf>>;
 
 #[cfg(target_os = "linux")]
-fn pick_folder(window: &WebviewWindow, chosen: impl FnOnce(&WebviewWindow, FolderChoice)) {
+fn pick_folder(window: &Webview, chosen: impl FnOnce(&Webview, FolderChoice)) {
     use gtk::prelude::*;
 
-    let result = window.gtk_window().map_err(std::io::Error::other).map(|parent| {
+    let result = window.window().gtk_window().map_err(std::io::Error::other).map(|parent| {
         let chooser = gtk::FileChooserNative::new(Some("Open a project"), Some(&parent), gtk::FileChooserAction::SelectFolder, Some("Open"), Some("Cancel"));
         chooser.set_local_only(true);
         if chooser.run() == gtk::ResponseType::Accept { chooser.filename() } else { None }
@@ -744,15 +746,15 @@ fn pick_folder(window: &WebviewWindow, chosen: impl FnOnce(&WebviewWindow, Folde
 }
 
 #[cfg(not(target_os = "linux"))]
-fn pick_folder(window: &WebviewWindow, chosen: impl FnOnce(&WebviewWindow, FolderChoice) + Send + 'static) {
+fn pick_folder(window: &Webview, chosen: impl FnOnce(&Webview, FolderChoice) + Send + 'static) {
     use tauri_plugin_dialog::DialogExt;
 
     let app = window.app_handle().clone();
     let label = window.label().to_owned();
-    window.dialog().file().set_title("Open a project").set_parent(window).pick_folder(move |choice| {
+    window.dialog().file().set_title("Open a project").set_parent(&window.window()).pick_folder(move |choice| {
         let ui = app.clone();
         let _ = app.run_on_main_thread(move || {
-            if let Some(window) = ui.get_webview_window(&label) {
+            if let Some(window) = tabs::page(&ui, &label) {
                 let path = choice.map(|path| path.into_path()).transpose().map_err(std::io::Error::other);
                 chosen(&window, path);
             }
@@ -827,11 +829,11 @@ pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
         ])
 }
 
-pub fn worker_window(app: &impl Manager<Wry>, label: &str, lifecycle: Lifecycle, place: Option<Placement>) -> tauri::Result<WebviewWindow> {
+pub fn worker_window(app: &impl Manager<Wry>, label: &str, lifecycle: Lifecycle, place: Option<Placement>) -> tauri::Result<Webview> {
     window_for(app, label, lifecycle, None, place)
 }
 
-pub fn start_window(app: &impl Manager<Wry>, label: &str) -> tauri::Result<WebviewWindow> {
+pub fn start_window(app: &impl Manager<Wry>, label: &str) -> tauri::Result<Webview> {
     window_for(app, label, Lifecycle::default(), Some(RecentPage::default()), None)
 }
 
@@ -840,13 +842,7 @@ pub(crate) fn context_menu_script() -> String {
     format!("({})({});", include_str!("../context-menu.js"), !cfg!(windows))
 }
 
-fn window_for(
-    app: &impl Manager<Wry>,
-    label: &str,
-    lifecycle: Lifecycle,
-    recent: Option<RecentPage>,
-    place: Option<Placement>,
-) -> tauri::Result<WebviewWindow> {
+fn window_for(app: &impl Manager<Wry>, label: &str, lifecycle: Lifecycle, recent: Option<RecentPage>, place: Option<Placement>) -> tauri::Result<Webview> {
     let mut config = window_config(app);
     config.label = label.to_owned();
     // A window shown before it has its saved size opens at the default size and then jumps.
@@ -908,7 +904,7 @@ fn window_for(
                 {
                     crate::macos_backdrop::collapse(_window.label());
                     if matches!(payload.url().path(), "/shell.html" | "/live.html" | "/projects.html") {
-                        crate::caption::page_started(&_window);
+                        crate::caption::page_started(_window.as_ref());
                     }
                 }
             }
@@ -918,16 +914,16 @@ fn window_for(
             }
             #[cfg(not(target_os = "macos"))]
             if payload.event() == PageLoadEvent::Finished && payload.url().path() == "/live.html" {
-                _window.state::<projects::Projects>().publish_title(&_window);
+                _window.state::<projects::Projects>().publish_title(_window.as_ref());
             }
             #[cfg(target_os = "macos")]
             if payload.event() == PageLoadEvent::Finished && page_backdrop.load(Ordering::Acquire) {
-                crate::macos_backdrop::mark(&_window);
+                crate::macos_backdrop::mark(_window.as_ref());
             }
         })
         .build();
     let window = match window {
-        Ok(window) => window,
+        Ok(window) => window.as_ref().clone(),
         Err(error) => {
             windows.0.write().unwrap_or_else(PoisonError::into_inner).remove(label);
             return Err(error);
@@ -942,22 +938,22 @@ fn window_for(
     #[cfg(windows)]
     if transparent && crate::mica::install(&window) {
         backdrop.store(true, Ordering::Release);
-        crate::mica::mark(window.as_ref());
+        crate::mica::mark(&window);
     }
     #[cfg(target_os = "macos")]
     if crate::macos_backdrop::install(&window) {
         backdrop.store(true, Ordering::Release);
         crate::macos_backdrop::mark(&window);
     } else {
-        let _ = window.as_ref().set_background_color(Some(tauri::window::Color(255, 255, 255, 255)));
+        let _ = window.set_background_color(Some(tauri::window::Color(255, 255, 255, 255)));
     }
     if let Some(place) = place
-        && let Err(error) = place.apply(&window)
+        && let Err(error) = place.apply(&window.window())
     {
         eprintln!("Could not restore the Collab project window's place: {error}");
     }
     if hidden {
-        window.show()?;
+        tabs::show(&window)?;
     }
     Ok(window)
 }

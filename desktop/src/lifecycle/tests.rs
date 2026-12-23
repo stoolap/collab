@@ -26,6 +26,23 @@ mod terminal_cli_cases;
 #[path = "update_cases.rs"]
 mod update_cases;
 
+/// What the person sees of a page. `Webview` has its own `show`, `hide`, `close` and `set_size`,
+/// which act on the page inside its window, so the cases call `window()` for those.
+trait Shown {
+    fn title(&self) -> tauri::Result<String>;
+    fn is_visible(&self) -> tauri::Result<bool>;
+}
+
+impl Shown for Webview {
+    fn title(&self) -> tauri::Result<String> {
+        tabs::title(self)
+    }
+
+    fn is_visible(&self) -> tauri::Result<bool> {
+        self.window().is_visible()
+    }
+}
+
 #[test]
 fn the_shell_centers_status_and_wraps_long_errors() {
     const CENTERED: &str = r#"(() => {
@@ -47,7 +64,7 @@ fn the_shell_centers_status_and_wraps_long_errors() {
             return;
         }
         let app = app.clone();
-        let window = app.get_webview_window("main").unwrap();
+        let window = app.get_webview("main").unwrap();
         let (lifecycle, send) = (lifecycle.clone(), send.clone());
         thread::spawn(move || {
             let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -73,7 +90,7 @@ fn the_shell_centers_status_and_wraps_long_errors() {
                 window.eval(format!("window.shellChecks.push({CENTERED}); document.documentElement.dataset.windowControls = 'left';")).unwrap();
                 page_shows(&window, "shell-centered", &format!("window.shellChecks?.every(Boolean) && {CENTERED}"));
 
-                window.set_size(tauri::PhysicalSize::new(390, 250)).unwrap();
+                window.window().set_size(tauri::PhysicalSize::new(390, 250)).unwrap();
                 window.eval("document.getElementById('connection-message').textContent = 'UnbrokenError'.repeat(25)").unwrap();
                 page_shows(
                     &window,
@@ -218,7 +235,7 @@ fn project_dialog_text(app: &tauri::AppHandle, title: &str, text: Option<String>
 }
 
 /// `window`'s page asks before it goes away, as the file editor does with unsaved text.
-fn edit(window: &WebviewWindow) {
+fn edit(window: &Webview) {
     window.eval("addEventListener('beforeunload', event => event.preventDefault())").unwrap();
 }
 
@@ -236,7 +253,7 @@ fn web_processes() -> Vec<u32> {
         .collect()
 }
 
-fn context_menu_probe(window: &WebviewWindow, allow_native: bool) {
+fn context_menu_probe(window: &Webview, allow_native: bool) {
     let case = include_str!("../../tests/context-menu-probe.js");
     let marker = format!("context-menu-{allow_native}");
     window.eval(format!("try {{ location.hash = '{marker}-' + ({case})({allow_native}); }} catch (e) {{ location.hash = '{marker}-' + e.message; }}")).unwrap();
@@ -250,7 +267,7 @@ fn context_menu_probe(window: &WebviewWindow, allow_native: bool) {
 }
 
 #[track_caller]
-fn page_shows(window: &WebviewWindow, marker: &str, condition: &str) {
+fn page_shows(window: &Webview, marker: &str, condition: &str) {
     let script = format!("if ({condition}) location.hash = '{marker}';");
     until(|| {
         if window.url().is_ok_and(|url| url.fragment() == Some(marker)) {
@@ -261,7 +278,7 @@ fn page_shows(window: &WebviewWindow, marker: &str, condition: &str) {
     });
 }
 
-fn screenshot(window: &WebviewWindow, scene: &str, condition: &str) {
+fn screenshot(window: &Webview, scene: &str, condition: &str) {
     let Some(directory) = std::env::var_os("COLLAB_DESKTOP_SHOTS") else { return };
     page_shows(window, scene, condition);
     screenshot_pixels(directory, scene);
@@ -282,7 +299,7 @@ fn screenshot_pixels(directory: std::ffi::OsString, scene: &str) {
     assert!(status.success());
 }
 
-fn marked_backdrop(window: &WebviewWindow, scene: &str, card: &str, frame: &str) {
+fn marked_backdrop(window: &Webview, scene: &str, card: &str, frame: &str) {
     let check = format!(
         "(() => {{ const card = ({card}); return !!card
             && getComputedStyle(document.body).backgroundColor === 'rgba(0, 0, 0, 0)'
@@ -314,7 +331,7 @@ fn marked_backdrop(window: &WebviewWindow, scene: &str, card: &str, frame: &str)
 /// Sends `text` once a person could. A page that reconnects keeps its old
 /// screen, inert, until the new one is drawn; the child drops a message that
 /// comes before it.
-fn submit(window: &WebviewWindow, text: &str) {
+fn submit(window: &Webview, text: &str) {
     let body = serde_json::json!({"ev":"send","sf":"s1","id":"dock.line.ed","text":text});
     let packet = serde_json::to_string(&format!("\x1b_tsp;e;{body}\x1b\\")).unwrap();
     window

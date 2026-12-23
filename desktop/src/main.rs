@@ -19,6 +19,7 @@ mod recent;
 mod remote;
 mod ssh;
 mod switcher;
+mod tabs;
 mod terminal_cli;
 #[cfg(target_os = "macos")]
 mod terminate;
@@ -103,7 +104,7 @@ fn main() -> tauri::Result<()> {
     let code = app.run_return(move |app, event| match event {
         RunEvent::Ready => {
             if let Some(project) = initial.take()
-                && (!matches!(project, Ok(None)) || app.webview_windows().is_empty())
+                && (!matches!(project, Ok(None)) || tabs::pages(app).is_empty())
             {
                 show_project(app, project);
             }

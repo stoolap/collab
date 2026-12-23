@@ -3,7 +3,7 @@
 use collab::platform::ipc::project::{Kind, Message, Parts, Queue, Record, SLOTS};
 
 use super::{Canceled, Connected, Limits, Responder, Stamp, Transport, fail, respond};
-use super::{FileOperation, WebviewWindow, io};
+use super::{FileOperation, Webview, io};
 
 #[derive(Default)]
 struct Slot {
@@ -90,7 +90,7 @@ pub(super) fn cancel(transport: &Transport, index: usize, stamp: Stamp) {
     }
 }
 
-pub(crate) fn child_reply(window: &WebviewWindow, parts: &mut Parts, record: Record) -> io::Result<()> {
+pub(crate) fn child_reply(window: &Webview, parts: &mut Parts, record: Record) -> io::Result<()> {
     let index = usize::from(record.slot);
     let limit = (FileOperation::image_limit() as usize).max(8 << 20);
     if let Some(reply) = parts.push(record, limit)?
