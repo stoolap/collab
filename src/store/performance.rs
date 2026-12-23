@@ -5,21 +5,21 @@ use std::collections::{BTreeMap, HashMap};
 use serde::Serialize;
 use stoolap::{Database, Result, Value};
 
-use super::{At, int, text};
+use super::{At, PR_APPROVAL_END, PR_APPROVAL_START, finished_without_commit, int, text};
 
 const QUERY_MS: u64 = 500;
 
-// A task can merge in the period with its claim, first merge or first return
-// before it. Read that history only for tasks linked to a merge in the period.
-const WORK: &str = "WITH merged AS (
-    SELECT DISTINCT task FROM messages WHERE step = 'merge.ok' AND task IS NOT NULL AND at >= $1 AND at < $2
+// Read earlier claims, returns and finishes only for tasks that may finish in the period.
+const WORK: &str = "WITH candidates AS (
+    SELECT DISTINCT task FROM messages WHERE step IN ('merge.ok', 'review.approve', 'done.alone', 'check.alone')
+      AND task IS NOT NULL AND at >= $1 AND at < $2
 )
-SELECT id, at, task, kind, step, actor, whom FROM messages
+SELECT id, at, task, kind, step, actor, whom, sha, body FROM messages
  WHERE at >= $1 AND at < $2 AND task IS NOT NULL
-   AND (step IN ('merge.ok', 'review.back', 'review.approve', 'drop.give', 'drop.drop', 'drop.reopen') OR kind IN ('claim', 'assign'))
+   AND (step IN ('merge.ok', 'review.back', 'review.approve', 'done.alone', 'check.alone', 'drop.give', 'drop.drop', 'drop.reopen') OR kind IN ('claim', 'assign'))
 UNION ALL
-SELECT m.id, m.at, m.task, m.kind, m.step, m.actor, m.whom FROM merged JOIN messages m ON m.task = merged.task
- WHERE m.at < $1 AND (m.step IN ('merge.ok', 'review.back', 'drop.give', 'drop.drop', 'drop.reopen') OR m.kind IN ('claim', 'assign'))";
+SELECT m.id, m.at, m.task, m.kind, m.step, m.actor, m.whom, m.sha, m.body FROM candidates JOIN messages m ON m.task = candidates.task
+ WHERE m.at < $1 AND (m.step IN ('merge.ok', 'review.back', 'review.approve', 'done.alone', 'check.alone', 'drop.give', 'drop.drop', 'drop.reopen') OR m.kind IN ('claim', 'assign'))";
 
 // Reports in turns are cumulative. The preceding row sets the opening
 // balance; a reset does not count as negative spend.
@@ -43,6 +43,7 @@ const RETAINED: &str = "SELECT name, COUNT(*), COUNT(last_at), MAX(last_at) FROM
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Work {
     pub merged: u32,
+    pub finished: u32,
     pub first_pass: u32,
     pub sent_back: u32,
     pub check_back: u32,
@@ -66,6 +67,7 @@ pub(crate) fn median(sorted: &[u64]) -> Option<u64> {
 #[derive(Default)]
 struct History {
     merged: bool,
+    finished: bool,
     returned: bool,
     claim: Option<(String, At)>,
 }
@@ -78,6 +80,11 @@ struct Event {
     step: String,
     actor: String,
     whom: String,
+    finished: bool,
+}
+
+fn approved_pr(body: &str) -> bool {
+    body.strip_suffix(PR_APPROVAL_END).and_then(|s| s.rsplit_once(PR_APPROVAL_START)).is_some_and(|(_, pr)| pr.parse::<u64>().is_ok())
 }
 
 pub(crate) fn work(db: &Database, from: At, until: At, day_starts: &[i64], person: &str, stop: impl Fn() -> bool) -> Result<BTreeMap<String, Work>> {
@@ -89,14 +96,17 @@ pub(crate) fn work(db: &Database, from: At, until: At, day_starts: &[i64], perso
         }
         let r = rows.current_row();
         let Some(at) = r.get(1).and_then(Value::as_timestamp) else { continue };
+        let step = text(r, 4);
+        let body = text(r, 8);
         events.push(Event {
             id: int(r, 0),
             at,
             task: int(r, 2),
             kind: text(r, 3).to_owned(),
-            step: text(r, 4).to_owned(),
+            step: step.to_owned(),
             actor: text(r, 5).to_owned(),
             whom: text(r, 6).to_owned(),
+            finished: step == "merge.ok" || finished_without_commit(step, text(r, 7), body) || (step == "review.approve" && approved_pr(body)),
         });
     }
     if let Some(e) = rows.error() {
@@ -112,6 +122,13 @@ pub(crate) fn work(db: &Database, from: At, until: At, day_starts: &[i64], perso
         let h = history.entry(e.task).or_default();
         let in_period = e.at >= from;
         let name = !e.actor.is_empty() && e.actor != super::SYSTEM;
+        if e.finished && !h.finished {
+            h.finished = true;
+            let owner = if e.step == "review.approve" { &e.whom } else { &e.actor };
+            if in_period && !owner.is_empty() && owner != super::SYSTEM {
+                members.entry(owner.clone()).or_default().finished += 1;
+            }
+        }
         match e.step.as_str() {
             "merge.ok" if !h.merged => {
                 h.merged = true;
@@ -307,6 +324,45 @@ mod tests {
         assert_eq!(m["bob"].merged, 0);
         assert!(!m.contains_key("late"));
         assert!(work(&db, time(6), time(25), &[], "robin", || true).unwrap().is_empty());
+    }
+
+    #[test]
+    fn performance_work_counts_only_the_first_finish_in_its_period() {
+        let db = db();
+        let mut id = 0_i64;
+        let mut event = |task: i64, hour, step: &str, actor: &str, whom: &str, sha: Option<&str>, body: &str| {
+            id += 1;
+            db.execute(
+                "INSERT INTO messages (id, kind, author, body, at, task, step, actor, whom, sha)
+                 VALUES ($1,$2,'collab',$3,$4,$5,$6,$7,$8,$9)",
+                (id, step.split_once('.').unwrap().0, body, time(hour), task, step, actor, whom, sha),
+            )
+            .unwrap();
+        };
+        use super::super::{NO_COMMIT_CHECK_END, NO_COMMIT_END};
+        event(1, 1, "review.approve", "finch", "cedar", Some("c0ffee"), "waiting to merge");
+        event(2, 2, "review.approve", "finch", "cedar", None, NO_COMMIT_END);
+        event(2, 3, "review.approve", "finch", "cedar", None, NO_COMMIT_END);
+        event(1, 4, "merge.ok", "cedar", "", Some("c0ffee"), "");
+        event(2, 5, "review.approve", "finch", "ash", None, NO_COMMIT_END);
+        event(3, 6, "review.back", "finch", "ash", None, "");
+        event(4, 7, "drop.drop", "ash", "", None, "");
+        event(5, 8, "parts.done", "ash", "", None, "");
+        event(6, 9, "done.alone", "birch", "", None, "");
+        event(7, 10, "check.alone", "birch", "", Some("main"), NO_COMMIT_CHECK_END);
+        event(8, 11, "review.approve", "finch", "birch", Some("cafeee"), &format!("{PR_APPROVAL_START}42{PR_APPROVAL_END}"));
+        event(9, 12, "done.alone", "ash", "", Some("pending"), "");
+
+        let first = work(&db, time(1), time(4), &[], "robin", || false).unwrap();
+        assert_eq!((first["cedar"].finished, first["cedar"].merged), (1, 0));
+        assert_eq!((first["finch"].finished, first["finch"].reviews), (0, 3));
+        let second = work(&db, time(4), time(13), &[], "robin", || false).unwrap();
+        assert_eq!((second["cedar"].finished, second["cedar"].merged, second["cedar"].first_pass), (1, 1, 1));
+        assert_eq!(second["ash"].finished, 0);
+        assert_eq!((second["birch"].finished, second["birch"].merged), (3, 0));
+        let all = work(&db, time(1), time(13), &[], "robin", || false).unwrap();
+        assert_eq!((all["cedar"].finished, all["cedar"].merged), (2, 1));
+        assert!(work(&db, time(13), time(14), &[], "robin", || false).unwrap().is_empty());
     }
 
     #[test]

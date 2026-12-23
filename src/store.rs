@@ -63,6 +63,7 @@ pub use schema::{MESSAGES_WARN, create, init_schema, table_rows};
 pub use task_panel::{PanelTask, PanelTaskDetail, PanelTaskEvent, PanelTaskStage, PanelTasks};
 pub(crate) use tasks::DeliveryCommands;
 pub(crate) use tasks::{IDLE_TASK_ADVISOR, IDLE_TASK_WAKE, PR_WAIT_CHANGE, PrObservation, TaskWait, WAIT_RELEASE, WAIT_REPLY, WaitTarget};
+pub(crate) use tasks::{NO_COMMIT_CHECK_END, NO_COMMIT_END, PR_APPROVAL_END, PR_APPROVAL_START, finished_without_commit};
 pub(crate) use tasks::{PlanState, PlanStep, PrWaits, TapeNotice};
 pub use tasks::{TaskState, task_states};
 

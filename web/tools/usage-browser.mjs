@@ -481,12 +481,12 @@ async function verifyUsagePerformance(base, browser, initial, shots) {
   const id = "layer.spend", data = `${id}.performance`, bar = "layer.member-bar";
   const mark = seed => ({ seed, variant: "pixel" });
   const members = [
-    { name: "cedar", role: "writer", mark: mark("cedar"), work: { merged: 38, firstPass: 28, sentBack: 12, checkBack: 3,
+    { name: "cedar", role: "writer", mark: mark("cedar"), work: { merged: 38, finished: 40, firstPass: 28, sentBack: 12, checkBack: 3,
       days: [3, 4, 6, 5, 10, 4, 6], medianMs: 840000, longestMs: 11520000, dropped: 2, givenBack: 1, reviews: 4 },
     usage: { input: 251000000, cached: 231000000, output: 4680000, requests: 1862, turns: 192, reportedUsd: 38.5, meanRequestMs: 2700 } },
-    { name: "maple", role: "writer", mark: mark("maple"), work: { merged: 25, firstPass: 12, sentBack: 3,
+    { name: "maple", role: "writer", mark: mark("maple"), work: { merged: 25, finished: 25, firstPass: 12, sentBack: 3,
       days: [0, 2, 5, 4, 4, 4, 6], medianMs: 1190000 }, usage: { input: 231000000, output: 3770000, reportedUsd: null } },
-    { name: "birch", role: "writer", mark: mark("birch"), left: true, work: { merged: 12, firstPass: 6, sentBack: 4,
+    { name: "birch", role: "writer", mark: mark("birch"), left: true, work: { merged: 12, finished: 12, firstPass: 6, sentBack: 4,
       days: [3, 3, 1, 0, 0, 5, 0], medianMs: 2460000 }, usage: { retained: true, reportedUsd: 26 } },
     { name: "ash", role: "reviewer", mark: mark("ash"), work: { merged: 0, firstPass: 0, reviews: 74, reviewsBack: 0 }, usage: null },
   ];
@@ -535,14 +535,22 @@ async function verifyUsagePerformance(base, browser, initial, shots) {
           .evaluate(el => getComputedStyle(el).getPropertyValue("--pass-color").trim());
         assert.equal(await passColor("birch"), "", "50% keeps the default color");
         assert.notEqual(await passColor("maple"), "", "48% uses the low color");
-        for (const label of ["Tokens / task", "USD / task"]) {
+        for (const label of ["Tokens per finished task", "USD per finished task"]) {
           const title = await section.getByRole("columnheader", { name: label }).getByRole("button").getAttribute("title");
-          assert.match(title, /^Period .* divided by merged tasks\.$/);
+          assert.match(title, /^Period .* divided by finished tasks\.$/);
         }
         assert.equal(asked[0].period, 7);
         assert.equal(asked[0].days.length, 7);
+        const teamStats = section.locator(".cb-perf-stats").first();
+        const teamValue = label => teamStats.locator("div").filter({ has: page.getByText(label, { exact: true }) }).locator("dd").innerText();
+        assert.match(await teamValue("Tokens per finished task"), /^12\.6M/);
+        assert.match(await teamValue("USD per finished task"), /^\$1\.57/);
         await selectPeriod("Today");
         assert.equal(asked[1].until - asked[1].from, 23 * 3600000, "the local DST day is not 24 hours");
+        for (const [label, cell] of [["Tokens per finished task", 4], ["USD per finished task", 5]]) {
+          assert.match(await teamValue(label), /^—/, `the old server's team ${label} uses merges, not finishes`);
+          assert.match(await first.locator("td").nth(cell).innerText(), /—/);
+        }
         await selectPeriod("30 days");
         assert.equal(asked[2].days.length, 7, "sparklines request at most seven days");
         await selectPeriod("7 days");
@@ -554,7 +562,7 @@ async function verifyUsagePerformance(base, browser, initial, shots) {
         await cedar.focus();
         await page.keyboard.press("Enter");
         assert.equal(await cedar.getAttribute("aria-expanded"), "true");
-        assert.match(await section.locator(".cb-perf-details").innerText(), /\$38.50/);
+        assert.match(await section.locator(".cb-perf-details").innerText(), /\$38\.50\s*\$0\.96 per finished task/);
         for (const width of [1100, 390]) {
           await page.setViewportSize({ width, height: 940 });
           await page.evaluate(() => document.fonts.ready);
@@ -588,8 +596,9 @@ async function verifyUsagePerformance(base, browser, initial, shots) {
         assert.deepEqual([event.id, event.act], [id, "usage-performance"]);
         asked.push(event.value);
         if (event.value === null) return;
+        const rows = event.value.period === 1 ? members.map(member => ({ ...member, work: { ...member.work, finished: undefined } })) : members;
         const performance = { ...event.value, state: "ready", team: { merged: 75, firstPass: 46, medianMs: 1360000,
-          tokensPerTask: 12600000, cachedShare: 0.92, usdPerTask: 1.57 }, members };
+          tokensPerTask: 12600000, cachedShare: 0.92, usdPerTask: 1.57 }, members: rows };
         send(socket, [["set", data, { performance }]]);
       } });
     } finally { await appPage.close(); }

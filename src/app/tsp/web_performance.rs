@@ -89,16 +89,16 @@ fn team_totals(work: &WorkRows, usage: &UsageRows) -> Value {
     claims.sort_unstable();
     let (mut tokens, mut input, mut cached, mut billed, mut measured_tasks, mut billed_tasks) = (0u64, 0u64, 0u64, 0.0, 0u64, 0u64);
     for (name, u) in usage {
-        let merged = work.get(name).map_or(0, |w| u64::from(w.merged));
+        let finished = work.get(name).map_or(0, |w| u64::from(w.finished));
         if let Some(usd) = u.reported_usd {
             billed += usd;
-            billed_tasks += merged;
+            billed_tasks += finished;
         }
         if let (Some(i), Some(o)) = (u.input, u.output) {
             tokens = tokens.saturating_add(i.saturating_add(o));
             input = input.saturating_add(i);
             cached = cached.saturating_add(u.cached.unwrap_or_default());
-            measured_tasks += merged;
+            measured_tasks += finished;
         }
     }
     let ratio = |x: f64, n| (n != 0).then(|| x / n as f64);
@@ -312,6 +312,27 @@ mod tests {
     }
 
     #[test]
+    fn web_performance_team_divides_by_finishes_with_the_matching_usage() {
+        let work = WorkRows::from([
+            ("cedar".into(), Work { merged: 1, first_pass: 1, finished: 2, ..Work::default() }),
+            ("finch".into(), Work { finished: 1, ..Work::default() }),
+            ("birch".into(), Work { finished: 5, ..Work::default() }),
+        ]);
+        let usage = UsageRows::from([
+            ("cedar".into(), Usage { input: Some(24), output: Some(6), reported_usd: Some(4.0), ..Usage::default() }),
+            ("finch".into(), Usage { reported_usd: Some(5.0), ..Usage::default() }),
+        ]);
+        let team = team_totals(&work, &usage);
+        assert_eq!(team["merged"], 1);
+        assert_eq!(team["firstPass"], 1);
+        assert_eq!(team["tokensPerTask"], 15.0);
+        assert_eq!(team["usdPerTask"], 3.0);
+        let empty = team_totals(&WorkRows::new(), &usage);
+        assert!(empty["tokensPerTask"].is_null());
+        assert!(empty["usdPerTask"].is_null());
+    }
+
+    #[test]
     fn web_performance_a_burst_queues_one_work_refresh_without_reloading_usage() {
         let mut s = State::default();
         s.select(Action::Select(day(0)));
@@ -360,12 +381,18 @@ mod tests {
         finish(start(&mut s, 1, true), true);
         assert!(s.take_result());
 
-        for (id, step) in [(2, "drop.drop"), (3, "drop.reopen"), (4, "drop.give")] {
+        for (id, step, body) in [
+            (2, "drop.drop", "Task changed"),
+            (3, "drop.reopen", "Task changed"),
+            (4, "drop.give", "Task changed"),
+            (5, "done.alone", "Finished without a reviewer"),
+            (6, "check.alone", crate::store::NO_COMMIT_CHECK_END),
+        ] {
             app.posted(crate::runtime::hub::Posted {
                 id,
                 author: "collab".into(),
                 kind: "drop".into(),
-                body: "Task changed".into(),
+                body: body.into(),
                 mentions: vec![],
                 about: crate::store::About::of("cedar", Some(1), Some(step)),
             });
@@ -376,7 +403,7 @@ mod tests {
             assert!(s.take_result());
         }
         s.close();
-        assert!(s.next(5).is_none());
+        assert!(s.next(7).is_none());
     }
 
     #[test]

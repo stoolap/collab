@@ -6,10 +6,12 @@ import { short } from "./chart";
 import { performanceRange, type PerformancePeriod } from "./performance-period";
 import { AwardStar, Icon, pixelMark } from "./symbols";
 
-const columns = ["Member", "Merged", "First pass", "Sent back", "Claim → merge", "Tokens / task", "USD / task", "Reviews"] as const;
+const tokensPerTask = "Tokens per finished task";
+const usdPerTask = "USD per finished task";
+const columns = ["Member", "Merged", "First pass", "Sent back", "Claim → merge", tokensPerTask, usdPerTask, "Reviews"] as const;
 const columnHelp: Partial<Record<typeof columns[number], string>> = {
-  "Tokens / task": "Period input and output tokens divided by merged tasks.",
-  "USD / task": "Period reported USD divided by merged tasks.",
+  [tokensPerTask]: "Period input and output tokens divided by finished tasks.",
+  [usdPerTask]: "Period reported USD divided by finished tasks.",
 };
 const periods = [1, 7, 30] as const;
 const records = (value: unknown) => object(value) ? value : {};
@@ -36,7 +38,7 @@ function member(value: unknown) {
   const merged = number(work.merged) || undefined;
   return { name, mark: records(entry.mark), role: text(entry.role), left: entry.left === true, work, usage, total,
     values: [undefined, merged, ratio(work.firstPass, merged), number(work.sentBack), number(work.medianMs),
-      ratio(total, merged), ratio(usage.reportedUsd, merged), number(work.reviews)] };
+      ratio(total, work.finished), ratio(usage.reportedUsd, work.finished), number(work.reviews)] };
 }
 
 function Stats({ items }: { items: readonly [string, ReactNode, ReactNode?][] }) {
@@ -57,7 +59,7 @@ function Details({ row }: { row: ReturnType<typeof member> }) {
       ["Tokens", `${tokens(usage.input)} in · ${tokens(usage.output)} out`, <>Cached {percent(ratio(usage.cached, usage.input))}</>],
       ["Requests", count(usage.requests), <>{count(usage.turns)} turns · {duration(usage.meanRequestMs)} per request</>],
       ["Tokens / turn", tokens(ratio(total, usage.turns)), "Mean"],
-      ["Reported USD", dollars(usage.reportedUsd), <>{dollars(values[6])} per merged task</>],
+      ["Reported USD", dollars(usage.reportedUsd), <>{dollars(values[6])} per finished task</>],
     ]} />
     {usage.retained === true && <p className="cb-perf-note">Some request records were removed by retention.</p>}
   </>;
@@ -110,6 +112,8 @@ export function Performance({ id, period, setPeriod, useNodeValue, button }: {
     };
     return Array.isArray(snapshot.members) ? snapshot.members.map(member).filter(row => row.name).sort(compare) : [];
   }, [snapshot.members, column, ascending]);
+  // Older frames provide team ratios too, but divide them by merges.
+  const hasFinishedCounts = sorted.some(row => number(row.work.finished) !== undefined);
   const date = dayFormat.formatRange(range.from, range.until - 1);
   const perDay = ratio(team.merged, period);
   return <section className="cb-perf" aria-label="Performance" aria-busy={ready && state === "loading" || undefined}>
@@ -131,8 +135,8 @@ export function Performance({ id, period, setPeriod, useNodeValue, button }: {
         ["Merged tasks", count(team.merged), perDay === undefined ? undefined : `${perDay.toLocaleString(undefined, { maximumFractionDigits: perDay < 0.1 ? 2 : 1 })} a day`],
         ["First pass", percent(ratio(team.firstPass, team.merged)), "Approved at first review"],
         ["Claim → merge", duration(team.medianMs), "Median"],
-        ["Tokens / task", tokens(team.tokensPerTask), team.cachedShare == null ? undefined : `${percent(team.cachedShare)} cached`],
-        ["USD / task", dollars(team.usdPerTask), "Reporting members"],
+        [tokensPerTask, tokens(hasFinishedCounts ? team.tokensPerTask : undefined), team.cachedShare == null ? undefined : `${percent(team.cachedShare)} cached`],
+        [usdPerTask, dollars(hasFinishedCounts ? team.usdPerTask : undefined), "Reporting members"],
       ]} />
       {(winner || yesterday) && <div className="cb-perf-winner" data-empty={!winner || undefined}>
         {winner ? <><AwardStar /><MemberName name={winner} mark={sorted.find(row => row.name === winner)?.mark ?? {}} />
@@ -172,7 +176,7 @@ export function Performance({ id, period, setPeriod, useNodeValue, button }: {
           })}</tbody>
         </table></div>
       </>}
-      <p className="cb-perf-note">— means not recorded or no merged tasks. USD is shown only where costs were reported.</p>
+      <p className="cb-perf-note">— means not recorded or no tasks to count. USD is shown only where costs were reported.</p>
     </>}
   </section>;
 }

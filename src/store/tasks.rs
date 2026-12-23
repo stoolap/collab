@@ -18,6 +18,21 @@
 use super::*;
 use crate::text::local_time;
 
+pub(crate) const NO_COMMIT_END: &str = "\nIt is done; it made no commit, so nothing of it merges.";
+pub(crate) const NO_COMMIT_CHECK_END: &str = "it made no commit, so nothing of it merges";
+pub(crate) const PR_APPROVAL_START: &str = "\nIt is done; PR #";
+pub(crate) const PR_APPROVAL_END: &str = " merges on GitHub, not with ready.";
+
+/// Detect a no-commit finish from its notice, not the task's current state.
+pub(crate) fn finished_without_commit(step: &str, sha: &str, body: &str) -> bool {
+    match step {
+        "review.approve" => sha.is_empty() && body.ends_with(NO_COMMIT_END),
+        "check.alone" => body.ends_with(NO_COMMIT_CHECK_END),
+        "done.alone" => sha.is_empty(),
+        _ => false,
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum PlanStep {
     Review,

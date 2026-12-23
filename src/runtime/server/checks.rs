@@ -346,8 +346,7 @@ impl PendingCheck {
         // one done with no commit checked the main branch: no approval to keep
         let result = match failed {
             None if solo && none && !carry => {
-                let text =
-                    format!("✓ task {id}'s check passed at {short} in {took}: approved, as no member reviews it; it made no commit, so nothing of it merges");
+                let text = format!("✓ task {id}'s check passed at {short} in {took}: approved, as no member reviews it; {}", store::NO_COMMIT_CHECK_END);
                 hub.notice_to("check", &text, Some(owner), about("check.alone"))
             }
             None if solo && hub.pr_main_flow && pr.is_none() => {

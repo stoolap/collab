@@ -205,9 +205,7 @@ fn task_results(session: &Session, reader: &str, first: i64, last: i64) -> stool
             "merge.ok" if !n.sha.is_empty() => "merged",
             "review.back" | "check.back" => "sent back",
             "drop.drop" => "dropped",
-            "review.approve" if n.sha.is_empty() && n.body.ends_with(NO_COMMIT_END) => "done, no commit",
-            "check.alone" if n.body.ends_with("it made no commit, so nothing of it merges") => "done, no commit",
-            "done.alone" if n.sha.is_empty() => "done, no commit",
+            step if store::finished_without_commit(step, n.sha, n.body) => "done, no commit",
             _ => return,
         };
         let lines = &mut tasks[usize::from(n.owner != reader)];

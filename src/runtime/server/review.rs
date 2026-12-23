@@ -388,7 +388,7 @@ fn review_delivery(
     }
     match pr {
         Some(n) if approve => {
-            let _ = write!(text, "\nIt is done; PR #{n} merges on GitHub, not with ready.");
+            let _ = write!(text, "{}{n}{}", store::PR_APPROVAL_START, store::PR_APPROVAL_END);
         }
         _ if approve && none => text.push_str(NO_COMMIT_END),
         _ if checks => text.push_str(REBASED_END),

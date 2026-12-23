@@ -34,7 +34,7 @@ use crate::platform::ipc::{self, Listener, Stream};
 use crate::platform::paths::Paths;
 use crate::runtime::hub::{self, About, Hub, Role, Woke};
 use crate::runtime::mcp;
-use crate::store::{self, Msg, Refusal, SYSTEM, Session};
+use crate::store::{self, Msg, NO_COMMIT_END, Refusal, SYSTEM, Session};
 
 mod builds;
 mod checks;
@@ -1080,9 +1080,6 @@ const APPROVED_END: &str = "\nIt is done; its owner marks the branch ready when 
 const SENT_BACK_END: &str = "\nIt is back with its owner: fix it, then call done again.";
 const REBASED_END: &str = "\nIt is done; collab runs its check on the rebase and merges it once that passes.";
 const MERGED_END: &str = "\nIt is done, and collab merges it now: its branch fast-forwards the main one. Ask for a restart if the person should see it.";
-/// A task done with no commit: its approval closes it.
-const NO_COMMIT_END: &str = "\nIt is done; it made no commit, so nothing of it merges.";
-
 impl Conn {
     /// Stores the read position, then lets the member connect again: stored
     /// later, it could replace what its next connection has read.
