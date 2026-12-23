@@ -323,6 +323,9 @@ fn page_shows(window: &Webview, marker: &str, condition: &str) {
     });
 }
 
+/// The page closes itself, and the call is not the browser's own.
+const STAYS: &str = "(window.close(), !String(window.close).includes('[native code]'))";
+
 fn screenshot(window: &Webview, scene: &str, condition: &str) {
     let Some(directory) = std::env::var_os("COLLAB_DESKTOP_SHOTS") else { return };
     page_shows(window, scene, condition);

@@ -752,6 +752,68 @@ fn only_a_key_of_the_person_changes_or_closes_a_tab() {
 }
 
 #[test]
+fn a_page_that_closes_itself_stays_in_its_tab() {
+    run("lifecycle::tests::tab_cases::a_page_that_closes_itself_stays_in_its_tab", 0, |app, start| {
+        // WebKit obeys only a page with one history entry, and `page_shows` adds one. So this is the first question to each page.
+        page_shows(start, "start-stays", STAYS);
+        let (orders, _) = project(app, "orders");
+        page_shows(&orders, "project-stays", STAYS);
+        tabs::raise(start);
+        enter(start, &site(page));
+        let remote = opened(app);
+        until(|| list(app).is_none());
+        page_shows(&remote, "address-stays", STAYS);
+        press(app, "document.getElementById('new-tab')");
+        until(|| list(app).is_some());
+        page_shows(&list(app).unwrap(), "plus-stays", STAYS);
+        assert_eq!(tabs::order(app).len(), 3);
+        app.state::<Projects>().release(&orders);
+        app.exit(0);
+    });
+}
+
+#[test]
+fn a_page_that_forces_its_end_leaves_a_tab_that_closes() {
+    use gtk::gdk::{ModifierType, keys::constants as keys};
+    run("lifecycle::tests::tab_cases::a_page_that_forces_its_end_leaves_a_tab_that_closes", 0, |app, start| {
+        page_shows(start, "force-start", "!document.getElementById('project-empty').hidden");
+        let (orders, _) = project(app, "orders");
+        for with_key in [false, true] {
+            press(app, "document.getElementById('new-tab')");
+            until(|| list(app).is_some_and(|list| list.is_front()));
+            let address = site(page);
+            let list = list(app).unwrap();
+            page_shows(&list, "force-list", "document.getElementById('app-version').textContent");
+            enter(&list, &address);
+            let remote = opened(app);
+            until(|| remote.is_front());
+            let (send, ended) = channel();
+            remote
+                .with_webview(move |view| {
+                    gtk::prelude::WidgetExt::connect_destroy(&view.inner(), move |_| {
+                        let _ = send.send(());
+                    });
+                })
+                .unwrap();
+            // The script of the app is not in a frame, so the frame still has the browser's own function.
+            remote.eval("document.body.append(document.createElement('iframe')); frames[0].close.call(window)").unwrap();
+            ended.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert!(remote.is_front() && tabs::order(app).len() == 2);
+            if with_key {
+                key(app, (keys::w, 25), ModifierType::CONTROL_MASK, true);
+                key(app, (keys::w, 25), ModifierType::CONTROL_MASK, false);
+            } else {
+                press(app, &tab(address.trim_start_matches("http://"), ".tab-close"));
+            }
+            until(|| addresses(app).is_empty() && orders.is_front());
+            page_shows(&orders, &format!("others-work-{with_key}"), "true");
+        }
+        app.state::<Projects>().release(&orders);
+        app.exit(0);
+    });
+}
+
+#[test]
 fn only_the_shown_page_is_in_the_window_after_a_tab_change_and_a_resize() {
     run("lifecycle::tests::tab_cases::only_the_shown_page_is_in_the_window_after_a_tab_change_and_a_resize", 0, |app, start| {
         page_shows(start, "bounds-start", "!document.getElementById('project-empty').hidden");

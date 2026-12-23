@@ -28,6 +28,9 @@ const ROW_PAGE: &str = "/tabs.html";
 pub(crate) const HEIGHT: f64 = if cfg!(target_os = "macos") { 40.0 } else { 36.0 };
 /// The left edge of a page that is not in front, in pixels. No screen is this wide, and Windows takes it.
 const AWAY: i32 = -16_000;
+/// As in a browser tab that no script opened. On Linux and Windows, wry destroys the page's view on
+/// `window.close()`, and its tab stays. A page can still take the browser's own function from a frame.
+const STAY: &str = "window.close = () => {};";
 
 #[derive(Default)]
 pub(crate) struct Tabs {
@@ -176,7 +179,7 @@ pub(crate) fn add(app: &AppHandle, title: &str, builder: WebviewBuilder<Wry>, la
     // The page can call a command before `add_child` returns.
     app.state::<Tabs>().state().pages.insert(label.to_owned(), Page { title: title.to_owned(), marks: Marks::default() });
     let size = area(&window)?;
-    let view = window.add_child(builder, PhysicalPosition::new(AWAY, 0), size);
+    let view = window.add_child(builder.initialization_script(STAY), PhysicalPosition::new(AWAY, 0), size);
     match view {
         Ok(view) => {
             put_away(&view);
@@ -595,7 +598,7 @@ fn row_page(app: &AppHandle, transparent: bool) -> WebviewBuilder<Wry> {
     config.label = ROW.to_owned();
     config.url = WebviewUrl::App(ROW_PAGE.trim_start_matches('/').into());
     config.transparent = transparent;
-    let builder = WebviewBuilder::from_config(&config).initialization_script_for_all_frames(transport::context_menu_script());
+    let builder = WebviewBuilder::from_config(&config).initialization_script_for_all_frames(transport::context_menu_script()).initialization_script(STAY);
     #[cfg(windows)]
     let builder = builder.initialization_script(include_str!("../window-theme.js"));
     #[cfg(target_os = "macos")]

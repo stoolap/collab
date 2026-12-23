@@ -95,6 +95,7 @@ fn a_lost_connection_keeps_unsaved_text_and_loads_nothing() {
 fn ssh_ends_with_its_tab() {
     run_ssh("lifecycle::tests::ssh_cases::ssh_ends_with_its_tab", |app, start, server| {
         let window = remote_window(app, start, server);
+        page_shows(&window, "ssh-stays", STAYS);
         server.ends(|| close_tab(&window));
         app.exit(0);
     });
