@@ -10,7 +10,7 @@ export TERN_CONFIG_DIR="$tmp/config" TERN_DAEMON_SOCKET="$tmp/daemon.sock"
 export XDG_STATE_HOME="$tmp/state" XDG_CACHE_HOME="$tmp/cache"
 cat > "$tmp/message-copy.txt" <<EOF
 ready
-run "COPY_INBOX=1 '$bin' --quiet --ignored --exact app::tsp::tests::message_copy_fixture"
+run "COPY_INBOX=1 '$bin' --quiet --ignored --exact app::tsp::tests::stream_actions::message_copy_fixture"
 wait 1000
 shot idle
 move 125 176

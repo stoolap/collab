@@ -12,7 +12,7 @@ trap 'rm -rf "$tmp"' EXIT
 out=${OUT:-$tmp}
 export TERN_CONFIG_DIR="$tmp/config" TERN_DAEMON_SOCKET="$tmp/daemon.sock"
 export XDG_STATE_HOME="$tmp/state" XDG_CACHE_HOME="$tmp/cache"
-fixture="'$bin' --quiet --ignored --exact app::tsp::tests::plan_delegation_fixture"
+fixture="'$bin' --quiet --ignored --exact app::tsp::tests::task_board::plan_delegation_fixture"
 if [ "${LAYOUT:-0}" = 1 ]; then
     cat > "$tmp/plan-delegation-layout.txt" <<EOF
 ready

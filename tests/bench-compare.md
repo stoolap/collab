@@ -3,7 +3,7 @@
 Run from your worktree on Linux. Use `cargo nextest`, `jq`, `perf`, `taskset` and `flock`. Select a quiet CPU with the `cpu-affinity` skill. Do not run other measurements or builds on that CPU or its SMT sibling during the probes.
 
 ```sh
-bash tests/bench-compare.sh --cpu 2 --loops 2000 app::tsp::tests::spend_panel_cost
+bash tests/bench-compare.sh --cpu 2 --loops 2000 app::tsp::tests::render_cost::spend_panel_cost
 ```
 
 The command measures `main` and `HEAD`, not uncommitted changes. Use `--base` and `--head` for other commits. The ignored Rust library test must use the same input on both commits. If the probe is new or changed, give `--patch /tmp/probe.patch`. Keep the patch separate from the product change; the command applies the same patch to both archived sources.
