@@ -110,6 +110,6 @@ test("an empty part of the bar moves the window only where its buttons are in th
   fireEvent.mouseUp(bar, { clientX: 720, clientY: 20, detail: 2 });
   expect(told, "the pointer moved between").toEqual([]);
 
-  root.style.setProperty("--cb-window-controls", "0px");
+  await act(async () => { root.style.setProperty("--cb-window-controls", "0px"); });
   expect(press(bar), "in fullscreen, and on Windows and Linux").toEqual([false]);
 });

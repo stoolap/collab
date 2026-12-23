@@ -409,7 +409,7 @@ function MemberBar({ node, child, useNodeValue, canAct, emit }: NodeView) {
     if (card) act(action, card.ref);
     close();
   };
-  return <section ref={bar} className="cb-member-bar" aria-label="Group activity" data-tabs-hidden={tabsHidden || undefined}
+  return <section ref={bar} className="cb-member-bar" aria-label="Group activity" data-tabs-hidden={tabsHidden}
     onPointerUp={event => { if ((event.target as Element).closest("button")) event.stopPropagation(); }}
     onPointerOver={event => {
       if (open?.via === "hover" && (event.target as Element).closest(".cb-checklist, .cb-member-task")) close();

@@ -36,27 +36,41 @@ export async function verifyTabRow(base, engine, browser, shots) {
       const bar = reader.querySelector(".cb-member-bar"), button = bar.querySelector(".cb-show-tabs");
       return { bar: box(bar), strip: box(bar.querySelector(".cb-member-strip")), first: box(bar.querySelector(".cb-member-capsule")),
         task: box(bar.querySelector(".cb-member-task")), main: box(reader.querySelector(".cb-main-area")), button: button && box(button),
-        cut: bar.querySelector(".cb-member-strip").hasAttribute("data-more-right"), region: getComputedStyle(bar).getPropertyValue("app-region") };
+        cut: bar.querySelector(".cb-member-strip").hasAttribute("data-more-right"), region: getComputedStyle(bar).getPropertyValue("app-region"),
+        rail: reader.querySelector(".cb-rail")?.getBoundingClientRect().top };
     });
 
-    for (const dark of [false, true]) for (const width of [1100, 390]) {
-      const label = `${engine}-${dark ? "dark" : "light"}-${width}`;
+    // A narrow page has no toolbar.
+    for (const dark of [false, true]) for (const [width, toolbar] of [[1100, "closed"], [1100, "open"], [390, "none"]]) {
+      const label = `${engine}-${dark ? "dark" : "light"}-${width}-${toolbar}`;
       await page.setViewportSize({ width, height: 720 });
-      await page.evaluate(({ records, dark }) => window.drawKind(records, dark, 300, { reader: true, height: 720, liveMemberBar: true }), { records, dark });
+      await page.evaluate(({ records, dark, toolbar }) => {
+        localStorage.setItem("fixture tab row", toolbar);
+        return window.drawKind(records, dark, 300, { reader: true, height: 720, liveMemberBar: true,
+          rail: { extras: "extras", name: "paper-kite", logo: "/assets/favicon.svg", storageKey: "fixture tab row" } });
+      }, { records, dark, toolbar });
       const picture = () => page.screenshot({ clip: { x: 0, y: 0, width, height: 44 } });
       const before = await layout(), pixels = await picture();
       assert.equal(before.button, null, `${label}: a page with its tab row has no button`);
+      assert.equal(before.rail, toolbar === "none" ? undefined : 0, `${label}: the toolbar starts at the top`);
+      // 88 to 0 is also the change to fullscreen.
       for (const controls of [88, 0]) {
         await page.evaluate(controls => window.setTabs(true, `${controls}px`), controls);
-        const now = await layout();
-        assert.deepEqual([now.bar.left, now.bar.right, now.bar.top, now.bar.bottom], [controls, width, 0, 44], `${label}-${controls}: the bar`);
+        const now = await layout(), left = controls || before.bar.left;
+        assert.deepEqual([now.bar.left, now.bar.right, now.bar.top, now.bar.bottom], [left, width, 0, 44], `${label}-${controls}: the bar`);
+        // The window's buttons are wider than the closed toolbar. Without them the toolbar's color and edge go on to the top.
+        assert.equal(now.rail, before.rail === undefined ? undefined : 44, `${label}-${controls}: the toolbar`);
+        if (!controls && toolbar !== "none") for (const x of [0, left - 4]) {
+          const part = y => page.screenshot({ clip: { x, y, width: 4, height: 44 } });
+          assert.ok((await part(0)).equals(await part(120)), `${label}: the toolbar at ${x} looks the same above its top`);
+        }
         assert.deepEqual([now.button.left, now.button.right - now.button.left], [controls + 12, 24], `${label}-${controls}: the button`);
         assert.equal(now.button.top + now.button.bottom, now.first.top + now.first.bottom, `${label}-${controls}: the button is in line with the names`);
         assert.ok(now.strip.left >= now.button.right && now.first.left >= now.button.right, `${label}-${controls}: the names are after the button`);
         assert.ok(now.strip.right <= now.task.left && now.task.right <= width, `${label}-${controls}: the names end before the tasks`);
         assert.ok(width > 390 || now.cut, `${label}-${controls}: the names that have no room are cut`);
         assert.equal(now.main.top, before.main.top, `${label}-${controls}: the transcript stays`);
-        assert.notEqual(now.region, "drag", `${label}-${controls}: only the app moves the window`);
+        assert.ok(controls || now.region !== "drag", `${label}: WebView2 does not move the window from the bar`);
         if (shots) await page.screenshot({ path: join(shots, `tab-row-${label}-${controls}.png`), clip: { x: 0, y: 0, width, height: 200 } });
       }
       await page.evaluate(() => window.setTabs(false, "0px"));
@@ -64,8 +78,25 @@ export async function verifyTabRow(base, engine, browser, shots) {
       assert.ok(pixels.equals(await picture()), `${label}: the bar has the pixels that it had`);
     }
 
-    // The keys stay in the message box while the person uses the bar with the mouse.
     await page.setViewportSize({ width: 1100, height: 720 });
+    await page.evaluate(({ records }) => {
+      localStorage.setItem("fixture tab row", "closed");
+      return window.drawKind(records, false, 300, { reader: true, height: 720, liveMemberBar: true,
+        rail: { extras: "extras", name: "paper-kite", logo: "/assets/favicon.svg", storageKey: "fixture tab row" } });
+    }, { records });
+    await page.evaluate(() => window.setTabs(true, "0px"));
+    // The pointer that hid the row rests on the button: the toolbar stays closed, and an open one does not cover the button.
+    await page.mouse.move(24, 18);
+    await page.waitForTimeout(1200);
+    const peek = page.locator(".cb-rail[data-peek]");
+    assert.equal(await peek.count(), 0, `${engine}: the toolbar opened under the button`);
+    await page.mouse.move(24, 300);
+    await peek.waitFor();
+    if (shots) await page.screenshot({ path: join(shots, `tab-row-${engine}-peek.png`), clip: { x: 0, y: 0, width: 1100, height: 200 } });
+    await page.mouse.click(24, 22);
+    assert.deepEqual(await told(), ["show-tabs"], `${engine}: the open toolbar covers the button`);
+
+    // The keys stay in the message box while the person uses the bar with the mouse.
     await page.evaluate(() => window.setTabs(true, "88px"));
     const focus = () => surface.evaluate(reader => reader.getRootNode().activeElement?.className ?? "");
     await page.locator('[data-id="dock.line.ed"]').click();

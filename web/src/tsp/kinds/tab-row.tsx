@@ -5,11 +5,13 @@ import { useLayoutEffect, useSyncExternalStore, type RefObject } from "react";
 // `--cb-window-controls`, the room for the macOS window's buttons. It reads the events of this file. A browser does neither.
 const hiddenMark = "data-tabs-hidden";
 const isHidden = () => document.documentElement.hasAttribute(hiddenMark);
+/** Only the macOS window has its buttons in the page, and not in fullscreen. */
+const hasWindowButtons = () => parseFloat(document.documentElement.style.getPropertyValue("--cb-window-controls")) > 0;
 const tell = (name: string, detail?: boolean) => window.dispatchEvent(new CustomEvent(name, { detail }));
 
-function watchHidden(notify: () => void) {
+function watchRoot(notify: () => void) {
   const marks = new MutationObserver(notify);
-  marks.observe(document.documentElement, { attributeFilter: [hiddenMark] });
+  marks.observe(document.documentElement, { attributeFilter: [hiddenMark, "style"] });
   return () => marks.disconnect();
 }
 
@@ -28,7 +30,7 @@ export function coverMemberBar(on: boolean) {
   sayBar();
 }
 
-/** The layout of an installed Web app, whose bar is the window's title bar. Without the tab row the desktop page has the same. */
+/** The layout of an installed Web app, whose bar is the window's title bar. A page with the window's buttons has the same. */
 function titleRule(root: Node) {
   const rules = root instanceof ShadowRoot && root.querySelector("style")?.sheet?.cssRules;
   return Array.from(rules || []).find((rule): rule is CSSMediaRule => rule instanceof CSSMediaRule && rule.cssText.includes("--cb-title-width"));
@@ -37,8 +39,6 @@ function titleRule(root: Node) {
 /** Whether `event` presses a part of the bar's height that has nothing to press. It can be the shade of an open dialog. */
 function onEmptyBar(event: MouseEvent, bar: HTMLElement) {
   if (event.button !== 0 || event.clientY >= bar.getBoundingClientRect().bottom) return false;
-  // Only the macOS window has no title bar of its own.
-  if (!(parseFloat(document.documentElement.style.getPropertyValue("--cb-window-controls")) > 0)) return false;
   return !event.composedPath().some(el => el instanceof Element &&
     el.matches("button, a[href], input, select, textarea, [contenteditable], [role='button'], .cb-member-detail, .cb-member-checklist"));
 }
@@ -68,9 +68,9 @@ function moveWindow(bar: HTMLElement) {
   };
 }
 
-/** Whether the bar must show the button for the hidden tab row. */
-export function useHiddenTabs(bar: RefObject<HTMLElement | null>) {
-  const hidden = useSyncExternalStore(watchHidden, isHidden);
+/** Where the bar shows the button for the hidden tab row: in the window's `title` bar, or on top of the `rail` as in the row. */
+export function useHiddenTabs(bar: RefObject<HTMLElement | null>): "title" | "rail" | undefined {
+  const hidden = useSyncExternalStore(watchRoot, isHidden), title = useSyncExternalStore(watchRoot, hasWindowButtons) && hidden;
   useLayoutEffect(() => {
     bars++;
     sayBar();
@@ -80,7 +80,7 @@ export function useHiddenTabs(bar: RefObject<HTMLElement | null>) {
     };
   }, []);
   useLayoutEffect(() => {
-    if (!hidden || !bar.current) return;
+    if (!title || !bar.current) return;
     const media = titleRule(bar.current.getRootNode())?.media, before = media?.mediaText;
     if (media) media.mediaText = "all";
     const still = moveWindow(bar.current);
@@ -88,8 +88,8 @@ export function useHiddenTabs(bar: RefObject<HTMLElement | null>) {
       still();
       if (media && before !== undefined) media.mediaText = before;
     };
-  }, [hidden]);
-  return hidden;
+  }, [title]);
+  return title ? "title" : hidden ? "rail" : undefined;
 }
 
 /** The row pushes the page down under the pointer that pressed the button. The page would find the pointer on the rail and
