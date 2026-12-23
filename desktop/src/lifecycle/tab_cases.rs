@@ -486,8 +486,15 @@ fn the_row_shows_the_state_of_each_project_and_seven_tabs_fit() {
             app,
             "button-room",
             "(() => { const [tab, close, plus] = ['.tab[data-front]', '.tab[data-front] .tab-close', '#new-tab'].map(part => document.querySelector(part).getBoundingClientRect());
-             return [tab.right - close.right, close.top - tab.top, tab.bottom - close.bottom].every(room => Math.abs(room - 7) < 0.1) && close.width === 18
-                && [plus.left - tab.right - 5, plus.top - tab.top, tab.bottom - plus.bottom].every(room => Math.abs(room - 4) < 0.1) && plus.width === 24; })()",
+             return Math.abs(tab.right - close.right - 7) < 0.1 && close.top - tab.top === 5 && tab.bottom - close.bottom === 5 && close.width === 18
+                && Math.abs(plus.left - tab.right - 9) < 0.1 && innerHeight - plus.bottom === 4 && plus.width === 24; })()",
+        );
+        row_shows(
+            app,
+            "centered-capsules",
+            "[...list.children].every(tab => { const box = tab.getBoundingClientRect();
+             return box.height === 28 && box.top === innerHeight - box.bottom && box.top >= 4
+                && getComputedStyle(tab).borderRadius === '8px' && getComputedStyle(tab.firstElementChild).borderRadius === '8px'; })",
         );
         // A line stands between the row and the plus, but not beside a last tab that is in front or under the pointer. Its room stays.
         // It is a border, because forced colors remove a gradient.
@@ -496,6 +503,7 @@ fn the_row_shows_the_state_of_each_project_and_seven_tabs_fit() {
                 "(() => {{ const end = document.getElementById('tabs-end'), line = end.getBoundingClientRect(), row = list.getBoundingClientRect();
                  const drawn = getComputedStyle(end);
                  return line.width === 1 && line.height === 16 && Math.abs(line.left - row.right - 4) < 0.1 && (drawn.visibility === 'visible') === {shown}
+                    && line.top + line.bottom === row.top + row.bottom
                     && drawn.borderLeftWidth === '1px' && drawn.borderLeftStyle === 'solid' && drawn.borderLeftColor !== 'rgba(0, 0, 0, 0)'
                     && getComputedStyle(list.lastElementChild, '::after').content === 'none'; }})()"
             )
