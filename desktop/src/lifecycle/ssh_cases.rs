@@ -140,6 +140,17 @@ fn ssh_ends_with_its_dialog_and_with_the_projects_tab() {
 #[test]
 fn the_start_page_keeps_its_bar_and_names_the_host_it_waits_for() {
     run_ssh("lifecycle::tests::ssh_cases::the_start_page_keeps_its_bar_and_names_the_host_it_waits_for", |app, start, _| {
+        // The mark, the name and the version. An empty inline block sits on its line's baseline.
+        const NAMED: &str =
+            "(() => { const bar = document.querySelector('.projects-bar'), [mark, name, version] = bar.children, box = part => part.getBoundingClientRect();
+            const baseline = part => { const probe = document.createElement('i'); probe.style.display = 'inline-block'; part.append(probe);
+                const { bottom } = box(probe); probe.remove(); return bottom; };
+            const middle = part => (box(part).top + box(part).bottom) / 2, svg = mark.querySelector('svg');
+            return bar.children.length === 3 && bar.querySelectorAll('svg').length === 1 && svg.querySelectorAll('circle').length === 29
+                && box(svg).width === 20 && name.textContent === 'Collab' && version.id === 'app-version' && box(bar).height === 44
+                && box(svg).left === 20 && box(name).left === box(svg).right + 8 && box(version).right === innerWidth - 20
+                && Math.abs(middle(svg) - middle(name)) < 1 && Math.abs(baseline(name) - baseline(version)) < 1; })()";
+        page_shows(start, "start-named", NAMED);
         // The page's own rows. The bar and the scrolled list never share a line.
         start
             .eval(

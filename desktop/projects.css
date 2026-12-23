@@ -10,16 +10,20 @@ body:has(.projects) {
 .projects-scroll { overflow: auto; }
 /* As high as the member bar, so the line under it stays when the tab changes. */
 .projects-bar {
-  display: flex;
-  align-items: center;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-content: center;
+  align-items: baseline;
+  column-gap: var(--theme-space-8);
   height: var(--theme-member-bar-height);
   padding-inline: var(--theme-space-20);
   border-bottom: var(--theme-panel-divider);
   background: var(--theme-page);
   font-weight: var(--theme-semibold);
 }
+.projects-mark { align-self: center; color: var(--theme-brand); }
+.projects-mark svg { display: block; width: 20px; height: auto; }
 #app-version {
-  margin-inline-start: auto;
   color: var(--theme-muted);
   font: var(--theme-detail-size)/var(--theme-detail-line) var(--theme-mono);
 }
