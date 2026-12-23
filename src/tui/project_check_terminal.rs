@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::help::deny_shortcut;
 use crate::app::project_check::*;
 
 impl App {
@@ -31,9 +32,9 @@ impl App {
         let actions = if check.work.is_some() {
             "Saving… · Esc closes"
         } else if check.editing && check.proposed.is_some() {
-            "Ctrl+S save · Ctrl+E cancel edit · Ctrl+N don't ask · Esc closes"
+            deny_shortcut!("Ctrl+S save · Ctrl+E cancel edit · ", " don't ask · Esc closes")
         } else if check.editing {
-            "Ctrl+S save · Ctrl+N don't ask · Esc closes"
+            deny_shortcut!("Ctrl+S save · ", " don't ask · Esc closes")
         } else {
             "s Save check · e Edit · n Don't ask again · Esc closes"
         };

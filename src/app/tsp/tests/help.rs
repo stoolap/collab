@@ -36,6 +36,10 @@ fn help_opens_the_keys_panel() {
     let view = app.view();
     let panels = view.regions()[2].unwrap().to_json().to_string();
     assert!(panels.contains(r#"{"t":"ctrl+t","s":"key"}"#) && panels.contains(r#"{"t":"ctrl+d","s":"key"}"#));
+    app.on_msg(Msg::HelpSection(2));
+    let view = app.view();
+    let permission = view.regions()[2].unwrap().to_json().to_string();
+    assert!(permission.contains(r#"{"t":"Ctrl+X","s":"key"}"#) && permission.contains("Deny"));
     app.on_msg(Msg::HelpSection(4));
     let view = app.view();
     let members = view.regions()[2].unwrap().to_json().to_string();

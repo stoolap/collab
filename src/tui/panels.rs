@@ -17,6 +17,7 @@
 
 use super::decision::Decision;
 use super::*;
+use crate::app::help::deny_shortcut;
 
 impl TerminalApp {
     /// The poll card as Claude Code's question: a rule, the open polls as
@@ -84,9 +85,9 @@ impl TerminalApp {
         } else if self.input.is_empty() {
             " ↑↓ or 1–3 move · Enter or a click answers · Esc denies"
         } else if once_only {
-            " Ctrl+Y allows once · Ctrl+N denies · or a click"
+            deny_shortcut!(" Ctrl+Y allows once · ", " denies · or a click")
         } else {
-            " Ctrl+Y allows · Ctrl+A always · Ctrl+N denies · or a click"
+            deny_shortcut!(" Ctrl+Y allows · Ctrl+A always · ", " denies · or a click")
         };
         let text = if e.detail.starts_with(&format!("{}\n\n", e.text)) { &e.detail } else { &e.text };
         let labels: Vec<&str> = answers.iter().map(|a| a.0).collect();

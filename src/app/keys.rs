@@ -15,6 +15,7 @@
 //! Keys, clicks and the wheel, the shortcuts, and the composer's completion.
 
 use super::decision::Decision;
+use super::help::DENY_KEY;
 use super::*;
 
 mod panels;
@@ -265,9 +266,9 @@ impl App {
         match k.code {
             // while something is written, permission requests take Ctrl keys
             // only, so typing never answers one
-            KeyCode::Char(c @ ('y' | 'a' | 'n')) if ctrl => {
+            KeyCode::Char(c) if ctrl && matches!(c, 'y' | 'a') || c == DENY_KEY && k.modifiers == KeyModifiers::CONTROL => {
                 if self.ask_serial().is_some_and(|id| self.decision_is_ready(Decision::Ask(id), now)) {
-                    self.answer(c != 'n', c == 'a');
+                    self.answer(c != DENY_KEY, c == 'a');
                 }
             }
             // some terminals send Ctrl+H for Backspace

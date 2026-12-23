@@ -60,6 +60,32 @@ function mount(features: string[] = ["edit", "send"], fields: unknown[] = [], op
 const composer = { id: "draft", k: "editor", p: { text: "A draft in the dock, typed on", sendable: true } };
 afterEach(() => vi.useRealTimers());
 
+test("Ctrl+X cuts a selection before it can reach a waiting permission", () => {
+  const permission = { id: "ask", k: "tool", p: { status: "ask", permission: { member: "ann", request: "wants to run a command" } } };
+  for (const waiting of [false, true]) {
+    const view = mount(["edit"], [draft("draft"), ...(waiting ? [permission] : [])]);
+    try {
+      view.frame([["focus", "draft"]]);
+      view.key("x", { ctrlKey: true });
+      expect(view.keys()).toBe("\x1b[120;5u");
+      view.frame([]);
+      view.key("a", { ctrlKey: true });
+      view.key("x", { ctrlKey: true });
+      expect(view.keys()).toBe("\x1b[120;5u");
+      expect(view.events().filter(event => event.ev === "edit")).toEqual([
+        { ev: "edit", id: "draft", from: 0, to: 5, text: "", cursor: 0, len: 5, sf: "s" },
+      ]);
+      if (waiting) {
+        const deny = view.node("ask").querySelector<HTMLButtonElement>("button[title='Deny (Ctrl+X)']")!;
+        act(() => deny.focus());
+        expect(view.shadow().activeElement).toBe(deny);
+        act(() => fireEvent.keyDown(deny, { key: "x", code: "KeyX", ctrlKey: true }));
+        expect(view.keys()).toBe("\x1b[120;5u\x1b[120;5u");
+      }
+    } finally { view.done(); }
+  }
+});
+
 test("keys and pastes are the bytes Tern writes to the pty", () => {
   for (const line of readFileSync("fixtures/keys.jsonl", "utf8").trim().split("\n")) {
     const c = JSON.parse(line);

@@ -296,7 +296,7 @@ fn the_dock_says_who_works_and_no_toast_says_again_what_came() {
     press(&mut app, KeyCode::Down);
     // and the composer is back under the ask
     let text = draw(&app);
-    assert!(app.input.text() == "h1" && app.asks.len() == 1 && text.contains(" Ctrl+Y allows · Ctrl+A always · Ctrl+N denies"), "{text}");
+    assert!(app.input.text() == "h1" && app.asks.len() == 1 && text.contains(" Ctrl+Y allows · Ctrl+A always · Ctrl+X denies"), "{text}");
     assert!(text.lines().any(|l| l.starts_with("> h1")), "{text}");
     app.key_at(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::CONTROL), now + Duration::from_millis(300));
     assert!(app.asks.is_empty() && app.input.text() == "h1");

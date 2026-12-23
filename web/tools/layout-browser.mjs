@@ -2224,7 +2224,7 @@ async function verifyDecisionDockGap({ corpus, evaluate, send, shots, capture })
 
 export async function verifyDockPermissionCommand({ evaluate, send, shots, capture }) {
   const command = "cargo nextest run --workspace --all-features -- --test-threads 4 && cargo clippy --all-targets -- -D warnings && sh web/check.sh";
-  const note = "Ctrl+Y allow · Ctrl+A always · Ctrl+N deny";
+  const note = "Ctrl+Y allow · Ctrl+A always · Ctrl+X deny";
   for (const width of [360, 1100]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
     for (const [summary, target, duplicated] of [[command, undefined, true], [`${command}\n\nReview the whole command.`, command, true],
@@ -2262,7 +2262,7 @@ async function verifyDockPermissionInsets({ evaluate, send, shots, capture }) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
     for (const dark of [false, true]) for (const kind of ["mcp", "command", "edit"]) {
       const props = { title: kind === "mcp" ? "docs · search_documentation" : "@ann", status: "ask", confirm: "card",
-        note: "Ctrl+Y allow once · Ctrl+A saves approval · Ctrl+N deny",
+        note: "Ctrl+Y allow once · Ctrl+A saves approval · Ctrl+X deny",
         ask: { allow: "Allow once", always: "Always Allow", ...(kind === "command" && { text: command }) },
         ...(kind === "command" && { targetKind: "command", command }) };
       const body = kind === "mcp" ? [node("body", "col", {}, mcp.map((text, i) => node(`line${i}`, "text", { text })))]

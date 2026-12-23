@@ -17,6 +17,7 @@
 
 use super::*;
 use crate::app::decision::{Decision, DecisionFrame};
+use crate::app::help::deny_shortcut;
 use crate::app::{AGY_COMMAND_WARNING, Entry, RULE_ANSWERS, VISIBLE_SUGGESTIONS, suggestion_label, suggestion_placeholder};
 
 pub(super) const INVITE_SHEET: &str = "[data-role='collab.web.code'] { font-size: 28px; font-variant-numeric: tabular-nums; }";
@@ -500,11 +501,11 @@ impl App {
                 panel["text"] = AGY_COMMAND_WARNING.into();
                 "Ctrl+A saves approval"
             } else if e.ask.as_ref().is_some_and(|a| a.mcp) {
-                "Ctrl+Y allow once · Ctrl+A saves approval · Ctrl+N deny"
+                deny_shortcut!("Ctrl+Y allow once · Ctrl+A saves approval · ", " deny")
             } else if once_only {
-                "Ctrl+Y allow once · Ctrl+N deny"
+                deny_shortcut!("Ctrl+Y allow once · ", " deny")
             } else {
-                "Ctrl+Y allow · Ctrl+A always · Ctrl+N deny"
+                deny_shortcut!("Ctrl+Y allow · Ctrl+A always · ", " deny")
             };
             // Give the command its own row above the choices. In the tool head
             // the shortcut hint and approval chip can squeeze it to one glyph.

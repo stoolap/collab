@@ -301,7 +301,7 @@ compact between turns to limit context growth.
 | Ctrl+P | open or close My messages |
 | Ctrl+G | jump to the oldest mention; in a nonempty Tern draft, open the draft editor |
 | Ctrl+F | show all, only the group, or one member |
-| Ctrl+Y, Ctrl+A, Ctrl+N | allow once, always allow when supported, or deny a permission request |
+| Ctrl+Y, Ctrl+A, Ctrl+X | allow once, always allow when supported, or deny a permission request |
 | Ctrl+D | with an empty draft, ask to close; Ctrl+D again closes and Esc goes back |
 | Ctrl+C | while collab closes, leave without waiting for the members |
 
@@ -800,7 +800,8 @@ Before each tool call runs, collab checks it against the group's rules.
 For example, collab refuses `sed -i` in place of an edit and tells the
 member why. These rules catch mistakes. They are not a sandbox. A call
 that needs your permission waits on the screen. Ctrl+Y allows it once.
-Ctrl+N denies it. Ctrl+A saves approval for cards that support it.
+Ctrl+X denies it. In a Web text field, Ctrl+X cuts a selection instead.
+Ctrl+A saves approval for cards that support it.
 If a group rule requires approval, the card offers only a one-time
 approval or denial, even when the tool normally supports Ctrl+A.
 On an Antigravity command card, Ctrl+A lets this group's Antigravity

@@ -7,6 +7,7 @@ import { opener, returnFocus } from "../input/return-focus";
 import { useStore } from "../view";
 import { BackgroundDetail, BackgroundJobs, BackgroundRow } from "./background-jobs";
 import { useClipboard } from "./clipboard";
+import denyShortcut from "./deny-shortcut.json";
 import { HiddenDiff } from "./diff";
 import { FileLink } from "./file-link";
 import { markdownBlocks } from "./markdown";
@@ -19,6 +20,7 @@ import { ChangeCounts, WorkActor, changeCount, preparingWrite, waitingForPermiss
 import { clipLines, sameClip, type Clip } from "./layout";
 import { fileLocation } from "./project-paths";
 
+const denyTitle = `Deny (${denyShortcut})`;
 const records = (value: unknown) => Array.isArray(value) ? value.filter(object) : [];
 const formatTime = (ms: number) => ms < 1000 ? `${Math.round(ms)}ms` : ms < 60000
   ? `${(ms / 1000).toFixed(1)}s` : `${Math.floor(ms / 60000)}m ${Math.floor(ms / 1000) % 60}s`;
@@ -102,7 +104,7 @@ function Permission(view: NodeView, permission: Record<string, unknown>) {
   const detail = text(permission.detail);
   return <DecisionCard view={view} member={text(permission.member) ?? ""} request={text(permission.request) ?? ""}
     more={more > 0 ? `+${more} more` : undefined} status="Needs your permission" tone="yellow" actions={<>
-      {approvalButton(view, "card", "deny", "Deny", undefined, "Deny (Ctrl+N)")}
+      {approvalButton(view, "card", "deny", "Deny", undefined, denyTitle)}
       {ask.always === true && approvalButton(view, "card", "always", "Always allow", undefined, "Always allow (Ctrl+A)")}
       {approvalButton(view, "card", "allow", "Allow once", undefined, "Allow once (Ctrl+Y or Enter)")}
     </>}>

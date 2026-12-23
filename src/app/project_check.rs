@@ -1,5 +1,6 @@
 //! The person's check setup card, shared by terminal and Tern.
 
+use super::help::DENY_KEY;
 use super::*;
 use crate::runtime::server::project_check::{self as service, CheckFile};
 use crate::store::{CheckOffer, Session};
@@ -319,7 +320,7 @@ impl App {
             KeyCode::Char('s') if (check.editing && ctrl) || (!check.editing && !ctrl) => Some(Action::Save(check.draft.text().to_owned())),
             KeyCode::Char('n') if !check.editing && !ctrl => Some(Action::Decline),
             KeyCode::Char('e') if !check.editing && !ctrl => Some(Action::Edit),
-            KeyCode::Char('n') if check.editing && ctrl => Some(Action::Decline),
+            KeyCode::Char(DENY_KEY) if check.editing && k.modifiers == KeyModifiers::CONTROL => Some(Action::Decline),
             KeyCode::Char('e') if check.editing && ctrl && check.proposed.is_some() => Some(Action::CancelEdit),
             _ => None,
         };
@@ -501,6 +502,24 @@ mod tests {
 
     fn answer_event(app: &mut App, rx: &Receiver<Ev>) {
         app.handle(rx.recv_timeout(Duration::from_secs(5)).unwrap());
+    }
+
+    #[test]
+    fn project_check_declines_with_ctrl_x_while_editing_or_plain_n_outside() {
+        for (editing, key) in [(true, KeyModifiers::CONTROL), (false, KeyModifiers::NONE)] {
+            let dir = tempfile::tempdir().unwrap();
+            let (mut app, rx) = app(false, dir.path());
+            app.submit("/check");
+            answer_event(&mut app, &rx);
+            app.project_check.editing = editing;
+            let ctrl = |ch| KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL);
+            app.key(ctrl('n'));
+            assert!(app.project_check.visible && app.project_check.work.is_none());
+            app.key(KeyEvent::new(KeyCode::Char(if editing { 'x' } else { 'n' }), key));
+            answer_event(&mut app, &rx);
+            assert!(!app.project_check.visible);
+            assert_eq!(app.hub.read(Session::check_offer).unwrap(), Some(CheckOffer::Declined(None)));
+        }
     }
 
     #[test]

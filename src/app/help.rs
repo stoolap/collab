@@ -14,6 +14,17 @@
 
 //! Help entries in reading order. A command also gives its slash picker position.
 
+// Rust and the Web read the same literal. Expand whole hints at compile time.
+macro_rules! deny_shortcut {
+    ($before:literal, $after:literal) => {
+        concat!($before, include!(concat!(env!("CARGO_MANIFEST_DIR"), "/web/src/tsp/kinds/deny-shortcut.json")), $after)
+    };
+}
+pub(crate) use deny_shortcut;
+
+const DENY_SHORTCUT: &str = deny_shortcut!("", "");
+pub(super) const DENY_KEY: char = DENY_SHORTCUT.as_bytes()["Ctrl+".len()].to_ascii_lowercase() as char;
+
 #[derive(Clone, Copy)]
 pub(crate) struct Words {
     pub short: &'static str,
@@ -59,7 +70,7 @@ pub(crate) const KEYS: &[KeyGroup] = &[
     (
         "A member asks",
         "Answer a member's tool permission request.",
-        &[(&["ctrl+y"], words("Allow once", "")), (&["ctrl+a"], words("Always allow, if the card offers it", "")), (&["ctrl+n"], words("Deny", ""))],
+        &[(&["ctrl+y"], words("Allow once", "")), (&["ctrl+a"], words("Always allow, if the card offers it", "")), (&[DENY_SHORTCUT], words("Deny", ""))],
     ),
 ];
 

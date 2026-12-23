@@ -1251,9 +1251,9 @@ fn a_scene_draws_the_screen_without_running_anyone() {
     // on a short terminal the ask keeps its keys and the list its
     // "N of M"
     let text = screen("commands", 60, 16, false).unwrap();
-    assert!(text.contains("3. Deny") && text.contains("Ctrl+N denies") && text.contains("› /help") && text.contains("1 of "), "{text}");
+    assert!(text.contains("3. Deny") && text.contains("Ctrl+X denies") && text.contains("› /help") && text.contains("1 of "), "{text}");
     let text = screen("group", 80, 11, false).unwrap();
-    assert!(text.contains("@claude asks") && text.contains("❯ 1. Allow") && text.contains("Ctrl+N denies"), "{text}");
+    assert!(text.contains("@claude asks") && text.contains("❯ 1. Allow") && text.contains("Ctrl+X denies"), "{text}");
     // scrolled with the pick; a click takes the row it is on
     let mut app = App::offline(&["alice"]);
     app.input.insert_str("/");

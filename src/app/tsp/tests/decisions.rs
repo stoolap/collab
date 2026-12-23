@@ -9,9 +9,10 @@ fn keys_for_a_withdrawn_approval_do_not_answer_the_next_card() {
         (false, KeyCode::Enter, KeyModifiers::NONE, Approval::Once),
         (false, KeyCode::Esc, KeyModifiers::NONE, Approval::Deny),
         (false, KeyCode::Char('a'), KeyModifiers::CONTROL, Approval::Always),
+        (false, KeyCode::Char('x'), KeyModifiers::CONTROL, Approval::Deny),
         (true, KeyCode::Char('y'), KeyModifiers::CONTROL, Approval::Once),
         (true, KeyCode::Char('a'), KeyModifiers::CONTROL, Approval::Always),
-        (true, KeyCode::Char('n'), KeyModifiers::CONTROL, Approval::Deny),
+        (true, KeyCode::Char('x'), KeyModifiers::CONTROL, Approval::Deny),
     ] {
         let mut app = TerminalApp::new(app());
         app.tern = tern;
@@ -54,6 +55,38 @@ fn keys_for_a_withdrawn_approval_do_not_answer_the_next_card() {
 }
 
 #[test]
+fn permission_deny_shortcut_preserves_the_draft_and_leaves_ctrl_n_free() {
+    for tern in [false, true] {
+        let mut app = TerminalApp::new(app());
+        app.tern = tern;
+        app.input.set("draft".into());
+        let answer = decision_ask(&mut app, "first");
+        let now = Instant::now();
+        if tern {
+            drop(app.view_at(now));
+        } else {
+            let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+            term.draw(|f| app.draw_at(f, now)).unwrap();
+        }
+        let now = now + Duration::from_millis(300);
+        for (letter, modifiers) in [('n', KeyModifiers::CONTROL), ('x', KeyModifiers::CONTROL | KeyModifiers::ALT), ('x', KeyModifiers::CONTROL)] {
+            let key = KeyEvent::new(KeyCode::Char(letter), modifiers);
+            if tern {
+                app.tern_key_at(key, now);
+            } else {
+                app.key_at(key, now);
+            }
+            assert_eq!(app.input.text(), "draft");
+            let expected =
+                if letter == 'x' && modifiers == KeyModifiers::CONTROL { Ok(crate::mcp_tools::Approval::Deny) } else { Err(mpsc::TryRecvError::Empty) };
+            assert_eq!(answer.try_recv(), expected);
+        }
+        app.key_at(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL), now);
+        assert_eq!(app.input.text(), "draft", "Ctrl+X still leaves the terminal draft alone without a permission");
+    }
+}
+
+#[test]
 fn choosing_deny_on_a_new_terminal_card_is_not_lost_before_enter() {
     let mut app = TerminalApp::new(app());
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
@@ -82,7 +115,7 @@ fn tern_shortcut_waits_for_the_cards_own_frame_ack() {
     drop(app.view_for_frame(DecisionFrame::AwaitingAck(2)));
 
     let ack = Instant::now();
-    let key = KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL);
+    let key = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL);
     app.ack_decisions(1, ack - Duration::from_secs(1));
     app.tern_key_at(key, ack);
     assert_eq!(second.try_recv(), Err(mpsc::TryRecvError::Empty));
@@ -418,9 +451,9 @@ fn the_ask_card_counts_the_asks_behind_it() {
         let ix = app.entry(who, None, Kind::Ask(AskState::Pending), what.into(), String::new());
         app.asks.push_back(ix);
     }
-    assert_eq!(note(&app), "+1 more · Ctrl+Y allow · Ctrl+A always · Ctrl+N deny");
+    assert_eq!(note(&app), "+1 more · Ctrl+Y allow · Ctrl+A always · Ctrl+X deny");
     app.asks.pop_back();
-    assert_eq!(note(&app), "Ctrl+Y allow · Ctrl+A always · Ctrl+N deny");
+    assert_eq!(note(&app), "Ctrl+Y allow · Ctrl+A always · Ctrl+X deny");
 }
 
 #[test]
