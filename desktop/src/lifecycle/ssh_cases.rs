@@ -137,24 +137,22 @@ fn ssh_ends_with_its_dialog_and_with_the_projects_tab() {
 }
 
 #[test]
-fn the_start_page_keeps_its_caption_and_names_the_host_it_waits_for() {
-    run_ssh("lifecycle::tests::ssh_cases::the_start_page_keeps_its_caption_and_names_the_host_it_waits_for", |app, start, _| {
-        // The page's own rows. The caption and the scrolled list never share a line, also with the buttons of macOS.
+fn the_start_page_keeps_its_bar_and_names_the_host_it_waits_for() {
+    run_ssh("lifecycle::tests::ssh_cases::the_start_page_keeps_its_bar_and_names_the_host_it_waits_for", |app, start, _| {
+        // The page's own rows. The bar and the scrolled list never share a line.
         start
             .eval(
-                "document.documentElement.dataset.windowControls = 'left';
-                 document.getElementById('project-empty').hidden = true; rows.hidden = false;
+                "document.getElementById('project-empty').hidden = true; rows.hidden = false;
                  rows.replaceChildren(...Array.from({ length: 12 }, (_, i) =>
                      item({ id: String(i), name: `project-${i + 1}`, path: `~/src/project-${i + 1}`, state: 'stopped', status: 'Stopped' })));
                  document.querySelector('.projects-scroll').scrollTo(0, 1e6);",
             )
             .unwrap();
-        const SCROLLED: &str =
-            "(list => { const caption = document.querySelector('.projects-caption').getBoundingClientRect(), page = document.documentElement;
-            return list.scrollTop > 0 && list.scrollTop + list.clientHeight >= list.scrollHeight - 1 && caption.top === 0 && caption.height > 0
-                && list.getBoundingClientRect().top === caption.bottom && page.scrollHeight === page.clientHeight
-                && document.elementFromPoint(innerWidth / 2, caption.bottom - 2).closest('.projects-caption')
-                && document.elementFromPoint(innerWidth / 2, caption.bottom + 2).closest('.projects-scroll'); })(document.querySelector('.projects-scroll'))";
+        const SCROLLED: &str = "(list => { const bar = document.querySelector('.projects-bar').getBoundingClientRect(), page = document.documentElement;
+            return list.scrollTop > 0 && list.scrollTop + list.clientHeight >= list.scrollHeight - 1 && bar.top === 0 && bar.height === 44
+                && list.getBoundingClientRect().top === bar.bottom && page.scrollHeight === page.clientHeight
+                && document.elementFromPoint(innerWidth / 2, bar.bottom - 2).closest('.projects-bar')
+                && document.elementFromPoint(innerWidth / 2, bar.bottom + 2).closest('.projects-scroll'); })(document.querySelector('.projects-scroll'))";
         page_shows(start, "start-scrolled", SCROLLED);
         screenshot(start, "start-scrolled", SCROLLED);
 

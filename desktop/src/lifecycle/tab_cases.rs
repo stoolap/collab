@@ -330,7 +330,7 @@ fn the_row_shows_the_state_of_each_project_and_ten_tabs_fit() {
             app,
             "button-room",
             "(() => { const [tab, close, plus] = ['.tab[data-front]', '.tab[data-front] .tab-close', '#new-tab'].map(part => document.querySelector(part).getBoundingClientRect());
-             return [tab.right - close.right, close.top - tab.top, tab.bottom - close.bottom].every(room => Math.abs(room - 6) < 0.1) && close.width === 20
+             return [tab.right - close.right, close.top - tab.top, tab.bottom - close.bottom].every(room => Math.abs(room - 7) < 0.1) && close.width === 18
                 && [plus.left - tab.right, plus.top - tab.top, tab.bottom - plus.bottom].every(room => Math.abs(room - 4) < 0.1) && plus.width === 24; })()",
         );
         screenshot(more.last().unwrap(), "tabs-ten", "true");

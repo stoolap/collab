@@ -7,19 +7,17 @@ body:has(.projects) {
   grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
   height: 100dvh;
 }
-/* The caption stays: macOS draws the window's buttons over it. */
 .projects-scroll { overflow: auto; }
-.projects-caption {
-  position: relative;
+/* As high as the member bar, so the line under it stays when the tab changes. */
+.projects-bar {
   display: flex;
   align-items: center;
-  height: var(--theme-window-caption-height);
+  height: var(--theme-member-bar-height);
   padding-inline: var(--theme-space-20);
   border-bottom: var(--theme-panel-divider);
   background: var(--theme-page);
   font-weight: var(--theme-semibold);
 }
-:root[data-window-controls="left"] .projects-caption { padding-inline-start: var(--cb-window-controls-inset); }
 #app-version {
   margin-inline-start: auto;
   color: var(--theme-muted);

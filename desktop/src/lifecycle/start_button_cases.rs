@@ -11,8 +11,8 @@ fn a_switcher_start_action_runs_once_after_the_start_page_is_ready() {
 }
 
 fn switcher_start_case(app: &tauri::AppHandle, start: &Webview) {
-    const REFUSED: &str = "document.body.dataset.refused === 'Command requires its local Collab page'";
-    let reject = "window.__TAURI_INTERNALS__.invoke('project_switcher').catch(error => { document.body.dataset.refused = String(error); })";
+    const REFUSED: &str = "document.body.dataset.refused === 'Command requires the Collab tab row'";
+    let reject = "window.__TAURI_INTERNALS__.invoke('tab_menu').catch(error => { document.body.dataset.refused = String(error); })";
     page_shows(start, "start-is-ready", "document.getElementById('project-empty')");
     start.eval(reject).unwrap();
     page_shows(start, "start-cannot-open-switcher", REFUSED);

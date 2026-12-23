@@ -565,14 +565,6 @@ async function verifyFileTreeMotion({ evaluate, send, shots, capture }, { harnes
     if (shots) await capture(`${name}-open-middle`);
     await finish(live);
     assert.equal((await sample(live, 1)).x, 0);
-    if (width === 1100) {
-      const sheetTop = () => evaluate(`${live}.parentElement.getBoundingClientRect().top`);
-      const regular = await sheetTop();
-      await evaluate("document.documentElement.style.setProperty('--cb-window-caption-height', '53px')");
-      try { assert.equal(await sheetTop(), regular + 53, "the native caption clears the open tree"); }
-      finally { await evaluate("document.documentElement.style.removeProperty('--cb-window-caption-height')"); }
-      assert.equal(await sheetTop(), regular, "removing the native caption restores the ordinary tree");
-    }
     if (shots) await capture(`${name}-open-end`);
     await evaluate(`${node(row("docs"))}.focus()`);
     await harness("key", "Escape");

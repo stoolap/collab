@@ -175,7 +175,7 @@ fn site_case(app: &tauri::AppHandle, start: &Webview) {
         "start_help",
         "start_releases",
         "plugin:window|set_title",
-        "project_switcher",
+        "tab_menu",
         "tab_list",
         "tab_show",
         "tab_close",

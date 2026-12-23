@@ -38,7 +38,6 @@ body { margin: 0; background-color: var(--cb-window-frame, var(--page)); }
   --cb-window-card-line: var(--theme-card-line);
   --cb-window-card-radius: var(--theme-radius-card);
   --cb-window-card-edge: var(--theme-space-12);
-  --cb-window-card-top: max(var(--cb-window-card-edge), var(--cb-window-caption-height, 0px));
 }
 :root[data-window-backdrop],
 :root[data-window-backdrop] #surface { background-color: var(--cb-window-frame); }
@@ -65,10 +64,6 @@ body { margin: 0; background-color: var(--cb-window-frame, var(--page)); }
 #reconnect::backdrop { background: color-mix(in srgb, var(--page) 60%, transparent); }
 #reconnect p { margin: 0; color: var(--muted); font-size: var(--theme-badge-size); }
 #reconnect #reconnect-hint { max-width: 52ch; margin: var(--theme-space-4) 0; }
-:root[data-window-controls="left"] {
-  --cb-window-controls-inset: var(--theme-window-controls-inset);
-  --cb-window-caption-height: var(--theme-window-caption-height);
-}
 
 .connection-logo svg { display: block; width: var(--connection-logo-size, 80px); height: auto; }
 .connection-logo circle { fill: var(--theme-connection-dot); }

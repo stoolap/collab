@@ -42,9 +42,9 @@
 /* The region defines the rhythm. Only its direct children are rendered as nodes. */
 .cb-main { gap: var(--cb-block-gap, var(--theme-space-16)); padding-block: var(--theme-space-6); }
 .cb-surface[data-mode="screen"] {
-  top: var(--cb-window-card-top, auto);
+  top: var(--cb-window-card-edge, auto);
   margin-inline: var(--cb-window-card-edge, 0px);
-  height: calc(100% - var(--cb-window-card-top, 0px) - var(--cb-window-card-edge, 0px));
+  height: calc(100% - 2 * var(--cb-window-card-edge, 0px));
   border-radius: var(--cb-window-card-radius, 0px);
   box-shadow: var(--cb-window-card-line, none);
 }

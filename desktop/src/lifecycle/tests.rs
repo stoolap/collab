@@ -84,10 +84,16 @@ fn the_shell_centers_status_and_wraps_long_errors() {
     const CENTERED: &str = r#"(() => {
         const brand = document.querySelector('.connection-brand').getBoundingClientRect();
         const details = document.querySelector('.connection-details').getBoundingClientRect();
-        const caption = document.getElementById('window-caption').getBoundingClientRect();
         return Math.abs(brand.left + brand.width / 2 - innerWidth / 2) < 1
-            && Math.abs(brand.top + details.bottom - (innerHeight + caption.height)) < 2;
+            && Math.abs(brand.top + details.bottom - innerHeight) < 2;
     })()"#;
+    let Some(dir) = std::env::var_os("COLLAB_DESKTOP_TEST_DIR") else {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        fs::create_dir(&home).unwrap();
+        run_window_test("lifecycle::tests::the_shell_centers_status_and_wraps_long_errors", dir.path(), &home, dir.path(), None);
+        return;
+    };
     let lifecycle = Lifecycle::default();
     let shell = lifecycle.clone();
     let app = transport::builder(tauri::Builder::default().any_thread())
@@ -126,7 +132,6 @@ fn the_shell_centers_status_and_wraps_long_errors() {
                 page_shows(&window, "shell-mac-folder-denied", folder_help);
                 screenshot(&window, "shell-mac-folder-denied", folder_help);
                 marked_backdrop(&window, "backdrop-stopped", "document.getElementById('connection')", "true");
-                window.eval(format!("window.shellChecks.push({CENTERED}); document.documentElement.dataset.windowControls = 'left';")).unwrap();
                 page_shows(&window, "shell-centered", &format!("window.shellChecks?.every(Boolean) && {CENTERED}"));
 
                 window.window().set_size(tauri::PhysicalSize::new(390, 250)).unwrap();
@@ -151,6 +156,7 @@ fn the_shell_centers_status_and_wraps_long_errors() {
     if let Err(panic) = result.try_recv().unwrap() {
         std::panic::resume_unwind(panic);
     }
+    fs::write(Path::new(&dir).join("returned"), []).unwrap();
 }
 
 fn run_pair(cli: &Path, test: &str) {

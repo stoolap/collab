@@ -19,39 +19,37 @@ pub(crate) fn row_id(label: &str) -> String {
     format!("{ROW}{label}")
 }
 
+/// The menu of every open project, for the tab row only.
 #[tauri::command]
-pub(crate) fn project_switcher(window: Webview) -> Result<(), String> {
-    transport::authorize(&window)?;
-    let ui = window.clone();
+pub(crate) fn tab_menu(window: Webview) -> Result<(), String> {
+    tabs::authorize(&window)?;
+    let row = window.clone();
     window
         .run_on_main_thread(move || {
-            if transport::authorize(&ui).is_ok()
-                && ui.state::<Projects>().project_name(ui.label()).is_some()
-                && let Err(error) = popup(&ui)
-            {
+            if let Err(error) = popup(&row) {
                 eprintln!("Could not show the Collab project menu: {error}");
             }
         })
         .map_err(|error| error.to_string())
 }
 
-fn popup(window: &Webview) -> tauri::Result<()> {
-    let showing = window.state::<Switcher>();
-    if window.state::<Projects>().quitting() || showing.0.swap(true, Ordering::Relaxed) {
+fn popup(row: &Webview) -> tauri::Result<()> {
+    let showing = row.state::<Switcher>();
+    if row.state::<Projects>().quitting() || showing.0.swap(true, Ordering::Relaxed) {
         return Ok(());
     }
-    let result = menu(window).and_then(|menu| window.window().popup_menu(&menu));
+    let result = menu(row.app_handle()).and_then(|menu| row.window().popup_menu(&menu));
     showing.0.store(false, Ordering::Relaxed);
     result
 }
 
-fn menu(window: &Webview) -> tauri::Result<Menu<tauri::Wry>> {
-    let app = window.app_handle();
+fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let menu = Menu::new(app)?;
     let rows = rows(app);
+    let front = tabs::front(app);
     for (label, text) in &rows {
         let id = row_id(label);
-        if label == window.label() {
+        if front.as_ref().is_some_and(|front| front.label() == label) {
             menu.append(&CheckMenuItem::with_id(app, id, text, true, true, None::<&str>)?)?;
         } else {
             menu.append(&MenuItem::with_id(app, id, text, true, None::<&str>)?)?;

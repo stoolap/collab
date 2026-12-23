@@ -767,7 +767,7 @@ pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
             crate::remote::ssh_open,
             crate::remote::ssh_cancel,
             crate::remote::ssh_remove,
-            crate::switcher::project_switcher,
+            crate::switcher::tab_menu,
             tabs::tab_list,
             tabs::tab_show,
             tabs::tab_close,

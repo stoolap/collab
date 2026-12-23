@@ -3,12 +3,6 @@ import { readFileSync } from "node:fs";
 import { afterEach, expect, test, vi } from "vitest";
 import { connectionPanel, withoutAsking } from "../pages/connection";
 
-test("the live page advertises the desktop layout without enabling it in a browser", () => {
-  const live = new DOMParser().parseFromString(readFileSync("live.html", "utf8"), "text/html");
-  expect(live.head.querySelector('meta[name="collab-window-controls"]')?.getAttribute("content")).toBe("left-v1");
-  expect(live.documentElement.hasAttribute("data-window-controls")).toBe(false);
-});
-
 test("only the navigation itself is silent about unsaved text", () => {
   const warn = (event: Event) => event.preventDefault();
   addEventListener("beforeunload", warn);

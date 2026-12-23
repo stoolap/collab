@@ -14,7 +14,8 @@
   -webkit-user-select: none;
   cursor: default;
 }
-:root[data-window-controls="left"] .tab-row { padding-inline-start: var(--theme-window-controls-inset); }
+/* Room for the window's buttons on macOS. */
+:root[data-window-controls="left"] .tab-row { padding-inline-start: 96px; }
 @media (forced-colors: active) {
   .tab-row { --front: Canvas !important; --shade: Canvas !important; --divider: CanvasText; }
 }
@@ -118,7 +119,7 @@
   transform: rotate(var(--turn));
 }
 :is(.tab-close, #new-tab)::after { transform: rotate(calc(var(--turn) + 90deg)); }
-/* Both icons are 10px wide. */
-.tab-close { --room: 6px; --turn: 45deg; --line: 12.6px; }
+/* The close icon is 8px wide, the plus 10px: a cross looks larger than a plus of its size. */
+.tab-close { --room: 7px; --turn: 45deg; --line: 9.8px; }
 #new-tab { --room: 4px; --turn: 0deg; --line: 10px; }
 #drag { flex: 1; align-self: stretch; min-width: 24px; }

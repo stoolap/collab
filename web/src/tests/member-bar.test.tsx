@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { parse } from "postcss";
 import { expect, test, vi } from "vitest";
 import checklist from "../../fixtures/kinds/checklist.jsonl?raw";
-import { memberBar, memberBarWithSwitcher } from "../tsp/kinds/member-bar";
+import { memberBar } from "../tsp/kinds/member-bar";
 import { fixture } from "./tsp-fixture";
 
 test("member details open before history arrives and preserve the member action targets", async () => {
@@ -41,8 +41,8 @@ test("member details open before history arrives and preserve the member action 
   expect(sent).toHaveLength(count);
 });
 
-function activityFixture(barRenderer = memberBar) {
-  const view = fixture(checklist, undefined, { roles: { "collab.member-bar": barRenderer } });
+function activityFixture() {
+  const view = fixture(checklist, undefined, { roles: { "collab.member-bar": memberBar } });
   const bar = "layer.member-bar";
   view.frame(3, [["add", "layer", "s1", null, { id: "layer", k: "col", c: [
     { id: bar, k: "col", p: { role: "collab.member-bar" }, c: ["cedar", "maple"].map(ref => ({
@@ -80,96 +80,6 @@ test("a double-click shows only that member, or the group again, and leaves no c
   frame(5, [["set", `${bar}.maple`, { watched: false }]]);
   expect(activity.getByRole("button", { name: "@maple, working" })).toBe(maple);
   expect(maple.hasAttribute("data-watched")).toBe(false);
-});
-
-test("only the native caption state marks bare window drag regions", async () => {
-  const { section, cedar, activity, sent, peek } = activityFixture();
-  const marker = "data-tauri-drag-region";
-  const root = document.documentElement;
-  expect(section.hasAttribute(marker)).toBe(false);
-  expect(section.querySelector(`[${marker}]`)).toBeNull();
-  try {
-    root.dataset.windowControls = "left";
-    window.dispatchEvent(new Event("window-controls-change"));
-    expect(section.getAttribute(marker)).toBe("");
-    expect([...section.querySelectorAll(`[${marker}]`)].map(region => region.className)).toEqual([
-      "cb-member-strip-wrap", "cb-member-strip", "cb-member-row",
-    ]);
-    expect(cedar.hasAttribute(marker)).toBe(false);
-    expect(activity.getByRole("button", { name: "Tasks, 2/3" }).hasAttribute(marker)).toBe(false);
-    await userEvent.setup().click(cedar);
-    expect(sent.at(-1)).toEqual(peek("cedar"));
-  } finally {
-    root.removeAttribute("data-window-controls");
-    window.dispatchEvent(new Event("window-controls-change"));
-  }
-  expect(section.hasAttribute(marker)).toBe(false);
-  expect(section.querySelector(`[${marker}]`)).toBeNull();
-});
-
-test("the member bar reads the caption inset already set before it mounts", () => {
-  const root = document.documentElement;
-  root.dataset.windowControls = "left";
-  try {
-    const { section } = activityFixture();
-    expect(section.hasAttribute("data-tauri-drag-region")).toBe(true);
-  } finally {
-    root.removeAttribute("data-window-controls");
-  }
-});
-
-test("the caption reads its plain title at mount and keeps it when the controls leave fullscreen space", () => {
-  const root = document.documentElement;
-  const marker = "data-tauri-drag-region";
-  const name = 'A "project" </script><b>title</b>';
-  try {
-    root.dataset.windowTitle = name;
-    root.dataset.windowControls = "left";
-    const { section } = activityFixture();
-    const title = section.querySelector<HTMLElement>(".cb-window-title")!;
-    expect(title.previousElementSibling?.matches(".cb-checklist")).toBe(true);
-    expect(title.textContent).toBe(name);
-    expect(title.title).toBe(name);
-    expect(title.children).toHaveLength(0);
-    expect(title.hidden).toBe(false);
-    expect(title.hasAttribute(marker)).toBe(true);
-    expect(section.querySelector(".cb-project-switcher")).toBeNull();
-
-    delete root.dataset.windowControls;
-    root.dataset.windowTitle = "Another project";
-    window.dispatchEvent(new Event("window-controls-change"));
-    expect(title.textContent).toBe("Another project");
-    expect(title.hasAttribute(marker)).toBe(false);
-
-    delete root.dataset.windowTitle;
-    window.dispatchEvent(new Event("window-controls-change"));
-    expect(title.hidden).toBe(true);
-  } finally {
-    delete root.dataset.windowTitle;
-    delete root.dataset.windowControls;
-    window.dispatchEvent(new Event("window-controls-change"));
-  }
-});
-
-test("the packaged page puts the project switcher after the task meter", async () => {
-  const open = vi.fn();
-  const root = document.documentElement;
-  try {
-    root.dataset.windowTitle = 'Paper "kite"';
-    const { activity } = activityFixture(memberBarWithSwitcher(open));
-    const button = activity.getByRole("button", { name: "Switch project" });
-    expect(button.querySelector("span")?.textContent).toBe('Paper "kite"');
-    expect(button.previousElementSibling?.matches(".cb-window-title[hidden]")).toBe(true);
-    expect(button.previousElementSibling?.previousElementSibling?.matches(".cb-checklist")).toBe(true);
-    expect(button.hasAttribute("data-tauri-drag-region")).toBe(false);
-    await userEvent.setup().click(button);
-    expect(open.mock.calls).toEqual([[]]);
-    delete root.dataset.windowTitle;
-    window.dispatchEvent(new Event("window-controls-change"));
-    expect(activity.queryByRole("button", { name: "Switch project" })).toBeNull();
-  } finally {
-    delete root.dataset.windowTitle;
-  }
 });
 
 test("the member of the day gets one avatar star and an action in the existing card", async () => {

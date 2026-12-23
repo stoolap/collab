@@ -1,21 +1,9 @@
-#window-caption { display: none; }
-:root[data-window-controls="left"] #window-caption {
-  display: block;
-  position: absolute;
-  inset: 0 0 auto var(--cb-window-controls-inset);
-  height: var(--cb-window-caption-height);
-  z-index: 1;
-}
-:root[data-window-controls="left"] #connection {
-  padding-top: calc(var(--theme-connection-gutter) + var(--cb-window-caption-height));
-}
-
 #connection { grid-template-rows: none; align-content: center; }
 #connection > .connection-brand, #connection > .connection-details { grid-row: auto; }
 #status { overflow-wrap: anywhere; }
 :root[data-window-backdrop] #connection {
-  min-height: calc(100dvh - var(--cb-window-card-top) - var(--cb-window-card-edge));
-  margin: var(--cb-window-card-top) var(--cb-window-card-edge) var(--cb-window-card-edge);
+  min-height: calc(100dvh - 2 * var(--cb-window-card-edge));
+  margin: var(--cb-window-card-edge);
   padding: var(--theme-connection-gutter);
   border-radius: var(--cb-window-card-radius);
   background: var(--cb-window-card);

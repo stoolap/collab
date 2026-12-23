@@ -1,5 +1,5 @@
 .cb-reader[data-member-bar] {
-  --cb-member-bar-height: var(--cb-window-caption-height, var(--theme-member-bar-height));
+  --cb-member-bar-height: var(--theme-member-bar-height);
   & > .cb-main-area { margin-block-start: var(--cb-member-bar-height); }
   & > .cb-layer > .cb-overlay.at-side.side-right { top: var(--cb-member-bar-height); }
   /* Keep a right panel below the bar popups without raising them above other overlays. */
@@ -8,16 +8,14 @@
   &::before { content: none; }
 }
 .cb-member-bar {
-  --cb-member-popup-top: calc(var(--cb-window-caption-height, var(--theme-member-bar-height)) + var(--theme-space-6));
+  --cb-member-popup-top: calc(var(--theme-member-bar-height) + var(--theme-space-6));
   --cb-member-popup-room: calc(100dvh - var(--cb-member-bar-height, var(--theme-member-bar-height)) - var(--theme-space-6) - var(--theme-space-16));
-  position: absolute; inset: 0 0 auto var(--cb-reader-left, 0px); height: var(--cb-window-caption-height, var(--theme-member-bar-height));
+  position: absolute; inset: 0 0 auto var(--cb-reader-left, 0px); height: var(--theme-member-bar-height);
   display: grid; grid-template-columns: 70% 10% 20%; align-items: center;
   padding-inline: var(--theme-space-8); border-block-end: var(--theme-panel-divider);
   background: var(--theme-page);
-  padding-inline-start: var(--cb-window-controls-inset, var(--theme-space-8));
   font-size: var(--theme-detail-size); line-height: var(--theme-detail-line);
 }
-.cb-member-bar[data-tauri-drag-region] { left: calc(-1 * var(--cb-rail-width, 0px)); }
 /* The app window's top line follows the bar, without crossing an open file tree. */
 .cb-member-bar::before {
   content: var(--cb-reader-window-trim, none); position: absolute; inset: 0 0 auto; border-top: var(--theme-panel-divider); pointer-events: none;
@@ -78,7 +76,7 @@
     -webkit-app-region: drag;
     app-region: drag;
   }
-  .cb-member-bar > :is(.cb-member-strip-wrap, .cb-member-task, .cb-checklist, .cb-member-detail, .cb-project-switcher) {
+  .cb-member-bar > :is(.cb-member-strip-wrap, .cb-member-task, .cb-checklist, .cb-member-detail) {
     -webkit-app-region: no-drag;
     app-region: no-drag;
   }
@@ -181,27 +179,6 @@
 .cb-member-bar .cb-member-task:is(span, [data-task-entry]) { justify-content: flex-end; }
 .cb-member-bar > .cb-checklist:has(> [data-task-entry]) { display: flex; justify-content: flex-end; }
 .cb-member-bar .cb-member-task[data-task-entry] { flex: none; inline-size: fit-content; }
-.cb-window-title, .cb-member-bar .cb-project-switcher[hidden] { display: none; }
-.cb-member-bar:has(> .cb-project-switcher:not([hidden])) {
-  grid-template-columns: minmax(0, 7fr) 1fr minmax(var(--theme-member-task-overlay-min), 2fr) max-content;
-}
-.cb-member-bar .cb-project-switcher {
-  grid-column: 4; min-inline-size: 0; margin-inline-start: var(--theme-space-4); color: var(--theme-muted);
-  cursor: pointer; user-select: none;
-}
-.cb-project-switcher > span { display: none; }
-.cb-project-switcher > .ico { flex: none; inline-size: var(--theme-space-12); block-size: var(--theme-space-12); }
-/* Keep 360px for the controls and activity, plus 8px of space and 64px of title. */
-@media (width >= 432px) {
-  .cb-member-bar:has(> :is(.cb-window-title, .cb-project-switcher):not([hidden])) {
-    grid-template-columns: minmax(0, 7fr) 1fr minmax(var(--theme-member-task-overlay-min), 2fr) fit-content(min(240px, 100vw - 360px));
-  }
-  .cb-project-switcher > span { display: block; min-inline-size: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .cb-window-title:not([hidden]) {
-    display: block; grid-column: 4; min-inline-size: 0; margin-inline-start: var(--theme-space-8);
-    color: var(--theme-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: none;
-  }
-}
 @media (width <= 480px) {
   /* Use the gap before the task column without moving the member strip. */
   .cb-member-bar span.cb-member-task { gap: var(--theme-space-4); }
