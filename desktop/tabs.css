@@ -168,3 +168,5 @@
 #hide-tabs[hidden] { display: none; }
 #hide-tabs:disabled { opacity: .4; }
 #hide-tabs::before { margin: 4px 0 0; transform: rotate(225deg); }
+/* The first tab starts after the page's rail, and its name stands above the first member. On macOS it is after it already. */
+:root:not([data-window-controls="left"]) #hide-tabs { margin-inline-end: 16px; }
