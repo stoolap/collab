@@ -34,6 +34,7 @@ use crate::runtime::member::{self as member_types, AgentEvent, RecordedPatch, pe
 use crate::runtime::{server, wake, worktree};
 use crate::store::{self, HeldKind, Paid, Refusal};
 use crate::text::{md, secrets};
+pub(crate) use auto_effort::{AUTO_HINT, effort_on, effort_said};
 use help::COMMANDS;
 pub(crate) use key::{KeyCode, KeyEvent, KeyModifiers};
 use prompt::Prompt;
@@ -1306,12 +1307,6 @@ const EFFORTS: [&str; 6] = ["low", "medium", "high", "xhigh", "max", "default"];
 
 pub(crate) fn efforts_for(kind: harness::Kind) -> &'static [&'static str] {
     kind.features().efforts.unwrap_or(&EFFORTS)
-}
-
-/// The steps of Tern's Members effort control: default first, then least to most.
-fn effort_steps(kind: harness::Kind) -> impl Iterator<Item = &'static str> {
-    let efforts = efforts_for(kind);
-    std::iter::once("default").chain(efforts[..efforts.len() - 1].iter().copied())
 }
 
 pub(crate) fn members_effort_label<'a>(kind: harness::Kind, effort: &'a str, claude_default: &'a str) -> &'a str {

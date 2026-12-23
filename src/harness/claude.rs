@@ -434,15 +434,17 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         let _ = tx.send((ix, AgentEvent::Notice(session_env::large(l.name, dir, n))));
     }
     let (cmd, prompt, blocked) = member(l)?;
+    let gone = Arc::<AtomicBool>::default();
+    // before it can connect
+    if let Some(hub) = l.hub {
+        hub.set_program(l.name, gone.clone());
+    }
     let (child, stdin, stdout) = super::spawn(cmd, l, "claude")?;
     let _ = tx.send((ix, AgentEvent::ProjectSettings(blocked)));
     let moves = l.hub.map(|hub| hub.moves.clone()).unwrap_or_default();
     let forward = l.hub.map(|hub| hub.personal_mcp.clone()).unwrap_or_default();
     let mut proc = Claude::with_state(child, stdin, l.name, moves.clone(), forward.clone())?;
-    // before it connects
-    if let Some(hub) = l.hub {
-        hub.set_program(l.name, proc.gone.clone());
-    }
+    proc.gone = gone;
     let mut status = Command::new(crate::platform::paths::claude());
     if blocked.is_some() {
         // Do not report an auth source from project settings the member is

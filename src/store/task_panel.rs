@@ -18,7 +18,7 @@ use super::*;
 
 const SUMMARY: &str = "SELECT t.id, t.title, t.status, t.owner, t.reviewer, t.parent, w.target_task, w.question, t.no_commit, \
     t.status IN ('review', 'done') AND t.check_commands IS NOT NULL AND t.check_passed IS NOT TRUE AND t.check_sha IS NOT NULL, \
-    w.reply, CASE WHEN w.reply IS NOT NULL THEN t.author END \
+    w.reply, CASE WHEN w.reply IS NOT NULL THEN t.author END, t.accept \
     FROM tasks t LEFT JOIN task_waits w ON w.task = t.id";
 
 const EVENT_COLUMNS: &str = "id, at, kind, step, COALESCE(actor, CASE WHEN author <> 'collab' THEN author END)";
@@ -63,6 +63,7 @@ pub struct PanelTask {
     pub sent_back: bool,
     pub findings: Option<usize>,
     pub waiting_plan: Option<i64>,
+    pub effort: TaskEffort,
 }
 
 pub struct PanelTasks {
@@ -79,6 +80,8 @@ pub struct PanelTaskDetail {
     pub commit: Option<String>,
     pub note: Option<String>,
     pub handoff: Option<String>,
+    /// Who set its effort last; none when it has no effort.
+    pub effort_by: Option<String>,
     pub accept: String,
     pub passed_commands: Vec<String>,
     pub parts: Vec<PanelTask>,
@@ -141,6 +144,7 @@ impl PanelTask {
             sent_back: false,
             findings: None,
             waiting_plan: None,
+            effort: task_effort(text(row, 12)),
         }
     }
 }
@@ -297,7 +301,7 @@ impl Session {
         let mut history = Vec::new();
         let mut events = self.db.query(
             &format!(
-                "SELECT {EVENT_COLUMNS}, CASE WHEN step IN ('task.edit', 'task.rename', 'task.accept', 'drop.drop', 'drop.reopen') THEN body END, sha \
+                "SELECT {EVENT_COLUMNS}, CASE WHEN step IN ('task.edit', 'task.rename', 'task.accept', 'task.effort', 'drop.drop', 'drop.reopen') THEN body END, sha \
                 FROM messages WHERE task = $1 ORDER BY id DESC LIMIT 50"
             ),
             (id,),
@@ -316,9 +320,15 @@ impl Session {
             self.db.query("SELECT task, name, value, unit, author, note FROM metrics WHERE task = $1 AND NOT (name = 'cost_part' AND author = 'collab') ORDER BY name, id", (id,))?,
             &mut measurements,
         )?;
+        let author = text(row, 0);
+        let effort_by = match task.effort {
+            Some(_) => Some(self.effort_setter(id)?.unwrap_or_else(|| author.to_owned())),
+            None => None,
+        };
         Ok(Some(PanelTaskDetail {
             task,
-            author: text(row, 0).to_owned(),
+            effort_by,
+            author: author.to_owned(),
             source,
             pr: row.get(1).and_then(Value::as_int64),
             commit: opt_text(row, 2),

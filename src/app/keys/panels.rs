@@ -242,8 +242,8 @@ impl App {
             && let Some(i) =
                 self.agents.iter().position(|a| !a.removed && Some(&a.name) == self.crew.as_ref()).or_else(|| self.agents.iter().position(|a| !a.removed))
         {
-            let steps: Vec<&str> = effort_steps(self.agents[i].harness).collect();
-            let at = steps.iter().position(|e| *e == self.agents[i].effort.as_deref().unwrap_or("default")).unwrap_or(0);
+            let steps = self.effort_steps(i);
+            let at = steps.iter().position(|e| *e == effort_on(&self.agents[i])).unwrap_or(0);
             let to = if k.code == KeyCode::Left { at.saturating_sub(1) } else { (at + 1).min(steps.len() - 1) };
             self.on_msg(tsp::Msg::SetEffort(i, steps[to].to_owned()));
             return true;
@@ -259,8 +259,8 @@ impl App {
                 self.panel = None;
                 return true;
             };
-            let levels = efforts_for(self.agents[i].harness);
-            let effort = levels.iter().position(|e| *e == self.agents[i].effort.as_deref().unwrap_or("default")).unwrap_or(0);
+            let efforts = self.efforts_of(i);
+            let effort = efforts.iter().position(|e| *e == effort_on(&self.agents[i])).unwrap_or(0);
             match k.code {
                 KeyCode::Tab | KeyCode::BackTab => {
                     let to = if k.code == KeyCode::Tab { (picked + 1) % members.len() } else { (picked + members.len() - 1) % members.len() };
@@ -276,8 +276,8 @@ impl App {
                     }
                 }
                 KeyCode::Left | KeyCode::Right => {
-                    let to = if k.code == KeyCode::Left { effort.saturating_sub(1) } else { (effort + 1).min(levels.len() - 1) };
-                    self.on_msg(tsp::Msg::SetEffort(i, levels[to].to_owned()));
+                    let to = if k.code == KeyCode::Left { effort.saturating_sub(1) } else { (effort + 1).min(efforts.len() - 1) };
+                    self.on_msg(tsp::Msg::SetEffort(i, efforts[to].to_owned()));
                 }
                 KeyCode::Char('r') if !ctrl => {
                     let on = ROLES.iter().position(|&r| r == self.hub.role(&self.agents[i].name)).unwrap_or(0);
@@ -322,9 +322,11 @@ impl App {
             && let Some((open @ (Panel::Model(i) | Panel::Effort(i) | Panel::Rewind(i)), at)) = self.panel
         {
             let turns = self.agents[i].turns.len();
+            // read once: a refresh of the plan's models can take `auto` away
+            let efforts = if matches!(open, Panel::Effort(_)) { self.efforts_of(i) } else { Vec::new() };
             let rows = match open {
                 Panel::Model(_) => self.picker_models().count(),
-                Panel::Effort(_) => efforts_for(self.agents[i].harness).len(),
+                Panel::Effort(_) => efforts.len(),
                 _ => turns,
             };
             let at = match (open, self.rewind_ask) {
@@ -344,7 +346,7 @@ impl App {
                 KeyCode::Enter if rows > 0 => {
                     let m = match open {
                         Panel::Model(_) => tsp::Msg::Model(self.picker_models().nth(at).map_or_else(|| "default".into(), |(model, _)| model)),
-                        Panel::Effort(_) => tsp::Msg::Effort(efforts_for(self.agents[i].harness)[at].to_owned()),
+                        Panel::Effort(_) => tsp::Msg::Effort(efforts[at].to_owned()),
                         // the first Enter asks, as tern's confirm strip does
                         // the one it asked about, whatever came in since
                         _ if let Some((k, _)) = self.rewind_ask => tsp::Msg::Rewind(k.to_string()),

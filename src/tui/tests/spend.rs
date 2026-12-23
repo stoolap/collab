@@ -1613,7 +1613,7 @@ fn an_api_member_s_terminal_card_has_its_known_model_s_share() {
         a.model = Some(model.into());
         a.context = 23_000;
     }
-    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(110, 30)).unwrap();
     let mut card = |app: &mut App, who: &str| {
         (app.crew, app.panel) = (Some(who.into()), Some((Panel::Members, 0)));
         term.draw(|f| app.draw(f)).unwrap();

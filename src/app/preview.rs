@@ -241,8 +241,11 @@ pub(crate) fn staged(scene: &str) -> io::Result<App> {
             if scene == "tasks" {
                 let mut title = String::new();
                 // task 3 is a part of task 2
-                for (t, parent) in [("Task panel: the board row is a short summary; Ctrl+T opens every task in full", None), ("Docs: the panel", Some(2))] {
-                    app.hub.add_task(t, "claude", parent, &[], i64::MAX, &mut title).map_err(io::Error::other)?;
+                for (t, parent, effort) in [
+                    ("Task panel: the board row is a short summary; Ctrl+T opens every task in full", None, "effort: high"),
+                    ("Docs: the panel", Some(2), "effort: low"),
+                ] {
+                    app.hub.add_task(t, "claude", parent, &[effort], i64::MAX, &mut title).map_err(io::Error::other)?;
                 }
                 app.hub
                     .write(|s| -> stoolap::Result<()> {
@@ -259,6 +262,8 @@ pub(crate) fn staged(scene: &str) -> io::Result<App> {
                 app.panel = Some((Panel::Tasks, 0));
             }
             if scene == "members" {
+                let a = &mut app.agents[0];
+                (a.model, a.auto_effort, a.effort, a.effort_task) = (Some("opus".into()), true, Some("high".into()), Some(1));
                 app.panel = Some((Panel::Members, 0));
             }
             // My messages, its list or bob's post read in it

@@ -21,7 +21,55 @@ use super::*;
 #[cfg(test)]
 mod tests;
 
+/// What `auto` does, beside the choices that have it.
+pub(crate) const AUTO_HINT: &str = "auto: its task's effort, else the model's default";
+
+/// The choice member `a` is on.
+pub(crate) fn effort_on(a: &Agent) -> &str {
+    if a.auto_effort { "auto" } else { a.effort.as_deref().unwrap_or("default") }
+}
+
+/// Its effort in words: "high", or "auto · high · #12" with the task that
+/// sets it; "auto" alone when no task does.
+pub(crate) fn effort_said(a: &Agent) -> String {
+    match (a.effort_task, a.effort.as_deref()) {
+        (Some(task), Some(effort)) if a.auto_effort => format!("auto · {effort} · #{task}"),
+        _ => effort_on(a).to_owned(),
+    }
+}
+
 impl App {
+    /// The effort choices of member `i`, least first, then its default, then
+    /// `auto` where it can go on or is on.
+    pub(crate) fn efforts_of(&self, i: usize) -> Vec<&'static str> {
+        let auto = (self.agents[i].auto_effort || self.takes_auto_effort(i).is_ok()).then_some("auto");
+        efforts_for(self.agents[i].harness).iter().copied().chain(auto).collect()
+    }
+
+    /// The steps of Tern's Members effort control: `auto` and the default
+    /// first, then least to most.
+    pub(super) fn effort_steps(&self, i: usize) -> Vec<&'static str> {
+        let mut steps = self.efforts_of(i);
+        let levels = efforts_for(self.agents[i].harness).len() - 1;
+        steps[levels..].reverse();
+        steps.rotate_left(levels);
+        steps
+    }
+
+    /// What choice `e` of member `i` says beside its name in the /effort picker.
+    pub(crate) fn effort_detail(&self, i: usize, e: &str) -> String {
+        match e {
+            "default" => members_effort_label(self.agents[i].harness, e, "Claude Code's own").to_owned(),
+            "auto" => AUTO_HINT.trim_start_matches("auto: ").to_owned(),
+            _ => String::new(),
+        }
+    }
+
+    /// Member `i` goes on choice `e` of `efforts_of`.
+    pub(super) fn pick_effort(&mut self, i: usize, e: &str) {
+        if e == "auto" { self.set_auto_effort(i) } else { self.set_effort(i, e) }
+    }
+
     /// Whether an effort change keeps the prompt cache of member `i`; none:
     /// its model is not known yet.
     fn effort_keeps_cache(&self, i: usize) -> Option<bool> {
@@ -70,7 +118,7 @@ impl App {
         }
         let now = self.agents[i].effort.as_deref().unwrap_or("default");
         self.command_reply(format!(
-            "@{name}: effort auto is on. It works at the effort of the task it holds, and at its default when that task has none. Now: {now}."
+            "@{name}: effort auto is on. It works at the effort of the task it holds, and at the model's default when that task has none. Now: {now}."
         ));
     }
 
@@ -84,11 +132,11 @@ impl App {
             if !on(&self.agents[i]) {
                 continue;
             }
-            let effort = if self.effort_keeps_cache(i) == Some(false) {
-                None
+            let (task, effort) = if self.effort_keeps_cache(i) == Some(false) {
+                (None, None)
             } else {
                 match self.hub.read(|s| s.member_effort(&self.agents[i].name)) {
-                    Ok(effort) => effort,
+                    Ok(set) => set.unzip(),
                     Err(e) => {
                         crate::log!("collab: reading the effort of @{}'s task: {e}", self.agents[i].name);
                         continue;
@@ -96,6 +144,7 @@ impl App {
                 }
             };
             let a = &mut self.agents[i];
+            a.effort_task = task;
             if a.effort.as_deref() != effort
                 && let Err(e) = a.set_effort(effort.map(str::to_owned))
             {

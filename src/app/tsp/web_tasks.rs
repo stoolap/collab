@@ -15,7 +15,7 @@
 use super::*;
 use crate::app::commands::task_criteria;
 use crate::runtime::hub::{PersonTaskChange, Posted, person_task_actions};
-use crate::store::{PanelTask, PanelTaskDetail, PanelTaskEvent, PanelTaskStage as Stage, PanelTasks, PrWaits};
+use crate::store::{PanelTask, PanelTaskDetail, PanelTaskEvent, PanelTaskStage as Stage, PanelTasks, PrWaits, changed_effort, task_effort};
 use crate::text::secrets::{mask, mask_lines};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -127,6 +127,16 @@ fn history_verb(key: &str) -> Option<&'static str> {
     })
 }
 
+/// What an effort change did, and its level or levels: "default" is no level
+/// of a task, so a first level and a removed one stand alone.
+fn effort_words(change: &str) -> (&'static str, &str) {
+    match change.split_once(" → ") {
+        Some(("default", to)) => ("set", to),
+        Some((from, "default")) => ("removed", from),
+        _ => ("changed", change),
+    }
+}
+
 fn history_row(event: &PanelTaskEvent, task: &PanelTaskDetail, human: &str) -> Value {
     let step = event.step.as_deref().unwrap_or(&event.kind);
     let mut row = json!({"id":event.id,"at":event.at,"actor":event.actor,"step":step});
@@ -136,7 +146,11 @@ fn history_row(event: &PanelTaskEvent, task: &PanelTaskDetail, human: &str) -> V
         "check" | "merge" | "scratch" => "collab",
         _ => event.actor.as_deref().unwrap_or("collab"),
     };
-    if let Some(verb) = history_verb(key) {
+    let effort = event.body.as_deref().and_then(changed_effort).map(effort_words);
+    if let (Some((did, levels)), "task.effort") = (effort, key) {
+        row["sentence"] = json!(mask(&format!("{actor} {did} the effort")));
+        row["detail"] = json!(levels);
+    } else if let Some(verb) = history_verb(key) {
         let from = if key == "task" && task.source.is_some() { " from" } else { "" };
         row["sentence"] = json!(mask(&format!("{actor} {verb}{from}")));
     }
@@ -148,17 +162,26 @@ fn history_row(event: &PanelTaskEvent, task: &PanelTaskDetail, human: &str) -> V
     if let Some(reference) = reference {
         row["ref"] = json!(reference);
     }
-    if let Some(body) = event.body.as_deref().filter(|_| event.actor.as_deref() == Some(human)) {
+    if let Some(body) = event.body.as_deref() {
+        let own = event.actor.as_deref() == Some(human);
         let detail = match key {
-            "task.edit" | "task.rename" | "task.accept" => body.split_once('\n').map(|(_, rest)| rest),
-            "drop.drop" | "drop.reopen" => {
+            "task.edit" | "task.rename" | "task.accept" => {
+                // a member's other words are in the stream; an effort change
+                // is the first line of the rest
+                let effort = effort.map(|(did, levels)| format!("Effort {did}: {levels}"));
+                let before = 1 + usize::from(effort.is_some());
+                let rest = body.splitn(before + 1, '\n').nth(before).filter(|_| own);
+                let lines: Vec<&str> = effort.as_deref().into_iter().chain(rest).collect();
+                (!lines.is_empty()).then(|| lines.join("\n"))
+            }
+            "drop.drop" | "drop.reopen" if own => {
                 let verb = if key == "drop.drop" { "dropped" } else { "reopened" };
-                body.lines().next().and_then(|line| line.strip_prefix(&format!("@{human} {verb} task {} ", task.task.id)))
+                body.lines().next().and_then(|line| line.strip_prefix(&format!("@{human} {verb} task {} ", task.task.id))).map(str::to_owned)
             }
             _ => None,
         };
         if let Some(detail) = detail {
-            row["detail"] = json!(mask(detail));
+            row["detail"] = json!(mask(&detail));
         }
     }
     row
@@ -201,7 +224,7 @@ fn action_id(action: &tern_sdk::wire::Action) -> i64 {
 }
 
 impl App {
-    pub(super) fn web_tasks_panel(&self, board: &str) -> Node<Msg> {
+    pub(in crate::app) fn web_tasks_panel(&self, board: &str) -> Node<Msg> {
         let screen = &self.surface.screen;
         let mut cache = self.surface.web_tasks.borrow_mut();
         let mut body = ui::col()
@@ -332,7 +355,7 @@ impl App {
         let mut row = json!({ "id":task.id, "title":mask(&task.title), "parent":task.parent,
             "state":state, "since":task.state_since, "owner":task.owner.as_deref().map(assignee), "reviewer":task.reviewer.as_deref().map(assignee),
             "wait":task.waits_for, "question":question, "plan":waiting_plan, "needsYou":needs_review || waiting_plan.is_some() || question.is_some(),
-            "sentBack":task.sent_back, "findings":task.findings, "progress":progress, "note":note });
+            "sentBack":task.sent_back, "findings":task.findings, "progress":progress, "note":note, "effort":task.effort });
         if let Some(reply) = task.held_reply {
             row["heldReply"] = json!(reply);
             if let Some(author) = task.release_author.as_deref().filter(|name| self.agents.iter().any(|a| !a.removed && a.name == *name)) {
@@ -384,6 +407,8 @@ impl App {
             .accept
             .lines()
             .zip(masked_lines)
+            // its effort has its own line
+            .filter(|(line, _)| task_effort(line).is_none())
             .map(|(line, safe)| json!({"line":safe,"passed":detail.passed_commands.iter().any(|passed| passed == line)}))
             .collect::<Vec<_>>();
         let history = detail.history.iter().map(|event| history_row(event, detail, &self.opts.human)).collect::<Vec<_>>();
@@ -391,7 +416,7 @@ impl App {
         let measurements = detail.measurements.iter().filter(|m| visible_metric(&m.name)).map(measure).collect::<Vec<_>>();
         let branch = task.owner.as_ref().and_then(|owner| self.branches.get(owner).map(|(ahead, _)| json!({"name":format!("collab/{owner}"),"ahead":ahead})));
         let owner_role = task.owner.as_deref().and_then(|owner| self.hub.role(owner)).map(|role| role.name());
-        let mut value = json!({ "row":self.web_task_row(task,None,&detail.measurements,waits), "author":detail.author, "role":owner_role, "source":detail.source, "pr":detail.pr, "branch":branch,
+        let mut value = json!({ "row":self.web_task_row(task,None,&detail.measurements,waits), "author":detail.author, "role":owner_role, "effortBy":detail.effort_by, "source":detail.source, "pr":detail.pr, "branch":branch,
             "commit":detail.commit, "note":detail.note.as_deref().map(mask), "handoff":detail.handoff.as_deref().map(mask),
             "added":task.stages.get(&Stage::Added), "stages":stages,"accept":criteria,"parts":parts,"history":history,
             "earlier":detail.earlier,"measurements":measurements,"actions":actions,"editTitle":edit_title,"editAccept":edit_accept });

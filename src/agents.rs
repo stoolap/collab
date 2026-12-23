@@ -235,6 +235,8 @@ pub struct Agent {
     pub effort: Option<String>,
     /// `/effort @name auto`: collab sets `effort` by the task it holds.
     pub auto_effort: bool,
+    /// The task that sets `effort` on `auto`.
+    pub effort_task: Option<i64>,
     /// The effort its turn runs at, for a program that takes a new one in a
     /// turn only with a message.
     turn_effort: Option<String>,
@@ -366,6 +368,7 @@ impl Agent {
             model: None,
             effort: None,
             auto_effort: false,
+            effort_task: None,
             turn_effort: None,
             speed: None,
             speed_due: false,

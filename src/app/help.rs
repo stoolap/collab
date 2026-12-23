@@ -97,7 +97,11 @@ pub(super) const COMMAND_GROUPS: &[(&str, &str, &[Command])] = &[
         "Manage members, their models and their conversations.",
         &[
             (2, "/model @name M", words("Switch a member's model", "/model @name lists its choices.")),
-            (21, "/effort @name L", words("Set how hard a member thinks", "low, medium, high, xhigh, max or default")),
+            (
+                21,
+                "/effort @name L",
+                words("Set how hard a member thinks", "low, medium, high, xhigh, max, default or auto. auto: its task's effort, else the model's default."),
+            ),
             (40, "/fast @name", words("Turn a member's fast mode on or off", "The same model, faster, at a higher price. Claude Code or OpenAI.")),
             (41, "/ultrafast @name", words("Turn a member's ultrafast mode on or off", "Faster than fast, at a higher price. OpenAI only.")),
             (22, "/role @name R", words("Set a member's role", "Writer, reviewer, advisor or none. Members window: r.")),

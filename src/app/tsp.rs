@@ -25,7 +25,8 @@ use tern_sdk::ui::{self, Side, Span, Tone, View};
 use tern_sdk::{Input, Key, Node, Options, Session, SurfaceOptions, wire::Event, wire::RevealAt, wire::feature};
 
 use super::key::{KeyCode, KeyEvent, KeyModifiers};
-use super::{App, AskState, Ev, Filter, Kind, Mark, Panel, ToolState, activity, board_item, cut, part_of, poll_item, screen_activity, setup, stale};
+use super::{AUTO_HINT, App, AskState, Ev, Filter, Kind, Mark, Panel, ToolState};
+use super::{activity, board_item, cut, effort_on, effort_said, part_of, poll_item, screen_activity, setup, stale};
 use crate::agents::{Agent, Status, ToolStyle};
 use crate::runtime::member::{Job, sign_in::Provider};
 
@@ -62,7 +63,7 @@ mod view;
 mod web_performance;
 mod web_screen;
 mod web_tape;
-mod web_tasks;
+pub(super) mod web_tasks;
 use cards::*;
 pub(super) use cards::{buttons_row, choice_card, choice_footer};
 pub use web_screen::WebScreenInbox;

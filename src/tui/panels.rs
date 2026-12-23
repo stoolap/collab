@@ -994,11 +994,11 @@ impl TerminalApp {
         // its effort a bar filled up to its level, the levels under it, each
         // STEP wide; default leaves the bar empty
         const STEP: usize = 8;
-        let efforts = efforts_for(a.harness);
-        let levels = efforts.len() - 1;
+        let (efforts, choice) = (self.efforts_of(i), effort_on(a));
+        let levels = efforts_for(a.harness).len() - 1;
         let on = efforts.iter().position(|&e| e == effort).filter(|&n| n < levels).map_or(0, |n| n + 1);
         let cyan = Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD);
-        let what = super::members_effort_label(a.harness, effort, "default · Claude Code's own");
+        let what = if a.auto_effort { effort_said(a) } else { super::members_effort_label(a.harness, effort, "default · Claude Code's own").to_owned() };
         rows.push(Line::raw(""));
         rows.push(Line::from(vec![Span::styled(" Effort  ", dim), Span::styled(what, cyan), Span::styled(speed, cyan)]));
         rows.push(Line::from(vec![
@@ -1008,10 +1008,17 @@ impl TerminalApp {
         ]));
         let bar_row = rows.len() - 1;
         let mut names_row = vec![Span::raw(" ")];
-        for &e in efforts {
-            names_row.push(Span::styled(format!("{e:<STEP$}"), if e == effort { cyan } else { dim }));
+        for &e in &efforts {
+            names_row.push(Span::styled(format!("{e:<STEP$}"), if e == choice { cyan } else { dim }));
+        }
+        // one blank after the last: more take the facts' room
+        if let Some(last) = names_row.last_mut() {
+            last.content = format!("{} ", last.content.trim_end()).into();
         }
         rows.push(Line::from(names_row));
+        if efforts.contains(&"auto") {
+            rows.push(Line::styled(format!(" {AUTO_HINT}"), dim));
+        }
         // its role, picked as its effort; none: collab picks as before
         let role = self.hub.role(&a.name);
         rows.push(Line::raw(""));
@@ -1042,7 +1049,7 @@ impl TerminalApp {
         f.render_widget(Clear, area);
         let inner = block.inner(area);
         f.render_widget(block, area);
-        let [rail, models, facts_area] = Layout::horizontal([Constraint::Length(rail_w), Constraint::Length(models_w), Constraint::Min(10)]).areas(inner);
+        let [rail, models, facts_area] = Layout::horizontal([Constraint::Length(rail_w), Constraint::Length(models_w), Constraint::Min(9)]).areas(inner);
         self.paint_panel(f, rail, names, Some(Block::default().borders(Borders::RIGHT).border_style(dim)), 0, false);
         let height = usize::from(models.height);
         let top = at.saturating_sub(height.saturating_sub(1));
@@ -1111,16 +1118,16 @@ impl TerminalApp {
                 (format!(" Model · @{} ", a.name), sub, rows)
             }
             Panel::Effort(_) => {
-                let on = a.effort.as_deref().unwrap_or("default");
-                let efforts = efforts_for(a.harness);
-                let levels = efforts.len() - 1;
-                let rows = efforts
+                let on = effort_on(a);
+                let levels = efforts_for(a.harness).len() - 1;
+                let rows = self
+                    .efforts_of(i)
                     .iter()
                     .enumerate()
                     .map(|(n, &e)| {
-                        // a bar of its depth; default none
-                        let bar = if e == "default" { String::new() } else { format!("{:<8}", "▮".repeat((n + 1) * 8 / levels)) };
-                        let mut detail = if e == "default" { members_effort_label(a.harness, e, "Claude Code's own").to_owned() } else { String::new() };
+                        // a bar of its depth; default and auto none
+                        let bar = if n >= levels { String::new() } else { format!("{:<8}", "▮".repeat((n + 1) * 8 / levels)) };
+                        let mut detail = self.effort_detail(i, e);
                         if e == on {
                             detail = if detail.is_empty() { "now".into() } else { format!("{detail} · now") };
                         }

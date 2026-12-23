@@ -97,7 +97,7 @@ function TaskRow({ row, now, indent, target, open }: { row: Row; now: number; in
       <span className="cb-task-line"><State row={row} />{progress.length === 2 && <span className="cb-task-progress">
         <span aria-hidden="true" style={{ "--cb-task-progress": `${100 * Number(progress[0]) / Number(progress[1])}%` } as CSSProperties} />{progress.join(" of ")} parts</span>}
         <Person value={row.owner} />{object(row.reviewer) && row.state === "review" && <>→ <Person value={row.reviewer} /></>}
-        {age(row.since, now) && <span>{age(row.since, now)}</span>}</span>
+        {age(row.since, now) && <span>{age(row.since, now)}</span>}{text(row.effort) && <span>effort {text(row.effort)}</span>}</span>
       {!!row.heldReply && <span className="cb-task-note">{releaseBy(row)}</span>}
       {!!text(row.note) && <span className="cb-task-note">{text(row.note)}</span>}
     </span>
@@ -258,7 +258,8 @@ function TaskDetail({ detail, row, now, go, renderRow }: { detail: Row; row: Row
   const panels = [
     ["Owner", object(row.owner) && <Person value={row.owner} role={text(detail.role)} />],
     ["Reviewer", object(row.reviewer) && <Person value={row.reviewer} />],
-    ["Added by", (text(detail.author) || source !== undefined) && <>{text(detail.author)}{source !== undefined && `${text(detail.author) ? " · " : ""}from #${source}`}</>],
+    ["Effort", text(row.effort) && [text(row.effort), text(detail.effortBy)].filter(Boolean).join(" · ")],
+    ["Added by",(text(detail.author) || source !== undefined) && <>{text(detail.author)}{source !== undefined && `${text(detail.author) ? " · " : ""}from #${source}`}</>],
     ["Part of", number(row.parent) !== undefined && `#${row.parent}`],
     ["Branch", branch && !(final && number(branch.ahead) === 0) && <><code>{text(branch.name)}</code> · {number(branch.ahead)} commits ahead</>],
     ["Commit", commit && <code>{commit.slice(0, 7)}</code>],

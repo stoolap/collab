@@ -366,7 +366,7 @@ fn a_claimed_tasks_effort_is_in_the_next_request_of_the_turn() {
     let live = f.own.live.clone();
     let app = std::thread::spawn(move || {
         let claimed = claims.recv().unwrap();
-        live.set_effort(hub.read(|s| s.member_effort(&claimed.member)).unwrap());
+        live.set_effort(hub.read(|s| s.member_effort(&claimed.member)).unwrap().map(|(_, effort)| effort));
         claimed.told.send(()).unwrap();
     });
     f.run(SOL, None, Some("one"));

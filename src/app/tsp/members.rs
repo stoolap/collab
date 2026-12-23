@@ -789,7 +789,7 @@ impl App {
     /// of its state; the picked one's models as rows, the one it runs on
     /// checked; in the preview its effort and role above its member row.
     /// A click switches at once.
-    pub(super) fn members_picker(&self) -> Node<Msg> {
+    pub(in crate::app) fn members_picker(&self) -> Node<Msg> {
         use ui::{PickerItem, Scope};
         let members = self.urgent_members();
         let picked = members.iter().find(|(_, a, _)| Some(&a.name) == self.crew.as_ref()).or_else(|| members.iter().min_by_key(|(i, _, _)| i)).copied();
@@ -849,13 +849,14 @@ impl App {
             })
             .collect();
         let own_effort = super::super::efforts_for(a.harness).len() < 2;
-        let mut effort_head = vec![ui::span("Effort · ").style(ui::Token::Muted), ui::span(effort).style(ui::Token::Strong)];
+        let mut effort_head = vec![ui::span("Effort · ").style(ui::Token::Muted), ui::span(effort_said(a)).style(ui::Token::Strong)];
         if let Some(speed) = a.speed {
             effort_head.extend([ui::span(" · ").style(ui::Token::Muted), ui::span(speed.name()).style(ui::Token::Strong)]);
         }
         let effort_head = ui::text(effort_head);
         let mut efforts = ui::buttons().key("effort").variant(ui::ButtonsVariant::Joined).size(ui::ButtonSize::Sm).label("Effort");
-        for step in super::super::effort_steps(a.harness) {
+        let (steps, on) = (self.effort_steps(i), effort_on(a));
+        for &step in &steps {
             let tone = match step {
                 "low" => ui::Tone::Info,
                 "medium" => ui::Tone::Success,
@@ -865,7 +866,7 @@ impl App {
                 _ => ui::Tone::Neutral,
             };
             let button =
-                ui::button(step).key(step).role("collab.effort-step").variant(ui::ButtonVariant::Quiet).size(ui::ButtonSize::Sm).tone(tone).on(step == effort);
+                ui::button(step).key(step).role("collab.effort-step").variant(ui::ButtonVariant::Quiet).size(ui::ButtonSize::Sm).tone(tone).on(step == on);
             efforts = efforts.child(if own_effort { button.disabled(true) } else { button.on_click(Msg::SetEffort(i, step.to_owned())) });
         }
         let mut effort_group = ui::col().key("effort-group").child(effort_head).child(efforts);
@@ -877,6 +878,9 @@ impl App {
                 named.trim_start_matches("default · ").to_owned()
             };
             effort_group = effort_group.child(ui::text(vec![ui::span(note).style(ui::Token::Muted)]));
+        }
+        if steps.contains(&"auto") {
+            effort_group = effort_group.child(ui::text(vec![ui::span(AUTO_HINT).style(ui::Token::Muted)]).key("auto-hint"));
         }
         let role = self.hub.role(&a.name);
         let roles = super::super::ROLES.into_iter().fold(
@@ -917,22 +921,22 @@ impl App {
     pub(super) fn effort_picker(&self, i: usize) -> Node<Msg> {
         use ui::{PickerColumn, PickerItem};
         let a = &self.agents[i];
-        let on = a.effort.as_deref().unwrap_or("default");
-        let efforts = super::super::efforts_for(a.harness);
-        let levels = efforts.len() - 1;
-        let items: Vec<PickerItem> = efforts
+        let on = effort_on(a);
+        let levels = super::super::efforts_for(a.harness).len() - 1;
+        let items: Vec<PickerItem> = self
+            .efforts_of(i)
             .iter()
             .enumerate()
             .map(|(n, &e)| {
                 let mut item = PickerItem::new(e, e);
-                let mut detail = if e == "default" { super::super::members_effort_label(a.harness, e, "Claude Code's own").to_owned() } else { String::new() };
+                let mut detail = self.effort_detail(i, e);
                 if e == on {
                     detail = if detail.is_empty() { "now".into() } else { format!("{detail} · now") };
                 }
                 if !detail.is_empty() {
                     item.detail = Some(detail.into());
                 }
-                if e != "default" {
+                if n < levels {
                     item.facts.insert("depth".into(), ((n + 1) as f64 / levels as f64).into());
                 }
                 item.icon = Some(if e == on { "check" } else { "brain" }.into());

@@ -616,21 +616,18 @@ impl App {
         let mut words = rest.split_whitespace();
         let name = words.next().unwrap_or_default().trim_start_matches('@');
         let Some(i) = agents::find(&self.agents, name).filter(|&i| !self.agents[i].removed) else {
-            return self.command_reply(format!("/effort @name LEVEL: one of {}", EFFORTS.join(", ")));
+            return self.command_reply(format!("/effort @name LEVEL: one of {}, auto", EFFORTS.join(", ")));
         };
-        let levels = efforts_for(self.agents[i].harness);
+        let efforts = self.efforts_of(i);
         match words.next() {
             Some("auto") => self.set_auto_effort(i),
             None => {
-                let on = self.agents[i].effort.as_deref().unwrap_or("default");
-                let at = if self.tern { 0 } else { levels.iter().position(|e| *e == on).unwrap_or(0) };
+                let on = effort_on(&self.agents[i]);
+                let at = if self.tern { 0 } else { efforts.iter().position(|e| *e == on).unwrap_or(0) };
                 self.panel = Some((Panel::Effort(i), at as u16));
             }
-            Some(e) if levels.contains(&e) => self.set_effort(i, e),
-            Some(e) => {
-                let auto = if self.takes_auto_effort(i).is_ok() { ", auto" } else { "" };
-                self.command_reply(format!("/effort @{name} {e}: not one of {}{auto}", levels.join(", ")));
-            }
+            Some(e) if efforts.contains(&e) => self.set_effort(i, e),
+            Some(e) => self.command_reply(format!("/effort @{name} {e}: not one of {}", efforts.join(", "))),
         }
     }
 

@@ -71,8 +71,8 @@ export async function verifyTasksPanel({ evaluate, send, capture, shots }, { cli
   const list = [
     { id: 1, title: "Keep the project’s reading position when a note arrives", state: "work", needsYou: true, plan: 81, owner: cedar, since: at },
     { id: 2, title: "Design the grouped Tasks panel", state: "work", progress: [1, 4], owner: cedar, since: at },
-    { id: 3, parent: 2, title: "Show the steps that already finished", state: "work", owner: cedar, since: at, note: "q6 12.5 → 7.25 ms (3)" },
-    { id: 4, parent: 2, title: "Measure the quiet state", state: "open", wait: 3 },
+    { id: 3, parent: 2, title: "Show the steps that already finished", state: "work", owner: cedar, since: at, note: "q6 12.5 → 7.25 ms (3)", effort: "high" },
+    { id: 4, parent: 2, title: "Measure the quiet state", state: "open", wait: 3, effort: "low" },
     { id: 5, parent: 2, title: "Build the task reader", state: "open", since: at },
     { id: 6, title: "Keep the panel aligned on a narrow screen", state: "review", owner: cedar, reviewer: pine, since: at },
     { id: 8, title: "Check the task commands", state: "check", owner: pine, since: at },
@@ -91,7 +91,7 @@ export async function verifyTasksPanel({ evaluate, send, capture, shots }, { cli
     { id: 8, title: "Publish the reader guide", state: "open", wait: 3, prWait: "PR #73 merged a different commit" },
   ];
   const detail = row => ({
-    row, added: at - 780, author: "maple", source: 181, role: "writer", branch: { name: "collab/cedar", ahead: row.state === "merged" ? 0 : 2 },
+    row, added: at - 780, author: "maple", effortBy: row.effort && "maple", source: 181, role: "writer", branch: { name: "collab/cedar", ahead: row.state === "merged" ? 0 : 2 },
     commit: row.state === "merged" ? "fedcba9876" : undefined,
     stages: ["Added", "In work", "Check", "Review", row.state === "dropped" ? "Dropped" : "Merged"].map((label, i) => ({ label,
       at: i <= (row.state === "merged" ? 4 : row.state === "review" ? 3 : 1) || (i === 4 && row.state === "dropped") ? at - (4 - i) * 60 : null })),
@@ -105,12 +105,17 @@ export async function verifyTasksPanel({ evaluate, send, capture, shots }, { cli
     handoff: row.state === "dropped" ? "Moved to `#42`." : undefined,
     history: [
       ...(row.state === "merged" ? [{ id: 20, at, sentence: "collab merged it", ref: "fedcba9" }] : []),
-      ...(row.id === 3 ? [{ id: 23, at, sentence: "collab recorded a reply and kept the wait" }] : []),
+      ...(row.id === 3 ? [
+        { id: 32, at, sentence: "maple changed the effort", detail: "low → high" },
+        { id: 23, at, sentence: "collab recorded a reply and kept the wait" },
+        { id: 31, at: at - 300, sentence: "maple set the effort", detail: "low" },
+        { id: 30, at: at - 600, sentence: "maple removed the effort", detail: "medium" },
+      ] : []),
       { id: 19, actor: "cedar", step: "claim", sentence: "cedar claimed the task", at },
       { id: 18, actor: "maple", step: "task", sentence: "maple added the task from", ref: "#181", at: at - 780 },
       { id: 17, actor: "maple", step: "old.unrecognized", at: at - 780 },
     ],
-    parts: row.id === 2 ? list.filter(part => part.parent === 2).map(({ id, parent, title, state, owner, wait }) => ({ id, parent, title, state, owner, wait })) : [],
+    parts: row.id === 2 ? list.filter(part => part.parent === 2).map(({ id, parent, title, state, owner, wait, effort }) => ({ id, parent, title, state, owner, wait, effort })) : [],
     editTitle: row.title,
     editAccept: "Keep the Tern frame the same.\n$ cargo nextest run",
     actions: ["export", "copy", ...(row.state === "review" ? ["approve", "send-back"] : row.state === "open" && !row.wait && !row.heldReply ? ["assign"] : []),
@@ -214,7 +219,8 @@ export async function verifyTasksPanel({ evaluate, send, capture, shots }, { cli
         })`), Array.from({ length: 5 }, (_, i) => [!final && i === activeStage ? "step" : null, !reached(i) || (!final && i === activeStage),
           i === 4 ? null : i < activeStage && reached(i) && reached(i + 1), i === activeStage ? "600" : "400"]));
         const history = await evaluate(`Array.from(${root}.querySelectorAll('.cb-task-history li > div'), el => el.textContent)`);
-        assert.deepEqual(history, [...(scene === "merged" ? ["collab merged it fedcba9"] : scene === "work" ? ["collab recorded a reply and kept the wait"] : []),
+        assert.deepEqual(history, [...(scene === "merged" ? ["collab merged it fedcba9"] : scene === "work" ? ["maple changed the effortlow → high",
+          "collab recorded a reply and kept the wait", "maple set the effortlow", "maple removed the effortmedium"] : []),
           "cedar claimed the task", "maple added the task from #181", "maple old.unrecognized"]);
         if (scene === "parent") {
           const part = await evaluate(`${root}.querySelector('[data-task-row="3"]').textContent`);
@@ -238,6 +244,7 @@ export async function verifyTasksPanel({ evaluate, send, capture, shots }, { cli
           assert.equal(presentation.html, false);
           assert.equal(presentation.passed, scene === "merged");
           if (scene === "work") assert.equal(presentation.fields.Owner, "cedar · writer");
+          assert.equal(presentation.fields.Effort, scene === "work" ? "high · maple" : undefined);
           if (scene === "dropped") assert.deepEqual(presentation.code, ["$ cargo nextest run", "#42"]);
           if (scene === "merged") {
             assert.equal(presentation.shortCodeFits, true);

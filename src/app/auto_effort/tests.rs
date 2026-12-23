@@ -179,7 +179,7 @@ fn an_auto_effort_is_that_of_the_task_the_member_works_on() {
     assert_eq!(g.effort(0), "default", "a member not on auto");
     assert_eq!(
         g.say("/effort @ann auto"),
-        "@ann: effort auto is on. It works at the effort of the task it holds, and at its default when that task has none. Now: high."
+        "@ann: effort auto is on. It works at the effort of the task it holds, and at the model's default when that task has none. Now: high."
     );
     g.say("/effort @rob auto");
     g.call(0, "claim", json!({"id": low}));
@@ -317,6 +317,153 @@ fn an_auto_effort_goes_on_only_where_the_prompt_cache_stays() {
     assert_eq!(g.effort(0), "high");
 }
 
+/// The Members effort control in Tern (and on the Web): its steps, the one
+/// it is on, and its words.
+fn control(app: &App) -> (Vec<String>, String, String) {
+    let group = app.members_picker().to_json()["c"][0]["c"][0].clone();
+    let steps = group["c"][1]["c"].as_array().unwrap();
+    let name = |b: &Value| b["p"]["text"].as_str().unwrap().to_owned();
+    (steps.iter().map(name).collect(), steps.iter().filter(|b| b["p"]["on"] == true).map(name).collect(), group.to_string())
+}
+
+#[test]
+fn the_members_effort_control_has_auto_and_names_the_task() {
+    let mut g = Group::new();
+    let id = g.task(Some("high"));
+    g.app.panel = Some((Panel::Members, 0));
+    g.app.tern = true;
+    let (steps, on, words) = control(&g.app);
+    assert_eq!(steps, ["auto", "default", "low", "medium", "high", "xhigh", "max"]);
+    assert!(on == "default" && words.contains(AUTO_HINT), "{words}");
+    // ← from the default
+    g.app.key(KeyEvent::from(KeyCode::Left));
+    let (_, on, words) = control(&g.app);
+    assert!(on == "auto" && !words.contains("auto · "), "no task sets a level: {words}");
+    g.call(0, "claim", json!({"id": id}));
+    assert!(control(&g.app).2.contains(&format!("\"auto · high · #{id}\"")));
+    let entries = g.app.entries.len();
+    g.app.key(KeyEvent::from(KeyCode::Left));
+    assert_eq!(g.app.entries.len(), entries, "auto is the first step");
+    g.app.key(KeyEvent::from(KeyCode::Right));
+    assert_eq!((g.effort(0), g.app.agents[0].auto_effort), ("default", false));
+
+    // the terminal's window and picker: after the default
+    g.app.tern = false;
+    g.app.key(KeyEvent::from(KeyCode::Right));
+    assert_eq!((g.effort(0), g.app.agents[0].auto_effort), ("high", true));
+    let screen = |app: App| {
+        let app = crate::tui::TerminalApp::new(app);
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(130, 40)).unwrap();
+        term.draw(|f| app.draw(f)).unwrap();
+        (crate::tui::buffer_text(term.backend().buffer(), false), app)
+    };
+    let (s, mut app) = screen(std::mem::replace(&mut g.app, App::offline(&NAMES)));
+    assert!(s.contains(&format!("Effort  auto · high · #{id}")) && s.contains(AUTO_HINT), "{s}");
+    assert!(s.contains("max     default auto"), "{s}");
+    app.submit("/effort @ann");
+    assert!(app.panel == Some((Panel::Effort(0), 6)));
+    app.key(KeyEvent::from(KeyCode::Up));
+    app.key(KeyEvent::from(KeyCode::Enter));
+    assert!(!app.agents[0].auto_effort);
+    app.submit("/effort @ann");
+    app.key(KeyEvent::from(KeyCode::Down));
+    app.key(KeyEvent::from(KeyCode::Enter));
+    assert!(app.agents[0].auto_effort);
+
+    // no step on a model that does not keep the cache; a kept `auto` shows
+    app.agents[0].model = Some("claude-opus-5-1".into());
+    app.sync_efforts();
+    let (steps, on, words) = control(&app);
+    assert!(steps[0] == "auto" && on == "auto" && !words.contains("auto · "), "{words}");
+    app.on_msg(tsp::Msg::SetEffort(0, "low".into()));
+    let (steps, _, words) = control(&app);
+    assert!(steps[0] == "default" && !words.contains(AUTO_HINT), "{words}");
+    app.on_msg(tsp::Msg::SetEffort(0, "auto".into()));
+    assert!(!app.agents[0].auto_effort);
+}
+
+#[test]
+fn the_effort_command_and_its_help_name_auto() {
+    let mut g = Group::new();
+    assert!(g.say("/effort @nobody").ends_with("max, default, auto"));
+    assert!(g.say("/effort @ann hihg").ends_with("max, default, auto"));
+    let (_, words) = help::help_commands().flat_map(|(_, commands)| commands).find(|(command, _)| *command == "/effort @name L").unwrap();
+    assert!(words.detail.contains("max, default or auto"), "{}", words.detail);
+}
+
+#[test]
+fn a_tasks_screens_show_its_effort_and_who_set_it() {
+    use tsp::web_tasks::Action;
+    let mut g = Group::new();
+    let detail = |g: &Group| g.app.web_tasks_panel("").to_json()["c"][0]["p"]["detail"].clone();
+    let (id, none) = (g.task(Some("low")), g.task(None));
+    g.call(FAY, "task_accept", json!({"id": id, "accept": ["effort: low", "It works"]}));
+    g.app.surface.browser = true;
+    g.app.on_msg(tsp::Msg::WebTask(Action::Detail(none)));
+    let shown = detail(&g);
+    assert!(shown["row"]["effort"].is_null() && shown["effortBy"].is_null(), "{shown}");
+    g.app.on_msg(tsp::Msg::WebTask(Action::Detail(id)));
+    let shown = detail(&g);
+    assert_eq!((&shown["row"]["effort"], &shown["effortBy"]), (&json!("low"), &json!("fay")), "{shown}");
+    assert_eq!(shown["accept"].as_array().unwrap().iter().map(|c| c["line"].as_str().unwrap()).collect::<Vec<_>>(), ["It works"]);
+    assert_eq!(shown["editAccept"], "effort: low\nIt works");
+
+    // the open details follow a change, and name the person who made it
+    g.call(FAY, "task_accept", json!({"id": id, "accept": ["effort: high"]}));
+    let shown = detail(&g);
+    assert_eq!(shown["row"]["effort"], "high");
+    assert_eq!((&shown["history"][0]["sentence"], &shown["history"][0]["detail"]), (&json!("fay changed the effort"), &json!("low → high")));
+    let person = g.app.opts.human.clone();
+    g.app.submit(&format!("/task-edit {id}\n--\neffort: xhigh"));
+    g.post();
+    let shown = detail(&g);
+    assert_eq!((&shown["row"]["effort"], &shown["effortBy"]), (&json!("xhigh"), &json!(person)));
+    assert_eq!(shown["history"][0]["detail"], "high → xhigh");
+    // a first level and a removed one stand alone; beside new criteria the
+    // change is a line of its own
+    let last = |g: &Group| {
+        let row = detail(g)["history"][0].clone();
+        (row["sentence"].as_str().unwrap().to_owned(), row["detail"].as_str().unwrap_or_default().to_owned())
+    };
+    g.app.on_msg(tsp::Msg::WebTask(Action::Detail(none)));
+    g.call(FAY, "task_accept", json!({"id": none, "accept": ["effort: low"]}));
+    assert_eq!(last(&g), ("fay set the effort".into(), "low".into()));
+    g.call(FAY, "task_accept", json!({"id": none, "accept": ["effort: high", "It works"]}));
+    assert_eq!(last(&g), ("fay edited the acceptance criteria".into(), "Effort changed: low → high".into()));
+    g.call(FAY, "task_accept", json!({"id": none, "accept": ["effort: default", "It works"]}));
+    assert_eq!(last(&g), ("fay removed the effort".into(), "high".into()));
+    g.app.submit(&format!("/task-edit {none}\n--\nIt runs"));
+    g.post();
+    assert_eq!(last(&g).1, "Criteria before:\nIt works\nCriteria after:\nIt runs");
+    g.app.on_msg(tsp::Msg::WebTask(Action::Detail(id)));
+    // the setter is found past the history shown; a restart reads the same
+    for n in 0..60 {
+        g.app.hub.post_about(SYSTEM, "metric", &format!("measured {n}"), &About::of("ann", Some(id), None)).unwrap();
+    }
+    g.app.surface.web_tasks = Default::default();
+    let shown = detail(&g);
+    assert!(shown["effortBy"] == person && !shown["history"].to_string().contains("effort"), "{shown}");
+
+    // the list: on the Web, in Tern and in the terminal
+    g.app.on_msg(tsp::Msg::WebTask(Action::Back));
+    let mut board = String::new();
+    g.app.hub.board(&mut board).unwrap();
+    let rows = g.app.web_tasks_panel(&board).to_json()["c"][0]["p"]["rows"].clone();
+    let efforts: Vec<_> = rows.as_array().unwrap().iter().map(|r| r["effort"].as_str()).collect();
+    assert_eq!(efforts, [Some("xhigh"), None]);
+    let list = |g: &Group| g.app.checklist(&board, "full").unwrap().to_json().to_string();
+    assert!(list(&g).contains(r#""note":"effort xhigh""#), "{}", list(&g));
+    // a task with parts: before its title, which can be cut
+    let mut parts = String::new();
+    g.call(FAY, "read", json!({}));
+    g.call(FAY, "task", json!({"title": "A part", "parent": id}));
+    g.app.hub.board(&mut parts).unwrap();
+    let shown = g.app.checklist(&parts, "full").unwrap().to_json().to_string();
+    assert!(shown.contains(&format!(r#""title":"task {id} · open · effort xhigh · "#)), "{shown}");
+    g.call(FAY, "task_accept", json!({"id": id, "accept": ["effort: default"]}));
+    assert!(!list(&g).contains("effort"), "the board's lines did not change: {}", list(&g));
+}
+
 #[test]
 fn auto_effort_distinguishes_an_unknown_plan_model_capability_from_a_refusal() {
     use harness::openai::models;
@@ -345,6 +492,33 @@ fn auto_effort_distinguishes_an_unknown_plan_model_capability_from_a_refusal() {
     assert!(!g.app.agents[0].auto_effort);
     keep("yes", r#"[{"slug":"gpt-test","display_name":"Test","effort_updates":true}]"#);
     assert!(g.say("/effort @ann auto").starts_with("@ann: effort auto is on."));
+    models::HOME.set(None);
+}
+
+/// A refresh of the plan's models takes `auto` away while the /effort picker
+/// is on it: Enter takes the last choice left, the one the picker marks.
+#[test]
+fn enter_in_the_effort_picker_after_auto_is_gone_takes_the_last_choice() {
+    use harness::openai::models;
+    let mut g = Group::new();
+    let home = tempfile::tempdir().unwrap();
+    g.app.agents[0].harness = harness::Kind::OpenAi;
+    g.app.agents[0].model = Some("openai/gpt-test".into());
+    let keep = |dir: &str, updates: bool| {
+        let path = home.path().join(dir);
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(path.join(models::FILE), format!(r#"[{{"slug":"gpt-test","display_name":"Test","effort_updates":{updates}}}]"#)).unwrap();
+        models::HOME.set(Some(path));
+    };
+    keep("yes", true);
+    g.app.submit("/effort @ann high");
+    let at = g.app.efforts_of(0).iter().position(|&e| e == "auto").unwrap() as u16;
+    g.app.panel = Some((Panel::Effort(0), at));
+    keep("no", false);
+    assert_eq!(g.app.efforts_of(0).last(), Some(&"default"));
+    g.app.key(KeyEvent::from(KeyCode::Enter));
+    assert!(!g.app.agents[0].auto_effort);
+    assert_eq!(g.effort(0), "default");
     models::HOME.set(None);
 }
 

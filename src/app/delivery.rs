@@ -194,8 +194,9 @@ impl App {
         if p.kind == "ask" {
             self.refresh_questions();
         }
-        // a measurement changes no board line: the Tasks panel's lines again
-        if p.kind == "metric" {
+        // a measurement or an effort changes no board line: the Tasks panel's
+        // lines again
+        if p.kind == "metric" || p.about.step.as_deref().is_some_and(|step| matches!(step, "task.effort" | "task.accept" | "task.edit" | "task.rename")) {
             self.phases.borrow_mut().0.clear();
         }
         let human = self.opts.human.clone();

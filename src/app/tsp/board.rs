@@ -21,7 +21,7 @@ impl App {
     /// The board's tasks as a checklist: a task with parts is a phase (its
     /// ring counts the parts already done), the tasks without parts one
     /// untitled phase.
-    pub(super) fn checklist(&self, board: &str, mode: &str) -> Option<Node<Msg>> {
+    pub(in crate::app) fn checklist(&self, board: &str, mode: &str) -> Option<Node<Msg>> {
         let phases = self.checklist_phases(board).clone()?;
         Some(ui::node("checklist").key(format!("tasks.{mode}")).prop("mode", mode).prop("phases", phases))
     }
@@ -79,6 +79,7 @@ impl App {
         if tops.is_empty() && finished.is_empty() {
             return None;
         }
+        let efforts = self.hub.read(|s| s.board_efforts()).unwrap_or_default();
         let mut phases = Vec::new();
         let mut lone = Vec::new();
         let mut settled = Vec::new();
@@ -99,16 +100,18 @@ impl App {
             }
             // Open parts first, newest first within each group.
             parts.sort_by_key(|p| (matches!(p["status"].as_str(), Some("done" | "dropped")), std::cmp::Reverse(number(&p["id"]))));
+            // before the title: a long one is cut at the panel's edge
+            let effort = id.parse().ok().and_then(|id: i64| efforts.get(&id)).map_or(String::new(), |e| format!(" · effort {e}"));
             let title = match head {
                 Some((state, title)) => {
                     let (title, reason) = super::super::task_title_wait(title);
                     let state = if state == "open" && reason.is_some() { "unclaimed".to_owned() } else { super::super::short_state(state) };
                     match reason {
-                        Some(reason) => format!("task {id} · {state} · {title} · {reason}"),
-                        None => format!("task {id} · {state} · {title}"),
+                        Some(reason) => format!("task {id} · {state}{effort} · {title} · {reason}"),
+                        None => format!("task {id} · {state}{effort} · {title}"),
                     }
                 }
-                None => format!("task {id}"),
+                None => format!("task {id}{effort}"),
             };
             phases.push(serde_json::json!({ "id": id, "title": title, "items": parts }));
         }
@@ -132,16 +135,14 @@ impl App {
                 .collect();
             phases.push(serde_json::json!({ "id": "finished", "title": "finished", "items": items }));
         }
-        // a task's measurements in its line's note: "q6 12.5 → 7.25 ms (3)"
-        // (poll 11)
+        // a task's effort and measurements in its line's note: "effort high ·
+        // q6 12.5 → 7.25 ms (3)" (poll 11)
         let _ = self.hub.measured(|all| {
             for item in phases.iter_mut().flat_map(|p| p["items"].as_array_mut().into_iter().flatten()) {
                 let Some(id) = number(&item["id"]) else { continue };
-                let said: Vec<String> = crate::store::measured_of(all, id)
-                    .iter()
-                    .filter(|m| m.name != "group cost" && !TASK_USAGE_METRICS.contains(&m.name.as_str()))
-                    .map(measure)
-                    .collect();
+                let measured =
+                    crate::store::measured_of(all, id).iter().filter(|m| m.name != "group cost" && !TASK_USAGE_METRICS.contains(&m.name.as_str())).map(measure);
+                let said: Vec<String> = efforts.get(&id).map(|e| format!("effort {e}")).into_iter().chain(measured).collect();
                 if said.is_empty() {
                     continue;
                 }

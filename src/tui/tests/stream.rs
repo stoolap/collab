@@ -1299,7 +1299,7 @@ fn a_scene_draws_the_screen_without_running_anyone() {
     assert!(!text.contains("Composer: a rule") && !text.contains(" Tasks "), "{text}");
     let text = screen("tasks", 100, 30, false).unwrap();
     // tern's checklist: a task with parts a phase, its parts counted
-    assert!(text.contains("task 2 · @claude→@alice · Task panel: the board row is a short summary;"), "{text}");
+    assert!(text.contains("task 2 · @claude→@alice · effort high · Task panel: the board row is a short summary;"), "{text}");
     assert!(text.contains("0/1 done") && text.contains("  ○ 3 · Docs: the panel"), "{text}");
     // the rest under "other tasks", who holds each under it
     assert!(

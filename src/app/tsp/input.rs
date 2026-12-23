@@ -817,10 +817,10 @@ impl App {
             }
             Msg::Effort(e) => {
                 if let Some((Panel::Effort(i), _)) = self.panel
-                    && super::super::efforts_for(self.agents[i].harness).contains(&e.as_str())
+                    && self.efforts_of(i).contains(&e.as_str())
                 {
                     self.panel = None;
-                    self.set_effort(i, &e);
+                    self.pick_effort(i, &e);
                 }
             }
             // the terminal's window on the member's model, as Tab
@@ -850,11 +850,8 @@ impl App {
                 }
             }
             Msg::SetEffort(i, e) => {
-                if i < self.agents.len()
-                    && super::super::efforts_for(self.agents[i].harness).contains(&e.as_str())
-                    && (self.agents[i].auto_effort || self.agents[i].effort.as_deref().unwrap_or("default") != e)
-                {
-                    self.set_effort(i, &e);
+                if i < self.agents.len() && self.efforts_of(i).contains(&e.as_str()) && effort_on(&self.agents[i]) != e {
+                    self.pick_effort(i, &e);
                 }
             }
             Msg::SetRole(i, role) => {

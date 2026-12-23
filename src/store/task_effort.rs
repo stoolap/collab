@@ -83,20 +83,44 @@ pub(crate) fn effort_change(before: TaskEffort, after: TaskEffort) -> String {
     format!("Effort: {} → {}", effort_name(before), effort_name(after))
 }
 
+/// The change that a task's notice tells, "low → high".
+pub(crate) fn changed_effort(notice: &str) -> Option<&str> {
+    notice.lines().nth(1)?.strip_prefix("Effort: ")
+}
+
 impl Session {
-    /// The effort of the task member `name` works on: of its claimed tasks,
-    /// the one that came to it last, by a claim, a due time or a return.
-    /// `None`: it holds none, or that task has no effort.
-    pub(crate) fn member_effort(&self, name: &str) -> stoolap::Result<TaskEffort> {
+    /// Who changed task `id`'s effort last; none: it came with the task.
+    pub(super) fn effort_setter(&self, id: i64) -> stoolap::Result<Option<String>> {
+        let mut rows = self.db.query(
+            "SELECT actor, body FROM messages WHERE task = $1 AND step IN ('task.effort', 'task.accept', 'task.edit', 'task.rename') ORDER BY id DESC",
+            (id,),
+        )?;
+        while rows.advance() {
+            let row = rows.current_row();
+            if changed_effort(text(row, 1)).is_some() {
+                return Ok(Some(text(row, 0).to_owned()));
+            }
+        }
+        rows.error().map_or(Ok(None), Err)
+    }
+
+    /// The task that sets the effort of member `name`, and the effort: of its
+    /// claimed tasks, the one that came to it last, by a claim, a due time or
+    /// a return. `None`: it holds none, or that task has no effort.
+    pub(crate) fn member_effort(&self, name: &str) -> stoolap::Result<Option<(i64, &'static str)>> {
         // the owner is the task's row, not a name in the notice: a failed
         // check's return names no `whom`
         let mut rows = self.db.query(
-            "SELECT t.accept FROM tasks t LEFT JOIN messages m ON m.task = t.id \
+            "SELECT t.id, t.accept FROM tasks t LEFT JOIN messages m ON m.task = t.id \
              AND (m.kind IN ('claim', 'assign') OR m.step IN ('review.back', 'check.back', 'task.due')) \
              WHERE t.owner = $1 AND t.status = 'claimed' ORDER BY COALESCE(m.id, 0) DESC, t.id DESC LIMIT 1",
             (name,),
         )?;
-        if rows.advance() { Ok(task_effort(text(rows.current_row(), 0))) } else { rows.error().map_or(Ok(None), Err) }
+        if !rows.advance() {
+            return rows.error().map_or(Ok(None), Err);
+        }
+        let row = rows.current_row();
+        Ok(task_effort(text(row, 1)).map(|effort| (int(row, 0), effort)))
     }
 
     /// The effort of each task on the board that has one.
