@@ -57,10 +57,13 @@ function paint(run: Run, from: number, hits: Hits): ReactNode {
   const mapped = names.flatMap(token => semantic.has(token) ? [token] : Object.hasOwn(aliases, token) ? [aliases[token]] : []);
   const themed = names.find(token => Object.hasOwn(aliases, token));
   const dir = mapped.includes("path") ? t.lastIndexOf("/") + 1 : 0;
-  const contents = !hits.length && mapped.includes("key") && /^[\w-]+(?:\+[\w-]+)*$/.test(t) ? <KeyChord keys={t} />
+  const key = mapped.includes("key");
+  const chord = !hits.length && key && /^[\w-]+(?:\+[\w-]+)*$/.test(t);
+  const contents = chord ? <KeyChord keys={t} tip={run.title} />
     : dir ? <><span className="dir">{marked(t.slice(0, dir), from, hits)}</span>{marked(t.slice(dir), from + dir, hits)}</> : marked(t, from, hits);
   const cls = classes("cb-run", [...new Set(mapped)].map(token => `cb-t-${token}`).join(" "), fx && `cb-fx-${fx}`);
-  const span = <span className={cls} title={run.title ?? (mapped.includes("key") ? t : undefined)} aria-hidden={mapped.includes("icon") || undefined}
+  const tip = !chord && !href && !mapped.includes("path") ? run.title ?? (key ? t : undefined) : undefined;
+  const span = <span className={cls} title={tip ? "" : !chord ? run.title : undefined} data-tip={tip} aria-description={tip} aria-hidden={mapped.includes("icon") || undefined}
     style={themed ? { color: `var(--omp-${themed}, var(--cb-ink, currentColor))` } : undefined}>{contents}</span>;
   return href ? <ProseLink href={href}>{span}</ProseLink> : span;
 }
@@ -168,7 +171,8 @@ function FitText({ value, mode, attrs }: { value: unknown; mode: "start" | "midd
     return () => observer.disconnect();
   }, [runs, mode]);
   const shown = display?.mode === mode && sameRuns(display.source, runs) ? display.runs : typeof ResizeObserver === "undefined" ? runs : undefined;
-  return <div {...attrs} title={attrs.title ?? (full || undefined)} data-fit={full}>
+  const tip = attrs.title !== full ? attrs.title : undefined;
+  return <div {...attrs} title={tip ? "" : full || undefined} data-tip={tip} aria-description={tip} data-fit={full}>
     <span className="cb-text-fit" ref={label}>{shown && paintRuns(shown)}</span>
   </div>;
 }
@@ -190,8 +194,9 @@ export function TextView({ node: { props: p }, attrs }: NodeView) {
   const className = classes(attrs.className, single && "nowrap", !single && p.wrap === "char" && "char", p.measure === "prose" && "prose", clamp > 1 && "cb-text-clamp");
   if (single && edge) return <FitText value={spans ?? plain} mode={edge} attrs={{ ...attrs, className, style }} />;
   const runs = spans && readRuns(spans);
-  const title = attrs.title ?? (single && (runs ? join(visible(runs)) : plain) || undefined);
-  return <div {...attrs} style={style} className={className} title={title}>{runs ? paintRuns(runs) : plain}</div>;
+  const full = single && (runs ? join(visible(runs)) : plain) || undefined;
+  const tip = attrs.title !== full ? attrs.title : undefined;
+  return <div {...attrs} style={style} className={className} title={tip ? "" : full} data-tip={tip} aria-description={tip}>{runs ? paintRuns(runs) : plain}</div>;
 }
 // `hits` are sorted, disjoint UTF-16 ranges over the whole value; `from` is where `t` starts in it.
 function marked(t: string, from: number, hits: Hits): ReactNode {

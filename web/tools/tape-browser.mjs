@@ -53,7 +53,7 @@ export async function verifyNarrowTape({ evaluate, send, shots, capture }, { cli
       assert.deepEqual(await layout(), expected, "the playhead is fully visible at the start");
       await clickKind(".cb-tape-follow");
       assert.equal(await cursor(), "Time cursor · 20:00");
-      await clickKind('.cb-tape-head button[aria-label="Close"][title="Close"]');
+      await clickKind('.cb-tape-head button[aria-label="Close"][data-tip="Close"]');
       const exits = () => evaluate("window.kindEvents.filter(e => e.ev === 'action' && e.act === 'fleet.tape' && e.value === 'off').length");
       assert.equal(await exits(), 1);
       await harness("key", "Escape");
@@ -242,7 +242,7 @@ export async function verifyNarrowTape({ evaluate, send, shots, capture }, { cli
           return [...tape.querySelectorAll('.cb-task-tape-head button')].map(el => {
             const box = el.getBoundingClientRect();
             const hit = [[box.left + 3, box.top + 3], [box.right - 3, box.bottom - 3]].every(([x, y]) => el.contains(host.elementFromPoint(x, y)));
-            return [el.textContent || el.title, hit && box.left >= card.left && box.right <= card.right && box.bottom <= card.bottom];
+            return [el.textContent || el.getAttribute('aria-label'), hit && box.left >= card.left && box.right <= card.right && box.bottom <= card.bottom];
           });
         })()`);
         const usable = names => names.map(name => [name, true]);

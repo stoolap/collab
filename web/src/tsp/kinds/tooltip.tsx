@@ -1,6 +1,9 @@
 import { useLayoutEffect, useRef } from "react";
 
-const trigger = (target: EventTarget | null) => target instanceof Element ? target.closest("[data-tip]") : null;
+function trigger(target: EventTarget | null) {
+  const anchor = target instanceof Element ? target.closest('[data-tip], [title]:not([title=""])') : null;
+  return anchor?.hasAttribute("data-tip") ? anchor : null;
+}
 
 function place(tip: HTMLElement, anchor: Element) {
   const box = anchor.getBoundingClientRect();

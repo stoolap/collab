@@ -195,7 +195,7 @@ test("Web permission has one decision band with scoped actions and shortcut titl
   const user = userEvent.setup();
   for (const [label, key, act] of [["Deny", "Ctrl+X", "deny"], ["Always allow", "Ctrl+A", "always"], ["Allow once", "Ctrl+Y", "allow"]]) {
     const button = card().getByRole("button", { name: label });
-    expect(button.title).toContain(key);
+    expect(button.dataset.tip).toContain(key);
     await user.click(button);
     expect(sent.at(-1)).toEqual({ verb: "e", body: { ev: "action", id, sf: "s1", act } });
   }

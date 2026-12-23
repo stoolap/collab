@@ -346,7 +346,7 @@ function Tape({ node, attrs, emit }: NodeView) {
         <span className="cb-tape-live"><i className="cb-fg cb-tape-glyph" data-g="running" />LIVE</span>
         <span className="cb-tape-gap" />
         <button type="button" className="cb-button only-ic cb-tape-back" data-variant="quiet" data-size="md"
-          aria-label="Close" title="Close" onClick={back}><span className="cb-btn-ic"><Icon name="x" /></span></button>
+          aria-label="Close" data-tip="Close" onClick={back}><span className="cb-btn-ic"><Icon name="x" /></span></button>
       </div>
       <div className="cb-tape-sub">
         <span className="cb-tape-n">{lanes.length} {lanes.length === 1 ? "lane" : "lanes"}</span>
@@ -397,7 +397,7 @@ function Tape({ node, attrs, emit }: NodeView) {
                 const left = where(s.from), width = where(s.to) - left;
                 const ticks = s.cmds;
                 return <div key={s.node.id} className={classes("cb-tape-span", s.open && "open", lane === selected && s === step && "at")}
-                  data-state={text(s.node.props.state)} data-cat={s.cat} title={text(s.node.props.label)} style={{ left: `${left}%`, width: `${width}%` }}>
+                  data-state={text(s.node.props.state)} data-cat={s.cat} data-tip={text(s.node.props.label)} style={{ left: `${left}%`, width: `${width}%` }}>
                   <i className="cb-fg cb-tape-glyph" data-g={glyphOf(s.node.props.state)} />
                   <span className="cb-tape-sl">{text(s.node.props.label)}</span>
                   {ticks.length >= 2 && ticks.map((cmd, i) => <i key={cmd.node.id} className={classes("cb-tape-cmdtick", i % 2 === 1 && "alt")}

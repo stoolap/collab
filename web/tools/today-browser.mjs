@@ -844,7 +844,7 @@ async function captureStreamFilter(base, browser, corpus, shots) {
           assert.ok(await composer.evaluate(el => el.scrollWidth <= el.clientWidth), "the composer does not scroll sideways");
           if (scene !== "group") {
             assert.deepEqual((await shape(pill.locator(".cb-avatar"))).slice(0, 2), [16, 16]);
-            assert.equal(await pill.getAttribute("title"), "Only @pebble is shown. Your message goes to @pebble.");
+            assert.equal(await pill.getAttribute("data-tip"), "Only @pebble is shown. Your message goes to @pebble.");
           } else assert.equal(await pill.locator(".cb-avatar").count(), 0);
           if (scene === "draft") {
             await fullyShown(draft.getByText("@finch", { exact: true }), "draft recipient stays visible beside the filter");

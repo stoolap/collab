@@ -15,7 +15,9 @@ const gap = (value: unknown) => `gap-${token(value) ?? "none"}`;
 function Stack({ node: { props: p, kind }, attrs, children }: NodeView) {
   const align = pick(p.align, ["start", "center", "end", "baseline", "stretch"]);
   const justify = pick(p.justify, ["between", "end"]);
-  return <div {...attrs} data-status={text(p.status)} className={classes(attrs.className, gap(p.gap), align && `al-${align}`, justify && `js-${justify}`,
+  const tip = p.role === "collab.view.composer.watch" ? attrs.title : undefined;
+  return <div {...attrs} title={tip ? "" : attrs.title} data-tip={tip} aria-description={tip}
+    data-status={text(p.status)} className={classes(attrs.className, gap(p.gap), align && `al-${align}`, justify && `js-${justify}`,
     p.wrap === true && "wrap", kind === "col" && "cb-stack", number(p.grow) ? "cb-growing" : !children.length && "cb-void")}>{children}</div>;
 }
 
@@ -186,7 +188,7 @@ function Disclosure({ node, attrs, child, canAct, emit, press, thought, useNodeV
     reveal.current = null;
   }, [closed]);
   const handlers = press(current => current.props.collapsible === true ? "toggle" : undefined, toggle);
-  const more = closed && lines > 0 && !!clip?.hidden && <button type="button" className="cb-more" title={`Show all ${clip.hidden} more lines`} {...handlers}>{clip.hidden} more {clip.hidden === 1 ? "line" : "lines"}<Icon name="chevron-down" /></button>;
+  const more = closed && lines > 0 && !!clip?.hidden && <button type="button" className="cb-more" {...handlers}>Show all {clip.hidden} more {clip.hidden === 1 ? "line" : "lines"}<Icon name="chevron-down" /></button>;
   const clamp = lines && (!clip || clip.height) ? { "--cb-clamp": clip?.height ? `${clip.height}px` : `calc(${lines} * var(--cb-lh))` } : {};
   if (review) {
     const actor = workActor(p.actor);

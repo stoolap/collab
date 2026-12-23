@@ -125,7 +125,7 @@ export async function verifyMembersPicker({ capture, evaluate, send, shots }, { 
       secondary: css('.cb-picker-scope:not(.on) .lbl').color !== name, edge: getComputedStyle(scope).boxShadow !== 'none',
       ring: css('.cb-picker-dot[data-tone="muted"]').borderTopWidth === '1px' && css('.cb-picker-dot[data-tone="muted"]').backgroundColor === 'rgba(0, 0, 0, 0)',
       dot: css('.cb-picker-dot[data-tone="success"]').backgroundColor !== 'rgba(0, 0, 0, 0)',
-      esc: [rect('.cb-picker-esc').width, rect('.cb-picker-esc').height, !!get('.cb-picker-esc svg'), get('.cb-picker-esc').title], preview: rect('.cb-picker-pv').width, current: css('.cb-picker-row.cur .cb-picker-cur svg').color,
+      esc: [rect('.cb-picker-esc').width, rect('.cb-picker-esc').height, !!get('.cb-picker-esc svg'), get('.cb-picker-esc').dataset.tip], preview: rect('.cb-picker-pv').width, current: css('.cb-picker-row.cur .cb-picker-cur svg').color,
       contrast: (${visibleContrast})(root, '.cb-picker-sheet *, .cb-picker-scopemenu *'),
       effort: css('[data-id="high"]').color !== css('[data-id="xhigh"]').color,
       groups: [...root.querySelectorAll('.cb-picker-pv .cb-buttons')].every(el => getComputedStyle(el).boxShadow === 'none'),

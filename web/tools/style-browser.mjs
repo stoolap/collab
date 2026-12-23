@@ -12,7 +12,7 @@ export async function verifyButtonWeights({ corpus, evaluate, shots, capture }) 
   if (!corpus) return;
   const band = ".cb-decision-band", plan = '[data-id^="layer.plan.body.acts.', task = '[data-id="layer.diff.body.acts.';
   const cases = [
-    ["permission", "browser-permission-command", `${band} [title^="Allow once"]`, `${band} [title^="Deny"]`],
+    ["permission", "browser-permission-command", `${band} [data-tip^="Allow once"]`, `${band} [data-tip^="Deny"]`],
     ["ask", "browser-question-single", `${band} [data-variant="primary"]`, `${band} button:not([data-variant="primary"])`],
     ["poll", null, `${band} [data-variant="primary"]`, `${band} button:not([data-variant="primary"])`],
     ["plan-approval", "browser-approval", '[data-role="collab.view.plan.approval"] [data-variant="primary"]',

@@ -76,7 +76,7 @@ test("Ctrl+X cuts a selection before it can reach a waiting permission", () => {
         { ev: "edit", id: "draft", from: 0, to: 5, text: "", cursor: 0, len: 5, sf: "s" },
       ]);
       if (waiting) {
-        const deny = view.node("ask").querySelector<HTMLButtonElement>("button[title='Deny (Ctrl+X)']")!;
+        const deny = view.node("ask").querySelector<HTMLButtonElement>("button[data-tip='Deny (Ctrl+X)']")!;
         act(() => deny.focus());
         expect(view.shadow().activeElement).toBe(deny);
         act(() => fireEvent.keyDown(deny, { key: "x", code: "KeyX", ctrlKey: true }));

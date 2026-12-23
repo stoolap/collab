@@ -38,7 +38,7 @@ import { verifyFocusRings } from "./ring-browser.mjs";
 import { verifyScrolling, verifyThoughtScrolling, verifyThoughtSteps } from "./scroll-browser.mjs";
 import { verifyTranscriptSelection } from "./selection-browser.mjs";
 import { verifySheetMotion } from "./sheet-browser.mjs";
-import { verifyApprovalLooks, verifyDeniedOutput, verifyTaskList, verifyWorkPermission, verifyWorkRows, verifyWorkThoughts } from "./work-browser.mjs";
+import { verifyApprovalLooks, verifyDeniedOutput, verifyStreamTips, verifyTaskList, verifyWorkPermission, verifyWorkRows, verifyWorkThoughts } from "./work-browser.mjs";
 import { capturePalette, verifyButtonWeights, verifyDisabledHover, verifyKindStyles, verifyRichSpans, verifyStyles } from "./style-browser.mjs";
 import { verifyHoverGeometry } from "./hover-browser.mjs";
 import { verifyTabRow } from "./tab-row-browser.mjs";
@@ -271,6 +271,10 @@ async function chromiumChecks({ base, corpus, shots, kinds, send, family }) {
     return !!document.querySelector('.tsp-surface');
   })()`), "the framework page is ready before a family mounts its own surface");
   const ctx = { base, capture, corpus, evaluate, kinds, requests, send, shots };
+  if (run("stream-tips")) {
+    await installKindPage(ctx);
+    return verifyStreamTips(ctx);
+  }
   if (run("recordings") || palette) await verifyStandalone(ctx);
   if (run("styles")) await verifyStyles(ctx);
   if (run("styles") || run("layout") || run("recordings")) await installRecordingPage(evaluate);
@@ -302,6 +306,7 @@ async function chromiumChecks({ base, corpus, shots, kinds, send, family }) {
     const gestures = await installKindPage(ctx);
     if (run("styles")) await verifyHoverGeometry(ctx, gestures);
     if (run("layout")) {
+      await verifyStreamTips(ctx);
       await verifyTaskProgress(ctx, gestures);
       await verifyFoldedLink(ctx);
     }

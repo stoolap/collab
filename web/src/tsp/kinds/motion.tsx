@@ -28,8 +28,9 @@ function Shimmer({ node: { props: p }, attrs }: NodeView) {
   const colors = { "--sh-lo": ink(palette.low), "--sh-mid": ink(palette.mid), "--sh-hi": ink(palette.high) };
   const label = attrs["aria-label"] ?? plain(value);
   const workingLabel = p.role === "collab.view.working.label";
+  const tip = attrs.title !== label ? attrs.title : undefined;
   return <span {...attrs} className={classes(attrs.className, p.mode === "kitt" && "kitt")} aria-label={label}
-    title={attrs.title ?? (workingLabel ? label : undefined)}
+    title={tip ? "" : attrs.title ?? (workingLabel ? label : undefined)} data-tip={tip} aria-description={tip}
     style={{ ...attrs.style, ...colors } as CSSProperties}>
     <span className={workingLabel ? undefined : "cb-fx-shimmer"}>{spans(value)}</span>
   </span>;
@@ -152,7 +153,7 @@ function Effort({ node: { props: p }, attrs }: NodeView) {
 function Stats({ node: { props: p }, attrs }: NodeView) {
   const items = Array.isArray(p.items) ? p.items.filter(object) : [];
   return <div {...attrs} role="list">
-    {items.map((item, i) => <div key={i} className="cb-stat" role="listitem" data-tone={tone(item.tone)} title={text(item.title)}>
+    {items.map((item, i) => <div key={i} className="cb-stat" role="listitem" data-tone={tone(item.tone)} data-tip={text(item.title)} aria-description={text(item.title)}>
       <div className="cb-stat-label">{spans(item.label)}</div>
       <div className="cb-stat-value">{spans(item.value)}</div>
       {item.sub != null && <div className="cb-stat-sub">{spans(item.sub)}</div>}

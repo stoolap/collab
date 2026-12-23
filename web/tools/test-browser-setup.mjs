@@ -17,12 +17,13 @@ test("short family and existing arguments resolve from the caller", t => {
   mkdirSync(join(root, "corpus"));
   assert.equal(browserArgs([], root).family, undefined);
   assert.equal(browserArgs(["input"], root).family, "input");
+  assert.equal(browserArgs(["stream-tips"], root).family, "stream-tips");
   assert.equal(browserArgs(["corpus"], root).corpus, join(root, "corpus"));
   assert.deepEqual(browserArgs(["--family", "today", "http://127.0.0.1:3000", "corpus", "shots", "--poll"], root), {
     family: "today", address: "http://127.0.0.1:3000", corpus: join(root, "corpus"), shots: join(root, "shots"), kinds: ["--poll"],
   });
   assert.equal(browserArgs(["--family", "styles", ""], root).corpus, "");
-  assert.throws(() => browserArgs(["unknown"], root), /Choose styles, layout, input, recordings, files, webkit, today/);
+  assert.throws(() => browserArgs(["unknown"], root), /Choose styles, layout, input, recordings, files, stream-tips, webkit, today/);
 });
 
 test("Chromium discovery orders build numbers and honors an explicit path", t => {

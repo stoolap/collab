@@ -290,6 +290,8 @@
 .cb-agent { padding-inline-start: calc(var(--cb-depth, 0) * var(--theme-space-22)); }
 .cb-agent-row { padding: var(--theme-space-4) var(--theme-space-6); flex-wrap: wrap; }
 .cb-agent-name, .cb-agent-task, .cb-agent-now .intent { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
+.cb-retry-state { flex: none; white-space: nowrap; }
+.cb-retry-error { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .cb-agent-task { flex: 1 1 1em; }
 .cb-agent-task:empty { display: none; }
 /* Let secondary stats wrap without separating the percentage, meter and time. */

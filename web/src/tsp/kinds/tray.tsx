@@ -481,7 +481,7 @@ function Tray({ node, attrs, child, emit, useNodeValue }: NodeView) {
     body = <div className="cb-tray-cards">
       <button type="button" className={classes("cb-tray-main", !!viewed.exit && "live cb-act", keyboard.card === null && "sel")}
         onClick={viewed.exit ? () => store.tray.back() : undefined}
-        title={viewed.exit ? "Main session" : undefined}><span className="cb-tray-main-label">Main</span></button>
+        aria-label="Main session"><span className="cb-tray-main-label">Main</span></button>
       <div className="cb-tray-strip" ref={strip} onScroll={scrolled} style={cardWidth ? { "--cb-tray-cw": `${cardWidth}px` } as CSSProperties : undefined}>
         {cards.map(card => <TrayCard key={card.id} card={card} selected={card.ref === selected} viewed={card.ref === viewed.name} line={card.ref === line}
           kill={card.ref === armed} onClick={click} onOpen={openCard} onKill={press} useNodeValue={useNodeValue} child={child}
@@ -499,7 +499,7 @@ function Tray({ node, attrs, child, emit, useNodeValue }: NodeView) {
     </div>;
   } else if (cards.length) {
     body = <div className="cb-deco cb-tray-dots">
-      {cards.map(card => <span key={card.id} className="cb-tray-pip cb-act" data-item={card.item} data-status={card.status} data-waiting={card.waiting ? "" : undefined} title={card.ref}
+      {cards.map(card => <span key={card.id} className="cb-tray-pip cb-act" data-item={card.item} data-status={card.status} data-waiting={card.waiting ? "" : undefined} data-tip={card.ref}
         onClick={() => dot(card)}><i className="cb-fg" data-g={card.status} /></span>)}
     </div>;
   }

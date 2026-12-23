@@ -2,6 +2,83 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { readJsonl, readKind } from "./kind-browser.mjs";
 
+export async function verifyStreamTips({ evaluate, send, capture, shots }) {
+  const records = readKind("agent");
+  records.find(r => r.verb === "o").body.mode = "inline";
+  const main = records.find(r => r.verb === "f").body.ops[0][4];
+  const first = "Connection closed while waiting for a response from the provider. Check the connection before trying again.";
+  const error = `${first}\nThe response was not saved.`;
+  const retry = { attempt: 1, max: 3, age: 0, delay: 4000 };
+  main.c = [
+    { id: "without-error", k: "agent", p: { name: "Cedar", status: "failed", retry } },
+    { id: "with-error", k: "agent", p: { name: "Cedar", status: "failed", retry: { ...retry, error } } },
+  ];
+  const root = "document.querySelector('.tsp-surface').shadowRoot";
+  await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 700, deviceScaleFactor: 1, mobile: false });
+  const move = ({ x, y }) => send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+  const point = selector => evaluate(`(async () => {
+    const el = ${root}.querySelector(${JSON.stringify(selector)});
+    el.scrollIntoView({block:'center',behavior:'instant'});
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const box = el.getBoundingClientRect();
+    return {x: Math.floor(box.x + box.width / 2), y: Math.floor(box.y + box.height / 2)};
+  })()`);
+  for (const dark of [false, true]) {
+    await move({ x: 1, y: 1 });
+    await evaluate(`window.drawKind(${JSON.stringify(records)}, ${dark}, 0, { reader: true, height: 700 })`);
+    const info = await evaluate(`(() => {
+      const root = ${root};
+      const excerpt = root.querySelector('.cb-retry-error');
+      return { first: excerpt.textContent, overflow: excerpt.scrollWidth > excerpt.clientWidth,
+        ellipsis: getComputedStyle(excerpt).textOverflow, heights: Array.from(root.querySelectorAll('.cb-agent-now'), row => row.offsetHeight) };
+    })()`);
+    assert.equal(info.first, first);
+    assert.ok(info.overflow);
+    assert.equal(info.ellipsis, "ellipsis");
+    assert.equal(info.heights.length, 2);
+    assert.equal(info.heights[0], info.heights[1]);
+    const target = await point(".cb-retry-error");
+    await move(target);
+    assert.equal(await evaluate(`${root}.querySelector('.cb-tip:popover-open')?.textContent`), error);
+    if (shots) await capture(`retry-error-390-${dark ? "dark" : "light"}`);
+    await move({ x: 1, y: 1 });
+    assert.equal(await evaluate(`!!${root}.querySelector('.cb-tip:popover-open')`), false);
+    const focused = () => evaluate(`${root}.activeElement?.matches('.cb-retry-error')`);
+    for (let i = 0; i < 3 && !await focused(); i++) {
+      for (const type of ["rawKeyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+    }
+    assert.ok(await focused(), "the retry excerpt is reachable by Tab");
+    assert.equal(await evaluate(`${root}.querySelector('.cb-tip:popover-open')?.textContent`), error);
+  }
+  await move({ x: 1, y: 1 });
+  main.c = Array.from({ length: 20 }, (_, i) => ({ id: `row-${i}`, k: "col", c: [
+    { id: `sweep-${i}`, k: "tool", p: { title: `Read row ${i}`, intent: `Read intent ${i}`, status: "done" } },
+  ] }));
+  await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 1300, deviceScaleFactor: 1, mobile: false });
+  await evaluate(`window.drawKind(${JSON.stringify(records)}, true, 0, { reader: true, height: 1300 })`);
+  await evaluate(`(() => {
+    const tip = ${root}.querySelector('.cb-tip');
+    tip.dataset.opens = '0';
+    tip.addEventListener('beforetoggle', event => { if (event.newState === 'open') tip.dataset.opens++; });
+  })()`);
+  for (let i = 0; i < 20; i++) {
+    const row = `[data-id="sweep-${i}"]`;
+    assert.equal(await evaluate(`${root}.querySelector(${JSON.stringify(row)}).title`), `Read intent ${i}`);
+    const label = `${row} .cb-tool-title`;
+    const target = await point(label);
+    const hit = await evaluate(`(() => {
+      const root = ${root};
+      const hit = root.elementFromPoint(${target.x}, ${target.y});
+      return { found: root.querySelector(${JSON.stringify(label)}).contains(hit), tag: hit?.tagName, cls: hit?.className };
+    })()`);
+    assert.ok(hit.found, `pointer reaches label ${i} at ${JSON.stringify(target)}, got ${JSON.stringify(hit)}`);
+    await move(target);
+  }
+  assert.equal(await evaluate(`${root}.querySelector('.cb-tip').dataset.opens`), "0");
+  await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
+  console.log("Chromium: retry excerpt keeps row height; the full error opens on the excerpt; no tip opens over 20 tool row labels");
+}
+
 export async function verifyApprovalLooks({ evaluate, send }) {
   const records = readKind("tool");
   records.find(r => r.verb === "o").body.mode = "inline";
@@ -100,6 +177,8 @@ export async function verifyReadPaths({ evaluate, send }) {
     await window.drawKind(frames, false, 0, {reader:true,height:700});
     for (let i = 0; i < 12; i++) await new Promise(requestAnimationFrame);
     const roots = document.querySelector('.tsp-surface').shadowRoot;
+    const file = roots.querySelector('[data-id="file0.path"]');
+    if (file.title !== ${JSON.stringify(paths[0])} || file.dataset.tip) throw Error('A full path keeps its native tooltip');
     const redraw = new MutationObserver(() => {
       const values = window.sampleRead();
       if (JSON.stringify(samples.at(-1)) !== JSON.stringify(values)) samples.push(values);
@@ -108,7 +187,7 @@ export async function verifyReadPaths({ evaluate, send }) {
     window.kind.accept({dir:'out',verb:'f',body:{sf:'read-surface',s:2,ops:[['set','file0.path',{title:'Same read path'}]]}});
     for (let i = 0; i < 6; i++) await new Promise(requestAnimationFrame);
     redraw.disconnect();
-    if (roots.querySelector('[data-id="file0.path"]').title !== 'Same read path') throw Error('The same path was not redrawn');
+    if (file.title || file.dataset.tip !== 'Same read path') throw Error('The new description must use only the custom tooltip');
     running = false;
     return samples;
   })()`);
@@ -676,7 +755,7 @@ export async function verifyWorkPermission({ evaluate, send, corpus, shots, capt
       return title(waiting) === title(other); })()`), true, "a waiting verb has the same weight as the other verbs");
     assert.equal(await evaluate(`${root}.querySelector('.cb-fold-older').textContent`), "2 earlier steps", "the waiting call stays visible after six more steps");
     if (shots) await capture(`a2-permission-reconnect-${width}`);
-    await clickKind('.cb-dock .cb-decision-card button[title^="Allow once"]');
+    await clickKind('.cb-dock .cb-decision-card button[data-tip^="Allow once"]');
     const result = await evaluate("window.kindEvents.at(-1)");
     assert.equal(result?.act, "allow");
     assert.match(result?.id, /^dock\.ask/);

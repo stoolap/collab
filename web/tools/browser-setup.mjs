@@ -6,7 +6,7 @@ import { delimiter, dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 export const chromiumFamilies = ["styles", "layout", "input", "recordings", "files"];
-const families = [...chromiumFamilies, "webkit", "today"];
+const families = [...chromiumFamilies, "stream-tips", "webkit", "today"];
 
 export function browserArgs(args, caller) {
   let family;

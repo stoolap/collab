@@ -30,7 +30,7 @@ function MessageCopy({ id, label, icon, press, lookup }: {
     if (current) write((text(current.props.replyHead) ?? "") + messageText(current, lookup));
   });
   return <>
-    <button type="button" className="cb-msg-act cb-icon-action" data-act="copy" title={result ?? label} aria-label={label} {...ownClick(handlers)}>
+    <button type="button" className="cb-msg-act cb-icon-action" data-act="copy" title="" data-tip={result ?? label} aria-label={label} aria-description={result} {...ownClick(handlers)}>
       <span className="cb-msg-act-ic" aria-hidden="true"><Icon name={copy === "copied" ? "check" : copy === "failed" ? "x" : icon} /></span>
     </button>
     <span className="cb-msg-copy-result" role="status">{result}</span>
@@ -143,7 +143,7 @@ export function Message(view: NodeView) {
           if (name === "activate" || name === "select") emit({ ev: name, item: node.id });
           else if (name !== "open" && name !== "zoom" && name !== "toggle") emit({ ev: "action", act: name });
         });
-        return <button type="button" key={act} className="cb-msg-act cb-icon-action" data-act={act} title={label} aria-label={label} {...ownClick(handlers)}>
+        return <button type="button" key={act} className="cb-msg-act cb-icon-action" data-act={act} title="" data-tip={label} aria-label={label} {...ownClick(handlers)}>
           <span className="cb-msg-act-ic" aria-hidden="true"><Icon name={icon} /></span></button>;
       })}</div>}
       {status && <span className={classes("cb-msg-status", p.pending === true && "cb-fx-shimmer")}>{status}</span>}
@@ -180,7 +180,8 @@ export function Suggestions({ node, attrs, press, emit }: NodeView) {
     const activation = press(current => records(current.props.items).some(x => (text(x.id) ?? text(x.text)) === id && x.text === prompt) ? id : undefined,
       selected => emit({ ev: "activate", item: selected }));
     return <div key={id} role="listitem" className="cb-sug" data-item={id}>
-      <button type="button" className="cb-sug-hit" title={!inBar && variant === "chips" ? detail : undefined} {...ownClick(activation)}>
+      <button type="button" className="cb-sug-hit" data-tip={!inBar && variant === "chips" ? detail : undefined}
+        aria-description={!inBar && variant === "chips" ? detail : undefined} {...ownClick(activation)}>
         {(icon || variant === "rows") && <span className="cb-sug-ic" aria-hidden="true">{glyph}</span>}
         <span className="cb-sug-body"><span className="cb-sug-text">{prompt}</span>{detail && variant !== "chips" && <span className="cb-sug-detail">{detail}</span>}</span>
         {keycaps && <span className="cb-sug-keys" aria-hidden="true"><Keys keys={keycaps} /></span>}

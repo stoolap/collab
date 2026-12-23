@@ -96,7 +96,7 @@ export async function verifyReviewCards({ evaluate, send, corpus, shots, capture
     for (const row of [done, back]) {
       assert.deepEqual([row.size, row.line], row.detail, `${name}: the note uses the detail text`);
       assert.equal(row.noteLines, 4, name);
-      assert.match(row.more, /^\d+ more lines?$/, name);
+      assert.match(row.more, /^Show all \d+ more lines?$/, name);
       assert.equal(row.control, "button", name);
       if (width === 1440) {
         assert.ok(row.width <= 560 && row.width === row.bubble, `${name}: box ${row.width} px, bubble ${row.bubble} px`);
@@ -1686,7 +1686,7 @@ async function verifyStreamRhythm({ evaluate, send, shots, capture }) {
     if (scene === "notes") {
       const [fits, long, headed, mixed] = got.notes;
       // Bold, link and code share their line; the table's two rows are two lines.
-      assert.equal(mixed.more, "1 more line", `${name}: a mixed line counts once: ${where}`);
+      assert.equal(mixed.more, "Show all 1 more line", `${name}: a mixed line counts once: ${where}`);
       for (const note of got.notes) assert.ok(note.weight === "400" && note.arrowAtEnd && note.aligned, `${name}: the card's plain title, arrow at its end and aligned body: ${where}`);
       // A closing note is secondary: its text is the note size, not the message's, and its arrow is faint.
       const [size, lh, titleLine] = big ? [17, 26, 24] : [14, 22, 20];
@@ -1700,10 +1700,10 @@ async function verifyStreamRhythm({ evaluate, send, shots, capture }) {
       for (const note of [fits, long]) {
         const lines = Math.round(note.full / note.lh), hidden = Math.max(0, lines - 2);
         assert.ok(note.shown === Math.min(lines, 2) * note.lh, `${name}: the preview shows whole lines only: ${where}`);
-        assert.equal(note.more, hidden ? `${hidden} more ${hidden === 1 ? "line" : "lines"}` : "", `${name}: the count is the hidden lines: ${where}`);
+        assert.equal(note.more, hidden ? `Show all ${hidden} more ${hidden === 1 ? "line" : "lines"}` : "", `${name}: the count is the hidden lines: ${where}`);
       }
       assert.ok(long.more, `${name}: the long note is cut: ${where}`);
-      assert.ok(headed.shown === headed.heading + headed.lh / 2 + headed.lh && headed.more === "3 more lines", `${name}: the heading note shows its heading and one line: ${where}`);
+      assert.ok(headed.shown === headed.heading + headed.lh / 2 + headed.lh && headed.more === "Show all 3 more lines", `${name}: the heading note shows its heading and one line: ${where}`);
     }
     if (shots) await capture(name);
   }
@@ -1890,7 +1890,7 @@ async function verifyWorkDisclosure({ evaluate, send }) {
   assert.equal(await evaluate(`${find("approval", ".cb-tool-head")}.textContent.includes('Needs your approval')`), true);
   const oldHead = find("old", ".cb-tool-head");
   for (const text of ["Verified", "1.2s", "Allowed once", "Local"]) assert.ok((await evaluate(`${oldHead}.textContent`)).includes(text));
-  assert.equal(await evaluate(`${oldHead}.querySelector('[aria-label="Copy command"]').title`), "Copy command");
+  assert.equal(await evaluate(`${oldHead}.querySelector('[aria-label="Copy command"]').dataset.tip`), "Copy command");
   await click(line("old"));
   assert.equal(await expanded(line("old")), "true");
   assert.deepEqual(await sent(), [event("old", "old-12", false)]);

@@ -62,7 +62,10 @@ function useFold({ node, canAct, emit, press, work }: NodeView, open = false) {
 }
 
 function Badges({ value }: { value: unknown }) {
-  return records(value).map((badge, i) => <span className="cb-badge" key={i} data-tone={text(badge.tone)} title={text(badge.title)}>{spans(badge.text)}</span>);
+  return records(value).map((badge, i) => {
+    const tip = text(badge.title);
+    return <span className="cb-badge" key={i} data-tone={text(badge.tone)} title={tip ? "" : undefined} data-tip={tip} aria-description={tip}>{spans(badge.text)}</span>;
+  });
 }
 
 const scopesDefault = [
@@ -78,7 +81,7 @@ function approvalButton(view: NodeView, look: string, act: string, label: string
   };
   const handlers = view.press(resolve, () => view.emit({ ev: "action", act, ...(scope !== undefined && { value: scope }) }));
   return <button type="button" className="cb-button cb-tool-ask-btn" data-variant={act === "allow" ? "primary" : act === "deny" ? "quiet" : title ? "default" : undefined}
-    data-size={look === "strip" ? "sm" : undefined} title={title}
+    data-size={look === "strip" ? "sm" : undefined} title={title ? "" : undefined} data-tip={title} aria-description={title}
     {...ownClick({ ...handlers, onPointerDown: e => { e.preventDefault(); handlers.onPointerDown(e); } })}>
     <span className="cb-btn-label">{label}</span>{act === "allow" && look !== "strip" && <span aria-hidden="true"><Keys keys="enter" attrs={{ className: "cb-kbd" }} /></span>}</button>;
 }
@@ -169,7 +172,7 @@ function CopyToolText({ value, canAct, output = false }: { value: string; canAct
   const { copy, label, write } = useClipboard();
   const action = output ? "Copy output" : "Copy command";
   return <>
-    <button type="button" className={classes(output ? "cb-tool-output-copy" : "cb-tool-copy", "cb-icon-action")} aria-label={action} title={action} data-result={copy}
+    <button type="button" className={classes(output ? "cb-tool-output-copy" : "cb-tool-copy", "cb-icon-action")} aria-label={action} title="" data-tip={action} data-result={copy}
       {...ownClick({ onClick: () => { if (canAct()) write(value); } })}>
       <Icon name={copy === "copied" ? "check" : copy === "failed" ? "x" : "copy"} />
     </button>
@@ -338,6 +341,8 @@ function Agent(view: NodeView) {
   const tokens = number(stats.tokens);
   const cost = number(stats.cost) ?? 0;
   const retry = object(p.retry) ? p.retry : undefined;
+  const error = text(retry?.error);
+  const contextLabel = percent !== undefined ? text(stats.contextLabel) ?? `${percent}% context` : undefined;
   const tool = running && object(p.tool) ? p.tool : undefined;
   return <div {...attrs} className={classes(attrs.className, `st-${status}`, fold.enabled && "collapsible", fold.closed && "collapsed", p.open === true && "open")}
     style={{ ...attrs.style, "--cb-depth": Math.floor(Math.min(number(p.depth) ?? 0, 6)) } as CSSProperties}>
@@ -355,14 +360,18 @@ function Agent(view: NodeView) {
         <span className="cb-agent-summary">
           {running && number(stats.done) !== undefined && <span className="done">{Math.round((number(stats.done) ?? 0) * 100)}%</span>}
           {percent !== undefined ? <span className={classes("cb-agent-meter", percent >= 90 ? "bad" : percent >= 75 && "warn")}
-            title={text(stats.contextLabel) ?? `${percent}% context`} role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, percent)}>
+            data-tip={contextLabel} role="meter" aria-label="Context" aria-valuetext={contextLabel}
+            aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, percent)}>
             <i className="fill" style={{ width: `${Math.min(100, percent)}%` }} />
           </span> : tokens !== undefined && <span className="tok">{compact.format(tokens)}</span>}
           <Clock className="time" age={number(stats.age)} took={number(stats.took)} live={live} />
         </span>
       </span>
     </div>
-    {retry ? <div className="cb-agent-now" title={text(retry.error)}>↻ retry {number(retry.attempt)}/{number(retry.max)} in <Clock className="time" age={number(retry.age) ?? 0} countdown={number(retry.delay) ?? 0} live /></div>
+    {retry ? <div className="cb-agent-now"><span className="cb-retry-state">↻ retry {number(retry.attempt)}/{number(retry.max)} in</span>
+      <Clock className="time" age={number(retry.age) ?? 0} countdown={number(retry.delay) ?? 0} live />
+      {error && <span className="cb-retry-error" tabIndex={0} data-tip={error} aria-description={error}>{error.split(/\r\n?|\n/, 1)[0]}</span>}
+    </div>
       : tool && <div className="cb-agent-now"><span className="ic" aria-hidden="true"><Icon name={toolIcon(tool.name)} /></span><span className="tn">{text(tool.name)}</span>
         <span className="intent">{spans(tool.intent)}</span><Clock className="time" age={number(tool.age)} live /></div>}
     {children.length > 0 && <div className="cb-agent-kids" hidden={fold.closed}>{children}</div>}

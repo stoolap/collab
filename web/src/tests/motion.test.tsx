@@ -309,9 +309,9 @@ test("meter shapes, levels, parts, blocks and marks follow Tern", () => {
   const parts = Array.from(m("main.bars.parts.m").querySelectorAll<HTMLElement>(".cb-mt-part"));
   expect(parts.map(part => [part.style.left, part.style.width, part.className])).toEqual([
     ["0%", "42%", "cb-mt-part first"], ["42%", "8%", "cb-mt-part"], ["50%", "10%", "cb-mt-part last hatch"]]);
-  expect(m("main.bars.parts.m").title).toBe("used 42% · cache 8% · reserved 10%");
+  expect(m("main.bars.parts.m").dataset.tip).toBe("used 42% · cache 8% · reserved 10%");
   expect(m("main.bars.parts.m").getAttribute("aria-valuenow")).toBe("60");
-  expect(Array.from(m("main.bars.marks.m").querySelectorAll<HTMLElement>(".cb-mt-mark")).map(mark => [mark.style.left, mark.dataset.tone, mark.title]))
+  expect(Array.from(m("main.bars.marks.m").querySelectorAll<HTMLElement>(".cb-mt-mark")).map(mark => [mark.style.left, mark.dataset.tone, mark.dataset.tip]))
     .toEqual([["50%", "warning", "half"], ["80%", "error", "limit"]]);
   expect(m("main.shapes.blocks").querySelectorAll("i").length).toBe(20);
   expect(m("main.shapes.blocks").querySelectorAll("i.on").length).toBe(7);
@@ -374,7 +374,7 @@ test("spinner, shimmer, effort and stats draw Tern's DOM and names", () => {
   t.play("stats");
   const tiles = Array.from(t.node("main.four").querySelectorAll<HTMLElement>(".cb-stat"));
   expect(tiles.map(tile => [tile.querySelector(".cb-stat-label")!.textContent, tile.querySelector(".cb-stat-value")!.textContent,
-    tile.querySelector(".cb-stat-sub")?.textContent ?? null, tile.dataset.tone ?? null, tile.title || null])).toEqual([
+    tile.querySelector(".cb-stat-sub")?.textContent ?? null, tile.dataset.tone ?? null, tile.dataset.tip ?? null])).toEqual([
     ["Requests", "12,480", "last 15 min", null, null], ["Error rate", "0.42%", "2 degraded", "error", null],
     ["p95", "182 ms", null, null, "95th percentile latency"], ["Spend today", "$4.10", null, "success", null]]);
   expect(t.node("main.four").getAttribute("role")).toBe("list");

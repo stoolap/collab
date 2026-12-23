@@ -335,7 +335,7 @@ export function TaskTape({ source, nodes }: { source: NodeView; nodes: readonly 
         {ranges.map(option => <button key={option} type="button" aria-pressed={range === option} onClick={() => { setRange(option); setRight(undefined); }}>{option}</button>)}
       </div>
       {(!narrow || !live) && <button type="button" className="cb-task-tape-live" aria-pressed={live} onClick={() => setRight(undefined)}>Live</button>}
-      <button type="button" className="cb-task-tape-close" onClick={closeTape} aria-label="Close" title="Close"><Icon name="x" /></button>
+      <button type="button" className="cb-task-tape-close" onClick={closeTape} aria-label="Close" data-tip="Close"><Icon name="x" /></button>
     </header>
     {!narrow && nowPanel}
     {narrow ? <div className="cb-task-tape-narrow">{nowPanel}
@@ -361,7 +361,7 @@ export function TaskTape({ source, nodes }: { source: NodeView; nodes: readonly 
             {lane.activity.map(period => {
               const left = Math.min(100, Math.max(0, where(period.from))), end = Math.min(100, where(period.to ?? now));
               const name = `Steps · @${period.owner} · ${stamp(period.from)}`;
-              return <button key={activityId(period)} type="button" className="cb-task-tape-activity" aria-label={name} title={name}
+              return <button key={activityId(period)} type="button" className="cb-task-tape-activity" aria-label={name} data-tip={name}
                 aria-pressed={selectedActivity && activityId(period) === activityId(selectedActivity)} onClick={() => openActivity(period)}
                 style={{ left: `${left}%`, width: `${Math.max(0, end - left)}%` }} />;
             })}
@@ -387,8 +387,9 @@ function StepRows({ group, now, expand }: { group?: StepGroup; now: number; expa
     <ol className="cb-task-tape-steps" aria-label="Tool steps">{group.rows.map(({ key, detail }) => {
       const at = number(detail.at), millis = number(detail.millis), state = text(detail.state), tool = text(detail.tool);
       const label = text(detail.label), target = text(detail.target) || (label !== tool ? label : undefined);
-      return <li key={key} data-state={state} title={label}>
-        <time>{at === undefined ? "—" : stamp(at)}</time><b>{tool}</b>
+      const tip = label !== target && label !== tool ? label : undefined;
+      return <li key={key} data-state={state} title={tip ? undefined : label}>
+        <time>{at === undefined ? "—" : stamp(at)}</time><b data-tip={tip} aria-description={tip}>{tool}</b>
         <span>{detail.file === true && target ? <FileLink value={target}>{target}</FileLink> : target}</span>
         <time>{millis !== undefined ? millis < 1000 ? `${millis}ms` : span(millis) : at !== undefined && state === "running" ? span(Math.max(0, now - at)) : "—"}</time>
         <small>{state}</small>

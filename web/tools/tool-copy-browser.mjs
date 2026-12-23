@@ -45,7 +45,7 @@ export async function verifyToolCopy({ evaluate, send, capture, shots }, { harne
       point: { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 },
       offset: [(glyph.left + glyph.right - rect.left - rect.right) / 2, (glyph.top + glyph.bottom - rect.top - rect.bottom) / 2],
       border: style.borderTopWidth, fill: style.backgroundColor, opacity: style.opacity, pointer: style.pointerEvents,
-      icon: button.querySelector('svg')?.innerHTML, title: button.title, name: button.getAttribute('aria-label'),
+      icon: button.querySelector('svg')?.innerHTML, tip: button.dataset.tip, name: button.getAttribute('aria-label'),
       focus: button.matches(':focus-visible') && style.outlineStyle !== 'none', commandTip: target.title,
       truncated: target.scrollWidth > target.clientWidth, expanded: (head.querySelector('.cb-work-line') ?? head).getAttribute('aria-expanded') };
   })()`);
@@ -79,7 +79,7 @@ export async function verifyToolCopy({ evaluate, send, capture, shots }, { harne
           assert.equal(rest.opacity, "0");
           assert.equal(rest.pointer, "none");
           assert.equal(hover.opacity, "1");
-          assert.equal(hover.title, "Copy command");
+          assert.equal(hover.tip, "Copy command");
           assert.equal(hover.name, "Copy command");
           assert.ok(Math.abs(rest.point.y - (rest.row.label.y + rest.row.label.height / 2)) <= 1,
             `${width}px ${id}: the copy button fits on the first line`);

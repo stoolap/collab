@@ -51,6 +51,10 @@ test("prose renders only safe links and never loads an image or inserts supplied
       { id: "one", k: "text", p: { text: "ignored", wrap: "none", spans: ["Words ", { t: "src/ui.ts", s: "path muted" }, { t: "No", href: "java\tscript:alert(0)" }, { t: "Safe", href: "https://example.invalid/" }] } },
       { id: "end", k: "text", p: { truncate: "end", spans: ["Full ", { t: "span", s: "strong" }, { t: "hidden", s: "hide" }] } },
       { id: "named", k: "text", p: { wrap: "none", title: "Explicit title", spans: ["Other text"] } },
+      ...["start", "middle"].flatMap(truncate => [
+        { id: `${truncate}-named`, k: "text", p: { truncate, title: "Explicit title", text: "Other text" } },
+        { id: `${truncate}-path`, k: "text", p: { truncate, title: "src/ui.ts", text: "src/ui.ts" } },
+      ]),
       { id: "two", k: "md", p: { text: "![cover](https://example.invalid/external.png)\n\n<script>alert(1)</script>\n\n- [x] ready\n\n| Name | Risk |\n| --- | ---: |\n| A | high |" } },
     ] }]] } });
   });
@@ -59,7 +63,15 @@ test("prose renders only safe links and never loads an image or inserts supplied
   expect(shadow.querySelector(".cb-text")?.textContent).not.toContain("ignored");
   expect(shadow.querySelector('[data-id="one"]')?.getAttribute("title")).toBe("Words src/ui.tsNoSafe");
   expect(shadow.querySelector('[data-id="end"]')?.getAttribute("title")).toBe("Full span");
-  expect(shadow.querySelector('[data-id="named"]')?.getAttribute("title")).toBe("Explicit title");
+  expect(shadow.querySelector('[data-id="named"]')?.getAttribute("title")).toBe("");
+  expect(shadow.querySelector('[data-id="named"]')?.getAttribute("data-tip")).toBe("Explicit title");
+  for (const truncate of ["start", "middle"]) {
+    const named = shadow.querySelector(`[data-id="${truncate}-named"]`)!;
+    const path = shadow.querySelector(`[data-id="${truncate}-path"]`)!;
+    expect([named.getAttribute("title"), named.getAttribute("data-tip"), named.getAttribute("aria-description")])
+      .toEqual(["", "Explicit title", "Explicit title"]);
+    expect([path.getAttribute("title"), path.getAttribute("data-tip")]).toEqual(["src/ui.ts", null]);
+  }
   expect([...shadow.querySelectorAll("a[href]")].map(a => a.getAttribute("href"))).toEqual(["https://example.invalid/"]);
   expect(shadow.querySelector("img, script")).toBeNull();
   expect(shadow.querySelector(".md-html")?.textContent).toContain("<script>");

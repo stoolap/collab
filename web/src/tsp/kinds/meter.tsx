@@ -39,14 +39,14 @@ function Bar({ view, parts, value, marks }: { view: NodeView; parts?: Part[]; va
     action => view.emit({ ev: "action", act: action }));
   return <div className={classes("cb-mt-track", !!mask && "gapped")}>
     {mask && <div className="cb-mt-rail" style={masked} />}
-    {parts ? parts.map((part, i) => <div key={i} title={part.label}
+    {parts ? parts.map((part, i) => <div key={i} data-tip={part.label}
       className={classes("cb-mt-part", i === 0 && "first", i === parts.length - 1 && "last", part.hatch && "hatch", part.gap && "gap")}
       style={{ ...partStyle(part), ...masked, left: pct(part.start), width: pct(part.size) }} />)
       : value !== undefined && <div className="cb-mt-fill" style={{ ...masked, width: pct(value) }} />}
     {marks.map((mark, i) => {
       const handlers = act(mark);
-      return <div key={i} className={classes("cb-mt-mark", !!mark.icon && "icon", !!handlers && "cb-act")} data-tone={mark.tone} title={mark.title}
-        role={handlers ? "button" : undefined} tabIndex={handlers ? 0 : undefined} style={{ left: pct(mark.at) }} {...(handlers || {})}>
+      return <div key={i} className={classes("cb-mt-mark", !!mark.icon && "icon", !!handlers && "cb-act")} data-tone={mark.tone} data-tip={mark.title}
+        aria-label={handlers ? mark.title : undefined} role={handlers ? "button" : undefined} tabIndex={handlers ? 0 : undefined} style={{ left: pct(mark.at) }} {...(handlers || {})}>
         {mark.icon && <Icon name={mark.icon} />}
       </div>;
     })}
@@ -59,7 +59,7 @@ function Ring({ parts, value, marks }: { parts?: Part[]; value?: number; marks: 
     <circle className="track" cx="8" cy="8" r="6.7" />
     {arcs.map((arc, i) => <circle key={i} className={classes("arc", arc.gap && "gap", arc.size <= 0 && "cb-hidden")} cx="8" cy="8" r="6.7"
       pathLength={100} transform="rotate(-90 8 8)" strokeDasharray={`${arc.size * 100} 100`} strokeDashoffset={-arc.start * 100}
-      style={partStyle(arc as Part)}>{arc.label && <title>{arc.label}</title>}</circle>)}
+      style={partStyle(arc as Part)} data-tip={arc.label} />)}
     {marks.map((mark, i) => {
       const angle = mark.at * 2 * Math.PI;
       const [x, y] = [Math.sin(angle), -Math.cos(angle)];
@@ -168,8 +168,9 @@ function Meter(view: NodeView) {
   const level = value === undefined ? undefined : bad !== undefined && value >= bad ? "bad" : warn !== undefined && value >= warn ? "warn" : undefined;
   const whole = parts && style !== "wave" ? parts.reduce((sum, part) => sum + part.size, 0) : value;
   const summary = parts?.filter(part => part.label).map(part => `${part.label} ${pct(part.size)}`).join(" · ");
+  const tip = attrs.title ?? (summary || undefined);
   const drawn = style === "wave" ? undefined : parts;
-  return <div {...attrs} className={classes(attrs.className, whole === undefined && "unknown")} title={attrs.title ?? (summary || undefined)}
+  return <div {...attrs} className={classes(attrs.className, whole === undefined && "unknown")} title={tip ? "" : undefined} data-tip={tip} aria-description={tip}
     data-style={style} data-size={size} data-level={level} data-steps={stepped} role="meter" aria-valuemin={0} aria-valuemax={100}
     aria-valuenow={whole === undefined ? undefined : Math.round(whole * 100)} style={{ ...attrs.style, "--cb-meter": whole } as CSSProperties}>
     {style === "ring" ? <Ring parts={drawn} value={value} marks={marks} />
