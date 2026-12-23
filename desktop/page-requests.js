@@ -3,7 +3,7 @@
 (() => {
   /** @typedef {{ address: string, done?: (open: boolean) => void }} PageRequest */
   /** The kinds in the order in which they wait. @type {PageRequestKind[]} */
-  const kinds = ["press", "tabs", "bar", "notice", "working"];
+  const kinds = ["press", "tabs", "bar", "room", "notice", "working"];
   /** The last request of each kind that waits. @type {Map<PageRequestKind, PageRequest>} */
   const waiting = new Map();
   /** @type {PageRequest | undefined} */
@@ -53,6 +53,16 @@
     if (gone || !("detail" in event) || typeof event.detail !== "boolean") return;
     send("bar", event.detail ? "collab-caption://bar/?on=1" : "collab-caption://bar/?on=0");
   });
+  // The app wants to hide the tab row: leave this room for the window's buttons and say when it is on the screen.
+  // The second frame starts after the first one is drawn. A page behind draws no frame, and nobody sees it.
+  Object.defineProperty(window, "__collabHideTabs", { value: /** @param {number} room @param {number} turn */ (room, turn) => {
+    const root = document.documentElement;
+    root.style.setProperty("--cb-window-controls", `${room}px`);
+    root.toggleAttribute("data-tabs-hidden", true);
+    const drawn = () => { if (!gone) send("room", `collab-caption://room/?turn=${turn}`); };
+    if (document.hidden) drawn();
+    else requestAnimationFrame(() => requestAnimationFrame(drawn));
+  } });
   window.addEventListener("show-tabs", () => send("tabs", "collab-caption://tabs/"));
   // A press on an empty part of the bar.
   window.addEventListener("window-drag", () => send("press", "collab-caption://drag/"));

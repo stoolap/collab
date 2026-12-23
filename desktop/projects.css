@@ -21,6 +21,38 @@ body:has(.projects) {
   background: var(--theme-page);
   font-weight: var(--theme-semibold);
 }
+/* While the tab row is hidden, its button is here, and on macOS the window's buttons are at the left. */
+[data-tabs-hidden] .projects-bar {
+  grid-template-columns: auto auto 1fr auto;
+  padding-inline-start: calc(var(--cb-window-controls, 0px) + var(--theme-space-12));
+  user-select: none;
+  -webkit-user-select: none;
+}
+/* The size and the place of the row's own button. */
+#show-tabs {
+  display: grid;
+  place-items: center;
+  align-self: center;
+  width: var(--theme-space-24);
+  height: var(--theme-space-24);
+  padding: 0;
+  border: 0;
+  border-radius: var(--theme-radius-small);
+  color: var(--theme-muted);
+  background: none;
+}
+:root:not([data-tabs-hidden]) #show-tabs { display: none; }
+#show-tabs:hover { background: var(--theme-hover-fill); color: var(--theme-text); }
+#show-tabs:focus-visible { outline: 2px solid var(--theme-focus-ring); outline-offset: -2px; }
+#show-tabs::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  margin-top: -4px;
+  border: solid;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
 .projects-mark { align-self: center; color: var(--theme-brand); }
 .projects-mark svg { display: block; width: 20px; height: auto; }
 #app-version {

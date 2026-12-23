@@ -1,12 +1,16 @@
-//! The macOS window has AppKit's buttons above the tab row.
+//! The macOS window has AppKit's buttons above the tab row, or above the page's bar while the row is hidden.
 
 use std::cell::Cell;
+use std::time::Instant;
 
 use objc2::{MainThreadMarker, MainThreadOnly};
-use objc2_app_kit::{NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSToolbar, NSWindow, NSWindowToolbarStyle};
+use objc2_app_kit::{
+    NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSEvent, NSToolbar, NSWindow, NSWindowToolbarStyle,
+};
 use objc2_foundation::ns_string;
 use tauri::{Webview, Window, WindowEvent};
 
+use crate::page_requests::{Press, Request};
 use crate::tabs;
 
 fn native_window(window: &Window, _main: MainThreadMarker) -> tauri::Result<&NSWindow> {
@@ -52,6 +56,45 @@ pub fn appearance(window: &Window, dark: Option<bool>) {
     // These AppKit appearance names are immutable framework constants.
     let appearance = dark.and_then(|dark| NSAppearance::appearanceNamed(unsafe { if dark { NSAppearanceNameDarkAqua } else { NSAppearanceNameAqua } }));
     native.setAppearance(appearance.as_deref());
+}
+
+/// The person pressed an empty part of the page's bar, which has the place of the hidden row.
+pub(crate) fn pressed(page: &Webview, request: &Request) {
+    thread_local!(static ZOOMED: Cell<Option<Instant>> = const { Cell::new(None) });
+    let window = page.window();
+    let press = Press {
+        has_window: tabs::fold::has_window(page),
+        active: window.is_focused().unwrap_or(false),
+        fullscreen: window.is_fullscreen().unwrap_or(true),
+        // Tauri cannot tell which buttons are down.
+        held: NSEvent::pressedMouseButtons() & 1 == 1,
+        zoomed: ZOOMED.get().map(|last| last.elapsed()),
+    };
+    if !press.moves(request) {
+        return;
+    }
+    let done = if *request == Request::Drag {
+        window.start_dragging()
+    } else {
+        ZOOMED.set(Some(Instant::now()));
+        zoom(&window)
+    };
+    if let Err(error) = done {
+        eprintln!("Could not move the Collab window from its page: {error}");
+    }
+}
+
+/// As Tauri does for a double click on the row.
+fn zoom(window: &Window) -> tauri::Result<()> {
+    if !window.is_resizable()? {
+        Ok(())
+    } else if window.is_maximized()? {
+        window.unmaximize()
+    } else if window.is_maximizable()? {
+        window.maximize()
+    } else {
+        Ok(())
+    }
 }
 
 /// Tell the loaded row to leave room for the buttons.

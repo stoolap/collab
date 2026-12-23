@@ -161,7 +161,6 @@ window.collabTabs = snapshot => {
   drawn = true;
   visible = snapshot.visible;
   // A page that cannot show the row again keeps it.
-  hide.hidden = snapshot.fold === null;
   hide.disabled = !snapshot.fold;
   showMotion();
   const labels = new Set(rows.map(row => row.label));

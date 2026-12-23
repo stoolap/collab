@@ -10,9 +10,13 @@ function page({ remote = false } = {}) {
   const sent = [];
   const window = new EventTarget();
   window.location = { set href(address) { sent.push(address); } };
-  runInNewContext(read("page-requests.js") + (remote ? read("address-notice.js") : ""), { window, URLSearchParams });
+  const root = {}, frames = [];
+  const set = (name, value) => { root[name] = value; };
+  const document = { hidden: false, documentElement: { style: { setProperty: set }, toggleAttribute: set } };
+  runInNewContext(read("page-requests.js") + (remote ? read("address-notice.js") : ""),
+    { window, document, requestAnimationFrame: run => frames.push(run), URLSearchParams });
   const tell = (name, detail) => window.dispatchEvent(Object.assign(new Event(name), { detail }));
-  return { window, sent, tell, answer: window.__collabAnswer };
+  return { window, sent, tell, answer: window.__collabAnswer, document, root, frames };
 }
 
 test("the page's events go to the app as exact addresses, one at a time", () => {
@@ -60,6 +64,30 @@ test("the answer to another request does not count for a notification", () => {
   answer(true);
   window.__collabNoticeClick();
   assert.deepEqual(clicks, ["waits"]);
+});
+
+test("the page says that it left the room only after it drew it, and a page behind at once", () => {
+  const { window, sent, tell, answer, document, frames, root } = page();
+  const frame = () => frames.splice(0).forEach(run => run());
+  window.__collabHideTabs(88, 3);
+  assert.deepEqual(root, { "--cb-window-controls": "88px", "data-tabs-hidden": true });
+  frame();
+  assert.deepEqual(sent, [], "the first frame is not drawn yet");
+  frame();
+  assert.deepEqual(sent, ["collab-caption://room/?turn=3"]);
+  answer(false);
+
+  document.hidden = true;
+  window.__collabHideTabs(0, 4);
+  assert.deepEqual([root["--cb-window-controls"], sent[1]], ["0px", "collab-caption://room/?turn=4"]);
+  answer(false);
+
+  document.hidden = false;
+  window.__collabHideTabs(88, 5);
+  tell("pagehide");
+  frame();
+  frame();
+  assert.equal(sent.length, 2, "a request must not stop the load of the next page");
 });
 
 test("a page that goes away does not say that its bar left", () => {

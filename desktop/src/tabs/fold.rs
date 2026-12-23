@@ -1,9 +1,10 @@
 //! The person can hide the tab row. The page in front then has the whole window, and it draws the button
-//! that shows the row again.
+//! that shows the row again. On macOS it also leaves room for the window's buttons, so each page gets its
+//! values first and the row hides only after the page has them.
 
 use tauri::{AppHandle, Manager, Webview, Window};
 
-use super::{HEIGHT, State, Tabs, front, lay_out, on_main, window};
+use super::{HEIGHT, Page, State, Tabs, front, lay_out, on_main, window};
 
 #[derive(Default)]
 pub(super) struct Fold {
@@ -13,22 +14,60 @@ pub(super) struct Fold {
     folded: bool,
 }
 
-impl State {
-    /// Whether the page in front has a member bar on the screen, which has the button.
-    fn can_fold(&self) -> bool {
-        self.front.as_ref().and_then(|front| self.pages.get(front)).is_some_and(|page| page.bar && !page.marks.is_lost())
+/// What a page last got about the row.
+#[derive(Default)]
+pub(super) struct Told {
+    /// The room at its left for the window's buttons while the row is hidden.
+    hidden: Option<u8>,
+    /// The room that it surely leaves by now.
+    has: Option<u8>,
+    /// An answer to earlier values, also of an earlier document, has another turn.
+    turn: u64,
+}
+
+impl Page {
+    /// Whether it has a member bar on the screen, which has the button.
+    pub(super) fn can_fold(&self) -> bool {
+        self.bar && !self.marks.is_lost()
     }
 }
 
-/// The macOS window has its buttons in the row, but not in fullscreen.
-fn possible(window: &Window) -> bool {
-    !cfg!(target_os = "macos") || window.is_fullscreen().unwrap_or(false)
+impl State {
+    /// Whether the button in the row works.
+    pub(super) fn can_fold(&self) -> bool {
+        self.front.as_ref().and_then(|front| self.pages.get(front)).is_some_and(Page::can_fold)
+    }
+
+    /// Decide whether the row is hidden. Return whether it changed.
+    fn fold(&mut self, room: u8) -> bool {
+        let ready = |page: &Page| page.can_fold() && page.told.has >= Some(room);
+        let folded = self.fold.chosen && self.front.as_ref().and_then(|front| self.pages.get(front)).is_some_and(ready);
+        std::mem::replace(&mut self.fold.folded, folded) != folded
+    }
+
+    /// The pages that need other values, with the turn of each. A page behind gets them too, so the row does not come back for it.
+    fn untold(&mut self, room: u8) -> Vec<(String, Option<u8>, u64)> {
+        let chosen = self.fold.chosen;
+        let tell = |(label, page): (&String, &mut Page)| {
+            let hidden = (chosen && page.can_fold()).then_some(room);
+            (page.told.hidden != hidden).then(|| {
+                page.told = Told { hidden, has: page.told.has.min(hidden), turn: page.told.turn + 1 };
+                (label.clone(), hidden, page.told.turn)
+            })
+        };
+        self.pages.iter_mut().filter_map(tell).collect()
+    }
+
+    /// The page draws the values of `turn`. Return false for a late answer.
+    fn answer(&mut self, label: &str, turn: u64) -> bool {
+        let page = self.pages.get_mut(label).filter(|page| page.told.turn == turn);
+        page.map(|page| page.told.has = page.told.hidden).is_some()
+    }
 }
 
-/// Whether the button in the row works, or None for a window without it.
-pub(super) fn button(app: &AppHandle) -> Option<bool> {
-    let window = app.get_window(window::LABEL)?;
-    possible(&window).then(|| app.state::<Tabs>().state().can_fold())
+/// The room for the window's buttons. The first button of the row is as far to the right as the button of the page.
+fn room(window: &Window) -> u8 {
+    if cfg!(target_os = "macos") && !window.is_fullscreen().unwrap_or(false) { 88 } else { 0 }
 }
 
 /// The height that the row takes.
@@ -36,20 +75,35 @@ pub(super) fn row_height(app: &AppHandle) -> f64 {
     if app.state::<Tabs>().state().fold.folded { 0.0 } else { HEIGHT }
 }
 
-/// Decide whether the row is hidden, and tell the page in front. Return whether it changed.
-/// The page learns nothing else about the row.
+/// Decide whether the row is hidden. Return whether it changed.
 pub(super) fn update(app: &AppHandle, window: &Window) -> bool {
-    let possible = possible(window);
-    let (folded, changed) = {
-        let tabs = app.state::<Tabs>();
-        let mut state = tabs.state();
-        let folded = possible && state.fold.chosen && state.can_fold();
-        (folded, std::mem::replace(&mut state.fold.folded, folded) != folded)
-    };
-    if let Some(page) = front(app) {
-        let _ = page.eval(format!("document.documentElement?.toggleAttribute('data-tabs-hidden', {folded})"));
+    app.state::<Tabs>().state().fold(room(window))
+}
+
+/// Tell the pages what changed for them. Call it after the row is in its place. They learn nothing else about the row.
+pub(super) fn tell(app: &AppHandle, window: &Window) {
+    let pages = app.state::<Tabs>().state().untold(room(window));
+    for (label, hidden, turn) in pages {
+        let Some(page) = super::page(app, &label) else { continue };
+        let Some(room) = hidden else {
+            let _ = page
+                .eval("document.documentElement?.removeAttribute('data-tabs-hidden');document.documentElement?.style.removeProperty('--cb-window-controls')");
+            continue;
+        };
+        // The page answers with `drawn`. Without an answer the row stays.
+        let _ = page.eval(format!("window.__collabHideTabs?.({room},{turn})"));
     }
-    changed
+}
+
+/// The values of `turn` are on the screen. Before that the window's buttons would stand over the content for a moment.
+pub(crate) fn drawn(page: &Webview, turn: u64) {
+    on_main(page, move |page| {
+        let app = page.app_handle();
+        let known = app.state::<Tabs>().state().answer(page.label(), turn);
+        if known {
+            lay_out(app);
+        }
+    });
 }
 
 /// The choice of an earlier start.
@@ -68,14 +122,18 @@ pub(crate) fn bar(page: &Webview, on: bool) {
     });
 }
 
+/// Whether the page is in front with the row hidden, so that its bar acts for the window.
+pub(crate) fn has_window(page: &Webview) -> bool {
+    let folded = page.state::<Tabs>().state().fold.folded;
+    folded && front(page.app_handle()).is_some_and(|front| front.label() == page.label())
+}
+
 /// The person pressed the button in the page. It only shows the row.
 pub(crate) fn show_from(page: &Webview) {
     on_main(page, |page| {
-        let app = page.app_handle();
         // With the row on the screen there is no such button, and the page must not take the keyboard from the row.
-        let folded = app.state::<Tabs>().state().fold.folded;
-        if folded && front(app).is_some_and(|front| front.label() == page.label()) {
-            choose(app, false);
+        if has_window(page) {
+            choose(page.app_handle(), false);
         }
     });
 }
@@ -87,4 +145,56 @@ pub(super) fn choose(app: &AppHandle, hidden: bool) {
     lay_out(app);
     // The button had the focus after a press from the keyboard.
     front(app).iter().for_each(super::focus);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_row_hides_only_after_the_page_in_front_has_its_room() {
+        let page = |bar| Page { title: String::new(), marks: Default::default(), bar, told: Told::default() };
+        let mut state = State {
+            pages: [("a".to_owned(), page(true)), ("b".to_owned(), page(true)), ("old".to_owned(), page(false))].into(),
+            front: Some("a".into()),
+            ..State::default()
+        };
+        assert!(!state.fold(88) && state.untold(88).is_empty(), "nobody hid it");
+
+        state.fold.chosen = true;
+        assert!(!state.fold(88));
+        let mut told = state.untold(88);
+        told.sort();
+        assert_eq!(told, [("a".into(), Some(88), 1), ("b".into(), Some(88), 1)]);
+        assert!(!state.fold(88) && state.untold(88).is_empty(), "it waits for the answer");
+        assert!(state.answer("a", 1) && state.fold(88) && state.fold.folded);
+
+        // A page behind gives its answer by itself, and a page without a bar never does.
+        state.front = Some("b".into());
+        assert!(state.fold(88) && !state.fold.folded);
+        assert!(state.answer("b", 1) && state.fold(88) && state.fold.folded);
+        state.front = Some("old".into());
+        assert!(state.fold(88) && !state.fold.folded);
+
+        // The new document has no values, and the answer of the old one comes late.
+        state.front = Some("a".into());
+        assert!(state.fold(88) && state.fold.folded);
+        state.pages.get_mut("a").unwrap().bar = false;
+        assert!(state.fold(88) && !state.fold.folded);
+        assert_eq!(state.untold(88), [("a".into(), None, 2)]);
+        state.pages.get_mut("a").unwrap().bar = true;
+        assert_eq!(state.untold(88), [("a".into(), Some(88), 3)]);
+        assert!(!state.answer("a", 1) && !state.fold(88), "a late answer");
+        assert!(state.answer("a", 3) && state.fold(88) && state.fold.folded);
+
+        // The window's buttons go with fullscreen, and the page needs its room before they come back.
+        assert!(!state.fold(0));
+        assert!(state.untold(0).contains(&("a".into(), Some(0), 4)) && !state.fold(0));
+        assert!(state.answer("a", 4) && !state.fold(0) && state.fold.folded);
+        assert!(state.fold(88) && !state.fold.folded);
+        assert!(state.untold(88).contains(&("a".into(), Some(88), 5)) && !state.fold(88));
+        assert!(state.answer("a", 5) && state.fold(88) && state.fold.folded);
+
+        assert!(!state.answer("closed", 1));
+    }
 }

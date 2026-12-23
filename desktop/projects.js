@@ -544,5 +544,37 @@ cliAction.addEventListener("click", async () => {
   cliAction.disabled = false;
   cliAction.focus();
 });
+// page-requests.js sends these events to the app, as for the member bar of a project's page.
+/** @param {string} name @param {boolean} [detail] */
+const tell = (name, detail) => window.dispatchEvent(new CustomEvent(name, { detail }));
+const showTabs = element("show-tabs");
+showTabs.addEventListener("mousedown", event => event.preventDefault());
+showTabs.addEventListener("click", event => {
+  tell("show-tabs");
+  // The button leaves with the focus of a press from the keyboard.
+  if (event.detail === 0) open.focus();
+});
+const bar = /** @type {HTMLElement} */ (document.querySelector(".projects-bar"));
+/** Whether the press is on the bar and not on its button. The shade of an open dialog covers the bar.
+ * @param {MouseEvent} event */
+const onBar = event => event.button === 0 && event.clientY < bar.getBoundingClientRect().bottom
+  // Only the macOS window has no title bar of its own.
+  && parseFloat(document.documentElement.style.getPropertyValue("--cb-window-controls")) > 0
+  && !(/** @type {Element} */ (event.target)).closest("button, form");
+/** The second press of a double click. @type {MouseEvent | undefined} */
+let second;
+window.addEventListener("mousedown", event => {
+  second = undefined;
+  if (!onBar(event)) return;
+  // The focus stays where it is.
+  event.preventDefault();
+  if (event.detail === 1) tell("window-drag");
+  else if (event.detail === 2) second = event;
+});
+window.addEventListener("mouseup", event => {
+  if (event.detail === 2 && second?.clientX === event.clientX && second.clientY === event.clientY) tell("window-zoom");
+  second = undefined;
+});
+tell("member-bar", true);
 if (!document.hidden && document.activeElement === document.body) open.focus();
 void act("recent_watch", { updates });

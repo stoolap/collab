@@ -39,7 +39,7 @@ type RecentList = {
 type TabRow = { label: string; name: string; arrival: number; front: boolean; close: boolean } & (
   { dot: "failed"; failed_members: string[] } | { dot: "waiting" | "finished" | "working" | "notice" | "lost" | null }
 );
-type TabSnapshot = { rows: TabRow[]; visible: boolean; fold: boolean | null };
+type TabSnapshot = { rows: TabRow[]; visible: boolean; fold: boolean };
 
 type NativeArgs = {
   // src/transport.rs
@@ -87,7 +87,7 @@ type ChannelMessage<T> = { index: number } & (
   { message: T; end?: never } | { end: true; message?: never }
 );
 
-type PageRequestKind = "press" | "tabs" | "bar" | "notice" | "working";
+type PageRequestKind = "press" | "tabs" | "bar" | "room" | "notice" | "working";
 
 interface Window {
   __TAURI_INTERNALS__: {

@@ -60,14 +60,15 @@ struct Page {
     marks: Marks,
     /// It has a member bar on the screen, with the button that shows a hidden row.
     bar: bool,
+    told: fold::Told,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 struct Row {
     rows: Vec<Tab>,
     visible: bool,
-    /// Whether the button that hides the row works. A window without the button has None.
-    fold: Option<bool>,
+    /// Whether the button that hides the row works.
+    fold: bool,
 }
 
 /// What the row draws.
@@ -183,7 +184,10 @@ fn turns(app: AppHandle) -> Sender<Turn> {
 pub(crate) fn add(app: &AppHandle, title: &str, builder: WebviewBuilder<Wry>, label: &str) -> tauri::Result<Webview> {
     let window = window::get(app)?;
     // The page can call a command before `add_child` returns.
-    app.state::<Tabs>().state().pages.insert(label.to_owned(), Page { title: title.to_owned(), marks: Marks::default(), bar: false });
+    app.state::<Tabs>()
+        .state()
+        .pages
+        .insert(label.to_owned(), Page { title: title.to_owned(), marks: Marks::default(), bar: false, told: fold::Told::default() });
     let size = area(&window)?;
     let view = window.add_child(builder.initialization_script(STAY), PhysicalPosition::new(AWAY, 0), size);
     match view {
@@ -484,7 +488,9 @@ fn resized(app: &AppHandle, window: &Window) -> tauri::Result<()> {
             show_in_box(&row, fold::row_height(app) > 0.0)?;
         }
     }
-    front(app).map_or(Ok(()), |page| place(&page, window))
+    front(app).map_or(Ok(()), |page| place(&page, window))?;
+    fold::tell(app, window);
+    Ok(())
 }
 
 /// GTK gives a hidden row's place to the page below it.
@@ -630,10 +636,9 @@ fn draw(app: &AppHandle) {
 
 fn contents(app: &AppHandle) -> Row {
     let chooser = app.try_state::<Projects>().and_then(|projects| projects.chooser(app));
-    let fold = fold::button(app);
     let tabs = app.state::<Tabs>();
     let state = tabs.state();
-    Row { rows: state.tabs(chooser.as_ref().map(Webview::label)), visible: state.visible, fold }
+    Row { rows: state.tabs(chooser.as_ref().map(Webview::label)), visible: state.visible, fold: state.can_fold() }
 }
 
 fn add_row(window: &Window, config: &WindowConfig) -> tauri::Result<Webview> {
@@ -739,7 +744,8 @@ pub(crate) fn tab_new(window: Webview) -> Result<(), &'static str> {
 pub(crate) fn tab_fold(window: Webview) -> Result<(), &'static str> {
     authorize(&window)?;
     later(window.app_handle(), |app| {
-        if fold::button(app) == Some(true) {
+        let can_fold = app.state::<Tabs>().state().can_fold();
+        if can_fold {
             fold::choose(app, true);
         }
     });
@@ -751,7 +757,7 @@ mod tests {
     use super::*;
 
     fn state(row: &[&str], front: &str) -> State {
-        let page = |label: &&str| ((*label).to_owned(), Page { title: label.to_uppercase(), marks: Marks::default(), bar: false });
+        let page = |label: &&str| ((*label).to_owned(), Page { title: label.to_uppercase(), marks: Marks::default(), bar: false, told: fold::Told::default() });
         State {
             pages: row.iter().map(page).collect(),
             row: row.iter().map(|label| (*label).to_owned()).collect(),

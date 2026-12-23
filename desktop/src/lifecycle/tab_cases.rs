@@ -1051,6 +1051,24 @@ fn the_button_hides_the_row_until_the_page_in_front_shows_it_again() {
         tabs::raise(&website);
         shows(&website, "fold-back", true);
 
+        // The Projects page has a bar and a button of its own. Only the macOS window has buttons at its left.
+        tabs::raise(start);
+        shows(start, "fold-projects", true);
+        const SHOW: &str = "document.getElementById('show-tabs')";
+        page_shows(
+            start,
+            "fold-projects-button",
+            &format!("document.documentElement.style.getPropertyValue('--cb-window-controls') === '0px' && {SHOW}.getBoundingClientRect().left === 12"),
+        );
+        screenshot(start, "tabs-hidden-projects", "true");
+        start.eval(format!("{SHOW}.focus(); {SHOW}.click()")).unwrap();
+        shows(start, "fold-projects-shown", false);
+        page_shows(start, "fold-projects-focus", "document.activeElement === open && !document.documentElement.style.getPropertyValue('--cb-window-controls')");
+        press(app, button);
+        shows(start, "fold-projects-again", true);
+        tabs::raise(&website);
+        shows(&website, "fold-back-again", true);
+
         asks(&website, "tabs", "tabs/");
         shows(&website, "fold-shown", false);
         until(|| saved() == Some(false));

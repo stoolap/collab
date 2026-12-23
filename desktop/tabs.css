@@ -14,7 +14,7 @@
   -webkit-user-select: none;
   cursor: default;
 }
-/* Room for the window's buttons on macOS. */
+/* Room for the window's buttons on macOS. src/tabs/fold.rs gives a page 8px less, for the padding of its bar. */
 :root[data-window-controls="left"] .tab-row { padding-inline-start: 96px; }
 @media (forced-colors: active) {
   .tab-row { --front: Canvas !important; --shade: Canvas !important; --divider: CanvasText; }
@@ -165,7 +165,6 @@
   transform: rotate(45deg);
 }
 #hide-tabs { --room: 4px; }
-#hide-tabs[hidden] { display: none; }
 #hide-tabs:disabled { opacity: .4; }
 #hide-tabs::before { margin: 4px 0 0; transform: rotate(225deg); }
 /* The first tab starts after the page's rail, and its name stands above the first member. On macOS it is after it already. */
