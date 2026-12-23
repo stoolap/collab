@@ -103,8 +103,10 @@ collab
    OpenAI-compatible endpoint) in setup.
 2. Follow the [provider's sign-in instructions](#providers-and-sign-in)
    if it needs credentials.
-3. Write your first message to start the members. Use `@name` to write
-   to one member. For example: `@ann split the parser fix into tasks`.
+3. Setup makes the first member of the default group the advisor.
+   Write your first message to start the advisor. Use `@name` to go
+   directly to another member. For example: `@bob review the parser`.
+   To remove the default role, use `/role @alice none`.
 
 collab starts in any directory. In a git repository with at least one
 commit, each member gets its own git worktree and its own branch,
@@ -580,7 +582,14 @@ in the Members window:
   and every member's turn has ended, collab wakes the advisor once to
   report to you what changed, what you need to do and what remains.
 
-`/role @name none` removes the role. Work that needs multiple commits
+For a new group of three or more members, setup makes the first member
+the advisor and gives the others no role. It does not change existing
+groups or groups started with `--members`. A message that names no one
+waits if the advisor is busy. When the group has an active advisor, only
+that advisor sees `$` command results; otherwise, members can read them.
+To share a result directly, include it in a message to `@name`.
+Use `/role @name none` to remove the role, for example `/role @alice none`
+in the default group. Work that needs multiple commits
 or changes in multiple areas starts in plan mode. The member
 writes a plan. Another member reviews it. Approve it in My messages or
 send `@name re://123 approved` for plan 123. A pending approval stays
@@ -601,7 +610,9 @@ from its next start.
 
 Choose Claude Code, OpenAI, Antigravity or your own Chat Completions endpoint. collab does not recommend a
 provider. One group can mix providers. Setup starts three members on the
-provider you choose. For OpenAI and Antigravity, setup uses the catalog's
+provider you choose: the first is the advisor and the other two have no role.
+Use `/role @name none` to remove the role.
+For OpenAI and Antigravity, setup uses the catalog's
 default model or the first listed model if there is no default. Later,
 `/model @name MODEL` changes a member's model or provider.
 `/spawn name MODEL` adds a member on that model.
