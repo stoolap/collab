@@ -10,6 +10,7 @@ desktop=$PWD
     node node_modules/typescript/bin/tsc -p "$desktop/tsconfig.json"
     node --test "$desktop/tests/page-names.mjs"
 )
+sh tests/measure/check.sh
 cargo fmt --check
 cargo clippy -q --all-targets -- -D warnings
 node --test tests/window-theme.mjs tests/address-notice.mjs tests/verify-update.mjs
