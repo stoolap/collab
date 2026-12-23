@@ -46,7 +46,7 @@ export async function verifyGestures({ corpus, shots, capture, evaluate, send },
     const records = readKind(kind);
     const gestures = readLines(new URL(`events/${file}`, fixtures));
     const keyboardTray = kind === "tray-keyboard";
-    await evaluate(`window.drawKind(${JSON.stringify(records)}, false)`);
+    await evaluate(`window.drawKind(${JSON.stringify(records)}, false, 300, { numbered: ${kind === "editor"} })`);
     if (shots && !keyboardTray) await capture(`kind-${kind}`);
     for (const line of gestures) await makeGesture(line);
     const tern = readJsonl(new URL(`events/${kind}.events`, fixtures));

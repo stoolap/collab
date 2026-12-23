@@ -44,9 +44,10 @@ export async function verifyRoleLayouts({ corpus, send, evaluate, capture }) {
           const selected = chips.filter(button => button.getAttribute('aria-pressed') === 'true');
           const firstRow = find('row'), label = firstRow.firstElementChild, words = find('words');
           checked.helpSelection = title.textContent === section && selected.length === 1 && selected[0].textContent.startsWith(section);
-          checked.helpGroups = chips.map(button => button.textContent.trim().replace(/ +/g, ' ')).join('|') ===
-            'Writing 9|Panels 6|A member asks 3|Group 9|Members 14|Tasks 13|Session 4|Rules 5';
-          checked.helpRows = content.querySelectorAll('[data-role="collab.help.row"]').length === ({ Writing: 9, Members: 14, Rules: 5 })[section];
+          // The Rust Help test holds the counts. Here each open section must draw as many rows as its button says.
+          const counts = chips.map(button => button.textContent.trim().match(/^(.*?) +([1-9][0-9]*)$/));
+          checked.helpGroups = counts.map(match => match?.[1]).join('|') === 'Writing|Panels|A member asks|Group|Members|Tasks|Session|Rules';
+          checked.helpRows = content.querySelectorAll('[data-role="collab.help.row"]').length === Number(counts.find(match => match?.[1] === section)?.[2]);
           checked.helpDivider = parseFloat(getComputedStyle(firstRow).borderTopWidth) === 1;
           checked.helpLayout = narrow
             ? box(nav).bottom <= box(body).top && chips.every(chip => Math.abs(box(chip).top - box(chips[0]).top) <= 1) && box(label).bottom <= box(words).top
@@ -57,7 +58,9 @@ export async function verifyRoleLayouts({ corpus, send, evaluate, capture }) {
             const paths = [...content.querySelectorAll('[data-role="collab.help.detail"]')].filter(node => node.textContent.startsWith('demo/'));
             checked.rulePathsWrap = paths.length === 2 && paths.every(node => node.textContent.length > 140 && box(node).height > 15);
           }
-          checked.helpFullHeight = ${width} !== 1440 || (box(panel.querySelector('.cb-ov-card')).height >= 777 && body.scrollHeight <= body.clientHeight + 1);
+          // The window has a fixed height. Only Members has more rows than it holds, so only its body scrolls.
+          checked.helpFullHeight = ${width} !== 1440 || (box(panel.querySelector('.cb-ov-card')).height >= 777 &&
+            (section === 'Members' || body.scrollHeight <= body.clientHeight + 1));
           const top = box(head).top, navTop = box(nav).top;
           body.scrollTop = body.scrollHeight;
           checked.helpScroll = (section !== 'Members' || !narrow || body.scrollTop > 0) && box(head).top === top && box(nav).top === navTop && visible(close);

@@ -47,7 +47,11 @@ export async function installKindPage({ evaluate, send }) {
     host.style.height = '700px';
     document.body.replaceChildren(host);
     const tick = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-    window.drawKind = async (records, dark, settle = 300, { height, reader = false, imagePath, roles, fileView, rail, liveMemberBar } = {}) => {
+    window.drawKind = async (records, dark, settle = 300, { height, reader = false, imagePath, roles, fileView, rail, liveMemberBar, numbered = false } = {}) => {
+      let frame = Math.max(0, ...records.filter(record => record.verb === 'f').map(record => record.body.s));
+      // collab writes the number of the last input it took. This program changes no text, so its answer ends
+      // each prediction. It leaves edits unanswered: the next key is then measured on the edited text.
+      const answer = typed => window.kind.accept({ dir: 'out', verb: 'f', body: { sf: 's1', s: ++frame, ops: [['set', 'main', { typed }]] } });
       window.kind?.dispose();
       window.kindEvents = [];
       if (height !== undefined) host.style.height = height + 'px';
@@ -56,8 +60,10 @@ export async function installKindPage({ evaluate, send }) {
       window.kind = mountTsp(host, { dark, reader, imagePath, roles, fileView, rail, send: msg => {
         if (msg.verb === 'e' && !['ack', 'resize', 'visible', 'motion', 'theme'].includes(msg.body.ev)) window.kindEvents.push(msg.body);
         else if (msg.verb === 'k') window.kindEvents.push({ k: msg.body.data });
+        if (msg.typed !== undefined && msg.body.ev !== 'edit') queueMicrotask(() => answer(msg.typed));
       } });
       for (const record of records) window.kind.accept(webReplayRoles(record));
+      if (numbered) answer(0);
       await tick();
       // Entry fades (a field's note) end before a shot.
       if (settle) await new Promise(r => setTimeout(r, settle));
