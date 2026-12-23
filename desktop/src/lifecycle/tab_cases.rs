@@ -483,24 +483,26 @@ fn popup(pick: Option<&str>) -> Vec<String> {
 }
 
 /// Press or release a key of the keyboard, given as its value and its place. GTK gets it as from the system.
-fn key(app: &tauri::AppHandle, (value, place): (gtk::gdk::keys::Key, u16), held: gtk::gdk::ModifierType, down: bool) {
-    let value = *value;
-    on_main(app, move |app| {
-        use gtk::gdk::{self, ffi};
-        use gtk::glib::translate::{IntoGlib, ToGlibPtr};
-        use gtk::prelude::*;
-        let window = app.get_window(tabs::window::LABEL).unwrap().gtk_window().unwrap().window().unwrap();
-        let mut event = gdk::Event::new(if down { gdk::EventType::KeyPress } else { gdk::EventType::KeyRelease });
-        event.set_device(window.display().default_seat().and_then(|seat| seat.keyboard()).as_ref());
-        let raw: *mut ffi::GdkEvent = event.to_glib_none().0;
-        // SAFETY: the event is a key event, and it owns the reference to its window.
-        unsafe {
-            let key = &mut (*raw).key;
-            key.window = window.to_glib_full();
-            (key.keyval, key.hardware_keycode, key.state) = (value, place, held.into_glib());
-        }
-        gtk::main_do_event(&mut event);
-    });
+fn key(app: &tauri::AppHandle, code: (gtk::gdk::keys::Key, u16), held: gtk::gdk::ModifierType, down: bool) {
+    on_main(app, move |app| send_key(app, &code, held, down));
+}
+
+/// `key` on the main thread.
+fn send_key(app: &tauri::AppHandle, (value, place): &(gtk::gdk::keys::Key, u16), held: gtk::gdk::ModifierType, down: bool) {
+    use gtk::gdk::{self, ffi};
+    use gtk::glib::translate::{IntoGlib, ToGlibPtr};
+    use gtk::prelude::*;
+    let window = app.get_window(tabs::window::LABEL).unwrap().gtk_window().unwrap().window().unwrap();
+    let mut event = gdk::Event::new(if down { gdk::EventType::KeyPress } else { gdk::EventType::KeyRelease });
+    event.set_device(window.display().default_seat().and_then(|seat| seat.keyboard()).as_ref());
+    let raw: *mut ffi::GdkEvent = event.to_glib_none().0;
+    // SAFETY: the event is a key event, and it owns the reference to its window.
+    unsafe {
+        let key = &mut (*raw).key;
+        key.window = window.to_glib_full();
+        (key.keyval, key.hardware_keycode, key.state) = (**value, *place, held.into_glib());
+    }
+    gtk::main_do_event(&mut event);
 }
 
 /// Every turn that was asked for before has run.
@@ -576,12 +578,15 @@ fn only_a_key_of_the_person_changes_or_closes_a_tab() {
         }
 
         // A held key acts once, also when another key goes down and up. Its release makes the next press a new one.
-        let hold = |code| {
-            for _ in 0..3 {
-                key(app, code, CTRL, true);
-                key(app, SHIFT, CTRL, true);
-                key(app, SHIFT, CTRL | ModifierType::SHIFT_MASK, false);
-            }
+        // All in one turn: the window of another test on this screen can take the keyboard between two turns, and that ends the hold.
+        let hold = |code: (Key, u16)| {
+            on_main(app, move |app| {
+                for _ in 0..3 {
+                    send_key(app, &code, CTRL, true);
+                    send_key(app, &SHIFT, CTRL, true);
+                    send_key(app, &SHIFT, CTRL | ModifierType::SHIFT_MASK, false);
+                }
+            });
         };
         tabs::raise(&remote);
         until(|| remote.is_front());
