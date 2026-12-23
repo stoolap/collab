@@ -90,7 +90,7 @@ fn a_press_on_a_tab_or_the_plus_button_changes_the_page_in_front() {
         row_shows(
             app,
             "three-tabs",
-            "NAMES === 'Projects|orders|website' && FRONT === 'website' && [...document.querySelectorAll('.tab-close')].filter(button => button.offsetWidth).length === 1
+            "NAMES === 'Projects|orders|website' && FRONT === 'website' && [...document.querySelectorAll('.tab-close')].every(button => button.offsetWidth === 18)
              && [...document.querySelectorAll('.tab')].every(tab => tab.offsetWidth === 210)",
         );
 
@@ -139,16 +139,13 @@ fn closing_a_tab_behind_keeps_the_front_page_and_its_keys() {
     run("lifecycle::tests::tab_cases::closing_a_tab_behind_keeps_the_front_page_and_its_keys", 0, |app, start| {
         page_shows(start, "close-behind-start", "!document.getElementById('project-empty').hidden");
         let (orders, _) = project(app, "orders");
-        // Keyboard focus reveals an eligible close, but a drag hides it on other tabs.
-        let open = tab("Projects", "[role=tab]");
+        // A drag keeps the button of each tab, but no button takes a press.
         let close = tab("Projects", ".tab-close");
-        row_shows(app, "close-behind-hidden", &format!("FRONT === 'orders' && !{close}.offsetWidth"));
-        row(app).with_webview(|view| view.inner().grab_focus()).unwrap();
-        row(app).eval(format!("{open}.focus()")).unwrap();
-        row_shows(app, "close-behind-focus", &format!("{close}.offsetWidth === 18 && {close}.getAttribute('aria-label') === 'Close Projects'"));
+        let shown = format!("{close}.offsetWidth === 18 && {close}.getAttribute('aria-label') === 'Close Projects'");
+        row_shows(app, "close-behind-shown", &format!("FRONT === 'orders' && {shown} && getComputedStyle({close}).pointerEvents === 'auto'"));
         row(app).eval("list.toggleAttribute('data-dragging', true)").unwrap();
-        row_shows(app, "close-behind-dragging", &format!("!{close}.offsetWidth"));
-        row(app).eval(format!("list.removeAttribute('data-dragging'); {open}.blur()")).unwrap();
+        row_shows(app, "close-behind-dragging", &format!("{shown} && getComputedStyle({close}).pointerEvents === 'none'"));
+        row(app).eval("list.removeAttribute('data-dragging')").unwrap();
 
         tabs::raise(&orders);
         orders
@@ -451,8 +448,8 @@ fn shown_pages(app: &tauri::AppHandle) -> Vec<String> {
 }
 
 #[test]
-fn the_row_shows_the_state_of_each_project_and_ten_tabs_fit() {
-    run("lifecycle::tests::tab_cases::the_row_shows_the_state_of_each_project_and_ten_tabs_fit", 0, |app, start| {
+fn the_row_shows_the_state_of_each_project_and_seven_tabs_fit() {
+    run("lifecycle::tests::tab_cases::the_row_shows_the_state_of_each_project_and_seven_tabs_fit", 0, |app, start| {
         page_shows(start, "dots-start", "!document.getElementById('project-empty').hidden");
         dark(start);
         let (orders, orders_life) = project(app, "orders");
@@ -477,11 +474,11 @@ fn the_row_shows_the_state_of_each_project_and_ten_tabs_fit() {
         tabs::raise(&orders);
         page_shows(&orders, "error-in-its-tab", "document.getElementById('connection-message')?.textContent === 'The fixture failed'");
 
-        let more: Vec<_> = (4..=10).map(|i| project(app, &format!("a-longer-project-name-{i}")).0).collect();
+        let more: Vec<_> = (4..=7).map(|i| project(app, &format!("a-longer-project-name-{i}")).0).collect();
         row_shows(
             app,
-            "ten-tabs",
-            "document.querySelectorAll('.tab').length === 10 && document.documentElement.scrollWidth <= innerWidth
+            "seven-tabs",
+            "document.querySelectorAll('.tab').length === 7 && document.documentElement.scrollWidth <= innerWidth
              && [...document.querySelectorAll('.tab, #new-tab')].every(part => { const box = part.getBoundingClientRect(); return box.width >= 24 && box.left >= 0 && box.right <= innerWidth; })",
         );
         // The fill under the pointer touches neither the tab's edge nor the page.
@@ -492,16 +489,16 @@ fn the_row_shows_the_state_of_each_project_and_ten_tabs_fit() {
              return [tab.right - close.right, close.top - tab.top, tab.bottom - close.bottom].every(room => Math.abs(room - 7) < 0.1) && close.width === 18
                 && [plus.left - tab.right, plus.top - tab.top, tab.bottom - plus.bottom].every(room => Math.abs(room - 4) < 0.1) && plus.width === 24; })()",
         );
-        // The front tab's name has the room of the others, although the tab has a close button.
+        // The front tab's name has the room of the others.
         row_shows(
             app,
-            "ten-names",
+            "seven-names",
             "document.getElementById('all-tabs').hidden
              && (([front, ...others]) => others.every(name => front.clientWidth >= name.clientWidth - 1))(
                 [...document.querySelectorAll('.tab[data-front] .tab-name, .tab:not([data-front]):not(:has(.tab-dot[hidden])) .tab-name')]
                     .sort((a, b) => b.closest('.tab').hasAttribute('data-front') - a.closest('.tab').hasAttribute('data-front')))",
         );
-        screenshot(more.last().unwrap(), "tabs-ten", "true");
+        screenshot(more.last().unwrap(), "tabs-seven", "true");
 
         // In a small window the tabs do not fit, and the button at the row's end opens a menu of all projects.
         let window = orders.window();
@@ -511,7 +508,7 @@ fn the_row_shows_the_state_of_each_project_and_ten_tabs_fit() {
             app,
             "tabs-overflow",
             "(() => { const all = document.getElementById('all-tabs'), box = all.getBoundingClientRect(), front = document.querySelector('.tab[data-front]').getBoundingClientRect(), list = document.getElementById('tabs').getBoundingClientRect();
-             return !all.hidden && all.textContent === '10' && box.right <= innerWidth && innerWidth === 720 && front.left >= list.left && front.right <= list.right + 1; })()",
+             return !all.hidden && all.textContent === '7' && box.right <= innerWidth && innerWidth === 720 && front.left >= list.left && front.right <= list.right + 1; })()",
         );
         // A tab that is held at the row's edge scrolls the row to the tabs that do not show.
         // An edge that hides tabs fades, but never the front tab.
@@ -548,8 +545,24 @@ fn the_row_shows_the_state_of_each_project_and_ten_tabs_fit() {
                 fades(true, false)
             ),
         );
+        // Neither the pointer nor a tab change moves anything in a row of the narrowest tabs.
+        row(app)
+            .eval(
+                "window.widths = () => [...document.querySelectorAll('.tab, [role=tab], .tab-name')].map(part => part.getBoundingClientRect().width).join();
+                 window.before = widths()",
+            )
+            .unwrap();
+        mouse(app, gtk::gdk::EventType::MotionNotify, 540.0 - 124.0);
+        row_shows(app, "narrow-hover", "document.querySelector('.tab:not([data-front]):hover') && widths() === before");
+        press(app, &tab("a-longer-project-name-6", "[role=tab]"));
+        row_shows(
+            app,
+            "narrow-change",
+            "FRONT === 'a-longer-project-name-6' && [...document.querySelectorAll('.tab')].every(tab => tab.offsetWidth === 124 && tab.firstChild.offsetWidth === 92)
+             && widths() === before",
+        );
         tabs::hide(&website);
-        row_shows(app, "nine-tabs", "document.getElementById('all-tabs').textContent === '9'");
+        row_shows(app, "six-tabs", "document.getElementById('all-tabs').textContent === '6'");
         press(app, "document.getElementById('all-tabs')");
         let mut rows = Vec::new();
         until(|| {
@@ -557,7 +570,7 @@ fn the_row_shows_the_state_of_each_project_and_ten_tabs_fit() {
             !rows.is_empty()
         });
         let names: Vec<_> = rows.iter().map(|row| row.split(" — ").next().unwrap()).collect();
-        let longer: Vec<_> = (4..=10).map(|i| format!("a-longer-project-name-{i}")).collect();
+        let longer: Vec<_> = (4..=7).map(|i| format!("a-longer-project-name-{i}")).collect();
         let expected: Vec<_> = longer.iter().map(String::as_str).chain(["website", "", "Projects…", "Open Project…", "Connect over SSH…"]).collect();
         assert_eq!(names, expected, "a project without a tab is not last");
         if let Some(directory) = std::env::var_os("COLLAB_DESKTOP_SHOTS") {

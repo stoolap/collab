@@ -37,7 +37,8 @@
   flex: 0 1 auto;
   /* The list takes its width from this. A flex basis does not count there. */
   width: 210px;
-  min-width: 84px;
+  /* The close button takes 32px of it. */
+  min-width: 124px;
   height: var(--tab-height);
   background: linear-gradient(var(--divider) 0 0) 100% 50% / 1px 16px no-repeat;
   color: var(--theme-muted);
@@ -50,8 +51,6 @@
 }
 #tabs[data-dragging] .tab:not([data-front]) > [role="tab"]:hover { background: var(--theme-hover-fill); }
 .tab[data-front] {
-  /* The close button takes 32px of it, and the name is bold. */
-  min-width: 124px;
   border-radius: 8px 8px 0 0;
   background: var(--front);
   color: var(--theme-text);
@@ -86,7 +85,8 @@
   .tab-row[data-visible] .tab:not([data-front])[data-arrival] > [role="tab"]::before {
     content: "";
     position: absolute;
-    inset: 0;
+    /* The close button is beside this one. The wash goes on under it, to the tab's edge. */
+    inset: 0 -32px 0 0;
     border-radius: inherit;
     pointer-events: none;
     background: linear-gradient(90deg, color-mix(in srgb, var(--mark) 34%, transparent), color-mix(in srgb, var(--mark) 14%, transparent) 60%, color-mix(in srgb, var(--mark) 6%, transparent));
@@ -125,9 +125,8 @@
   border-radius: 6px;
   color: var(--theme-muted);
 }
-#tabs .tab-close[hidden],
-#tabs .tab:not([data-front], :hover, :focus-within) > .tab-close,
-#tabs[data-dragging] .tab:not([data-dragged]) > .tab-close { display: none; }
+#tabs .tab-close[hidden] { display: none; }
+#tabs[data-dragging] .tab-close { pointer-events: none; }
 .tab-row :is(.tab-close, #new-tab, #hide-tabs:enabled):hover { background: var(--theme-hover-fill); color: var(--theme-text); }
 /* Two lines draw the icon, so it has the same size with each system's font. A border also shows in forced colors. */
 :is(.tab-close, #new-tab)::before, :is(.tab-close, #new-tab)::after {
