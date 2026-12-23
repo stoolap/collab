@@ -3,7 +3,7 @@
 use std::cell::Cell;
 
 use objc2::{MainThreadMarker, MainThreadOnly};
-use objc2_app_kit::{NSToolbar, NSWindow, NSWindowToolbarStyle};
+use objc2_app_kit::{NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSToolbar, NSWindow, NSWindowToolbarStyle};
 use objc2_foundation::ns_string;
 use tauri::{Webview, Window, WindowEvent};
 
@@ -43,6 +43,15 @@ pub fn install(window: &Window) -> tauri::Result<()> {
         }
     });
     Ok(())
+}
+
+/// Give this window its theme. Tauri's setter gives it to the whole app. `None` follows the system.
+pub fn appearance(window: &Window, dark: Option<bool>) {
+    let Some(main) = MainThreadMarker::new() else { return };
+    let Ok(native) = native_window(window, main) else { return };
+    // These AppKit appearance names are immutable framework constants.
+    let appearance = dark.and_then(|dark| NSAppearance::appearanceNamed(unsafe { if dark { NSAppearanceNameDarkAqua } else { NSAppearanceNameAqua } }));
+    native.setAppearance(appearance.as_deref());
 }
 
 /// Tell the loaded row to leave room for the buttons.

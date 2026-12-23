@@ -4,7 +4,6 @@ window.collabWindowTheme = true;
 document.addEventListener("DOMContentLoaded", () => {
   const theme = window.collabTheme;
   if (!theme) return;
-  const root = document.documentElement;
   const forced = window.matchMedia("(forced-colors: active)");
   /** @param {NativeCall<"windows_caption" | "plugin:window|set_theme">} call */
   const native = (...call) => window.__TAURI_INTERNALS__.invoke(...call).catch(console.error);
@@ -13,7 +12,6 @@ document.addEventListener("DOMContentLoaded", () => {
   /** @type {string | undefined} */
   let lastCaption;
   const caption = () => {
-    if (root.dataset.windowBackdrop !== "windows") return;
     const { choice } = theme.snapshot();
     /** @type {[number, number, number] | null} */
     let rgb = null;
@@ -47,7 +45,6 @@ document.addEventListener("DOMContentLoaded", () => {
   for (const query of [forced, window.matchMedia("(prefers-color-scheme: dark)")]) {
     query.addEventListener("change", caption);
   }
-  new MutationObserver(caption).observe(root, { attributes: true, attributeFilter: ["data-window-backdrop"] });
   theme.subscribe(send);
   send();
 });

@@ -1,13 +1,12 @@
 //! The one window itself: how it is made, where it stands, and how it hides and returns.
 
-#[cfg(not(target_os = "linux"))]
-use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, OnceLock, atomic::Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 #[cfg(target_os = "macos")]
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use tauri::window::WindowBuilder;
-use tauri::{AppHandle, Manager, Window, WindowEvent};
+use tauri::window::{Color, WindowBuilder};
+use tauri::{AppHandle, Manager, Theme, Window, WindowEvent};
 
 use super::Tabs;
 use crate::placement::Keeper;
@@ -23,11 +22,8 @@ const FULLSCREEN_EXIT: std::time::Duration = std::time::Duration::from_secs(3);
 #[derive(Default)]
 pub(super) struct Shared {
     /// The person closed the window, and its projects keep running.
-    hidden: std::sync::atomic::AtomicBool,
+    hidden: AtomicBool,
     keeper: OnceLock<Arc<Keeper>>,
-    /// The window has the system's own material behind its pages.
-    #[cfg(not(target_os = "linux"))]
-    backdrop: AtomicBool,
     #[cfg(target_os = "macos")]
     leaving: Mutex<Leaving>,
 }
@@ -68,15 +64,16 @@ fn leaving(app: &AppHandle) -> MutexGuard<'_, Leaving> {
     app.state::<Tabs>().inner().window.leaving.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Whether the window's pages must be clear for the system's material behind them.
-pub(crate) fn transparent() -> bool {
-    #[cfg(windows)]
-    return crate::mica::supported();
-    #[cfg(not(windows))]
-    return cfg!(target_os = "macos");
+/// `--theme-page` in web/src/tsp/theme.css, light and dark.
+const PAGE: [[u8; 3]; 2] = [[0xff, 0xff, 0xff], [0x0d, 0x11, 0x17]];
+
+/// The color of a page that has not drawn yet. A web view starts white, also in a dark window.
+pub(crate) fn blank(window: &Window) -> Color {
+    let [r, g, b] = PAGE[usize::from(window.theme().is_ok_and(|theme| theme == Theme::Dark))];
+    Color(r, g, b, 255)
 }
 
-pub(super) fn get(app: &AppHandle) -> tauri::Result<Window> {
+pub(crate) fn get(app: &AppHandle) -> tauri::Result<Window> {
     app.get_window(LABEL).map_or_else(|| build(app), Ok)
 }
 
@@ -85,7 +82,6 @@ fn build(app: &AppHandle) -> tauri::Result<Window> {
     let mut config = transport::window_config(app);
     config.label = LABEL.to_owned();
     config.visible = false;
-    config.transparent = transparent();
     #[cfg(target_os = "macos")]
     {
         config.title_bar_style = tauri::TitleBarStyle::Overlay;
@@ -101,17 +97,8 @@ fn build(app: &AppHandle) -> tauri::Result<Window> {
     }
     #[cfg(windows)]
     super::set_keys(&row);
-    #[cfg(not(target_os = "linux"))]
-    {
-        #[cfg(target_os = "macos")]
-        crate::caption::install(&window)?;
-        #[cfg(target_os = "macos")]
-        let backdrop = crate::macos_backdrop::install(&window);
-        #[cfg(windows)]
-        let backdrop = config.transparent && crate::mica::install(&window);
-        app.state::<Tabs>().window.backdrop.store(backdrop, Ordering::Release);
-        mark(&row);
-    }
+    #[cfg(target_os = "macos")]
+    crate::caption::install(&window)?;
     match collab::platform::paths::collab_home() {
         Ok(home) => {
             let keeper = app.state::<Tabs>().inner().window.keeper.get_or_init(|| Keeper::new(home)).clone();
@@ -172,25 +159,6 @@ fn pin_row(row: &tauri::Webview) -> tauri::Result<()> {
             parent.set_child_packing(&view, false, false, 0, gtk::PackType::Start);
         }
     })
-}
-
-/// Tell a loaded page of the app that the window has the system's material.
-#[cfg(not(target_os = "linux"))]
-pub(crate) fn mark(page: &tauri::Webview) {
-    if page.state::<Tabs>().window.backdrop.load(Ordering::Acquire) {
-        #[cfg(windows)]
-        crate::mica::mark(page);
-        #[cfg(target_os = "macos")]
-        crate::macos_backdrop::mark(page);
-    } else if transparent() {
-        // The system refused its material, so nothing is behind the clear page.
-        let _ = page.set_background_color((!cfg!(windows)).then_some(tauri::window::Color(255, 255, 255, 255)));
-    }
-}
-
-#[cfg(windows)]
-pub(crate) fn has_backdrop(app: &AppHandle) -> bool {
-    app.state::<Tabs>().window.backdrop.load(Ordering::Acquire)
 }
 
 /// Whether the person did not close the window. It can still be minimized.
@@ -328,6 +296,13 @@ fn left_fullscreen(app: &AppHandle) {
         save(app);
         conceal(app);
     }
+}
+
+#[test]
+fn a_page_that_has_not_drawn_has_the_themes_page_color() {
+    let [light, dark] = PAGE.map(|[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}"));
+    let theme = include_str!("../../../web/src/tsp/theme.css");
+    assert!(theme.contains(&format!("--theme-page: light-dark({light}, {dark});")));
 }
 
 #[test]

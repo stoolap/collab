@@ -273,21 +273,18 @@ fn page(window: &Webview, path: &str) -> Result<Arc<Workspace>, &'static str> {
 fn macos_appearance(window: Webview, dark: Option<bool>) -> Result<(), String> {
     tabs::authorize(&window)?;
     let target = window.window();
-    window.run_on_main_thread(move || crate::macos_backdrop::appearance(&target, dark)).map_err(|error| error.to_string())
+    window.run_on_main_thread(move || crate::caption::appearance(&target, dark)).map_err(|error| error.to_string())
 }
 
 #[cfg(windows)]
 #[tauri::command]
 fn windows_caption(window: Webview, rgb: Option<[u8; 3]>) -> Result<(), String> {
     tabs::authorize(&window)?;
-    if !tabs::window::has_backdrop(window.app_handle()) {
-        return Err("Command requires a Collab window with Mica".into());
-    }
     let target = window.window();
     window
         .run_on_main_thread(move || {
-            if let Err(error) = crate::mica::caption(&target, rgb) {
-                eprintln!("Could not set the Mica caption color: {error}");
+            if let Err(error) = crate::windows_caption::color(&target, rgb) {
+                eprintln!("Could not set the color of the Windows title bar: {error}");
             }
         })
         .map_err(|error| error.to_string())
@@ -815,8 +812,8 @@ fn page_for(app: &tauri::AppHandle, label: &str, lifecycle: Lifecycle, recent: O
     if recent.is_some() {
         config.url = WebviewUrl::App("projects.html".into());
     }
-    config.transparent = tabs::window::transparent();
-    let builder = WebviewBuilder::from_config(&config).initialization_script_for_all_frames(context_menu_script());
+    let blank = tabs::window::blank(&tabs::window::get(app)?);
+    let builder = WebviewBuilder::from_config(&config).background_color(blank).initialization_script_for_all_frames(context_menu_script());
     // theme-preference.js reads this mark: the row gives the window the person's choice, and the page's own query then reports it.
     #[cfg(not(target_os = "linux"))]
     let builder = builder.initialization_script("window.collabWindowTheme = true;");
@@ -833,22 +830,15 @@ fn page_for(app: &tauri::AppHandle, label: &str, lifecycle: Lifecycle, recent: O
         }
     }
     let builder = builder.on_navigation(|url| can_navigate(url, APP_ORIGIN, cfg!(windows))).on_new_window(|_, _| NewWindowResponse::Deny).on_page_load(
-        move |_page, payload| {
+        move |_, payload| {
             if payload.event() == PageLoadEvent::Started {
                 workspace.end_page();
             }
-            #[cfg(not(target_os = "linux"))]
-            if payload.event() == PageLoadEvent::Finished {
-                tabs::window::mark(&_page);
-            }
         },
     );
-    let page = tabs::add(app, "Collab", builder, label).inspect_err(|_| {
+    tabs::add(app, "Collab", builder, label).inspect_err(|_| {
         windows.0.write().unwrap_or_else(PoisonError::into_inner).remove(label);
-    })?;
-    #[cfg(not(target_os = "linux"))]
-    tabs::window::mark(&page);
-    Ok(page)
+    })
 }
 
 #[cfg(test)]

@@ -7,11 +7,7 @@ mod files;
 mod launch;
 mod lifecycle;
 #[cfg(target_os = "macos")]
-mod macos_backdrop;
-#[cfg(target_os = "macos")]
 mod menu;
-#[cfg(any(windows, test))]
-mod mica;
 mod notices;
 mod placement;
 mod projects;
@@ -27,6 +23,8 @@ mod transport;
 mod unsaved;
 #[cfg(any(test, not(target_os = "linux")))]
 mod update;
+#[cfg(windows)]
+mod windows_caption;
 
 use std::io;
 use std::path::PathBuf;

@@ -32,22 +32,6 @@ body:has(.projects) {
   margin-inline: auto;
   padding-block: clamp(24px, 5vh, 46px);
 }
-/* The app sets this mark when the window has a native backdrop. Only this page shows it, with one tint. */
-:root[data-window-backdrop]:has(.projects) {
-  --projects-native-frame: color-mix(in srgb, var(--theme-safari-body) 60%, transparent);
-  background: var(--projects-native-frame);
-}
-@media (prefers-reduced-transparency: reduce) {
-  :root[data-window-backdrop]:has(.projects) { background: var(--theme-docked-panel); }
-}
-:root[data-window-backdrop] body:has(.projects) { background: none; }
-:root[data-window-backdrop] .projects {
-  margin-block: var(--theme-space-12);
-  padding-inline: clamp(var(--theme-space-12), 4vw, var(--theme-space-24));
-  border-radius: var(--theme-radius-card);
-  background: var(--theme-card-fill);
-  box-shadow: var(--theme-card-line);
-}
 .projects :is(h1, h2, h3, p) { margin: 0; }
 .projects h1 { font-size: clamp(24px, 3vw, 36px); line-height: 1.14; letter-spacing: var(--theme-tracking-heading); }
 .projects :is(h2, h3) { font-size: inherit; font-weight: var(--theme-semibold); }
@@ -164,8 +148,6 @@ body:has(.projects) {
   color: var(--theme-text);
 }
 .start-dialog::backdrop { background: color-mix(in srgb, var(--theme-page) 60%, transparent); }
-/* The frame's own tint keeps the page and the window's frame one surface. */
-:root[data-window-backdrop] .start-dialog::backdrop { background: var(--projects-native-frame); }
 .start-dialog .project-actions { justify-content: end; margin-top: var(--theme-space-24); }
 .start-dialog h2 { margin: 0; font-size: var(--theme-title-size); line-height: var(--theme-title-line); overflow-wrap: anywhere; }
 .start-dialog p { margin: var(--theme-space-8) 0 0; }

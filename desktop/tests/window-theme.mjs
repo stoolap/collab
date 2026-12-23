@@ -8,7 +8,9 @@ const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
 test("the window takes each theme choice once and System gives it back", () => {
   const calls = [];
   const system = Object.assign(new EventTarget(), { matches: false });
-  const document = Object.assign(new EventTarget(), { documentElement: { dataset: {} }, querySelectorAll: () => [] });
+  const document = Object.assign(new EventTarget(), {
+    documentElement: { dataset: {} }, querySelectorAll: () => [], createElement: () => ({ getContext: () => null }),
+  });
   const window = Object.assign(new EventTarget(), {
     matchMedia: () => system,
     localStorage: { getItem: () => "dark", setItem() {} },
@@ -16,7 +18,7 @@ test("the window takes each theme choice once and System gives it back", () => {
   });
   // The order in the app: the window's script runs before the page's own.
   for (const path of ["../window-theme.js", "../../web/public/assets/theme-preference.js"]) {
-    runInNewContext(read(path), { window, document, console, MutationObserver: class { observe() {} } });
+    runInNewContext(read(path), { window, document, console });
   }
   document.dispatchEvent(new Event("DOMContentLoaded"));
   // the window's own theme reaches the page as a system change, and the button's order stays
@@ -25,7 +27,7 @@ test("the window takes each theme choice once and System gives it back", () => {
   system.dispatchEvent(new Event("change"));
   assert.equal(window.collabTheme.snapshot().next, next);
   for (let step = 0; step < 3; step++) window.collabTheme.advance();
-  assert.deepEqual(calls, ["dark", "light", null, "light"].map(value => ["plugin:window|set_theme", value]));
+  assert.deepEqual(calls.filter(([command]) => command !== "windows_caption").map(([, value]) => value), ["dark", "light", null, "light"]);
 });
 
 test("the Windows title bar has the color of the tab row when system colors or contrast change", () => {
@@ -42,24 +44,20 @@ test("the Windows title bar has the color of the tab row when system colors or c
     fillRect() { filled = this.fillStyle; },
     getImageData() { return { data: [Number(filled), 0, 0, 255] }; },
   };
-  const root = { dataset: {} }, body = {};
+  const body = {};
   const document = Object.assign(new EventTarget(), {
-    documentElement: root, body, querySelectorAll: () => [], createElement: () => ({ getContext: () => pixel }),
+    documentElement: { dataset: {} }, body, querySelectorAll: () => [], createElement: () => ({ getContext: () => pixel }),
   });
   const window = Object.assign(new EventTarget(), {
     matchMedia: query => queries.get(query),
     getComputedStyle: part => ({ backgroundColor: part !== body ? "0" : queries.get("(prefers-color-scheme: dark)").matches ? "12" : "11" }),
     __TAURI_INTERNALS__: { invoke: async (command, args) => { calls.push([command, JSON.stringify(args)]); } },
   });
-  let marked;
-  const MutationObserver = class { constructor(callback) { marked = callback; } observe() {} };
   for (const path of ["../window-theme.js", "../../web/public/assets/theme-preference.js"]) {
-    runInNewContext(read(path), { window, document, console, MutationObserver });
+    runInNewContext(read(path), { window, document, console });
   }
   document.dispatchEvent(new Event("DOMContentLoaded"));
-  assert.deepEqual(calls, [["plugin:window|set_theme", '{"value":null}']]);
-  root.dataset.windowBackdrop = "windows";
-  marked();
+  assert.deepEqual(calls[0], ["plugin:window|set_theme", '{"value":null}']);
   change("(prefers-color-scheme: dark)", true);
   change("(forced-colors: active)", true);
   change("(forced-colors: active)", false);

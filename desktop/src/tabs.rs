@@ -595,15 +595,14 @@ fn contents(app: &AppHandle) -> Row {
 }
 
 fn add_row(window: &Window, config: &WindowConfig) -> tauri::Result<Webview> {
-    let row = row_page(window.app_handle(), config.transparent);
+    let row = row_page(window.app_handle()).background_color(window::blank(window));
     window.add_child(row, LogicalPosition::new(0.0, 0.0), LogicalSize::new(config.width, HEIGHT))
 }
 
-fn row_page(app: &AppHandle, transparent: bool) -> WebviewBuilder<Wry> {
+fn row_page(app: &AppHandle) -> WebviewBuilder<Wry> {
     let mut config = transport::window_config(app);
     config.label = ROW.to_owned();
     config.url = WebviewUrl::App(ROW_PAGE.trim_start_matches('/').into());
-    config.transparent = transparent;
     let builder = WebviewBuilder::from_config(&config).initialization_script_for_all_frames(transport::context_menu_script()).initialization_script(STAY);
     #[cfg(windows)]
     let builder = builder.initialization_script(include_str!("../window-theme.js"));
@@ -616,10 +615,6 @@ fn row_page(app: &AppHandle, transparent: bool) -> WebviewBuilder<Wry> {
             #[cfg(target_os = "macos")]
             if _payload.event() == tauri::webview::PageLoadEvent::Finished {
                 crate::caption::row_loaded(&_row);
-            }
-            #[cfg(not(target_os = "linux"))]
-            if _payload.event() == tauri::webview::PageLoadEvent::Finished {
-                window::mark(&_row);
             }
         })
 }

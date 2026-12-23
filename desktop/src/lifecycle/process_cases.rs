@@ -100,9 +100,9 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
         .unwrap();
     page_shows(&first, "worker-has-no-terminal-command", "document.body.dataset.refused === 'Command requires its local Collab page'");
     let shadow = "document.querySelector('.tsp-surface')?.shadowRoot";
-    marked_backdrop(
+    page_shows(
         &first,
-        "backdrop-setup",
+        "worker-setup-fills",
         &format!(
             "{} && document.documentElement.scrollHeight === document.documentElement.clientHeight",
             fills(&format!("{shadow}?.querySelector('.cb-surface:has([data-role=\"collab.setup\"])')"))
@@ -253,7 +253,7 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
             && area.borderRadius === '0px' && area.boxShadow === 'none'; }})()",
         fills(&format!("{shadow}?.querySelector('.cb-reader')"))
     );
-    marked_backdrop(&first, "backdrop-live", &filled);
+    page_shows(&first, "worker-fills", &filled);
 
     let supervisor = one.lock().worker.as_ref().unwrap().pid;
     let bundled = &app.state::<TestCli>().0;
@@ -277,7 +277,8 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
         first.eval(format!("{rail}.querySelector('.cb-rail-toggle').click()")).unwrap();
         let settled = format!("!{rail}.dataset.moving && !!{rail}.dataset.expanded === {open}");
         page_shows(&first, scene, &settled);
-        marked_backdrop(&first, scene, &format!("{settled} && {filled}"));
+        page_shows(&first, &format!("{scene}-fills"), &filled);
+        screenshot(&first, scene, &settled);
     }
     assert!(two.is_running());
     file_cases::check_restarted_files(&first, &projects[0].root, old);

@@ -237,25 +237,17 @@ fn backdrop_case(app: &tauri::AppHandle, start: &Webview) {
         start.eval(format!("{FULL} document.querySelector('{button}').click()")).unwrap();
         let open = format!("document.getElementById('{name}-dialog').open");
         screenshot(start, &format!("dialog-{name}"), &open);
-        for (mark, color) in [
-            ("", "color-mix(in srgb, var(--theme-page) 60%, transparent)"),
-            ("macos", "var(--projects-native-frame)"),
-            ("windows", "var(--projects-native-frame)"),
-        ] {
-            let dims = format!(
-                "{open} && (() => {{
-                    if ('{mark}') document.documentElement.dataset.windowBackdrop = '{mark}';
-                    const probe = document.body.appendChild(document.createElement('i'));
-                    probe.style.backgroundColor = '{color}';
-                    const wanted = getComputedStyle(probe).backgroundColor;
-                    probe.remove();
-                    const drawn = getComputedStyle(document.getElementById('{name}-dialog'), '::backdrop').backgroundColor;
-                    document.documentElement.removeAttribute('data-window-backdrop');
-                    return wanted !== 'rgba(0, 0, 0, 0)' && drawn === wanted;
-                }})()"
-            );
-            page_shows(start, &format!("dims-{name}-{mark}"), &dims);
-        }
+        let dims = format!(
+            "{open} && (() => {{
+                const probe = document.body.appendChild(document.createElement('i'));
+                probe.style.backgroundColor = 'color-mix(in srgb, var(--theme-page) 60%, transparent)';
+                const wanted = getComputedStyle(probe).backgroundColor;
+                probe.remove();
+                const drawn = getComputedStyle(document.getElementById('{name}-dialog'), '::backdrop').backgroundColor;
+                return wanted !== 'rgba(0, 0, 0, 0)' && drawn === wanted;
+            }})()"
+        );
+        page_shows(start, &format!("dims-{name}"), &dims);
         start.eval(format!("document.getElementById('{name}-dialog').close()")).unwrap();
     }
     app.exit(0);
