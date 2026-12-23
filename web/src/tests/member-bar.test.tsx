@@ -57,6 +57,28 @@ function activityFixture() {
   return { ...view, section, activity, cedar, maple, peek, bar };
 }
 
+test("only the advisor role appears in the member bar and its accessible names", () => {
+  const { activity, bar, frame, cedar, maple } = activityFixture();
+  const head = (ref: string, role: string) => {
+    const id = `${bar}.${ref}.head`;
+    return { id, k: "row", c: [{ id: `${id}.role`, k: "text", p: { role: "collab.view.tray.role", text: role } }] };
+  };
+  frame(4, [
+    ["add", `${bar}.cedar.head`, `${bar}.cedar`, null, head("cedar", "advisor")],
+    ["add", `${bar}.maple.head`, `${bar}.maple`, null, head("maple", "writer")],
+    ["add", `${bar}.birch`, bar, null, { id: `${bar}.birch`, k: "col",
+      p: { role: "collab.view.tray.card", ref: "birch", item: "agent", status: "queued" } }],
+  ]);
+  expect(activity.getByRole("button", { name: "@cedar, advisor, working" })).toBe(cedar);
+  expect(within(cedar).getByText("advisor")).toBeTruthy();
+  expect(activity.getByRole("button", { name: "@maple, working" })).toBe(maple);
+  expect(maple.textContent).toBe("maple");
+  expect(activity.getByRole("button", { name: "@birch, not started" }).textContent).toBe("birch");
+  frame(5, [["set", `${bar}.cedar.head.role`, { text: "reviewer" }]]);
+  expect(activity.getByRole("button", { name: "@cedar, working" })).toBe(cedar);
+  expect(cedar.textContent).toBe("cedar");
+});
+
 test("a double-click shows only that member, or the group again, and leaves no card open", async () => {
   const { activity, cedar, maple, sent, frame, bar } = activityFixture();
   const opened = () => (sent as { body: { act?: string; value?: unknown } }[]).filter(packet => packet.body.act === "tray.open").map(packet => packet.body.value);

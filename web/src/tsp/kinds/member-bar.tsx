@@ -15,16 +15,21 @@ const statusName = { failed: "failed", running: "working", done: "idle", queued:
 const statusText = (card: Pick<Card, "waiting" | "status">) => card.waiting ? "waiting for you" : statusName[card.status];
 const urgentMember = (cards: Card[]) => cards.find(card => card.status === "failed") ?? cards.find(card => card.waiting);
 const part = (card: Pick<Card, "id">, key: string) => `${card.id}.${key}`;
+const roleNode = ((node, lookup) =>
+  node?.children.find(id => lookup(id)?.props.role === "collab.view.tray.role")) satisfies Parameters<NodeView["useNodeValue"]>[1];
 
 function Capsule({ card, child, useNodeValue, star, ...attrs }: Pick<NodeView, "child" | "useNodeValue"> &
   ComponentPropsWithoutRef<"button"> & { card: Card; star: boolean }) {
+  const role = useNodeValue(part(card, "head"), roleNode);
+  const advisor = useNodeValue(role ?? "", node => plain(node?.props.text) === "advisor");
   const value = useNodeValue(part(card, "meta.stats"), node => number(node?.props.value));
-  const name = `@${card.ref}, ${statusText(card)}${value === undefined ? "" : `, context ${Math.round(value * 100)}%`}` +
+  const name = `@${card.ref}${advisor ? ", advisor" : ""}, ${statusText(card)}${value === undefined ? "" : `, context ${Math.round(value * 100)}%`}` +
     (star ? ", member of the day" : "") + (card.watched ? ", stream shows only this member" : "");
   return <button {...attrs} className="cb-member-capsule" type="button" data-member={card.ref} data-status={card.status}
     data-waiting={card.waiting || undefined} data-watched={card.watched || undefined} aria-label={name}>
     <span className="cb-member-avatar">{child(part(card, "avatar"))}{star && <AwardStar className="cb-member-star" />}</span>
     <span className="cb-member-name">{card.ref}</span>
+    {advisor && <span className="cb-member-role">advisor</span>}
     <span className="cb-member-meter" aria-hidden="true" data-warn={(value ?? 0) >= .7 || undefined} data-error={(value ?? 0) >= .9 || undefined}>
       <i style={{ "--cb-member-share": Math.min(1, value ?? 0) } as CSSProperties} /></span>
   </button>;
@@ -99,7 +104,7 @@ function HistoryRow({ id, child, useNodeValue }: Pick<NodeView, "child" | "useNo
 
 function MemberDetails({ card, detailId, popup, session, child, useNodeValue, actions, honour }: Pick<NodeView, "child" | "useNodeValue"> &
   { card: Card; detailId?: string; popup?: boolean; session?: string; actions: ReactNode; honour?: ReactNode }) {
-  const role = useNodeValue(part(card, "head"), (node, lookup) => node?.children.find(id => lookup(id)?.props.role === "collab.view.tray.role"));
+  const role = useNodeValue(part(card, "head"), roleNode);
   const elapsed = useNodeValue(part(card, "head.time"), node => node?.id);
   const model = useNodeValue(part(card, "meta.runs"), node => text(node?.props.title));
   const stats = useNodeValue(part(card, "meta.stats"), node => number(node?.props.value) ?? plain(node?.props.text));

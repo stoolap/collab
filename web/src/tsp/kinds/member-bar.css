@@ -146,6 +146,7 @@
 @keyframes cb-member-pulse { to { opacity: .5; } }
 @keyframes cb-member-mark-pulse { to { opacity: 0; } }
 .cb-member-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cb-member-role { flex: none; color: var(--theme-muted); font-weight: var(--theme-regular); }
 .cb-member-meter {
   display: block; inline-size: 36px; flex: none; block-size: var(--theme-space-6); border-radius: var(--theme-meter-radius);
   border: var(--theme-panel-divider); background: var(--theme-hover-fill);
