@@ -291,7 +291,7 @@ fn an_auto_effort_goes_on_only_where_the_prompt_cache_stays() {
     let mut g = Group::new();
     let id = g.task(Some("high"));
     g.call(0, "claim", json!({"id": id}));
-    for model in ["claude-opus-5-1", "claude-fable-5", "claude-haiku-4-5-20251001", "antigravity/gemini-x", "openai/gpt-unknown"] {
+    for model in ["claude-opus-5-1", "claude-fable-5", "claude-haiku-4-5-20251001", "antigravity/gemini-x"] {
         (g.app.agents[0].model, g.app.agents[0].harness) = (Some(model.into()), harness::Kind::of(Some(model)));
         let said = g.say("/effort @ann auto");
         assert!(said.starts_with("@ann: effort auto does not go on. An effort change makes ") && said.contains("without the prompt cache"), "{model}: {said}");
@@ -315,6 +315,37 @@ fn an_auto_effort_goes_on_only_where_the_prompt_cache_stays() {
     assert_eq!((g.effort(0), g.app.agents[0].auto_effort), ("default", true), "its program runs an older version");
     g.say("/model @ann opus");
     assert_eq!(g.effort(0), "high");
+}
+
+#[test]
+fn auto_effort_distinguishes_an_unknown_plan_model_capability_from_a_refusal() {
+    use harness::openai::models;
+    let mut g = Group::new();
+    let home = tempfile::tempdir().unwrap();
+    models::HOME.set(Some(home.path().to_owned()));
+    g.app.agents[0].harness = harness::Kind::OpenAi;
+    g.app.agents[0].model = Some("openai/gpt-test".into());
+    let keep = |fixture, text| {
+        let path = home.path().join(fixture);
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(path.join(models::FILE), text).unwrap();
+        models::HOME.set(Some(path));
+    };
+    let unknown = "@ann: effort auto does not go on. Collab does not know yet if the ChatGPT plan supports effort updates for gpt-test. Send the member a message first, then try again.";
+    assert_eq!(g.say("/effort @ann auto"), unknown, "no kept list");
+    keep("missing", r#"[{"slug":"gpt-other","display_name":"Other","effort_updates":true}]"#);
+    assert_eq!(g.say("/effort @ann auto"), unknown, "model not in the kept list");
+    keep("old", r#"[{"slug":"gpt-test","display_name":"Test"}]"#);
+    assert_eq!(g.say("/effort @ann auto"), unknown, "list kept before the capability was read");
+    assert!(!g.app.agents[0].auto_effort);
+    assert!(g.app.takes_auto_effort(0).is_err(), "do not offer auto in Members");
+    keep("no", r#"[{"slug":"gpt-test","display_name":"Test","effort_updates":false}]"#);
+    let said = g.say("/effort @ann auto");
+    assert!(said.contains("without the prompt cache"), "{said}");
+    assert!(!g.app.agents[0].auto_effort);
+    keep("yes", r#"[{"slug":"gpt-test","display_name":"Test","effort_updates":true}]"#);
+    assert!(g.say("/effort @ann auto").starts_with("@ann: effort auto is on."));
+    models::HOME.set(None);
 }
 
 #[test]

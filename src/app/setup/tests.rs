@@ -556,7 +556,8 @@ fn antigravity_requires_external_sign_in_and_a_ready_launcher() {
 #[test]
 fn setup_uses_the_plan_default_or_the_first_listed_model() {
     let provider = Provider::Codex;
-    let listed = |slug: &str, priority| Model { slug: slug.into(), display_name: slug.into(), window: None, priority, tiers: None, effort_updates: false };
+    let listed =
+        |slug: &str, priority| Model { slug: slug.into(), display_name: slug.into(), window: None, priority, tiers: None, effort_updates: Some(false) };
     let mut models = [listed("fixture-first", Some(9)), listed("fixture-default", Some(1))];
     assert!(matches!(plan_model(provider, &models), Some(Start::Model(model)) if model == "openai/fixture-default"));
     models[0].priority = None;

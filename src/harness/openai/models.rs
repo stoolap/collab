@@ -55,10 +55,10 @@ pub struct Model {
     /// `service_tier` names them. None: a list kept before collab read them.
     #[serde(default)]
     pub tiers: Option<Vec<String>>,
-    /// It takes an effort change as an item of the conversation. False: a
-    /// list kept before collab read it.
-    #[serde(default)]
-    pub effort_updates: bool,
+    /// It takes an effort change as an item of the conversation. None: a
+    /// list kept before collab read this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort_updates: Option<bool>,
 }
 
 /// The efforts a request can name, in codex's words.
@@ -80,8 +80,13 @@ const API_EFFORT_UPDATES: [&str; 6] = ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-
 pub(super) fn takes_effort_updates(slug: &str, route: Route) -> bool {
     match route {
         Route::Api => API_EFFORT_UPDATES.contains(&slug),
-        Route::Plan => kept().iter().any(|m| m.slug == slug && m.effort_updates),
+        Route::Plan => plan_effort_updates(slug) == Some(true),
     }
+}
+
+/// The plan's effort support, if the kept list says it for `slug`.
+pub(crate) fn plan_effort_updates(slug: &str) -> Option<bool> {
+    kept().iter().find(|m| m.slug == slug).and_then(|m| m.effort_updates)
 }
 
 /// A request's `service_tier` for `speed`, as codex sends it
@@ -205,7 +210,7 @@ fn parse(text: &str) -> Result<Vec<Model>, String> {
             window: m.context_window.or(m.max_context_window),
             priority: m.priority,
             tiers: m.service_tiers.map(|tiers| tiers.into_iter().map(|t| t.id).collect()),
-            effort_updates: m.supports_reasoning_effort_updates == Some(true),
+            effort_updates: Some(m.supports_reasoning_effort_updates.unwrap_or(false)),
             slug: m.slug,
         })
         .collect())
@@ -340,9 +345,9 @@ mod tests {
                     window: Some(500_000),
                     priority: None,
                     tiers: Some(vec!["priority".into()]),
-                    effort_updates: true,
+                    effort_updates: Some(true),
                 },
-                Model { slug: "gpt-max".into(), display_name: "gpt-max".into(), window: Some(9), priority: None, tiers: None, effort_updates: false },
+                Model { slug: "gpt-max".into(), display_name: "gpt-max".into(), window: Some(9), priority: None, tiers: None, effort_updates: Some(false) },
             ]
         );
         assert!(parse("[]").is_err() && parse(r#"{"models": 1}"#).is_err());
@@ -414,6 +419,30 @@ mod tests {
         assert!(why.contains("HTTP 401"), "{why}");
         head.recv().unwrap();
         assert_eq!(*kept_at(&home.path().join(FILE)), *list);
+    }
+
+    #[test]
+    fn refreshing_an_old_list_makes_effort_support_known() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join(FILE);
+        let old = r#"[{"slug":"gpt-test","display_name":"Test"}]"#;
+        std::fs::write(&path, old).unwrap();
+        let old_list: Vec<Model> = serde_json::from_str(old).unwrap();
+        assert_eq!(old_list[0].effort_updates, None);
+        assert!(serde_json::to_value(&old_list[0]).unwrap().get("effort_updates").is_none());
+
+        let stop = AtomicBool::new(false);
+        let mut login = super::super::auth::Token("fake-token".into());
+        let (url, head) = serve(401, "{}".into());
+        assert!(refresh_in(home.path(), &url, &mut login, &stop).is_err());
+        head.recv().unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), old);
+
+        let (url, head) = serve(200, r#"{"models":[{"slug":"gpt-test","visibility":"list"}]}"#.into());
+        let list = refresh_in(home.path(), &url, &mut login, &stop).unwrap();
+        head.recv().unwrap();
+        assert_eq!(list[0].effort_updates, Some(false));
+        assert_eq!(*kept_at(&path), *list);
     }
 
     /// The default is the list's first in the plan's order

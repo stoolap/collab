@@ -179,8 +179,14 @@ fn a_listed_openai_model_moves_a_member_to_openai_and_keeps_it_there() {
     // native/<slug> was kept as <slug>, which is Claude's
     use harness::openai::models::{self, Model};
     let home = tempfile::tempdir().unwrap();
-    let sol =
-        Model { slug: "gpt-6.2-sol".into(), display_name: "GPT-6.2 Sol".into(), window: Some(500_000), priority: None, tiers: None, effort_updates: false };
+    let sol = Model {
+        slug: "gpt-6.2-sol".into(),
+        display_name: "GPT-6.2 Sol".into(),
+        window: Some(500_000),
+        priority: None,
+        tiers: None,
+        effort_updates: Some(false),
+    };
     // signed in here, whatever this machine's sign-in is
     harness::openai::oauth::sign_in_fake(home.path());
     std::fs::write(home.path().join(models::FILE), serde_json::to_vec(&[sol]).unwrap()).unwrap();
@@ -223,8 +229,14 @@ fn a_listed_openai_model_moves_a_member_to_openai_and_keeps_it_there() {
 fn a_codex_thread_moves_to_openai_and_back() {
     use harness::openai::models::{self, Model};
     let home = tempfile::tempdir().unwrap();
-    let sol =
-        Model { slug: "gpt-6.2-sol".into(), display_name: "GPT-6.2 Sol".into(), window: Some(500_000), priority: None, tiers: None, effort_updates: false };
+    let sol = Model {
+        slug: "gpt-6.2-sol".into(),
+        display_name: "GPT-6.2 Sol".into(),
+        window: Some(500_000),
+        priority: None,
+        tiers: None,
+        effort_updates: Some(false),
+    };
     harness::openai::oauth::sign_in_fake(home.path());
     std::fs::write(home.path().join(models::FILE), serde_json::to_vec(&[sol]).unwrap()).unwrap();
     models::HOME.set(Some(home.path().to_owned()));
@@ -557,8 +569,14 @@ fn a_moved_member_off_the_plans_list_goes_on_its_default_once() {
     let mut app = start();
     assert_eq!((models_of(&app), &app.picker.openai_fit[..]), (terra.map(String::from).to_vec(), &["ann".to_owned()][..]));
     // a list kept before collab read the plan's order decides nothing
-    let model =
-        |slug: &str, priority: Option<i32>| Model { slug: slug.into(), display_name: slug.into(), window: None, priority, tiers: None, effort_updates: false };
+    let model = |slug: &str, priority: Option<i32>| Model {
+        slug: slug.into(),
+        display_name: slug.into(),
+        window: None,
+        priority,
+        tiers: None,
+        effort_updates: Some(false),
+    };
     let write = |list: &[Model]| std::fs::write(home.path().join(models::FILE), serde_json::to_vec(list).unwrap()).unwrap();
     write(&[model("gpt-6.2-sol", None), model("gpt-6-luna", None)]);
     app.fit_openai();
@@ -630,8 +648,14 @@ fn wrapper_migration_requires_a_usable_sign_in() {
     refused(&app, "Cannot read the ChatGPT sign-in.");
 
     harness::openai::oauth::sign_in_fake(home.path());
-    let sol =
-        Model { slug: "gpt-6.2-sol".into(), display_name: "GPT-6.2 Sol".into(), window: Some(500_000), priority: None, tiers: None, effort_updates: false };
+    let sol = Model {
+        slug: "gpt-6.2-sol".into(),
+        display_name: "GPT-6.2 Sol".into(),
+        window: Some(500_000),
+        priority: None,
+        tiers: None,
+        effort_updates: Some(false),
+    };
     std::fs::write(home.path().join(models::FILE), serde_json::to_vec(&[sol]).unwrap()).unwrap();
     app.submit(switch);
     assert_eq!(app.agents[0].harness, harness::Kind::OpenAi);
@@ -1050,7 +1074,8 @@ fn an_openai_member_s_card_has_its_context_share_and_requests_and_keeps_them_pas
     use crate::store::{Ended, Request};
     use harness::openai::models::{self, Model};
     let home = tempfile::tempdir().unwrap();
-    let sol = Model { slug: "gpt-6-sol".into(), display_name: "GPT-6 Sol".into(), window: Some(272_000), priority: None, tiers: None, effort_updates: false };
+    let sol =
+        Model { slug: "gpt-6-sol".into(), display_name: "GPT-6 Sol".into(), window: Some(272_000), priority: None, tiers: None, effort_updates: Some(false) };
     std::fs::write(home.path().join(models::FILE), serde_json::to_vec(&[sol]).unwrap()).unwrap();
     models::HOME.set(Some(home.path().to_owned()));
     let mut app = App::offline(&["test"]);

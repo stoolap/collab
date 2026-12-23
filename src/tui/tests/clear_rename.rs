@@ -337,7 +337,7 @@ fn a_member_not_running_moved_to_another_company_leaves_its_session() {
         window: None,
         priority: None,
         tiers: None,
-        effort_updates: false,
+        effort_updates: Some(false),
     });
     harness::openai::oauth::sign_in_fake(home.path());
     std::fs::write(home.path().join(models::FILE), serde_json::to_vec(&listed).unwrap()).unwrap();

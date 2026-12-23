@@ -240,7 +240,7 @@ fn fast_mode_of_an_openai_member_follows_the_plan_s_list_and_the_api_s_prices() 
             window: None,
             priority: None,
             tiers: tiers.map(|t| t.iter().map(|&t| t.to_owned()).collect()),
-            effort_updates: false,
+            effort_updates: Some(false),
         };
         std::fs::write(home.path().join(models::FILE), serde_json::to_vec(&["gpt-6.2-sol", "gpt-fixture"].map(model)).unwrap()).unwrap();
     };

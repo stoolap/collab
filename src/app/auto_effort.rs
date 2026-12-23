@@ -49,7 +49,17 @@ impl App {
         if self.agents[i].auto_effort {
             return self.command_reply(format!("@{name}: effort auto is already on"));
         }
-        if let Err(why) = self.takes_auto_effort(i) {
+        if let Err(mut why) = self.takes_auto_effort(i) {
+            let a = &self.agents[i];
+            if a.harness == harness::Kind::OpenAi
+                && !self.uses_api(a)
+                && let Some(model) = self.runs_on(a)
+                && harness::openai::models::plan_effort_updates(model).is_none()
+            {
+                why = format!(
+                    "Collab does not know yet if the ChatGPT plan supports effort updates for {model}. Send the member a message first, then try again."
+                );
+            }
             return self.command_reply(format!("@{name}: effort auto does not go on. {why}"));
         }
         self.agents[i].auto_effort = true;

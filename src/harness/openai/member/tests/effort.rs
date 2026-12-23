@@ -37,7 +37,7 @@ impl Fixture {
             window: None,
             priority: None,
             tiers: None,
-            effort_updates,
+            effort_updates: Some(effort_updates),
         });
         std::fs::write(home.path().join(models::FILE), serde_json::to_vec(&list).unwrap()).unwrap();
         models::HOME.set(Some(home.path().to_owned()));
