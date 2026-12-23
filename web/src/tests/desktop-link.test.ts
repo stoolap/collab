@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi, type Mock } from "vitest";
 import { LiveLink, liveLink, type LiveEvents } from "../link/live";
 import { projectFiles } from "../link/files";
 
@@ -62,6 +62,27 @@ test("a recorded scene keeps every frame and batches its delivery count, not its
   expect(ipc.invoke.mock.calls.filter(([name]) => name === "terminal_ack")).toEqual([["terminal_ack", { id: 1, count: frames.length }]]);
   expect(events.open).toHaveBeenCalledOnce();
   expect(events.key).not.toHaveBeenCalled();
+  link.dispose();
+});
+
+test("a hidden page confirms its frames without an animation frame", async () => {
+  const { link, events, channels } = fixture();
+  await vi.dynamicImportSettled();
+  await vi.advanceTimersByTimeAsync(0);
+  vi.stubGlobal("requestAnimationFrame", () => 1);
+  const page = document as unknown as { hidden: boolean; addEventListener: Mock };
+  const acks = () => ipc.invoke.mock.calls.filter(([name]) => name === "terminal_ack").map(([, { count }]) => count);
+  channels[0].onmessage(Uint8Array.of(1).buffer);
+  expect(acks()).toEqual([]);
+  page.hidden = true;
+  for (const [type, listener] of page.addEventListener.mock.calls) if (type === "visibilitychange") listener();
+  expect(acks()).toEqual([1]);
+  await vi.advanceTimersByTimeAsync(0);
+  channels[0].onmessage(Uint8Array.of(2).buffer);
+  channels[0].onmessage(Uint8Array.of(3).buffer);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(acks()).toEqual([1, 2, 3]);
+  expect(events.closed).not.toHaveBeenCalled();
   link.dispose();
 });
 

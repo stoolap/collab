@@ -137,6 +137,7 @@ interface Mounted {
   reveal: { current: RevealFold | null };
   geometry?: { frame: number; effects: (readonly Effect[])[]; firstDraw?: boolean; drawn?: number };
   whenDrawn(version: number): void;
+  drawn?: boolean;
   firstFocusSeen?: boolean;
   restoredFocus?: HTMLElement;
 }
@@ -183,6 +184,12 @@ export function mountTsp(host: HTMLElement, options: Options) {
     const focus = restorePosition(view.shadow, view.store, saved);
     if (focus && !view.firstFocusSeen) view.restoredFocus = focus;
   };
+  // The program's focus comes in a frame after the scene, and a page that reconnects refuses it while inert.
+  // Keys typed before it go to the program, as in a terminal.
+  const takeKeys = (view: Mounted) => {
+    const active = doc.activeElement;
+    if (!active || active === doc.body) view.store.onFocus?.(!!view.shadow.querySelector(".cb-dock .cb-editor[data-id]"));
+  };
   const finishFrame = (view: Mounted, drawn: number) => {
     if (view.receipt?.current() !== drawn) return;
     try { restore(view); } finally { view.receipt.flush(drawn); }
@@ -226,6 +233,7 @@ export function mountTsp(host: HTMLElement, options: Options) {
           const ready = firstDraw;
           firstDraw = undefined;
           ready();
+          takeKeys(view);
           restore(view);
         }
         applyEffects(view.shadow, pending.effects, id => {
@@ -273,6 +281,10 @@ export function mountTsp(host: HTMLElement, options: Options) {
       const store = new ViewStore(surface, renderers, send, program, roles, options.files);
       const created: Mounted = { host: container, shadow, store, root: createRoot(content), scope: `cb${++nextScope}`,
         sheets: new Map(), reveal: { current: null }, whenDrawn(version) {
+          if (!created.drawn) {
+            created.drawn = true;
+            takeKeys(created);
+          }
           if (created.geometry || position?.surface === surface.id) queueGeometry(created).drawn = version;
           else finishFrame(created, version);
         } };

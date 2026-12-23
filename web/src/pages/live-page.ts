@@ -221,6 +221,8 @@ function unlockSurface() {
   clearInterval(reconnectTimer);
   surface.inert = offer.inert = false;
   reconnect.close();
+  // The closed dialog holds the focus until the next frame when the element that had it before is gone.
+  reconnect.blur();
 }
 
 function closeSurface() {

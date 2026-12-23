@@ -473,6 +473,9 @@ async function verifyReconnect(base, browser, recording, shots, colorScheme) {
     assert.equal(await localModal.count(), 0);
     assert.equal(await surface.locator(".live-view").count(), 1, "each retry discards the prior view");
     await checkReadingPosition(2);
+    // The view that closed had the focus in no field. The keys go to the message box, not to the page.
+    assert.equal(await viewport.evaluate(el => el.getRootNode().activeElement?.className), "cb-ime",
+      "the message box has the focus after a retry");
     await peers[2].close({ code: 4002 });
     await reconnect.waitFor();
     await page.waitForFunction(() => document.querySelector("#reconnect-time").textContent === "0:01");

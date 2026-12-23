@@ -327,14 +327,14 @@ export function SurfaceView({ store, scope, app, version, dark, fold, reveal, re
     const keyboard = attach(store, surface.current!, boxes, () => scroller.current, followEnd);
     store.keys = keyboard.focus;
     // A focus op must not clear a browser selection or take the keys from another control.
-    store.onFocus = () => {
+    store.onFocus = editor => {
       const el = surface.current;
       const root = el?.getRootNode() as ShadowRoot | Document | undefined;
       const active = el?.ownerDocument.activeElement;
       const host = (root as ShadowRoot | undefined)?.host;
       const ours = root?.activeElement === boxes.text || root?.activeElement === boxes.secret;
       const withinResults = root?.activeElement?.getAttribute("data-role") === "collab.view.inbox.matches";
-      if (store.focus && (ours || withinResults || !active || active === active.ownerDocument.body || !active.isConnected || active === host)) keyboard.focusUnlessSelected();
+      if ((store.focus || editor) && (ours || withinResults || !active || active === active.ownerDocument.body || !active.isConnected || active === host)) keyboard.focusUnlessSelected();
     };
     store.onFocus();
     return () => { keyboard.dispose(); store.onFocus = store.keys = undefined; };

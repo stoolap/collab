@@ -50,6 +50,11 @@ export class DesktopLink {
       session.id = id;
       // Check an idle link too: an interrupted WebView callback can leave a gap in channel delivery.
       session.probe = setInterval(() => { if (!document.hidden) this.#scheduleAck(session, true); }, 1000);
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden || session.ackFrame === undefined) return;
+        cancelAnimationFrame(session.ackFrame);
+        this.#ack(session, id);
+      }, { signal: session.links.signal });
       const links = (event: MouseEvent) => {
         if (event.defaultPrevented || (event.type === "auxclick" && event.button !== 1)) return;
         const anchor = event.composedPath().find(node => node instanceof HTMLAnchorElement);
@@ -109,17 +114,20 @@ export class DesktopLink {
 
   #scheduleAck(session: Session, probe = false) {
     if (session.id === undefined || session.ackFrame !== undefined || session.acking || (!probe && session.received === session.confirmed)) return;
-    const id = session.id;
-    session.ackFrame = requestAnimationFrame(() => {
-      session.ackFrame = undefined;
-      session.acking = true;
-      const count = session.received;
-      void invoke("terminal_ack", { id, count }).then(() => {
-        session.confirmed = count;
-        session.acking = false;
-        if (this.#session === session) this.#scheduleAck(session);
-      }).catch(() => this.#lost(session));
-    });
+    // A hidden page draws no animation frame, and the app ends a connection that does not confirm in time.
+    if (document.hidden) this.#ack(session, session.id);
+    else session.ackFrame = requestAnimationFrame(() => this.#ack(session, session.id!));
+  }
+
+  #ack(session: Session, id: number) {
+    session.ackFrame = undefined;
+    session.acking = true;
+    const count = session.received;
+    void invoke("terminal_ack", { id, count }).then(() => {
+      session.confirmed = count;
+      session.acking = false;
+      if (this.#session === session) this.#scheduleAck(session);
+    }).catch(() => this.#lost(session));
   }
 
   #lost(session: Session, needsReload = false) {

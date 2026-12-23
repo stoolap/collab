@@ -80,8 +80,8 @@ export class ViewStore {
   #waiting: (Owner & { run: () => void })[] = [];
   /** The node the `focus` op named: it shows the live caret and takes IME and native editing. */
   focus: string | null = null;
-  /** Runs after a frame moved the focus. */
-  onFocus?: () => void;
+  /** Runs after a frame moved the focus, or with `editor` when a message box shows before the program's focus. */
+  onFocus?: (editor?: boolean) => void;
   /** The hidden elements that hold the surface's keys and compose IME text at the focused caret. */
   ime?: KeyBoxes;
   /** The views that name a key box, oldest first; see `nameKeys`. */
