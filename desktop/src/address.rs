@@ -248,7 +248,11 @@ pub(crate) fn window(app: &AppHandle, label: &str, site: Site, load: Sender<Load
     };
     let window = builder.build()?;
     #[cfg(target_os = "macos")]
-    crate::caption::watch(&window, move || caption.active());
+    {
+        crate::caption::exclude_from_window_list(&window)?;
+        crate::menu::watch_focus(&window);
+        crate::caption::watch(&window, move || caption.active());
+    }
     let closing = window.clone();
     window.on_window_event(move |event| {
         if let WindowEvent::CloseRequested { api, .. } = event {

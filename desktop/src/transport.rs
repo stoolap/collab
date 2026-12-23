@@ -859,6 +859,8 @@ fn window_for(
     let builder = builder.initialization_script(include_str!("../macos-theme.js"));
     #[cfg(any(windows, target_os = "macos"))]
     let page_backdrop = backdrop.clone();
+    #[cfg(target_os = "macos")]
+    let project = recent.is_none();
     let workspace = Arc::new(Workspace {
         lifecycle,
         transport: Arc::default(),
@@ -914,6 +916,10 @@ fn window_for(
     };
     #[cfg(target_os = "macos")]
     crate::caption::install(&window)?;
+    #[cfg(target_os = "macos")]
+    if project {
+        crate::menu::watch_focus(&window);
+    }
     #[cfg(windows)]
     if transparent && crate::mica::install(&window) {
         backdrop.store(true, Ordering::Release);

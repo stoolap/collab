@@ -1,6 +1,8 @@
 //! Rust notification policy. The app supplies the live window and its focus.
 
 use std::collections::{HashMap, HashSet};
+#[cfg(not(target_os = "linux"))]
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
 
@@ -27,6 +29,8 @@ use page::{Page, Request};
 #[derive(Default)]
 pub(crate) struct Notifications {
     notices: Mutex<Notices>,
+    #[cfg(not(target_os = "linux"))]
+    projects_pending: AtomicBool,
     #[cfg(target_os = "linux")]
     linux: linux::Backend,
     #[cfg(target_os = "macos")]
@@ -57,7 +61,25 @@ impl Notifications {
 
     #[cfg(not(target_os = "linux"))]
     pub fn projects_changed(app: &AppHandle) {
-        tray::projects_changed(app);
+        let Some(notices) = app.try_state::<Self>() else { return };
+        if notices.projects_pending.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let target = app.clone();
+        if app
+            .run_on_main_thread(move || {
+                target.state::<Self>().projects_pending.store(false, Ordering::Relaxed);
+                let rows = crate::switcher::rows(&target);
+                #[cfg(target_os = "macos")]
+                if let Err(error) = crate::menu::refresh(&target, &rows) {
+                    eprintln!("Could not update the Collab Window menu: {error}");
+                }
+                tray::refresh(&target, rows);
+            })
+            .is_err()
+        {
+            notices.projects_pending.store(false, Ordering::Relaxed);
+        }
     }
 
     pub fn change(window: &WebviewWindow, generation: u64, name: &str, event: StatusEvent, waiting: &[Waiting]) {

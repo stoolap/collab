@@ -2,7 +2,6 @@
 
 #[cfg(windows)]
 use std::io;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use tauri::image::Image;
@@ -22,7 +21,6 @@ struct Tray {
     menu: Menu<Wry>,
     /// The window label and the text of each project above the separator.
     projects: Mutex<Vec<(String, String)>>,
-    pending: AtomicBool,
 }
 
 pub(super) fn setup(app: &AppHandle) -> tauri::Result<()> {
@@ -51,28 +49,20 @@ pub(super) fn setup(app: &AppHandle) -> tauri::Result<()> {
         }
     });
     tray.build(app)?;
-    app.manage(Tray { menu, projects: Mutex::default(), pending: AtomicBool::new(false) });
+    app.manage(Tray { menu, projects: Mutex::default() });
     Ok(())
 }
 
-pub(super) fn projects_changed(app: &AppHandle) {
+pub(super) fn refresh(app: &AppHandle, projects: Vec<(String, String)>) {
     let Some(tray) = app.try_state::<Tray>() else { return };
-    if !tray.pending.swap(true, Ordering::Relaxed) {
-        let target = app.clone();
-        let _ = app.run_on_main_thread(move || {
-            let tray = target.state::<Tray>();
-            tray.pending.store(false, Ordering::Relaxed);
-            if let Err(error) = tray.refresh(&target) {
-                eprintln!("Could not update the Collab tray menu: {error}");
-            }
-        });
+    if let Err(error) = tray.refresh(app, projects) {
+        eprintln!("Could not update the Collab tray menu: {error}");
     }
 }
 
 impl Tray {
     /// Change the menu in place: replacing it closes the one the person has open.
-    fn refresh(&self, app: &AppHandle) -> tauri::Result<()> {
-        let projects = switcher::rows(app);
+    fn refresh(&self, app: &AppHandle, projects: Vec<(String, String)>) -> tauri::Result<()> {
         let mut shown = self.projects.lock().unwrap_or_else(PoisonError::into_inner);
         if *shown == projects {
             return Ok(());

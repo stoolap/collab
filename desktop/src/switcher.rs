@@ -15,6 +15,10 @@ const SSH: &str = "switcher-ssh";
 #[derive(Default)]
 pub(crate) struct Switcher(AtomicBool);
 
+pub(crate) fn row_id(label: &str) -> String {
+    format!("{ROW}{label}")
+}
+
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) fn showing(window: &WebviewWindow) -> bool {
     window.state::<Switcher>().0.load(Ordering::Relaxed)
@@ -51,7 +55,7 @@ fn menu(window: &WebviewWindow) -> tauri::Result<Menu<tauri::Wry>> {
     let menu = Menu::new(app)?;
     let rows = rows(app);
     for (label, text) in &rows {
-        let id = format!("{ROW}{label}");
+        let id = row_id(label);
         if label == window.label() {
             menu.append(&CheckMenuItem::with_id(app, id, text, true, true, None::<&str>)?)?;
         } else {

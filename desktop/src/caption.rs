@@ -17,9 +17,21 @@ fn native_window(window: &WebviewWindow, _main: MainThreadMarker) -> tauri::Resu
 pub fn install(window: &WebviewWindow) -> tauri::Result<()> {
     let main = MainThreadMarker::new().ok_or_else(|| tauri::Error::Anyhow(std::io::Error::other("The caption requires the main thread").into()))?;
     let native = native_window(window, main)?;
+    use_project_menu(native);
     add_toolbar(native, main);
     watch(window, || true);
     Ok(())
+}
+
+pub(crate) fn exclude_from_window_list(window: &WebviewWindow) -> tauri::Result<()> {
+    let main = MainThreadMarker::new().ok_or_else(|| tauri::Error::Anyhow(std::io::Error::other("The Window menu requires the main thread").into()))?;
+    use_project_menu(native_window(window, main)?);
+    Ok(())
+}
+
+fn use_project_menu(native: &NSWindow) {
+    // AppKit needs its Window menu registration for placement commands. Exclude only its duplicate window rows.
+    native.setExcludedFromWindowsMenu(true);
 }
 
 fn add_toolbar(native: &NSWindow, main: MainThreadMarker) {
