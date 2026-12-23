@@ -60,6 +60,8 @@ struct RecentUpdates {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum StartAction {
     OpenProject,
+    #[cfg(any(all(test, target_os = "linux"), target_os = "macos"))]
+    OpenAddress,
     ConnectSsh,
 }
 
@@ -72,6 +74,8 @@ impl StartAction {
         match self {
             // The start page may still be refreshing and ignore a button click.
             Self::OpenProject => recent_pick(start.clone()),
+            #[cfg(any(all(test, target_os = "linux"), target_os = "macos"))]
+            Self::OpenAddress => start.eval("document.getElementById('open-address')?.click()").map_err(|error| error.to_string()),
             Self::ConnectSsh => start.eval("document.getElementById('open-ssh')?.click()").map_err(|error| error.to_string()),
         }
     }
@@ -664,16 +668,22 @@ fn open_row(window: &WebviewWindow, id: &str) -> Result<(), String> {
 #[tauri::command]
 fn recent_stop(window: WebviewWindow, id: String) -> Result<(), &'static str> {
     let recent = recent_page(&window)?;
-    let expected = recent.rows().active(&id).filter(|active| active.can_stop()).cloned();
-    if let Some(expected) = expected
-        && !window.state::<projects::Projects>().quitting()
-        && let Some(target) = window.app_handle().get_webview_window(&expected.label)
-        && let Some(workspace) = workspace(&target)
-    {
-        let lifecycle = workspace.lifecycle.clone();
-        crate::unsaved::guard(window.app_handle(), &expected.label.clone(), vec![target.clone()], move || lifecycle.stop_recent(&target, &expected));
+    if let Some(expected) = recent.rows().active(&id).filter(|active| active.can_stop()).cloned() {
+        stop_project(window.app_handle(), expected);
     }
     Ok(())
+}
+
+pub(crate) fn stop_project(app: &tauri::AppHandle, expected: recent::Active) {
+    if !app.state::<projects::Projects>().quitting()
+        && let Some(target) = app.get_webview_window(&expected.label)
+        && let Some(workspace) = workspace(&target)
+        && workspace.lifecycle.matches_stop(target.label(), &expected)
+    {
+        let lifecycle = workspace.lifecycle.clone();
+        let label = expected.label.clone();
+        crate::unsaved::guard(app, &label, vec![target.clone()], move || lifecycle.stop_recent(&target, &expected));
+    }
 }
 
 #[tauri::command]
@@ -758,6 +768,10 @@ pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
         .manage(crate::switcher::Switcher::default())
         .on_menu_event(crate::switcher::selected)
         .on_window_event(|window, event| {
+            #[cfg(target_os = "macos")]
+            if matches!(event, WindowEvent::Focused(_)) {
+                crate::menu::refresh_stop(window.app_handle());
+            }
             if matches!(event, WindowEvent::Destroyed) {
                 #[cfg(target_os = "macos")]
                 if objc2::MainThreadMarker::new().is_some() {

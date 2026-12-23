@@ -52,6 +52,12 @@ impl State {
         Some(Active { label: window.label().to_owned(), generation: self.generation, state, waiting })
     }
 
+    fn matches_stop(&self, label: &str, expected: &Active) -> bool {
+        label == expected.label
+            && self.generation == expected.generation
+            && matches!((self.phase, expected.state), (Phase::Starting, Status::Starting) | (Phase::Running, Status::Running))
+    }
+
     fn begin_stop(&mut self) -> Result<Option<Arc<child::Signal>>, Phase> {
         match self.phase {
             Phase::Starting | Phase::Running => {
@@ -91,10 +97,14 @@ impl Lifecycle {
         self.lock().phase == Phase::Running
     }
 
+    pub fn matches_stop(&self, label: &str, expected: &Active) -> bool {
+        self.lock().matches_stop(label, expected)
+    }
+
     pub fn stop_recent(&self, window: &WebviewWindow, expected: &Active) {
         let control = {
             let mut state = self.lock();
-            if state.recent(window).as_ref() != Some(expected) {
+            if !state.matches_stop(window.label(), expected) {
                 return;
             }
             state.begin_stop()
@@ -491,6 +501,8 @@ fn hide(window: &WebviewWindow, projects: &Projects) {
 
 const CLOSE_TITLE: &str = "Close project window?";
 const WINDOW_CLOSED: &str = "If you choose Keep running, members can keep working and using your plan or API credits. Open Collab again to return.";
+#[cfg(any(test, target_os = "macos"))]
+pub(crate) const STOP_DETAIL: &str = "Collab will stop this project’s members and close its window. Other projects keep running.";
 const FORCE_TITLE: &str = "Force stop this project?";
 const FORCE_MESSAGE: &str = "Collab will give this project up to five seconds to stop. It will then end the project and its child processes.";
 
@@ -572,10 +584,10 @@ pub(crate) fn close_dialog(
     };
     let cancel = DialogChoice::Cancel.label().into();
     let buttons = match actions {
-        [DialogChoice::Discard] => {
+        [choice @ (DialogChoice::Stop | DialogChoice::Discard)] => {
             // With Cancel first, Enter presses it on Windows and nothing on macOS. The plugin reports Esc and
             // the close box as the second button, so its library `rfd` is asked: it tells them from a press.
-            let buttons = rfd::MessageButtons::OkCancelCustom(cancel, DialogChoice::Discard.label().into());
+            let buttons = rfd::MessageButtons::OkCancelCustom(cancel, choice.label().into());
             let dialog = rfd::AsyncMessageDialog::new().set_level(rfd::MessageLevel::Warning).set_title(title).set_description(message);
             let shown = dialog.set_buttons(buttons).set_parent(window).show();
             std::thread::spawn(move || answer(tauri::async_runtime::block_on(shown).into()));
@@ -586,6 +598,30 @@ pub(crate) fn close_dialog(
         _ => unreachable!(),
     };
     window.dialog().message(message).title(title).parent(window).buttons(buttons).show_with_result(answer);
+}
+
+#[test]
+fn the_native_and_start_page_stop_questions_use_the_same_copy() {
+    let html = include_str!("../projects.html");
+    assert!(html.contains(&format!("id=\"stop-detail\">{STOP_DETAIL}</p>")));
+    for (value, choice) in [("cancel", DialogChoice::Cancel), ("stop", DialogChoice::Stop)] {
+        let button = html.split_once(&format!("value=\"{value}\"")).unwrap().1;
+        assert!(button.split_once('>').unwrap().1.starts_with(&format!("{}</button>", choice.label())));
+    }
+    assert!(include_str!("../projects.js").contains("textContent = `Stop ${name}?`"));
+}
+
+#[test]
+fn a_stop_confirmation_applies_only_to_its_original_running_project() {
+    let mut state = State { phase: Phase::Running, generation: 7, ..State::default() };
+    let expected = Active { label: "project-2".into(), generation: 7, state: Status::Running, waiting: 2 };
+    assert!(state.matches_stop("project-2", &expected));
+    assert!(!state.matches_stop("project-3", &expected));
+    state.phase = Phase::Stopped;
+    assert!(!state.matches_stop("project-2", &expected));
+    state.phase = Phase::Running;
+    state.generation += 1;
+    assert!(!state.matches_stop("project-2", &expected));
 }
 
 #[cfg(not(target_os = "linux"))]

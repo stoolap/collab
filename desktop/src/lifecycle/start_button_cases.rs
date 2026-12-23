@@ -39,6 +39,16 @@ fn switcher_start_case(app: &tauri::AppHandle, start: &WebviewWindow) {
     until(|| app.state::<Projects>().chooser(app).is_none());
 
     let ui = app.clone();
+    app.run_on_main_thread(move || transport::open_start_action(&ui, transport::StartAction::OpenAddress)).unwrap();
+    until(|| app.state::<Projects>().chooser(app).is_some());
+    let fresh = app.state::<Projects>().chooser(app).unwrap();
+    page_shows(&fresh, "file-address-ready", "document.getElementById('address-dialog').open && document.activeElement.id === 'address-field'");
+    fresh.eval("document.getElementById('address-cancel').click()").unwrap();
+    page_shows(&fresh, "file-address-cancel", "!document.getElementById('address-dialog').open");
+    fresh.destroy().unwrap();
+    until(|| app.state::<Projects>().chooser(app).is_none());
+
+    let ui = app.clone();
     app.run_on_main_thread(move || transport::open_start_action(&ui, transport::StartAction::OpenProject)).unwrap();
     until(|| app.state::<Projects>().chooser(app).is_some());
     let fresh = app.state::<Projects>().chooser(app).unwrap();

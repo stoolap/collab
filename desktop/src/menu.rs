@@ -5,12 +5,20 @@ use std::sync::{Mutex, PoisonError};
 use tauri::menu::{AboutMetadata, HELP_SUBMENU_ID, MenuBuilder, MenuItem, Submenu, SubmenuBuilder, WINDOW_SUBMENU_ID};
 use tauri::{AppHandle, Manager, WebviewWindow, WindowEvent, Wry};
 
+use crate::lifecycle::{DialogChoice, STOP_DETAIL, close_dialog};
+use crate::projects::Projects;
+use crate::recent::{Active, Status};
 use crate::switcher;
+use crate::transport::{self, StartAction};
 
 const PROJECTS: &str = "collab-menu-projects";
 const PREVIOUS: &str = "collab-menu-previous-project";
 const HELP: &str = "collab-menu-help";
 const RELEASES: &str = "collab-menu-releases";
+const OPEN_FOLDER: &str = "collab-menu-open-folder";
+const OPEN_ADDRESS: &str = "collab-menu-open-address";
+const CONNECT_SSH: &str = "collab-menu-connect-ssh";
+const STOP: &str = "collab-menu-stop-project";
 
 pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
     let package = app.package_info();
@@ -35,7 +43,11 @@ pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
         .separator()
         .quit()
         .build()?;
-    let file = SubmenuBuilder::new(app, "File").close_window().build()?;
+    let open_folder = MenuItem::with_id(app, OPEN_FOLDER, "Open Folder…", true, Some("Cmd+O"))?;
+    let open_address = MenuItem::with_id(app, OPEN_ADDRESS, "Open Address…", true, None::<&str>)?;
+    let connect_ssh = MenuItem::with_id(app, CONNECT_SSH, "Connect over SSH…", true, None::<&str>)?;
+    let stop = MenuItem::with_id(app, STOP, "Stop Project…", false, None::<&str>)?;
+    let file = SubmenuBuilder::new(app, "File").items(&[&open_folder, &open_address, &connect_ssh]).separator().close_window().item(&stop).build()?;
     let edit = SubmenuBuilder::new(app, "Edit").undo().redo().separator().cut().copy().paste().select_all().build()?;
     let view = SubmenuBuilder::new(app, "View").fullscreen_with_text("Enter Full Screen").build()?;
     let projects = MenuItem::with_id(app, PROJECTS, "Projects", true, None::<&str>)?;
@@ -57,10 +69,15 @@ pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
     let help = SubmenuBuilder::with_id(app, HELP_SUBMENU_ID, "Help").item(&documentation).separator().item(&releases).build()?;
     app.set_menu(MenuBuilder::new(app).items(&[&application, &file, &edit, &view, &window, &help]).build()?)?;
     app.manage(WindowMenu { window, previous, shown: Mutex::default(), history: Mutex::default() });
+    app.manage(StopItem(stop));
     app.on_menu_event(|app, event| {
         let result = match event.id().as_ref() {
             PROJECTS => return crate::show_project(app, Ok(None)),
             PREVIOUS => return previous_project(app),
+            OPEN_FOLDER => return transport::open_start_action(app, StartAction::OpenProject),
+            OPEN_ADDRESS => return transport::open_start_action(app, StartAction::OpenAddress),
+            CONNECT_SSH => return transport::open_start_action(app, StartAction::ConnectSsh),
+            STOP => return confirm_stop(app),
             HELP => crate::files::collab_help(),
             RELEASES => crate::files::collab_releases(),
             _ => return,
@@ -72,6 +89,41 @@ pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+struct StopItem(MenuItem<Wry>);
+
+fn focused_project(app: &AppHandle) -> Option<(WebviewWindow, Active)> {
+    if app.state::<Projects>().quitting() {
+        return None;
+    }
+    let front = app.webview_windows().into_values().find(|window| window.is_focused().unwrap_or(false))?;
+    let active = transport::workspace(&front)?.lifecycle.recent(&front)?;
+    (active.state == Status::Running).then_some((front, active))
+}
+
+pub(crate) fn refresh_stop(app: &AppHandle) {
+    if let Some(stop) = app.try_state::<StopItem>()
+        && let Err(error) = stop.0.set_enabled(focused_project(app).is_some())
+    {
+        eprintln!("Could not update Stop Project in the Collab File menu: {error}");
+    }
+}
+
+fn confirm_stop(app: &AppHandle) {
+    let projects = app.state::<Projects>();
+    let Some((window, expected)) = focused_project(app) else { return };
+    let Some(name) = projects.project_name(window.label()) else { return };
+    if !projects.begin_question(window.label()) {
+        return;
+    }
+    let app = app.clone();
+    close_dialog(&window, &format!("Stop {name}?"), STOP_DETAIL, &[DialogChoice::Stop], move |choice| {
+        app.state::<Projects>().finish_question(&expected.label);
+        if choice == DialogChoice::Stop {
+            transport::stop_project(&app, expected);
+        }
+    });
+}
+
 struct WindowMenu {
     window: Submenu<Wry>,
     previous: MenuItem<Wry>,
@@ -80,6 +132,7 @@ struct WindowMenu {
 }
 
 pub(crate) fn refresh(app: &AppHandle, rows: &[(String, String)]) -> tauri::Result<()> {
+    refresh_stop(app);
     let Some(menu) = app.try_state::<WindowMenu>() else { return Ok(()) };
     let mut shown = menu.shown.lock().unwrap_or_else(PoisonError::into_inner);
     if shown.as_slice() == rows {
