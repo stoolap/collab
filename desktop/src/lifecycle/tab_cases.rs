@@ -96,7 +96,8 @@ fn a_press_on_a_tab_or_the_plus_button_changes_the_page_in_front() {
 
         press(app, &tab("orders", "[role=tab]"));
         until(|| orders.is_front());
-        assert_eq!(orders.window().title().unwrap(), "orders");
+        // GTK gets the title one turn of its loop after the page.
+        until(|| orders.window().title().unwrap() == "orders");
         assert_eq!(on_main(app, shown_pages), [orders.label()], "two pages are drawn, or none");
         press(app, "document.getElementById('new-tab')");
         until(|| start.is_front());

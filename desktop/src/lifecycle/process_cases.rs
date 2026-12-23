@@ -169,7 +169,8 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
         submit(&first, &format!("/rename {}", if name == folders[0] { "-" } else { name }));
         let names = [name.to_owned(), folders[1].clone()];
         until(|| shown() == (names.clone(), names.iter().rev().cloned().collect()));
-        assert_eq!(first.window().title().unwrap(), name, "the window has the name of the tab in front");
+        // The window has the name of the tab in front. GTK gets it one turn of its loop later.
+        until(|| first.window().title().unwrap() == name);
         // The first project came back as the last tab.
         row_shows(app, &format!("row-{}", name.len()), &format!("NAMES === {}", serde_json::json!(format!("{}|{name}", folders[1]))));
     }
