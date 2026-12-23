@@ -771,6 +771,8 @@ pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
             tabs::tab_list,
             tabs::tab_show,
             tabs::tab_close,
+            tabs::tab_drag,
+            tabs::tab_move,
             tabs::tab_new,
             startup_view,
             recent_watch,

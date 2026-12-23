@@ -31,6 +31,91 @@ function onPress(button, act) {
   button.addEventListener("click", event => { if (event.detail === 0) act(); });
 }
 
+/** A press that moves less than this, in pixels, only selects its tab. */
+const SLACK = 5;
+/** The most that the row scrolls in one frame while a tab is held at its edge. */
+const SCROLL = 12;
+/** The width of a faded edge in tabs.css, in pixels. */
+const FADE = 16;
+/** The tab that the main button holds. `place` is where a release puts it, once the tab moves. */
+let drag;
+
+function onDrag(open, tab, label) {
+  open.addEventListener("pointerdown", event => {
+    if (event.button !== 0 || !event.isPrimary) return;
+    open.setPointerCapture(event.pointerId);
+    drag = { tab, label, start: event.clientX, pointer: event.clientX, grab: event.clientX - tab.getBoundingClientRect().left };
+  });
+  open.addEventListener("pointermove", event => {
+    if (drag?.tab !== tab) return;
+    // The release went to another app.
+    if (!event.buttons) return endDrag(false);
+    drag.pointer = event.clientX;
+    if (drag.place === undefined) {
+      if (Math.abs(drag.pointer - drag.start) < SLACK || shown.size < 2) return;
+      list.toggleAttribute("data-dragging", true);
+      tab.toggleAttribute("data-dragged", true);
+      invoke("tab_drag");
+    }
+    moveDrag();
+  });
+  open.addEventListener("pointerup", () => endDrag(true));
+  // It also comes after a release, when the drag is over.
+  open.addEventListener("lostpointercapture", () => endDrag(false));
+}
+
+/** Put the held tab under the pointer. A tab that it covers by half makes room. */
+function moveDrag() {
+  const { tab } = drag;
+  const tabs = [...list.children];
+  const from = tabs.indexOf(tab);
+  const width = tab.offsetWidth;
+  // A transform does not change these.
+  const start = other => other.offsetLeft - list.offsetLeft;
+  const last = start(tabs.at(-1)) + tabs.at(-1).offsetWidth - width;
+  const left = Math.max(0, Math.min(last, drag.pointer - drag.grab - list.getBoundingClientRect().left + list.scrollLeft));
+  drag.place = 0;
+  tabs.forEach((other, index) => {
+    if (other === tab) return;
+    const middle = start(other) + other.offsetWidth / 2;
+    const before = index < from ? left >= middle : left + width > middle;
+    if (before) drag.place++;
+    other.style.transform = before === index < from ? "" : `translateX(${before ? -width : width}px)`;
+  });
+  tab.style.transform = `translateX(${left - start(tab)}px)`;
+
+  cancelAnimationFrame(drag.frame);
+  const under = Math.min(0, left - list.scrollLeft), over = Math.max(0, left + width - list.scrollLeft - list.clientWidth);
+  const scrolled = list.scrollLeft;
+  list.scrollLeft += Math.max(-SCROLL, Math.min(SCROLL, under + over));
+  if (list.scrollLeft !== scrolled) drag.frame = requestAnimationFrame(moveDrag);
+  fade();
+}
+
+/** The held tab takes its new place, or goes back. */
+function endDrag(keep) {
+  const { tab, label, place, frame } = drag ?? {};
+  drag = undefined;
+  if (place === undefined) return;
+  cancelAnimationFrame(frame);
+  list.removeAttribute("data-dragging");
+  tab.removeAttribute("data-dragged");
+  const tabs = [...list.children];
+  for (const other of tabs) other.style.transform = "";
+  const from = tabs.indexOf(tab);
+  if (from >= 0) {
+    // The app draws the same order when it answers.
+    if (keep && place !== from) list.insertBefore(tab, tabs.filter(other => other !== tab)[place] ?? null);
+    invoke("tab_move", { label, to: keep ? place : from });
+  }
+  // The drag can have scrolled the front tab away, and the app draws nothing when the order stays.
+  fit();
+}
+
+addEventListener("keydown", event => {
+  if (event.key === "Escape" && drag?.place !== undefined) endDrag(false);
+});
+
 function makeTab(label) {
   const [tab, open, dot, name, close] = ["div", "button", "span", "span", "button"].map(kind => document.createElement(kind));
   tab.className = "tab";
@@ -43,6 +128,7 @@ function makeTab(label) {
   open.append(dot, name);
   tab.append(open, close);
   onPress(open, () => invoke("tab_show", { label }));
+  onDrag(open, tab, label);
   // As in a browser, a close waits for the release on the same button.
   close.addEventListener("mousedown", event => event.preventDefault());
   close.addEventListener("click", () => invoke("tab_close", { label }));
@@ -99,6 +185,9 @@ window.collabTabs = snapshot => {
     parts.arrival = row.arrival;
   });
   fit();
+  // The tabs around the held one can be others now.
+  if (drag && !drag.tab.isConnected) endDrag(false);
+  else if (drag?.place !== undefined) moveDrag();
 };
 
 /** Show the button of the menu while the narrowest tabs need more room than the row has. */
@@ -110,9 +199,19 @@ function fit() {
     all.textContent = shown.size;
     all.setAttribute("aria-label", `All projects, ${shown.size} tabs`);
   }
-  list.querySelector("[data-front]")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  if (drag?.place === undefined) list.querySelector("[data-front]")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  fade();
 }
 
+/** Fade an edge of the list that hides tabs, but not the front tab when it is at that edge. */
+function fade() {
+  const box = list.getBoundingClientRect(), front = list.querySelector("[data-front]")?.getBoundingClientRect();
+  const clear = room => !front || Math.abs(room) >= FADE;
+  list.toggleAttribute("data-more-left", list.scrollLeft > 1 && clear(front?.left - box.left));
+  list.toggleAttribute("data-more-right", list.scrollWidth - list.clientWidth - list.scrollLeft > 1 && clear(box.right - front?.right));
+}
+
+list.addEventListener("scroll", fade, { passive: true });
 addEventListener("resize", fit);
 all.addEventListener("mousedown", event => event.preventDefault());
 all.addEventListener("click", () => invoke("tab_menu", { left: all.getBoundingClientRect().left }));

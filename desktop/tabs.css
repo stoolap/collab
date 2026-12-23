@@ -25,6 +25,12 @@
 
 #tabs { display: flex; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 #tabs::-webkit-scrollbar { display: none; }
+/* An edge that hides tabs fades, so a tab cut there does not look broken. */
+#tabs[data-more-left] { --left: 16px; }
+#tabs[data-more-right] { --right: 16px; }
+#tabs:is([data-more-left], [data-more-right]) {
+  mask-image: linear-gradient(90deg, transparent, #000 var(--left, 0px), #000 calc(100% - var(--right, 0px)), transparent);
+}
 .tab {
   display: flex;
   align-items: center;
@@ -46,6 +52,12 @@
   background: var(--front);
   color: var(--theme-text);
   font-weight: var(--theme-semibold);
+}
+/* The tab that the pointer holds lies over the others, and they make room for it. */
+.tab[data-dragged] { z-index: 1; }
+#tabs[data-dragging] .tab:not([data-dragged]) { --divider: inherit; }
+@media (prefers-reduced-motion: no-preference) {
+  #tabs[data-dragging] .tab:not([data-dragged]) { transition: transform .15s ease-out; }
 }
 .tab > [role="tab"] {
   position: relative;

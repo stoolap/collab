@@ -437,6 +437,41 @@ fn the_row_shows_the_state_of_each_project_and_ten_tabs_fit() {
             "(() => { const all = document.getElementById('all-tabs'), box = all.getBoundingClientRect(), front = document.querySelector('.tab[data-front]').getBoundingClientRect(), list = document.getElementById('tabs').getBoundingClientRect();
              return !all.hidden && all.textContent === '10' && box.right <= innerWidth && innerWidth === 720 && front.left >= list.left && front.right <= list.right + 1; })()",
         );
+        // A tab that is held at the row's edge scrolls the row to the tabs that do not show.
+        // An edge that hides tabs fades, but never the front tab.
+        let fades = |left: bool, right: bool| {
+            format!(
+                "list.hasAttribute('data-more-left') === {left} && list.hasAttribute('data-more-right') === {right} && (getComputedStyle(list).maskImage !== 'none') === {}",
+                left || right
+            )
+        };
+        row_shows(
+            app,
+            "overflow-end",
+            &format!("list.scrollLeft > 200 && document.elementFromPoint(540, 20).closest('.tab[data-front]') && {}", fades(true, false)),
+        );
+        screenshot(more.last().unwrap(), "tabs-cut", "true");
+        mouse(app, gtk::gdk::EventType::ButtonPress, 540.0);
+        mouse(app, gtk::gdk::EventType::MotionNotify, 5.0);
+        row_shows(
+            app,
+            "overflow-scrolled",
+            &format!("list.scrollLeft === 0 && drag.place === 0 && !document.getElementById('all-tabs').hidden && {}", fades(false, true)),
+        );
+        let escape = (gtk::gdk::keys::constants::Escape, 9);
+        key(app, escape, gtk::gdk::ModifierType::empty(), true);
+        key(app, escape, gtk::gdk::ModifierType::empty(), false);
+        mouse(app, gtk::gdk::EventType::ButtonRelease, 5.0);
+        // The app draws nothing for the old order. The row itself shows the front tab again.
+        row_shows(
+            app,
+            "overflow-back",
+            &format!(
+                "(() => {{ const front = list.lastElementChild, box = front.getBoundingClientRect(), row = list.getBoundingClientRect();
+                 return drag === undefined && front.hasAttribute('data-front') && box.left >= row.left && box.right <= row.right + 1 && {}; }})()",
+                fades(true, false)
+            ),
+        );
         tabs::hide(&website);
         row_shows(app, "nine-tabs", "document.getElementById('all-tabs').textContent === '9'");
         press(app, "document.getElementById('all-tabs')");
@@ -455,7 +490,7 @@ fn the_row_shows_the_state_of_each_project_and_ten_tabs_fit() {
         popup(Some(&rows[0]));
         until(|| more[0].is_front());
         window.set_size(wide).unwrap();
-        row_shows(app, "tabs-fit-again", "document.getElementById('all-tabs').hidden");
+        row_shows(app, "tabs-fit-again", &format!("document.getElementById('all-tabs').hidden && {}", fades(false, false)));
         more.iter().chain([&website]).for_each(|page| app.state::<Projects>().release(page));
         app.exit(0);
     });
@@ -503,6 +538,112 @@ fn send_key(app: &tauri::AppHandle, (value, place): &(gtk::gdk::keys::Key, u16),
         (key.keyval, key.hardware_keycode, key.state) = (**value, *place, held.into_glib());
     }
     gtk::main_do_event(&mut event);
+}
+
+/// Press, move or release the main button of the mouse in the row, at `x` from its left edge.
+fn mouse(app: &tauri::AppHandle, kind: gtk::gdk::EventType, x: f64) {
+    let (send, done) = channel();
+    row(app)
+        .with_webview(move |view| {
+            use gtk::gdk::{self, ffi};
+            use gtk::glib::translate::ToGlibPtr;
+            use gtk::prelude::*;
+            let window = view.inner().window().unwrap();
+            let mut event = gdk::Event::new(kind);
+            event.set_device(window.display().default_seat().and_then(|seat| seat.pointer()).as_ref());
+            let raw: *mut ffi::GdkEvent = event.to_glib_none().0;
+            let held = if kind == gdk::EventType::ButtonPress { 0 } else { ffi::GDK_BUTTON1_MASK };
+            // SAFETY: the event is of the kind that each branch writes, and it owns the reference to its window.
+            unsafe {
+                if kind == gdk::EventType::MotionNotify {
+                    let motion = &mut (*raw).motion;
+                    motion.window = window.to_glib_full();
+                    (motion.x, motion.y, motion.x_root, motion.y_root, motion.state) = (x, 20.0, x, 20.0, held);
+                } else {
+                    let button = &mut (*raw).button;
+                    button.window = window.to_glib_full();
+                    (button.x, button.y, button.x_root, button.y_root, button.state, button.button) = (x, 20.0, x, 20.0, held, 1);
+                }
+            }
+            gtk::main_do_event(&mut event);
+            send.send(()).unwrap();
+        })
+        .unwrap();
+    done.recv_timeout(Duration::from_secs(5)).unwrap();
+}
+
+#[test]
+fn a_drag_moves_a_tab_along_the_row_and_the_shortcuts_follow() {
+    use gtk::gdk::{EventType, ModifierType, keys::constants as keys};
+    run("lifecycle::tests::tab_cases::a_drag_moves_a_tab_along_the_row_and_the_shortcuts_follow", 0, |app, start| {
+        page_shows(start, "drag-start", "!document.getElementById('project-empty').hidden");
+        dark(start);
+        let pages = ["orders", "website", "api"].map(|name| project(app, name).0);
+        let [orders, website, _] = &pages;
+        row_shows(app, "drag-row", "NAMES === 'Projects|orders|website|api' && FRONT === 'api' && list.children[1].offsetLeft === 218");
+        let press = |x| mouse(app, EventType::ButtonPress, x);
+        let to = |x| mouse(app, EventType::MotionNotify, x);
+        let release = |x| mouse(app, EventType::ButtonRelease, x);
+        let order = || tabs::order(app).iter().map(|label| label.trim_start_matches("project-of-").to_owned()).collect::<Vec<_>>()[1..].join("|");
+        let idle = "!document.querySelector('[data-dragging], [data-dragged]') && [...list.children].every(tab => !tab.style.transform)";
+        screenshot(orders, "drag-before", "true");
+
+        // A press that moves a little selects the tab.
+        press(268.0);
+        to(272.0);
+        release(272.0);
+        until(|| orders.is_front());
+        row_shows(app, "no-drag", &format!("FRONT === 'orders' && {idle} && drag === undefined"));
+
+        // The tab follows the pointer, and the one that it covers by half makes room.
+        press(268.0);
+        to(300.0);
+        row_shows(app, "drag-near", "list.children[1].style.transform === 'translateX(32px)' && !list.children[2].style.transform");
+        to(418.0);
+        row_shows(
+            app,
+            "drag-far",
+            "list.children[1].style.transform === 'translateX(150px)' && list.children[2].style.transform === 'translateX(-210px)' && !list.children[3].style.transform",
+        );
+        // A redraw does not end the drag.
+        tabs::local_status(website, true, &[], &[]);
+        row_shows(app, "drag-redrawn", "document.querySelector('[data-dot=working]') && list.children[1].style.transform === 'translateX(150px)'");
+        assert_eq!(order(), "orders|website|api", "the order changed before the release");
+        screenshot(orders, "drag-middle", "true");
+        release(418.0);
+        row_shows(app, "drag-done", &format!("NAMES === 'Projects|website|orders|api' && FRONT === 'orders' && {idle}"));
+        until(|| order() == "website|orders|api");
+        page_shows(orders, "drag-focus", "document.hasFocus()");
+        screenshot(orders, "drag-after", "true");
+        key(app, (keys::_2, 11), ModifierType::CONTROL_MASK, true);
+        key(app, (keys::_2, 11), ModifierType::CONTROL_MASK, false);
+        until(|| website.is_front());
+
+        // Esc puts it back, and the release after it does nothing.
+        press(268.0);
+        to(700.0);
+        row_shows(app, "drag-held", "document.hasFocus() && list.children[1].style.transform === 'translateX(420px)'");
+        key(app, (keys::Escape, 9), ModifierType::empty(), true);
+        key(app, (keys::Escape, 9), ModifierType::empty(), false);
+        row_shows(app, "drag-back", &format!("NAMES === 'Projects|website|orders|api' && {idle}"));
+        page_shows(website, "escape-focus", "document.hasFocus()");
+        release(700.0);
+        settled(app);
+        assert_eq!(order(), "website|orders|api");
+
+        // A tab does not leave the row, and one that closes ends its drag.
+        press(268.0);
+        to(-500.0);
+        row_shows(app, "drag-first", "list.children[1].style.transform === 'translateX(-210px)'");
+        app.state::<Projects>().release(website);
+        tabs::close(website);
+        row_shows(app, "drag-closed", &format!("NAMES === 'Projects|orders|api' && {idle} && drag === undefined"));
+        release(-500.0);
+        settled(app);
+        assert_eq!(order(), "orders|api");
+        pages.iter().for_each(|page| app.state::<Projects>().release(page));
+        app.exit(0);
+    });
 }
 
 /// Every turn that was asked for before has run.
@@ -858,10 +999,20 @@ fn a_page_of_the_app_or_of_a_group_gets_no_command_of_the_row() {
         );
         for page in [&orders, &remote] {
             tabs::raise(page);
-            for command in ["tab_list", "tab_show", "tab_close", "tab_new", "plugin:window|start_dragging", "plugin:window|set_theme", "plugin:window|close"] {
+            for command in [
+                "tab_list",
+                "tab_show",
+                "tab_close",
+                "tab_drag",
+                "tab_move",
+                "tab_new",
+                "plugin:window|start_dragging",
+                "plugin:window|set_theme",
+                "plugin:window|close",
+            ] {
                 let marker = format!("no-{}", command.replace([':', '|'], "-"));
                 page.eval(format!(
-                    "window.__TAURI_INTERNALS__.invoke('{command}', {{ label: '{}', value: 'dark' }}).then(() => {{ window.answer = 'ran' }}, () => {{ window.answer = '{marker}' }})",
+                    "window.__TAURI_INTERNALS__.invoke('{command}', {{ label: '{}', to: 0, value: 'dark' }}).then(() => {{ window.answer = 'ran' }}, () => {{ window.answer = '{marker}' }})",
                     orders.label()
                 ))
                 .unwrap();

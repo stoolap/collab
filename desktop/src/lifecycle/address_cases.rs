@@ -179,6 +179,8 @@ fn site_case(app: &tauri::AppHandle, start: &Webview) {
         "tab_list",
         "tab_show",
         "tab_close",
+        "tab_drag",
+        "tab_move",
         "tab_new",
         "plugin:window|start_dragging",
         "plugin:window|set_theme",
@@ -188,7 +190,7 @@ fn site_case(app: &tauri::AppHandle, start: &Webview) {
         let marker = format!("refused-{}", command.replace([':', '|'], "-"));
         window
             .eval(format!(
-                "window.__TAURI_INTERNALS__.invoke('{command}', {{ address: '{remote}', attempt: 1, action: 'undo', value: 'x', host: 'x', left: 0, steps: '__CHANNEL__:1', question: 1, answer: true, id: 'x', place: {{ host: 'x', folder: 'x' }} }}).then(() => {{ window.answered = 'ran' }}, () => {{ window.answered = '{marker}' }})"
+                "window.__TAURI_INTERNALS__.invoke('{command}', {{ address: '{remote}', attempt: 1, action: 'undo', value: 'x', host: 'x', label: 'x', left: 0, to: 0, steps: '__CHANNEL__:1', question: 1, answer: true, id: 'x', place: {{ host: 'x', folder: 'x' }} }}).then(() => {{ window.answered = 'ran' }}, () => {{ window.answered = '{marker}' }})"
             ))
             .unwrap();
         page_shows(&window, &marker, &format!("window.answered === '{marker}'"));

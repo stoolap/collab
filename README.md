@@ -433,8 +433,9 @@ The desktop app has one window with a tab for each open project and remote
 group. **+** opens the start screen in its own tab. When you close the tab
 of a project, the app asks whether to keep the project running. When you
 close the window, it asks once for all running projects. A dot on a tab
-shows that members work, or that the project waits for you. If the tabs do
-not fit, the button at the end of the row opens a list of all projects.
+shows that members work, or that the project waits for you. Drag a tab to
+move it along the row. If the tabs do not fit, the button at the end of the
+row opens a list of all projects.
 
 | Tab shortcut | macOS | Windows and Linux |
 |---|---|---|

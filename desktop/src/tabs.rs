@@ -112,6 +112,14 @@ impl State {
         self.row.get(place).or(self.row.last()).cloned()
     }
 
+    /// Move a tab to `place`, or to the end when the row is shorter by now.
+    fn reorder(&mut self, label: &str, place: usize) {
+        if let Some(from) = self.row.iter().position(|tab| tab == label) {
+            let tab = self.row.remove(from);
+            self.row.insert(place.min(self.row.len()), tab);
+        }
+    }
+
     /// `chooser` is the label of the Projects tab. It has no close button when it is alone.
     fn tabs(&self, chooser: Option<&str>) -> Vec<Tab> {
         let alone = self.row.len() == 1;
@@ -623,7 +631,7 @@ pub(crate) fn tab_list(window: Webview) -> Result<serde_json::Value, &'static st
 }
 
 /// The row can still draw a tab that is gone, so an unknown label does nothing.
-fn act(window: &Webview, label: String, act: fn(&Webview)) -> Result<(), &'static str> {
+fn act(window: &Webview, label: String, act: impl FnOnce(&Webview) + Send + 'static) -> Result<(), &'static str> {
     authorize(window)?;
     // Not inside the row's own command: a close can make the next page.
     later(window.app_handle(), move |app| {
@@ -644,6 +652,27 @@ pub(crate) fn tab_show(window: Webview, label: String) -> Result<(), &'static st
 #[tauri::command]
 pub(crate) fn tab_close(window: Webview, label: String) -> Result<(), &'static str> {
     act(&window, label, Projects::close_tab)
+}
+
+/// The person drags a tab along the row. Until `tab_move` the row has the keyboard, so that it gets `Esc`.
+#[tauri::command]
+pub(crate) fn tab_drag(window: Webview) -> Result<(), &'static str> {
+    authorize(&window)?;
+    // The press before it brings its tab to the front, with the keyboard, in a turn of its own.
+    let row = window.clone();
+    later(window.app_handle(), move |_| focus(&row));
+    Ok(())
+}
+
+/// The drag ended with the tab at the place `to`, counted from 0. After `Esc` it is the old one.
+#[tauri::command]
+pub(crate) fn tab_move(window: Webview, label: String, to: usize) -> Result<(), &'static str> {
+    act(&window, label, move |page| {
+        let app = page.app_handle();
+        app.state::<Tabs>().state().reorder(page.label(), to);
+        draw(app);
+        front(app).iter().for_each(focus);
+    })
 }
 
 #[tauri::command]
@@ -687,6 +716,18 @@ mod tests {
         assert_eq!(state.take("c"), None, "the row is empty");
         assert_eq!((state.front.as_deref(), state.row.len()), (None, 0));
         assert_eq!(state.take("c"), None, "a page outside the row changes nothing");
+    }
+
+    #[test]
+    fn a_moved_tab_takes_its_new_place_and_the_front_stays() {
+        let mut state = state(&["a", "b", "c", "d"], "b");
+        let mut moved = |label, place| {
+            state.reorder(label, place);
+            state.row.concat()
+        };
+        assert_eq!([moved("a", 2), moved("a", 0), moved("d", 1), moved("d", 9)], ["bcad", "abcd", "adbc", "abcd"]);
+        assert_eq!([moved("c", 2), moved("closed", 0)], ["abcd", "abcd"]);
+        assert_eq!(state.front.as_deref(), Some("b"));
     }
 
     #[test]
