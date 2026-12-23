@@ -269,7 +269,6 @@
 .cb-member-history [data-role="collab.view.tray.ev"][data-state="err"] { color: var(--theme-error-on-tint); }
 .cb-member-history-placeholder i { block-size: var(--theme-space-3); background: var(--theme-border); border-radius: var(--theme-radius-round); }
 .cb-member-history-placeholder i:first-child { inline-size: var(--theme-task-dot-size); justify-self: center; }
-.cb-member-footer-facts { display: flex; flex-wrap: wrap; gap: 0 var(--theme-task-label-gap); color: var(--theme-muted); margin-block-start: var(--theme-space-6); }
 .cb-member-detail [data-over-budget] { color: var(--theme-warning); }
 .cb-member-actions { flex: none; display: flex; gap: var(--theme-space-4); }
 .cb-member-actions button { display: grid; place-items: center; inline-size: var(--theme-task-head-height); block-size: var(--theme-task-head-height); border-radius: var(--theme-radius-small); color: var(--theme-muted); }

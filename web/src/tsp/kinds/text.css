@@ -80,12 +80,6 @@
 .cb-md h1 { font-size: var(--cb-md-title-size, var(--theme-title-size)); line-height: var(--cb-md-title-line, var(--theme-title-line)); letter-spacing: var(--theme-tracking-heading); }
 .cb-md h2 { font-size: var(--cb-md-subtitle-size, var(--theme-subtitle-size)); line-height: var(--cb-md-subtitle-line, var(--theme-subtitle-line)); letter-spacing: var(--theme-tracking-heading); }
 .cb-md :is(h3, h4) { font-size: var(--cb-prose-size, var(--theme-prose-size)); line-height: var(--cb-prose-line, var(--theme-prose-line)); }
-.cb-h-annotated .cb-md h1::before { content: "# "; }
-.cb-h-annotated .cb-md h2::before { content: "## "; }
-.cb-h-annotated .cb-md h3::before { content: "### "; }
-.cb-h-annotated .cb-md h4::before { content: "#### "; }
-.cb-h-annotated .cb-md h4.h5::before { content: "##### "; }
-.cb-h-annotated .cb-md h4.h6::before { content: "###### "; }
 .cb-md :is(h1, h2, h3, h4)::before { color: var(--cb-ink-dim); }
 .cb-md :is(ul, ol) { padding-inline-start: var(--theme-markdown-list-indent); }
 .cb-md .tasks { padding-inline-start: 0; list-style: none; }

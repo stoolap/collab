@@ -54,7 +54,6 @@
 @keyframes cb-blink { 50% { opacity: 0; } }
 @keyframes cb-blink-alt { 50% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .cb-editor.focused .cb-caret, .cb-input.focused .cb-caret { animation: none; } }
-:is(.cb-still, .cb-paused, .cb-unfocused) .cb-caret { animation: none !important; }
 /* In a sans region a framed field shows its caret only while it has the focus, as an app's field does. */
 .cb-sans .cb-input[data-variant="field"]:not(.focused) .cb-caret { display: none; }
 
