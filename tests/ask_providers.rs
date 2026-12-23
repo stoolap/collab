@@ -107,6 +107,7 @@ mod unix {
                 paths: &paths,
                 model: None,
                 effort: None,
+                speed: None,
                 session,
                 origin: None,
                 rewind_at: None,

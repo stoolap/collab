@@ -81,7 +81,7 @@ impl App {
                 !mentioned && !(cmd == "/stop" && rest == "$")
             }
             "/stop" | "/model" | "/compact" | "/rewind" => self.tern && rest.is_empty(),
-            "/kill" | "/effort" => rest.is_empty(),
+            "/kill" | "/effort" | "/fast" | "/ultrafast" => rest.is_empty(),
             "/role" => rest.split_whitespace().nth(1).is_none(),
             "/btw" => {
                 let mut words = rest.split_whitespace();

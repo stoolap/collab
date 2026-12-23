@@ -1,0 +1,14 @@
+# fast.txt's Members panel on the terminal screen (UI=terminal)
+type "/model @ann fable"
+key Return
+settle 1
+type "/fast @ann"
+key Return
+settle 1
+# Tern's harness names Ctrl `Meta`
+key Meta+o
+settle 1
+# the split makes tern draw the screen; the shot is taken while it is open
+split down
+run "sleep 3" done
+shot fastterm

@@ -292,7 +292,7 @@ fn turn_with_login(
         status: None,
     };
     let mut events = Vec::new();
-    m.turn("hi", &Settings { model: "gpt-test", effort: Some("low"), mode, window: None }, &mut items, &mut |e| {
+    m.turn("hi", &Settings { model: "gpt-test", effort: Some("low"), mode, window: None, speed: None }, &mut items, &mut |e| {
         if let AgentEvent::Ask { request_id, .. } | AgentEvent::FileChangeAsk { request_id, .. } = &e {
             tx.send(Answered { id: request_id.clone(), refused: Some("not now".into()), always: false }).unwrap();
         }
@@ -530,7 +530,7 @@ fn keep_plan_request_cost() {
     let ledger = std::sync::Arc::new(crate::harness::openai::pricing::Ledger::default());
     let store = db().with_api_spend((std::env::var("LEDGER").as_deref() != Ok("0")).then_some(&ledger));
     let mut row = store::Request { name: "ann", session: "s1", turn: 1, seq: 0, kind: "turn", model: "gpt-test", effort: Some("low") };
-    let mut got = Ok(responses::Usage { input: 100, cached: 80, output: 10, reasoning: 4 });
+    let mut got = Ok(responses::Usage { input: 100, cached: 80, output: 10, reasoning: 4, tier: None });
     let mut tried = Tried::default();
     (tried.tries, tried.status) = (1, Some(200));
     keep(&store, &row, &mut got, &tried).unwrap();
@@ -723,9 +723,9 @@ fn a_compaction_moves_to_the_instructions_as_they_are_now_kept_with_its_items_or
         retry: TurnRetry::Never,
         status: None,
     };
-    let set = Settings { model: "gpt-test", effort: None, mode: "auto", window: None };
+    let set = Settings { model: "gpt-test", effort: None, mode: "auto", window: None, speed: None };
     // the turn before had a context of 1500 tokens
-    let usage = responses::Usage { input: 1000, cached: 0, output: 500, reasoning: 0 };
+    let usage = responses::Usage { input: 1000, cached: 0, output: 500, reasoning: 0, tier: None };
     let row = store::Request { name: "ann", session: "s1", turn: 6, seq: 0, kind: "turn", model: "gpt-test", effort: None };
     store.request_add(&row, &store::Ended { usage: &usage, status: Some(200), error: None, tries: 1, ms: 1 }).unwrap();
     // an older unkept compaction's row with the key the kept one gets
@@ -1676,7 +1676,7 @@ fn web_turn(url: &str, store: &Session, session: &str, context: u64) -> (Vec<Age
         status: None,
     };
     let mut events = Vec::new();
-    m.turn("find it", &Settings { model: "gpt-test", effort: None, mode: "auto", window: None }, &mut items, &mut |e| events.push(e));
+    m.turn("find it", &Settings { model: "gpt-test", effort: None, mode: "auto", window: None, speed: None }, &mut items, &mut |e| events.push(e));
     (events, instructions, tools.get().to_owned())
 }
 
@@ -1866,7 +1866,7 @@ fn an_open_member_and_a_compact_see_the_kept_web_search_state() {
         retry: TurnRetry::Never,
         status: None,
     };
-    let set = Settings { model: "gpt-test", effort: None, mode: "auto", window: None };
+    let set = Settings { model: "gpt-test", effort: None, mode: "auto", window: None, speed: None };
     let mut items = Vec::new();
     m.compact(&set, &mut items, false, &mut |_| {}).unwrap();
     assert_eq!(store.prompt_of("s2").unwrap(), Some(("Now.".to_owned(), Some(specs(&[], true, false).get().to_owned()))));
@@ -2714,7 +2714,7 @@ fn a_refusal_and_its_retry_are_kept_in_order() {
         retry: TurnRetry::Never,
         status: None,
     };
-    let set = Settings { model: "gpt-test", effort: None, mode: "auto", window: None };
+    let set = Settings { model: "gpt-test", effort: None, mode: "auto", window: None, speed: None };
     assert!(m.request("turn", &set, b"{}", |_| {}).0.is_ok());
     assert_eq!(
         requests(&store),
@@ -3209,6 +3209,53 @@ fn api_rate_retry_revalidates_the_saved_key_before_sending() {
     assert!(!tried.api_failures[0].retried);
 }
 
+/// Ultrafast's price is the one of the day a try was sent, not of the day
+/// it was answered, with a tier in the answer or none; the next try has the
+/// price of its own day.
+#[test]
+fn fast_mode_ultrafast_is_priced_by_the_day_each_try_was_sent() {
+    use super::request::TODAY;
+    let at = |time: &str| Some(chrono::DateTime::parse_from_rfc3339(time).unwrap().to_utc());
+    let (before, after) = (at("2027-02-28T23:59:59-08:00"), at("2027-03-01T00:00:01-08:00"));
+    let pace = Pace { effort: None, speed: Some(Speed::Ultrafast) };
+    for said in [Some("ultrafast"), None] {
+        let end = |kind: &str| {
+            let mut response = serde_json::json!({"usage": {"input_tokens": 100, "output_tokens": 5}});
+            if let Some(tier) = said {
+                response["service_tier"] = tier.into();
+            }
+            if kind == "response.failed" {
+                response["error"] = serde_json::json!({"code": "server_error", "message": "busy"});
+            }
+            sse(&[serde_json::json!({"type": "response.output_text.delta", "delta": "a"}), serde_json::json!({"type": kind, "response": response})])
+        };
+        let (url, _) = server(vec![Some(end("response.completed")), Some(end("response.failed")), Some(end("response.completed"))]);
+        let db = stoolap::Database::open_in_memory().unwrap();
+        store::init_schema(&db).unwrap();
+        let store = Session::new(db.clone()).unwrap();
+        let row = store::Request { name: "ann", session: "s1", turn: 1, seq: 0, kind: "turn", model: "gpt-6.2-sol", effort: None };
+        for _ in 0..2 {
+            TODAY.set(before);
+            let mut tried = pace.untried();
+            // the day changes once the answer has begun
+            let mut got = send(&url, &mut super::super::auth::Token("t".into()), "s1", b"{}", &AtomicBool::new(false), &|| false, true, &mut tried, |e| {
+                if matches!(e, Event::Text(_)) {
+                    TODAY.set(after);
+                }
+            });
+            assert!(got.is_ok());
+            keep(&store, &row, &mut got, &tried);
+        }
+        TODAY.set(None);
+        let mut rows = db.query("SELECT tier FROM openai_requests ORDER BY id", ()).unwrap();
+        let mut tiers = Vec::new();
+        while rows.advance() {
+            tiers.push(rows.current_row().get(0).and_then(|v| v.as_str()).map(str::to_owned));
+        }
+        assert_eq!(tiers.iter().map(Option::as_deref).collect::<Vec<_>>(), [Some("ultrafast_intro"), Some("ultrafast_intro"), Some("ultrafast")], "{said:?}");
+    }
+}
+
 #[test]
 fn api_rate_retry_has_a_two_retry_cap() {
     let refusal = "HTTP/1.1 429 Limited\r\nretry-after: 0\r\ncontent-length: 2\r\n\r\n{}";
@@ -3611,7 +3658,7 @@ fn a_stop_after_a_post_is_kept_but_a_failed_sign_in_before_a_post_is_not() {
         retry: TurnRetry::Never,
         status: None,
     };
-    let set = Settings { model: "gpt-test", effort: None, mode: "auto", window: None };
+    let set = Settings { model: "gpt-test", effort: None, mode: "auto", window: None, speed: None };
     // /stop while it waits to try the 503 again: one POST, its status, stopped
     std::thread::scope(|s| {
         s.spawn(|| {

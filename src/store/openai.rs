@@ -16,7 +16,7 @@
 //! items, instructions, web_search state and requests.
 
 use super::*;
-use crate::openai_accounting::{Route, pricing::Total};
+use crate::openai_accounting::{Route, Tier, pricing::Total};
 
 impl Session {
     /// OpenAI call `call` of `session` as it was kept, if it was.
@@ -464,6 +464,7 @@ impl Session {
             Value::Integer(e.tries.into()),
             n(e.ms),
             Value::Boolean(route == Route::Api),
+            text(e.usage.tier.and_then(Tier::kept)),
         ];
         let mut rows = self.request_add.query(row)?;
         if rows.advance() {
@@ -513,7 +514,8 @@ impl Session {
     fn record_openai_usage(&self, r: &Request, e: &Ended, route: Route) {
         let Some(ledger) = &self.api_spend else { return };
         let usage = e.usage;
-        let total = Total::count(r.model, route == Route::Api, 1, [usage.input, usage.cached, usage.output], usage.input);
+        let tier = usage.tier.unwrap_or(Tier::Standard);
+        let total = Total::count_at(tier, r.model, route == Route::Api, 1, [usage.input, usage.cached, usage.output], usage.input);
         ledger.record(r.name, total);
     }
 
@@ -533,7 +535,7 @@ impl Session {
             let r = rows.current_row();
             let n = |i| u64::try_from(int(r, i)).unwrap_or_default();
             let api = matches!(r.get(2), Some(Value::Boolean(true)));
-            totals.entry(text(r, 0).to_owned()).or_default().add(Total::count(text(r, 1), api, n(3), [n(4), n(5), n(6)], n(7)));
+            totals.entry(text(r, 0).to_owned()).or_default().add(Total::count_at(tier(r, 8), text(r, 1), api, n(3), [n(4), n(5), n(6)], n(7)));
         }
         rows.error().map_or(Ok(totals), Err)
     }

@@ -119,6 +119,7 @@ impl Member<'_> {
         input.push(item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": SUMMARIZE}]})));
         let req = Request {
             model: set.model,
+            service_tier: set.pace().tier(),
             input: Input { instructions: self.instructions, items: &input, rejected_images: self.rejected_images },
             tools: self.specs,
             tool_choice: "none",
@@ -257,6 +258,7 @@ impl Member<'_> {
             list.push(ask.clone());
             let req = Request {
                 model: set.model,
+                service_tier: set.pace().tier(),
                 input: Input { instructions: self.instructions, items: &list[at..], rejected_images: image_retry.projected(self.rejected_images) },
                 tools: self.specs,
                 tool_choice: "none",

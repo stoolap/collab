@@ -22,6 +22,8 @@ mod close;
 mod composer;
 #[path = "tests/context.rs"]
 mod context;
+#[path = "tests/fast_mode.rs"]
+mod fast_mode;
 #[path = "tests/git.rs"]
 mod git;
 #[path = "tests/member_command.rs"]
@@ -722,7 +724,7 @@ fn context_cost() {
     let mut app = App::offline(&["test"]);
     let a = &mut app.agents[0];
     (a.harness, a.model, a.session, a.window) = (harness::Kind::OpenAi, Some("openai/gpt-6-sol".into()), Some("s1".into()), 272_000);
-    let usage = Usage { input: 170_000, cached: 169_000, output: 900, reasoning: 0 };
+    let usage = Usage { input: 170_000, cached: 169_000, output: 900, reasoning: 0, tier: None };
     let r = Request { name: "test", session: "s1", turn: 1, seq: 0, kind: "turn", model: "gpt-6-sol", effort: None };
     app.hub
         .write(|s| {
@@ -764,7 +766,7 @@ fn openai_context_cost() {
         app.agents[0].session = std::env::var("SESSION").ok();
     }
     for seq in (0..rows).filter(|_| std::env::var("DB").is_err()) {
-        let usage = Usage { input: 100_000 + seq, cached: 90_000, output: 900, reasoning: 300 };
+        let usage = Usage { input: 100_000 + seq, cached: 90_000, output: 900, reasoning: 300, tier: None };
         let session = if seq % 10 == 0 { "s1" } else { "other" };
         let r = Request { name: "test", session, turn: 1, seq: seq as i64, kind: "turn", model: "gpt-6-sol", effort: None };
         app.hub.write(|s| s.request_add(&r, &Ended { usage: &usage, status: Some(200), error: None, tries: 1, ms: 9 })).unwrap();
@@ -801,7 +803,7 @@ fn openai_context_cost() {
         "tokens (a new request each)",
         &mut |app| {
             let session = app.agents[0].session.clone().unwrap();
-            let usage = Usage { input: 100_000, cached: 90_000, output: 900, reasoning: 300 };
+            let usage = Usage { input: 100_000, cached: 90_000, output: 900, reasoning: 300, tier: None };
             let r = Request { name: "test", session: &session, turn: 2, seq, kind: "turn", model: "gpt-6-sol", effort: None };
             app.hub.write(|s| s.request_add(&r, &Ended { usage: &usage, status: Some(200), error: None, tries: 1, ms: 9 })).unwrap();
             seq += 1;

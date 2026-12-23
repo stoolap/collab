@@ -258,6 +258,8 @@ impl App {
             "/rewind" => self.rewind(rest),
             "/model" => self.model(rest),
             "/effort" => self.effort(rest),
+            "/fast" => self.speed(harness::Speed::Fast, rest),
+            "/ultrafast" => self.speed(harness::Speed::Ultrafast, rest),
             "/role" => self.role(rest),
             "/btw" => self.btw(rest),
             "/stop" if rest == "$" => self.stop_shells(),

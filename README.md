@@ -271,6 +271,7 @@ compact between turns to limit context growth.
 | `/clear @name` | start one fresh conversation; keep all tasks |
 | `/rewind @name` | take a conversation back to before an earlier message; keep the files |
 | `/model @name M`, `/effort @name L`, `/role @name R` | set a member's model, effort or role |
+| `/fast @name`, `/ultrafast @name` | turn a member's fast or ultrafast mode on or off |
 | `/btw @name Q` | ask a member a private side question, also during its turn |
 | `/spawn name`, `/kill @name` | add or remove a member |
 | `/rename @ann bea` | rename a member |
@@ -673,6 +674,12 @@ alone opens the list, including Antigravity models with the `google/`
 prefix. A move between providers or between saved endpoints starts a new
 conversation.
 `/effort @name high` sets how hard a member thinks.
+`/fast @name` runs a member on the same model at a higher speed and price,
+and the same command turns it off. `/ultrafast @name` is faster and costs
+more, for OpenAI members only. Both are off until you turn them on. Collab
+refuses a mode that the member's model does not have, and it never changes
+the model for one. On a Claude plan, fast turns use usage credits, not the
+plan.
 
 **Usage.** `/usage` separates USD reported by active providers from
 recorded tokens for members without a dollar report. Reported USD is an

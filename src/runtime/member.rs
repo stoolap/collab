@@ -75,6 +75,8 @@ pub struct Init {
     pub mode: String,
     pub servers: Vec<(String, String)>,
     pub key_source: String,
+    /// Why its turn does not run in Claude Code's fast mode; none: it does.
+    pub not_fast: Option<String>,
 }
 
 impl Init {
@@ -302,6 +304,8 @@ pub enum AgentEvent {
     ProjectSettings(Option<crate::trust::Blocked>),
     /// What the process said of itself as it started.
     Init(Init),
+    /// Its turn that ends did not run in Claude Code's fast mode, and why.
+    NotFast(String),
     /// How a Claude Code process's login pays, as `claude auth status`
     /// said beside it, and that process's end flag: set, the
     /// answer is an ended process's and changes nothing.

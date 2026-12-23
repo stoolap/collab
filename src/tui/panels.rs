@@ -944,6 +944,7 @@ impl TerminalApp {
         let Some(&(i, a)) = members.get(picked) else { return };
         let model = a.model.as_deref().unwrap_or("default");
         let effort = a.effort.as_deref().unwrap_or("default");
+        let speed = a.speed.map_or(String::new(), |s| format!(" · {}", s.name()));
         let route = if a.harness.features().billing != harness::Billing::Collab {
             ""
         } else if self.uses_api(a) {
@@ -953,7 +954,7 @@ impl TerminalApp {
         };
         let block = Block::default()
             .borders(Borders::ALL)
-            .title(hint(&format!(" Members · @{} runs on {} at {effort} effort{route} ", a.name, self.model_of(i)), area.width))
+            .title(hint(&format!(" Members · @{} runs on {} at {effort} effort{speed}{route} ", a.name, self.model_of(i)), area.width))
             .title_bottom(Line::styled(hint(" Tab member · ↑↓ model · Enter switches it · ←→ effort · r role · Esc closes ", area.width), dim));
         let names: Vec<Line> = members
             .iter()
@@ -998,7 +999,7 @@ impl TerminalApp {
         let cyan = Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD);
         let what = super::members_effort_label(a.harness, effort, "default · Claude Code's own");
         rows.push(Line::raw(""));
-        rows.push(Line::from(vec![Span::styled(" Effort  ", dim), Span::styled(what, cyan)]));
+        rows.push(Line::from(vec![Span::styled(" Effort  ", dim), Span::styled(what, cyan), Span::styled(speed, cyan)]));
         rows.push(Line::from(vec![
             Span::raw(" "),
             Span::styled("━".repeat(on * STEP), Style::default().fg(Color::Cyan)),

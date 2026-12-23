@@ -692,7 +692,7 @@ fn paid_totals_from_the_request_rows_match_incremental_totals_after_reopen() {
         let db = Database::open(&dsn).unwrap();
         init_schema(&db).unwrap();
         let s = Session::new(db.clone()).unwrap().with_api_spend(Some(&ledger));
-        let usage = Usage { input: 1_000_000, cached: 980_000, output: 1_000_000, reasoning: 999_999 };
+        let usage = Usage { input: 1_000_000, cached: 980_000, output: 1_000_000, reasoning: 999_999, tier: None };
         let ended = Ended { usage: &usage, status: Some(200), error: None, tries: 1, ms: 1 };
         let mut row = Request { name: "ann", session: "old", turn: 1, seq: 1, kind: "turn", model: "gpt-5.4-mini", effort: None };
         s.request_add_on(&row, &ended, Route::Plan).unwrap();

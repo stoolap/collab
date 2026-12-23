@@ -31,13 +31,13 @@ use serde_json::value::RawValue;
 
 use super::auth::{self, Failure, Login};
 use super::rollout;
-use super::turn::{Answered, Live, Member, Settings, WEB, WEB_SOURCES, item};
+use super::turn::{Answered, Live, Member, Pace, Settings, WEB, WEB_SOURCES, item};
 use crate::harness::native;
 use crate::harness::native::Tools;
 pub use crate::harness::native::prompt::estimated_tokens;
 use crate::harness::native::prompt::{self, AGENTS_HEAD, BASE, Collab};
 use crate::harness::native::thread::{Cmd, ENDED, Handle};
-use crate::harness::{Features, Launch, SideAnswer, SideQuestion, SideRun, Started};
+use crate::harness::{Features, Launch, SideAnswer, SideQuestion, SideRun, Speed, Started};
 use crate::runtime::member::{AgentEvent, TurnRetry, sign_in::Provider};
 use crate::store::{self, Session};
 
@@ -80,6 +80,7 @@ pub(crate) const FEATURES: Features = Features {
     turns_usage: false,
     efforts: None,
     default_effort: Some("default · OpenAI model default"),
+    speed: Some(super::models::speed),
     catalog_ids: false,
 };
 
@@ -181,6 +182,7 @@ struct Own {
     root: PathBuf,
     model: Option<String>,
     effort: Option<String>,
+    speed: Option<Speed>,
     mode: String,
     /// OpenAi::live: over `mode` while it says so.
     live: Arc<Live>,
@@ -433,6 +435,7 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         root: l.paths.root.clone(),
         model: l.model.map(str::to_owned),
         effort: l.effort.map(str::to_owned),
+        speed: l.speed,
         mode: l.mode.to_owned(),
         // started while its plan waits: plan until collab sets a mode
         live: Arc::new(Live {
@@ -612,7 +615,7 @@ fn btw(l: &Launch, side: SideQuestion) -> io::Result<SideRun> {
         None => (instructions(l.name, l.place, l.dir, &l.paths.root, false, false), tools(true, false)),
     };
     let effort = l.effort.or_else(|| (login.route() == auth::Route::Api).then(|| super::models::api_model(&model).1).flatten());
-    let (session, effort, name) = (side.session.to_owned(), effort.map(str::to_owned), l.name.to_owned());
+    let (session, effort, speed, name) = (side.session.to_owned(), effort.map(str::to_owned), l.speed, l.name.to_owned());
     let url = format!("{url}/responses");
     let hub = l.hub.cloned();
     Ok(SideRun::Exchange(Box::new(move |cancelled| {
@@ -625,7 +628,7 @@ fn btw(l: &Launch, side: SideQuestion) -> io::Result<SideRun> {
             &name,
             "btw",
             &model,
-            effort.as_deref(),
+            Pace { effort: effort.as_deref(), speed },
             &instructions,
             &items,
             &tools,
@@ -838,6 +841,10 @@ fn run(
                 own.effort = e;
                 continue;
             }
+            Cmd::Speed(s) => {
+                own.speed = s;
+                continue;
+            }
             Cmd::Mode(m) => {
                 own.mode = m;
                 continue;
@@ -871,7 +878,7 @@ fn run(
             continue;
         }
         let (window, default_effort) = windows(model, own.login.route());
-        let set = Settings { model, effort: effort.as_deref().or(default_effort), mode: &mode, window };
+        let set = Settings { model, effort: effort.as_deref().or(default_effort), mode: &mode, window, speed: own.speed };
         let told = native::jobs::ids(&waiting);
         let done = catch_unwind(AssertUnwindSafe(|| {
             let ended = turn(&mut own, (text.as_deref(), wake.as_ref(), read), &told, &set, &mut items, answers, stop, emit);
@@ -1117,7 +1124,7 @@ fn guess(own: &mut Own, human: &str, set: &Settings, items: &mut Vec<Box<RawValu
         &own.name,
         "suggest",
         set.model,
-        set.effort,
+        Pace { effort: set.effort, speed: set.speed },
         &own.instructions,
         items,
         &own.specs,

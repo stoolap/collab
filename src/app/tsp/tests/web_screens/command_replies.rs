@@ -33,6 +33,8 @@ fn commands_that_answer_in_the_stream_mark_their_reply() {
             "/context" => ("/context @missing", "command-reply"),
             "/model" => ("/model @missing", "command-reply"),
             "/effort" => ("/effort @missing", "command-reply"),
+            "/fast" => ("/fast @missing", "command-reply"),
+            "/ultrafast" => ("/ultrafast @missing", "command-reply"),
             "/role" => ("/role @missing", "command-reply"),
             "/rewind" => ("/rewind @missing", "command-reply"),
             "/kill" => ("/kill @missing", "command-reply"),

@@ -39,6 +39,23 @@ pub struct Paths {
     pub sock: PathBuf,
 }
 
+/// What the person picked for a member, as the picks file keeps it.
+#[derive(Clone, Copy)]
+pub struct Pick<'a> {
+    pub name: &'a str,
+    pub model: Option<&'a str>,
+    pub effort: Option<&'a str>,
+    /// Its speed mode (`harness::Speed`), by name.
+    pub speed: Option<&'a str>,
+}
+
+/// A model and an effort alone: the standard speed.
+impl<'a> From<(&'a str, Option<&'a str>, Option<&'a str>)> for Pick<'a> {
+    fn from((name, model, effort): (&'a str, Option<&'a str>, Option<&'a str>)) -> Self {
+        Self { name, model, effort, speed: None }
+    }
+}
+
 impl Paths {
     pub(crate) fn shared(&self) -> bool {
         self.data.join(SHARED).exists()
@@ -164,23 +181,40 @@ impl Paths {
     /// own), kept across restarts. With none kept yet, the old picks file's,
     /// its models as they are now.
     pub fn picks(&self, name: &str) -> (Option<String>, Option<String>) {
+        let [model, effort, _] = self.pick(name);
+        (model, effort)
+    }
+
+    /// `picks`, with the speed mode's word after them; a file from before
+    /// the mode has none, and an older collab reads past it.
+    pub fn pick(&self, name: &str) -> [Option<String>; 3] {
         let (text, old) = match std::fs::read_to_string(self.data.join(PICKS)) {
             Ok(text) => (text, false),
             Err(e) if e.kind() == io::ErrorKind::NotFound => (std::fs::read_to_string(self.data.join(OLD_PICKS)).unwrap_or_default(), true),
             Err(_) => (String::new(), false),
         };
         let own = |w: Option<&str>| w.filter(|&w| w != "-").map(str::to_owned);
-        let (model, effort) =
-            text.lines().map(|l| l.split_whitespace()).find_map(|mut w| (w.next() == Some(name)).then(|| (own(w.next()), own(w.next())))).unwrap_or_default();
-        (if old { model.map(|m| crate::model_names::of_old_picks(&m)) } else { model }, effort)
+        let [model, effort, speed] = text
+            .lines()
+            .map(|l| l.split_whitespace())
+            .find_map(|mut w| (w.next() == Some(name)).then(|| [own(w.next()), own(w.next()), own(w.next())]))
+            .unwrap_or_default();
+        [if old { model.map(|m| crate::model_names::of_old_picks(&m)) } else { model }, effort, speed]
     }
 
-    /// Keeps each member's picked model and effort, a line each; then the
-    /// old picks file goes, once all of it is kept here.
-    pub fn keep_picks<'a>(&self, picks: impl Iterator<Item = (&'a str, Option<&'a str>, Option<&'a str>)>) -> io::Result<()> {
+    /// Keeps each member's pick, a line each; then the old picks file
+    /// goes, once all of it is kept here.
+    pub fn keep_picks<'a, P: Into<Pick<'a>>>(&self, picks: impl Iterator<Item = P>) -> io::Result<()> {
         let mut text = String::new();
-        for (name, model, effort) in picks.filter(|(_, m, e)| m.is_some() || e.is_some()) {
-            text.push_str(&format!("{name} {} {}\n", model.unwrap_or("-"), effort.unwrap_or("-")));
+        for Pick { name, model, effort, speed } in picks.map(Into::into) {
+            if model.is_none() && effort.is_none() && speed.is_none() {
+                continue;
+            }
+            text.push_str(&format!("{name} {} {}", model.unwrap_or("-"), effort.unwrap_or("-")));
+            if let Some(speed) = speed {
+                text.push_str(&format!(" {speed}"));
+            }
+            text.push('\n');
         }
         whole(&self.data.join(PICKS), &text)?;
         std::fs::remove_file(self.data.join(OLD_PICKS)).or_else(|e| if e.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(e) })
@@ -787,5 +821,18 @@ mod tests {
         assert_eq!(p.picks("alice"), (Some("opus".into()), Some("high".into())));
         assert_eq!(p.picks("bob"), (None, Some("low".into())));
         assert_eq!(p.picks("carol"), (None, None));
+    }
+
+    #[test]
+    fn a_fast_mode_is_kept_after_the_effort_and_a_file_without_it_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = Paths::new(dir.path().to_owned(), dir.path().join("sock"));
+        p.make_data().unwrap();
+        let fast = Pick { name: "ann", model: None, effort: None, speed: Some("fast") };
+        p.keep_picks([fast, ("bob", Some("opus"), Some("high")).into()].into_iter()).unwrap();
+        // a line with no mode is the one an older collab wrote
+        assert_eq!(std::fs::read_to_string(p.data.join(PICKS)).unwrap(), "ann - - fast\nbob opus high\n");
+        assert_eq!((p.pick("ann"), p.pick("bob")), ([None, None, Some("fast".into())], [Some("opus".into()), Some("high".into()), None]));
+        assert_eq!(p.picks("ann"), (None, None));
     }
 }

@@ -21,6 +21,7 @@ impl Agent {
             paths,
             model: self.model.as_deref().or(opts.model.as_deref()),
             effort: self.effort.as_deref(),
+            speed: self.speed,
             session: self.session.as_deref(),
             origin: self.origin.as_deref(),
             rewind_at,

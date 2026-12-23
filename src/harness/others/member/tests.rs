@@ -74,6 +74,7 @@ fn a_resumed_session_only_sends_its_items_to_the_same_endpoint() {
             paths: &paths,
             model: Some(model),
             effort: None,
+            speed: None,
             session,
             origin: None,
             rewind_at: None,

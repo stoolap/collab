@@ -33,6 +33,20 @@ fn idle() -> Duration {
     IDLE
 }
 
+#[cfg(test)]
+thread_local! {
+    /// A test's own date, so a request can cross one.
+    pub(super) static TODAY: std::cell::Cell<Option<chrono::DateTime<chrono::Utc>>> = const { std::cell::Cell::new(None) };
+}
+
+fn today() -> chrono::DateTime<chrono::Utc> {
+    #[cfg(test)]
+    if let Some(day) = TODAY.get() {
+        return day;
+    }
+    chrono::Utc::now()
+}
+
 /// The waits before a request is sent again after the service said it
 /// cannot serve the plan now (503): few and short, as its errors page asks.
 pub(super) const BUSY: [Duration; 3] = [Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(4)];
@@ -172,8 +186,11 @@ pub(super) fn send_on(
         let mut remote_tool = false;
         let mut saw_limits = false;
         on(Event::RequestState(RequestState::Response));
-        let sent = Instant::now();
-        let got = responses::stream(route, url, headers, body, stop, idle(), |e| match e {
+        let (sent, day, asked) = (Instant::now(), today(), tried.asked);
+        // the tier the service said, else the one asked for, at the price
+        // of the day this try was sent
+        let price = |usage: &mut responses::Usage| usage.tier = usage.tier.or(asked).map(|tier| tier.sent_at(day));
+        let mut got = responses::stream(route, url, headers, body, stop, idle(), |e| match e {
             Event::Status(s) => {
                 tried.status = Some(s);
                 if (200..300).contains(&s) {
@@ -208,6 +225,7 @@ pub(super) fn send_on(
                     tried.code = f.code.clone();
                 }
                 f.try_no = tried.tries;
+                f.usage.iter_mut().for_each(price);
                 tried.api_failures.push(*f);
             }
             Event::RemoteTool => {
@@ -225,6 +243,7 @@ pub(super) fn send_on(
             e => on(e),
         });
         tried.ms = elapsed_ms(sent);
+        got.iter_mut().for_each(price);
         if let Err(e) = &got {
             last_failure = Some(FailedAttempt {
                 route,
@@ -377,6 +396,8 @@ struct FailedAttempt {
 pub struct Tried {
     pub tries: u32,
     pub route: Route,
+    /// The tier the request asks for; none: the standard one.
+    pub(super) asked: Option<Tier>,
     /// The last try's HTTP status; none when no answer came.
     pub status: Option<u16>,
     /// The code of the last try's error, as the service named it.

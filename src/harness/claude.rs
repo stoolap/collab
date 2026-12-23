@@ -243,6 +243,11 @@ pub(crate) fn command(l: &Launch, server: &str) -> io::Result<(Command, String, 
     // requests stay the same (cache read whole), so not in the prompt
     let mut settings = hooks;
     settings["showThinkingSummaries"] = json!(true);
+    // nor is the speed, which the person switches: only the request's
+    // `speed` field changes with it
+    if l.speed == Some(super::Speed::Fast) {
+        settings["fastMode"] = json!(true);
+    }
     let mut cmd = Command::new(crate::platform::paths::claude());
     cmd.arg("--mcp-config").arg(mcp.to_string()).arg("--settings").arg(settings.to_string()).arg("--append-system-prompt").arg(system);
     if let Some(t) = tools {
@@ -795,12 +800,47 @@ pub(crate) fn resume_args(session: &str, at: Option<&str>) -> Vec<String> {
     args
 }
 
+/// The models with a fast mode in Claude Code, for a refusal before a turn:
+/// https://code.claude.com/docs/en/fast-mode, read December 23, 2026.
+/// Claude Code takes the setting on any other and answers at the standard
+/// speed, so a turn's own `fast_mode_state` has the last word.
+const FAST_MODELS: [&str; 3] = ["claude-fable-5-2", "claude-opus-5-5", "claude-opus-5"];
+
+/// `Features::speed`.
+fn speed(model: &str, speed: super::Speed, api: bool, context: u64) -> Result<String, super::NoSpeed> {
+    if speed == super::Speed::Ultrafast {
+        return Err(super::NoSpeed::No("Claude Code has no ultrafast mode. Use /fast.".into()));
+    }
+    // a window's or a dated name of the model: "[1m]", "-20261001"
+    let same =
+        |rest: &str| rest.is_empty() || rest.starts_with('[') || rest.strip_prefix('-').is_some_and(|d| d.len() == 8 && d.bytes().all(|b| b.is_ascii_digit()));
+    if !FAST_MODELS.iter().any(|known| model.strip_prefix(known).is_some_and(same)) {
+        return Err(super::NoSpeed::No(format!("{model} has no fast mode in Claude Code. Switch to fable with /model first.")));
+    }
+    let mut cost =
+        if api { "fast turns are billed at the fast price" } else { "on a Claude plan, fast turns are billed to usage credits, not the plan" }.to_owned();
+    // cut as the member's card cuts it, so both say one number
+    let _ = match context {
+        0 => write!(cost, ", and any context it has is written to the cache again at the fast price"),
+        1..1000 => write!(cost, ", and about {context} tokens of context are written to the cache again at the fast price"),
+        _ => write!(cost, ", and about {}K tokens of context are written to the cache again at the fast price", context / 1000),
+    };
+    Ok(cost)
+}
+
+/// Why a turn did not run in fast mode, as its record `m` says; none: it
+/// did. `fast_mode_disabled_reason` comes with some of them.
+fn not_fast(m: &Value) -> Option<String> {
+    let state = m["fast_mode_state"].as_str().unwrap_or("not reported");
+    (state != "on").then(|| m["fast_mode_disabled_reason"].as_str().unwrap_or(state).to_owned())
+}
+
 pub(super) const FEATURES: super::Features = super::Features {
     prefix: "anthropic/",
     icon: "provider:anthropic",
     models: &["opus", "sonnet", "haiku", "fable"],
     listed: None,
-    versions: &[("opus", "claude-opus-5-5"), ("sonnet", "claude-sonnet-5-5"), ("haiku", "claude-haiku-5-5"), ("fable", "claude-fable-5-2")],
+    versions: &[("opus", "claude-opus-5-6"), ("sonnet", "claude-sonnet-5-6"), ("haiku", "claude-haiku-5-5"), ("fable", "claude-fable-5-2")],
     bare_aliases: true,
     diff_by_command: false,
     auto_compact: true,
@@ -831,6 +871,7 @@ pub(super) const FEATURES: super::Features = super::Features {
     turns_usage: false,
     efforts: None,
     default_effort: None,
+    speed: Some(speed),
     catalog_ids: false,
 };
 
@@ -1244,6 +1285,13 @@ pub(crate) fn set_effort(effort: Option<&str>) -> Value {
     json!({"type": "control_request", "request_id": "effort", "request": {"subtype": "apply_flag_settings", "settings": {"effortLevel": effort}}})
 }
 
+/// Claude Code's request to turn a running process's fast mode on or off,
+/// from its next request.
+pub(crate) fn set_speed(speed: Option<super::Speed>) -> Value {
+    let fast = speed == Some(super::Speed::Fast);
+    json!({"type": "control_request", "request_id": "speed", "request": {"subtype": "apply_flag_settings", "settings": {"fastMode": fast}}})
+}
+
 /// Claude Code's request to stop the background task `id`.
 pub(crate) fn stop_task(id: &str) -> Value {
     json!({"type": "control_request", "request_id": "stop_task", "request": {"subtype": "stop_task", "task_id": id}})
@@ -1481,6 +1529,7 @@ fn events_with_requests(m: Value, requests: u64) -> Vec<AgentEvent> {
                 mode: s(&m["permissionMode"]),
                 servers: m["mcp_servers"].as_array().into_iter().flatten().map(|v| (s(&v["name"]), s(&v["status"]))).collect(),
                 key_source: s(&m["apiKeySource"]),
+                not_fast: not_fast(&m),
             }));
         }
         Some("rate_limit_event") => {
@@ -1528,6 +1577,13 @@ fn events_with_requests(m: Value, requests: u64) -> Vec<AgentEvent> {
             }
             if let Some(status) = m["api_error_status"].as_u64().and_then(|s| u16::try_from(s).ok()).filter(|_| m["is_error"] == true) {
                 out.push(AgentEvent::FailStatus(status));
+            }
+            // the speed can change within the turn; one that says no state
+            // said it in its init
+            if m["fast_mode_state"].is_string()
+                && let Some(why) = not_fast(&m)
+            {
+                out.push(AgentEvent::NotFast(why));
             }
             out.push(AgentEvent::TurnEnd {
                 is_error: m["is_error"] == true,
@@ -1612,6 +1668,10 @@ impl Harness for Claude {
 
     fn set_effort(&mut self, effort: Option<&str>) -> io::Result<()> {
         self.write(&set_effort(effort))
+    }
+
+    fn set_speed(&mut self, speed: Option<super::Speed>) -> io::Result<()> {
+        self.write(&set_speed(speed))
     }
 
     fn set_mode(&mut self, mode: &str) -> io::Result<()> {
@@ -1858,6 +1918,7 @@ mod tests {
             paths: &paths,
             model: None,
             effort: None,
+            speed: None,
             session: None,
             origin: None,
             rewind_at: None,
@@ -1874,6 +1935,94 @@ mod tests {
         assert!(hook.as_str().unwrap().starts_with("'/opt/collab-bundle/bin/collab' hook "), "{hook}");
     }
 
+    /// Only `fastMode` in the settings comes with the mode: the prompt, the
+    /// tools and the kept prompt's key are those of a member without it.
+    #[test]
+    fn a_fast_mode_start_differs_by_one_setting_and_a_running_process_takes_it() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = crate::platform::paths::Paths::new(root.path().to_owned(), root.path().join("sock"));
+        let mut l = Launch {
+            name: "alice",
+            dir: root.path(),
+            paths: &paths,
+            model: Some("fable"),
+            effort: None,
+            speed: None,
+            session: None,
+            origin: None,
+            rewind_at: None,
+            place: "place",
+            mode: "auto",
+            edits: true,
+            group: None,
+            hub: None,
+        };
+        let args = |cmd: &Command| cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>();
+        let (plain, key, _) = member(&l).unwrap();
+        l.speed = Some(crate::harness::Speed::Fast);
+        let (fast, fast_key, _) = member(&l).unwrap();
+        assert_eq!(fast_key, key);
+        let (plain, mut fast) = (args(&plain), args(&fast));
+        let at = plain.iter().position(|a| a == "--settings").unwrap() + 1;
+        let mut settings: Value = serde_json::from_str(&fast[at]).unwrap();
+        assert_eq!(settings.as_object_mut().unwrap().remove("fastMode"), Some(json!(true)));
+        assert_eq!(settings, serde_json::from_str::<Value>(&plain[at]).unwrap());
+        fast[at].clone_from(&plain[at]);
+        assert_eq!(fast, plain);
+
+        for (speed, on) in [(Some(crate::harness::Speed::Fast), true), (None, false)] {
+            assert_eq!(set_speed(speed)["request"], json!({"subtype": "apply_flag_settings", "settings": {"fastMode": on}}));
+        }
+    }
+
+    /// `fast_mode_state` as Claude Code 2.1.355 wrote it against a fake API.
+    #[test]
+    fn a_fast_mode_turn_says_its_state_at_its_start_and_its_end() {
+        let init = |state: Value| {
+            let mut m = json!({"type":"system", "subtype":"init", "session_id":"s", "model":"claude-fable-5-2"});
+            m.as_object_mut().unwrap().extend(state.as_object().unwrap().clone());
+            events(m).into_iter().find_map(|e| if let AgentEvent::Init(i) = e { Some(i.not_fast) } else { None }).unwrap()
+        };
+        assert_eq!(init(json!({"fast_mode_state":"on"})), None);
+        assert_eq!(init(json!({"fast_mode_state":"off"})).as_deref(), Some("off"));
+        assert_eq!(init(json!({"fast_mode_state":"off", "fast_mode_disabled_reason":"sdk_opt_in_required"})).as_deref(), Some("sdk_opt_in_required"));
+        assert_eq!(init(json!({})).as_deref(), Some("not reported"));
+        let end = |state: Value| {
+            let mut m = json!({"type":"result", "subtype":"success", "is_error":false, "result":"ok"});
+            m.as_object_mut().unwrap().extend(state.as_object().unwrap().clone());
+            let got = events(m);
+            let said = got.iter().position(|e| matches!(e, AgentEvent::NotFast(_)));
+            // before the turn's end, which begins the next turn's count
+            assert!(said.is_none_or(|at| at < got.iter().position(|e| matches!(e, AgentEvent::TurnEnd { .. })).unwrap()));
+            got.into_iter().find_map(|e| if let AgentEvent::NotFast(why) = e { Some(why) } else { None })
+        };
+        assert_eq!(end(json!({"fast_mode_state":"on"})), None);
+        assert_eq!(end(json!({})), None);
+        assert_eq!(end(json!({"fast_mode_state":"cooldown"})).as_deref(), Some("cooldown"));
+    }
+
+    #[test]
+    fn fast_mode_is_offered_by_the_resolved_model_s_name() {
+        use crate::harness::{NoSpeed, Speed};
+        let takes = |model| speed(model, Speed::Fast, false, 0).is_ok();
+        assert!(["claude-fable-5-2", "claude-fable-5-2[1m]", "claude-opus-5-5-20260915", "claude-opus-5"].into_iter().all(takes));
+        // a longer name is another model
+        assert!(!["claude-opus-5-6", "claude-opus-5-6[1m]", "claude-sonnet-5-6", "claude-haiku-5-5", "opus"].into_iter().any(takes));
+        // the cost of the cache is said at any size of the context
+        for (context, said) in [
+            (0, "any context it has is"),
+            (1, "about 1 tokens of context are"),
+            (999, "about 999 tokens of context are"),
+            (1_999, "about 1K tokens of context are"),
+        ] {
+            assert_eq!(
+                speed("claude-fable-5-2", Speed::Fast, true, context).unwrap(),
+                format!("fast turns are billed at the fast price, and {said} written to the cache again at the fast price")
+            );
+        }
+        assert!(matches!(speed("claude-fable-5-2", Speed::Ultrafast, false, 0), Err(NoSpeed::No(_))));
+    }
+
     #[test]
     fn new_and_resumed_claude_sessions_keep_their_question_tools() {
         let root = tempfile::tempdir().unwrap();
@@ -1884,6 +2033,7 @@ mod tests {
             paths: &paths,
             model: Some("haiku"),
             effort: None,
+            speed: None,
             session: None,
             origin: None,
             rewind_at: None,
@@ -2493,6 +2643,7 @@ mod tests {
             paths: &paths,
             model: Some("haiku"),
             effort: Some("max"),
+            speed: Some(super::super::Speed::Fast),
             session: Some("s1"),
             origin: None,
             rewind_at: None,

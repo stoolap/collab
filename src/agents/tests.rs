@@ -822,6 +822,24 @@ fn a_compaction_asked_mid_turn_waits_for_its_end() {
 /// A process that does nothing: one running, for a test.
 struct Still;
 
+/// A running process says the model of its next turn as that turn begins:
+/// until then the last turn's is not shown as the picked one's.
+#[test]
+fn a_new_model_forgets_the_one_the_last_turn_ran_on() {
+    let mut a = Agent::new("bob", std::env::temp_dir(), None, None);
+    a.proc = Some(Box::new(Still));
+    a.model = Some("claude-opus-5-5".into());
+    a.init = Some(crate::runtime::member::Init { model: "claude-opus-5-5".into(), ..Default::default() });
+    let said = |a: &Agent| a.init.as_ref().unwrap().model.clone();
+    // the same one, picked again or as collab's own
+    let _ = a.set_model(Some("claude-opus-5-5".into()), None);
+    let _ = a.set_model(None, Some("claude-opus-5-5"));
+    assert_eq!(said(&a), "claude-opus-5-5");
+    let _ = a.set_model(Some("opus".into()), None);
+    assert!(a.proc.is_some());
+    assert_eq!(said(&a), "");
+}
+
 #[test]
 fn an_antigravity_compaction_waits_for_the_turn_and_stop_clears_it() {
     let mut a = Agent::new("bob", std::env::temp_dir(), None, None);
@@ -1121,7 +1139,7 @@ fn reads_how_an_oauth_login_pays_from_claude_auth_status() {
     // read: its status says no plan, and its init's key source pays the API
     let managed = json!({"loggedIn": true, "authMethod": "api_key", "apiProvider": "firstParty"});
     assert_eq!(paid(&managed), Paid::Unknown);
-    let init = |source: &str| Init { model: String::new(), version: String::new(), mode: String::new(), servers: Vec::new(), key_source: source.into() };
+    let init = |source: &str| Init { key_source: source.into(), ..Init::default() };
     assert_eq!(init("/login managed key").paid(paid(&managed)), Paid::Api);
     assert_eq!(
         init("none").paid(paid(&json!({"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty", "subscriptionType": "max"}))),

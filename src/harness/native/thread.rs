@@ -25,7 +25,7 @@ use std::thread::JoinHandle;
 
 use super::plan::PLAN_ASK;
 use super::run::{Answered, Live};
-use crate::harness::{Answer, Harness, Turn};
+use crate::harness::{Answer, Harness, Speed, Turn};
 
 /// What the thread is told.
 pub enum Cmd {
@@ -47,6 +47,7 @@ pub enum Cmd {
     },
     Model(Option<String>),
     Effort(Option<String>),
+    Speed(Option<Speed>),
     Mode(String),
     Compact {
         seq: u64,
@@ -186,6 +187,10 @@ impl Harness for Handle {
 
     fn set_effort(&mut self, effort: Option<&str>) -> io::Result<()> {
         self.tell(Cmd::Effort(effort.map(str::to_owned)))
+    }
+
+    fn set_speed(&mut self, speed: Option<Speed>) -> io::Result<()> {
+        self.tell(Cmd::Speed(speed))
     }
 
     fn set_mode(&mut self, mode: &str) -> io::Result<()> {

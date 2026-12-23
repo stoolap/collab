@@ -30,7 +30,7 @@ impl Fixture {
     }
 
     fn run(&mut self, text: Option<&str>, stop: &AtomicBool) -> Vec<AgentEvent> {
-        let set = Settings { model: "gpt-test", effort: None, mode: "auto", window: None };
+        let set = Settings { model: "gpt-test", effort: None, mode: "auto", window: None, speed: None };
         let (tx, rx) = mpsc::channel();
         let mut events = Vec::new();
         turn(&mut self.own, (text, None, None), &[], &set, &mut self.items, &rx, stop, &mut |event| {

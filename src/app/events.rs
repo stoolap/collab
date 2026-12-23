@@ -932,6 +932,7 @@ impl App {
                 }
                 // a OpenAI start reads the plan's list first
                 self.fit_openai();
+                self.unfit_speeds();
                 // a session begun (/clear) or gone on with (a restart)
                 self.tokens(i);
             }
@@ -943,6 +944,9 @@ impl App {
                 if now.as_deref() == Some("failed") && self.agents[i].init.as_ref().and_then(collab) != now {
                     self.error(format!("@{name}'s collab MCP server failed to connect: it cannot read, post or claim; /restart starts it again"));
                 }
+                if let Some(why) = &init.not_fast {
+                    self.not_fast(i, why);
+                }
                 self.agents[i].init = Some(init);
                 self.agents[i].paid_changed();
                 self.tell_pays();
@@ -951,6 +955,7 @@ impl App {
                     self.forwarded_news(i);
                 }
             }
+            AgentEvent::NotFast(why) => self.not_fast(i, &why),
             AgentEvent::Login(paid, ended) => {
                 // queued before its process was stopped or replaced: the
                 // process now running asked for its own

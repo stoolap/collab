@@ -22,15 +22,17 @@ const SPEND_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS openai_spend_summary (buc
 // after it reads no row that is gone. NULL in a row folded before it was
 // kept, and it stays NULL: that member's spans are known only past the cut.
 const SPEND_LAST_AT: &str = "ALTER TABLE openai_spend_summary ADD COLUMN last_at TIMESTAMP";
+// openai_requests' `tier`, as its rows had it; NULL is standard.
+const SPEND_TIER: &str = "ALTER TABLE openai_spend_summary ADD COLUMN tier TEXT";
 const SPEND_INDEX: &str = "CREATE UNIQUE INDEX IF NOT EXISTS openai_spend_summary_bucket ON openai_spend_summary (bucket)";
 const SPEND_FOLD: &str = "SELECT name, model, COALESCE(api, false), input > 272000, COUNT(*), SUM(input), \
-    SUM(CASE WHEN cached > input THEN input ELSE cached END), SUM(output), MAX(at) FROM openai_requests WHERE id > $1 AND id <= $2 \
-    GROUP BY name, model, COALESCE(api, false), input > 272000";
-const SPEND_READ: &str = "SELECT name, model, api, long_context, requests, input, cached, output FROM openai_spend_summary";
+    SUM(CASE WHEN cached > input THEN input ELSE cached END), SUM(output), MAX(at), tier FROM openai_requests WHERE id > $1 AND id <= $2 \
+    GROUP BY name, model, COALESCE(api, false), input > 272000, tier";
+const SPEND_READ: &str = "SELECT name, model, api, long_context, requests, input, cached, output, tier FROM openai_spend_summary";
 const SPEND_NAMES: &str = "SELECT name, last_at FROM openai_spend_summary";
-const SPEND_MEMBER: &str = "SELECT name, model, api, long_context, requests, input, cached, output, last_at FROM openai_spend_summary WHERE name = $1";
-const SPEND_UPSERT: &str = "INSERT INTO openai_spend_summary (bucket, name, model, api, long_context, requests, input, cached, output, last_at) \
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT (bucket) DO UPDATE SET requests = openai_spend_summary.requests + excluded.requests, \
+const SPEND_MEMBER: &str = "SELECT name, model, api, long_context, requests, input, cached, output, last_at, tier FROM openai_spend_summary WHERE name = $1";
+const SPEND_UPSERT: &str = "INSERT INTO openai_spend_summary (bucket, name, model, api, long_context, requests, input, cached, output, last_at, tier) \
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) ON CONFLICT (bucket) DO UPDATE SET requests = openai_spend_summary.requests + excluded.requests, \
     input = openai_spend_summary.input + excluded.input, cached = openai_spend_summary.cached + excluded.cached, output = openai_spend_summary.output + excluded.output, \
     last_at = CASE WHEN excluded.last_at IS NULL OR excluded.last_at > openai_spend_summary.last_at THEN excluded.last_at ELSE openai_spend_summary.last_at END";
 
@@ -72,10 +74,13 @@ pub(super) fn init(db: &Database) -> Result<()> {
     for sql in [SPEND_SCHEMA, SPEND_INDEX, SESSION_SCHEMA, SESSION_INDEX, WATERMARK_SCHEMA] {
         db.execute(sql, ())?;
     }
-    match db.execute(SPEND_LAST_AT, ()) {
-        Ok(_) | Err(stoolap::Error::DuplicateColumn) => Ok(()),
-        Err(e) => Err(e),
+    for sql in [SPEND_LAST_AT, SPEND_TIER] {
+        match db.execute(sql, ()) {
+            Ok(_) | Err(stoolap::Error::DuplicateColumn) => {}
+            Err(e) => return Err(e),
+        }
     }
+    Ok(())
 }
 
 pub(super) fn last(db: &Database, session: &str) -> Result<Option<LastRequest>> {
@@ -360,9 +365,17 @@ fn spend_params(name: &str, r: &Row) -> Result<Vec<Value>> {
     let long = flag(r, 3);
     // JSON encodes string boundaries and escapes delimiters, so no two
     // distinct tuples share a key, even if a model has punctuation.
-    let key = serde_json::to_string(&(name, model, api, long)).map_err(|e| stoolap::Error::internal(e.to_string()))?;
+    // A standard bucket keeps the key it had before `tier`.
+    let tier = tier(r, 9).kept();
+    let key = match tier {
+        None => serde_json::to_string(&(name, model, api, long)),
+        Some(tier) => serde_json::to_string(&(name, model, api, long, tier)),
+    };
+    let key = key.map_err(|e| stoolap::Error::internal(e.to_string()))?;
     let last = r.get(8).cloned().unwrap_or(Value::null_unknown());
-    Ok(vec![key.into(), name.into(), model.into(), api.into(), long.into(), int(r, 4).into(), int(r, 5).into(), int(r, 6).into(), int(r, 7).into(), last])
+    let tier = tier.map_or_else(Value::null_unknown, Value::text);
+    let [requests, input, cached, output] = [4, 5, 6, 7].map(|i| int(r, i).into());
+    Ok(vec![key.into(), name.into(), model.into(), api.into(), long.into(), requests, input, cached, output, last, tier])
 }
 
 fn flag(r: &Row, i: usize) -> bool {
@@ -374,9 +387,9 @@ pub(super) fn add_spend(db: &Database, totals: &mut BTreeMap<String, Total>) -> 
     while rows.advance() {
         let r = rows.current_row();
         let n = |i| u64::try_from(int(r, i)).unwrap_or_default();
-        // Each bucket already gives the tier for every request it folded.
+        // Each bucket already gives the context length for every request it folded.
         let largest = if flag(r, 3) { 272_001 } else { 0 };
-        totals.entry(text(r, 0).to_owned()).or_default().add(Total::count(text(r, 1), flag(r, 2), n(4), [n(5), n(6), n(7)], largest));
+        totals.entry(text(r, 0).to_owned()).or_default().add(Total::count_at(tier(r, 8), text(r, 1), flag(r, 2), n(4), [n(5), n(6), n(7)], largest));
     }
     rows.error().map_or(Ok(()), Err)
 }
@@ -436,6 +449,57 @@ fn a_rename_keeps_live_and_reopened_spend_across_colliding_folds() {
     let spending = store.api_spend().unwrap();
     assert_eq!(spending.len(), 1);
     assert_eq!(spending["ann"], total);
+}
+
+/// A fold keeps each tier's requests apart, also ultrafast's two prices,
+/// and reads a summary row and a request from before the column as standard.
+#[test]
+fn fast_mode_spend_keeps_its_tiers_through_a_fold_and_reads_old_rows_as_standard() {
+    use crate::openai_accounting::{Route, Tier, Usage};
+    let db = Database::open_in_memory().unwrap();
+    // the tables as they were before `tier`
+    init_schema(&db).unwrap();
+    for table in ["openai_requests", "openai_spend_summary"] {
+        db.execute(&format!("ALTER TABLE {table} DROP COLUMN tier"), ()).unwrap();
+    }
+    db.execute(
+        "INSERT INTO openai_requests (name, session, turn, seq, kind, model, api, input, cached, output, reasoning, tries, ms) \
+         VALUES ('ann', 's1', 1, 1, 'turn', 'gpt-6.2-sol', true, 1000000, 0, 0, 0, 1, 3)",
+        (),
+    )
+    .unwrap();
+    let key = r#"["ann","gpt-6.2-sol",true,true]"#;
+    db.execute("INSERT INTO openai_spend_summary VALUES ($1, 'ann', 'gpt-6.2-sol', true, true, 1, 1000000, 0, 0, NOW())", (key,)).unwrap();
+    init_schema(&db).unwrap();
+
+    let store = Session::new(db.clone()).unwrap();
+    assert_eq!(store.api_spend().unwrap()["ann"].api.dollars(), 4.0);
+    let request = Request { name: "ann", session: "s1", turn: 1, seq: 1, kind: "turn", model: "gpt-6.2-sol", effort: None };
+    let at = |time: &str| chrono::DateTime::parse_from_rfc3339(time).unwrap().to_utc();
+    let served = [
+        Some(Tier::named("priority")),
+        // one request on each side of March 1, 2027 Pacific
+        Some(Tier::named("ultrafast").sent_at(at("2027-03-01T07:59:59Z"))),
+        Some(Tier::named("ultrafast").sent_at(at("2027-03-01T08:00:00Z"))),
+        Some(Tier::Standard),
+        Some(Tier::Other),
+        None,
+    ];
+    for tier in served {
+        let usage = Usage { input: 1_000_000, tier, ..Usage::default() };
+        store.request_add_on(&request, &Ended { usage: &usage, status: Some(200), error: None, tries: 1, ms: 1 }, Route::Api).unwrap();
+    }
+    // $ per 1M input: 2, fast 4, ultrafast 6 and then 12, and one with no price
+    let before = store.api_spend().unwrap();
+    assert_eq!((before["ann"].api.dollars(), before["ann"].api.unpriced, before["ann"].api.requests), (30.0, 1, 8));
+    fold_batch(&db, 0, 7, chrono::Utc::now(), 7, |_| Ok(())).unwrap();
+    assert_eq!(store.api_spend().unwrap(), before);
+    let rows = |sql: &str| db.query_one::<i64, _>(sql, ()).unwrap();
+    // the old summary row took the standard ones
+    assert_eq!(rows("SELECT requests FROM openai_spend_summary WHERE tier IS NULL"), 4);
+    assert_eq!(rows("SELECT COUNT(*) FROM openai_spend_summary"), 5);
+    rename_spend(&db, "ann", "bea").unwrap();
+    assert_eq!(store.api_spend().unwrap()["bea"], before["ann"]);
 }
 
 #[test]

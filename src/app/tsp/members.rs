@@ -709,7 +709,7 @@ impl App {
     /// A picker's row for model `m`: an alias by the version it runs on,
     /// "anthropic/claude-opus-5-5", as a member on it said,
     /// else as its program last did.
-    fn listed(&self, m: &str) -> String {
+    pub(in crate::app) fn listed(&self, m: &str) -> String {
         let kind = crate::harness::Kind::of(Some(m));
         let f = kind.features();
         if m == "default" || !f.bare_aliases {
@@ -848,7 +848,11 @@ impl App {
             })
             .collect();
         let own_effort = super::super::efforts_for(a.harness).len() < 2;
-        let effort_head = ui::text(vec![ui::span("Effort · ").style(ui::Token::Muted), ui::span(effort).style(ui::Token::Strong)]);
+        let mut effort_head = vec![ui::span("Effort · ").style(ui::Token::Muted), ui::span(effort).style(ui::Token::Strong)];
+        if let Some(speed) = a.speed {
+            effort_head.extend([ui::span(" · ").style(ui::Token::Muted), ui::span(speed.name()).style(ui::Token::Strong)]);
+        }
+        let effort_head = ui::text(effort_head);
         let mut efforts = ui::buttons().key("effort").variant(ui::ButtonsVariant::Joined).size(ui::ButtonSize::Sm).label("Effort");
         for step in super::super::effort_steps(a.harness) {
             let tone = match step {

@@ -102,7 +102,7 @@ fn mcp_turn_answer(
         status: None,
     };
     let mut events = Vec::new();
-    m.turn("hi", &Settings { model: "gpt-test", effort: Some("low"), mode, window: None }, &mut Vec::new(), &mut |e| {
+    m.turn("hi", &Settings { model: "gpt-test", effort: Some("low"), mode, window: None, speed: None }, &mut Vec::new(), &mut |e| {
         if let AgentEvent::McpAsk { request_id, .. } = &e
             && let Some(refused) = answer(&e)
         {

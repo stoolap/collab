@@ -16,6 +16,7 @@
 
 use super::*;
 use crate::harness::others::endpoint;
+use crate::harness::{NoSpeed, Speed};
 use std::path::PathBuf;
 
 #[cfg(test)]
@@ -403,17 +404,22 @@ impl App {
         // what it goes back to when the move is not kept
         let back = (changed.is_ok() && moves && !thread).then(|| (before, self.opts.model.clone()));
         match changed {
-            Ok(()) if thread && runs_in_collab => self.command_reply(format!("@{name} now runs on {}; it goes on with its codex thread", shown(m))),
-            Ok(()) if thread => self.command_reply(format!(
-                "@{name} now runs on {}; it goes on with its codex thread. Its turns run in collab stay saved, but the codex thread does not have them",
-                shown(m)
-            )),
-            Ok(()) if moves => self.command_reply(format!("@{name} now runs on {}; it starts a new conversation there", shown(m))),
-            Ok(()) => self.command_reply(format!("@{name} now runs on {}; its prompt cache starts cold", shown(m))),
+            Ok(()) => {
+                let what = match () {
+                    () if thread && runs_in_collab => "it goes on with its codex thread",
+                    () if thread => "it goes on with its codex thread. Its turns run in collab stay saved, but the codex thread does not have them",
+                    () if moves => "it starts a new conversation there",
+                    () => "its prompt cache starts cold",
+                };
+                let mut said = format!("@{name} now runs on {}; {what}", shown(m));
+                if let Some(off) = self.unfit_speed(i, different) {
+                    said.push_str(&format!(". {off}"));
+                }
+                self.command_reply(said);
+            }
             Err(e) => self.error(format!("could not switch @{name}'s model: {e}")),
         }
-        let picks = self.agents.iter().map(|a| (a.name.as_str(), a.model.as_deref(), a.effort.as_deref()));
-        if let Err(e) = self.paths.keep_picks(picks) {
+        if let Err(e) = self.paths.keep_picks(self.agents.iter().map(|a| a.pick(&a.name))) {
             // a restart that reads the model before the move would take a
             // session begun on the new one to it: it goes back, on a new
             // conversation. A pick written, its old file left, stays
@@ -565,7 +571,8 @@ impl App {
             let default = self.opts.model.clone();
             match self.agents[i].set_model(Some(to.clone()), default.as_deref()) {
                 Ok(()) => {
-                    self.info(format!("@{name} was on {m}. The plan has no {slug}. It now runs on {to}."));
+                    let off = self.unfit_speed(i, true).map_or(String::new(), |off| format!(" {off}"));
+                    self.info(format!("@{name} was on {m}. The plan has no {slug}. It now runs on {to}.{off}"));
                     fit.push(name);
                 }
                 // at work: the next list looks again
@@ -597,7 +604,7 @@ impl App {
     /// `keep_picks`, whether they were kept.
     fn kept_picks(&self) -> io::Result<()> {
         self.tell_pays();
-        self.paths.keep_picks(self.agents.iter().map(|a| (a.name.as_str(), a.model.as_deref(), a.effort.as_deref())))
+        self.paths.keep_picks(self.agents.iter().map(|a| a.pick(&a.name)))
     }
 
     /// /effort @name [LEVEL]: how hard a member thinks, switched at once
@@ -634,6 +641,112 @@ impl App {
         self.keep_picks();
     }
 
+    /// /fast @name [on|off] and /ultrafast: a member's speed mode, kept as
+    /// its effort is; alone, it turns `speed` on, or off when it is on.
+    pub(super) fn speed(&mut self, speed: Speed, rest: &str) {
+        let mode = speed.name();
+        let mut words = rest.split_whitespace();
+        let name = words.next().unwrap_or_default().trim_start_matches('@');
+        let Some(i) = agents::find(&self.agents, name).filter(|&i| !self.agents[i].removed) else {
+            return self.command_reply(format!("/{mode} @name [on|off]: turn {mode} mode on or off for one member"));
+        };
+        let is_on = self.agents[i].speed == Some(speed);
+        let on = match words.next() {
+            None => !is_on,
+            Some("on") => true,
+            Some("off") => false,
+            Some(w) => return self.command_reply(format!("/{mode} @{name} {w}: not one of on, off")),
+        };
+        if on == is_on {
+            return self.command_reply(format!("@{name}: {mode} mode is already {}", if on { "on" } else { "off" }));
+        }
+        let said = match on.then(|| self.speed_of(i, speed)) {
+            None => format!("@{name}: {mode} mode is off. Its next turn runs at the standard speed."),
+            Some(Ok(cost)) => format!("@{name}: {mode} mode is on from its next turn; {cost}."),
+            Some(Err(NoSpeed::No(why) | NoSpeed::Unknown(why))) => {
+                return self.command_reply(format!("@{name}: {mode} mode does not go on. {why}"));
+            }
+        };
+        if self.put_speed(i, on.then_some(speed)) {
+            self.command_reply(said);
+        }
+        self.keep_picks();
+    }
+
+    /// Tells member `i`'s program its speed mode; whether it could.
+    fn put_speed(&mut self, i: usize, speed: Option<Speed>) -> bool {
+        let told = self.agents[i].set_speed(speed);
+        if let Err(e) = &told {
+            let stays = if speed.is_none() { ". The mode is off from its next start" } else { "" };
+            self.error(format!("could not switch @{}'s speed: {e}{stays}", self.agents[i].name));
+        }
+        told.is_ok()
+    }
+
+    /// What `speed` costs member `i` on the model it is to run on, or why
+    /// it does not go on.
+    fn speed_of(&self, i: usize, speed: Speed) -> Result<String, NoSpeed> {
+        let a = &self.agents[i];
+        let features = a.harness.features();
+        let Some(takes) = features.speed else {
+            return Err(NoSpeed::No(format!("{} has no {} mode in Collab. Switch to another model with /model first.", self.model_of(i), speed.name())));
+        };
+        // an alias, and no model at all, by what its own program says it
+        // runs: another member's can run another version. Before it says
+        // one, an alias by the version this collab knows
+        let picked = a.model.as_deref().or(self.opts.model.as_deref());
+        let version = picked.and_then(|m| features.versions.iter().find(|(alias, _)| *alias == m));
+        let said = a.init.as_ref().map(|x| x.model.as_str()).filter(|m| !m.is_empty() && (picked.is_none() || version.is_some()));
+        let Some(model) = said.or(version.map(|&(_, known)| known)).or(picked) else {
+            return Err(NoSpeed::Unknown("Its model is not known before its first turn. Pick one with /model first.".into()));
+        };
+        let api = self.uses_api(a) || a.harness == harness::Kind::Claude && spend::claude_paid(a) == crate::store::Paid::Api;
+        takes(model.strip_prefix(features.prefix).unwrap_or(model), speed, api, a.context)
+    }
+
+    /// Turns member `i`'s speed mode off when what it runs on has none now,
+    /// and says so; the caller keeps the picks. `moved`: to another model,
+    /// which has to be known to take the mode. On the same one, a list that
+    /// does not say for now keeps it.
+    fn unfit_speed(&mut self, i: usize, moved: bool) -> Option<String> {
+        let speed = self.agents[i].speed?;
+        let why = match self.speed_of(i, speed) {
+            Err(NoSpeed::No(why)) => why,
+            Err(NoSpeed::Unknown(why)) if moved => why,
+            _ => return None,
+        };
+        self.put_speed(i, None);
+        Some(format!("Its {} mode is off: {why}", speed.name()))
+    }
+
+    /// `unfit_speed` for the OpenAI members, once the plan's list or the
+    /// sign-in changed.
+    pub(super) fn unfit_speeds(&mut self) {
+        for i in 0..self.agents.len() {
+            if self.agents[i].speed.is_some()
+                && self.agents[i].harness == harness::Kind::OpenAi
+                && let Some(off) = self.unfit_speed(i, false)
+            {
+                self.info(format!("@{}: {off}", self.agents[i].name));
+                self.keep_picks();
+            }
+        }
+    }
+
+    /// Member `i`'s turn did not run in fast mode, as Claude Code said: the
+    /// mode goes off, so the screen shows no speed it does not have.
+    pub(super) fn not_fast(&mut self, i: usize, why: &str) {
+        let a = &self.agents[i];
+        if a.speed.is_none() || a.speed_due {
+            return;
+        }
+        let name = a.name.clone();
+        self.put_speed(i, None);
+        let why = crate::text::plain(why, 80);
+        self.info(format!("@{name}: fast mode is off. Claude Code ran its turn at the standard speed ({why}). /fast @{name} tries again."));
+        self.keep_picks();
+    }
+
     /// The provider whose sign-in member `i` runs on: an OpenAI member's.
     pub(super) fn provider_of(&self, i: usize) -> Option<Provider> {
         let a = &self.agents[i];
@@ -659,6 +772,8 @@ impl App {
                 self.limits.retain(|l| !plan_limit(&l.name));
                 self.picker.sign_who = who;
             }
+            // the plan and the API take the speed modes of other models
+            self.unfit_speeds();
         }
     }
 

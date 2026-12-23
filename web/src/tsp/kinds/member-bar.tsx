@@ -105,6 +105,7 @@ function MemberDetails({ card, detailId, popup, session, child, useNodeValue, ac
   const stats = useNodeValue(part(card, "meta.stats"), node => number(node?.props.value) ?? plain(node?.props.text));
   const context = number(stats);
   const effort = useNodeValue(part(card, "meta.effort"), node => text(node?.props.level));
+  const speed = useNodeValue(part(card, "meta.speed"), node => plain(node?.props.text));
   const doing = useNodeValue(part(card, "doing.call"), node => {
     const value = node?.props.text;
     // The tray appends its cache summary as a second span. This card has a separate gauge.
@@ -129,7 +130,7 @@ function MemberDetails({ card, detailId, popup, session, child, useNodeValue, ac
   const said = doing && doing !== title && !(card.waiting && doing === "asks you") ? doing : undefined;
   const now = card.status === "failed" ? "failed" : card.waiting ? ["waiting for you", said].filter(Boolean).join(" · ")
     : card.status === "running" ? said ?? "working" : statusText(card);
-  const gauges = context !== undefined || used !== undefined || !!stats || !!cache || !!effort || !!session;
+  const gauges = context !== undefined || used !== undefined || !!stats || !!cache || !!effort || !!speed || !!session;
   const ahead = number(branch?.ahead) ?? 0, behind = number(branch?.behind) ?? 0;
   return <>
     <div className="cb-member-detail-head">
@@ -155,6 +156,7 @@ function MemberDetails({ card, detailId, popup, session, child, useNodeValue, ac
         {effort && <DetailRow label="Effort" icon="brain" value={effort}><span className="cb-member-effort" aria-hidden="true">
           {effortLevels.map((level, i) => <i key={level} data-lit={i <= effortLevels.indexOf(effort) || effort === "persistent" || undefined} />)}
         </span></DetailRow>}
+        {speed && <DetailRow label="Speed" icon="zap" value={speed} />}
         {session && <DetailRow label="Session" icon="session"><span className="cb-member-session">{child(`${session}.what`)}{child(`${session}.servers`)}</span></DetailRow>}
       </div>}
       {(task || plan) && <div className="cb-member-detail-section">

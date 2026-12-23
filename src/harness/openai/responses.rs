@@ -24,8 +24,8 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 
 use crate::http::{self, Error};
-use crate::openai_accounting::Route;
 pub use crate::openai_accounting::{ApiLimit, ApiLimits, Usage};
+use crate::openai_accounting::{Route, Tier};
 use crate::runtime::member::{ApiAttempt, Limit, RequestState};
 
 /// What the stream tells as it comes.
@@ -554,10 +554,27 @@ struct Data<'a> {
 struct Done {
     #[serde(default)]
     usage: Option<Usage>,
+    #[serde(default, deserialize_with = "tier")]
+    service_tier: Option<Tier>,
     #[serde(default)]
     error: Option<Failure>,
     #[serde(default)]
     incomplete_details: Option<Incomplete>,
+}
+
+/// The tier a response was served at, before its request's day prices it;
+/// the word is not kept.
+fn tier<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Tier>, D::Error> {
+    #[derive(Deserialize)]
+    struct Word<'a>(#[serde(borrow)] Cow<'a, str>);
+    Ok(Option::<Word>::deserialize(d)?.map(|word| Tier::named(&word.0)))
+}
+
+impl Done {
+    /// Its usage, with the tier that prices it.
+    fn used(&self) -> Option<Usage> {
+        self.usage.map(|usage| Usage { tier: self.service_tier, ..usage })
+    }
 }
 
 #[derive(Default, Deserialize)]
@@ -849,13 +866,14 @@ fn event(data: &[u8], searches: &mut Vec<(String, Instant)>, on: &mut impl FnMut
                 }
             }
         }
-        "response.completed" => return Ok(Some(d.response.and_then(|r| r.usage).unwrap_or_default())),
+        "response.completed" => return Ok(Some(d.response.and_then(|r| r.used()).unwrap_or_default())),
         // developers.openai.com/api/reference/resources/responses/streaming-events:
         // response.failed and response.incomplete carry the response, with
         // its error or incomplete_details; an error event has code and
         // message at its top, or in an error object
         "response.failed" | "response.incomplete" => {
-            let (error, reason, usage) = d.response.map_or((None, None, None), |r| (r.error, r.incomplete_details.map(|i| i.reason), r.usage));
+            let usage = d.response.as_ref().and_then(Done::used);
+            let (error, reason) = d.response.map_or((None, None), |r| (r.error, r.incomplete_details.map(|i| i.reason)));
             let kind = if d.kind == "response.failed" { "response.failed" } else { "response.incomplete" };
             let said = error.as_ref().map_or(0, |e| e.message.len());
             let mut failure = ApiFailure::new(kind, error, reason, said);

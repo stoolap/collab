@@ -343,7 +343,7 @@ fn a_stream_tells_its_text_items_and_usage() {
             chunked(s, SSE, size)
         });
         let (r, got) = collect(&url, &AtomicBool::new(false), Duration::from_secs(10));
-        assert_eq!(r.unwrap(), Usage { input: 12, output: 3, cached: 8, reasoning: 1 }, "chunks of {size}");
+        assert_eq!(r.unwrap(), Usage { input: 12, output: 3, cached: 8, reasoning: 1, tier: None }, "chunks of {size}");
         assert_eq!(
             got,
             [

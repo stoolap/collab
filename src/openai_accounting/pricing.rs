@@ -12,13 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Standard text token list prices, not an invoice or a cost limit.
+//! Text token list prices, not an invoice or a cost limit.
 
 use std::collections::BTreeMap;
 use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
 
-use super::ApiLimits;
+use super::{ApiLimits, Tier};
 
 /// Paid requests that have been recorded for the group. The app loads the
 /// historical totals before starting its members; writers add only new rows.
@@ -43,10 +43,15 @@ pub(crate) struct Total {
 }
 
 impl Total {
-    pub(crate) fn count(model: &str, api: bool, requests: u64, [input, cached, output]: [u64; 3], largest: u64) -> Self {
+    /// `count_at` for requests served at the standard tier.
+    pub(crate) fn count(model: &str, api: bool, requests: u64, tokens: [u64; 3], largest: u64) -> Self {
+        Self::count_at(Tier::Standard, model, api, requests, tokens, largest)
+    }
+
+    pub(crate) fn count_at(tier: Tier, model: &str, api: bool, requests: u64, [input, cached, output]: [u64; 3], largest: u64) -> Self {
         let tokens = [input, cached.min(input), output];
         if api {
-            Self { api: Estimate::count(model, requests, tokens, largest), tokens, ..Self::default() }
+            Self { api: Estimate::count_at(tier, model, requests, tokens, largest), tokens, ..Self::default() }
         } else {
             Self { plan_requests: requests, tokens, ..Self::default() }
         }
@@ -197,26 +202,55 @@ pub struct Estimate {
     nanos: u128,
 }
 
+/// A model's Standard text prices, in nano-dollars per token: uncached
+/// input, cached input and output. Verified December 9, 2026:
+/// https://developers.openai.com/api/docs/pricing
+/// https://developers.openai.com/api/docs/models/gpt-5.4
+/// https://developers.openai.com/api/docs/models/gpt-5.4-mini
+/// GPT-6 and later: the pricing page's Standard short-context row (at most
+/// 272K input tokens). GPT-6.3 Astra, GPT-6.1 Sol and GPT-6 Astra were
+/// verified December 23, 2026.
+fn standard(model: &str) -> Option<[u128; 3]> {
+    Some(match model {
+        "gpt-5.4" | "gpt-5.4-2026-03-05" => [2500, 250, 15_000],
+        "gpt-5.4-mini" | "gpt-5.4-mini-2026-03-17" => [750, 75, 4500],
+        "gpt-6.3-astra" | "gpt-6.2-astra" => [8000, 400, 40_000],
+        "gpt-6.2-sol" | "gpt-6.1-sol" => [2000, 100, 10_000],
+        "gpt-6-astra" => [10_000, 1000, 50_000],
+        _ => return None,
+    })
+}
+
+/// How many times `model`'s Standard price a request of `tier` costs; none:
+/// no price is known. The same page, verified December 23, 2026: its Fast
+/// rows are twice Standard for each model of `standard`. GPT-6.2's
+/// Ultrafast is three times it through February 28, 2027, then six times.
+pub(crate) fn multiplier(model: &str, tier: Tier) -> Option<u128> {
+    standard(model)?;
+    match (tier, model) {
+        (Tier::Standard, _) => Some(1),
+        (Tier::Fast, _) => Some(2),
+        (Tier::UltrafastIntro, "gpt-6.2-astra" | "gpt-6.2-sol") => Some(3),
+        (Tier::UltrafastIntro | Tier::Ultrafast, "gpt-6.2-astra" | "gpt-6.2-sol" | "gpt-6.1-sol" | "gpt-6-astra") => Some(6),
+        _ => None,
+    }
+}
+
 impl Estimate {
-    /// `usage` contains summed input, cached input, and output. Reasoning
+    /// `count_at` for requests served at the standard tier.
+    pub fn count(model: &str, requests: u64, tokens: [u64; 3], largest: u64) -> Self {
+        Self::count_at(Tier::Standard, model, requests, tokens, largest)
+    }
+
+    /// The tokens are summed input, cached input, and output. Reasoning
     /// is already included in output. `largest` is the largest input of
     /// one request, not the sum of input across requests.
-    pub fn count(model: &str, requests: u64, [input, cached, output]: [u64; 3], largest: u64) -> Self {
-        // Standard text prices, verified December 9, 2026:
-        // https://developers.openai.com/api/docs/pricing
-        // https://developers.openai.com/api/docs/models/gpt-5.4
-        // https://developers.openai.com/api/docs/models/gpt-5.4-mini
-        // The figures are nano-dollars per token, in the order above.
-        // GPT-6.2 Astra and Sol: the pricing page's Standard short-context
-        // row (at most 272K input tokens), verified December 9, 2026.
-        let (rates, long_context) = match model {
-            "gpt-5.4" | "gpt-5.4-2026-03-05" => ([2500, 250, 15_000], largest > 272_000),
-            "gpt-5.4-mini" | "gpt-5.4-mini-2026-03-17" => ([750, 75, 4500], false),
-            "gpt-6.2-astra" => ([8000, 400, 40_000], largest > 272_000),
-            "gpt-6.2-sol" => ([2000, 100, 10_000], largest > 272_000),
-            _ => return Self { requests, unpriced: requests, ..Self::default() },
+    pub fn count_at(tier: Tier, model: &str, requests: u64, [input, cached, output]: [u64; 3], largest: u64) -> Self {
+        let (Some(rates), Some(times)) = (standard(model), multiplier(model, tier)) else {
+            return Self { requests, unpriced: requests, ..Self::default() };
         };
-        let [fresh_rate, cached_rate, output_rate] = rates;
+        let long_context = largest > 272_000 && !model.starts_with("gpt-5.4-mini");
+        let [fresh_rate, cached_rate, output_rate] = rates.map(|rate| rate * times);
         let cached = cached.min(input);
         let nanos = u128::from(input - cached) * fresh_rate + u128::from(cached) * cached_rate + u128::from(output) * output_rate;
         // For GPT-5.4 the long-context surcharge can apply to the full
@@ -251,7 +285,7 @@ impl Estimate {
 
 #[cfg(test)]
 mod tests {
-    use super::{ApiLimits, Estimate, Ledger};
+    use super::{ApiLimits, Estimate, Ledger, Tier};
     use std::time::{Duration, Instant};
 
     #[test]
@@ -270,6 +304,42 @@ mod tests {
         assert_eq!(Estimate::count("gpt-6.2-astra", 1, usage, 1000).dollars(), 40.552);
         let sol = Estimate::count("gpt-6.2-sol", 1, usage, 272_001);
         assert_eq!((sol.dollars(), sol.long_context), (10.138, true));
+    }
+
+    #[test]
+    fn fast_mode_prices_follow_the_tier_and_an_unknown_one_has_none() {
+        let usage = [2_000_000, 1_000_000, 1_000_000];
+        // the pricing page's rows, $ per 1M: input, cached input, output
+        for (model, tier, [input, cached, output]) in [
+            ("gpt-5.4", Tier::Fast, [5.0, 0.5, 30.0]),
+            ("gpt-5.4-mini", Tier::Fast, [1.5, 0.15, 9.0]),
+            ("gpt-6.3-astra", Tier::Standard, [8.0, 0.4, 40.0]),
+            ("gpt-6.3-astra", Tier::Fast, [16.0, 0.8, 80.0]),
+            ("gpt-6.2-sol", Tier::Fast, [4.0, 0.2, 20.0]),
+            ("gpt-6-astra", Tier::Fast, [20.0, 2.0, 100.0]),
+            ("gpt-6.2-astra", Tier::UltrafastIntro, [24.0, 1.2, 120.0]),
+            ("gpt-6.2-sol", Tier::UltrafastIntro, [6.0, 0.3, 30.0]),
+            ("gpt-6.2-sol", Tier::Ultrafast, [12.0, 0.6, 60.0]),
+            ("gpt-6-astra", Tier::UltrafastIntro, [60.0, 6.0, 300.0]),
+            ("gpt-6.1-sol", Tier::UltrafastIntro, [12.0, 0.6, 60.0]),
+        ] {
+            let got = Estimate::count_at(tier, model, 1, usage, 1000);
+            assert!((got.dollars() - (input + cached + output)).abs() < 1e-9 && got.unpriced == 0, "{model} {tier:?}: {got:?}");
+        }
+        for (model, tier) in [("gpt-6.3-astra", Tier::Ultrafast), ("gpt-5.4", Tier::UltrafastIntro), ("gpt-6.2-sol", Tier::Other), ("gpt-x", Tier::Fast)] {
+            assert_eq!(Estimate::count_at(tier, model, 1, usage, 1000).unpriced, 1, "{model} {tier:?}");
+        }
+    }
+
+    #[test]
+    fn fast_mode_ultrafast_changes_its_price_on_march_1_2027_pacific() {
+        let at = |time: &str| chrono::DateTime::parse_from_rfc3339(time).unwrap().to_utc();
+        let (before, after) = (at("2027-02-28T23:59:59-08:00"), at("2027-03-01T00:00:00-08:00"));
+        assert_eq!([before, after].map(|at| Tier::named("ultrafast").sent_at(at)), [Tier::UltrafastIntro, Tier::Ultrafast]);
+        for tier in [Tier::Standard, Tier::Fast, Tier::UltrafastIntro, Tier::Ultrafast, Tier::Other] {
+            assert_eq!(Tier::of_kept(tier.kept()), tier);
+        }
+        assert_eq!(["default", "priority", "flex"].map(|name| Tier::named(name).sent_at(before)), [Tier::Standard, Tier::Fast, Tier::Other]);
     }
 
     #[test]

@@ -1,5 +1,6 @@
 use super::*;
 
+mod fast_mode;
 mod mcp_compact;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -189,6 +190,7 @@ fn own_of(
         root: dir.into(),
         model: model.map(str::to_owned),
         effort: None,
+        speed: None,
         mode: "auto".into(),
         live: Arc::new(Live::default()),
         login: SignIn { ix: 0, events: tx.clone(), reply: Reply::NotAsked, starting: false, login: Ok(login), managed: None },
@@ -2085,7 +2087,7 @@ fn native_compare_shots_sends_the_summary_and_two_images_in_one_output() {
     let (mut own, mut items) = own_of(&url, Some("openai/gpt-test"), db, Box::new(auth::Token("sk-test".into())), "s1", dir.path(), &tx);
     own.collab = Collab(Some(Local::join(hub, &paths, "ann").unwrap()));
     let (_, answers) = mpsc::channel();
-    let settings = Settings { model: "gpt-test", effort: None, mode: "default", window: None };
+    let settings = Settings { model: "gpt-test", effort: None, mode: "default", window: None, speed: None };
     assert!(turn(&mut own, (Some("compare"), None, None), &[], &settings, &mut items, &answers, &AtomicBool::new(false), &mut |_| {}));
     let got = got.lock().unwrap();
     let outputs: Vec<_> = got[1]["input"].as_array().unwrap().iter().filter(|i| i["type"] == "function_call_output").collect();
@@ -2133,7 +2135,7 @@ fn native_question_runs_through_openai_in_plan_and_auto() {
         own.live.planning.store(mode == "plan", Ordering::Release);
         let (_, answers) = mpsc::channel();
         let stop = AtomicBool::new(false);
-        let set = Settings { model: "gpt-test", effort: None, mode, window: None };
+        let set = Settings { model: "gpt-test", effort: None, mode, window: None, speed: None };
         let mut events = Vec::new();
         assert!(turn(&mut own, (Some("ask for a choice"), None, None), &[], &set, &mut items, &answers, &stop, &mut |e| events.push(e)));
         assert!(!events.iter().any(|e| matches!(e, AgentEvent::Ask { .. })));
@@ -2577,6 +2579,7 @@ fn recap_on(answers: Vec<Option<String>>) -> Recap {
         paths: &paths,
         model: Some("openai/gpt-test"),
         effort: Some("high"),
+        speed: Some(crate::harness::Speed::Fast),
         session: Some("s1"),
         origin: None,
         rewind_at: None,
@@ -2846,6 +2849,7 @@ fn stop_ends_a_recap_before_and_while_it_runs() {
         paths: &paths,
         model: Some("openai/gpt-test"),
         effort: None,
+        speed: None,
         session: None,
         origin: None,
         rewind_at: None,

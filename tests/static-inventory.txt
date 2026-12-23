@@ -51,6 +51,7 @@ test src/http.rs:POOL
 test src/harness/openai/api_key.rs:TEST_ENV
 test src/harness/openai/models.rs:HOME
 test src/harness/openai/turn/request.rs:IDLE_FOR
+test src/harness/openai/turn/request.rs:TODAY
 test src/lib.rs:ALLOC_BYTES
 test src/lib.rs:ALLOCS
 test src/lib.rs:GLOBAL

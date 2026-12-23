@@ -753,7 +753,7 @@ impl App {
         // none of it: a restart then finds one name everywhere
         let named = |n: &str| if n == old { new.to_owned() } else { n.to_owned() };
         let members: Vec<String> = self.agents.iter().filter(|a| !a.removed).map(|a| named(&a.name)).collect();
-        let picks: Vec<(String, Option<&str>, Option<&str>)> = self.agents.iter().map(|a| (named(&a.name), a.model.as_deref(), a.effort.as_deref())).collect();
+        let picks = self.agents.iter().map(|a| a.pick(if a.name == old { new } else { &a.name }));
         // the hub's roles already carry the new name
         let roles = self.hub.roles();
         let keep_roles = |paths: &Paths, roles: &[(String, Role)]| paths.keep_roles(roles.iter().map(|(n, r)| (n.as_str(), r.name())));
@@ -763,7 +763,7 @@ impl App {
             .paths
             .move_planning(old, new)
             .and_then(|()| self.paths.keep_members(&members))
-            .and_then(|()| self.paths.keep_picks(picks.iter().map(|(n, m, e)| (n.as_str(), *m, *e))))
+            .and_then(|()| self.paths.keep_picks(picks))
             .and_then(|()| keep_roles(&self.paths, &roles));
         if let Err(e) = kept {
             // the marker, members and picks as they are, under the old
@@ -777,10 +777,7 @@ impl App {
                 .and_then(|()| worktree::finish_tree(&self.paths, new, old))
                 .and_then(|()| self.paths.move_planning(new, old).map_err(|e| e.to_string()))
                 .and_then(|()| self.paths.keep_members(&members).map_err(|e| e.to_string()))
-                .and_then(|()| {
-                    let picks = self.agents.iter().map(|a| (a.name.as_str(), a.model.as_deref(), a.effort.as_deref()));
-                    self.paths.keep_picks(picks).map_err(|e| e.to_string())
-                });
+                .and_then(|()| self.paths.keep_picks(self.agents.iter().map(|a| a.pick(&a.name))).map_err(|e| e.to_string()));
             return self.error(undone(&self.paths, back, format!("keeping the members: {e}")));
         }
         self.paths.end_rename();

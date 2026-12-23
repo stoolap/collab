@@ -634,7 +634,7 @@ fn a_task_s_cost_says_how_it_was_paid() {
             app.hub.write(|s| s.exec("INSERT INTO openai_retention_state VALUES (1, 1, NOW())")).unwrap();
             let name = if cut == others { "bob" } else { "alice" };
             let last = if cut == openai { "NOW()" } else { "NOW() - INTERVAL '1 day'" };
-            let row = format!("INSERT INTO openai_spend_summary VALUES ('b', '{name}', 'm', false, false, 1, 1, 1, 1, {last})");
+            let row = format!("INSERT INTO openai_spend_summary VALUES ('b', '{name}', 'm', false, false, 1, 1, 1, 1, {last}, NULL)");
             app.hub.write(|s| s.exec(&row)).unwrap();
             app.hub.load_api_spend().unwrap();
         }
@@ -1925,7 +1925,7 @@ fn a_done_task_keeps_the_openai_requests_since_its_claim_as_tokens() {
     use crate::store::{Ended, Request};
     let mut app = App::offline(&["alice"]);
     let about = About::of("alice", Some(7), None);
-    let usage = Usage { input: 50, cached: 40, output: 7, reasoning: 3 };
+    let usage = Usage { input: 50, cached: 40, output: 7, reasoning: 3, tier: None };
     let usage = &usage;
     let row = |session: &'static str| {
         move |s: &crate::store::Session| {
@@ -2044,7 +2044,7 @@ fn a_task_counts_each_harness_s_requests_once_and_an_ended_process_its_own() {
     notice(&mut app, 1, "claim", 7);
     pause();
     // OpenAI first: two requests
-    let usage = Usage { input: 50, cached: 40, output: 7, reasoning: 0 };
+    let usage = Usage { input: 50, cached: 40, output: 7, reasoning: 0, tier: None };
     for _ in 0..2 {
         let r = Request { name: "alice", session: "s", turn: 1, seq: 0, kind: "turn", model: "m", effort: None };
         app.hub.write(|s| s.request_add(&r, &Ended { usage: &usage, status: Some(200), error: None, tries: 1, ms: 9 })).unwrap();

@@ -26,7 +26,9 @@ use std::time::{Duration, SystemTime};
 use serde::{Deserialize, Serialize};
 
 use super::auth::Login;
+use crate::harness::{NoSpeed, Speed};
 use crate::http;
+use crate::openai_accounting::{Tier, pricing::multiplier};
 
 /// The kept list, in collab's home: a cache, removed at sign-out.
 pub(crate) const FILE: &str = "codex-models.json";
@@ -49,6 +51,44 @@ pub struct Model {
     /// before collab read it.
     #[serde(default)]
     pub priority: Option<i32>,
+    /// The ids of the service tiers the plan offers for it, as a request's
+    /// `service_tier` names them. None: a list kept before collab read them.
+    #[serde(default)]
+    pub tiers: Option<Vec<String>>,
+}
+
+/// A request's `service_tier` for `speed`, as codex sends it
+/// (codex-rs protocol/src/config_types.rs at cc8ab2ea).
+pub(super) fn service_tier(speed: Speed) -> &'static str {
+    match speed {
+        Speed::Fast => "priority",
+        Speed::Ultrafast => "ultrafast",
+    }
+}
+
+/// `Features::speed`: the plan's by its models list, as codex sends only a
+/// tier listed there; the API's by the prices known.
+pub(super) fn speed(model: &str, speed: Speed, api: bool, _context: u64) -> Result<String, NoSpeed> {
+    let name = speed.name();
+    if api {
+        let tier = Tier::named(service_tier(speed)).sent_at(chrono::Utc::now());
+        return match multiplier(model, tier) {
+            Some(times) => Ok(format!("{name} requests cost {times} times the standard API price")),
+            None => Err(NoSpeed::No(format!("Collab knows no {name} price for {model} on the API. Switch to another model with /model first."))),
+        };
+    }
+    let list = kept();
+    let Some(tiers) = list.iter().find(|m| m.slug == model).and_then(|m| m.tiers.as_ref()) else {
+        return Err(NoSpeed::Unknown(format!(
+            "Collab does not know yet if the ChatGPT plan has {name} mode for {model}. An OpenAI member reads the plan's list when it starts: send it a message, then try again."
+        )));
+    };
+    if tiers.iter().any(|t| t == service_tier(speed)) {
+        // the list's own words for a fast tier: "2x speed, increased usage"
+        Ok(format!("{name} turns can use more of the ChatGPT plan's limits"))
+    } else {
+        Err(NoSpeed::No(format!("The ChatGPT plan lists no {name} mode for {model}. Switch to another model with /model first.")))
+    }
 }
 
 /// A model on the billed API. The API's listing does not include these
@@ -99,6 +139,12 @@ struct Listed {
     context_window: Option<u64>,
     max_context_window: Option<u64>,
     priority: Option<i32>,
+    service_tiers: Option<Vec<ListedTier>>,
+}
+
+#[derive(Deserialize)]
+struct ListedTier {
+    id: String,
 }
 
 /// The plan's default model: the first of the list in its order, as
@@ -130,6 +176,7 @@ fn parse(text: &str) -> Result<Vec<Model>, String> {
             display_name: if m.display_name.is_empty() { m.slug.clone() } else { m.display_name },
             window: m.context_window.or(m.max_context_window),
             priority: m.priority,
+            tiers: m.service_tiers.map(|tiers| tiers.into_iter().map(|t| t.id).collect()),
             slug: m.slug,
         })
         .collect())
@@ -245,7 +292,8 @@ mod tests {
     #[test]
     fn only_listed_models_are_shown_with_their_window() {
         let text = serde_json::json!({"models": [
-            {"slug": "gpt-6.2-sol", "display_name": "GPT-6.2 Sol", "visibility": "list", "context_window": 500000, "max_context_window": 872000, "shell_type": "x"},
+            {"slug": "gpt-6.2-sol", "display_name": "GPT-6.2 Sol", "visibility": "list", "context_window": 500000, "max_context_window": 872000, "shell_type": "x",
+             "service_tiers": [{"id": "priority", "name": "Fast", "description": "2x speed, increased usage"}]},
             {"slug": "gpt-hidden", "display_name": "Hidden", "visibility": "hide", "context_window": 1},
             {"slug": "gpt-none", "display_name": "None", "visibility": "none"},
             {"slug": "gpt-unsaid", "display_name": "Unsaid"},
@@ -256,8 +304,14 @@ mod tests {
         assert_eq!(
             ms,
             [
-                Model { slug: "gpt-6.2-sol".into(), display_name: "GPT-6.2 Sol".into(), window: Some(500_000), priority: None },
-                Model { slug: "gpt-max".into(), display_name: "gpt-max".into(), window: Some(9), priority: None },
+                Model {
+                    slug: "gpt-6.2-sol".into(),
+                    display_name: "GPT-6.2 Sol".into(),
+                    window: Some(500_000),
+                    priority: None,
+                    tiers: Some(vec!["priority".into()])
+                },
+                Model { slug: "gpt-max".into(), display_name: "gpt-max".into(), window: Some(9), priority: None, tiers: None },
             ]
         );
         assert!(parse("[]").is_err() && parse(r#"{"models": 1}"#).is_err());

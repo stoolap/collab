@@ -31,7 +31,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use crate::harness::{self, Answer, Harness, Kind};
-use crate::platform::paths::Paths;
+use crate::platform::paths::{Paths, Pick};
 use crate::runtime::hub::{Hub, MemberActivity, MemberState, QuestionWake, ReadMark};
 use crate::runtime::member::{AgentEvent, Init, Job, RequestState};
 use crate::runtime::wake::{COMPACTING, READ_FIRST, is_question_reply, woken};
@@ -232,6 +232,10 @@ pub struct Agent {
     pub model: Option<String>,
     /// Its own effort (/effort); none: Claude Code's default.
     pub effort: Option<String>,
+    /// Its speed mode (/fast, /ultrafast); none: the standard speed.
+    pub speed: Option<harness::Speed>,
+    /// The mode went on while a turn ran, which can still say it is off.
+    pub speed_due: bool,
     /// Its side thread (/btw): the last `SIDE` side questions and their
     /// answers, oldest first, which the next side question carries.
     pub side: Vec<(String, String)>,
@@ -355,6 +359,8 @@ impl Agent {
             rewound: None,
             model: None,
             effort: None,
+            speed: None,
+            speed_due: false,
             side: Vec::new(),
             resuming: false,
             first: None,
@@ -770,6 +776,16 @@ impl Agent {
         if moves && matches!(self.status, Status::Working | Status::Asking) {
             return Err(io::Error::other(format!("@{} is at work: move it to another company's model once its turn ends", self.name)));
         }
+        // one that does not take it leaves the pick as it was: a refused
+        // model is not the next start's
+        if !moves && let Some(p) = &mut self.proc {
+            let mut model = model.as_deref().or(default);
+            if to.features().bare_model {
+                model = model.and_then(|m| m.strip_prefix(to.features().prefix));
+            }
+            p.set_model(model)?;
+        }
+        let changed = self.model.as_deref().or(default) != model.as_deref().or(default);
         self.model = model;
         // a new model reads none of the old one's cache
         self.cache = None;
@@ -798,18 +814,13 @@ impl Agent {
             self.turns.clear();
             self.last_reply.clear();
         }
-        if self.proc.is_none() {
-            // its last process's model is not the one it starts on next
-            if let Some(init) = &mut self.init {
-                init.model.clear();
-            }
-            return Ok(());
+        // the model its last turn or process ran on is not its next one's
+        if (changed || self.proc.is_none())
+            && let Some(init) = &mut self.init
+        {
+            init.model.clear();
         }
-        let mut model = self.model.as_deref().or(default);
-        if to.features().bare_model {
-            model = model.and_then(|m| m.strip_prefix(to.features().prefix));
-        }
-        running(&mut self.proc)?.set_model(model)
+        Ok(())
     }
 
     /// Whether its session, a codex thread, goes on when it moves to `to`:
@@ -851,13 +862,31 @@ impl Agent {
 
     /// Its own effort from now (none: Claude Code's default): a running
     /// process switches at once, a stopped one starts on it. Its cache
-    /// stays: the model is the same.
+    /// stays: the model is the same. Not taken, the pick stays too.
     pub fn set_effort(&mut self, effort: Option<String>) -> io::Result<()> {
-        self.effort = effort;
-        match &mut self.proc {
-            Some(p) => p.set_effort(self.effort.as_deref()),
-            None => Ok(()),
+        if let Some(p) = &mut self.proc {
+            p.set_effort(effort.as_deref())?;
         }
+        self.effort = effort;
+        Ok(())
+    }
+
+    /// Its speed mode from its next turn (none: the standard speed). A mode
+    /// its process does not take leaves the pick as it was; off is off for
+    /// its next start even then, as a mode costs more.
+    pub fn set_speed(&mut self, speed: Option<harness::Speed>) -> io::Result<()> {
+        let told = self.proc.as_mut().map_or(Ok(()), |p| p.set_speed(speed));
+        if told.is_ok() || speed.is_none() {
+            self.speed = speed;
+            self.speed_due = matches!(self.status, Status::Working | Status::Asking);
+        }
+        told
+    }
+
+    /// What the person picked for it, as the next start finds it, kept
+    /// under `name`.
+    pub fn pick<'a>(&'a self, name: &'a str) -> Pick<'a> {
+        Pick { name, model: self.model.as_deref(), effort: self.effort.as_deref(), speed: self.speed.map(harness::Speed::name) }
     }
 
     /// Stops the shell `id` it runs in the background; its next
@@ -963,6 +992,7 @@ impl Agent {
         }
         self.context_asked = false;
         self.compacting = false;
+        self.speed_due = false;
         if window > 0 && self.told_window == 0 {
             self.window = window;
         }

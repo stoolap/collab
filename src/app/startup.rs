@@ -57,10 +57,12 @@ pub(super) fn load_roles(paths: &Paths, hub: &Hub) {
     hub.set_roles(paths.roles().into_iter().filter_map(|(n, r)| Some((n, Role::parse(&r)?))).collect());
 }
 
-/// The model and effort the person picked for member `a`, before a
-/// restart, and its program by them (`default`: `--model`).
+/// The model, effort and speed mode the person picked for member `a`,
+/// before a restart, and its program by them (`default`: `--model`).
 pub(super) fn kept_pick(a: &mut Agent, paths: &Paths, default: Option<&str>) {
-    (a.model, a.effort) = paths.picks(&a.name);
+    let [model, effort, speed] = paths.pick(&a.name);
+    // a word this collab does not know is no mode
+    (a.model, a.effort, a.speed) = (model, effort, speed.as_deref().and_then(harness::Speed::parse));
     a.harness = harness::Kind::of(a.model.as_deref().or(default));
 }
 

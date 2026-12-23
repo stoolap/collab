@@ -439,6 +439,10 @@ pub(super) fn tray_card(a: &Agent, role: Option<Role>, board: &str, failure: Opt
         // the glyph alone is no word: a hover names it
         meta = meta.child(ui::effort(effort).key("effort").title(format!("{effort} effort")).prop("shrink", 0));
     }
+    if let Some(speed) = a.speed {
+        let speed = speed.name();
+        meta = meta.child(ui::text(speed).key("speed").title(format!("{speed} mode")).prop("wrap", "none").prop("shrink", 0));
+    }
     // the context as a bar of its window, warning past 70% and bad past
     // 90%, where a compaction nears, as the ratatui status line has it;
     // tokens alone until the window is known

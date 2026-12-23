@@ -131,7 +131,7 @@ fn a_command_missing_a_member_or_role_keeps_its_draft() {
     for tern in [false, true] {
         let mut app = App::offline(&["alice"]);
         app.tern = tern;
-        for draft in ["/stop all", "/stop alice", "/compact   alice", "/kill", "/effort", "/role @alice", "/btw @alice"] {
+        for draft in ["/stop all", "/stop alice", "/compact   alice", "/kill", "/effort", "/fast", "/ultrafast", "/role @alice", "/btw @alice"] {
             app.input.set(draft.into());
             app.submit_input(false);
             assert_eq!(app.input.text(), draft);

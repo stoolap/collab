@@ -331,7 +331,7 @@ fn a_member_not_running_moved_to_another_company_leaves_its_session() {
     // the wrapper's openai/X runs on OpenAI, signed in, as the plan lists X
     use harness::openai::models::{self, Model};
     let home = tempfile::tempdir().unwrap();
-    let listed = ["gpt-6.2-astra", "gpt-6-luna"].map(|m| Model { slug: m.into(), display_name: m.into(), window: None, priority: None });
+    let listed = ["gpt-6.2-astra", "gpt-6-luna"].map(|m| Model { slug: m.into(), display_name: m.into(), window: None, priority: None, tiers: None });
     harness::openai::oauth::sign_in_fake(home.path());
     std::fs::write(home.path().join(models::FILE), serde_json::to_vec(&listed).unwrap()).unwrap();
     models::HOME.set(Some(home.path().to_owned()));

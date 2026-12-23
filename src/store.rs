@@ -100,8 +100,8 @@ const WEB_STATE: &str = "SELECT state, session FROM openai_web WHERE sign_in = $
 const WEB_TOOK: &str = "UPDATE openai_web SET state = 'ok' WHERE sign_in = $1 AND state = 'trying'";
 const WEB_REFUSE: &str = "UPDATE openai_web SET state = 'refused', why = $2 WHERE sign_in = $1";
 const WEB_ADD_REFUSAL: &str = "INSERT INTO openai_web (sign_in, state, why) VALUES ($1, 'refused', $2)";
-const API_SPEND: &str = "SELECT name, model, api, COUNT(*), SUM(input), SUM(CASE WHEN cached > input THEN input ELSE cached END), SUM(output), MAX(input) \
-                         FROM openai_requests GROUP BY name, model, api";
+const API_SPEND: &str = "SELECT name, model, api, COUNT(*), SUM(input), SUM(CASE WHEN cached > input THEN input ELSE cached END), SUM(output), MAX(input), tier \
+                         FROM openai_requests GROUP BY name, model, api, tier";
 
 /// The tasks not finished.
 macro_rules! held {
@@ -708,8 +708,8 @@ impl Session {
             prompt_route: db.prepare("UPDATE openai_prompts SET api = $2 WHERE session = $1")?,
             prompt_drop: db.prepare("DELETE FROM openai_prompts WHERE session = $1")?,
             request_add: db.prepare(
-                "INSERT INTO openai_requests (name, session, turn, seq, kind, model, effort, input, cached, output, reasoning, status, error, tries, ms, api) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) RETURNING id",
+                "INSERT INTO openai_requests (name, session, turn, seq, kind, model, effort, input, cached, output, reasoning, status, error, tries, ms, api, tier) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING id",
             )?,
             request_route: db.prepare(
                 "SELECT api FROM openai_prompts WHERE session = $1",
@@ -1820,6 +1820,11 @@ fn int(r: &Row, i: usize) -> i64 {
 
 fn text(r: &Row, i: usize) -> &str {
     r.get(i).and_then(Value::as_str).unwrap_or("")
+}
+
+/// The `tier` column `i`.
+fn tier(r: &Row, i: usize) -> crate::openai_accounting::Tier {
+    crate::openai_accounting::Tier::of_kept(r.get(i).and_then(Value::as_str))
 }
 
 /// The actor, task, sha, step and whom columns from `i` on.

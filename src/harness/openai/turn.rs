@@ -32,7 +32,9 @@ use serde_json::value::RawValue;
 use super::auth::{Login, Route};
 use super::responses::{self, Event};
 use super::{Output, Tools};
+use crate::harness::Speed;
 use crate::http::{self, Error};
+use crate::openai_accounting::Tier;
 use crate::runtime::member::{AgentEvent, ApiAttempt, Limit, PartialCall, Preview, RequestState, TurnRetry};
 use crate::store::{self, Session};
 
@@ -145,9 +147,48 @@ pub struct Settings<'a> {
     pub mode: &'a str,
     /// The model's context window in tokens, when known.
     pub window: Option<u64>,
+    /// The member's speed mode; none: the standard speed.
+    pub speed: Option<Speed>,
 }
 
-/// A side question (/btw): one request on `input`, a copy of the
+impl Settings<'_> {
+    fn pace(&self) -> Pace<'_> {
+        Pace { effort: self.effort, speed: self.speed }
+    }
+}
+
+/// How hard and how fast a request's model answers. An effort alone is at
+/// the standard speed.
+#[derive(Clone, Copy)]
+pub struct Pace<'a> {
+    pub effort: Option<&'a str>,
+    pub speed: Option<Speed>,
+}
+
+impl<'a> From<Option<&'a str>> for Pace<'a> {
+    fn from(effort: Option<&'a str>) -> Self {
+        Self { effort, speed: None }
+    }
+}
+
+impl Pace<'_> {
+    fn reasoning(&self) -> Reasoning<'_> {
+        Reasoning { effort: self.effort, summary: "auto" }
+    }
+
+    fn tier(&self) -> Option<&'static str> {
+        self.speed.map(super::models::service_tier)
+    }
+
+    /// No try yet of a request at this pace.
+    fn untried(&self) -> Tried {
+        let mut tried = Tried::default();
+        tried.asked = self.tier().map(Tier::named);
+        tried
+    }
+}
+
+/// A side question (/btw), at the member's pace: one request on `input`, a copy of the
 /// conversation with the question last, that may call no tool; its answer,
 /// and the plan's usage its head said.
 /// The tools and `session` stay the member's, so the prompt cache serves it.
@@ -155,14 +196,14 @@ pub struct Settings<'a> {
 /// suggest for a guess at the person's next message). It ends when cancelled
 /// or after `limit`. The timer stops only this request.
 #[allow(clippy::too_many_arguments)]
-pub fn aside(
+pub fn aside<'a>(
     url: &str,
     login: &mut dyn Login,
     store: &Session,
     name: &str,
     kind: &str,
     model: &str,
-    effort: Option<&str>,
+    pace: impl Into<Pace<'a>>,
     instructions: &str,
     input: &[Box<RawValue>],
     tools: &RawValue,
@@ -170,19 +211,19 @@ pub fn aside(
     cancelled: &(dyn Fn() -> bool + Sync),
     limit: Duration,
 ) -> Result<(String, responses::Usage, Vec<Limit>), Error> {
-    aside_capped(url, login, store, name, kind, model, effort, instructions, input, tools, session, None, cancelled, limit)
+    aside_capped(url, login, store, name, kind, model, pace, instructions, input, tools, session, None, cancelled, limit)
 }
 
 /// `aside` with an output cap: the recap's, as its answer is a line.
 #[allow(clippy::too_many_arguments)]
-pub fn aside_capped(
+pub fn aside_capped<'a>(
     url: &str,
     login: &mut dyn Login,
     store: &Session,
     name: &str,
     kind: &str,
     model: &str,
-    effort: Option<&str>,
+    pace: impl Into<Pace<'a>>,
     instructions: &str,
     input: &[Box<RawValue>],
     tools: &RawValue,
@@ -208,13 +249,15 @@ pub fn aside_capped(
     } else {
         RejectedImages::default()
     };
+    let pace = pace.into();
     let req = Request {
         model,
+        service_tier: pace.tier(),
         input: Input { instructions, items: input, rejected_images: &rejected_images },
         tools,
         tool_choice: "none",
         parallel_tool_calls: true,
-        reasoning: Reasoning { effort, summary: "auto" },
+        reasoning: pace.reasoning(),
         store: false,
         stream: true,
         include: ["reasoning.encrypted_content"],
@@ -227,7 +270,7 @@ pub fn aside_capped(
     // The stream's end wakes the timer at once. The timer reads external
     // cancellation and writes only the stop flag for this request.
     let (done, wait) = std::sync::mpsc::channel::<()>();
-    let (start, mut tried) = (Instant::now(), Tried::default());
+    let (start, mut tried) = (Instant::now(), pace.untried());
     let deadline = start + limit;
     let scope = store.api_ledger().and_then(|ledger| ledger.capture(login.api_epoch(), name).map(|attempt| (ledger, attempt)));
     let mut got = std::thread::scope(|s| {
@@ -258,7 +301,7 @@ pub fn aside_capped(
     });
     // a failed sign-in before the first try sent no request: none is kept
     if tried.tries > 0 {
-        let row = store::Request { name, session, turn: now_ms(), seq: 0, kind, model, effort };
+        let row = store::Request { name, session, turn: now_ms(), seq: 0, kind, model, effort: pace.effort };
         keep(store, &row, &mut got, &tried);
     }
     if let (Some((ledger, attempt)), Some(limits), Some(at)) = (scope, tried.api_limits, tried.api_observed) {
@@ -274,6 +317,10 @@ pub fn aside_capped(
 #[derive(Serialize)]
 struct Request<'a> {
     model: &'a str,
+    /// Sent only in a speed mode: none is the standard speed, as codex
+    /// leaves it out (codex-rs core/src/client.rs at cc8ab2ea).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    service_tier: Option<&'static str>,
     input: Input<'a>,
     tools: &'a RawValue,
     tool_choice: &'static str,
@@ -458,7 +505,7 @@ impl Member<'_> {
         // next one neither
         let (store, session, turn) = (self.store, self.session.as_ref(), self.turn);
         let held = || store.side_refused(session, super::USAGE_LIMIT, turn).unwrap_or(false);
-        let mut tried = Tried::default();
+        let mut tried = set.pace().untried();
         let scope = store.api_ledger().and_then(|ledger| ledger.capture(self.login.api_epoch(), self.name).map(|attempt| (ledger, attempt)));
         let api =
             (self.login.route() == Route::Api).then(|| ApiRetry { name: self.name, deadline: None, ledger: store.api_ledger(), epoch: self.login.api_epoch() });
@@ -576,6 +623,7 @@ impl Member<'_> {
             let planning = self.mode(set.mode) == "plan";
             let req = Request {
                 model: set.model,
+                service_tier: set.pace().tier(),
                 input: Input { instructions: self.instructions, items, rejected_images: image_retry.projected(self.rejected_images) },
                 tools: self.specs,
                 tool_choice: "auto",

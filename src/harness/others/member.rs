@@ -81,6 +81,7 @@ pub(crate) const FEATURES: Features = Features {
     turns_usage: true,
     efforts: Some(&["default"]),
     default_effort: Some("default"),
+    speed: None,
     catalog_ids: false,
 };
 
@@ -418,7 +419,7 @@ fn run(
                 own.model = m;
                 continue;
             }
-            Cmd::Effort(_) => continue,
+            Cmd::Effort(_) | Cmd::Speed(_) => continue,
             Cmd::Mode(m) => {
                 own.mode = m;
                 continue;

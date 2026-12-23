@@ -51,6 +51,8 @@ pub struct Launch<'a> {
     /// The member's model, else the group's.
     pub model: Option<&'a str>,
     pub effort: Option<&'a str>,
+    /// Its speed mode (/fast, /ultrafast); none: the standard speed.
+    pub speed: Option<Speed>,
     /// Its session or thread, to go on with.
     pub session: Option<&'a str>,
     /// The outside session it continues, as a copy.
@@ -69,6 +71,41 @@ pub struct Launch<'a> {
     /// The group's hub, for a member in collab's own process (OpenAI).
     pub hub: Option<&'a std::sync::Arc<crate::runtime::hub::Hub>>,
 }
+
+/// A member's speed mode: the same model, answering faster at a higher price.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Speed {
+    Fast,
+    Ultrafast,
+}
+
+impl Speed {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Fast => "fast",
+            Self::Ultrafast => "ultrafast",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        [Self::Fast, Self::Ultrafast].into_iter().find(|s| s.name() == name)
+    }
+}
+
+/// Why a member's model does not take a speed mode, as a sentence that
+/// says what to do.
+#[derive(Debug, PartialEq, Eq)]
+pub enum NoSpeed {
+    /// It has none: a mode that is on goes off.
+    No(String),
+    /// Collab cannot tell now: the mode does not go on, and one on stays.
+    Unknown(String),
+}
+
+/// Whether the model a member runs on, named without `Features::prefix`,
+/// takes a speed mode, and what the mode costs, as a clause; `api`: it pays
+/// the API, not a plan, and `context` is the tokens its context holds.
+pub type TakesSpeed = fn(model: &str, speed: Speed, api: bool, context: u64) -> Result<String, NoSpeed>;
 
 /// A member's program, started.
 pub struct Started {
@@ -135,6 +172,7 @@ const WRAPPER: Features = Features {
     turns_usage: false,
     efforts: None,
     default_effort: None,
+    speed: None,
     catalog_ids: false,
 };
 
@@ -350,6 +388,8 @@ pub struct Features {
     /// What its "default" effort means, as the member panels say it; none
     /// takes the panel's own words.
     pub default_effort: Option<&'static str>,
+    /// None: its program has no speed mode.
+    pub speed: Option<TakesSpeed>,
     /// Its program lists its models as a picker opens: a typed id of its
     /// `prefix` is accepted as it is, and the usage line offers no
     /// `prefix…` to type.
@@ -639,6 +679,11 @@ pub trait Harness: Send {
     fn set_model(&mut self, model: Option<&str>) -> io::Result<()>;
     /// Its effort from now; none: the program's own default.
     fn set_effort(&mut self, effort: Option<&str>) -> io::Result<()>;
+    /// Its speed mode from now; none: the standard speed. A program with no
+    /// `Features::speed` is never told one.
+    fn set_speed(&mut self, _speed: Option<Speed>) -> io::Result<()> {
+        Ok(())
+    }
     /// Its permission mode from now: plan, or out of it.
     fn set_mode(&mut self, mode: &str) -> io::Result<()>;
     /// Answers its permission request `request_id`.

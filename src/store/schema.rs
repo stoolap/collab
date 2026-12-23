@@ -168,6 +168,9 @@ const LATER: &[&str] = &[
     "ALTER TABLE tasks ADD COLUMN idle_wake INTEGER",
     // NULL identifies an older request made with a ChatGPT plan.
     "ALTER TABLE openai_requests ADD COLUMN api BOOLEAN",
+    // the speed the request was served at, as openai_accounting::Tier keeps
+    // it: fast, ultrafast_intro, ultrafast or other; NULL is standard
+    "ALTER TABLE openai_requests ADD COLUMN tier TEXT",
     "ALTER TABLE openai_prompts ADD COLUMN api BOOLEAN",
     // The service refused an MCP definition in this conversation.
     "ALTER TABLE openai_prompts ADD COLUMN mcp_refused BOOLEAN",

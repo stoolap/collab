@@ -450,6 +450,7 @@ mod tests {
             paths: &paths,
             model: Some("openai/gpt-5.4"),
             effort: None,
+            speed: None,
             session: None,
             origin: None,
             rewind_at: None,

@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 
 const PREFIX: &str = "openai-retention-backup-";
 const DAILY: &str = "SELECT name, DATE_TRUNC('day', at), model, COALESCE(api, false), input > 272000, COUNT(*), \
-    SUM(input), SUM(cached), SUM(output), SUM(CASE WHEN cached > input THEN input ELSE cached END) FROM openai_requests \
-    GROUP BY name, DATE_TRUNC('day', at), model, COALESCE(api, false), input > 272000";
+    SUM(input), SUM(cached), SUM(output), SUM(CASE WHEN cached > input THEN input ELSE cached END), tier FROM openai_requests \
+    GROUP BY name, DATE_TRUNC('day', at), model, COALESCE(api, false), input > 272000, tier";
 
 pub(super) fn verified(
     db: &Database,
@@ -92,7 +92,7 @@ fn daily(db: &Database) -> Result<BTreeMap<(String, At), Day>> {
         day.output += int(r, 8);
         if flag(r, 3) {
             let n = |i| u64::try_from(int(r, i)).unwrap_or_default();
-            day.spend.add(Estimate::count(text(r, 2), n(5), [n(6), n(9), n(8)], if flag(r, 4) { 272_001 } else { 0 }));
+            day.spend.add(Estimate::count_at(tier(r, 10), text(r, 2), n(5), [n(6), n(9), n(8)], if flag(r, 4) { 272_001 } else { 0 }));
         }
     }
     rows.error().map_or(Ok(totals), Err)

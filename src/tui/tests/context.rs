@@ -763,7 +763,7 @@ fn an_openai_member_s_tokens_add_only_its_session_s_new_requests() {
     (a.harness, a.session) = (harness::Kind::OpenAi, Some("s1".into()));
     let sent = |session: &'static str, input: u64| {
         move |s: &crate::store::Session| {
-            let usage = Usage { input, cached: 0, output: 1, reasoning: 0 };
+            let usage = Usage { input, cached: 0, output: 1, reasoning: 0, tier: None };
             let r = Request { name: "test", session, turn: 1, seq: 0, kind: "turn", model: "gpt-6-sol", effort: None };
             s.request_add(&r, &Ended { usage: &usage, status: Some(200), error: None, tries: 1, ms: 9 }).unwrap();
         }

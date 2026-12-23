@@ -980,6 +980,8 @@ fn new_file_rows_shot_fixture() {
 /// The Members window and /model picker of an eleven-member group with
 /// models of three providers and two of the user's endpoints, to shoot
 /// the same records in Tern and the web: members.jsonl and model.jsonl.
+/// The first member is in fast mode; web-main.jsonl and web-members.jsonl
+/// are the browser's own page, with its card and with the window.
 #[test]
 #[ignore = "export the Members window and /model records outside the worktree"]
 fn members_shot_fixture() {
@@ -996,19 +998,28 @@ fn members_shot_fixture() {
     for a in &mut app.agents[..4] {
         a.status = Status::Working;
     }
-    app.agents[0].model = Some("anthropic/claude-opus-5-5".into());
+    app.agents[0].model = Some("fable".into());
     app.agents[0].effort = Some("medium".into());
+    app.agents[0].speed = Some(crate::harness::Speed::Fast);
     // one model a provider, so the /model picker shows the endpoints' rows too
     app.picker.api_catalog = Some(vec!["gpt-6.3-astra".into()]);
     app.picker.external_models = Some(vec!["google/gemini-4-neon".into()]);
     app.read_others(home.path());
-    for (panel, name) in [(Panel::Members, "members"), (Panel::Model(0), "model")] {
-        app.panel = Some((panel, 0));
+    let save = |name: &str, log: &mut dyn FnMut(&Path) -> String| {
         let path = Path::new(&dir).join(format!("{name}.jsonl"));
         let _ = std::fs::remove_file(&path);
         // the surface stays open, so the player leaves the window on screen
-        let log: String = record(&path, &mut app).lines().filter(|l| !l.contains(r#""verb":"x""#)).map(|l| format!("{l}\n")).collect();
+        let log: String = log(&path).lines().filter(|l| !l.contains(r#""verb":"x""#)).map(|l| format!("{l}\n")).collect();
         std::fs::write(&path, log).unwrap();
+    };
+    for (panel, name) in [(Panel::Members, "members"), (Panel::Model(0), "model")] {
+        app.panel = Some((panel, 0));
+        save(name, &mut |path| record(path, &mut app));
+    }
+    (app.surface.browser, app.surface.cols) = (true, 150);
+    for (panel, name) in [(None, "web-main"), (Some((Panel::Members, 0)), "web-members")] {
+        app.panel = panel;
+        save(name, &mut |path| record_view(path, SurfaceOptions::inline(), app.view_for_web(None, Instant::now(), &[])));
     }
 }
 

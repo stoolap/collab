@@ -2783,6 +2783,7 @@ fn model_pickers_cost() {
             display_name: format!("GPT-6.{n} Sol"),
             window: Some(500_000),
             priority: None,
+            tiers: None,
         })
         .collect();
     std::fs::write(home.path().join("codex-models.json"), serde_json::to_vec(&models).unwrap()).unwrap();
@@ -2870,7 +2871,7 @@ fn a_sign_in_is_offered_only_when_none_lets_a_member_run() {
     assert_eq!(offered(&mut app), want(true), "none kept");
     sign_in_fake(home.path());
     let keep = || {
-        let sol = models::Model { slug: "gpt-6.2-sol".into(), display_name: "GPT-6.2 Sol".into(), window: None, priority: None };
+        let sol = models::Model { slug: "gpt-6.2-sol".into(), display_name: "GPT-6.2 Sol".into(), window: None, priority: None, tiers: None };
         std::fs::write(home.path().join(models::FILE), serde_json::to_vec(&[sol]).unwrap()).unwrap();
     };
     keep();
@@ -3065,7 +3066,7 @@ fn a_receipt_counts_the_turns_tokens_and_spend_where_known() {
     app.agents[0].session = Some("s1".into());
     let add = |app: &App, turn: i64, kind: &str, input: u64, cached: u64, output: u64| {
         let r = Request { name: "alice", session: "s1", turn, seq: 0, kind, model: "m", effort: None };
-        let usage = Usage { input, cached, output, reasoning: 0 };
+        let usage = Usage { input, cached, output, reasoning: 0, tier: None };
         app.hub.write(|s| s.request_add(&r, &Ended { usage: &usage, status: Some(200), error: None, tries: 1, ms: 1 })).unwrap();
     };
     // the requests are kept as the turn runs: `rows` before its end
@@ -3583,7 +3584,7 @@ fn help_opens_the_keys_panel() {
     let sections = keyed(layout, "sections")["c"].as_array().unwrap().iter().filter(|node| node["p"]["role"] == "collab.help.section").collect::<Vec<_>>();
     assert_eq!(
         sections.iter().map(|node| node["p"]["text"].as_str().unwrap()).collect::<Vec<_>>(),
-        ["Writing  9", "Panels  6", "A member asks  3", "Group  9", "Members  14", "Tasks  13", "Session  4", "Rules  5"]
+        ["Writing  9", "Panels  6", "A member asks  3", "Group  9", "Members  16", "Tasks  13", "Session  4", "Rules  5"]
     );
     assert_eq!(sections[0]["p"]["on"], true);
     let writing = keyed(layout, "detail0").to_string();
@@ -7497,7 +7498,7 @@ fn model_switches_a_members_model_from_a_picker() {
     assert!(!s.contains("openai/") && s.contains(r#"{"text":"opus","icon":"provider:anthropic"}"#), "{s}");
     // each named company/model, Claude Code's alias its id and its
     // version the label
-    assert!(s.contains(r#""id":"opus","label":"anthropic/claude-opus-5-5""#), "{s}");
+    assert!(s.contains(r#""id":"opus","label":"anthropic/claude-opus-5-6""#), "{s}");
     // a member's own version of the family names it; another company's
     // model that holds the alias does not
     let label = |app: &mut App, model: &str| {
@@ -7505,11 +7506,11 @@ fn model_switches_a_members_model_from_a_picker() {
         app.view().regions()[2].unwrap().child_nodes()[0].to_json().to_string()
     };
     app.agents[0].init = Some(Init::default());
-    assert!(label(&mut app, "team/opus-test").contains(r#""label":"anthropic/claude-opus-5-5""#));
-    assert!(label(&mut app, "claude-opus-5-6").contains(r#""label":"anthropic/claude-opus-5-6""#));
+    assert!(label(&mut app, "team/opus-test").contains(r#""label":"anthropic/claude-opus-5-6""#));
+    assert!(label(&mut app, "claude-opus-5-7").contains(r#""label":"anthropic/claude-opus-5-7""#));
     // nor an OpenAI member's of the same family's name (openai/claude-opus-custom)
     app.agents[0].harness = crate::harness::Kind::OpenAi;
-    assert!(label(&mut app, "claude-opus-custom").contains(r#""label":"anthropic/claude-opus-5-5""#));
+    assert!(label(&mut app, "claude-opus-custom").contains(r#""label":"anthropic/claude-opus-5-6""#));
     app.agents[0].harness = crate::harness::Kind::Claude;
     app.agents[0].init = None;
     // a switch: kept for its next process, said once
@@ -7547,7 +7548,7 @@ fn model_switches_a_members_model_from_a_picker() {
     assert!(tight["c"][0]["p"].get("truncate").is_none());
     app.agents[0].cache = Some((std::time::Instant::now(), Duration::from_secs(3600)));
     app.submit("/model @alice sonnet");
-    assert_eq!(runs(&app).unwrap()["c"][0]["p"]["text"], "claude-sonnet-5-5");
+    assert_eq!(runs(&app).unwrap()["c"][0]["p"]["text"], "claude-sonnet-5-6");
     assert!(app.agents[0].cache.is_none());
     // a Codex model by its name alone, as Claude's
     app.agents[0].init = None;
@@ -7613,11 +7614,23 @@ fn effort_sets_how_hard_a_member_thinks_from_a_picker() {
     app.agents[0].model = Some("opus".into());
     let card = tray_card(&app.agents[0], None, "").to_json().to_string();
     // an alias by its version before the member said it
-    assert!(card.contains(r#""text":"claude-opus-5-5""#) && card.contains(r#""level":"max""#) && !card.contains("opus · max"), "{card}");
+    assert!(card.contains(r#""text":"claude-opus-5-6""#) && card.contains(r#""level":"max""#) && !card.contains("opus · max"), "{card}");
     app.submit("/effort @alice default");
     assert_eq!(app.agents[0].effort, None);
     let picker = app.effort_picker(0).to_json().to_string();
     assert!(picker.contains(r#""id":"medium""#) && picker.contains(r#""id":"high""#), "{picker}");
+}
+
+#[test]
+fn fast_mode_shows_beside_the_effort_on_the_card_and_in_the_members_window() {
+    let mut app = app();
+    let shown = |app: &App| (tray_card(&app.agents[0], None, "").to_json().to_string(), app.members_picker().to_json().to_string());
+    let (card, window) = shown(&app);
+    assert!(!card.contains(r#""key":"speed""#) && !window.contains("fast"), "{card}\n{window}");
+    app.agents[0].speed = Some(crate::harness::Speed::Fast);
+    let (card, window) = shown(&app);
+    assert!(card.contains(r#""text":"fast","key":"speed","title":"fast mode""#), "{card}");
+    assert!(window.contains(r#""t":"fast""#), "{window}");
 }
 
 #[test]
@@ -9615,7 +9628,7 @@ fn a_restarted_openai_member_s_saved_share_renders_in_both_cards() {
     use crate::harness::openai::{models, responses::Usage};
     use crate::store::{Ended, Request};
     let home = tempfile::tempdir().unwrap();
-    let model = models::Model { slug: "gpt-6-sol".into(), display_name: "GPT-6 Sol".into(), window: Some(500_000), priority: None };
+    let model = models::Model { slug: "gpt-6-sol".into(), display_name: "GPT-6 Sol".into(), window: Some(500_000), priority: None, tiers: None };
     std::fs::write(home.path().join(models::FILE), serde_json::to_vec(&[model]).unwrap()).unwrap();
     models::HOME.set(Some(home.path().to_owned()));
     let before = App::offline(&["test"]);

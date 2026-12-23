@@ -169,6 +169,7 @@ test("the member card says what the member does in its head and parts the rest i
     ["add", `${member}.meta`, member, null, { id: `${member}.meta`, k: "row", c: [
       { id: `${member}.meta.runs`, k: "row", p: { title: "gpt-6.2-cedar" } },
       { id: `${member}.meta.effort`, k: "text", p: { level: "medium" } },
+      { id: `${member}.meta.speed`, k: "text", p: { text: "fast" } },
     ] }],
   ]);
   await userEvent.setup().click(cedar);
@@ -187,6 +188,7 @@ test("the member card says what the member does in its head and parts the rest i
   expect([...card.querySelectorAll(".cb-member-detail-heading")].map(el => el.textContent)).toEqual(["TaskStep 2/3", "Recent activity9 calls"]);
   expect(within(card).getByText("Compare the headers")).toBeTruthy();
   expect(card.querySelectorAll(".cb-member-effort i[data-lit]")).toHaveLength(3);
+  expect(within(card).getByText("Speed").closest(".cb-member-detail-row")?.textContent).toBe("Speedfast");
   expect(within(card).getByText("Thinking").hasAttribute("data-thinking")).toBe(true);
   expect(card.querySelector(".cb-member-detail-foot")?.textContent).toBe("collab/cedar · 2 ahead, 1 behind$12.40");
   expect(card.querySelector(".cb-member-branch > [aria-hidden='true'] svg")).not.toBeNull();

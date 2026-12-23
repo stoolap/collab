@@ -85,6 +85,7 @@ mod windows {
             paths: &paths,
             model: None,
             effort: None,
+            speed: None,
             session: None,
             origin: None,
             rewind_at: None,

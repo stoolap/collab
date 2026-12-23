@@ -901,6 +901,7 @@ fn antigravity_starts_and_loads_only_after_a_verified_hook() {
             paths: &paths,
             model: (case == "accept-edits" || moved).then_some("google/fixture-pro"),
             effort: (case == "accept-edits" || moved).then_some("low"),
+            speed: None,
             session: (matches!(case, "load" | "legacy" | "refuse-load" | "kept-commands" | "plan-resumed") || moved).then_some(SESSION),
             origin: None,
             rewind_at: None,

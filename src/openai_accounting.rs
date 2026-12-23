@@ -47,6 +47,68 @@ pub struct Usage {
     pub cached: u64,
     #[serde(rename = "output_tokens_details", default, deserialize_with = "reasoning")]
     pub reasoning: u64,
+    /// The speed the service served the response at, which sets its price:
+    /// from the response, not from its usage. None: it did not say.
+    #[serde(skip)]
+    pub tier: Option<Tier>,
+}
+
+/// A request's processing tier, as its `service_tier` names it. A fast
+/// request can come back standard, and is then billed standard
+/// (developers.openai.com/api/docs/guides/priority-processing).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tier {
+    Standard,
+    Fast,
+    /// Ultrafast at its first price, through February 28, 2027 Pacific.
+    UltrafastIntro,
+    /// Ultrafast at its price from March 1, 2027 Pacific.
+    Ultrafast,
+    /// One this collab does not know: no price.
+    Other,
+}
+
+impl Tier {
+    /// A `service_tier` by its name; `sent_at` gives it the price of its day.
+    pub fn named(name: &str) -> Self {
+        match name {
+            "default" => Self::Standard,
+            "priority" => Self::Fast,
+            "ultrafast" => Self::Ultrafast,
+            _ => Self::Other,
+        }
+    }
+
+    /// The tier of a request sent at `at`, not of one answered then.
+    pub fn sent_at(self, at: chrono::DateTime<chrono::Utc>) -> Self {
+        match self {
+            // March 1, 2027 00:00 PST
+            Self::Ultrafast if at.timestamp() < 1_803_888_000 => Self::UltrafastIntro,
+            tier => tier,
+        }
+    }
+
+    /// The `tier` column's word; none: standard, and every row from before
+    /// the column.
+    pub fn kept(self) -> Option<&'static str> {
+        match self {
+            Self::Standard => None,
+            Self::Fast => Some("fast"),
+            Self::UltrafastIntro => Some("ultrafast_intro"),
+            Self::Ultrafast => Some("ultrafast"),
+            Self::Other => Some("other"),
+        }
+    }
+
+    pub fn of_kept(word: Option<&str>) -> Self {
+        match word {
+            None => Self::Standard,
+            Some("fast") => Self::Fast,
+            Some("ultrafast_intro") => Self::UltrafastIntro,
+            Some("ultrafast") => Self::Ultrafast,
+            Some(_) => Self::Other,
+        }
+    }
 }
 
 fn cached<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
