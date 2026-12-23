@@ -2,6 +2,8 @@
 
 use std::sync::{Mutex, PoisonError};
 
+use objc2::{MainThreadMarker, sel};
+use objc2_app_kit::NSApplication;
 use tauri::menu::{AboutMetadata, HELP_SUBMENU_ID, MenuBuilder, MenuItem, Submenu, SubmenuBuilder, WINDOW_SUBMENU_ID};
 use tauri::{AppHandle, Manager, Webview, Wry};
 
@@ -21,6 +23,9 @@ const CONNECT_SSH: &str = "collab-menu-connect-ssh";
 const CLOSE_TAB: &str = "collab-menu-close-tab";
 const CLOSE_WINDOW: &str = "collab-menu-close-window";
 const STOP: &str = "collab-menu-stop-project";
+const UNDO: &str = "collab-menu-undo";
+const REDO: &str = "collab-menu-redo";
+const SELECT_ALL: &str = "collab-menu-select-all";
 
 pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
     let package = app.package_info();
@@ -53,7 +58,10 @@ pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
     let close_window = MenuItem::with_id(app, CLOSE_WINDOW, "Close Window", true, Some("Cmd+Shift+W"))?;
     let file =
         SubmenuBuilder::new(app, "File").items(&[&open_folder, &open_address, &connect_ssh]).separator().items(&[&close_tab, &close_window, &stop]).build()?;
-    let edit = SubmenuBuilder::new(app, "Edit").undo().redo().separator().cut().copy().paste().select_all().build()?;
+    let undo = MenuItem::with_id(app, UNDO, "Undo", true, Some("Cmd+Z"))?;
+    let redo = MenuItem::with_id(app, REDO, "Redo", true, Some("Cmd+Shift+Z"))?;
+    let select_all = MenuItem::with_id(app, SELECT_ALL, "Select All", true, Some("Cmd+A"))?;
+    let edit = SubmenuBuilder::new(app, "Edit").items(&[&undo, &redo]).separator().cut().copy().paste().item(&select_all).build()?;
     let view = SubmenuBuilder::new(app, "View").fullscreen_with_text("Enter Full Screen").build()?;
     let projects = MenuItem::with_id(app, PROJECTS, "Projects", true, None::<&str>)?;
     let previous = MenuItem::with_id(app, PREVIOUS, "Previous Project", false, Some("Cmd+Shift+P"))?;
@@ -90,6 +98,9 @@ pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
             OPEN_ADDRESS => return transport::open_start_action(app, StartAction::OpenAddress),
             CONNECT_SSH => return transport::open_start_action(app, StartAction::ConnectSsh),
             STOP => return confirm_stop(app),
+            UNDO => return Edit::Undo.apply(app),
+            REDO => return Edit::Redo.apply(app),
+            SELECT_ALL => return Edit::SelectAll.apply(app),
             HELP => crate::files::collab_help(),
             RELEASES => crate::files::collab_releases(),
             _ => return,
@@ -106,6 +117,36 @@ struct StopItem(MenuItem<Wry>);
 /// The tab in front, while the Collab window has the keyboard. A panel as About takes it.
 fn front(app: &AppHandle) -> Option<Webview> {
     tabs::front(app).filter(|page| page.window().is_focused().unwrap_or(false))
+}
+
+enum Edit {
+    Undo,
+    Redo,
+    SelectAll,
+}
+
+impl Edit {
+    fn apply(self, app: &AppHandle) {
+        let Some(main) = MainThreadMarker::new() else { return };
+        let native = NSApplication::sharedApplication(main);
+        let has_panel = native.modalWindow().is_some() || native.keyWindow().is_some_and(|key| key.attachedSheet().is_some());
+        if !has_panel && let Some(page) = front(app) {
+            let command = match self {
+                Self::Undo => "undo",
+                Self::Redo => "redo",
+                Self::SelectAll => "selectAll",
+            };
+            let _ = page.eval(format!("({})({command:?})", include_str!("../edit-menu.js")));
+        } else {
+            let action = match self {
+                Self::Undo => sel!(undo:),
+                Self::Redo => sel!(redo:),
+                Self::SelectAll => sel!(selectAll:),
+            };
+            // SAFETY: These are the predefined Edit menu selectors. AppKit finds their target in the active responder chain.
+            unsafe { native.sendAction_to_from(action, None, None) };
+        }
+    }
 }
 
 /// The running project whose tab the person sees.

@@ -589,6 +589,44 @@ function menuClipboard(box: HTMLElement, type: string) {
   return { canceled: event.defaultPrevented, setData };
 }
 
+test.each([false, true])("macOS Edit menu reaches the drawn composer (undo supported: %s)", undo => {
+  const source = readFileSync(`${process.env.COLLAB_WEB_RUST_SRC ?? "../src"}/../desktop/edit-menu.js`, "utf8");
+  const menu = new Function("action", `(${source})(action)`);
+  const mac = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  const view = mount(["send", "edit", ...(undo ? ["undo"] : [])], [composer]);
+  const expected = undo ? [{ ev: "undo", id: "draft", sf: "s" }] : [];
+  const field = document.createElement("input");
+  const previous = Object.getOwnPropertyDescriptor(document, "execCommand");
+  const native = vi.fn();
+  Object.defineProperty(document, "execCommand", { configurable: true, value: native });
+  document.body.append(field);
+  try {
+    view.frame([["focus", "draft"]]);
+    view.ime().focus();
+    act(() => { menu("selectAll"); });
+    expect(view.node("draft").querySelector(".cb-ed-sel")?.textContent).toBe(composer.p.text);
+    act(() => { menu("undo"); menu("redo"); });
+    expect(view.events()).toEqual(expected);
+    expect(view.ime().value).toBe("");
+    view.frame([["set", "draft", { text: "" }]]);
+    act(() => { menu("selectAll"); });
+    expect(view.node("draft").querySelector(".cb-ed-sel")).toBeNull();
+    expect(view.events()).toEqual(expected);
+    expect(native).not.toHaveBeenCalled();
+
+    field.focus();
+    for (const action of ["selectAll", "undo", "redo"]) menu(action);
+    expect(native.mock.calls).toEqual([["selectAll"], ["undo"], ["redo"]]);
+    expect(view.events()).toEqual(expected);
+  } finally {
+    view.done();
+    field.remove();
+    if (previous) Object.defineProperty(document, "execCommand", previous);
+    else Reflect.deleteProperty(document, "execCommand");
+    mac.mockRestore();
+  }
+});
+
 test.each(["copy", "cut"])("the Edit menu can %s a drawn selection without filling the key box", command => {
   const view = mount(["edit"], [{ id: "draft", k: "editor", p: { text: "abc" } }]);
   try {
