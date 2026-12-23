@@ -416,8 +416,191 @@ fn the_row_shows_the_state_of_each_project_and_ten_tabs_fit() {
              return [tab.right - close.right, close.top - tab.top, tab.bottom - close.bottom].every(room => Math.abs(room - 7) < 0.1) && close.width === 18
                 && [plus.left - tab.right, plus.top - tab.top, tab.bottom - plus.bottom].every(room => Math.abs(room - 4) < 0.1) && plus.width === 24; })()",
         );
+        // The front tab's name has the room of the others, although the tab has a close button.
+        row_shows(
+            app,
+            "ten-names",
+            "document.getElementById('all-tabs').hidden
+             && (([front, ...others]) => others.every(name => front.clientWidth >= name.clientWidth - 1))(
+                [...document.querySelectorAll('.tab[data-front] .tab-name, .tab:not([data-front]):not(:has(.tab-dot[hidden])) .tab-name')]
+                    .sort((a, b) => b.closest('.tab').hasAttribute('data-front') - a.closest('.tab').hasAttribute('data-front')))",
+        );
         screenshot(more.last().unwrap(), "tabs-ten", "true");
+
+        // In a small window the tabs do not fit, and the button at the row's end opens a menu of all projects.
+        let window = orders.window();
+        let wide = window.inner_size().unwrap();
+        window.set_size(tauri::PhysicalSize::new(720, 500)).unwrap();
+        row_shows(
+            app,
+            "tabs-overflow",
+            "(() => { const all = document.getElementById('all-tabs'), box = all.getBoundingClientRect(), front = document.querySelector('.tab[data-front]').getBoundingClientRect(), list = document.getElementById('tabs').getBoundingClientRect();
+             return !all.hidden && all.textContent === '10' && box.right <= innerWidth && innerWidth === 720 && front.left >= list.left && front.right <= list.right + 1; })()",
+        );
+        tabs::hide(&website);
+        row_shows(app, "nine-tabs", "document.getElementById('all-tabs').textContent === '9'");
+        press(app, "document.getElementById('all-tabs')");
+        let mut rows = Vec::new();
+        until(|| {
+            rows = popup(None);
+            !rows.is_empty()
+        });
+        let names: Vec<_> = rows.iter().map(|row| row.split(" — ").next().unwrap()).collect();
+        let longer: Vec<_> = (4..=10).map(|i| format!("a-longer-project-name-{i}")).collect();
+        let expected: Vec<_> = longer.iter().map(String::as_str).chain(["website", "", "Projects…", "Open Project…", "Connect over SSH…"]).collect();
+        assert_eq!(names, expected, "a project without a tab is not last");
+        if let Some(directory) = std::env::var_os("COLLAB_DESKTOP_SHOTS") {
+            screenshot_pixels(directory, "tabs-menu");
+        }
+        popup(Some(&rows[0]));
+        until(|| more[0].is_front());
+        window.set_size(wide).unwrap();
+        row_shows(app, "tabs-fit-again", "document.getElementById('all-tabs').hidden");
         more.iter().chain([&website]).for_each(|page| app.state::<Projects>().release(page));
+        app.exit(0);
+    });
+}
+
+/// The rows of the open menu. Choose the one named `pick`. The menu holds the main thread's turn, so this does not wait for one.
+fn popup(pick: Option<&str>) -> Vec<String> {
+    use gtk::prelude::*;
+    let (send, seen) = channel();
+    let pick = pick.map(str::to_owned);
+    gtk::glib::MainContext::default().invoke(move || {
+        let menu = gtk::Window::list_toplevels()
+            .into_iter()
+            .filter(WidgetExt::is_visible)
+            .filter_map(|window| window.downcast::<gtk::Window>().ok()?.child()?.downcast::<gtk::Menu>().ok())
+            .next();
+        let items: Vec<_> = menu.iter().flat_map(ContainerExt::children).filter_map(|item| item.downcast::<gtk::MenuItem>().ok()).collect();
+        let name = |item: &gtk::MenuItem| item.label().map(|name| name.replace('_', "")).unwrap_or_default();
+        send.send(items.iter().map(name).collect()).unwrap();
+        if let (Some(menu), Some(item)) = (menu, items.iter().find(|item| pick.as_ref() == Some(&name(item)))) {
+            menu.activate_item(item, true);
+        }
+    });
+    seen.recv_timeout(Duration::from_secs(5)).unwrap()
+}
+
+/// Press or release a key of the keyboard, given as its value and its place. GTK gets it as from the system.
+fn key(app: &tauri::AppHandle, (value, place): (gtk::gdk::keys::Key, u16), held: gtk::gdk::ModifierType, down: bool) {
+    let value = *value;
+    on_main(app, move |app| {
+        use gtk::gdk::{self, ffi};
+        use gtk::glib::translate::{IntoGlib, ToGlibPtr};
+        use gtk::prelude::*;
+        let window = app.get_window(tabs::window::LABEL).unwrap().gtk_window().unwrap().window().unwrap();
+        let mut event = gdk::Event::new(if down { gdk::EventType::KeyPress } else { gdk::EventType::KeyRelease });
+        event.set_device(window.display().default_seat().and_then(|seat| seat.keyboard()).as_ref());
+        let raw: *mut ffi::GdkEvent = event.to_glib_none().0;
+        // SAFETY: the event is a key event, and it owns the reference to its window.
+        unsafe {
+            let key = &mut (*raw).key;
+            key.window = window.to_glib_full();
+            (key.keyval, key.hardware_keycode, key.state) = (value, place, held.into_glib());
+        }
+        gtk::main_do_event(&mut event);
+    });
+}
+
+/// Every turn that was asked for before has run.
+fn settled(app: &tauri::AppHandle) {
+    let (send, ran) = channel();
+    tabs::later(app, move |_| send.send(()).unwrap());
+    ran.recv_timeout(Duration::from_secs(5)).unwrap();
+}
+
+#[test]
+fn only_a_key_of_the_person_changes_or_closes_a_tab() {
+    use gtk::gdk::{ModifierType, keys::Key, keys::constants as keys};
+    const ONE: (Key, u16) = (keys::_1, 10);
+    const TWO: (Key, u16) = (keys::_2, 11);
+    const THREE: (Key, u16) = (keys::_3, 12);
+    const NINE: (Key, u16) = (keys::_9, 18);
+    const TAB: (Key, u16) = (keys::Tab, 23);
+    const W: (Key, u16) = (keys::w, 25);
+    const SHIFT: (Key, u16) = (keys::Shift_L, 50);
+    run("lifecycle::tests::tab_cases::only_a_key_of_the_person_changes_or_closes_a_tab", 0, |app, start| {
+        const CTRL: ModifierType = ModifierType::CONTROL_MASK;
+        page_shows(start, "keys-start", "!document.getElementById('project-empty').hidden");
+        let (orders, _) = project(app, "orders");
+        let (website, _) = project(app, "website");
+        tabs::raise(start);
+        enter(start, &site(page));
+        let remote = opened(app);
+        until(|| list(app).is_none() && remote.is_front());
+        row_shows(app, "keys-row", "document.querySelectorAll('.tab').length === 3");
+        let press = |code, held| {
+            key(app, code, held, true);
+            key(app, code, held, false);
+        };
+
+        // The row is: the remote page in the place of the list, orders, website.
+        for (code, held, front) in [
+            (TWO, CTRL, &orders),
+            (THREE, CTRL, &website),
+            (TAB, CTRL, &remote),
+            ((keys::ISO_Left_Tab, TAB.1), CTRL | ModifierType::SHIFT_MASK, &website),
+            (ONE, CTRL, &remote),
+        ] {
+            press(code, held);
+            until(|| front.is_front());
+        }
+
+        // The page gets every other key, and none of a shortcut.
+        remote.eval("window.keys = []; addEventListener('keydown', event => window.keys.push(event.key))").unwrap();
+        page_shows(&remote, "keys-heard", "window.keys");
+        press(NINE, CTRL);
+        press(TWO, CTRL | ModifierType::MOD1_MASK);
+        press(TWO, ModifierType::MOD5_MASK);
+        press(TWO, ModifierType::empty());
+        page_shows(&remote, "keys-typed", "window.keys.filter(key => key === '2').length === 3 && !window.keys.includes('9')");
+        settled(app);
+        assert!(remote.is_front(), "AltGr or a plain digit changed the tab");
+
+        // A script and a navigation make no key of the system.
+        for page in [&remote, &orders] {
+            tabs::raise(page);
+            until(|| page.is_front());
+            page.eval(
+                "for (const [key, code, keyCode] of [['2', 'Digit2', 50], ['3', 'Digit3', 51], ['Tab', 'Tab', 9], ['w', 'KeyW', 87]])
+                    for (const kind of ['keydown', 'keypress', 'keyup'])
+                        for (const target of [document.body, window])
+                            target.dispatchEvent(new KeyboardEvent(kind, { key, code, keyCode, which: keyCode, ctrlKey: true, bubbles: true, cancelable: true }));
+                window.close(); location.href = 'collab-tab://close'; window.scripted = true;",
+            )
+            .unwrap();
+            page_shows(page, "keys-scripted", "window.scripted");
+            settled(app);
+            assert!(page.is_front() && tabs::order(app).len() == 3, "a script changed the tabs");
+        }
+
+        // A held key acts once, also when another key goes down and up. Its release makes the next press a new one.
+        let hold = |code| {
+            for _ in 0..3 {
+                key(app, code, CTRL, true);
+                key(app, SHIFT, CTRL, true);
+                key(app, SHIFT, CTRL | ModifierType::SHIFT_MASK, false);
+            }
+        };
+        tabs::raise(&remote);
+        until(|| remote.is_front());
+        hold(TAB);
+        until(|| orders.is_front());
+        settled(app);
+        assert!(orders.is_front(), "a held key went on to the next tab");
+        key(app, TAB, CTRL, false);
+        press(ONE, CTRL);
+        until(|| remote.is_front());
+        hold(W);
+        until(|| addresses(app).is_empty());
+        settled(app);
+        assert!(tabs::order(app).len() == 2 && !project_dialog(app, CLOSE_TITLE, None), "a held key closed two tabs");
+        key(app, W, CTRL, false);
+        press(W, CTRL);
+        until(|| warning_dialog(app, CANCEL));
+        app.state::<Projects>().release(&orders);
+        app.state::<Projects>().release(&website);
         app.exit(0);
     });
 }

@@ -18,6 +18,7 @@ use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, PhysicalPosition, 
 use crate::projects::{ADDRESS, Projects};
 use crate::{notices::Notifications, remote, transport};
 
+pub(crate) mod keys;
 mod marks;
 pub(crate) mod window;
 use marks::{Dot, Marks};
@@ -171,12 +172,22 @@ pub(crate) fn add(app: &AppHandle, title: &str, builder: WebviewBuilder<Wry>, la
     match view {
         Ok(view) => {
             put_away(&view);
+            #[cfg(windows)]
+            read_keys(&view);
             Ok(view)
         }
         Err(error) => {
             app.state::<Tabs>().state().pages.remove(label);
             Err(error)
         }
+    }
+}
+
+/// Without the shortcuts the row still works with the mouse.
+#[cfg(windows)]
+fn read_keys(page: &Webview) {
+    if let Err(error) = keys::listen(page) {
+        eprintln!("Could not read the tab shortcuts of a Collab page: {error}");
     }
 }
 
@@ -204,6 +215,11 @@ pub(crate) fn front(app: &AppHandle) -> Option<Webview> {
 
 pub(crate) fn in_row(page: &Webview) -> bool {
     page.state::<Tabs>().state().row.iter().any(|tab| tab == page.label())
+}
+
+/// The labels of the tabs, in the order of the row.
+pub(crate) fn order(app: &AppHandle) -> Vec<String> {
+    app.state::<Tabs>().state().row.clone()
 }
 
 /// Whether `page` is the only tab.
@@ -532,13 +548,20 @@ fn on_main(page: &Webview, act: impl FnOnce(&Webview) + Send + 'static) {
 fn draw(app: &AppHandle) {
     let Some(row) = app.get_webview(ROW) else { return };
     let contents = contents(app);
-    {
+    let _moved = {
         let shared = app.state::<Tabs>();
         let mut state = shared.state();
         if state.drawn == contents {
             return;
         }
+        let moved = !state.drawn.rows.iter().map(|tab| &tab.label).eq(contents.rows.iter().map(|tab| &tab.label));
         state.drawn.clone_from(&contents);
+        moved
+    };
+    // The menus have the order of the row.
+    #[cfg(not(target_os = "linux"))]
+    if _moved {
+        Notifications::projects_changed(app);
     }
     // A row that still loads asks for the list itself.
     let _ = row.eval(format!("window.collabTabs?.({})", serde_json::json!(contents)));

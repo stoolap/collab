@@ -10,11 +10,14 @@ use tauri::{AppHandle, Manager, Webview, Wry};
 use crate::lifecycle::{DialogChoice, STOP_DETAIL, close_dialog};
 use crate::projects::Projects;
 use crate::recent::{Active, Status};
+use crate::tabs::keys::Shortcut;
 use crate::transport::{self, StartAction};
 use crate::{switcher, tabs};
 
 const PROJECTS: &str = "collab-menu-projects";
 const PREVIOUS: &str = "collab-menu-previous-project";
+const PREVIOUS_TAB: &str = "collab-menu-previous-tab";
+const NEXT_TAB: &str = "collab-menu-next-tab";
 const HELP: &str = "collab-menu-help";
 const RELEASES: &str = "collab-menu-releases";
 const OPEN_FOLDER: &str = "collab-menu-open-folder";
@@ -63,16 +66,17 @@ pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
     let select_all = MenuItem::with_id(app, SELECT_ALL, "Select All", true, Some("Cmd+A"))?;
     let edit = SubmenuBuilder::new(app, "Edit").items(&[&undo, &redo]).separator().cut().copy().paste().item(&select_all).build()?;
     let view = SubmenuBuilder::new(app, "View").fullscreen_with_text("Enter Full Screen").build()?;
-    let projects = MenuItem::with_id(app, PROJECTS, "Projects", true, None::<&str>)?;
     let previous = MenuItem::with_id(app, PREVIOUS, "Previous Project", false, Some("Cmd+Shift+P"))?;
+    let steps = [
+        MenuItem::with_id(app, PREVIOUS_TAB, "Previous Tab", false, Some("Cmd+Shift+["))?,
+        MenuItem::with_id(app, NEXT_TAB, "Next Tab", false, Some("Cmd+Shift+]"))?,
+    ];
     // Keep registration for AppKit's window placement actions.
     let window = SubmenuBuilder::with_id(app, WINDOW_SUBMENU_ID, "Window")
-        .item(&previous)
+        .items(&[&previous, &steps[0], &steps[1]])
         .separator()
         .minimize()
         .maximize_with_text("Zoom")
-        .separator()
-        .item(&projects)
         .separator()
         .bring_all_to_front()
         .build()?;
@@ -81,12 +85,12 @@ pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
     // Tauri registers this ID with AppKit so the menu has a command search field.
     let help = SubmenuBuilder::with_id(app, HELP_SUBMENU_ID, "Help").item(&documentation).separator().item(&releases).build()?;
     app.set_menu(MenuBuilder::new(app).items(&[&application, &file, &edit, &view, &window, &help]).build()?)?;
-    app.manage(WindowMenu { window, previous, shown: Mutex::default(), history: Mutex::default() });
+    app.manage(WindowMenu { window, previous, steps, shown: Mutex::default(), history: Mutex::default() });
     app.manage(StopItem(stop));
     app.on_menu_event(|app, event| {
         let result = match event.id().as_ref() {
             PROJECTS => return crate::show_projects(app),
-            CLOSE_TAB => return front(app).iter().for_each(Projects::close_tab),
+            CLOSE_TAB => return on_tabs(app, Shortcut::Close),
             CLOSE_WINDOW => {
                 if front(app).is_some() {
                     app.state::<Projects>().close_window(app);
@@ -94,6 +98,8 @@ pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
                 return;
             }
             PREVIOUS => return previous_project(app),
+            PREVIOUS_TAB => return on_tabs(app, Shortcut::Previous),
+            NEXT_TAB => return on_tabs(app, Shortcut::Next),
             OPEN_FOLDER => return transport::open_start_action(app, StartAction::OpenProject),
             OPEN_ADDRESS => return transport::open_start_action(app, StartAction::OpenAddress),
             CONNECT_SSH => return transport::open_start_action(app, StartAction::ConnectSsh),
@@ -110,6 +116,12 @@ pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
         }
     });
     Ok(())
+}
+
+fn on_tabs(app: &AppHandle, shortcut: Shortcut) {
+    if front(app).is_some() {
+        shortcut.run(app);
+    }
 }
 
 struct StopItem(MenuItem<Wry>);
@@ -186,15 +198,32 @@ fn confirm_stop(app: &AppHandle) {
 struct WindowMenu {
     window: Submenu<Wry>,
     previous: MenuItem<Wry>,
-    shown: Mutex<Vec<(String, String)>>,
+    /// The previous and the next tab.
+    steps: [MenuItem<Wry>; 2],
+    shown: Mutex<Vec<Row>>,
     history: Mutex<Vec<String>>,
+}
+
+/// A row at the start of the Window menu.
+#[derive(PartialEq, Eq)]
+struct Row {
+    id: String,
+    text: String,
+    /// The place of its tab. A project without a tab has none.
+    tab: Option<usize>,
 }
 
 pub(crate) fn refresh(app: &AppHandle, rows: &[(String, String)]) -> tauri::Result<()> {
     refresh_stop(app);
     let Some(menu) = app.try_state::<WindowMenu>() else { return Ok(()) };
+    let order = tabs::order(app);
+    let place = |label: &str| order.iter().position(|tab| tab == label);
+    let mut wanted: Vec<_> = rows.iter().map(|(label, text)| Row { id: switcher::row_id(label), text: text.clone(), tab: place(label) }).collect();
+    let list = app.state::<Projects>().chooser(app).and_then(|list| place(list.label()));
+    wanted.push(Row { id: PROJECTS.to_owned(), text: "Projects".to_owned(), tab: list });
+    wanted.sort_by_key(|row| row.tab.unwrap_or(usize::MAX));
     let mut shown = menu.shown.lock().unwrap_or_else(PoisonError::into_inner);
-    if shown.as_slice() == rows {
+    if *shown == wanted {
         return Ok(());
     }
     // Keep the Collab rows at the start. AppKit can add its own items among the placement actions.
@@ -202,11 +231,13 @@ pub(crate) fn refresh(app: &AppHandle, rows: &[(String, String)]) -> tauri::Resu
         menu.window.remove_at(0)?;
         shown.remove(0);
     }
-    for (index, (label, text)) in rows.iter().enumerate() {
-        let key = (index < 9).then(|| format!("Cmd+{}", index + 1));
-        menu.window.insert(&MenuItem::with_id(app, switcher::row_id(label), text, true, key.as_deref())?, index)?;
-        shown.push((label.clone(), text.clone()));
+    // Tauri cannot take a key from an item, so each change makes the rows again.
+    for (index, row) in wanted.into_iter().enumerate() {
+        let key = row.tab.filter(|place| *place < 9).map(|place| format!("Cmd+{}", place + 1));
+        menu.window.insert(&MenuItem::with_id(app, &row.id, &row.text, true, key.as_deref())?, index)?;
+        shown.push(row);
     }
+    menu.steps.iter().try_for_each(|step| step.set_enabled(order.len() > 1))?;
     menu.previous.set_enabled(rows.len() > 1)
 }
 
@@ -235,7 +266,7 @@ fn previous_project(app: &AppHandle) {
         history
             .iter()
             .filter(|label| front.as_ref().is_none_or(|front| front.label() != label.as_str()))
-            .find(|label| shown.iter().any(|(open, _)| open == *label))
+            .find(|label| shown.iter().any(|row| row.id == switcher::row_id(label)))
             .cloned()
     };
     if let Some(label) = label {

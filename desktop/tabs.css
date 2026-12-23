@@ -31,7 +31,7 @@
   flex: 0 1 auto;
   /* The list takes its width from this. A flex basis does not count there. */
   width: 210px;
-  min-width: 60px;
+  min-width: 84px;
   height: var(--tab-height);
   background: linear-gradient(var(--divider) 0 0) 100% 50% / 1px 16px no-repeat;
   color: var(--theme-muted);
@@ -40,6 +40,8 @@
 .tab:hover, .tab:has(+ :is([data-front], :hover)) { --divider: transparent; }
 .tab:not([data-front]) > [role="tab"]:hover { background: var(--theme-hover-fill); }
 .tab[data-front] {
+  /* The close button takes 32px of it, and the name is bold. */
+  min-width: 124px;
   border-radius: 8px 8px 0 0;
   background: var(--front);
   color: var(--theme-text);
@@ -125,3 +127,25 @@
 .tab-close { --room: 7px; --turn: 45deg; --line: 9.8px; }
 #new-tab { --room: 4px; --turn: 0deg; --line: 10px; }
 #drag { flex: 1; align-self: stretch; min-width: 24px; }
+#all-tabs {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--theme-space-8);
+  height: calc(var(--tab-height) - 8px);
+  margin: 4px;
+  padding: 0 var(--theme-space-8);
+  border-radius: 6px;
+  color: var(--theme-muted);
+}
+#all-tabs[hidden] { display: none; }
+#all-tabs:hover { background: var(--theme-hover-fill); color: var(--theme-text); }
+#all-tabs::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  margin-top: -4px;
+  border: solid;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}

@@ -94,7 +94,12 @@ fn build(app: &AppHandle) -> tauri::Result<Window> {
     let window = WindowBuilder::from_config(app, &config)?.build()?;
     let row = super::add_row(&window, &config)?;
     #[cfg(target_os = "linux")]
-    pin_row(&row)?;
+    {
+        pin_row(&row)?;
+        super::keys::listen(&window)?;
+    }
+    #[cfg(windows)]
+    super::read_keys(&row);
     #[cfg(not(target_os = "linux"))]
     {
         #[cfg(target_os = "macos")]

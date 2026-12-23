@@ -433,7 +433,19 @@ The desktop app has one window with a tab for each open project and remote
 group. **+** opens the start screen in its own tab. When you close the tab
 of a project, the app asks whether to keep the project running. When you
 close the window, it asks once for all running projects. A dot on a tab
-shows that members work, or that the project waits for you.
+shows that members work, or that the project waits for you. If the tabs do
+not fit, the button at the end of the row opens a list of all projects.
+
+| Tab shortcut | macOS | Windows and Linux |
+|---|---|---|
+| tab 1 to 9 | ⌘1 … ⌘9 | Ctrl+1 … Ctrl+9 |
+| next tab | ⇧⌘] | Ctrl+Tab |
+| previous tab | ⇧⌘[ | Ctrl+Shift+Tab |
+| close the tab | ⌘W | Ctrl+W |
+| last project you used | ⇧⌘P | |
+
+The app keeps these keys: in the desktop app, Ctrl+W does not delete a word
+as it does in a terminal.
 
 The desktop app connects to a group on a remote host by itself. The host
 needs Collab 0.9.0 or later and a running group, for example from

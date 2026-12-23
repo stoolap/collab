@@ -149,10 +149,10 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
     tabs::hide(&first);
     until(|| !first.is_visible().unwrap());
     crate::switcher::raise(app, second.label());
-    assert_eq!(order(), [first.label(), second.label()], "a project without a tab keeps its position");
+    assert_eq!(order(), [second.label(), first.label()], "a project without a tab is not last");
     crate::switcher::raise(app, first.label());
     until(|| first.is_front());
-    assert_eq!(order(), [first.label(), second.label()]);
+    assert_eq!(order(), [second.label(), first.label()], "the rows do not follow the tabs");
     crate::switcher::raise(app, "project-999999");
     // The page opens a new channel when it comes back.
     until(|| {
@@ -168,7 +168,7 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
     for name in ["Paper \"Kite\"", "Kite 2", folders[0].as_str()] {
         submit(&first, &format!("/rename {}", if name == folders[0] { "-" } else { name }));
         let names = [name.to_owned(), folders[1].clone()];
-        until(|| shown() == (names.clone(), names.to_vec()));
+        until(|| shown() == (names.clone(), names.iter().rev().cloned().collect()));
         assert_eq!(first.window().title().unwrap(), name, "the window has the name of the tab in front");
         // The first project came back as the last tab.
         row_shows(app, &format!("row-{}", name.len()), &format!("NAMES === {}", serde_json::json!(format!("{}|{name}", folders[1]))));

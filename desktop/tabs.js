@@ -1,5 +1,6 @@
 // The row only draws what the app sends. No project page gets this list.
 const list = document.getElementById("tabs");
+const all = document.getElementById("all-tabs");
 const invoke = (command, args) => window.__TAURI_INTERNALS__.invoke(command, args).catch(console.error);
 const STATES = { waiting: "waiting for you", finished: "task finished", working: "working", notice: "new notification", lost: "disconnected" };
 /** The elements of each tab, by its label. A tab keeps them, so a redraw cannot end a press. */
@@ -96,10 +97,25 @@ window.collabTabs = snapshot => {
       tab.dataset.arrival = row.dot;
     }
     parts.arrival = row.arrival;
-    if (row.front) tab.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   });
+  fit();
 };
 
+/** Show the button of the menu while the narrowest tabs need more room than the row has. */
+function fit() {
+  // The list gets the button's room, and the 8px of its margins, back when the button goes.
+  const full = list.scrollWidth > list.clientWidth + (all.hidden ? 0 : all.offsetWidth + 8);
+  all.hidden = !full;
+  if (full) {
+    all.textContent = shown.size;
+    all.setAttribute("aria-label", `All projects, ${shown.size} tabs`);
+  }
+  list.querySelector("[data-front]")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+}
+
+addEventListener("resize", fit);
+all.addEventListener("mousedown", event => event.preventDefault());
+all.addEventListener("click", () => invoke("tab_menu", { left: all.getBoundingClientRect().left }));
 onPress(document.getElementById("new-tab"), () => invoke("tab_new"));
 // The app can draw a newer list before this answer comes.
 invoke("tab_list").then(snapshot => { if (!drawn && snapshot) window.collabTabs(snapshot); });

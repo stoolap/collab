@@ -3,7 +3,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use tauri::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
-use tauri::{AppHandle, Manager, Webview};
+use tauri::{AppHandle, LogicalPosition, Manager, Webview};
 
 use crate::{projects::Projects, remote, tabs, transport};
 
@@ -19,26 +19,27 @@ pub(crate) fn row_id(label: &str) -> String {
     format!("{ROW}{label}")
 }
 
-/// The menu of every open project, for the tab row only.
+/// The menu of every open project, for the tab row only. It opens below the row, `left` from its start.
 #[tauri::command]
-pub(crate) fn tab_menu(window: Webview) -> Result<(), String> {
+pub(crate) fn tab_menu(window: Webview, left: f64) -> Result<(), &'static str> {
     tabs::authorize(&window)?;
     let row = window.clone();
-    window
-        .run_on_main_thread(move || {
-            if let Err(error) = popup(&row) {
-                eprintln!("Could not show the Collab project menu: {error}");
-            }
-        })
-        .map_err(|error| error.to_string())
+    // The menu holds its turn until it closes, so it is not inside the row's own command.
+    tabs::later(window.app_handle(), move |_| {
+        if let Err(error) = popup(&row, left) {
+            eprintln!("Could not show the Collab project menu: {error}");
+        }
+    });
+    Ok(())
 }
 
-fn popup(row: &Webview) -> tauri::Result<()> {
+fn popup(row: &Webview, left: f64) -> tauri::Result<()> {
     let showing = row.state::<Switcher>();
     if row.state::<Projects>().quitting() || showing.0.swap(true, Ordering::Relaxed) {
         return Ok(());
     }
-    let result = menu(row.app_handle()).and_then(|menu| row.window().popup_menu(&menu));
+    let place = LogicalPosition::new(left, tabs::HEIGHT);
+    let result = menu(row.app_handle()).and_then(|menu| row.window().popup_menu_at(&menu, place));
     showing.0.store(false, Ordering::Relaxed);
     result
 }
@@ -77,6 +78,7 @@ pub(crate) fn selected(app: &AppHandle, event: MenuEvent) {
     }
 }
 
+/// The open projects in the order of the tab row, then the running ones without a tab.
 pub(crate) fn rows(app: &AppHandle) -> Vec<(String, String)> {
     let projects = app.state::<Projects>();
     let local = projects.claimed().into_iter().filter_map(|(_, label)| {
@@ -93,7 +95,7 @@ pub(crate) fn rows(app: &AppHandle) -> Vec<(String, String)> {
         Some((label, menu_text(&name, status)))
     });
     let mut rows: Vec<_> = local.chain(address).chain(ssh).collect();
-    by_opening(&mut rows);
+    by_place(&mut rows, &tabs::order(app));
     rows
 }
 
@@ -102,9 +104,10 @@ fn menu_text(title: &str, status: &str) -> String {
     format!("{title} — {status}")
 }
 
-fn by_opening(rows: &mut [(String, String)]) {
-    // Projects assigns the sequence before it creates a local or remote page.
-    rows.sort_unstable_by_key(|(label, _)| label.rsplit_once('-').and_then(|(_, number)| number.parse::<u64>().ok()).unwrap_or(u64::MAX));
+fn by_place(rows: &mut [(String, String)], order: &[String]) {
+    // Projects assigns the number before it creates a local or remote page.
+    let opened = |label: &str| label.rsplit_once('-').and_then(|(_, number)| number.parse::<u64>().ok()).unwrap_or(u64::MAX);
+    rows.sort_unstable_by_key(|(label, _)| (order.iter().position(|tab| tab == label).unwrap_or(usize::MAX), opened(label)));
 }
 
 pub(crate) fn raise(app: &AppHandle, label: &str) {
@@ -124,14 +127,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn state_text_does_not_reorder_the_open_windows() {
-        let mut rows =
-            [("address-10", "Connected"), ("project-5", "2 waiting"), ("address-3", "Open")].map(|(label, text)| (label.to_owned(), text.to_owned()));
-        by_opening(&mut rows);
-        assert_eq!(rows.each_ref().map(|row| row.0.as_str()), ["address-3", "project-5", "address-10"]);
-        rows[1].1 = "Running".into();
-        by_opening(&mut rows);
-        assert_eq!(rows.each_ref().map(|row| row.0.as_str()), ["address-3", "project-5", "address-10"]);
+    fn the_rows_follow_the_tabs_and_a_project_without_a_tab_goes_last() {
+        let mut rows = ["address-10", "project-5", "address-3", "project-4"].map(|label| (label.to_owned(), "Open".to_owned()));
+        by_place(&mut rows, &["project-5", "list-1", "address-3"].map(String::from));
+        assert_eq!(rows.each_ref().map(|row| row.0.as_str()), ["project-5", "address-3", "project-4", "address-10"]);
+        rows[0].1 = "2 waiting".into();
+        by_place(&mut rows, &[]);
+        assert_eq!(rows.each_ref().map(|row| row.0.as_str()), ["address-3", "project-4", "project-5", "address-10"]);
     }
 
     #[test]
