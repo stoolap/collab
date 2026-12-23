@@ -47,6 +47,32 @@ test("one request goes at a time, and of those that wait only the last goes", ()
   assert.equal(sent.length, 2);
 });
 
+test("a working value waits behind the notice and only the latest waiting value goes", () => {
+  const { window, sent, answer } = page();
+  const working = detail => window.dispatchEvent(Object.assign(new Event("collab-working"), { detail }));
+  working("1");
+  window.dispatchEvent(new Event("collab-working"));
+  assert.deepEqual(sent, []);
+  working(true);
+  const note = new window.Notification("Keeps its turn");
+  working(true);
+  working(false);
+  assert.deepEqual(sent, ["collab-notice://working/?on=1"]);
+  answer(false);
+  note.close();
+  working(true);
+  working(false);
+  answer(true);
+  answer(false);
+  answer(false);
+  assert.deepEqual(sent, [
+    "collab-notice://working/?on=1",
+    "collab-notice://show/?title=Keeps+its+turn&body=",
+    "collab-notice://close/",
+    "collab-notice://working/?on=0",
+  ]);
+});
+
 test("a click runs only the handler of the notification that the system shows", () => {
   const { window, answer } = page();
   const clicks = [];

@@ -97,15 +97,19 @@ impl Notifications {
         }
         let Some(window) = tabs::page(app, label) else { return };
         let mut shown = false;
-        if let Some(request) = Request::read(url) {
-            let state = app.state::<Self>();
-            let focused = tabs::in_front(&window);
-            let changes = state.notices.lock().unwrap_or_else(PoisonError::into_inner).page(label, site, focused, Instant::now(), request);
-            shown = !changes.show.is_empty();
-            if shown {
-                tabs::remote_notice(&window);
+        match Request::read(url) {
+            Some(Request::Working(on)) => tabs::remote_working(&window, on),
+            Some(request) => {
+                let state = app.state::<Self>();
+                let focused = tabs::in_front(&window);
+                let changes = state.notices.lock().unwrap_or_else(PoisonError::into_inner).page(label, site, focused, Instant::now(), request);
+                shown = !changes.show.is_empty();
+                if shown {
+                    tabs::remote_notice(&window);
+                }
+                state.apply(app, changes);
             }
-            state.apply(app, changes);
+            None => {}
         }
         // The page sends its next request only after this answer. Never put text of the page in this script.
         let _ = window.eval(if shown { "window.__collabNoticeAnswer?.(true)" } else { "window.__collabNoticeAnswer?.(false)" });
@@ -352,11 +356,12 @@ impl Notices {
 
     /// A page's notice never counts toward the badge.
     fn page(&mut self, label: &str, site: &str, focused: bool, now: Instant, request: Request) -> Changes {
-        let page = self.pages.entry(label.to_owned()).or_default();
         let text = match request {
             Request::Show(text) if !focused => Some(text),
+            Request::Working(_) => return Changes::default(),
             _ => None,
         };
+        let page = self.pages.entry(label.to_owned()).or_default();
         if text.is_some() && !page.admit(now) {
             // Over the limit the last notice stays: its click still raises the window.
             return Changes::default();

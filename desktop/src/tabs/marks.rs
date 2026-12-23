@@ -81,7 +81,14 @@ impl Marks {
         arrival
     }
 
+    pub fn remote_working(&mut self, on: bool) -> bool {
+        let before = self.dot();
+        self.working = on && !self.lost;
+        before != self.dot()
+    }
+
     pub fn disconnect(&mut self) -> bool {
+        self.working = false;
         !std::mem::replace(&mut self.lost, true)
     }
 
@@ -193,5 +200,36 @@ mod tests {
         marks.remote(true);
         marks.open();
         assert_eq!((marks.dot(), marks.arrival), (Some(Dot::Lost), 2));
+    }
+
+    #[test]
+    fn remote_working_neither_arrives_nor_hides_a_higher_mark() {
+        let mut marks = Marks::default();
+        assert!(marks.remote_working(true));
+        assert!(!marks.remote_working(true));
+        assert_eq!((marks.dot(), marks.arrival), (Some(Dot::Working), 0));
+        assert!(marks.remote_working(false));
+        assert!(!marks.remote_working(false));
+        assert_eq!(marks.dot(), None);
+
+        let waiting = Waiting { kind: WaitKind::Question, key: 1, member: String::new(), text: String::new() };
+        let fail = FailedMember { serial: 1, member: "member".into() };
+        marks.finish(true);
+        assert!(!marks.remote_working(true));
+        assert_eq!(marks.dot(), Some(Dot::Finished));
+        marks.local(false, false, &[waiting], &[]);
+        assert!(!marks.remote_working(true));
+        assert_eq!(marks.dot(), Some(Dot::Waiting));
+        marks.local(false, false, &[], &[fail]);
+        assert!(!marks.remote_working(true));
+        assert_eq!(marks.dot(), Some(Dot::Failed));
+        assert!(marks.remote(true));
+        assert!(!marks.remote_working(false));
+        assert!(!marks.remote_working(true));
+        assert_eq!(marks.dot(), Some(Dot::Notice));
+        assert!(marks.disconnect());
+        assert!(!marks.remote_working(true));
+        assert!(!marks.working);
+        assert_eq!(marks.dot(), Some(Dot::Lost));
     }
 }

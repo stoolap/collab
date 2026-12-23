@@ -13,6 +13,8 @@
   let asked;
   /** @type {NoticeRequest | undefined} */
   let next;
+  /** @type {boolean | undefined} */
+  let nextWorking;
   let sending = false;
   let leaving = false;
 
@@ -38,6 +40,14 @@
     window.location.href = request.address;
     sending = false;
   };
+
+  /** @param {boolean} on */
+  const sendWorking = on => send({ address: on ? "collab-notice://working/?on=1" : "collab-notice://working/?on=0" });
+  window.addEventListener("collab-working", event => {
+    if (!("detail" in event) || typeof event.detail !== "boolean") return;
+    if (asked) nextWorking = event.detail;
+    else sendWorking(event.detail);
+  });
 
   // The address page uses this shim in place of the browser's notification object.
   window.Notification = /** @type {typeof Notification} */ (/** @type {unknown} */ (class {
@@ -66,6 +76,11 @@
     const request = next;
     next = undefined;
     if (request) send(request);
+    else if (nextWorking !== undefined) {
+      const on = nextWorking;
+      nextWorking = undefined;
+      sendWorking(on);
+    }
   } });
 
   // The app calls this after a click on the notification.

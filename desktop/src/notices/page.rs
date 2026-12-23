@@ -18,6 +18,7 @@ const PER_MINUTE: usize = 6;
 pub(crate) enum Request {
     Show(String),
     Close,
+    Working(bool),
 }
 
 impl Request {
@@ -30,6 +31,11 @@ impl Request {
                 (!text.is_empty()).then_some(Self::Show(text))
             }
             "close" => Some(Self::Close),
+            "working" => match url.as_str() {
+                "collab-notice://working/?on=1" => Some(Self::Working(true)),
+                "collab-notice://working/?on=0" => Some(Self::Working(false)),
+                _ => None,
+            },
             _ => None,
         }
     }
@@ -93,6 +99,25 @@ mod tests {
             "collab-notice://show/",
             "collab-notice://show/?title=&body=%20",
             "collab-notice://show/?x=a",
+        ] {
+            assert_eq!(read(address), None, "{address}");
+        }
+    }
+
+    #[test]
+    fn working_takes_only_the_two_status_addresses() {
+        assert_eq!(read("collab-notice://working/?on=1"), Some(Request::Working(true)));
+        assert_eq!(read("collab-notice://working/?on=0"), Some(Request::Working(false)));
+        for address in [
+            "https://working/?on=1",
+            "collab-notice://working/elsewhere?on=1",
+            "collab-notice://working/?on=true",
+            "collab-notice://working/?on=1&on=0",
+            "collab-notice://working/?on=%31",
+            "collab-notice://working/?on=1&label=other",
+            "collab-notice://working/?on=1#hash",
+            "collab-notice://account@working/?on=1",
+            "collab-notice://working:1/?on=1",
         ] {
             assert_eq!(read(address), None, "{address}");
         }

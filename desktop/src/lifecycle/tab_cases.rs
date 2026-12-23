@@ -1111,6 +1111,7 @@ fn a_stop_question_keeps_its_project_when_the_tab_in_front_changes() {
 fn a_page_of_the_app_or_of_a_group_gets_no_command_of_the_row() {
     run("lifecycle::tests::tab_cases::a_page_of_the_app_or_of_a_group_gets_no_command_of_the_row", 0, |app, start| {
         page_shows(start, "refuse-start", "!document.getElementById('project-empty').hidden");
+        dark(start);
         let (orders, _) = project(app, "orders");
         enter(start, &site(page));
         let remote = opened(app);
@@ -1154,11 +1155,27 @@ fn a_page_of_the_app_or_of_a_group_gets_no_command_of_the_row() {
             }
         }
         row_shows(app, "remote-notice-read", "!document.querySelector('[data-dot=notice]')");
+        let working = "dispatchEvent(new CustomEvent('collab-working', {detail:true}))";
+        let front = "document.querySelectorAll('[data-dot=working]').length === 1 && document.querySelector('.tab[data-front] [data-dot=working]')";
+        let behind = "document.querySelector('.tab:not([data-front]) [data-dot=working]')";
+        remote.eval(working).unwrap();
+        row_shows(app, "remote-working-front", front);
+        screenshot(&row(app), "remote-working-front", front);
+        tabs::raise(&orders);
+        row_shows(app, "remote-working-behind", behind);
+        screenshot(&row(app), "remote-working-behind", behind);
+        tabs::raise(&remote);
+        remote.eval("location.reload()").unwrap();
+        row_shows(app, "remote-working-reset", "!document.querySelector('[data-dot=working]')");
+        page_shows(&remote, "remote-loaded-again", "document.getElementById('remote')");
+        remote.eval(working).unwrap();
+        row_shows(app, "remote-working-again", "document.querySelector('.tab[data-front] [data-dot=working]')");
         assert!(list(app).is_none() && orders.is_visible().unwrap());
         // A press on a tab that is gone does nothing.
         row(app).eval("window.__TAURI_INTERNALS__.invoke('tab_close', { label: 'project-gone' })").unwrap();
         close_tab(&remote);
         until(|| addresses(app).is_empty());
+        row_shows(app, "remote-working-closed", "!document.querySelector('[data-dot=working]')");
         app.state::<Projects>().release(&orders);
         app.exit(0);
     });

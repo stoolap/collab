@@ -527,6 +527,12 @@ pub(crate) fn remote_notice(page: &Webview) {
     }
 }
 
+pub(crate) fn remote_working(page: &Webview, on: bool) {
+    if page.label().starts_with(ADDRESS) {
+        on_main(page, move |page| update_marks(page, |marks, _| marks.remote_working(on)));
+    }
+}
+
 pub(crate) fn remote_lost(page: &Webview) {
     on_main(page, |page| update_marks(page, |marks, _| marks.disconnect()));
 }

@@ -198,8 +198,10 @@ pub(crate) fn page(app: &AppHandle, label: &str, site: Site, load: Sender<Loaded
             NewWindowResponse::Deny
         })
         .on_download(|_, _| false)
-        .on_page_load(move |_, payload| {
-            if payload.event() == PageLoadEvent::Finished && same_site(payload.url(), &page) {
+        .on_page_load(move |view, payload| {
+            if payload.event() == PageLoadEvent::Started {
+                tabs::remote_working(&view, false);
+            } else if payload.event() == PageLoadEvent::Finished && same_site(payload.url(), &page) {
                 let _ = load.send(Ok(()));
             }
         })
