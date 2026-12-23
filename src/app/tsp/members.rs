@@ -198,6 +198,7 @@ impl App {
             .prop("status", state)
             .prop("title", label)
             .child(self.member_avatar(&row.owner.name).key("face"))
+            .child(ui::text(row.owner.name.as_str()).key("owner").role(screen_role!(true, "background.owner")))
             .child(ui::text(row.name).key("name").prop("wrap", "none").prop("truncate", "end"))
             .children(counts)
             .child(elapsed)

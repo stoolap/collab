@@ -809,6 +809,61 @@ fn a_renamed_members_background_failure_keeps_its_owner_and_detail() {
 }
 
 #[test]
+fn background_rows_name_the_member_of_each_shell_and_subagent() {
+    use crate::app::{AgentEvent, job_output::Readout};
+    use crate::runtime::member::JobOutcome::{Failed, Passed};
+
+    let (mut app, now) = paper_kite_scene(false);
+    app.asks.clear();
+    app.agents[3].name = "strawberry".into();
+    for i in [2, 3] {
+        app.agents[i].harness = crate::harness::Kind::Claude;
+    }
+    app.agent_event(2, AgentEvent::Jobs(vec![("suite".into(), "cargo nextest run --workspace --no-fail-fast --locked".into())]));
+    let progress = crate::nextest::Progress { done: 12, total: 40, failed: 2 };
+    app.job_readouts.insert("moss/suite".into(), Some(Readout::Tests(progress, Vec::new())));
+    let input = json!({"description": "Compare the export headers", "subagent_type": "Explore", "prompt": "Compare them", "run_in_background": true});
+    app.agent_event(2, AgentEvent::ToolUse { id: "compare".into(), name: "Agent".into(), input });
+    let launched = "Async agent launched successfully.\nagentId: a1\nThe agent is working in the background.".into();
+    app.agent_event(2, AgentEvent::ToolResult { id: "compare".into(), is_error: false, text: launched });
+    for (id, what, outcome) in [("audit", "Audit the headers", Failed), ("paths", "Check export paths", Passed)] {
+        app.agent_event(3, AgentEvent::Jobs(vec![(id.into(), what.into())]));
+        finish_background_job(&mut app, id.into(), outcome, "Checks complete", Vec::new());
+    }
+
+    app.set_background_open(true);
+    let node = app.web_background_jobs().unwrap().to_json();
+    let rows: Vec<_> = node["c"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            let parts = row["c"].as_array().unwrap();
+            assert_eq!((&parts[0]["k"], &parts[1]["p"]["role"]), (&json!("avatar"), &json!("collab.view.background.owner")));
+            [&row["p"]["key"], &parts[1]["p"]["text"], &row["p"]["title"]].map(|text| text.as_str().unwrap())
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ["moss/compare", "moss", "Compare the export headers · @moss · running"],
+            ["moss/suite", "moss", "cargo nextest run --workspace --no-fail-fast --locked · @moss · running"],
+            ["strawberry/audit", "strawberry", "Audit the headers · @strawberry · failed"],
+            ["strawberry/paths", "strawberry", "Check export paths · @strawberry · passed"],
+        ]
+    );
+
+    // The browser check cuts the second name by its count: its eleven letters are narrower than ten usual ones.
+    for (file, name) in [("paper-kite-job-rows", "moss"), ("paper-kite-job-rows-narrow", "illiilliill")] {
+        app.agents[2].name = name.into();
+        let (mut browser, tab, _) = paper_kite_tab(&mut app, Path::new("/projects/paper-kite"));
+        browser.state.background.open = true;
+        let frame = paper_kite_frame(&mut browser, &tab, &mut app, now, "background.owner");
+        save_paper_kite(file, &frame);
+    }
+}
+
+#[test]
 fn background_expiry_waits_for_the_open_browser_popup() {
     use crate::app::{AgentEvent, job_output::COMPLETED_JOB_LINGER};
     use crate::runtime::member::JobOutcome::{Failed, Passed};

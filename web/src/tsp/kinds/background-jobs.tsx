@@ -14,6 +14,12 @@ export function BackgroundRow({ node, attrs, children }: NodeView) {
   return <button {...attrs} type="button" data-status={text(node.props.status)}>{children}</button>;
 }
 
+/** A name of more than ten characters is cut. The avatar before it gives a screen reader the whole name. */
+export function BackgroundOwner({ node, attrs }: NodeView) {
+  const name = [...(text(node.props.text) ?? "")];
+  return <span {...attrs} aria-hidden="true">{name.length > 10 ? `${name.slice(0, 9).join("")}…` : name.join("")}</span>;
+}
+
 function JobAction({ icon, label, act, emit, canAct }: { icon: string; label: string; act: string } & Pick<NodeView, "emit" | "canAct">) {
   return <button type="button" className="cb-icon-action cb-background-act" aria-label={label} data-act={act}
     {...localButton(() => { if (canAct()) emit({ ev: "action", act }); })}>
@@ -91,7 +97,7 @@ export function BackgroundJobs({ node, attrs, children, canAct, emit }: NodeView
       const bottom = Math.min(view.bottom, dock?.getBoundingClientRect().top ?? view.bottom);
       if (target.bottom <= view.top || target.top >= bottom) { change(null); return; }
       const inset = 8;
-      card.style.width = `min(var(--theme-task-list-width), ${Math.max(0, frame.width - 2 * inset)}px)`;
+      card.style.width = `min(var(--theme-background-list-width), ${Math.max(0, frame.width - 2 * inset)}px)`;
       const width = card.getBoundingClientRect().width;
       card.style.left = `${Math.min(Math.max(inset, target.left - frame.left), frame.width - width - inset)}px`;
       card.style.bottom = `${frame.bottom - target.top + inset}px`;

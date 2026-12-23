@@ -20,10 +20,11 @@ export async function verifyActivity(base, browser, corpus, shots) {
       const dock = reader.locator(".cb-dock"), composer = reader.locator('[data-composer-part="composer"]');
       const geometry = async () => ({ dock: (await dock.boundingBox()).height, composer: await composer.boundingBox() });
       const spaces = () => reader.evaluate(el => {
-        const composer = el.querySelector('[data-composer-part="composer"]').getBoundingClientRect();
+        // The dock has 1 px of room above the composer for a card's outline.
+        const dock = el.querySelector(".cb-dock").getBoundingClientRect();
         const row = el.querySelector('.cb-main').lastElementChild;
         const box = row.getBoundingClientRect();
-        return { above: box.top - row.previousElementSibling.getBoundingClientRect().bottom, below: composer.top - box.bottom };
+        return { above: box.top - row.previousElementSibling.getBoundingClientRect().bottom, below: dock.top - box.bottom };
       });
       await composer.waitFor();
       const rest = await geometry();
@@ -148,11 +149,11 @@ export async function verifyActivity(base, browser, corpus, shots) {
           const previous = row.previousElementSibling;
           const earlier = Array.from(row.parentElement.children).slice(0, -2);
           const viewport = row.closest('.cb-main-viewport');
-          const composer = row.closest('.cb-reader').querySelector('[data-composer-part="composer"]');
+          const dock = row.closest('.cb-reader').querySelector(".cb-dock");
           const measure = () => {
             const box = row.getBoundingClientRect();
             const last = previous.getBoundingClientRect();
-            return { above: box.top - last.bottom, below: composer.getBoundingClientRect().top - box.bottom,
+            return { above: box.top - last.bottom, below: dock.getBoundingClientRect().top - box.bottom,
               lastTop: last.top, scroll: viewport.scrollHeight - viewport.clientHeight };
           };
           const displays = earlier.map(el => el.style.display);
@@ -298,6 +299,7 @@ export async function verifyActivity(base, browser, corpus, shots) {
     console.log(`Chromium: stream activity and background popup (${suffix})`);
   }
   await verifyBackgroundFrames(base, browser, corpus, shots);
+  await verifyBackgroundOwners(base, browser, corpus, shots);
   const before = await readFile(join(corpus, "paper-kite-stream-before-expiry.tsp"));
   const after = await readFile(join(corpus, "paper-kite-stream-after-expiry.tsp"));
   for (const scheme of ["light", "dark"]) {
@@ -310,6 +312,62 @@ export async function verifyActivity(base, browser, corpus, shots) {
       await mark.waitFor({ state: "detached" });
       await page.screenshot({ path: join(shots, `background-expiry-after-${scheme}.png`) });
     }, scheme, 1, { onConnect: connection => { socket = connection; } });
+  }
+}
+
+async function verifyBackgroundOwners(base, browser, corpus, shots) {
+  const frame = await readFile(join(corpus, "paper-kite-job-rows.tsp"));
+  const narrow = await readFile(join(corpus, "paper-kite-job-rows-narrow.tsp"));
+  for (const [scheme, width, forcedColors] of [["light", 1440], ["dark", 1440], ["light", 390], ["dark", 390], ["light", 1440, "active"]]) {
+    const where = `${width}-${forcedColors ? "forced" : scheme}`;
+    let jobStart;
+    await withScene(browser, base, frame, async (page, reader) => {
+      if (forcedColors) await page.emulateMedia({ forcedColors });
+      if (width === 390) await page.setViewportSize({ width, height: 844 });
+      await reader.locator(".cb-background-mark").click();
+      const popup = reader.getByRole("group", { name: "Background jobs" });
+      const rows = popup.locator('[data-role="collab.view.background.row"]');
+      await rows.nth(3).waitFor();
+      const box = await popup.boundingBox();
+      assert.equal(box.width, Math.min(480, width - 16), `the jobs card is 480 px wide where the page allows (${where})`);
+      assert.ok(box.x >= 0 && box.x + box.width <= width, `the jobs card stays in the window (${where})`);
+      // One read for each row: its member's name, whether that name is cut, and where its job starts.
+      const read = () => rows.evaluateAll(rows => rows.map(row => {
+        const owner = row.querySelector('[data-role="collab.view.background.owner"]'), job = owner.nextElementSibling;
+        return { owner: owner.textContent, cut: owner.scrollWidth > owner.clientWidth, x: job.getBoundingClientRect().x,
+          room: job.clientWidth, fits: row.scrollWidth <= row.clientWidth };
+      }));
+      const seen = await read();
+      assert.deepEqual(seen.map(({ owner, cut, fits }) => [owner, cut, fits]),
+        ["moss", "moss", "strawberry", "strawberry"].map(owner => [owner, false, true]), where);
+      assert.equal(new Set(seen.map(row => row.x)).size, 1, `each job starts at the same place (${where}): ${JSON.stringify(seen)}`);
+      // The avatar gives the name to a screen reader, so the text after it does not repeat it.
+      const spoken = (await rows.nth(2).ariaSnapshot()).split("\n")[0];
+      assert.equal(spoken, '- button "strawberry Audit the headers":', `the row's accessible name has the member once (${where})`);
+      const styles = await rows.first().evaluate(row => {
+        const capsule = row.getRootNode().querySelector(".cb-member-capsule .cb-member-name");
+        const owner = row.querySelector('[data-role="collab.view.background.owner"]');
+        return [capsule, owner].map(el => getComputedStyle(el).fontWeight);
+      });
+      assert.equal(styles[0], styles[1], `the name has the member bar's weight (${where})`);
+      console.log(`Chromium: background rows (${where}): job at ${seen[0].x - box.x}px, ${Math.min(...seen.map(row => row.room))}px for the shortest`);
+      await page.screenshot({ path: join(shots, `paper-kite-job-rows-${where}.png`) });
+      jobStart = seen[0].x;
+    }, scheme);
+    // Eleven narrow letters fit the column, but a name of more than ten is cut all the same.
+    await withScene(browser, base, narrow, async (page, reader) => {
+      if (forcedColors) await page.emulateMedia({ forcedColors });
+      if (width === 390) await page.setViewportSize({ width, height: 844 });
+      await reader.locator(".cb-background-mark").click();
+      const row = reader.locator('.cb-background-pop [data-role="collab.view.background.row"]').first();
+      await row.waitFor();
+      const owner = row.locator('[data-role="collab.view.background.owner"]');
+      assert.equal(await owner.textContent(), "illiillii…", where);
+      assert.equal(await owner.evaluate(el => el.nextElementSibling.getBoundingClientRect().x), jobStart, `a longer name moves no job (${where})`);
+      assert.match(await row.getAttribute("title"), / · @illiilliill · /, `the title keeps the whole name (${where})`);
+      assert.match(await row.ariaSnapshot(), /^- button "illiilliill /, `a screen reader gets the whole name (${where})`);
+      await page.screenshot({ path: join(shots, `paper-kite-job-rows-narrow-${where}.png`) });
+    }, scheme);
   }
 }
 

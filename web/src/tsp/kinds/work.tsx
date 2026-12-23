@@ -5,7 +5,7 @@ import { classes, localButton, number, ownClick, pick, plain, text, type NodeVie
 import { splitBlocks } from "../content/markdown-tokens";
 import { opener, returnFocus } from "../input/return-focus";
 import { useStore } from "../view";
-import { BackgroundDetail, BackgroundJobs, BackgroundRow } from "./background-jobs";
+import { BackgroundDetail, BackgroundJobs, BackgroundOwner, BackgroundRow } from "./background-jobs";
 import { useClipboard } from "./clipboard";
 import denyShortcut from "./deny-shortcut.json";
 import { HiddenDiff } from "./diff";
@@ -608,6 +608,7 @@ function ReceiptLabel({ node, attrs }: NodeView) {
 
 export const workRoles = {
   "collab.view.background.row": { View: BackgroundRow, props: [] },
+  "collab.view.background.owner": { View: BackgroundOwner, props: ["text"] },
   "collab.view.fleet.receipt": { View: Receipt, props: ["ref", "status", "actor"] },
   "collab.view.fleet.receipt.name": { View: ReceiptLabel, props: [] },
   "collab.view.fleet.receipt.verb": { View: ReceiptLabel, props: [] },

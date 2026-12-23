@@ -428,6 +428,10 @@
   &[data-status="failed"] { --job-tone: var(--theme-error); }
   > [data-id$=".name"] { flex: 1; min-width: 0; color: var(--theme-text); }
   > :not([data-id$=".name"]) { flex: none; }
+  /* One width for each name, so the jobs start on one line. */
+  > [data-role="collab.view.background.owner"] {
+    width: 10ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--theme-text); font-weight: var(--theme-semibold);
+  }
 }
 .cb-background-pop [data-role="collab.view.background.more"] { padding: var(--theme-space-4); color: var(--theme-muted); }
 .cb-background-pop [data-role="collab.view.tray.peek"] { gap: var(--theme-space-8); }

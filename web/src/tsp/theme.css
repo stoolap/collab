@@ -348,6 +348,7 @@
   --theme-task-label-gap: 8px;
   --theme-task-ring-size: 14px;
   --theme-task-list-width: 360px;
+  --theme-background-list-width: 480px;
   --theme-task-list-height: 420px;
   --theme-task-list-padding: 12px 14px;
   /* A task list as Tern draws it: the items start under the group's title, one icon column wide. */
