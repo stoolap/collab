@@ -220,8 +220,7 @@ fn the_row_plays_each_visible_arrival_once() {
                         drawn = false;
                         draw([alpha, beta, gamma]);
                         check(!document.querySelector('[data-arrival]'), 'first draw');
-                        check(motion(element('alpha')) === 'none' && motion(element('gamma')) === 'tab-breathe', 'working in front and in back');
-                        check(getComputedStyle(element('gamma').querySelector('.tab-dot')).animationTimingFunction === 'steps(7)', 'working steps');
+                        check(motion(element('alpha')) === 'none' && motion(element('gamma')) === 'none', 'still working marks in front and in back');
                         const more = { ...beta, arrival: 2 };
                         draw([alpha, more, gamma]);
                         check(element('beta').dataset.arrival === 'waiting' && motion(element('beta')) === 'tab-pop', 'new wait');
@@ -292,6 +291,22 @@ fn the_row_plays_each_visible_arrival_once() {
             result.starts_with("arrivals-") && result != "arrivals-row"
         });
         assert_eq!(result, "arrivals-ok");
+        if std::env::var_os("COLLAB_DESKTOP_SHOTS").is_some() {
+            let (build, _) = project(app, "Build");
+            tabs::local_status(&build, true, &[], &[]);
+            let chooser = start.clone();
+            on_main(app, move |_| tabs::raise(&chooser));
+            row_shows(
+                app,
+                "still-working",
+                "NAMES === 'Projects|Build' && FRONT === 'Projects' && document.querySelector('.tab:not([data-front]) [data-dot=working]')",
+            );
+            for theme in ["light", "dark"] {
+                webview.eval(format!("document.documentElement.dataset.liveTheme = '{theme}'")).unwrap();
+                screenshot(&webview, &format!("still-working-{theme}"), &format!("getComputedStyle(document.documentElement).colorScheme === '{theme}'"));
+            }
+            app.state::<Projects>().release(&build);
+        }
         app.exit(0);
     });
 }

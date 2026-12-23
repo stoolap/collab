@@ -78,9 +78,6 @@
 .tab-dot[data-dot="failed"], .tab[data-arrival="failed"] { --mark: var(--theme-error); }
 .tab-dot[data-dot="lost"] { border: 1px solid var(--theme-muted); }
 .tab-name { position: relative; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-@media (prefers-reduced-motion: no-preference) {
-  .tab-row[data-visible] .tab:not([data-front]) .tab-dot[data-dot="working"] { animation: tab-breathe 1.8s steps(7) infinite; }
-}
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
   .tab-row[data-visible] .tab:not([data-front])[data-arrival] > [role="tab"]::before {
     content: "";
@@ -102,7 +99,6 @@
     animation: tab-ring .9s cubic-bezier(.2,.7,.2,1) both;
   }
 }
-@keyframes tab-breathe { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
 @keyframes tab-wash { 0%, 100% { opacity: 0; } 14%, 40% { opacity: 1; } }
 @keyframes tab-pop { 0% { transform: scale(.5); } 24% { transform: scale(1.4); } 48%, 100% { transform: scale(1); } }
 @keyframes tab-ring { 0% { transform: scale(1); opacity: .8; } 75%, 100% { transform: scale(3.4); opacity: 0; } }
