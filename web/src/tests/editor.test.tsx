@@ -8,7 +8,6 @@ import { mountTsp } from "../tsp";
 import { webReplayRoles } from "../tsp/role-names";
 import type { FieldFiles, FileTarget } from "../tsp/input/fields";
 import { encode, paste } from "../tsp/input/keys";
-import { aheadMs } from "../tsp/store";
 import { isPaneReport } from "./tsp-fixture";
 
 const out = (verb: string, body: unknown) => ({ dir: "out" as const, verb, body });
@@ -21,15 +20,20 @@ function mount(features: string[] = ["edit", "send"], fields: unknown[] = [], op
   const sent: Sent[] = [];
   const tsp = mountTsp(host, { ...options, send: message => {
     if (message.verb === "r" || isPaneReport(message)) return;
-    sent.push(message as Sent);
+    const { typed = last, ...rest } = message;
+    last = typed;
+    sent.push(rest as Sent);
   } });
-  let sequence = 0;
-  const frame = (ops: unknown[]) => act(() => tsp.accept(out("f", { sf: "s", s: ++sequence, ops })));
+  let sequence = 0, last = 0;
+  // A frame has every input sent before it, unless the test says which one is its last.
+  const frame = (ops: unknown[], typed: number | null = last) => act(() => tsp.accept(out("f", { sf: "s", s: ++sequence,
+    ops: sequence === 1 ? ops : [...ops, ["set", "main", { typed }]] })));
+  const typed = () => last;
   act(() => {
     tsp.accept(out("q", { q: "hello", v: [1], features }));
     tsp.accept(out("o", { id: "s" }));
   });
-  frame([["add", "main", "s", null, { id: "main", k: "col", c: fields }]]);
+  frame([["add", "main", "s", null, { id: "main", k: "col", p: { typed: 0 }, c: fields }]]);
   const shadow = () => host.firstElementChild!.shadowRoot!;
   const node = (id: string) => shadow().querySelector<HTMLElement>(`[data-id="${id}"]`)!;
   // The key box that holds the keys: the text area, or the password input while a secret is focused.
@@ -50,7 +54,7 @@ function mount(features: string[] = ["edit", "send"], fields: unknown[] = [], op
   const keys = () => sent.filter(m => m.verb === "k").map(m => m.body.data).join("");
   const events = () => sent.filter(m => m.verb === "e").map(m => m.body);
   const done = () => { act(() => tsp.dispose()); host.remove(); };
-  return { tsp, sent, frame, shadow, node, ime, key, type, keys, events, done };
+  return { tsp, sent, typed, frame, shadow, node, ime, key, type, keys, events, done };
 }
 
 const composer = { id: "draft", k: "editor", p: { text: "A draft in the dock, typed on", sendable: true } };
@@ -129,8 +133,9 @@ test("a secret's text is never in the DOM, its attributes or the text area", () 
   expect(view.ime().getAttribute("aria-label")).toBe("Password");
   expect(view.ime().hasAttribute("aria-describedby")).toBe(false);
   view.type("abc");
-  expect(field.querySelector(".cb-ed-ahead")!.textContent).toBe("•••");
+  expect(field.querySelector(".cb-ed-text")!.textContent).toBe("•".repeat("hunter2🧪abc".length));
   expect(everything()).not.toContain("abc");
+  view.frame([["set", "token", { text: "hunter2🧪", cursor: 9 }]]);
   // The eye shows the text, locally; a change of `reveal` owns it again.
   act(() => fireEvent.click(field.querySelector(".cb-in-eye")!));
   expect(field.className).toContain("revealed");
@@ -198,62 +203,237 @@ test("a picker's search names the key box while it shows, then the focused compo
   view.done();
 });
 
-test("typed text goes to the program and draws at the caret until a frame shows it", () => {
-  vi.useFakeTimers();
-  const view = mount(["edit"], [composer]);
+const drawnText = (field: HTMLElement) => field.querySelector(".cb-ed-text")!.textContent;
+const draft = (text: string, props = {}) => ({ id: "draft", k: "editor", p: { text, cursor: text.length, sendable: true, ...props } });
+
+test("typed text goes to the program and draws in the field until a frame has it", () => {
+  const view = mount(["edit"], [draft("Hi ")]);
   view.frame([["focus", "draft"]]);
   expect(view.shadow().activeElement).toBe(view.ime());
   view.type("ab");
   view.key("Backspace");
   view.type("ğ🧪");
   expect(view.keys()).toBe("ab\x7fğ🧪");
-  const ahead = () => view.node("draft").querySelector(".cb-ed-ahead")?.textContent;
-  expect(ahead()).toBe("ağ🧪");
-  // A frame that changes other text does not overwrite it; one that shows it ends it.
-  view.frame([["set", "draft", { placeholder: "x" }]]);
-  expect(ahead()).toBe("ağ🧪");
-  act(() => vi.advanceTimersByTime(aheadMs - 1));
-  expect(ahead()).toBe("ağ🧪");
-  view.frame([["text", "draft", "append", "ağ🧪"]]);
-  expect(ahead()).toBeUndefined();
-  // With no frame that shows it, it goes five seconds after the first frame since the last key.
+  const drawn = () => drawnText(view.node("draft"));
+  expect(drawn()).toBe("Hi ağ🧪");
+  // A frame with none of the keys, then one with the first four, then all: the drawn text stays.
+  view.frame([["set", "draft", { placeholder: "x" }]], 0);
+  expect(drawn()).toBe("Hi ağ🧪");
+  view.frame([["set", "draft", { text: "Hi ağ", cursor: 5 }]], 4);
+  expect(drawn()).toBe("Hi ağ🧪");
+  view.frame([["set", "draft", { text: "Hi ağ🧪", cursor: 7 }]]);
+  expect(drawn()).toBe("Hi ağ🧪");
+  // The program took a key for something else: the frame that has the key says so.
   view.type("z");
-  act(() => vi.advanceTimersByTime(aheadMs * 2));
-  expect(ahead()).toBe("z");
-  view.frame([["set", "draft", { cursor: 1 }]]);
-  act(() => vi.advanceTimersByTime(aheadMs));
-  expect(ahead()).toBeUndefined();
+  expect(drawn()).toBe("Hi ağ🧪z");
+  view.frame([]);
+  expect(drawn()).toBe("Hi ağ🧪");
   view.done();
 });
 
-test("typed-ahead text has a wait for each field and goes with its node, the node's ID reused or its secret changed", () => {
-  vi.useFakeTimers();
+test("a Backspace that goes past the typed letters takes the frame's own, not the typed ones only", () => {
+  const view = mount(["edit"], [draft("")]);
+  view.frame([["focus", "draft"]]);
+  view.type("word");
+  view.frame([["set", "draft", { text: "wo", cursor: 2 }]], 2);
+  for (let i = 0; i < 3; i++) view.key("Backspace");
+  expect(drawnText(view.node("draft"))).toBe("w");
+  view.type("e");
+  view.frame([["set", "draft", { text: "word", cursor: 4 }]], 4);
+  expect(drawnText(view.node("draft"))).toBe("we");
+  view.done();
+});
+
+test("Enter empties the field at once, and the next letters start a new text", () => {
+  const view = mount(["edit"], [draft("")]);
+  view.frame([["focus", "draft"]]);
+  const drawn = () => drawnText(view.node("draft"));
+  view.type("one");
+  view.key("Enter");
+  expect(drawn()).toBe("");
+  view.type("two");
+  expect(drawn()).toBe("two");
+  // The frames come late: with the first text whole, after the send, and with the second one.
+  view.frame([["set", "draft", { text: "one", cursor: 3 }]], 3);
+  expect(drawn()).toBe("two");
+  view.frame([["set", "draft", { text: "", cursor: 0 }]], 4);
+  expect(drawn()).toBe("two");
+  // A text that the program did not take comes back with its frame.
+  view.key("Enter");
+  expect(drawn()).toBe("");
+  view.frame([["set", "draft", { text: "two", cursor: 3 }]]);
+  expect(drawn()).toBe("two");
+  view.done();
+});
+
+test("a caret move is measured on the letters typed since the frame, and the next text goes there", () => {
+  const view = mount(["edit"], [draft("")]);
+  view.frame([["focus", "draft"]]);
+  view.type("abc");
+  view.key("ArrowLeft");
+  view.type("x");
+  expect(drawnText(view.node("draft"))).toBe("abxc");
+  // jsdom lays nothing out, so a double click's word is the measured edit here.
+  view.key("a", { ctrlKey: true });
+  view.type("n");
+  expect(view.events()).toEqual([expect.objectContaining({ ev: "edit", from: 0, to: 4, text: "n", len: 4 })]);
+  expect(drawnText(view.node("draft"))).toBe("n");
+  view.done();
+});
+
+test("where only the program knows the result, the field waits for its frame", () => {
+  const cases: [string, string, (view: ReturnType<typeof mount>) => void, string][] = [
+    ["Tab", "he", view => { view.key("Tab"); }, "he"],
+    ["a program's own key", "he", view => { view.key("r", { ctrlKey: true }); }, "he"],
+    ["→ at the end", "he", view => { view.key("ArrowRight"); }, "he"],
+    ["undo", "he", view => { view.key("z", { ctrlKey: true }); }, "he"],
+    ["an emoji's word", "ok :)", view => { view.type(" "); }, "ok :)"],
+    ["a reference", "see pr://1364", view => { view.key("Backspace"); }, "see pr://1364"],
+    ["Enter on a listed name", "hi @an", view => { view.key("Enter"); }, "hi @an"],
+    ["Enter on a listed command", "/rev", view => { view.key("Enter"); }, "/rev"],
+  ];
+  for (const [name, text, press, held] of cases) {
+    const view = mount(["edit", "undo"], [draft(text)]);
+    view.frame([["focus", "draft"]]);
+    press(view);
+    view.type("x");
+    expect(drawnText(view.node("draft")), name).toBe(held);
+    // The letter is on its way: the frame that has the first input draws it on the program's text.
+    view.frame([["set", "draft", { text: "new ", cursor: 4 }]], view.typed() - 1);
+    expect(drawnText(view.node("draft")), name).toBe("new x");
+    view.done();
+  }
+});
+
+test("a shell prefix typed while only the program knows the text waits, so the command never goes as a message", () => {
+  for (const [name, text, sent] of [["the Enter sent it", "", "$ ls\r"], ["the Enter took a name", "hi @ann ", "$ls\r"]]) {
+    const view = mount(["edit"], [draft("hi @an", { shellPrefix: "$ " })]);
+    view.frame([["focus", "draft"]]);
+    view.key("Enter");
+    // A browser asks before it puts the `$` in the text area.
+    let taken = false;
+    act(() => { taken = !fireEvent(view.ime(), new InputEvent("beforeinput", { data: "$", inputType: "insertText", bubbles: true, cancelable: true })); });
+    expect(taken).toBe(true);
+    view.type("ls");
+    view.key("Enter");
+    expect(view.keys()).toBe("\r");
+    view.frame([["set", "draft", { text, cursor: text.length }]]);
+    expect(view.keys(), name).toBe(`\r${sent}`);
+    view.done();
+  }
+});
+
+test("what waits for the program goes to its own field or nowhere", () => {
+  const cases: [string, unknown[]][] = [
+    ["the focus moves", [["focus", "b"]]],
+    ["the focus goes away and comes back in one frame", [["focus", "b"], ["focus", "draft"]]],
+    ["the field goes", [["del", "draft"]]],
+    ["another node takes its ID and the focus", [["del", "draft"], ["add", "draft", "main", "b", draft("", { shellPrefix: "$ " })], ["focus", "draft"]]],
+    ["the field takes no more text", [["set", "draft", { readonly: true }]]],
+  ];
+  for (const [name, ops] of cases) {
+    const view = mount(["edit"], [draft("hi @an", { shellPrefix: "$ " }), { ...draft("", { shellPrefix: "$ " }), id: "b" }]);
+    view.frame([["focus", "draft"]]);
+    view.key("Enter");
+    act(() => { fireEvent(view.ime(), new InputEvent("beforeinput", { data: "$", inputType: "insertText", bubbles: true, cancelable: true })); });
+    view.type("ls");
+    view.key("Enter");
+    view.frame(ops);
+    view.frame([]);
+    expect([view.keys(), view.events()], name).toEqual(["\r", []]);
+    view.done();
+  }
+});
+
+test("what waits in the composer does not go to a sheet that the frame puts over it", () => {
+  const view = besideComposer({ text: "abc", cursor: 3 }, ["edit", "send", "undo"]);
+  view.key("z", { ctrlKey: true });
+  view.type("x");
+  view.key("Enter");
+  view.frame([["add", "modal", "layer", null, { id: "modal", k: "overlay", p: { head: "Modal", modal: true } }]]);
+  expect([view.keys(), view.events().map(event => event.ev)]).toEqual(["", ["undo"]]);
+  view.done();
+});
+
+test("a secret's waiting text goes when the field stops being one", () => {
+  const search = (id: string, p = {}) => ({ id, k: "input", p: { text: "abc", cursor: 3, role: "collab.view.inbox.search", ...p } });
+  const view = mount(["edit", "undo"], [search("a", { secret: true })]);
+  view.frame([["focus", "a"]]);
+  view.key("z", { ctrlKey: true });
+  view.type("pw");
+  view.frame([["set", "a", { secret: null }]]);
+  expect([view.keys(), view.events().map(event => event.ev)]).toEqual(["", ["undo"]]);
+  view.done();
+});
+
+test("text typed after a click on another field waits for that field, and goes nowhere if the program keeps the focus", () => {
+  const search = (id: string) => ({ id, k: "input", p: { text: "", role: "collab.view.inbox.search" } });
+  for (const [ops, edits] of [[[["focus", "b"]], [["b", "x"], ["b", "y"]]], [[], []]] as [unknown[], string[][]][]) {
+    const view = mount(["edit"], [search("a"), search("b")]);
+    view.frame([["focus", "a"]]);
+    act(() => { fireEvent.pointerDown(view.node("b"), { button: 0 }); });
+    view.type("xy");
+    expect(view.events().map(event => event.ev)).toEqual(["focus"]);
+    view.frame(ops);
+    expect(view.events().slice(1).map(event => [event.id, event.text])).toEqual(edits);
+    view.done();
+  }
+});
+
+test("a program that sends no number gets the same keys, and only its frames are drawn", () => {
+  const view = mount(["edit"], [draft("Hi")]);
+  view.frame([["focus", "draft"], ["set", "main", { typed: null }]], null);
+  view.type("a");
+  expect(view.keys()).toBe("a");
+  expect(view.typed()).toBe(0);
+  expect(drawnText(view.node("draft"))).toBe("Hi");
+  view.done();
+});
+
+test("the inputs a gone connection did not confirm are not drawn, nor is what is typed after", () => {
+  const view = mount(["edit"], [draft("Hi")]);
+  view.frame([["focus", "draft"]]);
+  view.type("a");
+  act(() => view.tsp.end());
+  view.type("b");
+  expect(drawnText(view.node("draft"))).toBe("Hi");
+  view.done();
+});
+
+test("beside a side sheet, the keys after an undo wait for its frame, in their order", () => {
+  const view = besideComposer({ text: "abc", cursor: 3 }, ["edit", "send", "undo"]);
+  view.key("z", { ctrlKey: true });
+  view.type("x");
+  view.key("Backspace");
+  view.type("y");
+  view.key("Enter");
+  expect(view.events().map(event => event.ev)).toEqual(["undo"]);
+  view.frame([["set", "ed", { text: "ab", cursor: 2 }]]);
+  expect(view.edits()).toEqual([[2, 2, "x", 3, 2], [2, 3, "", 2, 3], [2, 2, "y", 3, 2]]);
+  expect(view.events().at(-1)).toEqual(expect.objectContaining({ ev: "send", text: "aby" }));
+  view.done();
+});
+
+test("typed text belongs to its field and goes with the node, the node's ID reused or its secret changed", () => {
   const field = (id: string, p = {}) => ({ id, k: "input", p: { text: "", ...p } });
   const view = mount(["edit"], [field("a", { secret: true }), field("b")]);
-  const ahead = (id: string) => view.node(id).querySelector(".cb-ed-ahead")?.textContent;
-  // Keys typed into b do not end a's wait.
+  const drawn = (id: string) => drawnText(view.node(id));
   view.frame([["focus", "a"]]);
   view.type("pw");
-  view.frame([["set", "a", { placeholder: "p" }]]);
-  view.frame([["focus", "b"]]);
+  view.frame([["focus", "b"]], 0);
   view.type("x");
-  act(() => vi.advanceTimersByTime(aheadMs));
-  view.frame([["focus", "a"]]);
-  expect(ahead("a")).toBeUndefined();
+  expect([drawn("a"), drawn("b")]).toEqual(["••", "x"]);
   // a goes and comes back as a plain input with its ID: the secret's text is not drawn.
-  view.type("pw");
-  view.frame([["focus", "b"]]);
-  view.type("y");
-  view.frame([["del", "a"], ["add", "a", "main", "b", field("a")], ["focus", "a"]]);
-  expect(ahead("a")).toBeUndefined();
+  view.frame([["del", "a"], ["add", "a", "main", "b", field("a")], ["focus", "a"]], 0);
+  expect(drawn("a")).toBe("");
   expect(view.node("a").outerHTML).not.toContain("pw");
   // A field that stops being a secret drops what was typed while it was one.
   view.frame([["set", "a", { secret: true }]]);
   view.type("s");
-  expect(ahead("a")).toBe("•");
-  view.frame([["set", "a", { secret: null }]]);
-  expect(ahead("a")).toBeUndefined();
-  expect(ahead("b")).toBeUndefined();
+  expect(drawn("a")).toBe("•");
+  view.frame([["set", "a", { secret: null }]], view.typed() - 1);
+  expect(drawn("a")).toBe("");
+  expect(JSON.stringify(view.events())).not.toContain("pw");
   view.done();
 });
 
@@ -304,20 +484,6 @@ test("a readonly input's IME text is composed in the password box and drawn as d
   expect(view.shadow().innerHTML).not.toContain("gizli");
   act(() => { fireEvent.compositionEnd(view.ime(), { data: "sk-gizli" }); });
   expect(view.keys()).toBe("sk-gizli");
-  view.done();
-});
-
-test("a frame that shows only the first typed keys keeps the rest ahead, at its caret", () => {
-  const view = mount(["edit"], [{ id: "q", k: "input", p: { text: "", cursor: 0 } }]);
-  view.frame([["focus", "q"]]);
-  view.type("ab");
-  const drawn = () => view.node("q").textContent;
-  expect(drawn()).toBe("ab");
-  view.frame([["set", "q", { text: "a", cursor: 1 }]]);
-  expect(drawn()).toBe("ab");
-  view.frame([["set", "q", { text: "ab", cursor: 2 }]]);
-  expect(drawn()).toBe("ab");
-  expect(view.node("q").querySelector(".cb-ed-ahead")).toBeNull();
   view.done();
 });
 
@@ -526,7 +692,7 @@ test("a paste and IME text go as text, a paste cannot end itself, and a selectio
   expect(view.keys().endsWith("か")).toBe(true);
   view.key("ArrowLeft", { shiftKey: true });
   pasteText("ş");
-  expect(view.events()).toEqual([{ ev: "edit", id: "draft", from: 28, to: 29, text: "ş", cursor: 29, len: 29, sf: "s" }]);
+  expect(view.events()).toEqual([{ ev: "edit", id: "draft", from: 45, to: 46, text: "ş", cursor: 46, len: 46, sf: "s" }]);
   view.done();
 });
 
@@ -553,8 +719,8 @@ test("the composer takes typed text as an edit only while the surface shows it b
   view.done();
 });
 
-function besideComposer(props: Record<string, unknown>) {
-  const view = mount();
+function besideComposer(props: Record<string, unknown>, features?: string[]) {
+  const view = mount(features);
   view.frame([
     ["add", "dock", "s", null, { id: "dock", k: "col", c: [{ id: "ed", k: "editor", p: { sendable: true, ...props } }] }],
     ["add", "layer", "s", null, { id: "layer", k: "col", c: [{ id: "panel", k: "overlay", p: { side: "right", head: "Tasks" } }] }],
@@ -587,7 +753,8 @@ test("text typed before the refusal arrives joins the kept draft, however the fr
     view.key("Enter");
     view.type("ab");
     expect(view.edits()).toEqual([[0, 0, "a", 1, 0], [1, 1, "b", 2, 1]]);
-    view.frame([["set", "ed", together ? { kept: 1, text: "/reviewa", cursor: 8 } : { kept: 1 }]]);
+    view.frame([["set", "ed", together ? { kept: 1, text: "/reviewa", cursor: 8 } : { kept: 1 }]], together ? 2 : 1);
+    expect(drawnText(view.node("ed"))).toBe("/reviewab");
     view.type("c");
     expect(view.edits().at(-1)).toEqual([9, 9, "c", 10, 9]);
     view.frame([["set", "ed", { text: "/reviewabc", cursor: 10 }]]);
@@ -598,13 +765,14 @@ test("text typed before the refusal arrives joins the kept draft, however the fr
 });
 
 test("two sends before a frame keep the page in step, whichever of them the program did not take", () => {
-  const cases: [string, Record<string, unknown>[], string][] = [
-    ["the first, its frame alone", [{ kept: 1 }], "$ pwd"],
-    ["the first, then the joined text goes through", [{ kept: 1 }, { text: "", cursor: 0 }], ""],
-    ["the first, both in one frame", [{ kept: 1, text: "", cursor: 0 }], ""],
-    ["the second", [{ kept: 1, text: "pwd", cursor: 3 }], "pwd"],
-    ["both, in one frame", [{ kept: 2, text: "$ pwd", cursor: 5 }], "$ pwd"],
-    ["both, in two frames", [{ kept: 1 }, { kept: 2, text: "$ pwd", cursor: 5 }], "$ pwd"],
+  // Each frame has the number of the last input that it holds: the first send is 1, the second is 5.
+  const cases: [string, [Record<string, unknown>, number][], string][] = [
+    ["the first, its frame alone", [[{ kept: 1 }, 1]], ""],
+    ["the first, then the joined text goes through", [[{ kept: 1 }, 1], [{ text: "", cursor: 0 }, 5]], ""],
+    ["the first, both in one frame", [[{ kept: 1, text: "", cursor: 0 }, 5]], ""],
+    ["the second", [[{ kept: 1, text: "pwd", cursor: 3 }, 5]], "pwd"],
+    ["both, in one frame", [[{ kept: 2, text: "$ pwd", cursor: 5 }, 5]], "$ pwd"],
+    ["both, in two frames", [[{ kept: 1 }, 1], [{ kept: 2, text: "$ pwd", cursor: 5 }, 5]], "$ pwd"],
   ];
   for (const [name, frames, draft] of cases) {
     const view = besideComposer({ text: "$ ", cursor: 2 });
@@ -612,9 +780,10 @@ test("two sends before a frame keep the page in step, whichever of them the prog
     view.type("pwd");
     view.key("Enter");
     expect(view.events().filter(event => event.ev === "send").map(event => event.text)).toEqual(["$ ", "pwd"]);
-    for (const frame of frames) view.frame([["set", "ed", frame]]);
+    for (const [frame, typed] of frames) view.frame([["set", "ed", frame]], typed);
     // After the first frame alone, the second send still counts as taken.
-    const at = name === "the first, its frame alone" ? 0 : draft.length;
+    const at = draft.length;
+    expect(drawnText(view.node("ed")), name).toBe(draft);
     view.type("x");
     expect(view.edits().at(-1), name).toEqual([at, at, "x", at + 1, at]);
     view.done();
@@ -626,7 +795,7 @@ test("a send that goes through clears the draft before its frame, without a coun
     const view = besideComposer({ text: "hello", cursor: 5, ...earlier });
     view.key("Enter");
     view.type("a");
-    view.frame([["set", "ed", { text: "", cursor: 0 }]]);
+    view.frame([["set", "ed", { text: "", cursor: 0 }]], 1);
     view.type("b");
     expect(view.edits()).toEqual([[0, 0, "a", 1, 0], [1, 1, "b", 2, 1]]);
     view.done();
@@ -677,7 +846,7 @@ test("an image does not send a stale edit while a typed key awaits its frame", (
   const pending = view.add.mock.calls[0]![0];
   view.type("!");
   expect(view.keys()).toBe("!");
-  expect(view.node("draft").querySelector(".cb-ed-ahead")?.textContent).toBe("!");
+  expect(drawnText(view.node("draft"))).toBe("Hi!");
   expect(pending.current()).toBe(true);
   expect(pending.insert("/attachment.png")).toBe(false);
   expect(view.events()).toEqual([]);
@@ -692,10 +861,11 @@ test("an image waits for the frame that shows the previous image's mark", () => 
   view.frame([["focus", "draft"]]);
   view.pasteImage();
   const pending = view.add.mock.calls[0]![0];
-  act(() => { expect(pending.insert("/a/image.png", "")).toBe(true); });
-  expect(pending.insert("/b/image.png", "")).toBe(false);
+  act(() => { expect(pending.insert("/a/image.png")).toBe(true); });
+  expect(drawnText(view.node("draft"))).toBe("");
+  expect(pending.insert("/b/image.png")).toBe(false);
   view.frame([["set", "draft", { text: "[image image.png] ", cursor: 18 }]]);
-  act(() => { expect(pending.insert("/b/image.png", "")).toBe(true); });
+  act(() => { expect(pending.insert("/b/image.png")).toBe(true); });
   expect(view.events()).toEqual([
     expect.objectContaining({ ev: "edit", len: 0, from: 0, text: "/a/image.png" }),
     expect.objectContaining({ ev: "edit", len: 18, from: 18, text: "/b/image.png" }),

@@ -96,10 +96,11 @@ interface Options {
   /**
    * Everything for the program, in the order it happened. `k` is the bytes Tern
    * would write to the program's pty for keys, a paste and IME text: write them
-   * to its input unchanged.
+   * to its input unchanged. `typed` numbers an input that the page draws before
+   * the program answers: give both to the program at once.
    */
-  send(message: { verb: "r"; body: Reply } | { verb: "e"; body: SurfaceEvent | TerminalEvent | ({ ev: "error"; msg: string; sf?: string; sheet?: string }) } |
-    { verb: "k"; body: { data: string } }): void;
+  send(message: { verb: "r"; body: Reply } | { verb: "e"; body: SurfaceEvent | TerminalEvent | ({ ev: "error"; msg: string; sf?: string; sheet?: string }); typed?: number } |
+    { verb: "k"; body: { data: string }; typed?: number }): void;
   renderers?: Renderers;
   /** Drawing overrides for roles whose kinds are already supported. */
   roles?: Renderers;
@@ -165,14 +166,14 @@ export function mountTsp(host: HTMLElement, options: Options) {
   let listening = 0;
   let position = options.position;
   let firstDraw = options.firstDraw;
-  const send = (body: SurfaceEvent | TerminalEvent) => options.send({ verb: "e", body });
+  const send = (body: SurfaceEvent | TerminalEvent, typed?: number) => options.send({ verb: "e", body, ...(typed !== undefined && { typed }) });
   const reports = terminalReports(host, send);
   const ack = (sf: string, s: number) => send({ ev: "ack", sf, s });
   const platform = (doc.defaultView?.navigator as Navigator & { userAgentData?: { platform: string } } | undefined);
   const program: Program = {
     features: new Set(), keys: { kitty: options.keys?.kitty ?? true, paste: options.keys?.paste ?? true },
     mac: /mac|iphone|ipad/i.test(platform?.userAgentData?.platform ?? platform?.platform ?? ""),
-    write: data => options.send({ verb: "k", body: { data } }),
+    write: (data, typed) => options.send({ verb: "k", body: { data }, ...(typed !== undefined && { typed }) }),
   };
   const error = (msg: string, sf?: string, sheet?: string) => options.send({ verb: "e", body: { ev: "error", msg, sf, sheet } });
   const restore = (view: Mounted) => {
@@ -367,6 +368,11 @@ export function mountTsp(host: HTMLElement, options: Options) {
       return view && capturePosition(view.shadow, view.store);
     },
     theme,
+    /** The program is gone, and this view stays: draw only what it confirmed. */
+    end() {
+      program.ended = true;
+      for (const { store } of mounted.values()) store.end();
+    },
     dispose() {
       doc.removeEventListener("visibilitychange", visibility);
       appearance?.removeEventListener?.("change", appearanceChanged);

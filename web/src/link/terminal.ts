@@ -10,13 +10,19 @@ const ESC = 27, BEL = 7, ST = 92, APC = 95, OSC = 93, SEMI = 59;
 const apcLimit = 262_144, otherLimit = 24 * 1024 * 1024, frameLimit = 400_000_000, statusLimit = 2048;
 const encoder = new TextEncoder(), decoder = new TextDecoder("utf-8", { fatal: true });
 
-/** The terminal input path takes APC replies and events, and raw bytes for keys and pastes. */
-export function terminalInput(message: { verb: string; body: unknown }): Uint8Array<ArrayBuffer> {
-  if (message.verb === "k" && message.body && typeof message.body === "object" && "data" in message.body && typeof message.body.data === "string") {
-    return encoder.encode(message.body.data);
-  }
-  if (message.verb !== "r" && message.verb !== "e") throw new Error("Unknown terminal input");
-  return encoder.encode(`\x1b_tsp;${message.verb};${JSON.stringify(message.body)}\x1b\\`);
+const packet = (verb: string, body: unknown) => `\x1b_tsp;${verb};${JSON.stringify(body)}\x1b\\`;
+
+/**
+ * The terminal input path takes APC replies and events, and raw bytes for keys and pastes. A numbered input goes
+ * between `typing` and `typed`, so the program draws no frame with the input and without its number.
+ */
+export function terminalInput(message: { verb: string; body: unknown; typed?: number }): Uint8Array<ArrayBuffer> {
+  const { verb, body, typed } = message;
+  let input;
+  if (verb === "k" && body && typeof body === "object" && "data" in body && typeof body.data === "string") input = body.data;
+  else if (verb === "r" || verb === "e") input = packet(verb, body);
+  else throw new Error("Unknown terminal input");
+  return encoder.encode(typed === undefined ? input : packet("e", { ev: "typing" }) + input + packet("e", { ev: "typed", n: typed }));
 }
 
 /** One decoder per SDK connection. Discard partial packets when the connection closes. */

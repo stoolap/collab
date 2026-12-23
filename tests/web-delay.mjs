@@ -4,7 +4,7 @@
 // Install `web/node_modules` first (npm ci in web/): the driver is its playwright-core.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { copyFileSync, mkdirSync,mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -23,6 +23,8 @@ const fixtures = join(import.meta.dirname, "shots");
 const cases = {
   none: { ms: 0 }, d150: { ms: 150 }, d400: { ms: 400 }, d1000: { ms: 1000 }, hold: { ms: 40, hold: true },
   beside: { ms: 400, beside: true }, kept: { ms: 400, kept: true }, two: { ms: 400, two: true },
+  // The program changes the text itself: a listed name, an emoji, a reference, a shell command.
+  changed: { ms: 400, changed: true },
   // A slow page: the CPU throttle in Chromium, a main thread that blocks in bursts of 100 to 300 ms in WebKit.
   cpu4: { ms: 0, cpu: 4 }, cpu6: { ms: 0, cpu: 6 }, slow400: { ms: 400, cpu: 4 },
   // A late program: only its answers wait.
@@ -78,7 +80,7 @@ async function until(label, test, timeout = 20000) {
 }
 
 /** The script's steps, and the text and caret after each. */
-function script(prefix) {
+function script(prefix, changed) {
   const steps = [], sent = [];
   let text = prefix, at = text.length;
   // With a kept draft no send leaves: each Enter keeps the text. Until the group says so, the page can show only what came after it.
@@ -96,6 +98,24 @@ function script(prefix) {
     else { sent.push(text); text = ""; at = 0; }
     add(step);
   };
+  // A key after which the program holds `next`, with the caret at its end.
+  const program = (step, next) => { text = next; at = text.length; add(step); };
+  if (changed) {
+    type("@an");
+    program({ press: "Enter" }, "@ann ");
+    type("tamam :)");
+    program({ type: " " }, "@ann tamam 😊 ");
+    type("bak task://12");
+    program({ press: "Backspace" }, "@ann tamam 😊 bak ");
+    type("sonra");
+    enter();
+    program({ type: "$" }, "$ ");
+    type("true");
+    program({ press: "Enter" }, "");
+    type("bitti");
+    enter();
+    return { steps, states, sent, left: text };
+  }
   type("şimdi yazıyn");
   back(2);
   type("yorum çok ");
@@ -134,7 +154,7 @@ const recorder = () => {
 };
 
 async function run(engine, name) {
-  const { ms, back, cpu, hold, beside, kept, two } = cases[name];
+  const { ms, back, cpu, hold, beside, kept, two, changed } = cases[name];
   const dir = join(root, `${engine.name()}-${name}`), repo = join(dir, "repo");
   mkdirSync(join(dir, "plays"), { recursive: true });
   mkdirSync(repo);
@@ -153,7 +173,7 @@ async function run(engine, name) {
   const data = join(dir, "collab", "repo", (hash >> 32n).toString(16).padStart(8, "0"));
   mkdirSync(data, { recursive: true, mode: 0o700 });
   writeFileSync(join(data, "members"), "ann");
-  const group = spawn(exe, ["web", "serve", repo],{ cwd: repo, env, stdio: ["pipe", "pipe", "pipe"] });
+  const group = spawn(exe, ["web", "serve", repo], { cwd: repo, env, stdio: ["pipe", "pipe", "pipe"] });
   const gone = new Promise(done => group.once("close", done));
   let out = "", link, browser;
   for (const stream of [group.stdout, group.stderr]) stream.on("data", bytes => { out += bytes; });
@@ -192,7 +212,7 @@ async function run(engine, name) {
       await delay(700);
       prefix = "/review ";
     }
-    const plan = script(prefix);
+    const plan = script(prefix, changed);
     await page.evaluate(recorder);
     link.ms = ms;
     link.back = back;
@@ -220,7 +240,7 @@ async function run(engine, name) {
           .dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
       }, step.paste);
       else {
-        if (step.press === "Enter") enters.push({ t: Date.now(), sent: step.sent });
+        if (step.sent !== undefined) enters.push({ t: Date.now(), sent: step.sent });
         await page.keyboard.press(step.press);
       }
     }

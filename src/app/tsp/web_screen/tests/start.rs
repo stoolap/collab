@@ -279,6 +279,29 @@ fn a_page_that_leaves_keeps_the_step_for_the_next_one() {
     assert!(TrustReview::needed(&paths).is_some());
 }
 
+/// These screens have fields too: the page draws a key before its frame, and
+/// no frame shows the key without its number.
+#[test]
+fn a_step_confirms_the_pages_input_with_its_number() {
+    let (_tmp, paths) = paths();
+    let inbox = WebScreenInbox::default();
+    let (stop, running) = trust_step(&inbox, &paths);
+    let page = Page::open(&inbox);
+    let shown = page.frame_with(TRUST);
+    assert_eq!(shown["ops"][0][4]["p"]["typed"], 0, "{shown}");
+    page.ack(&shown);
+    page.event(json!({"ev":"typing"}));
+    page.click(&shown, DETAILS);
+    thread::sleep(Duration::from_millis(300));
+    while let Ok(bytes) = page.output.try_recv() {
+        assert!(!String::from_utf8_lossy(&bytes).contains("MCP first: first"), "the input's frame waits for its number");
+    }
+    page.event(json!({"ev":"typed","n":1}));
+    assert!(page.frame_with("MCP first: first").to_string().contains(r#""typed":1"#));
+    stop.store(true, Ordering::Release);
+    assert_eq!(running.join().unwrap().unwrap_err().kind(), io::ErrorKind::Interrupted);
+}
+
 #[test]
 fn a_reload_draws_the_setup_whole_and_a_stop_ends_it() {
     let inbox = WebScreenInbox::default();

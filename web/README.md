@@ -247,9 +247,22 @@ since the program last drew the field. With `undo`, Ctrl+Z (⌘Z) sends
 with `send`. Ctrl is the primary modifier, and ⌘ on a Mac. Ctrl+C or ⌘C
 copies a page selection in the browser; a paste goes only as a paste. The
 browser keeps Ctrl+W, Ctrl+T, Ctrl+N and Ctrl+Tab, so the program never
-gets them. Text typed at the caret draws as `.cb-ed-ahead` until a frame
-shows it, or 5 s after the first frame since the last key. A secret draws a
-• per UTF-16 unit, its text never enters the DOM or the text area, and
+gets them.
+
+A field draws the frame's text with the inputs that the frame does not have
+yet: letters, Backspace, ←, →, a short paste, an `edit` and a send.
+`typed.ts` holds the rules. Each input has a number, `typed` in `send`'s
+message. The program writes the number of the last input it took as `typed`
+on the `dock` region, or on `main` in a view with no dock, also when the
+input changed nothing. `terminalInput` puts a numbered input between a
+`typing` and a `typed` event, and the program sends no frame between them.
+After an input whose result only the program knows (Tab, ↑, undo, a click,
+Enter on an open list, a deletion in a reference, an emoji's space) the
+field waits for its frame. A program that sends no `typed` gets the same
+input, and only its frames are drawn. `node tests/web-delay.mjs EXE` types
+through a slow link and on a slow page and counts wrong draws and sends.
+
+A secret draws a • per UTF-16 unit, its text never enters the DOM or the text area, and
 copying its selection copies dots. `framework.html` logs `k` and an edit's
 text as their lengths only.
 

@@ -51,12 +51,14 @@ struct Live {
     frames: frames::Frames,
     terminal: Shared,
     wake: Wake,
+    typed: Typed,
 }
 
 pub(in crate::app) enum StartInput {
     Input(Box<Input<Msg>>),
     Idle,
-    /// A new page shows nothing yet: draw the step again.
+    /// A new page shows nothing yet, or the page waits for the number of
+    /// its last input: draw the step again.
     Redraw,
     /// Tern's pane closed.
     Closed,
@@ -113,11 +115,13 @@ impl<'a> StartScreen<'a> {
     }
 
     fn draw(&mut self, view: impl FnOnce(&Head) -> View<Msg>, field: Option<&'static str>) -> Result<(), tern_sdk::Error> {
-        let (session, options) = match &mut self.host {
-            Host::Tern(session) => (&mut **session, SurfaceOptions::screen().role(screen_role!(false, "session"))),
+        let (session, options, typed) = match &mut self.host {
+            Host::Tern(session) => (&mut **session, SurfaceOptions::screen().role(screen_role!(false, "session")), None),
             Host::Page(page) => match &mut page.live {
-                Some(live) => (&mut live.session, SurfaceOptions::screen().id(page.id).role(screen_role!(true, "session"))),
-                None => return Ok(()),
+                Some(live) if !live.typed.open => {
+                    (&mut live.session, SurfaceOptions::screen().id(page.id).role(screen_role!(true, "session")), Some(&live.typed))
+                }
+                _ => return Ok(()),
             },
         };
         let sf = match self.surface {
@@ -130,7 +134,15 @@ impl<'a> StartScreen<'a> {
                 sf
             }
         };
-        session.render(sf, view(&self.head))?;
+        let mut view = view(&self.head);
+        // these screens have no dock
+        if let Some(typed) = typed
+            && let [Some(main), ..] = view.regions()
+        {
+            let main = typed.on(main.clone());
+            view = view.main(main);
+        }
+        session.render(sf, view)?;
         if std::mem::replace(&mut self.focused, field) != field && field.is_some() {
             session.focus(sf, field)?;
         }
@@ -170,6 +182,11 @@ impl<'a> StartScreen<'a> {
         let input = live.session.next(Some(TICK));
         if !page.inbox.current(live.generation) {
             return Ok(StartInput::Idle);
+        }
+        if let Ok(Some(input)) = &input
+            && let Some(new) = live.typed.take(input)
+        {
+            return Ok(if new { StartInput::Redraw } else { StartInput::Idle });
         }
         match input {
             // a key typed before the page drew this step answers nothing
@@ -221,7 +238,7 @@ impl Live {
         let frames = frames::Frames::default();
         let transport = Transport(Box::new(terminal.clone()), waker);
         let session = Session::with_terminal(frames::Counted::new(transport, frames.clone()), super::super::options().record(None)).ok()??;
-        Some(Box::new(Self { generation, session, frames, terminal, wake }))
+        Some(Box::new(Self { generation, session, frames, terminal, wake, typed: Typed::default() }))
     }
 }
 

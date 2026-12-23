@@ -234,7 +234,7 @@ async function verifyShellDraft() {
   })()`);
   const showingShell = () => dom(`Boolean(${chip}?.textContent.includes('Shell'))`);
   const expectDraft = (draft, shell) => until(JSON.stringify(draft), async () =>
-    await dom(`!${composer}.querySelector('.cb-ed-ahead')`) && await text() === draft && await showingShell() === shell);
+    await text() === draft && await showingShell() === shell);
   const type = text => send("Input.insertText", { text });
   const clear = async () => {
     await key("a", 65, 2, "KeyA");

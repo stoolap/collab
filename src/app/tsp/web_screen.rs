@@ -154,6 +154,42 @@ impl Terminal for Transport {
     }
 }
 
+/// The page's own numbers for what the person types. The page draws an input
+/// before the program answers: a frame says the last number it holds, so the
+/// page draws only the inputs after it on top. Each input comes between
+/// `{"ev":"typing"}` and `{"ev":"typed","n":N}`, and no frame goes out
+/// between the two: it would show the text of an input without its number.
+#[derive(Default)]
+pub(super) struct Typed {
+    open: bool,
+    last: u64,
+}
+
+impl Typed {
+    /// Takes the page's two events. True when a frame has a new number to
+    /// say, None for any other input.
+    fn take(&mut self, input: &Input<Msg>) -> Option<bool> {
+        let Input::Event(super::Event::Unknown(raw)) = input else { return None };
+        match raw.get("ev")?.as_str()? {
+            "typing" => {
+                self.open = true;
+                Some(false)
+            }
+            "typed" => {
+                self.open = false;
+                self.last = raw.get("n").and_then(serde_json::Value::as_u64).unwrap_or(self.last);
+                Some(true)
+            }
+            _ => None,
+        }
+    }
+
+    /// Writes the number on a region of the page's frame. Tern gets none.
+    pub(super) fn on(&self, region: impl Into<Node<Msg>>) -> Node<Msg> {
+        region.into().prop("typed", self.last)
+    }
+}
+
 pub(super) struct Opened {
     pub(super) surface: String,
     pub(super) no_tray: bool,
@@ -613,6 +649,10 @@ impl Browser {
                     if !worker.current(&self.inbox) {
                         break;
                     }
+                    if let Some(new) = app.surface.typed.take(&input) {
+                        self.dirty |= new;
+                        continue;
+                    }
                     Self::ack(app, &self.surface, &mut self.last_ack);
                     // The page sends the day on its own: not the person's press.
                     let pressed = frames::shown_by(&input) && !matches!(&*input, Input::Msg(Msg::PerformanceDay(_), _));
@@ -679,7 +719,7 @@ impl Browser {
 
     pub(super) fn draw(&mut self, app: &mut App, dirty: bool, now: Instant) -> bool {
         self.dirty |= dirty | self.state.replies.tick(now);
-        if !self.dirty || !self.visible() || !self.worker.as_ref().is_some_and(Worker::take_credit) {
+        if !self.dirty || self.state.typed.open || !self.visible() || !self.worker.as_ref().is_some_and(Worker::take_credit) {
             return false;
         }
         self.dirty = false;

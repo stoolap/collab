@@ -24,6 +24,14 @@ test("recorded SDK messages and blob metadata survive terminal and WebSocket fra
   expect(errors).toEqual([]);
 });
 
+test("a numbered input goes in one packet, between the events that hold the program's frames", () => {
+  const sent = (message: Parameters<typeof terminalInput>[0]) => Buffer.from(terminalInput(message)).toString();
+  const around = (input: string) => `${apc("e", '{"ev":"typing"}')}${input}${apc("e", '{"ev":"typed","n":7}')}`;
+  expect(sent({ verb: "k", body: { data: "ğ" }, typed: 7 })).toBe(around("ğ"));
+  expect(sent({ verb: "e", body: { ev: "undo", id: "ed" }, typed: 7 })).toBe(around(apc("e", '{"ev":"undo","id":"ed"}')));
+  expect(sent({ verb: "k", body: { data: "ğ" } })).toBe("ğ");
+});
+
 test("SDK chunks join before UTF-8 decoding, even when splits cross a code point", () => {
   const { feed, messages, clipboard, errors } = wire();
   const start = bytes('{"text":"İ');

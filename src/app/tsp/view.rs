@@ -282,6 +282,7 @@ impl App {
             [self.ask_serial().map(Decision::Ask), shown_poll, plan]
         };
         self.record_decisions(shown, frame);
+        let dock = if web { self.surface.typed.on(dock) } else { dock.into() };
         let view = View::new().main(ui::col().children(main)).dock(dock);
         let view = if layer.is_empty() { view } else { view.layer(ui::col().children(layer)) };
         #[cfg(test)]

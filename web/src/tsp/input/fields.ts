@@ -1,16 +1,17 @@
 // The keys of a surface, and native editing in its `editor` and `input` fields
 // (Tern protocol/input). The program owns the text: keys go to it as Tern
 // writes them to the pty, and native editing sends `edit` events. Nothing here
-// changes a field's text; a frame does.
+// changes a field's text; a frame does. Until it does, the store draws what
+// typed.ts says the program will hold.
 import type { Node } from "../../engine";
 import { byData } from "../common";
 import { placed, visibleHeight } from "../effects";
 import { clean, encode, paste } from "./keys";
-import type { FieldEcho, FieldLocal, FieldValue, ViewStore } from "../store";
+import { isPath, next, previous, type FieldValue, type Input } from "./typed";
+import type { FieldLocal, ViewStore } from "../store";
 
 export const isField = (node?: Node) => node?.kind === "editor" || node?.kind === "input";
 const str = (value: unknown) => typeof value === "string" ? value : "";
-const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 const words = new Intl.Segmenter(undefined, { granularity: "word" });
 
 /** An offset inside a surrogate pair rounds down; one past the end clamps to it. */
@@ -27,39 +28,32 @@ export const keptCount = (node?: Node) => typeof node?.props.kept === "number" ?
 export const native = (store: ViewStore, node?: Node): node is Node => isField(node) && store.program.features.has("edit") &&
   node!.props.mode === undefined && node!.props.readonly !== true && node!.props.disabled !== true && store.canAct(node!.id);
 
-/** The text and caret the program will hold once it applies the `edit` events sent since its last frame. */
-export function model(store: ViewStore, node: Node) {
-  return store.local(node.id).model?.pending.at(-1) ?? drawn(node);
-}
+/** The text and caret the program will hold once it applies the inputs sent since its last frame. */
+export const model = (store: ViewStore, node: Node): FieldValue => store.local(node.id).value ?? drawn(node);
 
-const drawn = (node: Node): FieldValue => {
+/** The text and caret of the frame. */
+export const drawn = (node: Node): FieldValue => {
   const text = str(node.props.text);
   return { text, cursor: clamp(text, node.props.cursor) };
 };
 
-function expect(store: ViewStore, node: Node, next: FieldEcho) {
-  const previous = store.local(node.id).model;
-  patch(store, node.id, { sel: undefined, model: { base: previous?.base ?? drawn(node), pending: [...(previous?.pending ?? []), next] } });
-}
-
 /** The native selection, while the text it was made over stands. */
 export function selection(store: ViewStore, node: Node) {
   const sel = store.local(node.id).sel;
-  return sel?.source === str(node.props.text) && sel.anchor !== sel.cursor ? sel : undefined;
+  return sel && sel.anchor !== sel.cursor && sel.source === model(store, node).text ? sel : undefined;
 }
 
 const patch = (store: ViewStore, id: string, next: Partial<FieldLocal>) => store.setLocal(id, { ...store.local(id), ...next });
 
 export function select(store: ViewStore, node: Node, anchor: number, cursor: number) {
-  patch(store, node.id, { sel: { anchor, cursor, source: str(node.props.text) } });
+  patch(store, node.id, { sel: { anchor, cursor, source: model(store, node).text } });
 }
 
 /** One `edit` event: replace `from..to` with `text`, caret at `cursor`, `len` the text it was measured on. */
-export function edit(store: ViewStore, node: Node, from: number, to: number, text = "", cursor = from + text.length, drawn = text) {
-  const current = model(store, node);
-  store.emit({ ev: "edit", id: node.id, from, to, text, cursor, len: current.text.length });
-  const next = current.text.slice(0, from) + drawn + current.text.slice(to);
-  expect(store, node, { text: next, cursor });
+export function edit(store: ViewStore, node: Node, from: number, to: number, text = "", cursor = from + text.length) {
+  const on = model(store, node);
+  if (store.local(node.id).sel) patch(store, node.id, { sel: undefined });
+  store.emit({ ev: "edit", id: node.id, from, to, text, cursor, len: on.text.length }, { type: "edit", from, to, text, cursor, on, kept: keptCount(node) });
 }
 
 /** Move the caret: an `edit` that replaces nothing, sent only when the caret moves. */
@@ -75,19 +69,10 @@ export function send(store: ViewStore, id: string, text: string) {
   const node = store.node(id);
   if (!store.program.features.has("send") || !isField(node) || node!.props.sendable !== true || node!.props.readonly === true ||
     !store.canAct(id)) return false;
-  store.emit({ ev: "send", id, text });
+  store.emit({ ev: "send", id, text }, { type: "send" });
   return true;
 }
 
-const next = (text: string, at: number) => {
-  for (const { index } of graphemes.segment(text)) if (index > at) return index;
-  return text.length;
-};
-const previous = (text: string, at: number) => {
-  let last = 0;
-  for (const { index } of graphemes.segment(text)) { if (index >= at) break; last = index; }
-  return last;
-};
 function word(text: string, at: number, dir: -1 | 1) {
   const spans = [...words.segment(text)].filter(part => part.isWordLike).map(part => [part.index, part.index + part.segment.length]);
   if (dir < 0) return spans.reverse().find(([start]) => start < at)?.[0] ?? 0;
@@ -101,6 +86,10 @@ export function wordAt(text: string, at: number): [number, number] {
   }
   return [at, at];
 }
+
+/** The keys whose result the page knows, without a modifier. */
+const knownKeys: Partial<Record<string, "back" | "delete" | "left" | "right" | "enter">> =
+  { Backspace: "back", Delete: "delete", ArrowLeft: "left", ArrowRight: "right", Enter: "enter" };
 
 export interface Keyboard { dispose(): void; focus(): void }
 
@@ -118,7 +107,7 @@ export interface FileTarget {
   readonly id: string;
   current(): boolean;
   /** Insert without replacing the selection. Return false until typed text and earlier edits are confirmed. */
-  insert(text: string, display?: string): boolean;
+  insert(text: string): boolean;
 }
 
 /** Optional page-owned file handling. The library does not read or upload the files. */
@@ -209,7 +198,12 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
     const sel = (own() as Document).getSelection?.() ?? root.ownerDocument.getSelection();
     return sel && !sel.isCollapsed && root.contains(sel.anchorNode) ? sel.toString() : "";
   };
-  const write = (data: string) => { if (data && store.canAct()) program.write(data); };
+  // `input` is what the bytes do to the focused field's text.
+  const write = (data: string, input?: Input) => {
+    if (!data || !store.canAct()) return;
+    const node = input && focused();
+    program.write(data, local(node) ? store.record(node.id, input!) : undefined);
+  };
   const secret = (node: Node) => node.kind === "input" && node.props.secret === true;
   const isBox = (target: EventTarget | null) => target === boxes.text || target === boxes.secret;
   const keys = () => {
@@ -227,7 +221,7 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
   };
   const blankDraft = () => {
     const node = focused();
-    return node?.kind === "editor" && inDock(store, node) && !model(store, node).text.trim() && !store.local(node.id).ahead?.text.trim();
+    return node?.kind === "editor" && inDock(store, node) && !model(store, node).text.trim();
   };
   // Only while the dock shows beside a side sheet (view.tsx fitReaderPanels) does the composer take
   // addressed edits; over the dock, unaddressed keys still belong to the sheet.
@@ -239,24 +233,32 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
   const local = (node?: Node): node is Node => native(store, node) && !underSheet(node);
   const inboxField = (node: Node) => node.props.role === "collab.view.inbox.search";
 
+  // These fields take typed text and caret keys as edits, which are measured on the text they change.
+  const addressed = (node?: Node): node is Node => local(node) && (besideSheet(node) || inboxField(node));
+  // The text of such a field is not known until the program answers: the next edit waits for it, and all after it.
+  const later = (run: () => void, needed = addressed(focused())) => {
+    const node = focused();
+    if (!local(node) || !store.local(node.id).waits || !needed && !store.waiting()) return false;
+    // Under a sheet the keys would go to the sheet.
+    store.later(() => { if (local(focused())) run(); });
+    return true;
+  };
+
   // Address an edit to the search field or a field with a selection or a side sheet.
-  // Otherwise send bytes for the program and draw them ahead at its caret.
+  // Otherwise send bytes for the program, which puts them at its caret.
   const typed = (text: string) => {
     text = clean(text);
-    if (!text) return;
+    if (!text || later(() => typed(text))) return;
     const node = focused();
     if (local(node)) {
       const sel = selection(store, node);
       if (sel) return edit(store, node, Math.min(sel.anchor, sel.cursor), Math.max(sel.anchor, sel.cursor), text);
-      if (besideSheet(node) || inboxField(node)) {
+      if (addressed(node)) {
         const { cursor } = model(store, node);
         return edit(store, node, cursor, cursor, text);
       }
     }
-    write(text);
-    if (!local(node) || /[\r\n\t]/.test(text)) return;
-    const ahead = store.local(node.id).ahead;
-    store.typeAhead(node.id, { at: ahead?.at ?? model(store, node).cursor, text: (ahead?.text ?? "") + text });
+    write(text, { type: "text", text });
   };
 
   const copyText = (node: Node, from: number, to: number) => {
@@ -283,8 +285,8 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
       select(store, node, sel?.anchor ?? caret, target);
       return true;
     };
-    // An empty field has nothing to select: its keys stay the program's.
-    if (!text) return false;
+    // An empty field has nothing to select: its keys stay the program's. So do they while only the program knows the text.
+    if (!text || !sel && store.local(node.id).waits) return false;
     if (inboxField(node) && plain && !e.shiftKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) return false;
     if (primary && !e.shiftKey && !e.altKey && e.code === "KeyA") return select(store, node, 0, text.length), true;
     if (e.shiftKey) {
@@ -315,7 +317,7 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
       const target = dom?.line(caret, e.key === "ArrowUp" ? -1 : 1);
       return target !== undefined && (place(store, node, target), true);
     }
-    if (plain && (besideSheet(node) || inboxField(node))) {
+    if (plain && addressed(node)) {
       if (e.key === "ArrowLeft" || e.key === "ArrowRight") return place(store, node, e.key === "ArrowLeft" ? previous(text, caret) : next(text, caret)), true;
       if (e.key === "Backspace") return edit(store, node, previous(text, caret), caret), true;
       if (e.key === "Delete") return edit(store, node, caret, next(text, caret)), true;
@@ -336,9 +338,13 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
 
   const keydown = (e: KeyboardEvent) => {
     if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+    const target = e.target as HTMLElement;
+    if (isBox(target) && /^(?:Enter|Tab|Backspace|Delete|Home|End|Arrow.*)$/.test(e.key) && later(() => pressed(e, target))) return e.preventDefault();
+    pressed(e, target);
+  };
+  const pressed = (e: KeyboardEvent, target: HTMLElement) => {
     // Leave browser keys alone even while the Tape owns the surface's keys.
     if (/^F(?:[1-9]|1[0-2])$/.test(e.key) || e.metaKey && store.tape) return;
-    const target = e.target as HTMLElement;
     if (!isBox(target) && target.matches("input, textarea, select, [contenteditable]")) return;
     if ((e.key === "ArrowUp" || e.key === "ArrowDown" || e.key === "Escape") && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey &&
       root.querySelector('[data-role="collab.view.overlay.hotkeys"]:not(.cb-sheet-exit)')) {
@@ -383,8 +389,6 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
       // An empty composer's Enter goes to the program as a key: it opens the row picked in a side panel.
       const { text } = model(store, node);
       if (text.trim() && send(store, node.id, text)) {
-        // Only the program knows if it takes the text. When it keeps the draft, it changes the field's `kept`.
-        expect(store, node, { text: "", cursor: 0, sent: { text, kept: keptCount(node) } });
         e.preventDefault();
         if (returnsToEnd(store, node)) followEnd();
         return;
@@ -396,7 +400,7 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
     if (undo) {
       e.preventDefault();
       store.emit({ ev: "undo", id: node!.id });
-      store.setLocal(node!.id, { ...store.local(node!.id), model: undefined, sel: undefined });
+      patch(store, node!.id, { sel: undefined });
       return keys();
     }
     // In an inline surface's dock composer, PgUp and PgDn page `main` unless an overlay is open at its caret.
@@ -418,15 +422,11 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
     if (text && isBox(target)) return;
     e.preventDefault();
     if (text) return keys(), typed(e.key);
-    const ahead = node && store.local(node.id).ahead;
-    if (e.key === "Backspace" && ahead && !e.altKey && !e.ctrlKey && !e.metaKey) {
-      const left = ahead.text.slice(0, previous(ahead.text, ahead.text.length));
-      store.typeAhead(node!.id, left ? { ...ahead, text: left } : undefined);
-    }
     // A plain Return in the dock composer goes to the live end before the reply arrives.
     if (e.key === "Enter" && plain && node?.kind === "editor" && isBox(target) && !caretOverlay(store, node.id) &&
       (store.surface.options.mode ?? "inline") === "inline" && returnsToEnd(store, node)) followEnd();
-    write(data);
+    const known = plain && (e.key !== "Enter" || node?.props.sendable === true) ? knownKeys[e.key] : undefined;
+    write(data, { type: known ?? "unknown" });
     keys();
   };
 
@@ -436,9 +436,13 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
     const node = focused();
     if (!local(node)) return;
     const prefix = str(node.props.shellPrefix);
-    if (!prefix || e.data !== prefix[0] || model(store, node).text || store.local(node.id).ahead?.text) return;
+    if (!prefix || e.data !== prefix[0]) return;
+    // The prefix starts a shell command only in an empty field, else it is a letter of the message.
+    const start = () => { const node = focused(); typed(node && !model(store, node).text ? prefix : prefix[0]); };
+    if (later(start, true)) return e.preventDefault();
+    if (model(store, node).text) return;
     e.preventDefault();
-    typed(prefix);
+    start();
   };
   const inputted = (e: Event) => {
     if ((e as InputEvent).isComposing || composing) return;
@@ -473,12 +477,12 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
       const current = store.node(node.id);
       return field === store.fields.get(node.id) && focus === store.focus && fileField(current) && current.props.ref === ref ? current : undefined;
     };
-    store.files.add({ id: node.id, current: () => !!at(), insert(text, display = text) {
+    store.files.add({ id: node.id, current: () => !!at(), insert(text) {
       const current = at();
       // The program already received these keys or edits, but the last frame does not include them yet.
-      if (!current || store.local(current.id).ahead || store.local(current.id).model) return false;
+      if (!current || store.unconfirmed(current.id)) return false;
       const cursor = selection(store, current)?.cursor ?? model(store, current).cursor;
-      edit(store, current, cursor, cursor, text, cursor + display.length, display);
+      edit(store, current, cursor, cursor, text);
       return true;
     } }, Array.from(files));
   };
@@ -491,11 +495,16 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
     const node = focused();
     const files = e.clipboardData?.files;
     if (!text && files?.length && fileField(node)) return addFiles(node, files);
-    if (!text) return;
+    if (text) put(text);
+  };
+  const put = (text: string) => {
+    if (later(() => put(text))) return;
+    const node = focused();
     const sel = local(node) ? selection(store, node) : undefined;
     if (node && sel) edit(store, node, Math.min(sel.anchor, sel.cursor), Math.max(sel.anchor, sel.cursor), clean(text));
-    else if (native(store, node) && (besideSheet(node) || inboxField(node))) typed(text);
-    else write(paste(text, program.keys));
+    else if (addressed(node)) typed(text);
+    // The program draws a mark for a long text or a file.
+    else write(paste(text, program.keys), text.length > 200 || isPath(text) ? { type: "unknown" } : { type: "text", text: clean(text) });
     keys();
   };
   let highlighted: HTMLElement | null = null;

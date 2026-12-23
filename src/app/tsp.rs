@@ -150,6 +150,8 @@ pub(crate) struct ScreenState {
     /// in its reply, the keys Tern still sends to the main editor go into
     /// the reply, and that editor's Enter sends nothing (#26533).
     returned: bool,
+    /// The last input of the page that this screen's state holds.
+    typed: web_screen::Typed,
     /// How many sends of the Web composer left a draft in it. The page takes
     /// each send for an empty composer until this number changes.
     kept_sends: u32,

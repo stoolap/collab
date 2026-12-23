@@ -1591,6 +1591,134 @@ fn a_long_typed_insert_waits_for_the_loop_and_keeps_the_connection() {
     assert!(browser.wants_ticks());
 }
 
+/// The page draws a key before its frame. A frame with the key and without
+/// its number would show the key twice.
+#[test]
+fn no_frame_goes_out_between_an_input_and_its_number() {
+    let mut app = app();
+    let inbox = WebScreenInbox::default();
+    let (mut browser, events) = browser(&inbox);
+    let (tab, terminal, wake) = Tab::new("collab-web", 8, 80);
+    assert!(inbox.attach(inbox.reserve(), Box::new(terminal), wake));
+    wake_loop(&mut browser, &mut app, &events, |b, _| b.wants_ticks());
+    assert!(browser.draw(&mut app, true, Instant::now()));
+    tab.frame_with(r#""typed":0"#);
+    wake_loop(&mut browser, &mut app, &events, |b, _| b.wants_ticks());
+    // the read ends after the key
+    tab.event(json!({"ev":"typing"}));
+    tab.input.send(Some(b"q".to_vec())).unwrap();
+    wake_loop(&mut browser, &mut app, &events, |_, app| app.input.text() == "q");
+    assert!(!browser.draw(&mut app, true, Instant::now()));
+    tab.event(json!({"ev":"typed","n":1}));
+    wake_loop(&mut browser, &mut app, &events, |b, _| b.state.typed.last == 1);
+    assert!(browser.draw(&mut app, false, Instant::now()), "the number alone needs a frame");
+    let frame = tab.frame_with(r#""typed":1"#).to_string();
+    assert!(frame.contains(r#""text":"q""#) || frame.contains(r#""q""#), "{frame}");
+}
+
+/// The page draws an input until its number comes back, also when the
+/// program does nothing with it.
+#[test]
+fn an_input_that_changes_nothing_still_gets_its_number() {
+    let mut app = app();
+    app.input.set("draft".into());
+    let inbox = WebScreenInbox::default();
+    let (mut browser, events) = browser(&inbox);
+    let (tab, terminal, wake) = Tab::new("collab-web", 8, 80);
+    assert!(inbox.attach(inbox.reserve(), Box::new(terminal), wake));
+    wake_loop(&mut browser, &mut app, &events, |b, _| b.wants_ticks());
+    assert!(browser.draw(&mut app, true, Instant::now()));
+    tab.ack(&tab.frame_with(EDITOR));
+    let edit = |id: &str, text: &str, len: usize| json!({"ev":"edit","sf":"s1","id":id,"from":0,"to":0,"text":text,"cursor":0,"len":len});
+    let address = "http://localhost:1455/auth/callback?code=fake&state=fake";
+    let dropped = [
+        ("an edit measured on another text", edit(EDITOR, "x", 2)),
+        ("an edit of a field that is not there", edit("dock.gone", "x", 5)),
+        ("a sign-in's return address", edit(EDITOR, address, 5)),
+        ("an event with no field", json!({"ev":"edit"})),
+        ("a key with no use", json!("\u{1b}[57358u")),
+    ];
+    for (n, (name, event)) in (1u64..).zip(dropped) {
+        tab.event(json!({"ev":"typing"}));
+        match event {
+            Value::String(raw) => tab.input.send(Some(raw.into_bytes())).unwrap(),
+            event => tab.event(event),
+        }
+        tab.event(json!({"ev":"typed","n":n}));
+        wake_loop(&mut browser, &mut app, &events, |b, _| b.state.typed.last == n && !b.state.typed.open && b.wants_ticks());
+        assert!(browser.draw(&mut app, false, Instant::now()), "{name}");
+        tab.ack(&tab.frame_with(&format!(r#""typed":{n}"#)));
+        assert_eq!(app.input.text(), "draft", "{name}");
+    }
+}
+
+/// Every browser view that has a field has a dock, and the number is there.
+#[test]
+fn a_view_with_a_field_has_the_number_and_tern_gets_none() {
+    fn field(node: &Value) -> bool {
+        matches!(node["k"].as_str(), Some("editor" | "input")) || node["c"].as_array().is_some_and(|c| c.iter().any(field))
+    }
+    let mut app = app();
+    let now = Instant::now();
+    assert!(!app.view_for_tern(None, now).regions().into_iter().flatten().any(|region| region.to_json().to_string().contains(r#""typed""#)));
+    let web = |app: &App| app.view_for_web(None, now, &[]).regions().map(|region| region.map(Node::to_json));
+    for panel in [None, Some(Panel::Inbox), Some(Panel::Keys), Some(Panel::Tasks), Some(Panel::Spend)] {
+        app.panel = panel.map(|panel| (panel, 0));
+        assert_eq!(web(&app)[1].as_ref().unwrap()["p"]["typed"], 0);
+    }
+    app.panel = None;
+    let both = |app: &App, name: &str| {
+        let [_, dock, layer] = web(app);
+        assert!(field(layer.as_ref().unwrap()), "{name} has a field");
+        assert_eq!(dock.unwrap()["p"]["typed"], 0, "{name}");
+    };
+    app.open_sign_in(crate::runtime::member::sign_in::Provider::Codex);
+    app.on_msg(Msg::SignInAction(crate::app::signin::Action::ApiKey));
+    both(&app, "the sign-in form");
+    app.sign_in = None;
+    let home = tempfile::tempdir().unwrap();
+    let mut endpoints = crate::app::other_endpoints::Window::new(home.path().into(), false);
+    endpoints.act(crate::app::other_endpoints::Action::Add);
+    app.other_endpoints = Some(endpoints);
+    both(&app, "the endpoint form");
+    app.other_endpoints = None;
+    ask_password(&mut app);
+    both(&app, "the password question");
+    app.close_screen.confirming = true;
+    assert!(web(&app).iter().flatten().all(|region| !field(region)), "the closing question has no dock and no field");
+}
+
+fn ask_password(app: &mut App) {
+    let shell = 7;
+    app.shells.push(shell);
+    let question = crate::runtime::askpass::Question { shell, caller: None, prompt: "Password:".into(), confirm: false, answer: mpsc::channel().0 };
+    app.handle(Ev::Askpass(question, "sudo true".into()));
+    assert!(app.askpass_shown());
+}
+
+/// A key typed into the password question is confirmed as any other, and no
+/// frame holds its letter.
+#[test]
+fn a_password_key_gets_its_number_and_stays_hidden() {
+    let mut app = app();
+    ask_password(&mut app);
+    let inbox = WebScreenInbox::default();
+    let (mut browser, events) = browser(&inbox);
+    let (tab, terminal, wake) = Tab::new("collab-web", 8, 80);
+    assert!(inbox.attach(inbox.reserve(), Box::new(terminal), wake));
+    wake_loop(&mut browser, &mut app, &events, |b, _| b.wants_ticks());
+    assert!(browser.draw(&mut app, true, Instant::now()));
+    tab.ack(&tab.frame_with("layer.askpass"));
+    tab.event(json!({"ev":"typing"}));
+    tab.input.send(Some("ş".into())).unwrap();
+    tab.event(json!({"ev":"typed","n":1}));
+    wake_loop(&mut browser, &mut app, &events, |b, _| b.state.typed.last == 1 && !b.state.typed.open && b.wants_ticks());
+    assert!(browser.draw(&mut app, false, Instant::now()));
+    let frame = tab.frame_with(r#""typed":1"#).to_string();
+    assert!(frame.contains("1 characters") && !frame.contains('ş'), "{frame}");
+    assert!(app.input.is_empty());
+}
+
 /// The first scene comes with no image. Then the images that fit come one at
 /// a time, the newest first, each after the ack of the one before it.
 #[test]
@@ -2049,6 +2177,45 @@ fn tern_browser_frame_cost() {
         }
     }
     let elapsed = start.elapsed();
+    println!("COLLAB_BENCH {} {} {}", crate::ALLOCS.load(Relaxed) - allocs, crate::ALLOC_BYTES.load(Relaxed) - bytes, elapsed.as_nanos());
+}
+
+/// One key of the page from its bytes to the frame that shows it. A program
+/// that numbers inputs gets the key as the page sends it then; with
+/// `COLLAB_MEASURE_PLAIN` it gets the key alone, as from an older page.
+#[test]
+#[ignore = "measure on a quiet core"]
+fn browser_typed_key_cost() {
+    use std::sync::atomic::Ordering::Relaxed;
+
+    let mut app = app();
+    let inbox = WebScreenInbox::default();
+    let (mut browser, events) = browser(&inbox);
+    let (tab, terminal, wake) = Tab::new("collab-web", 100_000, 100);
+    assert!(inbox.attach(inbox.reserve(), Box::new(terminal), wake));
+    wake_loop(&mut browser, &mut app, &events, |b, _| b.wants_ticks());
+    assert!(browser.draw(&mut app, true, Instant::now()));
+    let numbered = tab.frame_with(EDITOR).to_string().contains(r#""typed":0"#) && std::env::var_os("COLLAB_MEASURE_PLAIN").is_none();
+    let (mut sent, mut answered) = (0, 0);
+    let count: usize = std::env::var("COLLAB_BENCH_LOOPS").unwrap().parse().unwrap();
+    let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
+    let start = Instant::now();
+    for i in 1..=count {
+        // two letters in turn, each after a deletion, so the text does not grow
+        let key = if i % 2 == 0 { "\u{7f}" } else { "a" };
+        let (packet, shown) = if numbered {
+            (format!("\x1b_tsp;e;{{\"ev\":\"typing\"}}\x1b\\{key}\x1b_tsp;e;{{\"ev\":\"typed\",\"n\":{i}}}\x1b\\"), format!(r#""typed":{i}"#))
+        } else {
+            (key.to_owned(), r#""ed""#.to_owned())
+        };
+        sent += packet.len();
+        tab.input.send(Some(packet.into_bytes())).unwrap();
+        wake_loop(&mut browser, &mut app, &events, |b, app| b.wants_ticks() && app.input.is_empty() == (i % 2 == 0) && (!numbered || b.dirty));
+        assert!(browser.draw(&mut app, true, Instant::now()));
+        answered += tab.until(|s| s.starts_with("\x1b_tsp;f;") && (s.contains(&shown) || !numbered)).len();
+    }
+    let elapsed = start.elapsed();
+    println!("wire bytes: {sent} to the program, {answered} back, {count} keys");
     println!("COLLAB_BENCH {} {} {}", crate::ALLOCS.load(Relaxed) - allocs, crate::ALLOC_BYTES.load(Relaxed) - bytes, elapsed.as_nanos());
 }
 

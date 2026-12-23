@@ -1,7 +1,7 @@
 import { useCallback, useId, useLayoutEffect, useRef, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { object } from "../../engine";
 import { classes, number, pick, plain, text, token, type NodeView, type Renderers } from "../common";
-import { clamp, masked, nameKeys, native, place, select, selection, wordAt } from "../input/fields";
+import { clamp, masked, model, nameKeys, native, place, select, selection, wordAt } from "../input/fields";
 import type { FieldDom, ViewStore } from "../store";
 import { ReviewTarget } from "./review";
 import { Icon, Keys } from "./symbols";
@@ -26,6 +26,16 @@ function readDecor(value: unknown, length: number): Decor[] {
     const from = Math.min(number(entry.from) ?? 0, length), to = Math.min(number(entry.to) ?? 0, length);
     return to > from ? [{ from, to, tokens: tokenClasses(entry.s), fx: pick(entry.fx, ["shimmer", "pulse"]) }] : [];
   });
+}
+
+// The decorations of the frame's text, on that text with the inputs it does not have yet. The one they change goes.
+function moveDecor(decor: Decor[], from: string, to: string) {
+  if (from === to || !decor.length) return decor;
+  const shorter = Math.min(from.length, to.length), by = to.length - from.length;
+  let start = 0, end = 0;
+  while (start < shorter && from[start] === to[start]) start++;
+  while (end < shorter - start && from[from.length - 1 - end] === to[to.length - 1 - end]) end++;
+  return decor.flatMap(d => d.to <= start ? [d] : d.from >= from.length - end ? [{ ...d, from: d.from + by, to: d.to + by }] : []);
 }
 
 interface Draw {
@@ -152,7 +162,9 @@ function Field({ node, attrs, emit, canAct }: NodeView) {
   const caret = useRef<HTMLSpanElement>(null);
   const textId = useId();
   const presses = useRef<{ time: number; x: number; y: number; count: number }>(undefined);
-  const value = text(p.text) ?? "";
+  const frameText = text(p.text) ?? "";
+  // The frame's text, with the inputs that the frame does not have yet.
+  const held = model(store, node), value = held.text;
   const readonly = p.readonly === true;
   const focused = !!local.focused;
   const secret = input && p.secret === true;
@@ -162,14 +174,13 @@ function Field({ node, attrs, emit, canAct }: NodeView) {
   // A masked field's keys are in the password box; a readonly input's composed text is drawn as dots too.
   const keyed = masked(node);
   const sel = selection(store, node);
-  const anchor = p.anchor === undefined || p.anchor === null ? undefined : clamp(value, p.anchor);
-  const cursor = sel ? clamp(value, sel.cursor) : clamp(value, p.cursor);
+  const anchor = local.value || p.anchor === undefined || p.anchor === null ? undefined : clamp(value, p.anchor);
+  const cursor = sel ? clamp(value, sel.cursor) : held.cursor;
   const range: [number, number] | undefined = sel ? [Math.min(sel.anchor, sel.cursor), Math.max(sel.anchor, sel.cursor)].map(at => clamp(value, at)) as [number, number]
     : anchor !== undefined && anchor !== cursor ? [Math.min(anchor, cursor), Math.max(anchor, cursor)] : undefined;
   const dots = (s: string) => "•".repeat(s.length);
-  const ghost = !secret && text(p.ghost);
+  const ghost = !secret && !local.value && text(p.ghost);
   const preedit = focused ? local.preedit : undefined;
-  const ahead = focused && !readonly && local.ahead ? local.ahead.text : undefined;
   const mode = text(p.mode);
   const lang = !secret ? text(p.lang) : undefined;
   const maxLines = !input ? number(p.maxLines) : undefined;
@@ -182,14 +193,13 @@ function Field({ node, attrs, emit, canAct }: NodeView) {
   const live = canAct();
 
   const atCaret = <span key="caret" style={{ display: "contents" }}>
-    {ahead && <span className="cb-ed-ahead" data-o={cursor} data-pt="">{hidden ? dots(ahead) : ahead}</span>}
     {preedit && <span className="cb-ed-preedit" data-o={cursor} data-pt="">{(secret ? hidden : keyed) ? dots(preedit) : preedit}</span>}
     <span className="cb-caret" ref={caret} />
-    {!preedit && !ahead && (ghost && value ? <span className="cb-ed-ghost" data-o={cursor} data-pt="" aria-hidden="true">{ghost}</span>
+    {!preedit && (ghost && value ? <span className="cb-ed-ghost" data-o={cursor} data-pt="" aria-hidden="true">{ghost}</span>
       : !value && !ghost && placeholder ? <span className="cb-ed-ph" data-o={0} data-pt="" aria-hidden="true">{runs(placeholder)}</span> : null)}
   </span>;
   const body = flow({
-    text: value, shown: hidden ? dots(value) : value, cursor, sel: range, decor: readDecor(p.decor, value.length),
+    text: value, shown: hidden ? dots(value) : value, cursor, sel: range, decor: moveDecor(readDecor(p.decor, frameText.length), frameText, value),
     gutter: Array.isArray(p.gutter) ? p.gutter : [], virt: Array.isArray(p.virt) ? p.virt : [], prompt: runs(p.prompt), atCaret,
   });
 
@@ -197,7 +207,7 @@ function Field({ node, attrs, emit, canAct }: NodeView) {
   useLayoutEffect(() => {
     const el = caret.current;
     if (focused && el) el.toggleAttribute("data-blink-alt");
-  }, [focused, value, cursor, range?.[0], range?.[1], preedit, ahead]);
+  }, [focused, value, cursor, range?.[0], range?.[1], preedit]);
 
   useLayoutEffect(() => {
     const el = box.current;

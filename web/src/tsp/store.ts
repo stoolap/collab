@@ -1,9 +1,11 @@
+import { flushSync } from "react-dom";
 import { type Delta, type Node, type Surface } from "../engine";
 import type { EventBody, NodeView, Renderers, Roles } from "./common";
-import { clamp, keptCount, masked, type FieldFiles, type FieldName, type KeyBoxes } from "./input/fields";
+import { drawn, isField, keptCount, masked, type FieldFiles, type FieldName, type KeyBoxes } from "./input/fields";
 import { Controls } from "./input/form";
 import type { KeyModes } from "./input/keys";
 import { TrayKeys } from "./input/tray-keys";
+import { apply, type FieldValue, type Input } from "./input/typed";
 import type { SheetMotion } from "./kinds/sheet-motion";
 
 const empty: readonly string[] = [];
@@ -17,23 +19,21 @@ export interface Program {
   keys: KeyModes;
   /** ⌘ is the primary modifier, else Ctrl. */
   mac: boolean;
-  /** Writes bytes to the program's input, as Tern writes keys to the pty. */
-  write(data: string): void;
+  /** Writes bytes to the program's input, as Tern writes keys to the pty. `typed` is the input's number, if it has one. */
+  write(data: string, typed?: number): void;
+  /** The connection ended: no frame will confirm what is typed from now on. */
+  ended?: boolean;
 }
 
-export type FieldValue = { readonly text: string; readonly cursor: number };
-/** A value a field should echo. The empty one a send expects holds the sent text and the field's `kept` then. */
-export type FieldEcho = FieldValue & { readonly sent?: { readonly text: string; readonly kept: number } };
-interface FieldModel { readonly base: FieldValue; readonly pending: readonly FieldEcho[] }
 /** A field's state that only the view keeps. Offsets are UTF-16, in the text the program will hold. */
 export interface FieldLocal {
   readonly focused?: boolean;
   /** The native selection, drawn instead of `cursor` and `anchor` while the text is `source`. */
   readonly sel?: { anchor: number; cursor: number; source: string };
-  /** The last drawn value and the expected echoes of edits or a send, in order. */
-  readonly model?: FieldModel;
-  /** Text typed at `at`, drawn until a frame shows it; `secret` is the field's when it was typed. */
-  readonly ahead?: { at: number; text: string; secret: boolean };
+  /** The frame's value with the inputs that the frame does not have yet, drawn instead of it. */
+  readonly value?: FieldValue;
+  /** One of those inputs has a result only the program knows: `value` stops before it. */
+  readonly waits?: boolean;
   readonly preedit?: string;
   /** The secret's eye, flipped while `reveal` was `prop`: a change of the prop owns it again. */
   readonly revealed?: { on: boolean; prop: unknown };
@@ -49,32 +49,13 @@ export interface FieldDom {
 
 const none: FieldLocal = {};
 const formEvents = new Set(["action", "select", "activate", "change"]);
-const text = (node?: Node) => typeof node?.props.text === "string" ? node.props.text : "";
+/** Events that can change the focused field's text, or give the keys to another one. */
+const unknownEvents = new Set([...formEvents, "focus", "undo"]);
 
-/**
- * The model once the program counts more refused sends than a pending send knew. A refused text stays,
- * and what was typed since joins its end, also in the next send. The count does not say which send it was:
- * the one whose texts hold the drawn value, else the first.
- */
-function afterRefusal(model: FieldModel, kept: number, matches: (field: FieldValue) => boolean): FieldModel {
-  let first: FieldModel | undefined;
-  for (const [at, { sent }] of model.pending.entries()) {
-    if (!sent || sent.kept >= kept) continue;
-    const { text } = sent, rest = model.pending.slice(at + 1), next = rest.findIndex(field => field.sent);
-    const pending = rest.map((field, i): FieldEcho => {
-      if (field.sent) return { ...field, sent: { text: i === next ? text + field.sent.text : field.sent.text, kept: sent.kept + 1 } };
-      return next < 0 || i < next ? { text: text + field.text, cursor: text.length + field.cursor } : field;
-    });
-    const found = afterRefusal({ base: { text, cursor: text.length }, pending }, kept, matches);
-    if (matches(found.base) || found.pending.some(matches)) return found;
-    first ??= found;
-  }
-  return first ?? model;
-}
-
-// Text typed ahead goes this long after the first frame since the last key, if no frame shows it.
-export const aheadMs = 5000;
-
+/** The field that something typed belongs to, and whether it was a secret then. */
+type Owner = { id: string; secret: boolean };
+/** An input the program has not confirmed. `to` is the field that a click asked the focus for. */
+type Sent = Owner & { n: number; input: Input; to?: string };
 type Press = { id: string; element: HTMLElement; branch: string[]; action: string; resolve: (node: Node) => string | undefined; key?: string; cancelled: boolean };
 
 export class ViewStore {
@@ -92,8 +73,11 @@ export class ViewStore {
   /** The `el` checkboxes and radios the user flipped. */
   readonly controls: Controls = new Controls(this);
   #live = true;
-  /** Each field's wait for a frame that shows its typed-ahead text. */
-  readonly #aheadTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** The inputs that no frame has confirmed yet, in the order they were sent. */
+  #inputs: Sent[] = [];
+  #lastInput = 0;
+  /** What waits until the program has answered an input of unknown result. No other field ever gets it. */
+  #waiting: (Owner & { run: () => void })[] = [];
   /** The node the `focus` op named: it shows the live caret and takes IME and native editing. */
   focus: string | null = null;
   /** Runs after a frame moved the focus. */
@@ -113,7 +97,7 @@ export class ViewStore {
   composition?: { id: string | null; secret: boolean };
 
   /** `roles` draw a node of a known kind by its `role` instead: `collab.view.tray` on a `col`. */
-  constructor(readonly surface: Surface, readonly kinds: Renderers, private readonly send: (event: SurfaceEvent) => void, readonly program: Program,
+  constructor(readonly surface: Surface, readonly kinds: Renderers, private readonly send: (event: SurfaceEvent, typed?: number) => void, readonly program: Program,
     readonly roles: Roles = {}, readonly files?: FieldFiles) {}
 
   local = (id: string) => this.#local.get(id) ?? none;
@@ -124,11 +108,67 @@ export class ViewStore {
     this.notify(id);
   }
 
-  /** Typed text draws at `at` until a frame shows it; a key starts its wait again. */
-  typeAhead(id: string, ahead?: { at: number; text: string }) {
-    clearTimeout(this.#aheadTimers.get(id));
-    this.#aheadTimers.delete(id);
-    this.setLocal(id, { ...this.local(id), ahead: ahead && { ...ahead, secret: this.node(id)?.props.secret === true } });
+  /** The number of the last input that the frame has. Without one the program confirms nothing, so nothing is predicted. */
+  #confirmed() {
+    for (const id of ["dock", "main"]) {
+      const typed = this.node(id)?.props.typed;
+      if (typeof typed === "number") return typed;
+    }
+  }
+
+  /** Numbers an input of field `id` that goes to the program now, and draws its result until a frame confirms it. */
+  record(id: string, input: Input, to?: string) {
+    const confirmed = this.#confirmed();
+    if (confirmed === undefined || this.program.ended) return undefined;
+    this.#lastInput = Math.max(this.#lastInput, confirmed) + 1;
+    this.#inputs.push({ n: this.#lastInput, id, secret: this.#secret(id), input, to });
+    this.#predict(id);
+    return this.#lastInput;
+  }
+
+  /** The program has an input of this field that no frame confirmed. */
+  unconfirmed = (id: string) => this.#inputs.some(input => input.id === id);
+
+  /** Runs `run` once the program has answered the inputs of unknown result, if its field still has the keys then. */
+  later(run: () => void) {
+    // After a click on another field, the person types into that one.
+    const id = this.#inputs.filter(input => input.to).pop()?.to ?? this.focus;
+    if (id) this.#waiting.push({ id, secret: this.#secret(id), run });
+  }
+  waiting = () => this.#waiting.length > 0;
+  #secret = (id: string) => this.node(id)?.props.secret === true;
+
+  #predict(id: string) {
+    const node = this.node(id);
+    let value: FieldValue | undefined, waits: true | undefined;
+    if (node) {
+      const kept = keptCount(node);
+      // A key replaces the program's own selection.
+      let selected = typeof node.props.anchor === "number";
+      for (const { id: field, input } of this.#inputs) {
+        if (field !== id) continue;
+        const next = selected && input.type !== "edit" && input.type !== "send" ? undefined : apply(value ?? drawn(node), input, kept);
+        if (!next) { waits = true; break; }
+        value = next;
+        selected = false;
+      }
+    }
+    const local = this.local(id);
+    if (local.value !== value || local.waits !== waits) this.setLocal(id, { ...local, value, waits });
+  }
+
+  /** Drops the inputs that `goes` names, and predicts every field with inputs again: its frame can be new. */
+  #settle(goes: (input: Sent) => boolean) {
+    if (!this.#inputs.length) return;
+    const fields = new Set(this.#inputs.map(input => input.id));
+    this.#inputs = this.#inputs.filter(input => !goes(input));
+    for (const id of fields) this.#predict(id);
+  }
+
+  /** The connection ended: the frames' values are all the program has said. */
+  end() {
+    this.#waiting = [];
+    this.#settle(() => true);
   }
 
   endComposition() {
@@ -139,8 +179,8 @@ export class ViewStore {
 
   // A field's local state belongs to the node it was made for: it goes with a `del`, an `add` that reuses the ID, or a reset.
   #forget(id: string) {
-    clearTimeout(this.#aheadTimers.get(id));
-    this.#aheadTimers.delete(id);
+    this.#inputs = this.#inputs.filter(input => input.id !== id);
+    this.#waiting = this.#waiting.filter(wait => wait.id !== id);
     if (this.composition?.id === id) this.composition = undefined;
     if (!this.#local.delete(id)) return;
     if (id === this.focus && this.node(id)) this.#local.set(id, { focused: true });
@@ -150,7 +190,10 @@ export class ViewStore {
   #focus(id: string | null) {
     const previous = this.focus;
     this.focus = id;
-    if (id !== previous) this.endComposition();
+    if (id !== previous) {
+      this.endComposition();
+      this.#waiting = this.#waiting.filter(wait => wait.id !== previous);
+    }
     if (previous && this.node(previous)) this.setLocal(previous, { ...this.local(previous), focused: undefined, preedit: undefined });
     if (id) this.setLocal(id, { ...this.local(id), focused: true });
     this.onFocus?.();
@@ -190,6 +233,19 @@ export class ViewStore {
     if (delta && !delta.error) this.controls.sync(delta);
     this.#effects(delta);
     this.#frameListeners?.forEach(listener => listener(delta));
+    this.#notify(delta);
+    this.#runWaiting();
+  }
+
+  // Each step can measure where a drawn line ends, so the one before it is drawn first.
+  #runWaiting() {
+    if (!this.#waiting.length || this.focus && this.local(this.focus).waits) return;
+    // Draws the frame first: it can put a sheet over the field.
+    flushSync(() => undefined);
+    for (const { id, run } of this.#waiting.splice(0)) if (id === this.focus) flushSync(run);
+  }
+
+  #notify(delta?: Delta) {
     if (!delta || delta.reset || delta.error) {
       this.#listeners.forEach(listeners => listeners.forEach(notify => notify()));
       return;
@@ -212,7 +268,7 @@ export class ViewStore {
     cancelAnimationFrame(this.#firstPaint);
     this.sheets?.dispose();
     this.#press = undefined;
-    this.#aheadTimers.forEach(clearTimeout);
+    this.#waiting = [];
   }
 
   restoreComposer(surface: HTMLElement) {
@@ -222,27 +278,6 @@ export class ViewStore {
     this.keys?.();
   }
 
-  #reconcileField(id: string, node: Node | undefined, local: FieldLocal) {
-    let { model } = local;
-    if (!model) return;
-    if (node?.props.readonly === true || node?.props.secret === true) {
-      this.#local.set(id, { ...local, model: undefined });
-      return;
-    }
-    const value = text(node), cursor = clamp(value, node?.props.cursor);
-    const matches = (field: FieldValue) => field.text === value && field.cursor === cursor;
-    const refused = afterRefusal(model, keptCount(node), matches);
-    if (refused !== model) {
-      model = refused;
-      this.#local.set(id, { ...local, model: model.pending.length ? model : undefined });
-    }
-    if (matches(model.base)) return;
-    // A repeated value can be the first echo, with later edits still in flight.
-    const echoed = model.pending.findIndex(matches);
-    this.#local.set(id, { ...local, model: echoed >= 0 && echoed < model.pending.length - 1
-      ? { base: { text: value, cursor }, pending: model.pending.slice(echoed + 1) } : undefined });
-  }
-
   // The frame's effects reach the view here: `focus` is the field's; `reveal` and `scroll` the viewport's.
   #effects(delta?: Delta) {
     if (delta && !delta.error) this.#prune(delta);
@@ -250,20 +285,9 @@ export class ViewStore {
     // A frame that drops the focused field clears the focus.
     if (this.focus && !this.node(this.focus)) this.#focus(null);
     if (!delta || delta.error) return;
-    for (const [id, local] of this.#local) {
-      const ahead = local.ahead, node = this.node(id);
-      if (!ahead || !node) continue;
-      const value = text(node);
-      if (value.startsWith(ahead.text, ahead.at)) {
-        this.typeAhead(id, undefined);
-        continue;
-      }
-      // A frame may show only the first keys: the rest stays ahead, at the caret after them.
-      const shown = clamp(value, node.props.cursor) - ahead.at;
-      if (shown > 0 && shown < ahead.text.length && value.startsWith(ahead.text.slice(0, shown), ahead.at))
-        this.setLocal(id, { ...local, ahead: { ...ahead, at: ahead.at + shown, text: ahead.text.slice(shown) } });
-      if (!this.#aheadTimers.has(id)) this.#aheadTimers.set(id, setTimeout(() => this.typeAhead(id, undefined), aheadMs));
-    }
+    // A frame without the number confirms nothing, and never will.
+    const confirmed = this.#confirmed() ?? Infinity;
+    this.#settle(({ n }) => n <= confirmed);
   }
 
   #prune(delta: Delta) {
@@ -278,11 +302,11 @@ export class ViewStore {
       // Text typed into a secret is not drawn after the field stops being one, nor the other way.
       else if (change.type === "set" || change.type === "text" || change.type === "splice") {
         const local = this.#local.get(change.id);
-        if (!local && this.composition?.id !== change.id) continue;
-        const node = this.node(change.id);
-        if (local?.model) this.#reconcileField(change.id, node, local);
-        const ahead = local?.ahead, secret = node?.props.secret === true;
-        if (ahead && ahead.secret !== secret) this.typeAhead(change.id, undefined);
+        if (!local && this.composition?.id !== change.id && !this.#waiting.length) continue;
+        const node = this.node(change.id), secret = this.#secret(change.id), closed = node?.props.readonly === true;
+        const goes = (typed: Owner) => typed.id === change.id && (closed || typed.secret !== secret);
+        this.#waiting = this.#waiting.filter(wait => !goes(wait));
+        this.#settle(goes);
         if (this.composition?.id === change.id && this.composition.secret !== masked(node)) this.endComposition();
       }
     }
@@ -310,8 +334,11 @@ export class ViewStore {
     this.send({ ev: "error", id: node.id, msg, sf: this.surface.id });
   }
 
-  emit(event: EventBody) {
+  /** `input` is what the event does to its field's text. */
+  emit(event: EventBody, input?: Input) {
     if (!this.canAct(event.id)) return;
+    const typed = input && event.id ? this.record(event.id, input)
+      : unknownEvents.has(event.ev) && isField(this.focus ? this.node(this.focus) : undefined) ? this.record(this.focus!, { type: "unknown" }, event.ev === "focus" ? event.id : undefined) : undefined;
     // An action named `name=value` goes as `act` and `value`.
     const act = event.ev === "action" && typeof event.act === "string" ? event.act : "";
     const split = act.indexOf("=");
@@ -319,7 +346,7 @@ export class ViewStore {
     // An event from inside an `el` form carries the form's controls as drawn.
     const values = formEvents.has(event.ev) && event.id ? this.controls.values(event.id) : undefined;
     if (values) event = { ...event, values };
-    this.send({ ...event, sf: this.surface.id });
+    this.send({ ...event, sf: this.surface.id }, typed);
   }
 
   #matches(press: Press) {

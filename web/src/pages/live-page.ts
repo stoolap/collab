@@ -328,7 +328,7 @@ const link = liveLink(endpoint, saved, {
           void images.add(target.id, files, target.current, path => {
             if (target.id === answer) return target.insert(` ${path.replaceAll(" ", "\\ ")} `);
             // The program draws the mark and numbers a repeated name (#2); the draft shows it with the next frame.
-            return target.insert(path, "");
+            return target.insert(path);
           });
         },
         wait: id => images.wait(id),
@@ -350,7 +350,7 @@ const link = liveLink(endpoint, saved, {
         }
       },
     });
-    const next: View = { term, host, stopSending: () => { forward = () => {}; } };
+    const next: View = { term, host, stopSending: () => { forward = () => {}; term.end(); } };
     view = next;
     if (!replacing) displayed = next;
     wire = new TerminalWire({
