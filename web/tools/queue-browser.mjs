@@ -4,6 +4,56 @@ import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { withScene } from "./today-browser.mjs";
 
+const steerText = "Steer: deliver this now. A running command continues in the background.";
+const openTip = page => page.locator(".cb-tip:popover-open");
+
+async function checkSteerTip(page, steer, expected) {
+  assert.equal(await steer.getAttribute("title"), null);
+  assert.equal(await steer.getAttribute("aria-description"), expected);
+  await steer.hover();
+  assert.equal(await openTip(page).textContent(), expected);
+}
+
+async function checkTipInput(page, steer, shots, scheme) {
+  await page.mouse.move(0, 0);
+  await steer.evaluate(button => {
+    button.addEventListener("pointerover", event => {
+      requestAnimationFrame(now => {
+        button.dataset.tipDelay = String(button.getRootNode().querySelector(".cb-tip:popover-open") ? now - event.timeStamp : Infinity);
+      });
+    }, { once: true });
+  });
+  await checkSteerTip(page, steer, steerText);
+  await page.locator('[data-tip-delay]').waitFor();
+  const delay = Number(await steer.getAttribute("data-tip-delay"));
+  assert.ok(Number.isFinite(delay) && delay <= 100, `tip takes ${delay} ms to draw`);
+  const tip = openTip(page);
+  assert.ok(await tip.evaluate(el => {
+    const box = el.getBoundingClientRect(), viewport = document.documentElement;
+    return getComputedStyle(el).pointerEvents === "none" && box.left > 0 && box.top > 0 &&
+      box.right < viewport.clientWidth && box.bottom < viewport.clientHeight;
+  }), "tip stays inside the window and does not catch the pointer");
+  const ax = await page.context().newCDPSession(page);
+  try {
+    const { nodes } = await ax.send("Accessibility.getFullAXTree");
+    assert.ok(nodes.some(node => node.role?.value === "button" && node.name?.value === "Steer" && node.description?.value === steerText),
+      "Chromium exposes the Steer label and its separate description");
+  } finally { await ax.detach(); }
+  await page.screenshot({ path: join(shots, `paper-kite-steer-tip-${scheme}.png`) });
+  await page.keyboard.press("Escape");
+  assert.equal(await tip.count(), 0, "Esc dismisses a pointer tip");
+  await page.mouse.move(0, 0);
+  await checkSteerTip(page, steer, steerText);
+  await page.mouse.move(0, 0);
+  assert.equal(await tip.count(), 0, "leaving dismisses a pointer tip");
+
+  await page.keyboard.press("Tab");
+  await steer.focus();
+  assert.equal(await tip.textContent(), steerText, "keyboard focus opens the same tip");
+  await steer.evaluate(el => el.blur());
+  assert.equal(await tip.count(), 0, "blur dismisses a keyboard tip");
+}
+
 async function narrow(page) {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.evaluate(async () => {
@@ -51,9 +101,8 @@ export async function verifyQueue(base, browser, corpus, shots) {
       await checkQueueRow(older, "@cedar @pebble");
       const edit = older.getByRole("button", { name: "Edit" });
       const steer = latest.getByRole("button", { name: "Steer" });
-      assert.equal(await edit.getAttribute("title"), "Edit: take it back to the composer");
-      assert.equal(await latest.getByRole("button", { name: "Edit" }).getAttribute("title"), "Edit: take it back to the composer (Alt+Up)");
-      assert.match(await steer.getAttribute("title"), /^Steer: .+running command/i);
+      assert.equal(await edit.getAttribute("data-tip"), "Edit: take it back to the composer");
+      assert.equal(await latest.getByRole("button", { name: "Edit" }).getAttribute("data-tip"), "Edit: take it back to the composer (Alt+Up)");
       const paths = [older.locator(".cb-icon svg"), edit.locator("svg"), steer.locator("svg")];
       const glyphs = await Promise.all(paths.map(icon => icon.innerHTML()));
       assert.ok(glyphs.every(Boolean) && new Set(glyphs).size === 3, "clock, pencil and turn arrow are distinct drawings");
@@ -61,6 +110,7 @@ export async function verifyQueue(base, browser, corpus, shots) {
 
       await page.screenshot({ path: join(shots, `paper-kite-queue-${scheme}.png`) });
       await narrow(page);
+      await checkTipInput(page, steer, shots, scheme);
       await checkQueueRow(older, "@cedar @pebble");
       const boxes = await older.evaluate(row => [...row.children].map(element => {
         const { top, right, height, width } = element.getBoundingClientRect();
@@ -78,8 +128,14 @@ export async function verifyQueue(base, browser, corpus, shots) {
       await page.screenshot({ path: join(shots, `paper-kite-queue-narrow-${scheme}.png`) });
 
       await edit.focus();
+      assert.equal(await openTip(page).textContent(), "Edit: take it back to the composer");
       await page.keyboard.press("Enter");
-      await steer.click();
+      assert.ok(await edit.evaluate(el => el === el.getRootNode().activeElement));
+      assert.equal(await openTip(page).count(), 0, "keyboard activation dismisses the tip without moving focus");
+      await checkSteerTip(page, steer, steerText);
+      await page.mouse.down();
+      assert.equal(await openTip(page).count(), 0, "a press dismisses the tip");
+      await page.mouse.up();
       await reader.locator('[data-id="dock.line.ed"]').click();
       const shortcut = once(input, "alt-up", { signal: AbortSignal.timeout(5000) });
       await page.keyboard.press("Alt+ArrowUp");
@@ -104,6 +160,25 @@ export async function verifyQueue(base, browser, corpus, shots) {
       assert.equal(await steer.locator("svg").innerHTML(), arrow);
       await page.screenshot({ path: join(shots, `paper-kite-queue-member-${scheme}.png`) });
     }, scheme);
+  }
+
+  // The Rust dock tests cover production of these two forms. Feed the same text over the live link.
+  for (const expected of ["Steer: interrupt the turn and deliver this now. A running command stops.",
+    "Steer: deliver this now. A running command stops for @bob."]) {
+    const input = Buffer.from(recording.toString().replaceAll(steerText, expected));
+    await withScene(browser, base, input, async (page, reader) => {
+      const steer = reader.getByRole("button", { name: "Steer", exact: true }).last();
+      await checkSteerTip(page, steer, expected);
+      await steer.evaluate((button, text) => { button.dataset.tip = text; }, steerText);
+      assert.equal(await openTip(page).textContent(), steerText, "the same open target can get a new description");
+      await steer.evaluate(button => { delete button.dataset.tip; });
+      assert.equal(await openTip(page).count(), 0, "removing the description dismisses the tip");
+      await page.mouse.move(0, 0);
+      await steer.evaluate((button, text) => { button.dataset.tip = text; }, expected);
+      await checkSteerTip(page, steer, expected);
+      await steer.evaluate(button => button.remove());
+      assert.equal(await openTip(page).count(), 0, "removing the target dismisses the tip");
+    });
   }
 
   const crowd = await readFile(join(corpus, "paper-kite-queued-crowd.tsp"));

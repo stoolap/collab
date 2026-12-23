@@ -406,7 +406,9 @@ test("visible titles are not tooltips, but controls and symbols keep their tips"
     expect(view.node(id).hasAttribute("title")).toBe(false);
     expect(view.node(id).textContent).toContain(label);
   }
-  for (const [id, title] of [["button", "Save a copy"], ["meter", "Context used"], ["avatar", "Member details"], ["image", "Report image"]]) {
+  expect(view.node("button").getAttribute("data-tip")).toBe("Save a copy");
+  expect(view.node("button").hasAttribute("title")).toBe(false);
+  for (const [id, title] of [["meter", "Context used"], ["avatar", "Member details"], ["image", "Report image"]]) {
     expect(view.node(id).getAttribute("title")).toBe(title);
   }
   view.done();

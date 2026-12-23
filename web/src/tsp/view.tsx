@@ -11,6 +11,7 @@ import { panelWidths, resizePanel } from "./kinds/panel-resize";
 import { NarrowRailSwitches, Rail, RailExtras, readerRoom, useRailWidth, watchRailPanel, type RailOptions } from "./kinds/rail";
 import { ScrollJump } from "./kinds/scroll-jump";
 import { reduceSheetMotion, sheetTiming, slideReader } from "./kinds/sheet-motion";
+import { Tooltip } from "./kinds/tooltip";
 import { composerPart } from "./parts";
 import type { ViewStore } from "./store";
 
@@ -406,7 +407,7 @@ export function SurfaceView({ store, scope, app, version, dark, fold, reveal, re
         {fileView ? <FileViewHost options={fileView} store={store}>{regions}</FileViewHost> : regions}
       </NarrowRailSwitches.Provider>
     </RailExtras.Provider>
-  </ImagePreview></div></ToastProvider></StoreContext.Provider>;
+  </ImagePreview><Tooltip /></div></ToastProvider></StoreContext.Provider>;
 
   function onScroll(e: UIEvent<HTMLDivElement>) {
     const view = e.currentTarget;

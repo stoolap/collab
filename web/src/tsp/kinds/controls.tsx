@@ -29,10 +29,12 @@ function Button({ node, attrs, useNodeValue, press, emit }: NodeView) {
   const keys = Array.isArray(p.keys) ? p.keys.map(text).filter(Boolean) : [];
   // The page draws no esc key cap on a button: the title still names the key.
   const caps = keys.filter(key => !/^esc(ape)?$/i.test(key!));
-  return <button type="button" {...attrs} {...handlers} aria-label={close ? "Close (Esc)" : attrs["aria-label"]}
+  const name = close ? "Close (Esc)" : attrs["aria-label"] ?? (!label && icon ? attrs.title : undefined);
+  const tip = reason ?? (close ? "Close (Esc)" : attrs.title) ?? ((label || name) && keys.length ? `${label || name}  ${keys.join(" ")}` : name);
+  return <button type="button" {...attrs} {...handlers} aria-label={name}
     className={classes(attrs.className, !disabled && !busy && "cb-act", p.on === true && "on", disabled && "disabled", busy && "busy", !label && !!icon && "only-ic")}
     data-variant={close ? "quiet" : pick(p.variant, ["primary", "quiet", "danger"]) ?? "default"} data-size={close ? "md" : groupSize ?? pick(p.size, sizes) ?? "md"}
-    title={reason ?? (close ? "Close (Esc)" : attrs.title) ?? (label && keys.length ? `${label}  ${keys.join(" ")}` : undefined)}
+    title={undefined} data-tip={tip} aria-description={tip !== (name ?? label) ? tip : undefined}
     aria-pressed={p.on === true ? true : undefined} aria-disabled={disabled || undefined} aria-busy={busy || undefined}>
     {busy ? <span className="cb-btn-ic"><span className="cb-orbit"><i /></span></span> : icon && <span className="cb-btn-ic"><Icon name={icon} /></span>}
     {label && <span className="cb-btn-label">{label}</span>}

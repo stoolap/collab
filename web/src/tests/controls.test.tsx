@@ -234,23 +234,25 @@ test("buttons draw their documented parts and states, and a group's size wins", 
   expect(go.tagName).toBe("BUTTON");
   expect(go.className).toBe("cb cb-button cb-act");
   expect(go.dataset).toMatchObject({ variant: "primary", size: "md" });
-  expect(go.title).toBe("Deploy  cmd enter");
+  expect(go.title).toBe("");
+  expect(go.dataset.tip).toBe("Deploy  cmd enter");
   expect([...go.children].map(child => child.className)).toEqual(["cb-btn-ic", "cb-btn-label", "cb-kbd kbds"]);
   expect(go.querySelector(".cb-btn-ic svg.ico")).not.toBeNull();
   expect([...go.querySelectorAll(".kbd")].map(cap => cap.textContent)).toEqual(["⌘", "⏎"]);
   // An unknown icon name draws nothing, and no keys draw no keycaps.
   expect(view.node("more").querySelector(".cb-btn-ic")!.childElementCount).toBe(0);
   expect(view.node("why").querySelector(".kbds")).toBeNull();
-  expect(view.node("why").title).toBe("Sign in to publish");
+  expect(view.node("why").dataset.tip).toBe("Sign in to publish");
+  expect(view.node("why").getAttribute("aria-description")).toBe("Sign in to publish");
   expect(view.node("why").getAttribute("aria-disabled")).toBe("true");
   expect(view.node("more").className).toContain("only-ic");
   expect(view.node("more").dataset.variant).toBe("default");
-  // Tern's "esc" close cap draws an X here; the title keeps the key.
+  // Tern's "esc" close cap draws an X here; the tip keeps the key.
   const esc = view.node("esc");
   expect([esc.textContent, esc.className, esc.dataset.variant, esc.dataset.size]).toEqual(["", "cb cb-button cb-act only-ic", "quiet", "md"]);
-  expect([esc.title, esc.getAttribute("aria-label"), !!esc.querySelector(".cb-btn-ic svg.ico")]).toEqual(["Close (Esc)", "Close (Esc)", true]);
-  // A labeled button draws no esc key cap either; its title still names the key.
-  expect([view.node("back").textContent, view.node("back").querySelector(".kbds"), view.node("back").title]).toEqual(["Back", null, "Back  esc"]);
+  expect([esc.dataset.tip, esc.getAttribute("aria-label"), !!esc.querySelector(".cb-btn-ic svg.ico")]).toEqual(["Close (Esc)", "Close (Esc)", true]);
+  // A labeled button draws no esc key cap either; its tip still names the key.
+  expect([view.node("back").textContent, view.node("back").querySelector(".kbds"), view.node("back").dataset.tip]).toEqual(["Back", null, "Back  esc"]);
   expect([...view.node("clear").querySelectorAll(".kbd")].map(cap => cap.textContent)).toEqual(["⌃"]);
   expect(view.node("group").getAttribute("role")).toBe("toolbar");
   expect(view.node("group").getAttribute("aria-label")).toBe("View");

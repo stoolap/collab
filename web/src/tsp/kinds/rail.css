@@ -75,8 +75,15 @@
 .cb-rail-tip {
   display: none; position: fixed; align-self: center; inset-inline-start: calc(var(--cb-rail-width) + var(--theme-space-8)); z-index: 1;
   width: max-content; max-width: min(320px, calc(100vw - var(--cb-rail-width) - var(--theme-space-16)));
+}
+.cb-rail-tip, .cb-tip {
   padding: var(--theme-space-6) var(--theme-space-8); border: 1px solid var(--theme-line); border-radius: var(--theme-radius-small);
   background: var(--card); color: var(--t1); box-shadow: var(--theme-elevation-raised); overflow-wrap: anywhere; pointer-events: none;
+}
+.cb-tip {
+  position: fixed; inset: auto; margin: 0; box-sizing: border-box; width: max-content;
+  max-width: min(320px, calc(100vw - 16px)); max-height: calc(100vh - 16px); overflow: hidden;
+  font: var(--theme-detail-size) / var(--theme-detail-line) var(--theme-sans); white-space: pre-line;
 }
 .cb-rail-bottom .cb-rail-tip { align-self: end; }
 /* Put the brand tooltip below the member bar, not behind it. */
