@@ -165,14 +165,23 @@ fn an_earlier_runs_late_end_leaves_the_new_run() {
         }
         m
     };
-    for run in [Some("r1"), None] {
-        let (mut app, mut feed) = with_subagents(&[("t1", "a1", run), ("t2", "a1", run.map(|_| "r2"))]);
-        feed(&mut app, snapshot(&[("a1", run.map(|_| "r2"))]));
-        feed(&mut app, late(run));
-        assert!(running(&app).contains(&"t2"), "run {run:?}");
+    // each of the three lines can lack its run id
+    for ids in 0..8 {
+        let id = |bit: u8, run| (ids & bit == 0).then_some(run);
+        let (first, second, end) = (id(1, "r1"), id(2, "r2"), id(4, "r1"));
+        let (mut app, mut feed) = with_subagents(&[("t1", "a1", first), ("t2", "a1", second)]);
+        feed(&mut app, late(end));
+        // only an id on both says which run ended
+        let known = first.is_some() && end.is_some();
+        assert_eq!(running(&app), if known { vec!["t2"] } else { vec!["t1", "t2"] }, "{first:?} {second:?} {end:?}");
+        // the list names the new run alone
+        feed(&mut app, snapshot(&[("a1", second)]));
+        assert_eq!(running(&app), ["t2"], "{first:?} {second:?} {end:?}");
+        feed(&mut app, late(end));
+        assert_eq!(running(&app), ["t2"], "{first:?} {second:?} {end:?}");
         // the new run's own end, told by the list alone
         feed(&mut app, snapshot(&[]));
-        assert!(!running(&app).contains(&"t2"), "run {run:?}");
+        assert!(running(&app).is_empty(), "{first:?} {second:?} {end:?}");
     }
 }
 

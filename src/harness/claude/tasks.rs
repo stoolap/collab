@@ -48,22 +48,23 @@ impl Tasks {
                 }
             }
             (Some("task_notification"), Some(task)) if !m["tool_use_id"].is_string() => {
-                // with no run id, a task started twice can be either run
-                let one = run.is_some() || self.0.iter().filter(|r| r.task == task).count() == 1;
-                if let Some(ix) = self.find(task, run).filter(|_| one) {
+                // with no run id to match, a task started twice can be either run
+                let one = || self.0.iter().filter(|r| r.task == task).count() == 1;
+                if let Some(ix) = self.exact(task, run).or_else(|| self.latest(task, run).filter(|_| one())) {
                     m["tool_use_id"] = self.0[ix].call.clone().into();
                 }
             }
             // a paused one leaves the list and has not ended
             (Some("task_updated"), Some(task)) if m["patch"]["status"] == "paused" => {
-                if let Some(ix) = self.find(task, run) {
+                if let Some(ix) = self.exact(task, run).or_else(|| self.latest(task, run)) {
                     self.0[ix].listed = false;
                 }
             }
             (Some("background_tasks_changed"), _) => {
                 let mut now = vec![false; self.0.len()];
                 for t in m["tasks"].as_array().into_iter().flatten() {
-                    if let Some(ix) = t["task_id"].as_str().and_then(|task| self.find(task, t["run_id"].as_str())) {
+                    let (Some(task), run) = (t["task_id"].as_str(), t["run_id"].as_str()) else { continue };
+                    if let Some(ix) = self.exact(task, run).or_else(|| self.latest(task, run)) {
                         now[ix] = true;
                     }
                 }
@@ -75,8 +76,13 @@ impl Tasks {
         Vec::new()
     }
 
-    /// The run `run` of `task`; its latest when either side has no run id.
-    fn find(&self, task: &str, run: Option<&str>) -> Option<usize> {
-        self.0.iter().rposition(|r| r.task == task && (run.is_none() || r.run.is_none() || r.run.as_deref() == run))
+    /// The run of `task` with the run id `run`.
+    fn exact(&self, task: &str, run: Option<&str>) -> Option<usize> {
+        run.and_then(|run| self.0.iter().rposition(|r| r.task == task && r.run.as_deref() == Some(run)))
+    }
+
+    /// The latest run of `task` that can be `run`: one side has no run id.
+    fn latest(&self, task: &str, run: Option<&str>) -> Option<usize> {
+        self.0.iter().rposition(|r| r.task == task && (run.is_none() || r.run.is_none()))
     }
 }
