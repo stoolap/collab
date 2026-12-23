@@ -130,8 +130,20 @@ pub(super) fn opened(app: &tauri::AppHandle) -> Webview {
 const LISTED: &str = "!document.getElementById('project-empty').hidden";
 const CLOSED: &str = "!document.getElementById('address-dialog').open";
 
+/// The app answers each request of `page-requests.js`, also one that it does not know, and the page stays.
+fn requests_answered(page: &Webview, marker: &str) {
+    page.eval(
+        "window.requests = [];
+         for (const [kind, address] of Object.entries({ notice: 'other/', bar: 'bar/?on=1', tabs: 'tabs/', press: 'drag/' }))
+           __collabRequest(kind, `collab-caption://${address}`, open => window.requests.push(kind + open));",
+    )
+    .unwrap();
+    page_shows(page, marker, "window.requests.join() === 'noticefalse,pressfalse,tabsfalse,barfalse'");
+}
+
 fn site_case(app: &tauri::AppHandle, start: &Webview) {
     page_shows(start, "address-start", LISTED);
+    requests_answered(start, "list-requests");
     if std::env::var("COLLAB_DESKTOP_SHOT_THEME").as_deref() == Ok("dark") {
         start.eval("for (let i = 0; i < 3 && !collabTheme.snapshot().dark; i++) collabTheme.advance()").unwrap();
     }
@@ -159,6 +171,7 @@ fn site_case(app: &tauri::AppHandle, start: &Webview) {
     window.eval("document.title = 'remote-project · collab'").unwrap();
     until(|| window.title().unwrap() == format!("remote-project — {host}"));
     page_shows(&window, "remote-page", "document.getElementById('remote')");
+    requests_answered(&window, "remote-requests");
     context_menu_probe(&window, true);
     screenshot(&window, "address-window", "document.getElementById('remote')");
     // The switcher lists this page without treating it as a local project.

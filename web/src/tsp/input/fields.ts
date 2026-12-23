@@ -170,7 +170,7 @@ function nativeControlKey(e: KeyboardEvent, target: HTMLElement, view: HTMLEleme
   // Rows above the tray, the member bar, sheet heads with start actions and the Usage legend contain native controls.
   if (!panelJump && !area?.contains(target) && (!target.closest(".cb-reader > .cb-dock") ||
     target.closest(".cb-tray, [data-composer-part='composer']")) &&
-    !target.closest(`.cb-member-capsule, .cb-member-actions button, .cb-ov-head:has(> .cb-ov-start), [data-role="collab.view.context-legend"], [data-id="layer.branch-screen"] button, ${filterButton}, ${pickerClose}`)) return false;
+    !target.closest(`.cb-show-tabs, .cb-member-capsule, .cb-member-actions button, .cb-ov-head:has(> .cb-ov-start), [data-role="collab.view.context-legend"], [data-id="layer.branch-screen"] button, ${filterButton}, ${pickerClose}`)) return false;
   if (e.key !== "Tab") return !e.shiftKey && (e.key === "Enter" || e.key === " ") && target.matches("button");
   if (target.tabIndex < 0) return false;
   // Tab stays native if it can reach a control in this direction.

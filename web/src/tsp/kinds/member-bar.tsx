@@ -6,6 +6,7 @@ import { useStore } from "../view";
 import { clamp01, useNow } from "./motion";
 import { Scroll } from "./panes";
 import { AwardStar, Icon } from "./symbols";
+import { ShowTabs, useHiddenTabs } from "./tab-row";
 import { useTrayChildren } from "./tray";
 import { EmptyTaskStrip } from "./work";
 
@@ -236,6 +237,7 @@ function MemberBar({ node, child, useNodeValue, canAct, emit }: NodeView) {
   const checklist = node.children.find(id => store.node(id)?.kind === "checklist");
   const bar = useRef<HTMLElement>(null), strip = useRef<HTMLDivElement>(null), row = useRef<HTMLDivElement>(null);
   const detail = useRef<HTMLDivElement>(null), anchor = useRef<HTMLButtonElement>(null), from = useRef<Opener>(null);
+  const tabsHidden = useHiddenTabs(bar);
   const sheetOpen = useNodeValue("layer.member", node => !!node);
   const sheetFrom = useRef<Opener>(null), restoring = useRef(false);
   useLayoutEffect(() => {
@@ -407,12 +409,13 @@ function MemberBar({ node, child, useNodeValue, canAct, emit }: NodeView) {
     if (card) act(action, card.ref);
     close();
   };
-  return <section ref={bar} className="cb-member-bar" aria-label="Group activity"
+  return <section ref={bar} className="cb-member-bar" aria-label="Group activity" data-tabs-hidden={tabsHidden || undefined}
     onPointerUp={event => { if ((event.target as Element).closest("button")) event.stopPropagation(); }}
     onPointerOver={event => {
       if (open?.via === "hover" && (event.target as Element).closest(".cb-checklist, .cb-member-task")) close();
     }}
     onBlur={event => { if (open?.via !== "hover" && !bar.current?.contains(event.relatedTarget)) close(); }}>
+    {tabsHidden && <ShowTabs keys={() => store.keys?.()} />}
     <div className="cb-member-strip-wrap">
       <div ref={strip} className="cb-member-strip" data-more-left={moreLeft || undefined} data-more-right={moreRight || undefined} onScroll={measure}>
         <div ref={row} className="cb-member-row">{cards.map(member => <Capsule key={member.id} card={member} star={winner?.name === member.ref} child={child} useNodeValue={useNodeValue}

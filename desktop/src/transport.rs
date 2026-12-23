@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
-use crate::{files, lifecycle::Lifecycle, projects, recent, tabs};
+use crate::{files, lifecycle::Lifecycle, page_requests, projects, recent, tabs};
 use collab::platform::ipc::project::{Kind, Queue, Record};
 use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody, Request};
 use tauri::webview::{NewWindowResponse, PageLoadEvent, WebviewBuilder};
@@ -871,13 +871,16 @@ fn page_for(app: &tauri::AppHandle, label: &str, lifecycle: Lifecycle, recent: O
             Entry::Occupied(_) => return Err(tauri::Error::WebviewLabelAlreadyExists(label.to_owned())),
         }
     }
-    let builder = builder.on_navigation(|url| can_navigate(url, APP_ORIGIN, cfg!(windows))).on_new_window(|_, _| NewWindowResponse::Deny).on_page_load(
-        move |_, payload| {
+    let (ui, own) = (app.clone(), label.to_owned());
+    let builder = builder
+        .initialization_script(page_requests::SCRIPT)
+        .on_navigation(move |url| !page_requests::take(&ui, &own, url) && can_navigate(url, APP_ORIGIN, cfg!(windows)))
+        .on_new_window(|_, _| NewWindowResponse::Deny)
+        .on_page_load(move |_, payload| {
             if payload.event() == PageLoadEvent::Started {
                 workspace.end_page();
             }
-        },
-    );
+        });
     tabs::add(app, "Collab", builder, label).inspect_err(|_| {
         windows.0.write().unwrap_or_else(PoisonError::into_inner).remove(label);
     })

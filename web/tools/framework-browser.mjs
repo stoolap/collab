@@ -40,6 +40,7 @@ import { verifySheetMotion } from "./sheet-browser.mjs";
 import { verifyApprovalLooks, verifyDeniedOutput, verifyTaskList, verifyWorkPermission, verifyWorkRows, verifyWorkThoughts } from "./work-browser.mjs";
 import { capturePalette, verifyButtonWeights, verifyDisabledHover, verifyKindStyles, verifyRichSpans, verifyStyles } from "./style-browser.mjs";
 import { verifyHoverGeometry } from "./hover-browser.mjs";
+import { verifyTabRow } from "./tab-row-browser.mjs";
 import { verifyNarrowTape } from "./tape-browser.mjs";
 import { verifyTaskProgress, verifyTasksPanel } from "./tasks-browser.mjs";
 import { verifyBackgroundDetail } from "./background-browser.mjs";
@@ -123,6 +124,7 @@ async function runChecks({ family, address: base, corpus, shots, kinds }) {
           await verifyLiveColors(base, name, browser, shots);
           await verifyDockMotion(base, shots, name, browser);
           if (name !== "firefox") await verifyDockEdges(base, name, browser, shots);
+          if (name !== "firefox") await verifyTabRow(base, name, browser, shots);
           if (name !== "firefox") await verifyReading(base, name, browser);
           await verifyTrayModels(base, name, browser, shots);
           if (name === "webkit" && corpus) await verifyWebKitInboxGeometry(base, browser, corpus);

@@ -11,6 +11,7 @@ mod lifecycle;
 #[cfg(target_os = "macos")]
 mod menu;
 mod notices;
+mod page_requests;
 mod placement;
 mod projects;
 mod recent;

@@ -14,7 +14,7 @@ use tauri::{AppHandle, Manager, Url, Webview, WebviewUrl};
 use crate::notices::{self, Notifications};
 use crate::projects::Projects;
 use crate::remote::{self, Place};
-use crate::{files, tabs, transport};
+use crate::{files, page_requests, tabs, transport};
 
 pub(crate) mod saved;
 
@@ -182,8 +182,12 @@ pub(crate) fn page(app: &AppHandle, label: &str, site: Site, load: Sender<Loaded
     let builder = WebviewBuilder::from_config(&config)
         .background_color(blank)
         .initialization_script_for_all_frames(transport::context_menu_script())
+        .initialization_script(page_requests::SCRIPT)
         .initialization_script(include_str!("../address-notice.js"))
         .on_navigation(move |url| {
+            if page_requests::take(&ui, &own, url) {
+                return false;
+            }
             if url.scheme() == notices::SCHEME {
                 Notifications::page(&ui, &own, &name, url);
                 return false;

@@ -20,11 +20,12 @@
 .cb-member-bar::before {
   content: var(--cb-reader-window-trim, none); position: absolute; inset: 0 0 auto; border-top: var(--theme-panel-divider); pointer-events: none;
 }
+/* tab-row.tsx also turns this rule on in the desktop app while the tab row is hidden. */
 @media (display-mode: window-controls-overlay) {
   .cb-reader[data-member-bar] {
-    --cb-title-x: env(titlebar-area-x, 0px);
+    --cb-title-x: env(titlebar-area-x, var(--cb-window-controls, 0px));
     --cb-title-y: env(titlebar-area-y, 0px);
-    --cb-title-width: env(titlebar-area-width, 100vw);
+    --cb-title-width: env(titlebar-area-width, calc(100vw - var(--cb-window-controls, 0px)));
     --cb-member-bar-height: calc(var(--cb-title-y) + var(--theme-member-bar-height));
     --cb-reader-window-trim: none;
     /* The line spans the window, not just the safe area used by the bar. */
@@ -78,6 +79,18 @@
     -webkit-app-region: no-drag;
     app-region: no-drag;
   }
+}
+/* The button of the desktop app's hidden tab row has the size and the place of the row's own button. */
+.cb-member-bar[data-tabs-hidden] { padding-inline-start: calc(var(--theme-space-12) + var(--theme-space-24) + var(--theme-space-4)); }
+/* The Windows app keeps its own title bar. WebView2 would also move the window from this bar, under a dialog too. */
+.cb-member-bar[data-tabs-hidden], .cb-member-bar[data-tabs-hidden] > * { app-region: no-drag !important; }
+.cb-member-bar .cb-show-tabs {
+  position: absolute; inset-inline-start: var(--theme-space-12); display: grid; place-items: center;
+  width: var(--theme-space-24); height: var(--theme-space-24); padding: 0; border-radius: var(--theme-radius-small); color: var(--theme-muted);
+}
+.cb-member-bar .cb-show-tabs:hover { background: var(--theme-hover-fill); color: var(--theme-text); }
+.cb-show-tabs::before {
+  content: ""; width: 6px; height: 6px; margin-block-start: calc(-1 * var(--theme-space-4)); border: solid; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
 }
 .cb-member-strip-wrap { position: relative; min-inline-size: 0; }
 .cb-member-strip { --cb-member-fade: 40px; overflow-x: auto; overscroll-behavior-inline: contain; scrollbar-width: none; }

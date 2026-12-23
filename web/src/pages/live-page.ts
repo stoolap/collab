@@ -4,6 +4,7 @@ import { TerminalWire, terminalInput } from "../link/terminal";
 import { asPosition, mountTsp, rendererFamilies, type Position, type Renderer } from "../tsp";
 import { passiveImage } from "../tsp/kinds/image";
 import { memberBar } from "../tsp/kinds/member-bar";
+import { coverMemberBar } from "../tsp/kinds/tab-row";
 import { Attachments } from "./attachments";
 import { readImagePreview } from "../link/image-preview";
 import { projectFiles, projectFolderNode, projectFolderRole } from "../link/files";
@@ -207,6 +208,7 @@ function reconnectText(keepsClosing: boolean) {
 function lockSurface() {
   if (reconnect.open) return;
   surface.inert = offer.inert = true;
+  coverMemberBar(true);
   const started = performance.now();
   const tick = () => {
     const seconds = Math.floor((performance.now() - started) / 1000);
@@ -220,6 +222,7 @@ function lockSurface() {
 function unlockSurface() {
   clearInterval(reconnectTimer);
   surface.inert = offer.inert = false;
+  coverMemberBar(false);
   reconnect.close();
   // The closed dialog holds the focus until the next frame when the element that had it before is gone.
   reconnect.blur();

@@ -334,6 +334,8 @@ async function verifyReconnect(base, browser, recording, shots, colorScheme) {
     const faults = [];
     page.on("pageerror", error => faults.push(error.message));
     await page.addInitScript(() => {
+      window.barEvents = [];
+      window.addEventListener("member-bar", event => window.barEvents.push(event.detail));
       window.workingEvents = [];
       window.addEventListener("collab-working", event => window.workingEvents.push(event.detail));
     });
@@ -486,6 +488,8 @@ async function verifyReconnect(base, browser, recording, shots, colorScheme) {
     assert.equal(await surface.isVisible(), false);
     assert.equal(await reader.count(), 0);
     assert.equal(await offer.isVisible(), false);
+    // One change when each connection ends and one when the next view is there. A desktop window moves the page as often.
+    assert.deepEqual(await page.evaluate(() => window.barEvents), [true, false, true, false, true, false]);
     assert.deepEqual(faults, []);
   } finally {
     await page.close();

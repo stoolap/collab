@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 
-const script = readFileSync(new URL("../address-notice.js", import.meta.url), "utf8");
+const script = ["page-requests.js", "address-notice.js"].map(name => readFileSync(new URL(`../${name}`, import.meta.url), "utf8")).join("\n");
 
 /** `asks`: the web view asks the page before the app refuses a navigation, as on Windows. */
 function page({ asks = false } = {}) {
@@ -15,7 +15,7 @@ function page({ asks = false } = {}) {
   runInNewContext(script, { window, URLSearchParams });
   // The page's own question about unsaved text.
   window.addEventListener("beforeunload", () => asked.push(true));
-  return { window, sent, asked, leave, answer: window.__collabNoticeAnswer };
+  return { window, sent, asked, leave, answer: window.__collabAnswer };
 }
 
 test("a notification of the page goes to the app as text, and a new one takes the place of the last", async () => {

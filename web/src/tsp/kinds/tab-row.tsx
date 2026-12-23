@@ -1,0 +1,100 @@
+import { useLayoutEffect, useSyncExternalStore, type RefObject } from "react";
+
+// A desktop window has a row of tabs above the page, and the person can hide it. The page then starts at the top of the
+// window, and its member bar has the button that shows the row. The app sets two values on the root: `data-tabs-hidden`, and
+// `--cb-window-controls`, the room for the macOS window's buttons. It reads the events of this file. A browser does neither.
+const hiddenMark = "data-tabs-hidden";
+const isHidden = () => document.documentElement.hasAttribute(hiddenMark);
+const tell = (name: string, detail?: boolean) => window.dispatchEvent(new CustomEvent(name, { detail }));
+
+function watchHidden(notify: () => void) {
+  const marks = new MutationObserver(notify);
+  marks.observe(document.documentElement, { attributeFilter: [hiddenMark] });
+  return () => marks.disconnect();
+}
+
+// While a page connects again, the old view and the new one each have a bar.
+let bars = 0, covered = false, said = false;
+function sayBar() {
+  const on = bars > 0 && !covered;
+  if (on === said) return;
+  said = on;
+  tell("member-bar", on);
+}
+
+/** The bar does not work under the question that a lost connection shows. */
+export function coverMemberBar(on: boolean) {
+  covered = on;
+  sayBar();
+}
+
+/** The layout of an installed Web app, whose bar is the window's title bar. Without the tab row the desktop page has the same. */
+function titleRule(root: Node) {
+  const rules = root instanceof ShadowRoot && root.querySelector("style")?.sheet?.cssRules;
+  return Array.from(rules || []).find((rule): rule is CSSMediaRule => rule instanceof CSSMediaRule && rule.cssText.includes("--cb-title-width"));
+}
+
+/** Whether `event` presses a part of the bar's height that has nothing to press. It can be the shade of an open dialog. */
+function onEmptyBar(event: MouseEvent, bar: HTMLElement) {
+  if (event.button !== 0 || event.clientY >= bar.getBoundingClientRect().bottom) return false;
+  // Only the macOS window has no title bar of its own.
+  if (!(parseFloat(document.documentElement.style.getPropertyValue("--cb-window-controls")) > 0)) return false;
+  return !event.composedPath().some(el => el instanceof Element &&
+    el.matches("button, a[href], input, select, textarea, [contenteditable], [role='button'], .cb-member-detail, .cb-member-checklist"));
+}
+
+/** Move the window from an empty part of the bar, and zoom it with a double click. */
+function moveWindow(bar: HTMLElement) {
+  let second: MouseEvent | undefined;
+  const down = (event: MouseEvent) => {
+    second = undefined;
+    if (!onEmptyBar(event, bar)) return;
+    // The focus stays where it is.
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (event.detail === 1) tell("window-drag");
+    else if (event.detail === 2) second = event;
+  };
+  const up = (event: MouseEvent) => {
+    const from = second;
+    second = undefined;
+    if (from?.clientX === event.clientX && from.clientY === event.clientY && event.detail === 2) tell("window-zoom");
+  };
+  window.addEventListener("mousedown", down, true);
+  window.addEventListener("mouseup", up, true);
+  return () => {
+    window.removeEventListener("mousedown", down, true);
+    window.removeEventListener("mouseup", up, true);
+  };
+}
+
+/** Whether the bar must show the button for the hidden tab row. */
+export function useHiddenTabs(bar: RefObject<HTMLElement | null>) {
+  const hidden = useSyncExternalStore(watchHidden, isHidden);
+  useLayoutEffect(() => {
+    bars++;
+    sayBar();
+    return () => {
+      bars--;
+      sayBar();
+    };
+  }, []);
+  useLayoutEffect(() => {
+    if (!hidden || !bar.current) return;
+    const media = titleRule(bar.current.getRootNode())?.media, before = media?.mediaText;
+    if (media) media.mediaText = "all";
+    const still = moveWindow(bar.current);
+    return () => {
+      still();
+      if (media && before !== undefined) media.mediaText = before;
+    };
+  }, [hidden]);
+  return hidden;
+}
+
+/** `keys` gives the focus to the message box: the button leaves with the focus that a press from the keyboard needs. */
+export const ShowTabs = ({ keys }: { keys: () => void }) => <button type="button" className="cb-show-tabs" aria-label="Show tabs" title="Show tabs"
+  onMouseDown={event => event.preventDefault()} onClick={event => {
+    tell("show-tabs");
+    if (event.detail === 0) keys();
+  }} />;

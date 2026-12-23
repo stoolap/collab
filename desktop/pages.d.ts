@@ -86,12 +86,16 @@ type ChannelMessage<T> = { index: number } & (
   { message: T; end?: never } | { end: true; message?: never }
 );
 
+type PageRequestKind = "press" | "tabs" | "bar" | "notice" | "working";
+
 interface Window {
   __TAURI_INTERNALS__: {
     invoke<K extends keyof NativeArgs>(...call: NativeCall<K>): Promise<K extends keyof NativeResult ? NativeResult[K] : unknown>;
     transformCallback<T>(callback: (payload: ChannelMessage<T>) => void): number;
   };
   collabTabs(snapshot: TabSnapshot): void;
+  /** page-requests.js. `done` gets the app's answer. */
+  __collabRequest(kind: PageRequestKind, address: string, done?: (open: boolean) => void): void;
   collabWindowTheme?: boolean;
   collabTheme?: { snapshot(): { choice: ThemeChoice }; subscribe(callback: () => void): void };
 }

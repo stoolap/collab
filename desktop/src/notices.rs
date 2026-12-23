@@ -10,7 +10,7 @@ use collab::app::{StatusEvent, WaitKind, Waiting};
 use tauri::{AppHandle, Manager, Url, Webview};
 
 use crate::projects::{ADDRESS, Projects};
-use crate::{tabs, transport};
+use crate::{page_requests, tabs, transport};
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -115,8 +115,7 @@ impl Notifications {
             }
             None => {}
         }
-        // The page sends its next request only after this answer. Never put text of the page in this script.
-        let _ = window.eval(if shown { "window.__collabNoticeAnswer?.(true)" } else { "window.__collabNoticeAnswer?.(false)" });
+        page_requests::answer(&window, shown);
     }
 
     pub fn waiting(window: &Webview, generation: u64) -> usize {
