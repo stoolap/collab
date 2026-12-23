@@ -538,7 +538,16 @@ fn key(app: &tauri::AppHandle, code: (gtk::gdk::keys::Key, u16), held: gtk::gdk:
 }
 
 /// `key` on the main thread.
-fn send_key(app: &tauri::AppHandle, (value, place): &(gtk::gdk::keys::Key, u16), held: gtk::gdk::ModifierType, down: bool) {
+fn send_key(app: &tauri::AppHandle, code: &(gtk::gdk::keys::Key, u16), held: gtk::gdk::ModifierType, down: bool) {
+    send_key_at(app, key_time(), code, held, down);
+}
+
+/// The time of a key that goes down now. It is in microseconds, and its high bits do not matter.
+fn key_time() -> u32 {
+    gtk::glib::monotonic_time() as u32
+}
+
+fn send_key_at(app: &tauri::AppHandle, time: u32, (value, place): &(gtk::gdk::keys::Key, u16), held: gtk::gdk::ModifierType, down: bool) {
     use gtk::gdk::{self, ffi};
     use gtk::glib::translate::{IntoGlib, ToGlibPtr};
     use gtk::prelude::*;
@@ -550,6 +559,7 @@ fn send_key(app: &tauri::AppHandle, (value, place): &(gtk::gdk::keys::Key, u16),
     unsafe {
         let key = &mut (*raw).key;
         key.window = window.to_glib_full();
+        key.time = time;
         (key.keyval, key.hardware_keycode, key.state) = (**value, *place, held.into_glib());
     }
     gtk::main_do_event(&mut event);
@@ -605,9 +615,11 @@ fn a_drag_moves_a_tab_along_the_row_and_the_shortcuts_follow() {
 
         // A press that moves a little selects the tab.
         press(268.0);
+        until(|| orders.is_front());
         to(272.0);
         release(272.0);
-        until(|| orders.is_front());
+        settled(app);
+        page_shows(orders, "press-focus", "document.hasFocus()");
         row_shows(app, "no-drag", &format!("FRONT === 'orders' && {idle} && drag === undefined"));
 
         // The tab follows the pointer, and the one that it covers by half makes room.
@@ -715,6 +727,50 @@ fn only_a_key_of_the_person_changes_or_closes_a_tab() {
         page_shows(&remote, "keys-typed", "window.keys.filter(key => key === '2').length === 3 && !window.keys.includes('9')");
         settled(app);
         assert!(remote.is_front(), "AltGr or a plain digit changed the tab");
+
+        // WebKit gives a key back that its page did not use. After a tab change it ends at its own page:
+        // the new one does not get it, and the old one still gets its next key. Also when many keys come back late.
+        website.eval("window.keys = []; addEventListener('keydown', event => window.keys.push(event.key))").unwrap();
+        page_shows(&website, "back-ready", "window.keys");
+        let other = website.clone();
+        on_main(app, move |app| {
+            send_key(app, &(keys::F7, 73), ModifierType::empty(), true);
+            for _ in 0..20 {
+                send_key(app, &(keys::F6, 72), ModifierType::empty(), true);
+                send_key(app, &(keys::F6, 72), ModifierType::empty(), false);
+            }
+            tabs::raise(&other);
+        });
+        page_shows(&remote, "back-seen", "window.keys.filter(key => key === 'F6').length === 20 && window.keys.includes('F7')");
+        press((keys::F8, 74), ModifierType::empty());
+        page_shows(&website, "back-new", "window.keys.join() === 'F8'");
+        tabs::raise(&remote);
+        press((keys::F9, 75), ModifierType::empty());
+        page_shows(&remote, "back-old", "window.keys.includes('F9')");
+        page_shows(&website, "back-end", "window.keys.join() === 'F8'");
+
+        // Also when the new page got its first key at the same time.
+        for (more, seen) in [(false, "F8"), (true, "F8,F5")] {
+            [&remote, &website].iter().for_each(|page| page.eval("window.keys = []").unwrap());
+            page_shows(&remote, "same-ready", "window.keys.length === 0");
+            page_shows(&website, "same-ready", "window.keys.length === 0");
+            let other = website.clone();
+            on_main(app, move |app| {
+                let time = key_time();
+                send_key_at(app, time, &(keys::F7, 73), ModifierType::empty(), true);
+                tabs::raise(&other);
+                send_key_at(app, time, &(keys::F8, 74), ModifierType::empty(), true);
+                if more {
+                    send_key_at(app, time.wrapping_add(1), &(keys::F5, 71), ModifierType::empty(), true);
+                }
+            });
+            page_shows(&remote, "same-old", "window.keys.join() === 'F7'");
+            page_shows(&website, "same-new", &format!("window.keys.join() === '{seen}'"));
+            tabs::raise(&remote);
+            press((keys::F9, 75), ModifierType::empty());
+            page_shows(&remote, "same-next", "window.keys.join() === 'F7,F9'");
+            page_shows(&website, "same-end", &format!("window.keys.join() === '{seen}'"));
+        }
 
         // A script and a navigation make no key of the system.
         for page in [&remote, &orders] {

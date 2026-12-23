@@ -13,7 +13,7 @@ mod linux;
 #[cfg(windows)]
 mod windows;
 #[cfg(target_os = "linux")]
-pub(super) use linux::listen;
+pub(super) use linux::{keep_focus_at_release, listen};
 #[cfg(windows)]
 pub(super) use windows::{listen, turn_off_browser_keys};
 

@@ -97,6 +97,7 @@ fn build(app: &AppHandle) -> tauri::Result<Window> {
     {
         pin_row(&row)?;
         super::keys::listen(&window)?;
+        super::keys::keep_focus_at_release(&row)?;
     }
     #[cfg(windows)]
     super::set_keys(&row);
