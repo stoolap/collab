@@ -86,6 +86,7 @@ impl ApiKey {
         Ok(Self(if value.len() == key.len() { key } else { value.to_owned() }))
     }
 
+    #[cfg(test)]
     pub fn with_epoch(self, epoch: u64) -> Box<dyn Login> {
         Box::new(SelectedKey(self, epoch))
     }
@@ -96,8 +97,10 @@ impl ApiKey {
     }
 }
 
+#[cfg(test)]
 struct SelectedKey(ApiKey, u64);
 
+#[cfg(test)]
 impl Login for SelectedKey {
     fn route(&self) -> super::auth::Route {
         self.0.route()

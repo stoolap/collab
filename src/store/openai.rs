@@ -662,6 +662,7 @@ impl Session {
     /// The context of `session` after its last answered request of the main
     /// conversation, as the turn says it live: 0 after a kept compaction (its
     /// request held the context before it) or before any.
+    #[cfg(test)]
     pub fn context_in(&self, session: &str) -> Result<u64> {
         self.last_in(session).map(context_of)
     }

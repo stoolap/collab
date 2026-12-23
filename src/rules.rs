@@ -136,7 +136,8 @@ fn program(word: &str) -> &str {
 
 /// Whether a shell command may run without a prompt in default mode.
 /// Plan mode and the worktree rule have separate exceptions.
-pub fn reads_only(command: &str) -> bool {
+#[cfg(test)]
+fn reads_only(command: &str) -> bool {
     read_exception(command, "default").is_none()
 }
 

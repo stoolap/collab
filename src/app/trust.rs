@@ -259,10 +259,6 @@ impl Review {
         self.issue.as_deref()
     }
 
-    pub fn outside_paths(&self) -> impl Iterator<Item = &str> {
-        self.outside.iter().map(String::as_str)
-    }
-
     /// A line for each platform: how many entries of each kind, no
     /// command, path or member name.
     ///
