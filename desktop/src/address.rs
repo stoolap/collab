@@ -13,6 +13,7 @@ use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBui
 
 use crate::notices::{self, Notifications};
 use crate::projects::Projects;
+use crate::remote::{self, Place};
 use crate::{files, transport, unsaved};
 
 #[cfg(any(test, target_os = "macos"))]
@@ -78,7 +79,7 @@ fn open(start: &WebviewWindow, address: &str, attempt: u64) -> Loaded {
         Site {
             home: url.clone(),
             name,
-            ssh_title: None,
+            ssh: None,
             rule: |_, _, _| None,
             #[cfg(target_os = "macos")]
             caption: caption::State::default(),
@@ -98,8 +99,8 @@ pub(crate) struct Site {
     pub home: Url,
     /// The site's name in notifications.
     pub name: String,
-    /// An SSH window uses its saved folder and host instead of the page's title.
-    pub ssh_title: Option<String>,
+    /// The group of an SSH window. Its title ends with the host as saved, not with the forward's address.
+    pub ssh: Option<Place>,
     /// Whether the window may go to a page, or None when only the page's site decides.
     pub rule: fn(&AppHandle, &str, &Url) -> Option<bool>,
     #[cfg(target_os = "macos")]
@@ -149,22 +150,26 @@ fn same_site(url: &Url, home: &Url) -> bool {
     url.scheme() == home.scheme() && url.origin() == home.origin()
 }
 
-fn address_title(host: &str, title: &str) -> String {
+/// The project that a page's title names. The title is data of the host.
+fn page_name(title: &str) -> Option<String> {
     const TITLE_CHARS: usize = 120;
     let title = title.trim();
     // The group's initial title is a placeholder until the project arrives.
     if title == "collab" {
-        return host.to_owned();
+        return None;
     }
     let project = plain(title.strip_suffix(" · collab").unwrap_or(title), TITLE_CHARS).replace('\n', "");
-    let project = project.trim();
-    if project.is_empty() { host.to_owned() } else { format!("{project} — {host}") }
+    Some(project.trim().to_owned()).filter(|project| !project.is_empty())
+}
+
+fn address_title(host: &str, title: &str) -> String {
+    page_name(title).map_or_else(|| host.to_owned(), |project| format!("{project} — {host}"))
 }
 
 pub(crate) fn window(app: &AppHandle, label: &str, site: Site, load: Sender<Loaded>) -> tauri::Result<WebviewWindow> {
     #[cfg(target_os = "macos")]
     let caption = site.caption;
-    let Site { home, name, ssh_title, rule, .. } = site;
+    let Site { home, name, ssh, rule, .. } = site;
     let host = match (home.host_str(), home.port_or_known_default()) {
         (Some(host), Some(port)) => format!("{host}:{port}"),
         _ => name.clone(),
@@ -173,9 +178,10 @@ pub(crate) fn window(app: &AppHandle, label: &str, site: Site, load: Sender<Load
     config.label = label.to_owned();
     config.url = WebviewUrl::External(home.clone());
     config.visible = false;
-    config.title.clone_from(ssh_title.as_ref().unwrap_or(&host));
+    config.title = ssh.as_ref().map_or_else(|| host.clone(), |place| place.title(None));
+    let title_home = home.clone();
     #[cfg(target_os = "macos")]
-    let (title_state, title_home) = (caption.clone(), home.clone());
+    let title_state = caption.clone();
     let (denied, origin, page) = (load.clone(), home.clone(), home);
     let (ui, from_window) = (app.clone(), label.to_owned());
     #[cfg(target_os = "macos")]
@@ -228,12 +234,17 @@ pub(crate) fn window(app: &AppHandle, label: &str, site: Site, load: Sender<Load
                 #[cfg(not(target_os = "macos"))]
                 let _ = load.send(Ok(()));
             }
-        });
-    let builder = if ssh_title.is_some() {
-        builder
-    } else {
-        builder.on_document_title_changed(move |window, title| {
-            let title = address_title(&host, &title);
+        })
+        .on_document_title_changed(move |window, title| {
+            // Only the group's own page names its project.
+            if !window.url().is_ok_and(|url| same_site(&url, &title_home)) {
+                return;
+            }
+            let title = match &ssh {
+                Some(place) => remote::named(window.app_handle(), window.label(), place, page_name(&title).as_deref()),
+                None => Some(address_title(&host, &title)),
+            };
+            let Some(title) = title else { return };
             let renamed = window.set_title(&title);
             #[cfg(not(target_os = "linux"))]
             if renamed.is_ok() {
@@ -244,8 +255,7 @@ pub(crate) fn window(app: &AppHandle, label: &str, site: Site, load: Sender<Load
             if let Err(error) = renamed {
                 eprintln!("Could not name the Collab address window: {error}");
             }
-        })
-    };
+        });
     let window = builder.build()?;
     #[cfg(target_os = "macos")]
     {

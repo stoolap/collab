@@ -8,7 +8,7 @@ use super::*;
 use crate::ssh::tests::{CODE, PHRASE, Server};
 
 /// Like the real page, it listens for the code from a module that comes after the page's text.
-const PAGE: &str = "<!doctype html><title>collab · collab</title><p id=remote>A group's own page<script type=module src=/late.js></script>";
+const PAGE: &str = "<!doctype html><meta charset=utf-8><title>collab · collab</title><p id=remote>A group's own page<script type=module src=/late.js></script>";
 const CLOSED: &str = "!document.getElementById('ssh-dialog').open";
 const LOST: &str = "document.getElementById('connection-title')?.textContent === 'The connection to trial ended'";
 
@@ -17,6 +17,14 @@ fn page_title(window: &WebviewWindow) -> Option<String> {
     let (send, title) = channel();
     window.with_webview(move |view| send.send(view.inner().property("title")).unwrap()).unwrap();
     title.recv_timeout(Duration::from_secs(3)).unwrap()
+}
+
+/// The page's title changes, and the window and its menu row follow it.
+fn named(window: &WebviewWindow, page: &str, title: &str) {
+    window.eval(format!("document.title = {}", json!(page))).unwrap();
+    until(|| window.title().unwrap() == title);
+    let row = (window.label().to_owned(), format!("{title} — Connected"));
+    assert!(crate::switcher::rows(window.app_handle()).contains(&row), "{row:?}");
 }
 
 #[test]
@@ -43,19 +51,24 @@ fn a_lost_connection_keeps_unsaved_text_and_loads_nothing() {
                  }, 50);",
             )
             .unwrap();
+        named(&window, "collab", "first — trial");
+        named(&window, "Paper Kite · collab", "Paper Kite — trial");
+        screenshot(&window, "ssh-named", "document.getElementById('remote')");
         server.ends(|| server.kill_ssh());
-        until(|| window.title().unwrap() == "first — trial (Disconnected)");
+        const LAST: &str = "Paper Kite — trial (Disconnected)";
+        until(|| window.title().unwrap() == LAST);
         let kept = |mark: &str| {
             window.eval(format!("document.title = document.getElementById('remote') ? '{mark}' : 'gone'")).unwrap();
             until(|| page_title(&window).as_deref() == Some(mark));
-            assert_eq!(window.title().unwrap(), "first — trial (Disconnected)");
+            assert_eq!(window.title().unwrap(), LAST);
+            assert!(crate::switcher::rows(app).contains(&(window.label().to_owned(), "Paper Kite — trial — Disconnected".to_owned())));
         };
         kept("one");
         let foreign = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
         foreign.set_nonblocking(true).unwrap();
         window.eval("window.from = tries; setInterval(() => { if (lost === 1 && tries > from + 20) document.title = 'tried'; }, 50)").unwrap();
         until(|| page_title(&window).as_deref() == Some("tried"));
-        assert_eq!(window.title().unwrap(), "first — trial (Disconnected)");
+        assert_eq!(window.title().unwrap(), LAST);
         assert_eq!(foreign.accept().unwrap_err().kind(), io::ErrorKind::WouldBlock);
         drop(foreign);
         window.eval("window.from = Infinity").unwrap();
@@ -297,6 +310,18 @@ fn open_case(app: &tauri::AppHandle, start: &WebviewWindow, server: &Server) {
     assert_eq!(window.title().unwrap(), "collab — trial");
     assert_eq!(crate::switcher::rows(app), [(window.label().to_owned(), "collab — trial — Connected".to_owned())]);
     page_shows(&window, "ssh-paired", &format!("JSON.stringify(codes) === '[\"{CODE}\"]'"));
+    // A `/rename`, another one, names that try to hide or replace the host, a page with no name yet, and a cleared name.
+    for (page, title) in [
+        ("Kite · collab", "Kite — trial".to_owned()),
+        // WebKit makes a line end a space. The unit test of `address_title` has one that stays.
+        ("a\u{202e}\n</script>\"b · collab", "a </script>\"b — trial".to_owned()),
+        ("orders — ultra", "orders — ultra — trial".to_owned()),
+        (&"n".repeat(300), format!("{} — trial", "n".repeat(120))),
+        ("collab", "collab — trial".to_owned()),
+        ("Paper Kite · collab", "Paper Kite — trial".to_owned()),
+    ] {
+        named(&window, page, &title);
+    }
     screenshot(&window, "ssh-window", "document.getElementById('remote')");
     let url = window.url().unwrap();
     assert!(!url.as_str().contains(CODE), "{url}");
@@ -318,8 +343,8 @@ fn open_case(app: &tauri::AppHandle, start: &WebviewWindow, server: &Server) {
     server.ends(|| server.kill_ssh());
     page_shows(&window, "ssh-lost", LOST);
     screenshot(&window, "ssh-lost", LOST);
-    assert_eq!(window.title().unwrap(), "collab — trial (Disconnected)");
-    assert_eq!(crate::switcher::rows(app), [(window.label().to_owned(), "collab — trial — Disconnected".to_owned())]);
+    assert_eq!(window.title().unwrap(), "Paper Kite — trial (Disconnected)");
+    assert_eq!(crate::switcher::rows(app), [(window.label().to_owned(), "Paper Kite — trial — Disconnected".to_owned())]);
     // Another program has the port now, and no page asks it for anything.
     let foreign = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
     foreign.set_nonblocking(true).unwrap();

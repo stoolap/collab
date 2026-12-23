@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
 use collab::platform::paths::collab_home;
+use collab::text::plain;
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, Url, WebviewWindow};
@@ -36,17 +37,20 @@ impl Place {
         self.folder.trim_end_matches('/').rsplit('/').next().filter(|name| !name.is_empty()).unwrap_or(&self.folder)
     }
 
-    fn title(&self) -> String {
-        format!("{} — {}", self.folder_name().replace('\n', " "), self.host)
+    /// `name` is what the group's page calls its project. The host is always the saved one, whole and last.
+    pub(crate) fn title(&self, name: Option<&str>) -> String {
+        let folder = || plain(self.folder_name(), usize::MAX).replace('\n', " ");
+        format!("{} — {}", name.map_or_else(folder, str::to_owned), self.host)
     }
 }
 
 #[cfg(test)]
 #[test]
 fn the_ssh_title_keeps_a_folder_with_a_line_break_on_one_line() {
-    let place = Place { host: "trial".to_owned(), folder: "/tmp/a\nb".to_owned() };
-    assert_eq!(place.title(), "a b — trial");
-    assert_eq!(place.folder_name(), "a\nb");
+    let place = Place { host: "trial".to_owned(), folder: "/tmp/a\nb\u{202e}".to_owned() };
+    assert_eq!(place.title(None), "a b — trial");
+    assert_eq!(place.title(Some("Kite")), "Kite — trial");
+    assert_eq!(place.folder_name(), "a\nb\u{202e}");
 }
 
 /// What the start page shows next. A question has the text of ssh, which is only data there.
@@ -122,6 +126,8 @@ enum State {
 struct Inner {
     dialog: Option<Dialog>,
     windows: HashMap<String, Shown>,
+    /// The last title of each window without its state. A page can name its project before its window is in `windows`.
+    titles: HashMap<String, String>,
     /// The group that the start page connects to next.
     again: Option<Place>,
 }
@@ -145,25 +151,45 @@ pub(crate) fn list(app: &AppHandle) -> List {
 }
 
 pub(crate) fn open_windows(app: &AppHandle) -> Vec<(String, String, &'static str)> {
-    app.state::<Remote>()
-        .lock()
-        .windows
-        .iter()
-        .map(|(label, shown)| {
-            let status = if shown.state == State::Connected { "Connected" } else { "Disconnected" };
-            (label.clone(), shown.place.title(), status)
-        })
-        .collect()
+    let remote = app.state::<Remote>();
+    let inner = remote.lock();
+    let row = |(label, shown): (&String, &Shown)| {
+        let status = if shown.state == State::Connected { "Connected" } else { "Disconnected" };
+        (label.clone(), inner.title(label, &shown.place), status)
+    };
+    inner.windows.iter().map(row).collect()
+}
+
+/// The new title of a window whose page calls its project `name`. None after ssh ended: the last title stays.
+pub(crate) fn named(app: &AppHandle, label: &str, place: &Place, name: Option<&str>) -> Option<String> {
+    let remote = app.state::<Remote>();
+    let mut inner = remote.lock();
+    if inner.windows.get(label).is_some_and(|shown| shown.state != State::Connected) {
+        return None;
+    }
+    let title = place.title(name);
+    inner.titles.insert(label.to_owned(), title.clone());
+    Some(title)
 }
 
 /// The connection of a window ends with it, and an attempt with the start window.
 pub(crate) fn destroyed(app: &AppHandle, label: &str) {
     let remote = app.state::<Remote>();
-    remote.lock().windows.remove(label);
+    {
+        let mut inner = remote.lock();
+        inner.windows.remove(label);
+        inner.titles.remove(label);
+    }
     if app.state::<Projects>().chooser(app).is_none() {
         remote.cancel(None);
     }
     app.state::<Hosts>().closed(label);
+}
+
+impl Inner {
+    fn title(&self, label: &str, place: &Place) -> String {
+        self.titles.get(label).cloned().unwrap_or_else(|| place.title(None))
+    }
 }
 
 impl Remote {
@@ -348,7 +374,7 @@ fn open(app: &AppHandle, number: u64, mut connection: Connection, id: &str, plac
     let site = address::Site {
         home: home.clone(),
         name: format!("{} · {}", place.host, place.folder_name()),
-        ssh_title: Some(place.title()),
+        ssh: Some(place.clone()),
         rule: goes,
         #[cfg(target_os = "macos")]
         caption: caption.clone(),
@@ -411,10 +437,15 @@ const KEEP: &str = "dispatchEvent(new Event('collab-lost'))";
 
 /// The host's page has lost its forward. Another program can get the port, so nothing loads from it again.
 fn ended(app: &AppHandle, label: &str, refresh_title: impl FnOnce(&WebviewWindow, String)) {
-    let title = app.state::<Remote>().lock().windows.get_mut(label).map(|shown| {
-        shown.state = State::Kept;
-        shown.place.title()
-    });
+    let title = {
+        let remote = app.state::<Remote>();
+        let mut inner = remote.lock();
+        let place = inner.windows.get_mut(label).map(|shown| {
+            shown.state = State::Kept;
+            shown.place.clone()
+        });
+        place.map(|place| inner.title(label, &place))
+    };
     let (Some(title), Some(window)) = (title, app.get_webview_window(label)) else { return };
     #[cfg(not(target_os = "linux"))]
     crate::notices::Notifications::projects_changed(app);
