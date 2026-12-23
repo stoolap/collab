@@ -888,6 +888,35 @@ fn only_a_key_of_the_person_changes_or_closes_a_tab() {
     });
 }
 
+/// WebView2 loses the focused element of a page that hides with the focus in it.
+#[test]
+fn the_next_page_has_the_focus_before_the_other_one_hides() {
+    use gtk::prelude::WidgetExt;
+    run("lifecycle::tests::tab_cases::the_next_page_has_the_focus_before_the_other_one_hides", 0, |app, start| {
+        page_shows(start, "focus-start", "!document.getElementById('project-empty').hidden");
+        let (orders, _) = project(app, "orders");
+        let (send, hidden) = channel();
+        for (page, next) in [(&orders, start), (start, &orders)] {
+            let (next, send, label) = (next.clone(), send.clone(), page.label().to_owned());
+            page.with_webview(move |view| {
+                view.inner().connect_hide(move |_| {
+                    let (send, label) = (send.clone(), label.clone());
+                    next.with_webview(move |next| send.send((label, next.inner().is_focus())).unwrap()).unwrap();
+                });
+            })
+            .unwrap();
+        }
+        // A window without the keyboard moves no focus.
+        until(|| orders.window().is_focused().unwrap());
+        for (next, page) in [(start, &orders), (&orders, start)] {
+            tabs::raise(next);
+            assert_eq!(hidden.recv_timeout(Duration::from_secs(5)).unwrap(), (page.label().to_owned(), true));
+        }
+        app.state::<Projects>().release(&orders);
+        app.exit(0);
+    });
+}
+
 #[test]
 fn ctrl_n_opens_one_list_and_no_page_gets_the_key() {
     use gtk::gdk::{ModifierType, keys::Key, keys::constants as keys};

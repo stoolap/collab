@@ -385,14 +385,15 @@ fn select(page: &Webview) {
     show_with_window(page, true);
     #[expect(clippy::disallowed_methods, reason = "this is the page inside its window")]
     let _ = page.show();
-    if let Some(before) = before.filter(|before| before != page.label()).and_then(|label| self::page(app, &label)) {
-        put_away(&before);
-    }
     if window::is_open(app) {
         transport::suspend(page, false);
     }
+    // Before the other page hides: WebView2 moves the focus inside a page that hides with it, to its first button.
     if window::is_active(&window) {
         focus(page);
+    }
+    if let Some(before) = before.filter(|before| before != page.label()).and_then(|label| self::page(app, &label)) {
+        put_away(&before);
     }
     if let Ok(title) = title(page) {
         name_window(&window, &title);
