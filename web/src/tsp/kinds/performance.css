@@ -40,7 +40,9 @@
 .cb-perf-table :is(th:first-child, .cb-perf-details td) { text-align: start; }
 .cb-perf-table tbody tr { border-block-start: var(--theme-panel-divider); }
 .cb-perf-table button { padding: 0; border: 0; }
-.cb-perf-table th[aria-sort] span { color: var(--cb-c-accent); }
+/* The title's last word and the sort arrow: one line, also in a narrow column. */
+.cb-perf-table thead button > span { white-space: nowrap; }
+.cb-perf-table thead [aria-hidden] { color: var(--cb-c-accent); }
 .cb-perf-member { cursor: pointer; }
 .cb-perf-member:hover, .cb-perf-member[data-expanded], .cb-perf-details { background: var(--theme-hover-fill); }
 .cb-perf-member th button { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--theme-space-4); text-align: start; }

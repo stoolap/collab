@@ -572,6 +572,30 @@ async function verifyUsagePerformance(base, browser, initial, shots) {
         assert.equal(asked[2].days.length, 7, "sparklines request at most seven days");
         await selectPeriod("7 days");
         const merged = section.getByRole("columnheader", { name: "Merged" }).getByRole("button");
+        for (const width of [1100, 800]) {
+          await page.setViewportSize({ width, height: 940 });
+          const layouts = [];
+          for (const heading of await section.getByRole("columnheader").all()) for (const _ of ["first", "reverse"]) {
+            await heading.getByRole("button").click();
+            const sorted = await heading.evaluate(th => {
+              const arrow = th.querySelector("[aria-hidden]"), title = document.createRange();
+              title.selectNodeContents(arrow.parentElement.firstChild);
+              const words = title.getClientRects(), box = arrow.getBoundingClientRect();
+              return { label: th.ariaLabel, lines: words.length, level: words[0].top === box.top, beside: box.left >= words[0].right - 1,
+                inside: box.right <= th.getBoundingClientRect().right };
+            });
+            assert.deepEqual(sorted, { label: sorted.label, lines: 1, level: true, beside: true, inside: true }, `sort arrow at ${width} px`);
+            layouts.push(await heading.evaluate(th => [th.parentElement.getBoundingClientRect().height,
+              ...[...th.parentElement.cells].map(cell => cell.getBoundingClientRect().width)].map(Math.round).join(" ")));
+            if (sorted.label === "Tokens per finished task") {
+              await page.screenshot({ path: join(shots, `usage-performance-sort-long-${colorScheme}-${width}.png`) });
+            }
+          }
+          console.log(`Performance head and columns at ${width} px: ${[...new Set(layouts)].join(" | ")}`);
+          await merged.click();
+          await page.screenshot({ path: join(shots, `usage-performance-sort-merged-${colorScheme}-${width}.png`) });
+        }
+        await page.setViewportSize({ width: 1100, height: 940 });
         await merged.click();
         assert.match(await first.innerText(), /birch/);
         await merged.click();

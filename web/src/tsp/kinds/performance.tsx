@@ -159,7 +159,8 @@ export function Performance({ id, period, setPeriod, useNodeValue, button }: {
         <div className="cb-perf-table"><table aria-label="Member performance">
           <thead><tr>{columns.map((label, i) => <th key={label} scope="col" aria-label={label} aria-sort={i === column ? (ascending ? "ascending" : "descending") : undefined}>
             <button type="button" data-tip={columnHelp[label]} aria-describedby={columnHelp[label] ? `${helpId}-${i}` : undefined}
-              {...button(() => sort(i))}>{label}{i === column && <span aria-hidden="true">{ascending ? " ↑" : " ↓"}</span>}</button>
+              {...button(() => sort(i))}>{label.slice(0, label.lastIndexOf(" ") + 1)}<span>{label.slice(label.lastIndexOf(" ") + 1)}
+                {i === column && <span aria-hidden="true">{ascending ? " ↑" : " ↓"}</span>}</span></button>
             {columnHelp[label] && <span id={`${helpId}-${i}`} hidden>{columnHelp[label]}</span>}
           </th>)}</tr></thead>
           <tbody>{sorted.map(row => {
