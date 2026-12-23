@@ -68,8 +68,8 @@ function moveWindow(bar: HTMLElement) {
   };
 }
 
-/** Where the bar shows the button for the hidden tab row: in the window's `title` bar, or on top of the `rail` as in the row. */
-export function useHiddenTabs(bar: RefObject<HTMLElement | null>): "title" | "rail" | undefined {
+/** Whether the bar must show the button for the hidden tab row. */
+export function useHiddenTabs(bar: RefObject<HTMLElement | null>) {
   const hidden = useSyncExternalStore(watchRoot, isHidden), title = useSyncExternalStore(watchRoot, hasWindowButtons) && hidden;
   useLayoutEffect(() => {
     bars++;
@@ -89,11 +89,15 @@ export function useHiddenTabs(bar: RefObject<HTMLElement | null>): "title" | "ra
       if (media && before !== undefined) media.mediaText = before;
     };
   }, [title]);
-  return title ? "title" : hidden ? "rail" : undefined;
+  return hidden;
 }
 
-/** The row pushes the page down under the pointer that pressed the button. The page would find the pointer on the rail and
- *  open it, so nothing in the page is under the pointer until it moves. */
+/** With the row hidden the page can come under a pointer that rests: it moves up when the row goes, and a key brings another
+ *  tab to the front. The pointer then comes from no element of the page, or from its root after `ignorePointer`. */
+export const pageCameUnder = ({ relatedTarget: from }: { relatedTarget: EventTarget | null }) => isHidden() && (!from || from === document.documentElement);
+
+/** The row pushes the page down under the pointer that pressed the button. Until then the page would find the pointer on a
+ *  member's name and open its card, so nothing in the page is under the pointer until it moves. */
 function ignorePointer({ screenX, screenY }: { screenX: number; screenY: number }) {
   const { style } = document.documentElement, controller = new AbortController();
   style.pointerEvents = "none";

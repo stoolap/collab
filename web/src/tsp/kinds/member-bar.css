@@ -80,30 +80,10 @@
     app-region: no-drag;
   }
 }
-/* The button of the desktop app's hidden tab row has the size and the place of the row's own button, so the pointer stays on it. */
-.cb-member-bar[data-tabs-hidden] {
-  --cb-tabs-room: calc(var(--theme-space-12) + var(--theme-space-24) + var(--theme-space-4)); --cb-tabs-start: 0px;
-  padding-inline-start: var(--cb-tabs-room);
-}
-/* The rail starts below the button, and this part of the bar continues it to the top. A rail that opens leaves the button free. */
-.cb-reader:has(> .cb-layer > .cb-member-bar[data-tabs-hidden="rail"]) {
-  --cb-rail-top: var(--cb-member-bar-height);
-  & > .cb-rail:not([data-moving], [data-peek])::before { transform: none; }
-}
-.cb-member-bar[data-tabs-hidden="rail"] {
-  --cb-tabs-start: calc(-1 * (var(--cb-rail-width, 0px) + var(--cb-reader-left, 0px)));
-  /* A narrow page has no rail. */
-  padding-inline-start: max(var(--theme-space-8), var(--cb-tabs-room) - var(--cb-rail-width, 0px));
-  &::after {
-    content: ""; position: absolute; inset: 0 auto auto var(--cb-tabs-start); width: var(--cb-rail-width, 0px); height: var(--theme-member-bar-height);
-    background: linear-gradient(var(--theme-line), var(--theme-line)) right bottom / 1px 100% no-repeat var(--theme-docked-panel);
-  }
-}
-/* Between the rail and a panel beside it, the line ends before the edge of the window. */
-.cb-overlay.side-left[data-beside]:not(.cb-hidden, .cb-sheet-exit) ~ .cb-member-bar::after,
-.cb-member-bar:has(~ .cb-overlay.side-left[data-beside]:not(.cb-hidden, .cb-sheet-exit))::after { background-size: 1px calc(100% - var(--theme-space-12)); }
+/* The button of the desktop app's hidden tab row is the first thing in the bar. It has the size of the row's own button. */
+.cb-member-bar[data-tabs-hidden] { padding-inline-start: calc(var(--theme-space-12) + var(--theme-space-24) + var(--theme-space-4)); }
 .cb-member-bar .cb-show-tabs {
-  position: absolute; z-index: 1; inset-inline-start: calc(var(--cb-tabs-start) + var(--theme-space-12)); display: grid; place-items: center;
+  position: absolute; inset-inline-start: var(--theme-space-12); display: grid; place-items: center;
   width: var(--theme-space-24); height: var(--theme-space-24); padding: 0; border-radius: var(--theme-radius-small); color: var(--theme-muted);
 }
 .cb-member-bar .cb-show-tabs:hover { background: var(--theme-hover-fill); color: var(--theme-text); }

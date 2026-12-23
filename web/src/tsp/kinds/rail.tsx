@@ -5,6 +5,7 @@ import { localButton, number, plain, text, tone, type NodeView } from "../common
 import { opener, returnFocus } from "../input/return-focus";
 import { reduceSheetMotion, sheetTiming, slideReader } from "./sheet-motion";
 import { Icon } from "./symbols";
+import { pageCameUnder } from "./tab-row";
 
 type RailSwitch = ComponentType<{ compact?: boolean }>;
 type RailSwitches = { notificationSwitch?: RailSwitch; themeSwitch?: RailSwitch };
@@ -184,7 +185,10 @@ function usePeek(expanded: boolean) {
   };
   return { nav, shade, peek: shown, events: {
     onPointerOver(event: ReactPointerEvent) {
-      if (!expanded && event.pointerType !== "touch" && !event.buttons && crossesRail(event)) later(shown ? undefined : peekDelay, true);
+      if (expanded || event.pointerType === "touch" || event.buttons || !crossesRail(event)) return;
+      // The person did not point at the rail, and an open rail covers the button that shows the desktop app's tab row.
+      if (!shown && pageCameUnder(event)) return;
+      later(shown ? undefined : peekDelay, true);
     },
     onPointerOut(event: ReactPointerEvent) {
       if (crossesRail(event)) later(shown ? leaveDelay : undefined, false);

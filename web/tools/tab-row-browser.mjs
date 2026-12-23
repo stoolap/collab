@@ -51,6 +51,7 @@ export async function verifyTabRow(base, engine, browser, shots) {
       }, { records, dark, toolbar });
       const picture = () => page.screenshot({ clip: { x: 0, y: 0, width, height: 44 } });
       const before = await layout(), pixels = await picture();
+      const toolbarPixels = before.bar.left && await page.screenshot({ clip: { x: 0, y: 0, width: before.bar.left, height: 720 } });
       assert.equal(before.button, null, `${label}: a page with its tab row has no button`);
       assert.equal(before.rail, toolbar === "none" ? undefined : 0, `${label}: the toolbar starts at the top`);
       // 88 to 0 is also the change to fullscreen.
@@ -58,13 +59,13 @@ export async function verifyTabRow(base, engine, browser, shots) {
         await page.evaluate(controls => window.setTabs(true, `${controls}px`), controls);
         const now = await layout(), left = controls || before.bar.left;
         assert.deepEqual([now.bar.left, now.bar.right, now.bar.top, now.bar.bottom], [left, width, 0, 44], `${label}-${controls}: the bar`);
-        // The window's buttons are wider than the closed toolbar. Without them the toolbar's color and edge go on to the top.
-        assert.equal(now.rail, before.rail === undefined ? undefined : 44, `${label}-${controls}: the toolbar`);
-        if (!controls && toolbar !== "none") for (const x of [0, left - 4]) {
-          const part = y => page.screenshot({ clip: { x, y, width: 4, height: 44 } });
-          assert.ok((await part(0)).equals(await part(120)), `${label}: the toolbar at ${x} looks the same above its top`);
+        // The window's buttons are wider than the closed toolbar. Without them the toolbar stays as it is.
+        assert.equal(now.rail, controls && before.rail !== undefined ? 44 : before.rail, `${label}-${controls}: the toolbar`);
+        if (!controls && toolbar !== "none") {
+          const rail = await page.screenshot({ clip: { x: 0, y: 0, width: left, height: 720 } });
+          assert.ok(rail.equals(toolbarPixels), `${label}: the toolbar has the pixels that it had`);
         }
-        assert.deepEqual([now.button.left, now.button.right - now.button.left], [controls + 12, 24], `${label}-${controls}: the button`);
+        assert.deepEqual([now.button.left, now.button.right - now.button.left], [left + 12, 24], `${label}-${controls}: the button`);
         assert.equal(now.button.top + now.button.bottom, now.first.top + now.first.bottom, `${label}-${controls}: the button is in line with the names`);
         assert.ok(now.strip.left >= now.button.right && now.first.left >= now.button.right, `${label}-${controls}: the names are after the button`);
         assert.ok(now.strip.right <= now.task.left && now.task.right <= width, `${label}-${controls}: the names end before the tasks`);
@@ -85,16 +86,21 @@ export async function verifyTabRow(base, engine, browser, shots) {
         rail: { extras: "extras", name: "paper-kite", logo: "/assets/favicon.svg", storageKey: "fixture tab row" } });
     }, { records });
     await page.evaluate(() => window.setTabs(true, "0px"));
-    // The pointer that hid the row rests on the button: the toolbar stays closed, and an open one does not cover the button.
-    await page.mouse.move(24, 18);
-    await page.waitForTimeout(1200);
+    // The page finds the pointer that hid the row on the toolbar. An open toolbar would cover the button, so it stays closed
+    // until the pointer has left it.
     const peek = page.locator(".cb-rail[data-peek]");
-    assert.equal(await peek.count(), 0, `${engine}: the toolbar opened under the button`);
+    await page.mouse.move(24, 18);
+    await page.mouse.move(26, 60);
+    await page.waitForTimeout(1200);
+    assert.equal(await peek.count(), 0, `${engine}: the toolbar opened under the pointer that hid the row`);
+    await button.click();
+    assert.deepEqual(await told(), ["show-tabs"], `${engine}: the button is free`);
+    // After the button the page takes no pointer before a move on the screen or a press. Here WebKit's events have no place on the screen.
+    await page.mouse.click(600, 300);
     await page.mouse.move(24, 300);
     await peek.waitFor();
-    if (shots) await page.screenshot({ path: join(shots, `tab-row-${engine}-peek.png`), clip: { x: 0, y: 0, width: 1100, height: 200 } });
-    await page.mouse.click(24, 22);
-    assert.deepEqual(await told(), ["show-tabs"], `${engine}: the open toolbar covers the button`);
+    await page.mouse.move(600, 300);
+    await peek.waitFor({ state: "detached" });
 
     // The keys stay in the message box while the person uses the bar with the mouse.
     await page.evaluate(() => window.setTabs(true, "88px"));
