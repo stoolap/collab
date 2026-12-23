@@ -73,6 +73,9 @@ pub(super) fn run(test: &str, exit: i32, case: fn(&tauri::AppHandle, &Webview)) 
     }
     assert_eq!(code, exit);
     fs::write(PathBuf::from(dir).join("returned"), []).unwrap();
+    // GTK runs on a libtest worker here. WebKitGTK can hang when that thread
+    // exits after its event loop is gone. The parent checks this process instead.
+    std::process::exit(0);
 }
 
 /// A page on a loopback port that answers each request with `answer`.
