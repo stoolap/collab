@@ -106,6 +106,11 @@ pub fn row_loaded(row: &Webview) {
     }
 }
 
+/// The row leaves the room for the window's buttons before they come back.
+pub fn leave_room(row: &Webview) {
+    let _ = row.eval(script(false));
+}
+
 fn script(fullscreen: bool) -> &'static str {
     if fullscreen {
         "document.documentElement.removeAttribute('data-window-controls')"

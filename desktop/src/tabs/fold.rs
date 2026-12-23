@@ -12,6 +12,8 @@ pub(super) struct Fold {
     chosen: bool,
     /// Whether the row is hidden now. A page that cannot show the row again keeps it.
     folded: bool,
+    /// The window leaves fullscreen: it is in it until the animation ends, and then its buttons are there at once.
+    leaves_fullscreen: bool,
 }
 
 /// What a page last got about the row.
@@ -66,8 +68,9 @@ impl State {
 }
 
 /// The room for the window's buttons. The first button of the row is as far to the right as the button of the page.
-fn room(window: &Window) -> u8 {
-    if cfg!(target_os = "macos") && !window.is_fullscreen().unwrap_or(false) { 88 } else { 0 }
+fn room(app: &AppHandle, window: &Window) -> u8 {
+    let buttons = || app.state::<Tabs>().state().fold.leaves_fullscreen || !window.is_fullscreen().unwrap_or(false);
+    if cfg!(target_os = "macos") && buttons() { 88 } else { 0 }
 }
 
 /// The height that the row takes.
@@ -77,12 +80,14 @@ pub(super) fn row_height(app: &AppHandle) -> f64 {
 
 /// Decide whether the row is hidden. Return whether it changed.
 pub(super) fn update(app: &AppHandle, window: &Window) -> bool {
-    app.state::<Tabs>().state().fold(room(window))
+    let room = room(app, window);
+    app.state::<Tabs>().state().fold(room)
 }
 
 /// Tell the pages what changed for them. Call it after the row is in its place. They learn nothing else about the row.
 pub(super) fn tell(app: &AppHandle, window: &Window) {
-    let pages = app.state::<Tabs>().state().untold(room(window));
+    let room = room(app, window);
+    let pages = app.state::<Tabs>().state().untold(room);
     for (label, hidden, turn) in pages {
         let Some(page) = super::page(app, &label) else { continue };
         let Some(room) = hidden else {
@@ -92,6 +97,15 @@ pub(super) fn tell(app: &AppHandle, window: &Window) {
         };
         // The page answers with `drawn`. Without an answer the row stays.
         let _ = page.eval(format!("window.__collabHideTabs?.({room},{turn})"));
+    }
+}
+
+/// The animation out of fullscreen starts or is over. At its start only the pages change: a hidden row stays hidden.
+#[cfg(target_os = "macos")]
+pub(super) fn leaves_fullscreen(app: &AppHandle, window: &Window, starts: bool) {
+    app.state::<Tabs>().state().fold.leaves_fullscreen = starts;
+    if starts {
+        tell(app, window);
     }
 }
 

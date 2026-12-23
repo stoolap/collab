@@ -6,7 +6,10 @@ use std::ptr::NonNull;
 use block2::RcBlock;
 use dispatch2::MainThreadBound;
 use objc2::MainThreadMarker;
-use objc2_app_kit::{NSWindow, NSWindowDidEndLiveResizeNotification, NSWindowDidExitFullScreenNotification, NSWindowWillStartLiveResizeNotification};
+use objc2_app_kit::{
+    NSWindow, NSWindowDidEndLiveResizeNotification, NSWindowDidExitFullScreenNotification, NSWindowWillExitFullScreenNotification,
+    NSWindowWillStartLiveResizeNotification,
+};
 use objc2_foundation::{NSNotification, NSNotificationCenter, NSNotificationName};
 use tauri::{Window, WindowEvent};
 
@@ -34,9 +37,10 @@ pub fn watch_live_resize(window: &Window, changed: impl Fn() + 'static) -> tauri
     watch(window, unsafe { [NSWindowWillStartLiveResizeNotification, NSWindowDidEndLiveResizeNotification] }, changed)
 }
 
-/// Call `ended` each time the window is out of fullscreen, until it is destroyed.
-/// Tauri has no event for this, and its `is_fullscreen` is false before the animation starts.
-pub fn watch_fullscreen_exit(window: &Window, ended: impl Fn() + 'static) -> tauri::Result<()> {
+/// Each time the window leaves fullscreen, call `starts` before the animation and `ended` after it, until the window is destroyed.
+/// Tauri has no event for this. Its `is_fullscreen` is false before the animation if the app asked for the exit, and after it if the person did.
+pub fn watch_fullscreen_exit(window: &Window, starts: impl Fn() + 'static, ended: impl Fn() + 'static) -> tauri::Result<()> {
+    watch(window, unsafe { [NSWindowWillExitFullScreenNotification] }, starts)?;
     watch(window, unsafe { [NSWindowDidExitFullScreenNotification] }, ended)
 }
 

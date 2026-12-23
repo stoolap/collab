@@ -114,8 +114,8 @@ fn build(app: &AppHandle) -> tauri::Result<Window> {
     }
     #[cfg(target_os = "macos")]
     {
-        let target = app.clone();
-        if let Err(error) = crate::placement::watch_fullscreen_exit(&window, move || left_fullscreen(&target)) {
+        let (starts, target) = (app.clone(), app.clone());
+        if let Err(error) = crate::placement::watch_fullscreen_exit(&window, move || leaves_fullscreen(&starts), move || left_fullscreen(&target)) {
             eprintln!("Could not watch the Collab window's fullscreen: {error}");
         }
     }
@@ -295,8 +295,20 @@ fn leave_fullscreen(app: &AppHandle) -> bool {
     true
 }
 
+/// The window's buttons come back with the end of the animation, so the row and the pages leave their room before it.
+#[cfg(target_os = "macos")]
+fn leaves_fullscreen(app: &AppHandle) {
+    if let Some(row) = app.get_webview(super::ROW) {
+        crate::caption::leave_room(&row);
+        super::fold::leaves_fullscreen(app, &row.window(), true);
+    }
+}
+
 #[cfg(target_os = "macos")]
 fn left_fullscreen(app: &AppHandle) {
+    if let Some(row) = app.get_webview(super::ROW) {
+        super::fold::leaves_fullscreen(app, &row.window(), false);
+    }
     let waited = leaving(app).end();
     if waited {
         save(app);
