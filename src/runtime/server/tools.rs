@@ -40,7 +40,7 @@ fn accept_lines<'a>(lines: &'a [Cow<'_, str>]) -> Result<Vec<&'a str>, String> {
             return Err("An acceptance criterion must be one line.".into());
         }
         // take_effort refuses a second effort line, also the same one
-        if line.starts_with(store::EFFORT_PREFIX) || !accept.contains(&line) {
+        if store::effort_value(line).is_some() || !accept.contains(&line) {
             accept.push(line);
         }
     }

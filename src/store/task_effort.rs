@@ -19,7 +19,7 @@ use super::{Session, int, text};
 use std::collections::HashMap;
 
 const LINES: [&str; 4] = ["effort: low", "effort: medium", "effort: high", "effort: xhigh"];
-pub(crate) const EFFORT_PREFIX: &str = "effort:";
+const EFFORT_PREFIX: &str = "effort:";
 
 /// `None` is the member's default.
 pub(crate) type TaskEffort = Option<&'static str>;
@@ -38,10 +38,16 @@ pub(crate) fn task_criteria(accept: &str) -> impl Iterator<Item = &str> {
     accept.lines().filter(|line| !LINES.contains(line))
 }
 
+/// A task effort line's value, with an ASCII case-insensitive prefix.
+pub(crate) fn effort_value(line: &str) -> Option<&str> {
+    let (prefix, value) = line.split_at_checked(EFFORT_PREFIX.len())?;
+    prefix.eq_ignore_ascii_case(EFFORT_PREFIX).then_some(value.trim())
+}
+
 /// Takes the effort line out of the lines given for a task. The outer `None`:
 /// they have no such line.
 pub(crate) fn take_effort(lines: &mut Vec<&str>) -> Result<Option<TaskEffort>, String> {
-    let mut given = lines.iter().filter_map(|line| line.strip_prefix(EFFORT_PREFIX)).map(str::trim);
+    let mut given = lines.iter().filter_map(|line| effort_value(line));
     let Some(value) = given.next() else { return Ok(None) };
     if given.next().is_some() {
         return Err("Use one `effort:` line in a task.".into());
@@ -54,7 +60,7 @@ pub(crate) fn take_effort(lines: &mut Vec<&str>) -> Result<Option<TaskEffort>, S
         }
         effort => effort,
     };
-    lines.retain(|line| !line.starts_with(EFFORT_PREFIX));
+    lines.retain(|line| effort_value(line).is_none());
     Ok(Some(effort))
 }
 

@@ -2379,7 +2379,7 @@ fn only_an_advisor_sets_a_tasks_effort_also_on_another_members_task() {
     let accept = |id| hub.read(|s| s.accept(id)).unwrap();
 
     // A writer sets none, neither as it adds its task nor later.
-    let (text, err) = call(&mut ann, "task", serde_json::json!({"title":"parser","accept":["one","effort: high"]}));
+    let (text, err) = call(&mut ann, "task", serde_json::json!({"title":"parser","accept":["one","Effort: high"]}));
     assert!(err && text.contains("Only an advisor or the user can set a task's effort. Remove the line `effort: high`."), "{text}");
     assert!(!call(&mut ann, "task", serde_json::json!({"title":"parser","accept":["one","two"],"claim":true})).1);
     let (text, err) = call(&mut ann, "task_accept", lines(1, &["effort: low"]));
@@ -2387,7 +2387,7 @@ fn only_an_advisor_sets_a_tasks_effort_also_on_another_members_task() {
 
     // An advisor sets it on the writer's task; the criteria stay and nobody is woken.
     posts.try_iter().for_each(drop);
-    let (text, err) = call(&mut fay, "task_accept", lines(1, &["effort: high"]));
+    let (text, err) = call(&mut fay, "task_accept", lines(1, &["Effort: high"]));
     assert!(!err && text.contains("Changed the effort of task 1. Effort: default → high."), "{text}");
     assert_eq!(accept(1), "effort: high\none\ntwo");
     let post = posts.try_iter().find(|p| p.about.task == Some(1)).unwrap();
@@ -2414,11 +2414,13 @@ fn only_an_advisor_sets_a_tasks_effort_also_on_another_members_task() {
     let (text, err) = call(&mut ann, "task_accept", lines(1, &["effort: default"]));
     assert!(err && text.contains("Only an advisor"), "{text}");
 
-    for bad in ["effort: max", "effort: huge", "effort:"] {
+    for bad in ["effort: max", "EfFoRt: huge", "effort:"] {
         let (text, err) = call(&mut fay, "task_accept", lines(1, &[bad]));
         assert!(err && text.contains("`low`, `medium`, `high` or `xhigh`") && text.contains("Only the user can give a member `max`"), "{text}");
+        let (text, err) = call(&mut fay, "task", serde_json::json!({"title":"other","accept":[bad]}));
+        assert!(err && text.contains("`low`, `medium`, `high` or `xhigh`") && text.contains("Only the user can give a member `max`"), "{text}");
     }
-    for two in [["effort: low", "effort: high"], ["effort: high", "effort: high"]] {
+    for two in [["effort: low", "Effort: high"], ["EFFORT: high", "EFFORT: high"]] {
         let (text, err) = call(&mut fay, "task_accept", lines(1, &two));
         assert!(err && text.contains("Use one `effort:` line"), "{text}");
         let (text, err) = call(&mut fay, "task", serde_json::json!({"title":"other","accept":two}));
@@ -2439,7 +2441,7 @@ fn only_an_advisor_sets_a_tasks_effort_also_on_another_members_task() {
     assert!(err && text.contains("Set the effort only on a task that is not closed"), "{text}");
 
     // Its own task takes it at once, and `default` removes it with the criteria changed.
-    assert!(!call(&mut fay, "task", serde_json::json!({"title":"lexer","accept":["a","effort: low"]})).1);
+    assert!(!call(&mut fay, "task", serde_json::json!({"title":"lexer","accept":["a","Effort: low"]})).1);
     assert_eq!(accept(2), "effort: low\na");
     posts.try_iter().for_each(drop);
     assert!(!call(&mut fay, "task_accept", lines(2, &["b", "effort: default"])).1);
