@@ -61,7 +61,10 @@ class Setup(Fake):
         assert self.headers["Authorization"] == "Bearer fake-access"
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if "say ready" in json.dumps(request["input"][-1]):
-            self.server.turns.append(request["model"])
+            brief = request["input"][0]
+            assert brief["role"] == "developer"
+            member = re.search(r"^You are @(\w+),", brief["content"][0]["text"], re.MULTILINE)
+            self.server.turns.append((member[1] if member else None, request["model"]))
         text = "The member is ready."
         events = [{"type": "response.output_text.delta", "delta": text},
                   {"type": "response.output_item.done", "item": {"type": "message", "role": "assistant",
@@ -92,8 +95,9 @@ def shot(binary, out, front, choices_only):
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
         subprocess.run(["git", "init", "-q", str(root)], check=True)
-        subprocess.run(["git", "-C", str(root), "-c", "user.name=Shot", "-c", "user.email=shot@example.invalid",
-                        "commit", "--allow-empty", "-qm", "Initial commit"], check=True)
+        for key, value in (("user.name", "Shot"), ("user.email", "shot@example.invalid")):
+            subprocess.run(["git", "-C", str(root), "config", key, value], check=True)
+        subprocess.run(["git", "-C", str(root), "commit", "--allow-empty", "-qm", "Initial commit"], check=True)
         exe = root / "bin"
         exe.mkdir()
         opener = exe / "xdg-open"
@@ -149,7 +153,7 @@ def shot(binary, out, front, choices_only):
                     tern.terminate()
             return home
 
-        def terminal_turn():
+        def terminal_turn(message):
             # Tern's headless terminal holds Return after the full-screen
             # transition. Drive the first message through a real PTY.
             _, cmd = launch("collab", ())
@@ -167,22 +171,27 @@ def shot(binary, out, front, choices_only):
 
             try:
                 wait_for(b"members")
-                os.write(master, b"@alice say ready\r")
+                os.write(master, message + b"\r")
                 wait_for(b"ready.")
-            finally:
-                proc.terminate()
+                os.write(master, b"/quit\r")
                 proc.wait(timeout=5)
+            finally:
+                if proc.poll() is None:
+                    proc.terminate()
+                    proc.wait(timeout=5)
                 os.close(master)
 
         def pristine(home):
             assert not list(home.rglob("members")), home
             assert not list(home.rglob("picks")), home
             assert not list(home.rglob("db")), home
+            assert not list(home.rglob("roles")), home
             assert not list(home.rglob("native-web.json")), home
 
         def group(home, model, names=("alice", "bob", "carol")):
             assert [p.read_text() for p in home.rglob("members")] == [",".join(names)], home
             assert [p.read_text() for p in home.rglob("models")] == ["".join(f"{name} {model} -\n" for name in names)], home
+            assert [p.read_text() for p in home.rglob("roles")] == [f"{names[0]} advisor\n"], home
 
         def expect(text):
             return [f"expect {json.dumps(text, ensure_ascii=False)}"] if terminal else pause()
@@ -262,6 +271,10 @@ def shot(binary, out, front, choices_only):
             assert not server.turns, server.turns
             assert (home / "codex-login.json").is_file()
             assert (home / "codex-models.json").is_file()
+            if terminal:
+                terminal_turn(b"say ready")
+                assert server.turns == [("alice", "gpt-2")], (server.turns, [p.read_text() for p in home.rglob("collab.log")])
+                server.turns.clear()
 
             claude(True)
             both = run("both", ["shot choices", "key Escape", *pause()], "both")
@@ -272,13 +285,13 @@ def shot(binary, out, front, choices_only):
             roster.write_text("alice,bob")
             picks.write_text("alice openai/gpt-2 -\nbob openai/gpt-1 -\n")
             if terminal:
-                terminal_turn()
+                terminal_turn(b"@alice say ready")
             else:
                 run("existing", ["shot existing", 'type "@alice say ready"', send,
                                *pause(), "shot turn"])
             assert roster.read_text() == "alice,bob"
             assert picks.read_text() == "alice openai/gpt-2 -\nbob openai/gpt-1 -\n"
-            assert server.turns == ["gpt-2"], (server.turns, [p.read_text() for p in home.rglob("collab.log")])
+            assert server.turns == [("alice", "gpt-2")], (server.turns, [p.read_text() for p in home.rglob("collab.log")])
 
             # The API key form submits only to OpenAI. Seed a checked key's
             # fixture instead; do not submit it or send a turn on that route.
@@ -305,8 +318,9 @@ def shot(binary, out, front, choices_only):
             claude(True)
             only = run("claude", [*expect("Claude Code  Ready"), *pause(), "key c", *expect("alice"), "shot first"], "claude")
             assert [p.read_text() for p in only.rglob("members")] == ["alice,bob,carol"]
-            explicit = run("explicit", [*expect("members"), "shot first"], "explicit", ("up", "--members", "ann"))
-            assert [p.read_text() for p in explicit.rglob("members")] == ["ann"]
+            explicit = run("explicit", [*expect("members"), "shot first"], "explicit", ("up", "--members", "ann,bob,cy"))
+            assert [p.read_text() for p in explicit.rglob("members")] == ["ann,bob,cy"]
+            assert not list(explicit.rglob("roles")), explicit
         finally:
             server.release.set()
             server.shutdown()
@@ -314,6 +328,11 @@ def shot(binary, out, front, choices_only):
 
 
 if __name__ == "__main__":
+    # Neither Git nor Collab may inherit a caller's repository or config overrides.
+    for key in list(os.environ):
+        if key.startswith("GIT_"):
+            del os.environ[key]
+    os.environ.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
     binary, out = (Path(arg).resolve() for arg in sys.argv[1:3])
     for front in ("terminal", "tern"):
         shot(binary, out, front, "--choices" in sys.argv[3:])

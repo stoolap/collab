@@ -192,9 +192,7 @@ fn prepare(paths: &Paths) -> Prepared {
 }
 
 fn start(paths: &Paths) -> (Instance<'static>, Control) {
-    assert!(nocommit::apply(paths, FirstCommitMissing::Commit, nocommit::Decision::Create, &AtomicBool::new(false)).unwrap());
-    let review = TrustReview::needed_stoppable(paths, &|| Ok(())).unwrap().unwrap();
-    assert!(trust::apply(paths, trust::Decision::Trust(&review)).unwrap());
+    ready_for_setup(paths);
     let instance = prepare(paths).start(InstanceScreen::Page).unwrap();
     let control = instance.control();
     (instance, control)
@@ -208,4 +206,89 @@ fn a_stop_before_the_start_ends_it_before_any_decision() {
     let Err(error) = prepared.start(InstanceScreen::Page) else { panic!("a stopped start goes on") };
     assert_eq!(error.kind(), io::ErrorKind::Interrupted);
     assert!(!paths.data.exists());
+}
+
+const SETUP_START: TerminalDriver = TerminalDriver {
+    setup: || Ok(SetupDecision::Claude),
+    first_commit: |_, _, _| unreachable!(),
+    git_identity: |_, _| Ok(true),
+    trust: |_, _| unreachable!(),
+    input: |_| unreachable!(),
+    title: |_| (),
+    run: |_, _, _, _| unreachable!(),
+};
+const SETUP_SKIP: TerminalDriver = TerminalDriver { setup: || panic!("the group must skip setup"), ..SETUP_START };
+const SETUP_EXIT: TerminalDriver = TerminalDriver { setup: || Ok(SetupDecision::Exit), ..SETUP_START };
+
+fn setup_instance(paths: &Paths, names: &[&str], requested: bool, driver: &'static TerminalDriver) -> Instance<'static> {
+    let control = Control::default();
+    let screen = super::super::Screen::Plain(control.0.inbox.clone());
+    let started = begin(
+        paths.clone(),
+        names.iter().map(|name| (*name).into()).collect(),
+        prepare(paths).opts,
+        requested,
+        screen,
+        decisions::Input::Screen(driver),
+        &control,
+    )
+    .unwrap();
+    Instance { started, resume: None, control }
+}
+
+fn ready_for_setup(paths: &Paths) {
+    assert!(nocommit::apply(paths, FirstCommitMissing::Commit, nocommit::Decision::Create, &AtomicBool::new(false)).unwrap());
+    let review = TrustReview::needed_stoppable(paths, &|| Ok(())).unwrap().unwrap();
+    assert!(trust::apply(paths, trust::Decision::Trust(&review)).unwrap());
+}
+
+#[test]
+fn setup_keeps_the_first_members_advisor_role_until_the_person_removes_it() {
+    let (_tmp, paths) = paths();
+    ready_for_setup(&paths);
+    let names = ["zed", "ann", "bob", "cy"];
+    let mut instance = setup_instance(&paths, &names, true, &SETUP_START);
+    let app = &mut instance.started.as_mut().unwrap().app;
+    assert_eq!(app.hub.roles(), vec![("zed".into(), Role::Advisor)]);
+    assert_eq!(paths.roles(), vec![("zed".into(), "advisor".into())]);
+    assert!(app.wakes().contains("wakes the advisor"));
+    app.submit("/role @zed none");
+    assert!(app.hub.roles().is_empty());
+    instance.stop().unwrap();
+    let instance = setup_instance(&paths, &names, true, &SETUP_SKIP);
+    assert!(instance.started.as_ref().unwrap().app.hub.roles().is_empty());
+    assert!(paths.roles().is_empty());
+    instance.stop().unwrap();
+}
+
+#[test]
+fn setup_leaves_small_explicit_and_existing_groups_roles_alone() {
+    for (names, requested, existing, role) in [
+        (&["ann"][..], true, false, None),
+        (&["ann", "bob"][..], true, false, None),
+        (&["ann", "bob", "cy"][..], false, false, None),
+        (&["ann", "bob", "cy"][..], true, true, None),
+        (&["ann", "bob", "cy"][..], true, true, Some("reviewer")),
+    ] {
+        let (_tmp, paths) = paths();
+        ready_for_setup(&paths);
+        if existing {
+            paths.keep_members(&names.iter().map(|name| (*name).into()).collect::<Vec<_>>()).unwrap();
+        }
+        if let Some(role) = role {
+            paths.keep_roles(std::iter::once(("bob", role))).unwrap();
+        }
+        let driver = if requested && !existing { &SETUP_START } else { &SETUP_SKIP };
+        let instance = setup_instance(&paths, names, requested, driver);
+        assert_eq!(paths.roles(), role.map(|role| ("bob".into(), role.into())).into_iter().collect::<Vec<_>>());
+        instance.stop().unwrap();
+    }
+}
+
+#[test]
+fn setup_cancel_does_not_keep_a_role_or_create_a_group() {
+    let (_tmp, paths) = paths();
+    let instance = setup_instance(&paths, &["ann", "bob", "cy"], true, &SETUP_EXIT);
+    assert!(instance.started.is_none());
+    assert!(!paths.has_group());
 }

@@ -30,6 +30,7 @@ use super::{other_endpoints, signin};
 use crate::harness::claude::{ClaudeStatus, probe_claude};
 use crate::harness::sign_in::Model;
 use crate::harness::{Kind, antigravity::INSTALL_URL as AGY_INSTALL_URL, provider::Access};
+use crate::runtime::hub::Role;
 use crate::runtime::member::sign_in::Provider;
 
 mod external_login;
@@ -96,6 +97,9 @@ pub(super) fn needed(paths: &crate::platform::paths::Paths, requested: bool) -> 
 pub(super) fn apply(paths: &crate::platform::paths::Paths, names: &[String], start: Start) -> io::Result<()> {
     if let Start::Model(model) = start {
         paths.keep_picks(names.iter().map(|name| (name.as_str(), Some(model.as_str()), None)))?;
+    }
+    if let [first, _, _, ..] = names {
+        paths.keep_roles(std::iter::once((first.as_str(), Role::Advisor.name())))?;
     }
     Ok(())
 }
