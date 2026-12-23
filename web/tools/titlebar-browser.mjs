@@ -288,7 +288,20 @@ async function verifyModalTitlebar(base, context, corpus, shots, closed) {
   const panels = await Promise.all([['usage', 'spend'], ['help', 'keys'], ['picker', 'members']].map(async ([name, key]) => {
     const recording = await readFile(join(corpus, `paper-kite-titlebar-${name}.tsp`));
     const layer = frames(recording).flatMap(frame => frame.ops).find(op => op[0] === "add" && op[1] === "layer")[4];
-    return [name, layer.c.find(node => node.id === `layer.${key}`)];
+    const node = layer.c.find(node => node.id === `layer.${key}`);
+    // Give each short panel enough content to exercise its own scroll port.
+    const lines = id => Array.from({ length: 20 }, (_, index) => ({
+      id: `${id}.fixture-${index}`, k: "text", p: { text: `Fixture ${name} line ${index + 1}` },
+    }));
+    if (name === "usage") {
+      const id = `${node.id}.limits-fixture`;
+      node.c.push({ id, k: "col", c: lines(id) });
+    } else if (name === "help") {
+      const detail = node.c.find(item => item.p?.role === "collab.help.layout").c
+        .find(item => item.p?.role === "collab.help.body").c[0];
+      detail.c.push(...lines(detail.id));
+    }
+    return [name, node];
   }));
   const baseFrame = frames(closed).at(-1);
   const url = process.env.TITLEBAR_MODAL_BASELINE_URL;
@@ -382,8 +395,9 @@ async function verifyModalTitlebar(base, context, corpus, shots, closed) {
                     }
                   }
                   if (size === "short" && name !== "picker" && name !== "changes") {
-                    const scrolled = await card.locator(name === "file" ? ".cb-file-content" : ".cb-ov-body")
-                      .evaluate(el => { el.scrollTop = el.scrollHeight; const bottom = el.scrollTop; el.scrollTop = 0; return bottom; });
+                    const body = name === "usage" ? card.getByRole("tabpanel", { name: "Overview", exact: true })
+                      : card.locator(name === "file" ? ".cb-file-content" : '[data-role="collab.help.body"] > .cb-scroll-view');
+                    const scrolled = await body.evaluate(el => { el.scrollTop = el.scrollHeight; const bottom = el.scrollTop; el.scrollTop = 0; return bottom; });
                     assert.ok(scrolled > 0, `${name} scrolls inside its card`);
                   }
                 }

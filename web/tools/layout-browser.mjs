@@ -568,8 +568,8 @@ export async function verifyComposerLayout({ corpus, evaluate, send, shots, capt
     await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
     const out = (verb, body) => ({ dir: "out", verb, body });
     const frame = (s, ops) => out("f", { sf: "s1", s, ops });
-    const draw = draft => [out("q", { q: "hello", v: [1], app: "tests", features: ["edit", "send"] }), out("o", { id: "s1", mode: "inline" }), frame(1, [
-      ["add", "dock", "s1", null, { id: "dock", k: "col", c: [
+    const draw = (draft, numbered) => [out("q", { q: "hello", v: [1], app: "tests", features: ["edit", "send"] }), out("o", { id: "s1", mode: "inline" }), frame(1, [
+      ["add", "dock", "s1", null, { id: "dock", k: "col", ...(numbered && { p: { typed: 0 } }), c: [
         ...(width === 360 && draft.length > 100 ? [{ id: "dock.permission", k: "tool", p: { title: "Run", status: "ask",
           ask: { text: "A long permission prompt\n".repeat(80) } } }] : []),
         { id: "dock.line", k: "col", p: { role: "collab.view.editor" }, c: [
@@ -587,7 +587,7 @@ export async function verifyComposerLayout({ corpus, evaluate, send, shots, capt
       ] }],
       ["focus", "dock.line.ed"],
     ])];
-    const render = draft => evaluate(`window.drawKind(${JSON.stringify(draw(draft))}, false, 0, { height: ${height}, reader: true })`);
+    const render = (draft, numbered = false) => evaluate(`window.drawKind(${JSON.stringify(draw(draft, numbered))}, false, 0, { height: ${height}, reader: true })`);
     const layout = () => evaluate(`(async () => {
       await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
       const root = document.querySelector('.tsp-surface').shadowRoot;
@@ -675,39 +675,42 @@ export async function verifyComposerLayout({ corpus, evaluate, send, shots, capt
     }
     if (width === 1440) {
       let seq = 1;
-      const echo = (text, cursor = text.length) => evaluate(`window.kind.accept(${JSON.stringify(frame(++seq, [["set", "dock.line.ed", { text, cursor }]]))})`);
+      const echo = (text, typed) => evaluate(`window.kind.accept(${JSON.stringify(frame(++seq, [
+        ["set", "dock.line.ed", { text, cursor: text.length }], ["set", "dock", { typed }],
+      ]))})`);
       const lastFieldEvent = () => evaluate(`window.kindEvents.filter(e => e.id === "dock.line.ed").at(-1)`);
-      await render("");
+      await render("", true);
       await harness("type", "ab");
-      await echo("a");
+      await echo("a", 1);
       await harness("type", "c");
       assert.deepEqual(await lastFieldEvent(), { ev: "edit", id: "dock.line.ed", from: 2, to: 2, text: "c", cursor: 3, len: 2, sf: "s1" },
         "a partial echo keeps the edit that the app has not drawn yet");
-      await echo("abc");
+      await echo("abc", 3);
       await harness("key", "Enter");
-      await echo("");
+      await echo("", 4);
       await harness("key", "Enter");
+      await echo("", 5);
       await harness("type", "d");
       assert.equal((await lastFieldEvent()).len, 0, "the first edit after send uses an empty draft");
       await harness("key", "Enter");
       assert.deepEqual(await evaluate(`window.kindEvents.filter(e => e.ev === "send").map(e => e.text)`), ["abc", "d"],
         "the next message contains only its own text; a second Enter cannot repeat the first");
       seq = 1;
-      await render("");
+      await render("", true);
       await harness("commit", "abc");
-      await echo("abc");
+      await echo("abc", 1);
       await harness("key", "Enter");
       await harness("key", "Enter");
-      await echo("");
+      await echo("", 3);
       await harness("key", "Enter");
       assert.deepEqual(await evaluate(`window.kindEvents.filter(e => e.ev === "send").map(e => e.text)`), ["abc"],
         "a cleared draft cannot resurrect a previously echoed edit");
       seq = 1;
-      await render("");
+      await render("", true);
       await harness("type", "ab");
       await harness("key", "Backspace");
-      await echo("a");
-      await echo("ab");
+      await echo("a", 1);
+      await echo("ab", 2);
       await harness("key", "Enter");
       assert.deepEqual(await evaluate(`window.kindEvents.filter(e => e.ev === "send").map(e => e.text)`), ["a"],
         "a repeated echo cannot acknowledge the later Backspace before its turn");
@@ -1288,11 +1291,14 @@ async function verifyCodeFence({ evaluate, send, shots, capture }) {
     await draw(dark);
     await mouse(2, 2, "mouseMoved");
     const away = await evaluate(state);
-    assert.ok(away.opacity === "0" && away.position === "absolute" && away.composer, `${name}: the head waits for hover: ${JSON.stringify(away)}`);
+    assert.ok(away.opacity === "0" && away.composer, `${name}: the head waits for hover: ${JSON.stringify(away)}`);
+    assert.ok(away.head.height > 0 && away.head.bottom <= away.pre.top + 1, `${name}: the hidden head reserves its own row above the code`);
     await mouse(away.pre.left + away.pre.width / 2, away.pre.top + away.pre.height / 2, "mouseMoved");
     const over = await evaluate(state);
-    assert.ok(over.opacity === "1" && over.label === "tsCopy" && over.head.right <= over.code.right + 1 && over.head.top >= over.code.top - 1,
-      `${name}: hover shows the language and Copy at the block's top right: ${JSON.stringify(over)}`);
+    assert.ok(over.opacity === "1" && over.label === "tsCopy" && over.copy.right <= over.code.right + 1 && over.head.top >= over.code.top - 1,
+      `${name}: hover shows the language and Copy in the row above the code: ${JSON.stringify(over)}`);
+    assert.deepEqual(over.head, away.head, `${name}: hover does not move the head`);
+    assert.deepEqual(over.pre, away.pre, `${name}: hover does not move the code`);
     if (shots) await capture(`code-fence-hover-${name}`);
     await mouse(over.copy.left + over.copy.width / 2, over.copy.top + over.copy.height / 2, "mouseMoved", "mousePressed", "mouseReleased");
     await evaluate(`new Promise(r => setTimeout(r, 50))`);
