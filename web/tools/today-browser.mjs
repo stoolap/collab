@@ -911,14 +911,16 @@ async function captureTaskStrip(base, browser, frames, shots, scheme) {
     const bar = reader.locator(".cb-member-bar");
     const strip = bar.locator(".cb-member-task");
     const capsule = bar.locator('[data-member="cedar"]');
+    const openTasks = bar.getByRole("button", { name: "Open Tasks" });
     const empty = bar.getByRole("group", { name: "Tasks, none" });
     const geometry = () => Promise.all([strip.boundingBox(), capsule.boundingBox()]);
+    const columnGeometry = () => Promise.all([bar.locator(".cb-checklist.topbar").boundingBox(), capsule.boundingBox()]);
     const items = [{ id: "first", text: "First task", status: "pending" }];
     const task = bar.getByRole("button", { name: "Tasks, 0/1" });
-    const update = (s, items, ...ops) => send(Buffer.from(`\x1b_tsp;f;${JSON.stringify({ sf: "s1", s,
-      ops: [["set", "layer.member-bar.tasks.topbar", { phases: [{ id: "tasks", items }] }], ...ops] })}\x1b\\`));
-    const checkFit = async () => {
-      const bounds = await empty.evaluate(el => {
+    const update = (s, items, taskLinks, ...ops) => send(Buffer.from(`\x1b_tsp;f;${JSON.stringify({ sf: "s1", s,
+      ops: [["set", "layer.member-bar.tasks.topbar", { phases: [{ id: "tasks", items }], taskLinks }], ...ops] })}\x1b\\`));
+    const checkFit = async (label = empty) => {
+      const bounds = await label.evaluate(el => {
         const range = el.ownerDocument.createRange();
         range.selectNodeContents(el);
         const { left, right } = range.getBoundingClientRect();
@@ -933,11 +935,17 @@ async function captureTaskStrip(base, browser, frames, shots, scheme) {
     send(frames.panel);
     await panelWidth(panel.and(page.locator("[data-beside]")), 400);
     const before = await geometry();
-    update(10, items);
+    const columns = await columnGeometry();
+    update(10, items, true);
     await task.waitFor();
     const countRight = await task.locator(".n").evaluate(el => el.getBoundingClientRect().right);
     await capture(page, shots, `paper-kite-task-strip-populated-${scheme}`);
-    update(11, []);
+    update(11, [], true);
+    await openTasks.waitFor();
+    assert.equal(await openTasks.innerText(), "No tasks");
+    assert.deepEqual(await columnGeometry(), columns, "the empty Tasks button keeps the task column and capsule in place");
+    assert.ok(Math.abs(await checkFit(openTasks) - countRight) <= 1, "Open Tasks ends at the same x as the count");
+    update(12, [], false);
     await empty.waitFor();
     assert.equal(await empty.innerText(), "No tasks");
     assert.deepEqual(await geometry(), before, "empty tasks keep the strip and capsules in place");
@@ -951,14 +959,14 @@ async function captureTaskStrip(base, browser, frames, shots, scheme) {
     assert.ok(Math.abs(await checkFit() - countRight) <= 1, "No tasks ends at the same x as the count");
     await capture(page, shots, `paper-kite-task-strip-empty-${scheme}`);
     // Close the panel before exercising the mobile task popup.
-    update(12, [], ["del", "layer.board"]);
+    update(13, [], false, ["del", "layer.board"]);
     await panel.waitFor({ state: "hidden" });
     await page.setViewportSize({ width: 390, height: 844 });
     await checkFit();
     await capture(page, shots, `paper-kite-task-strip-empty-narrow-${scheme}`);
     await page.mouse.move(200, 400);
     const narrow = await geometry();
-    update(13, items);
+    update(14, items, false);
     await task.waitFor();
     assert.deepEqual(await geometry(), narrow, "the first task does not shift the strip or capsules at 390 px");
     await task.press("Enter");
