@@ -28,10 +28,11 @@ export async function verifyEditing({ evaluate, send }, { harness }) {
   // selects a word, a drag selects, and typing replaces the selection with one edit.
   {
     const text = "line one\nline two\nline three";
+    // The program numbers the inputs it took (`typed`), as collab does: each edit is measured on the edits before it.
     const records = [
       { dir: "out", verb: "q", body: { q: "hello", v: [1], features: ["edit"] } },
       { dir: "out", verb: "o", body: { id: "s1", mode: "screen" } },
-      { dir: "out", verb: "f", body: { sf: "s1", s: 1, ops: [["add", "main", "s1", null, { id: "main", k: "col", c: [
+      { dir: "out", verb: "f", body: { sf: "s1", s: 1, ops: [["add", "main", "s1", null, { id: "main", k: "col", p: { typed: 0 }, c: [
         { id: "ed", k: "editor", p: { text } },
         { id: "wrap", k: "editor", p: { text: "word ".repeat(60).trim(), cursor: 0, max: { w: "30ch" } } },
         { id: "ro", k: "editor", p: { text: "read only text", readonly: true } },
@@ -41,6 +42,9 @@ export async function verifyEditing({ evaluate, send }, { harness }) {
     await harness("key", "ArrowUp");
     await harness("key", "ArrowUp");
     await harness("key", "ArrowUp");
+    // ↑ on the first line is the program's key, so the field waits for the frame that has it.
+    await evaluate(`window.kind.accept(${JSON.stringify({ dir: "out", verb: "f", body: { sf: "s1", s: 2, ops: [
+      ["set", "ed", { cursor: 8 }], ["set", "main", { typed: 3 }]] } })})`);
     await harness("key", "Home");
     // The point inside a word of the drawn text, found the way the browser lays it out.
     const pointAt = (id, offset) => evaluate(`(() => {
@@ -295,6 +299,8 @@ export async function verifyComposerActions({ capture, evaluate, send, shots }) 
       assert.equal(await evaluate(`getComputedStyle(${target}).scale`), "0.98", `${scene} on press`);
       await mouse("mouseReleased");
       assert.deepEqual(await evaluate("window.kindEvents"), [event], `${name} by mouse`);
+      // A press gives the surface the keys in a timer of its own: the button takes the focus after it.
+      await evaluate("new Promise(resolve => setTimeout(resolve))");
       await evaluate(`window.focusOn(${JSON.stringify(id)})`);
       for (const type of ["keyDown", "keyUp"])
         await send("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });

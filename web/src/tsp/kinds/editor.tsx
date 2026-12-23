@@ -80,13 +80,13 @@ function offsetAt(box: HTMLElement, x: number, y: number) {
   const position = doc.caretPositionFromPoint?.(x, y, { shadowRoots: shadow instanceof ShadowRoot ? [shadow] : [] });
   const hit = position?.offsetNode.nodeType === 3 ? position.offsetNode.parentElement?.closest<HTMLElement>("[data-o]") : undefined;
   if (hit && box.contains(hit)) return +hit.dataset.o! + (hit.dataset.pt === undefined ? Math.min(position!.offset, hit.textContent!.length) : 0);
-  // Past a line's end or in the padding: the nearest run on that line.
+  // Past a line's end or in the padding: the nearest run on that line. A point on the caret is in the run that starts under it.
   let best: { at: number; distance: number } | undefined;
   for (const el of box.querySelectorAll<HTMLElement>("[data-o]")) {
     if (el.dataset.pt !== undefined) continue;
     for (const rect of el.getClientRects()) {
       if (y < rect.top || y > rect.bottom) continue;
-      const left = x <= rect.left, distance = left ? rect.left - x : Math.max(0, x - rect.right);
+      const left = x < rect.right, distance = left ? Math.max(0, rect.left - x) : x - rect.right;
       const length = el.textContent === "\n" ? 0 : el.textContent!.length;
       if (!best || distance < best.distance) best = { at: +el.dataset.o! + (left ? 0 : length), distance };
     }
