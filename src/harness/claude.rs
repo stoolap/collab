@@ -15,7 +15,7 @@
 //! A Claude Code member: `claude -p` in stream-json, its messages a JSON
 //! line each on its stdin.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt::Write as _;
 use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
@@ -494,10 +494,14 @@ fn events_for(
     let mut held = None;
     let mut partials = Partials::default();
     let mut descriptions = BTreeMap::new();
+    // One assistant line per content block. Take the parsed IDs without
+    // copying them. Keep the set's capacity between turns.
+    let mut requests = HashSet::new();
     move |m| {
-        with_summary(&mut held, m, |m| {
+        with_summary(&mut held, m, |mut m| {
             // a lookup costs: the line's type is read once for both
-            let first = match m["type"].as_str() {
+            let kind = m["type"].as_str();
+            let first = match kind {
                 Some("stream_event") => partials.read(&m),
                 Some("control_request") => ask_call(&m),
                 Some("control_response") if m["response"]["request_id"] == SKILL_INVENTORY => {
@@ -526,7 +530,26 @@ fn events_for(
                 }),
                 _ => None,
             };
-            let mut out = member_events(&moves, &forward, &name, mcp.as_deref(), m);
+            let mut out = match kind {
+                Some("result") if m["parent_tool_use_id"].is_null() => {
+                    let count = requests.len() as u64;
+                    requests.clear();
+                    events_with_requests(m, count)
+                }
+                _ => {
+                    if kind == Some("assistant")
+                        && m["parent_tool_use_id"].is_null()
+                        && m["isReplay"] != true
+                        && m["message"]["model"] != "<synthetic>"
+                        && let Some(id) = m.get_mut("message").and_then(|message| message.get_mut("id"))
+                        && let Value::String(id) = id
+                        && !id.is_empty()
+                    {
+                        requests.insert(std::mem::take(id));
+                    }
+                    member_events(&moves, &forward, &name, mcp.as_deref(), m)
+                }
+            };
             // a piece's one event takes one event's room
             match first {
                 Some(e) if out.is_empty() => out = vec![e],
@@ -1333,6 +1356,10 @@ fn nothing_ran(m: &Value) -> bool {
 
 /// A line of Claude Code's stream-json, read.
 pub(crate) fn events(m: Value) -> Vec<AgentEvent> {
+    events_with_requests(m, 0)
+}
+
+fn events_with_requests(m: Value, requests: u64) -> Vec<AgentEvent> {
     let mut out = Vec::new();
     // a subagent's own steps: its calls, their results and its words, under
     // the Agent call that runs it; its context and partial text are not
@@ -1482,14 +1509,12 @@ pub(crate) fn events(m: Value) -> Vec<AgentEvent> {
         Some("control_cancel_request") => out.push(AgentEvent::AskWithdrawn { request_id: s(&m["request_id"]) }),
         Some("prompt_suggestion") if m["suggestion"].is_string() => out.push(AgentEvent::Suggestion(s(&m["suggestion"]))),
         Some("result") => {
-            // this turn's requests and tokens: `usage` is the turn's own, as
-            // recorded results show, where `modelUsage` adds up the session's
-            // and the side calls'; `num_turns` counts its requests to the
-            // model, near enough
+            // `usage` covers this turn's main responses. `modelUsage` and cost
+            // also include subagents. `num_turns` is not a response count.
             let u = &m["usage"];
             let n = |k: &str| u[k].as_u64().unwrap_or(0);
             let (cached, wrote) = (n("cache_read_input_tokens"), n("cache_creation_input_tokens"));
-            let used = [m["num_turns"].as_u64().unwrap_or(0), n("input_tokens") + cached + wrote, cached, n("output_tokens")];
+            let used = [if u.is_object() { requests } else { 0 }, n("input_tokens") + cached + wrote, cached, n("output_tokens")];
             if used != [0; 4] {
                 out.push(AgentEvent::Used(used));
             }
@@ -2343,6 +2368,69 @@ mod tests {
             run("before", &mut |m| member_events("ann", None, m));
             run("after", &mut after);
         }
+    }
+
+    #[test]
+    fn count_only_distinct_main_requests_in_each_claude_result() {
+        // Trimmed from the 2.1.355 local Messages server recording. The 529
+        // before msg_fixture_9 has no assistant line or usage in the result.
+        let mut parse = process_events("ann".into(), None, None);
+        let mut uses = Vec::new();
+        let mut costs = Vec::new();
+        let mut repeated = Value::Null;
+        let lines = include_str!("../../tests/fixtures/claude_request_counts.jsonl");
+        for line in lines.lines() {
+            let mut m: Value = serde_json::from_str(line).unwrap();
+            if m["message"]["id"] == "msg_fixture_3" {
+                repeated = m.clone();
+            }
+            if m["message"]["id"] == "msg_fixture_4" {
+                // A replay or synthetic reply cannot inflate the count.
+                for extra in [
+                    json!({"type":"assistant","isReplay":true,"message":{"id":"replay","model":"claude"}}),
+                    json!({"type":"assistant","message":{"id":"local","model":"<synthetic>"}}),
+                ] {
+                    assert!(!parse(extra).iter().any(|e| matches!(e, AgentEvent::Used(_))));
+                }
+            }
+            if m["type"] == "result" {
+                if !repeated.is_null() {
+                    // A block repeated after a different response still counts once.
+                    parse(repeated.take());
+                }
+                m["num_turns"] = json!(42);
+            }
+            for event in parse(m) {
+                match event {
+                    AgentEvent::Used(used) => uses.push(used),
+                    AgentEvent::TurnEnd { cost, .. } => costs.push(cost),
+                    _ => {}
+                }
+            }
+        }
+        assert_eq!(uses, [[2, 1221, 407, 47], [1, 618, 206, 26], [1, 627, 209, 29]]);
+        assert_eq!(costs, [Some(0.0073704), Some(0.0098856), Some(0.0026028)]);
+    }
+
+    #[test]
+    fn a_claude_process_stopped_without_a_result_keeps_no_requests_on_resume() {
+        let assistant = |id| json!({"type":"assistant","message":{"id":id,"model":"claude","content":[{"type":"text","text":"Hello"}]}});
+        let phase = |lines: Vec<Value>| {
+            let bytes = lines.into_iter().map(|m| format!("{m}\n")).collect::<String>().into_bytes();
+            let (tx, rx) = std::sync::mpsc::channel();
+            crate::harness::read(io::Cursor::new(bytes), 0, tx, process_events("ann".into(), None, None), || {}).unwrap();
+            rx.into_iter().filter_map(|(_, event)| if let AgentEvent::Used(used) = event { Some(used) } else { None }).collect::<Vec<_>>()
+        };
+        assert!(phase(vec![assistant("stopped-1"), assistant("stopped-2")]).is_empty());
+        assert_eq!(
+            phase(vec![
+                json!({"type":"system","subtype":"init"}),
+                json!({"type":"user","isReplay":true,"message":{"role":"user","content":"Resume"}}),
+                assistant("fresh"),
+                json!({"type":"result","usage":{"input_tokens":8,"output_tokens":4},"num_turns":7}),
+            ]),
+            [[1, 8, 0, 4]]
+        );
     }
 
     #[test]

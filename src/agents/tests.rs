@@ -1237,11 +1237,10 @@ fn reads_context_and_window() {
     let end = json!({"type": "result", "total_cost_usd": 0.5, "modelUsage": {
             "claude-haiku": {"contextWindow": 200_000}, "claude-opus": {"contextWindow": 1_000_000}}});
     assert!(matches!(events(end)[..], [AgentEvent::TurnEnd { window: 1_000_000, .. }]));
-    // the turn's own requests and tokens, from a recorded result's
-    // fields: input counts the cache reads and writes too
+    // A result alone supplies no request count. Input includes cache reads and writes.
     let used = json!({"type": "result", "num_turns": 3, "usage": {
             "input_tokens": 2, "cache_read_input_tokens": 14_603, "cache_creation_input_tokens": 9_796, "output_tokens": 3}});
-    assert!(matches!(events(used)[..], [AgentEvent::Used([3, 24_401, 14_603, 3]), AgentEvent::TurnEnd { .. }]));
+    assert!(matches!(events(used)[..], [AgentEvent::Used([0, 24_401, 14_603, 3]), AgentEvent::TurnEnd { .. }]));
     let bare = json!({"type": "result"});
     assert!(matches!(events(bare)[..], [AgentEvent::TurnEnd { cost: None, window: 0, .. }]));
     assert!(matches!(events(json!({"type":"result", "total_cost_usd":0}))[..], [AgentEvent::TurnEnd { cost: Some(0.0), .. }]));
