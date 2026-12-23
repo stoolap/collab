@@ -1,9 +1,10 @@
-use collab::app::{WaitKind, Waiting};
+use collab::app::{FailedMember, WaitKind, Waiting};
 use serde::Serialize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(super) enum Dot {
+    Failed,
     Waiting,
     Finished,
     Working,
@@ -15,6 +16,9 @@ pub(super) enum Dot {
 pub(super) struct Marks {
     working: bool,
     waiting: Vec<(WaitKind, i64)>,
+    pub failed_members: Vec<String>,
+    // Entry serials increase within a worker run. Reset when the worker ends.
+    last_failure: Option<u64>,
     finished: bool,
     notice: bool,
     lost: bool,
@@ -28,6 +32,8 @@ impl Marks {
             Some(Dot::Lost)
         } else if self.notice {
             Some(Dot::Notice)
+        } else if !self.failed_members.is_empty() {
+            Some(Dot::Failed)
         } else if !self.waiting.is_empty() {
             Some(Dot::Waiting)
         } else if self.finished {
@@ -37,30 +43,46 @@ impl Marks {
         }
     }
 
-    pub fn local(&mut self, back: bool, working: bool, waiting: &[Waiting]) {
+    pub fn local(&mut self, back: bool, working: bool, waiting: &[Waiting], failures: &[FailedMember]) -> bool {
+        let before = (self.dot(), self.arrival);
         let key = |item: &Waiting| (item.kind, item.key);
-        if back && waiting.iter().any(|item| !self.waiting.contains(&key(item))) {
+        let newest = failures.iter().map(|f| f.serial).max();
+        let new_failure = newest > self.last_failure;
+        if new_failure {
+            self.last_failure = newest;
+        }
+        if back && (new_failure || (failures.is_empty() && self.failed_members.is_empty() && waiting.iter().any(|item| !self.waiting.contains(&key(item))))) {
             self.arrive();
+        }
+        let names_changed = self.failed_members.iter().ne(failures.iter().map(|f| &f.member));
+        if names_changed {
+            self.failed_members.clear();
+            self.failed_members.extend(failures.iter().map(|f| f.member.clone()));
         }
         self.working = working;
         self.waiting.clear();
         self.waiting.extend(waiting.iter().map(key));
+        names_changed || before != (self.dot(), self.arrival)
     }
 
-    pub fn finish(&mut self, back: bool) {
-        if back && !std::mem::replace(&mut self.finished, true) && self.waiting.is_empty() {
+    pub fn finish(&mut self, back: bool) -> bool {
+        let arrival = back && !std::mem::replace(&mut self.finished, true) && self.waiting.is_empty() && self.failed_members.is_empty();
+        if arrival {
             self.arrive();
         }
+        arrival
     }
 
-    pub fn remote(&mut self, back: bool) {
-        if back && !self.lost && !std::mem::replace(&mut self.notice, true) {
+    pub fn remote(&mut self, back: bool) -> bool {
+        let arrival = back && !self.lost && !std::mem::replace(&mut self.notice, true);
+        if arrival {
             self.arrive();
         }
+        arrival
     }
 
-    pub fn disconnect(&mut self) {
-        self.lost = true;
+    pub fn disconnect(&mut self) -> bool {
+        !std::mem::replace(&mut self.lost, true)
     }
 
     pub fn open(&mut self) {
@@ -68,10 +90,14 @@ impl Marks {
         self.notice = false;
     }
 
-    pub fn reset(&mut self) {
+    pub fn reset(&mut self) -> bool {
+        let before = self.dot();
         self.working = false;
         self.waiting.clear();
+        self.failed_members.clear();
+        self.last_failure = None;
         self.open();
+        before != self.dot()
     }
 
     fn arrive(&mut self) {
@@ -87,21 +113,21 @@ mod tests {
     fn waiting_outweighs_a_kept_finish_which_outweighs_work() {
         let mut marks = Marks::default();
         let question = |kind, key| Waiting { kind, key, member: String::new(), text: String::new() };
-        marks.local(false, true, &[]);
+        marks.local(false, true, &[], &[]);
         assert_eq!(marks.dot(), Some(Dot::Working));
         marks.finish(false);
         assert_eq!(marks.dot(), Some(Dot::Working));
-        marks.local(true, true, &[question(WaitKind::Question, 1)]);
+        marks.local(true, true, &[question(WaitKind::Question, 1)], &[]);
         assert_eq!((marks.dot(), marks.arrival), (Some(Dot::Waiting), 1));
         marks.finish(true);
         assert_eq!((marks.dot(), marks.arrival), (Some(Dot::Waiting), 1));
-        marks.local(true, true, &[question(WaitKind::Question, 1)]);
+        marks.local(true, true, &[question(WaitKind::Question, 1)], &[]);
         assert_eq!(marks.arrival, 1, "a new status with the same question is not an arrival");
-        marks.local(true, true, &[question(WaitKind::Poll, 1)]);
+        marks.local(true, true, &[question(WaitKind::Poll, 1)], &[]);
         assert_eq!(marks.arrival, 2, "a new kind with the same key and count is an arrival");
-        marks.local(true, true, &[question(WaitKind::Poll, 2)]);
+        marks.local(true, true, &[question(WaitKind::Poll, 2)], &[]);
         assert_eq!(marks.arrival, 3, "a new key with the same kind and count is an arrival");
-        marks.local(true, true, &[]);
+        marks.local(true, true, &[], &[]);
         assert_eq!((marks.dot(), marks.arrival), (Some(Dot::Finished), 3));
         marks.open();
         assert_eq!(marks.dot(), Some(Dot::Working));
@@ -109,6 +135,46 @@ mod tests {
         assert_eq!((marks.dot(), marks.arrival), (Some(Dot::Finished), 4));
         marks.reset();
         assert_eq!((marks.dot(), marks.arrival), (None, 4));
+    }
+
+    #[test]
+    fn failures_win_and_only_new_serials_arrive() {
+        let mut marks = Marks::default();
+        let fail = |serial, member: &str| FailedMember { serial, member: member.into() };
+        let waiting = |key| [Waiting { kind: WaitKind::Question, key, member: "ada".into(), text: String::new() }];
+        marks.finish(true);
+        marks.local(true, true, &waiting(1), &[]);
+        assert_eq!((marks.dot(), marks.arrival), (Some(Dot::Waiting), 2));
+        let first = [fail(0, "ada"), fail(1, "bea")];
+        marks.local(true, true, &waiting(1), &first);
+        assert_eq!((marks.dot(), marks.arrival), (Some(Dot::Failed), 3), "two failures in one snapshot, one arrival");
+        marks.local(true, true, &waiting(2), &first);
+        assert_eq!(marks.arrival, 3, "a wait behind a failure does not play red");
+        marks.open();
+        assert_eq!(marks.dot(), Some(Dot::Failed), "opening the tab does not read My messages");
+        marks.finish(true);
+        assert_eq!(marks.arrival, 3, "a finish behind a failure does not play red");
+        marks.local(true, true, &waiting(2), &[fail(2, "ada"), first[1].clone()]);
+        assert_eq!(marks.arrival, 4, "the same member can fail again");
+        marks.local(true, true, &waiting(2), &[fail(2, "ada"), first[1].clone(), fail(3, "cam")]);
+        assert_eq!(marks.arrival, 5, "a new member can fail while the mark is red");
+        assert!(marks.local(true, true, &waiting(2), &[fail(3, "cam")]), "the visible names changed");
+        assert_eq!(marks.arrival, 5, "reading one failure does not play the effect again");
+        marks.local(true, true, &waiting(3), &[]);
+        assert_eq!((marks.dot(), marks.arrival), (Some(Dot::Waiting), 5));
+        marks.local(true, true, &[], &[]);
+        assert_eq!((marks.dot(), marks.arrival), (Some(Dot::Finished), 5));
+        marks.open();
+        assert_eq!(marks.dot(), Some(Dot::Working));
+        marks.local(false, false, &[], &[fail(4, "dan")]);
+        marks.local(true, false, &[], &[fail(4, "dan")]);
+        assert_eq!(marks.arrival, 5, "a failure in front cannot arrive later");
+        marks.local(true, false, &[], &[]);
+        marks.local(true, false, &[], &[fail(4, "dan")]);
+        assert_eq!(marks.arrival, 5, "a previously filtered failure cannot arrive again");
+        marks.reset();
+        marks.local(true, false, &[], &first[..1]);
+        assert_eq!((marks.dot(), marks.arrival), (Some(Dot::Failed), 6), "a new worker starts at serial zero again");
     }
 
     #[test]

@@ -92,8 +92,8 @@ pub(crate) use preview::staged;
 pub use program_resume::ResumeToken;
 pub(crate) use screen_data::*;
 pub use session::{
-    BrowserOptions, Control, FileEvent, FirstCommitMissing, Instance, InstanceScreen, Outcome, Prepared, ProjectStatus, SetupDecision, StatusEvent,
-    TrustReview, WaitKind, Waiting,
+    BrowserOptions, Control, FailedMember, FileEvent, FirstCommitMissing, Instance, InstanceScreen, Outcome, Prepared, ProjectStatus, SetupDecision,
+    StatusEvent, TrustReview, WaitKind, Waiting,
 };
 use spend::*;
 use startup::*;

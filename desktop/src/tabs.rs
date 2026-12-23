@@ -9,7 +9,7 @@ use std::sync::mpsc::{Sender, channel};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
 
-use collab::app::Waiting;
+use collab::app::{FailedMember, Waiting};
 use serde::Serialize;
 use tauri::utils::config::WindowConfig;
 use tauri::webview::{NewWindowResponse, WebviewBuilder};
@@ -66,6 +66,8 @@ struct Tab {
     label: String,
     name: String,
     dot: Option<Dot>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    failed_members: Vec<String>,
     arrival: u32,
     front: bool,
     close: bool,
@@ -79,12 +81,10 @@ impl State {
         self.front.replace(label.to_owned())
     }
 
-    fn update_marks(&mut self, label: &str, update: impl FnOnce(&mut Marks, bool)) -> bool {
+    fn update_marks(&mut self, label: &str, update: impl FnOnce(&mut Marks, bool) -> bool) -> bool {
         let back = self.front.as_deref() != Some(label) && self.row.iter().any(|tab| tab == label);
         let Some(page) = self.pages.get_mut(label) else { return false };
-        let before = (page.marks.dot(), page.marks.arrival);
-        update(&mut page.marks, back);
-        before != (page.marks.dot(), page.marks.arrival)
+        update(&mut page.marks, back)
     }
 
     /// Put a page in the row, in the place of `from` or at the end. A page that is there keeps its place.
@@ -120,7 +120,15 @@ impl State {
             let list = chooser == Some(label);
             // The window keeps the app's name while the list is in front. In the row it could be a project's.
             let name = if list { "Projects".to_owned() } else { page.title.clone() };
-            Some(Tab { label: label.clone(), name, dot: page.marks.dot(), arrival: page.marks.arrival, front, close: !alone || !list })
+            Some(Tab {
+                label: label.clone(),
+                name,
+                dot: page.marks.dot(),
+                failed_members: page.marks.failed_members.clone(),
+                arrival: page.marks.arrival,
+                front,
+                close: !alone || !list,
+            })
         };
         self.row.iter().filter_map(tab).collect()
     }
@@ -464,15 +472,15 @@ fn name_window(window: &Window, title: &str) {
     }
 }
 
-fn update_marks(page: &Webview, update: impl FnOnce(&mut Marks, bool)) {
+fn update_marks(page: &Webview, update: impl FnOnce(&mut Marks, bool) -> bool) {
     let changed = page.state::<Tabs>().state().update_marks(page.label(), update);
     if changed {
         draw(page.app_handle());
     }
 }
 
-pub(crate) fn local_status(page: &Webview, working: bool, waiting: &[Waiting]) {
-    update_marks(page, |marks, back| marks.local(back, working, waiting));
+pub(crate) fn local_status(page: &Webview, working: bool, waiting: &[Waiting], failures: &[FailedMember]) {
+    update_marks(page, |marks, back| marks.local(back, working, waiting, failures));
 }
 
 pub(crate) fn task_finished(page: &Webview) {

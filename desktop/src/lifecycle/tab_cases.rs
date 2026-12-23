@@ -2,7 +2,7 @@
 //! The projects have no process here: the case ends them itself.
 
 use crate::notices::Notifications;
-use collab::app::{StatusEvent, WaitKind, Waiting};
+use collab::app::{FailedMember, StatusEvent, WaitKind, Waiting};
 
 use super::address_cases::{addresses, enter, opened, page, run, site};
 use super::*;
@@ -174,7 +174,7 @@ fn the_row_keeps_its_page_and_its_buttons_and_opens_no_menu() {
         let row = row(app);
         // A redraw between the press and the release must not take the button away.
         row.eval("window.kept = [...document.querySelectorAll('.tab')]").unwrap();
-        tabs::local_status(&orders, true, &[]);
+        tabs::local_status(&orders, true, &[], &[]);
         row_shows(app, "row-kept", "document.querySelector('[data-dot=working]') && kept.every((tab, i) => tab === document.querySelectorAll('.tab')[i])");
         // Only the main button acts, and `✕` waits for the release.
         row.eval(format!(
@@ -255,6 +255,28 @@ fn the_row_plays_each_visible_arrival_once() {
                         check(element('delta').dataset.arrival === 'waiting', 'waiting before kept finish');
                         draw([row('alpha', true), { ...kept, dot: 'finished' }, gamma]);
                         check(!document.querySelector('[data-arrival]'), 'uncovered finish');
+                        const red = { ...done, dot: 'failed', failed_members: ['ada'], arrival: 6 };
+                        drawn = false;
+                        draw([alpha, red, gamma]);
+                        check(!document.querySelector('[data-arrival]') && motion(element('delta')) === 'none', 'failure at first draw');
+                        const two = { ...red, failed_members: ['ada', 'bea'], arrival: 7 };
+                        draw([alpha, two, gamma]);
+                        const failed = element('delta').querySelector('[role="tab"]');
+                        check(failed.title === 'delta, failed: ada, bea' && failed.getAttribute('aria-label') === failed.title, 'failed label');
+                        check(element('delta').dataset.arrival === 'failed' && motion(element('delta')) === 'tab-pop', 'new failure');
+                        finish(element('delta'));
+                        draw([gamma, { ...two, name: 'renamed failure' }, alpha]);
+                        check(!document.querySelector('[data-arrival]'), 'red does not replay on rename or reorder');
+                        const frontError = { ...two, front: true, arrival: 8 };
+                        draw([gamma, frontError, row('alpha')]);
+                        draw([gamma, { ...frontError, front: false }, alpha]);
+                        check(!document.querySelector('[data-arrival]'), 'failure in front does not replay in back');
+                        const hiddenError = { ...two, arrival: 9 };
+                        draw([gamma, hiddenError, alpha], false);
+                        draw([gamma, hiddenError, alpha]);
+                        check(!document.querySelector('[data-arrival]'), 'hidden failure does not replay');
+                        draw([gamma, { ...hiddenError, dot: 'waiting' }, alpha]);
+                        check(!document.querySelector('[data-arrival]'), 'red clears to waiting with no effect');
                         check(!document.querySelector('[style]'), 'no inline styles');
                         location.hash = 'arrivals-ok';
                     } catch (error) {
@@ -270,6 +292,67 @@ fn the_row_plays_each_visible_arrival_once() {
             result.starts_with("arrivals-") && result != "arrivals-row"
         });
         assert_eq!(result, "arrivals-ok");
+        app.exit(0);
+    });
+}
+
+#[test]
+fn a_new_worker_can_play_the_same_failure_serial_again() {
+    run("lifecycle::tests::tab_cases::a_new_worker_can_play_the_same_failure_serial_again", 0, |app, start| {
+        page_shows(start, "failure-start", "!document.getElementById('project-empty').hidden");
+        let (failed, life) = project(app, "Build");
+        let (waiting, _) = project(app, "Review");
+        let (finished, _) = project(app, "Release");
+        let (working, _) = project(app, "Docs");
+        row_shows(app, "failure-ready", "NAMES === 'Projects|Build|Review|Release|Docs' && FRONT === 'Docs'");
+        let failure = || ProjectStatus { failures: vec![FailedMember { serial: 1, member: "ada".into() }], ..ProjectStatus::default() };
+        let dot = tab("Build", ".tab-dot");
+        let red = format!("{dot}.dataset.dot === 'failed'");
+        let arriving = format!("{red} && {dot}.closest('.tab').dataset.arrival === 'failed'");
+        life.worker_notice(&failed, 0, StatusEvent::Changed, failure());
+        row_shows(app, "first-failure", &arriving);
+
+        let wait = Waiting { kind: WaitKind::Question, key: 1, member: "bea".into(), text: "Fixture".into() };
+        tabs::local_status(&waiting, true, &[wait], &[]);
+        let ended = finished.clone();
+        on_main(app, move |_| tabs::task_finished(&ended));
+        tabs::local_status(&working, true, &[], &[]);
+        if std::env::var_os("COLLAB_DESKTOP_SHOTS").is_some() {
+            let row = row(app);
+            page_shows(&row, "settled", "!document.querySelector('[data-arrival]')");
+            for theme in ["light", "dark"] {
+                row.eval(format!("document.documentElement.dataset.liveTheme = '{theme}'")).unwrap();
+                screenshot(&row, &format!("states-{theme}"), &format!("getComputedStyle(document.documentElement).colorScheme === '{theme}'"));
+            }
+        }
+        let restart = failed.clone();
+        let next = life.clone();
+        on_main(app, move |_| {
+            next.lock().generation = 1;
+            retire_notices(&restart);
+        });
+        row_shows(app, "retired-failure", &format!("{dot}.hidden"));
+        life.worker_notice(&failed, 0, StatusEvent::Changed, failure());
+        life.worker_notice(&failed, 1, StatusEvent::Changed, failure());
+        row_shows(app, "next-failure", &arriving);
+        if std::env::var_os("COLLAB_DESKTOP_SHOTS").is_some() {
+            let row = row(app);
+            row.eval("window.redMotion = document.getAnimations().filter(a => ['tab-pop','tab-ring','tab-wash'].includes(a.animationName)); for (const a of redMotion) a.pause();").unwrap();
+            for (index, ms) in [0.0, 40.0, 120.0, 220.0, 380.0, 600.0, 899.99].into_iter().enumerate() {
+                row.eval(format!("for (const a of redMotion) a.currentTime = {ms}")).unwrap();
+                for theme in ["light", "dark"] {
+                    row.eval(format!("document.documentElement.dataset.liveTheme = '{theme}'")).unwrap();
+                    screenshot(
+                        &row,
+                        &format!("arrive-{theme}-{index}"),
+                        &format!("redMotion.length === 3 && getComputedStyle(document.documentElement).colorScheme === '{theme}'"),
+                    );
+                }
+            }
+        }
+        for page in [&failed, &waiting, &finished, &working] {
+            app.state::<Projects>().release(page);
+        }
         app.exit(0);
     });
 }
@@ -299,8 +382,8 @@ fn the_row_shows_the_state_of_each_project_and_ten_tabs_fit() {
         let (orders, orders_life) = project(app, "orders");
         let (website, _) = project(app, "website");
         let dot = |name: &str| format!("({})", tab(name, ".tab-dot"));
-        tabs::local_status(&orders, false, &[Waiting { kind: WaitKind::Question, key: 1, member: "alice".into(), text: "Fixture".into() }]);
-        tabs::local_status(&website, true, &[]);
+        tabs::local_status(&orders, false, &[Waiting { kind: WaitKind::Question, key: 1, member: "alice".into(), text: "Fixture".into() }], &[]);
+        tabs::local_status(&website, true, &[], &[]);
         let marked = format!(
             "{}.dataset.dot === 'waiting' && {}.dataset.dot === 'working' && {}.hidden && {}.getAttribute('aria-label') === 'orders, waiting for you'",
             dot("orders"),

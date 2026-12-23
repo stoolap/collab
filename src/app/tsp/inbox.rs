@@ -105,7 +105,7 @@ pub(super) enum NoticeSignal<'a> {
 }
 
 impl App {
-    pub(in crate::app) fn unseen_failures(&self) -> impl Iterator<Item = (usize, usize, &'static str)> + '_ {
+    pub(in crate::app) fn unseen_failures(&self) -> impl Iterator<Item = (usize, usize, &'static str)> + Clone + '_ {
         self.surface.unseen_failures.iter().filter_map(|(&member, &(entry, why))| {
             let a = &self.agents[member];
             (!a.removed && a.since.is_none()).then_some((member, entry, why))

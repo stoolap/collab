@@ -74,7 +74,8 @@ window.collabTabs = snapshot => {
     }
     tab.toggleAttribute("data-front", row.front);
     open.setAttribute("aria-selected", String(row.front));
-    const label = row.dot ? `${row.name}, ${STATES[row.dot]}` : row.name;
+    const state = row.dot === "failed" ? `failed: ${row.failed_members.join(", ")}` : STATES[row.dot];
+    const label = state ? `${row.name}, ${state}` : row.name;
     open.setAttribute("aria-label", label);
     open.title = label;
     name.textContent = row.name;
@@ -82,7 +83,7 @@ window.collabTabs = snapshot => {
     dot.dataset.dot = row.dot ?? "";
     close.hidden = !row.front || !row.close;
     close.setAttribute("aria-label", `Close ${row.name}`);
-    const news = row.dot === "waiting" || row.dot === "finished" || row.dot === "notice";
+    const news = row.dot === "waiting" || row.dot === "finished" || row.dot === "notice" || row.dot === "failed";
     if (row.front || !news || tab.dataset.arrival !== row.dot) {
       tab.removeAttribute("data-arrival");
     }

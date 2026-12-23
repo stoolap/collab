@@ -3,6 +3,7 @@ use syn::ext::IdentExt;
 use syn::{Ident, UseTree};
 
 const ALLOWED: &[(&str, &str)] = &[
+    ("app::FailedMember", "unseen failure contents"),
     ("app::ProjectStatus", "project status record"),
     ("app::StatusEvent", "project status and task records"),
     ("app::WaitKind", "notification category"),

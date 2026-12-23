@@ -373,7 +373,7 @@ impl Lifecycle {
             // A finished task brings no status, so it has no name to read.
             if event == StatusEvent::Changed {
                 projects.rename(&target, status.name);
-                tabs::local_status(&target, !status.working.is_empty(), &status.waiting);
+                tabs::local_status(&target, !status.working.is_empty(), &status.waiting, &status.failures);
             } else {
                 tabs::task_finished(&target);
             }

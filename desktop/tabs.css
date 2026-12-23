@@ -61,6 +61,7 @@
 .tab-dot[data-dot="working"] { --mark: var(--theme-accent); }
 .tab-dot:is([data-dot="waiting"], [data-dot="notice"]), .tab:is([data-arrival="waiting"], [data-arrival="notice"]) { --mark: var(--theme-warning); }
 .tab-dot[data-dot="finished"], .tab[data-arrival="finished"] { --mark: var(--theme-success); }
+.tab-dot[data-dot="failed"], .tab[data-arrival="failed"] { --mark: var(--theme-error); }
 .tab-dot[data-dot="lost"] { border: 1px solid var(--theme-muted); }
 .tab-name { position: relative; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (prefers-reduced-motion: no-preference) {
@@ -96,6 +97,7 @@
   .tab-dot[data-dot="working"] { --mark: LinkText; }
   .tab-dot:is([data-dot="waiting"], [data-dot="notice"]) { --mark: Highlight; }
   .tab-dot[data-dot="finished"] { --mark: CanvasText; }
+  .tab-dot[data-dot="failed"] { --mark: CanvasText; }
   .tab-dot[data-dot="lost"] { border-color: GrayText; }
 }
 .tab-row :is(.tab-close, #new-tab) {

@@ -234,17 +234,85 @@ fn the_status_follows_rename_and_the_close_keeps_the_name() {
 }
 
 #[test]
+fn project_status_follows_the_unseen_failure_rows() {
+    use crate::runtime::member::TurnRetry;
+
+    let (_tmp, paths) = paths();
+    start(&paths).0.stop().unwrap();
+    let (mut instance, events) = watched(&paths);
+    let control = instance.control();
+    let fail = |app: &mut App| {
+        app.agent_event(0, AgentEvent::TurnEnd { is_error: true, cost: None, window: 0, error: "fixture provider detail".into(), retry: TurnRetry::Never });
+        let (_, entry, _) = app.unseen_failures().next().unwrap();
+        (entry, app.entries[entry].serial)
+    };
+    batch(&mut instance);
+    let a = app(&mut instance);
+    a.tern = true;
+    let (entry, _) = fail(a);
+    a.read(Some(entry));
+    batch(&mut instance);
+    assert!(events.try_recv().is_err(), "a failure read before a snapshot is not published");
+
+    let (entry, serial) = fail(app(&mut instance));
+    batch(&mut instance);
+    assert_eq!(events.try_recv(), Ok(StatusEvent::Changed));
+    assert_eq!(control.status().failures, [FailedMember { serial, member: "ann".into() }]);
+    batch(&mut instance);
+    assert!(events.try_recv().is_err(), "the same failure does not publish again");
+    app(&mut instance).read(Some(entry));
+    batch(&mut instance);
+    assert_eq!(events.try_recv(), Ok(StatusEvent::Changed));
+    assert!(control.status().failures.is_empty());
+
+    let (entry, next) = fail(app(&mut instance));
+    assert!(next > serial);
+    batch(&mut instance);
+    assert_eq!(events.try_recv(), Ok(StatusEvent::Changed));
+    let a = app(&mut instance);
+    // Retry a report without starting a provider in this test.
+    a.entries[entry].topic = "report failed".into();
+    a.retry(entry);
+    batch(&mut instance);
+    assert_eq!(events.try_recv(), Ok(StatusEvent::Changed));
+    assert!(control.status().failures.is_empty());
+
+    fail(app(&mut instance));
+    batch(&mut instance);
+    assert_eq!(events.try_recv(), Ok(StatusEvent::Changed));
+    let a = app(&mut instance);
+    a.agents[0].status = Status::Idle;
+    a.agent_event(0, AgentEvent::Text("back at work".into()));
+    batch(&mut instance);
+    assert_eq!(events.try_recv(), Ok(StatusEvent::Changed));
+    assert_eq!(control.status().working, ["ann"]);
+    assert!(control.status().failures.is_empty());
+    app(&mut instance).agents[0].status = Status::Idle;
+    fail(app(&mut instance));
+    batch(&mut instance);
+    assert_eq!(events.try_recv(), Ok(StatusEvent::Changed));
+    instance.stop().unwrap();
+    assert_eq!(events.try_recv(), Ok(StatusEvent::Changed));
+    assert_eq!(control.status(), ProjectStatus::default());
+}
+
+#[test]
 fn an_older_and_a_newer_project_process_can_read_each_others_status() {
     #[derive(serde::Deserialize)]
     struct Older {
         working: Vec<String>,
         waiting: Vec<Waiting>,
     }
-    let status = ProjectStatus { working: vec!["ann".into()], name: Some("Kite".into()), ..ProjectStatus::default() };
+    let status = ProjectStatus {
+        working: vec!["ann".into()],
+        name: Some("Kite".into()),
+        failures: vec![FailedMember { serial: 19, member: "bea".into() }],
+        ..ProjectStatus::default()
+    };
     let older: Older = serde_json::from_str(&serde_json::to_string(&status).unwrap()).unwrap();
     assert!(older.working == ["ann"] && older.waiting.is_empty());
     let newer: ProjectStatus = serde_json::from_str(r#"{"working":["ann"],"waiting":[]}"#).unwrap();
-    assert_eq!(newer, ProjectStatus { name: None, ..status });
+    assert_eq!(newer, ProjectStatus { name: None, failures: Vec::new(), ..status });
 }
 
 /// One batch's publish with a member at work, a permission card, a plan

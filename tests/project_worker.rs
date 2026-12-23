@@ -322,6 +322,79 @@ fn an_existing_project_with_no_git_identity_waits_for_the_page() {
 }
 
 #[test]
+fn a_local_provider_failure_reaches_the_worker_status_without_its_detail() {
+    use std::io::{BufRead, BufReader};
+    use std::net::TcpListener;
+
+    let fixture = Fixture::new(true);
+    fs::write(fixture.data.join("models"), "alice openai/gpt-test -\n").unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    let mut command = fixture.command();
+    command.env("COLLAB_OPENAI_URL", url).env("COLLAB_OPENAI_TOKEN", "fixture-token");
+    let mut child = Project::start_with(command);
+    child.attach(1);
+    child.until(|record| record.kind == Kind::Running);
+    child.enter(1, "@alice start a test turn");
+
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let (stream, _) = loop {
+            match listener.accept() {
+                Ok(client) => break client,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline => thread::sleep(Duration::from_millis(5)),
+                Err(error) => panic!("the fake provider did not get its request: {error}"),
+            }
+        };
+        stream.set_read_timeout(Some(WAIT)).unwrap();
+        stream.set_write_timeout(Some(WAIT)).unwrap();
+        let mut request = BufReader::new(stream);
+        let mut first = String::new();
+        request.read_line(&mut first).unwrap();
+        let mut size = 0;
+        loop {
+            let mut line = String::new();
+            assert_ne!(request.read_line(&mut line).unwrap(), 0);
+            if line == "\r\n" {
+                break;
+            }
+            if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                size = value.trim().parse::<u64>().unwrap();
+            }
+        }
+        std::io::copy(&mut std::io::Read::take(&mut request, size), &mut std::io::sink()).unwrap();
+        let turn = first.starts_with("POST /v1/responses ");
+        let (content_type, body) = if turn {
+            (
+                "text/event-stream",
+                "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"invalid_prompt\",\"message\":\"fixture private detail\"}}}\n\n",
+            )
+        } else {
+            assert!(first.starts_with("GET /v1/models "), "{first}");
+            (
+                "application/json",
+                r#"{"models":[{"slug":"gpt-test","display_name":"Test model","visibility":"list","context_window":123456,"shell_type":"shell_command"}]}"#,
+            )
+        };
+        write!(request.get_mut(), "HTTP/1.1 200 OK\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len())
+            .unwrap();
+        if turn {
+            break;
+        }
+    }
+    let failure =
+        child.until(|record| record.kind == Kind::Status && !serde_json::from_slice::<collab::app::ProjectStatus>(&record.body).unwrap().failures.is_empty());
+    let failure: Value = serde_json::from_slice(&failure.body).unwrap();
+    let member = &failure["failures"][0];
+    assert_eq!(member, &json!({"serial": member["serial"].as_u64().unwrap(), "member": "alice"}));
+    assert!(!failure.to_string().contains("fixture private detail"));
+    child.stop();
+    assert_eq!(child.outcome(), 0);
+    assert!(child.status().success());
+}
+
+#[test]
 fn running_project_answers_files_and_stops_cleanly() {
     let fixture = Fixture::new(true);
     fs::write(fixture.root.join("note.txt"), "fixture body").unwrap();

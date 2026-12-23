@@ -18,7 +18,7 @@ struct LocalFiles {
     service: OnceLock<Arc<ProjectFiles>>,
 }
 
-/// What the project does now and what waits for the person.
+/// What the project does now and what needs the person's attention.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ProjectStatus {
     /// The members that work, ask, join or compact.
@@ -28,6 +28,16 @@ pub struct ProjectStatus {
     /// The person's `/rename` name, as typed. Never the members' title.
     #[serde(default)]
     pub name: Option<String>,
+    /// The failures still in My messages, in entry serial order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failures: Vec<FailedMember>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct FailedMember {
+    /// The entry's serial, stable within this project instance.
+    pub serial: u64,
+    pub member: String,
 }
 
 /// One item that waits for the person's answer.
@@ -85,11 +95,12 @@ impl StatusFeed {
 
 impl ProjectStatus {
     /// Make this the given items. Allocates only when they differ: true then.
-    fn set<'a, 'b>(
+    fn set<'a, 'b, 'c>(
         &mut self,
         name: Option<&str>,
         working: impl Iterator<Item = &'a str> + Clone,
         waiting: impl Iterator<Item = (WaitKind, i64, &'b str, &'b str)> + Clone,
+        failures: Option<impl Iterator<Item = (u64, &'c str)> + Clone>,
     ) -> bool {
         let mut now = working.clone();
         let mut same = self.name.as_deref() == name && self.working.iter().all(|name| now.next() == Some(name.as_str())) && now.next().is_none();
@@ -98,12 +109,29 @@ impl ProjectStatus {
             same = self.waiting.iter().all(|w| now.next() == Some((w.kind, w.key, w.member.as_str(), w.text.as_str()))) && now.next().is_none();
         }
         if same {
-            return false;
+            let unchanged = match &failures {
+                None => self.failures.is_empty(),
+                Some(failures) => self.same_failures(failures.clone()),
+            };
+            if unchanged {
+                return false;
+            }
         }
         self.name = name.map(str::to_owned);
         self.working = working.map(str::to_owned).collect();
         self.waiting = waiting.map(|(kind, key, member, text)| Waiting { kind, key, member: member.into(), text: text.into() }).collect();
+        self.failures = failures.into_iter().flatten().map(|(serial, member)| FailedMember { serial, member: member.into() }).collect();
+        self.failures.sort_unstable_by_key(|f| f.serial);
         true
+    }
+
+    fn same_failures<'a>(&self, mut failures: impl Iterator<Item = (u64, &'a str)>) -> bool {
+        let mut count = 0;
+        let known = failures.all(|(serial, member)| {
+            count += 1;
+            self.failures.binary_search_by_key(&serial, |f| f.serial).is_ok_and(|i| self.failures[i].member == member)
+        });
+        known && count == self.failures.len()
     }
 }
 
@@ -183,13 +211,14 @@ impl Control {
     }
 
     /// Store the status: true if it changed.
-    fn set_status<'a, 'b>(
+    fn set_status<'a, 'b, 'c>(
         &self,
         name: Option<&str>,
         working: impl Iterator<Item = &'a str> + Clone,
         waiting: impl Iterator<Item = (WaitKind, i64, &'b str, &'b str)> + Clone,
+        failures: Option<impl Iterator<Item = (u64, &'c str)> + Clone>,
     ) -> bool {
-        self.0.status.lock().unwrap_or_else(PoisonError::into_inner).set(name, working, waiting)
+        self.0.status.lock().unwrap_or_else(PoisonError::into_inner).set(name, working, waiting, failures)
     }
 
     /// Tell a changed status and each task that became done. The caller
@@ -218,7 +247,7 @@ impl Control {
             let mut status = self.0.status.lock().unwrap_or_else(PoisonError::into_inner);
             let name = status.name.take();
             let had = std::mem::replace(&mut *status, ProjectStatus { name, ..ProjectStatus::default() });
-            !had.working.is_empty() || !had.waiting.is_empty()
+            !had.working.is_empty() || !had.waiting.is_empty() || !had.failures.is_empty()
         };
         if changed {
             self.emit(StatusEvent::Changed);
@@ -255,9 +284,8 @@ impl App {
             self.status_feed.pending.clear();
             return;
         };
-        let feed = &mut self.status_feed;
         let (hub, entries) = (&self.hub, &self.entries);
-        let kept = feed.kept.get_or_insert_with(|| {
+        self.status_feed.kept.get_or_insert_with(|| {
             let mut plans: Vec<i64> = self.review.formal_plans.iter().filter(|&(_, &waits)| waits).map(|(&post, _)| post).collect();
             plans.sort_unstable();
             let mut kept: Vec<_> = plans
@@ -288,13 +316,18 @@ impl App {
             .questions
             .iter()
             .map(|q| (WaitKind::Question, q.id, q.member.as_str(), q.questions.first().map_or("", |q| q.question.lines().next().unwrap_or(""))));
-        let kept = kept.iter().map(|(kind, key, who, text)| (*kind, *key, who.as_str(), text.as_str()));
-        let changed = control.set_status(self.opts.name.as_deref(), working, permissions.chain(questions).chain(kept));
+        let kept = self.status_feed.kept.as_deref().unwrap_or_default().iter().map(|(kind, key, who, text)| (*kind, *key, who.as_str(), text.as_str()));
+        let failures = if self.surface.unseen_failures.is_empty() {
+            None
+        } else {
+            Some(self.unseen_failures().map(|(member, entry, _)| (entries[entry].serial, self.agents[member].name.as_str())))
+        };
+        let changed = control.set_status(self.opts.name.as_deref(), working, permissions.chain(questions).chain(kept), failures);
         let done = |id| match hub.read(|s| s.task(id)) {
             Ok(Some((status, _, title, _))) if status == "done" => Some(title),
             _ => None,
         };
-        control.tell(changed, feed, done);
+        control.tell(changed, &mut self.status_feed, done);
     }
 }
 

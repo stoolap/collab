@@ -4,7 +4,7 @@ mod decisions;
 mod instance;
 pub use decisions::{FirstCommitMissing, SetupDecision, TrustReview};
 pub(super) use instance::StatusFeed;
-pub use instance::{Control, FileEvent, Instance, Outcome, Prepared, ProjectStatus, Screen as InstanceScreen, StatusEvent, WaitKind, Waiting};
+pub use instance::{Control, FailedMember, FileEvent, Instance, Outcome, Prepared, ProjectStatus, Screen as InstanceScreen, StatusEvent, WaitKind, Waiting};
 
 pub struct BrowserOptions {
     pub headless: bool,
