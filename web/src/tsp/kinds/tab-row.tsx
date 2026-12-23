@@ -92,9 +92,23 @@ export function useHiddenTabs(bar: RefObject<HTMLElement | null>) {
   return hidden;
 }
 
+/** The row pushes the page down under the pointer that pressed the button. The page would find the pointer on the rail and
+ *  open it, so nothing in the page is under the pointer until it moves. */
+function ignorePointer({ screenX, screenY }: { screenX: number; screenY: number }) {
+  const { style } = document.documentElement, controller = new AbortController();
+  style.pointerEvents = "none";
+  const back = (event: PointerEvent) => {
+    if (event.type === "pointermove" && event.screenX === screenX && event.screenY === screenY) return;
+    style.pointerEvents = "";
+    controller.abort();
+  };
+  for (const name of ["pointermove", "pointerdown"] as const) window.addEventListener(name, back, { capture: true, signal: controller.signal });
+}
+
 /** `keys` gives the focus to the message box: the button leaves with the focus that a press from the keyboard needs. */
 export const ShowTabs = ({ keys }: { keys: () => void }) => <button type="button" className="cb-show-tabs" aria-label="Show tabs" title="Show tabs"
   onMouseDown={event => event.preventDefault()} onClick={event => {
     tell("show-tabs");
     if (event.detail === 0) keys();
+    else ignorePointer(event);
   }} />;

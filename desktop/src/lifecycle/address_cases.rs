@@ -198,6 +198,7 @@ fn site_case(app: &tauri::AppHandle, start: &Webview) {
         "tab_drag",
         "tab_move",
         "tab_new",
+        "tab_fold",
         "plugin:window|start_dragging",
         "plugin:window|set_theme",
         "plugin:webview|create_webview",

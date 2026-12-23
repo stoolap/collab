@@ -114,7 +114,7 @@
   .tab-dot[data-dot="failed"] { --mark: CanvasText; }
   .tab-dot[data-dot="lost"] { border-color: GrayText; }
 }
-.tab-row :is(.tab-close, #new-tab) {
+.tab-row :is(.tab-close, #new-tab, #hide-tabs) {
   flex: none;
   display: grid;
   place-items: center;
@@ -128,7 +128,7 @@
 #tabs .tab-close[hidden],
 #tabs .tab:not([data-front], :hover, :focus-within) > .tab-close,
 #tabs[data-dragging] .tab:not([data-dragged]) > .tab-close { display: none; }
-.tab-row :is(.tab-close, #new-tab):hover { background: var(--theme-hover-fill); color: var(--theme-text); }
+.tab-row :is(.tab-close, #new-tab, #hide-tabs:enabled):hover { background: var(--theme-hover-fill); color: var(--theme-text); }
 /* Two lines draw the icon, so it has the same size with each system's font. A border also shows in forced colors. */
 :is(.tab-close, #new-tab)::before, :is(.tab-close, #new-tab)::after {
   content: "";
@@ -155,7 +155,7 @@
 }
 #all-tabs[hidden] { display: none; }
 #all-tabs:hover { background: var(--theme-hover-fill); color: var(--theme-text); }
-#all-tabs::before {
+:is(#all-tabs, #hide-tabs)::before {
   content: "";
   width: 6px;
   height: 6px;
@@ -164,3 +164,7 @@
   border-width: 0 1.5px 1.5px 0;
   transform: rotate(45deg);
 }
+#hide-tabs { --room: 4px; }
+#hide-tabs[hidden] { display: none; }
+#hide-tabs:disabled { opacity: .4; }
+#hide-tabs::before { margin: 4px 0 0; transform: rotate(225deg); }

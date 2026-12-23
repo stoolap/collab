@@ -41,8 +41,10 @@ pub(crate) fn take(app: &AppHandle, label: &str, url: &Url) -> bool {
     }
     if let Some(page) = tabs::page(app, label) {
         match Request::read(url) {
-            // The row does not hide yet, so there is nothing to do for the page.
-            Some(Request::Bar(_) | Request::Tabs | Request::Drag | Request::Zoom) | None => {}
+            Some(Request::Bar(on)) => tabs::fold::bar(&page, on),
+            Some(Request::Tabs) => tabs::fold::show_from(&page),
+            // The macOS window keeps the row outside fullscreen, and moves from there.
+            Some(Request::Drag | Request::Zoom) | None => {}
         }
         answer(&page, false);
     }

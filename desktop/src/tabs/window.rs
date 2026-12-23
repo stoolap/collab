@@ -107,6 +107,7 @@ fn build(app: &AppHandle) -> tauri::Result<Window> {
             {
                 eprintln!("Could not restore the Collab window's place: {error}");
             }
+            super::fold::restore(app, keeper.tabs_hidden());
             keeper.watch(&window);
         }
         Err(error) => eprintln!("Could not read the Collab window's place: {error}"),
@@ -118,12 +119,10 @@ fn build(app: &AppHandle) -> tauri::Result<Window> {
             eprintln!("Could not watch the Collab window's fullscreen: {error}");
         }
     }
-    let (app, target) = (app.clone(), window.clone());
+    let app = app.clone();
     window.on_window_event(move |event| match event {
         WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
-            if let Err(error) = super::resized(&app, &target) {
-                eprintln!("Could not lay out the Collab window: {error}");
-            }
+            super::lay_out(&app);
         }
         WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
@@ -179,6 +178,13 @@ pub(super) fn is_active(window: &Window) -> bool {
 pub(crate) fn save(app: &AppHandle) {
     if let (Some(keeper), Some(window)) = (app.state::<Tabs>().window.keeper.get(), app.get_window(LABEL)) {
         keeper.save(&window);
+    }
+}
+
+/// Keep the choice for the next start.
+pub(super) fn keep_row_hidden(app: &AppHandle, hidden: bool) {
+    if let Some(keeper) = app.state::<Tabs>().window.keeper.get() {
+        keeper.hide_tabs(hidden);
     }
 }
 

@@ -87,6 +87,10 @@ impl Marks {
         before != self.dot()
     }
 
+    pub fn is_lost(&self) -> bool {
+        self.lost
+    }
+
     pub fn disconnect(&mut self) -> bool {
         self.working = false;
         !std::mem::replace(&mut self.lost, true)

@@ -1,6 +1,7 @@
 // The row only draws what the app sends. No project page gets this list.
 const list = /** @type {HTMLDivElement} */ (document.getElementById("tabs"));
 const all = /** @type {HTMLButtonElement} */ (document.getElementById("all-tabs"));
+const hide = /** @type {HTMLButtonElement} */ (document.getElementById("hide-tabs"));
 /** @template {keyof NativeArgs} K @param {NativeCall<K>} call */
 const invoke = (...call) => window.__TAURI_INTERNALS__.invoke(...call).catch(console.error);
 const STATES = { waiting: "waiting for you", finished: "task finished", working: "working", notice: "new notification", lost: "disconnected" };
@@ -159,6 +160,9 @@ window.collabTabs = snapshot => {
   const canArrive = drawn && visible && snapshot.visible && !document.hidden && !still.matches;
   drawn = true;
   visible = snapshot.visible;
+  // A page that cannot show the row again keeps it.
+  hide.hidden = snapshot.fold === null;
+  hide.disabled = !snapshot.fold;
   showMotion();
   const labels = new Set(rows.map(row => row.label));
   for (const [label, { tab }] of shown) {
@@ -233,5 +237,6 @@ all.addEventListener("click", () => invoke("tab_menu", { left: all.getBoundingCl
 const plus = /** @type {HTMLButtonElement} */ (document.getElementById("new-tab"));
 plus.title = `Projects (${navigator.platform.startsWith("Mac") ? "⌘N" : "Ctrl+N"})`;
 onPress(plus, () => invoke("tab_new"));
+onPress(hide, () => invoke("tab_fold"));
 // The app can draw a newer list before this answer comes.
 window.__TAURI_INTERNALS__.invoke("tab_list").catch(console.error).then(snapshot => { if (!drawn && snapshot) window.collabTabs(snapshot); });

@@ -815,6 +815,7 @@ pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
             tabs::tab_drag,
             tabs::tab_move,
             tabs::tab_new,
+            tabs::tab_fold,
             startup_view,
             recent_watch,
             recent_list,
@@ -878,9 +879,10 @@ fn page_for(app: &tauri::AppHandle, label: &str, lifecycle: Lifecycle, recent: O
         .initialization_script(page_requests::SCRIPT)
         .on_navigation(move |url| !page_requests::take(&ui, &own, url) && can_navigate(url, APP_ORIGIN, cfg!(windows)))
         .on_new_window(|_, _| NewWindowResponse::Deny)
-        .on_page_load(move |_, payload| {
+        .on_page_load(move |page, payload| {
             if payload.event() == PageLoadEvent::Started {
                 workspace.end_page();
+                tabs::fold::bar(&page, false);
             }
         });
     tabs::add(app, "Collab", builder, label).inspect_err(|_| {

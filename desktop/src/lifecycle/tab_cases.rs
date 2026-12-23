@@ -666,10 +666,15 @@ fn a_drag_moves_a_tab_along_the_row_and_the_shortcuts_follow() {
         dark(start);
         let pages = ["orders", "website", "api"].map(|name| project(app, name).0);
         let [orders, website, _] = &pages;
-        row_shows(app, "drag-row", "NAMES === 'Projects|orders|website|api' && FRONT === 'api' && list.children[1].offsetLeft === 218");
-        let press = |x| mouse(app, EventType::ButtonPress, x);
-        let to = |x| mouse(app, EventType::MotionNotify, x);
-        let release = |x| mouse(app, EventType::ButtonRelease, x);
+        row_shows(
+            app,
+            "drag-row",
+            "NAMES === 'Projects|orders|website|api' && FRONT === 'api' && list.offsetLeft === 40 && list.children[1].offsetLeft === 250",
+        );
+        // From the left edge of the list.
+        let press = |x| mouse(app, EventType::ButtonPress, 40.0 + x);
+        let to = |x| mouse(app, EventType::MotionNotify, 40.0 + x);
+        let release = |x| mouse(app, EventType::ButtonRelease, 40.0 + x);
         let order = || tabs::order(app).iter().map(|label| label.trim_start_matches("project-of-").to_owned()).collect::<Vec<_>>()[1..].join("|");
         let idle = "!document.querySelector('[data-dragging], [data-dragged]') && [...list.children].every(tab => !tab.style.transform)";
         screenshot(orders, "drag-before", "true");
@@ -962,6 +967,98 @@ fn a_page_that_closes_itself_stays_in_its_tab() {
         page_shows(&list(app).unwrap(), "plus-stays", STAYS);
         assert_eq!(tabs::order(app).len(), 3);
         app.state::<Projects>().release(&orders);
+        app.exit(0);
+    });
+}
+
+#[test]
+fn the_button_hides_the_row_until_the_page_in_front_shows_it_again() {
+    use gtk::gdk::{ModifierType, keys::constants as keys};
+    run("lifecycle::tests::tab_cases::the_button_hides_the_row_until_the_page_in_front_shows_it_again", 0, |app, start| {
+        page_shows(start, "fold-start", "!document.getElementById('project-empty').hidden");
+        dark(start);
+        let [orders, website] = ["orders", "website"].map(|name| project(app, name).0);
+        let window = orders.window();
+        let button = "document.getElementById('hide-tabs')";
+        let row_height = || {
+            on_main(app, |app| {
+                let (send, height) = channel();
+                row(app)
+                    .with_webview(move |view| {
+                        use gtk::prelude::WidgetExt;
+                        send.send(if view.inner().is_visible() { view.inner().allocated_height() } else { 0 }).unwrap();
+                    })
+                    .unwrap();
+                height.recv().unwrap()
+            })
+        };
+        // The page in front has the rest of the window, and learns only that the row is hidden.
+        let shows = |page: &Webview, marker: &str, hidden: bool| {
+            let row = if hidden { 0 } else { tabs::HEIGHT as i32 };
+            until(|| page.is_front() && row_height() == row);
+            let height = window.inner_size().unwrap().height as i32 - row;
+            page_shows(page, marker, &format!("innerHeight === {height} && document.documentElement.hasAttribute('data-tabs-hidden') === {hidden}"));
+        };
+        let saved = || {
+            let file = collab::platform::paths::collab_home().unwrap().join("desktop-window.json");
+            let record: serde_json::Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+            record["tabs_hidden"].as_bool()
+        };
+        let asks = |page: &Webview, kind: &str, address: &str| page.eval(format!("__collabRequest('{kind}', 'collab-caption://{address}')")).unwrap();
+
+        // A page with no member bar could not show the row again.
+        shows(&website, "fold-no-bar", false);
+        row_shows(app, "fold-dim", &format!("!{button}.hidden && {button}.disabled"));
+        asks(&website, "bar", "bar/?on=1");
+        row_shows(app, "fold-ready", &format!("!{button}.disabled && {button}.title === 'Hide tabs'"));
+        screenshot(&website, "tabs-button", "true");
+        website.eval("window.draft = document.createElement('textarea'); document.body.append(draft); draft.focus()").unwrap();
+        page_shows(&website, "fold-draft", "document.activeElement === window.draft");
+        // A press from the keyboard: the row has the focus, and the page gets it back.
+        row(app).with_webview(|view| view.inner().grab_focus()).unwrap();
+        press(app, button);
+        shows(&website, "fold-hidden", true);
+        key(app, (keys::x, 53), ModifierType::empty(), true);
+        key(app, (keys::x, 53), ModifierType::empty(), false);
+        page_shows(&website, "fold-typed", "window.draft.value === 'x'");
+        website.eval("draft.remove()").unwrap();
+        until(|| saved() == Some(true));
+        screenshot(&website, "tabs-hidden", "true");
+
+        // Another page keeps the row, and the choice stays.
+        key(app, (keys::_2, 11), ModifierType::CONTROL_MASK, true);
+        key(app, (keys::_2, 11), ModifierType::CONTROL_MASK, false);
+        shows(&orders, "fold-other", false);
+        asks(&orders, "bar", "bar/?on=1");
+        shows(&orders, "fold-other-hidden", true);
+        // Only the page in front shows the row.
+        asks(&website, "tabs", "tabs/");
+        settled(app);
+        shows(&orders, "fold-still-hidden", true);
+        // A new document has no bar until it says so.
+        orders.eval("location.reload()").unwrap();
+        shows(&orders, "fold-loads", false);
+        assert_eq!(saved(), Some(true));
+        asks(&orders, "bar", "bar/?on=1");
+        shows(&orders, "fold-loaded", true);
+        asks(&orders, "bar", "bar/?on=0");
+        shows(&orders, "fold-bar-gone", false);
+        asks(&orders, "bar", "bar/?on=1");
+        shows(&orders, "fold-bar-back", true);
+        // A lost page keeps its bar, and the row shows the way out.
+        tabs::remote_lost(&orders);
+        shows(&orders, "fold-lost", false);
+        tabs::raise(&website);
+        shows(&website, "fold-back", true);
+
+        asks(&website, "tabs", "tabs/");
+        shows(&website, "fold-shown", false);
+        until(|| saved() == Some(false));
+        // It never hides the row.
+        asks(&website, "tabs", "tabs/");
+        settled(app);
+        shows(&website, "fold-still-shown", false);
+        [&orders, &website].iter().for_each(|page| app.state::<Projects>().release(page));
         app.exit(0);
     });
 }
@@ -1263,6 +1360,7 @@ fn a_page_of_the_app_or_of_a_group_gets_no_command_of_the_row() {
                 "tab_drag",
                 "tab_move",
                 "tab_new",
+                "tab_fold",
                 "plugin:window|start_dragging",
                 "plugin:window|set_theme",
                 "plugin:window|close",

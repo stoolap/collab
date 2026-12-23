@@ -39,7 +39,7 @@ type RecentList = {
 type TabRow = { label: string; name: string; arrival: number; front: boolean; close: boolean } & (
   { dot: "failed"; failed_members: string[] } | { dot: "waiting" | "finished" | "working" | "notice" | "lost" | null }
 );
-type TabSnapshot = { rows: TabRow[]; visible: boolean };
+type TabSnapshot = { rows: TabRow[]; visible: boolean; fold: boolean | null };
 
 type NativeArgs = {
   // src/transport.rs
@@ -74,6 +74,7 @@ type NativeArgs = {
   tab_show: { label: string };
   tab_close: { label: string };
   tab_new: undefined;
+  tab_fold: undefined;
   tab_menu: { left: number };
   // Tauri's window plugin.
   "plugin:window|set_theme": { value: Exclude<ThemeChoice, "system"> | null };

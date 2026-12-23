@@ -18,6 +18,7 @@ use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, PhysicalPosition, 
 use crate::projects::{ADDRESS, Projects};
 use crate::{notices::Notifications, remote, transport};
 
+pub(crate) mod fold;
 pub(crate) mod keys;
 mod marks;
 pub(crate) mod window;
@@ -49,6 +50,7 @@ struct State {
     front: Option<String>,
     visible: bool,
     drawn: Row,
+    fold: fold::Fold,
     #[cfg(test)]
     frames: HashMap<String, (Position, LogicalSize<f64>)>,
 }
@@ -56,12 +58,16 @@ struct State {
 struct Page {
     title: String,
     marks: Marks,
+    /// It has a member bar on the screen, with the button that shows a hidden row.
+    bar: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 struct Row {
     rows: Vec<Tab>,
     visible: bool,
+    /// Whether the button that hides the row works. A window without the button has None.
+    fold: Option<bool>,
 }
 
 /// What the row draws.
@@ -177,7 +183,7 @@ fn turns(app: AppHandle) -> Sender<Turn> {
 pub(crate) fn add(app: &AppHandle, title: &str, builder: WebviewBuilder<Wry>, label: &str) -> tauri::Result<Webview> {
     let window = window::get(app)?;
     // The page can call a command before `add_child` returns.
-    app.state::<Tabs>().state().pages.insert(label.to_owned(), Page { title: title.to_owned(), marks: Marks::default() });
+    app.state::<Tabs>().state().pages.insert(label.to_owned(), Page { title: title.to_owned(), marks: Marks::default(), bar: false });
     let size = area(&window)?;
     let view = window.add_child(builder.initialization_script(STAY), PhysicalPosition::new(AWAY, 0), size);
     match view {
@@ -368,7 +374,7 @@ fn select(page: &Webview) {
     let app = page.app_handle();
     let Some(window) = app.get_window(window::LABEL) else { return };
     let before = app.state::<Tabs>().state().select(page.label());
-    if let Err(error) = place(page, &window) {
+    if let Err(error) = resized(app, &window) {
         eprintln!("Could not place a Collab page: {error}");
     }
     #[cfg(target_os = "linux")]
@@ -409,12 +415,12 @@ fn end(page: &Webview) {
 /// The size of the page in front.
 fn area(window: &Window) -> tauri::Result<LogicalSize<f64>> {
     let size = window.inner_size()?.to_logical::<f64>(window.scale_factor()?);
-    Ok(LogicalSize::new(size.width, (size.height - HEIGHT).max(1.0)))
+    Ok(LogicalSize::new(size.width, (size.height - fold::row_height(window.app_handle())).max(1.0)))
 }
 
 // GTK lays the pages out itself: a hidden one takes no room.
 fn place(page: &Webview, window: &Window) -> tauri::Result<()> {
-    frame(page, LogicalPosition::new(0.0, HEIGHT).into(), Some(area(window)?))
+    frame(page, LogicalPosition::new(0.0, fold::row_height(window.app_handle())).into(), Some(area(window)?))
 }
 
 /// Move a page. Without a size it keeps the one it has.
@@ -461,16 +467,48 @@ fn show_with_window(page: &Webview, with: bool) {
     }
 }
 
-/// Lay the window out again after its size changed.
+/// Lay the window out again after its size or its front page changed.
 fn resized(app: &AppHandle, window: &Window) -> tauri::Result<()> {
     // A minimized window on Windows has no size.
     if window.inner_size()?.width == 0 {
         return Ok(());
     }
+    let _changed = fold::update(app, window);
     if let Some(row) = app.get_webview(ROW) {
         row.set_size(LogicalSize::new(area(window)?.width, HEIGHT))?;
+        // A hidden row is above the window.
+        #[cfg(not(target_os = "linux"))]
+        row.set_position(LogicalPosition::new(0.0, fold::row_height(app) - HEIGHT))?;
+        #[cfg(target_os = "linux")]
+        if _changed {
+            show_in_box(&row, fold::row_height(app) > 0.0)?;
+        }
     }
     front(app).map_or(Ok(()), |page| place(&page, window))
+}
+
+/// GTK gives a hidden row's place to the page below it.
+#[cfg(target_os = "linux")]
+fn show_in_box(row: &Webview, shown: bool) -> tauri::Result<()> {
+    show_with_window(row, shown);
+    #[expect(clippy::disallowed_methods, reason = "this is the page inside its window")]
+    let done = if shown { row.show() } else { row.hide() };
+    done?;
+    // WebKitGTK asks for the height that its page last had. Without this a row that shows again takes the whole window.
+    row.with_webview(|view| {
+        use gtk::prelude::WidgetExt;
+        let view = view.inner();
+        view.size_allocate(&gtk::Allocation::new(0, 0, view.allocated_width(), HEIGHT as i32));
+    })
+}
+
+/// Lay the window out and draw the row, after something else than the window changed.
+fn lay_out(app: &AppHandle) {
+    let Some(window) = app.get_window(window::LABEL) else { return };
+    if let Err(error) = resized(app, &window) {
+        eprintln!("Could not lay out the Collab window: {error}");
+    }
+    draw(app);
 }
 
 pub(crate) fn title(page: &Webview) -> tauri::Result<String> {
@@ -534,7 +572,10 @@ pub(crate) fn remote_working(page: &Webview, on: bool) {
 }
 
 pub(crate) fn remote_lost(page: &Webview) {
-    on_main(page, |page| update_marks(page, |marks, _| marks.disconnect()));
+    on_main(page, |page| {
+        update_marks(page, |marks, _| marks.disconnect());
+        lay_out(page.app_handle());
+    });
 }
 
 fn show_row(app: &AppHandle, visible: bool) {
@@ -589,9 +630,10 @@ fn draw(app: &AppHandle) {
 
 fn contents(app: &AppHandle) -> Row {
     let chooser = app.try_state::<Projects>().and_then(|projects| projects.chooser(app));
+    let fold = fold::button(app);
     let tabs = app.state::<Tabs>();
     let state = tabs.state();
-    Row { rows: state.tabs(chooser.as_ref().map(Webview::label)), visible: state.visible }
+    Row { rows: state.tabs(chooser.as_ref().map(Webview::label)), visible: state.visible, fold }
 }
 
 fn add_row(window: &Window, config: &WindowConfig) -> tauri::Result<Webview> {
@@ -692,12 +734,24 @@ pub(crate) fn tab_new(window: Webview) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// The row can only hide itself: the page in front has the button that shows it.
+#[tauri::command]
+pub(crate) fn tab_fold(window: Webview) -> Result<(), &'static str> {
+    authorize(&window)?;
+    later(window.app_handle(), |app| {
+        if fold::button(app) == Some(true) {
+            fold::choose(app, true);
+        }
+    });
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn state(row: &[&str], front: &str) -> State {
-        let page = |label: &&str| ((*label).to_owned(), Page { title: label.to_uppercase(), marks: Marks::default() });
+        let page = |label: &&str| ((*label).to_owned(), Page { title: label.to_uppercase(), marks: Marks::default(), bar: false });
         State {
             pages: row.iter().map(page).collect(),
             row: row.iter().map(|label| (*label).to_owned()).collect(),

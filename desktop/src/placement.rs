@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
@@ -38,6 +39,16 @@ pub struct Placement {
     pub width: f64,
     pub height: f64,
     pub maximized: bool,
+}
+
+/// What `FILE` holds. A version that does not know a field ignores it.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
+struct Record {
+    #[serde(flatten)]
+    place: Placement,
+    /// The person hid the tab row.
+    #[serde(default)]
+    tabs_hidden: bool,
 }
 
 /// The work area of a screen in position units, and how many of them one logical pixel takes.
@@ -204,20 +215,31 @@ impl Settle {
     }
 }
 
-/// Saves the window's placement in the person's Collab folder.
+/// Saves the window's placement, and whether its tab row is hidden, in the person's Collab folder.
 pub struct Keeper {
     home: PathBuf,
     track: Mutex<Track>,
-    saved: Mutex<Option<Placement>>,
+    tabs_hidden: AtomicBool,
+    saved: Mutex<Option<Record>>,
     settle: Settle,
 }
 
 impl Keeper {
     /// A record that cannot be read counts as none.
     pub fn new(home: PathBuf) -> Arc<Self> {
-        let saved = fs::read(home.join(FILE)).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
-        let track = Mutex::new(Track { last: saved, before: None });
-        Arc::new(Self { home, track, saved: Mutex::new(saved), settle: Settle::default() })
+        let saved: Option<Record> = fs::read(home.join(FILE)).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
+        let track = Mutex::new(Track { last: saved.map(|saved| saved.place), before: None });
+        let tabs_hidden = AtomicBool::new(saved.is_some_and(|saved| saved.tabs_hidden));
+        Arc::new(Self { home, track, tabs_hidden, saved: Mutex::new(saved), settle: Settle::default() })
+    }
+
+    pub fn tabs_hidden(&self) -> bool {
+        self.tabs_hidden.load(Ordering::Relaxed)
+    }
+
+    pub fn hide_tabs(&self, hidden: bool) {
+        self.tabs_hidden.store(hidden, Ordering::Relaxed);
+        self.write();
     }
 
     pub fn placement(&self) -> Option<Placement> {
@@ -304,7 +326,11 @@ impl Keeper {
 
     fn write(&self) {
         let mut saved = lock(&self.saved);
-        let Some(last) = self.placement().filter(|last| Some(*last) != *saved) else { return };
+        let Some(place) = self.placement() else { return };
+        let last = Record { place, tabs_hidden: self.tabs_hidden() };
+        if Some(last) == *saved {
+            return;
+        }
         match write_secret(&self.home, FILE, &last) {
             Ok(()) => *saved = Some(last),
             Err(error) => eprintln!("Could not save the Collab window's place: {error}"),
@@ -322,6 +348,16 @@ mod tests {
 
     fn at(x: f64, y: f64, width: f64, height: f64) -> Placement {
         Placement { x, y, width, height, maximized: false }
+    }
+
+    #[test]
+    fn a_record_of_an_older_version_shows_the_tabs_and_that_version_reads_a_new_one() {
+        let place = at(10.0, 20.0, 800.0, 600.0);
+        let old = serde_json::to_vec(&place).unwrap();
+        assert_eq!(serde_json::from_slice::<Record>(&old).unwrap(), Record { place, tabs_hidden: false });
+        let new = serde_json::to_vec(&Record { place, tabs_hidden: true }).unwrap();
+        assert_eq!(serde_json::from_slice::<Placement>(&new).unwrap(), place);
+        assert!(serde_json::from_slice::<Record>(&new).unwrap().tabs_hidden);
     }
 
     #[test]

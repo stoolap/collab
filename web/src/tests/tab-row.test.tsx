@@ -17,6 +17,8 @@ beforeEach(() => {
 });
 afterEach(() => {
   for (const name of names) window.removeEventListener(name, hear);
+  // The page waits for the pointer after a press on the button.
+  window.dispatchEvent(new MouseEvent("pointerdown"));
   root.removeAttribute("data-tabs-hidden");
   root.style.removeProperty("--cb-window-controls");
 });
@@ -61,6 +63,24 @@ test("the button shows only while the tab row is hidden", async () => {
   expect(told).toEqual(["show-tabs"]);
   await hide(false);
   expect(button()).toBeNull();
+});
+
+test("the row that comes back leaves nothing of the page under the pointer until it moves", async () => {
+  const { button } = page();
+  const at = { screenX: 24, screenY: 22, detail: 1 };
+  // jsdom has no PointerEvent.
+  const pointer = (name: string, init: MouseEventInit) => window.dispatchEvent(new MouseEvent(name, init));
+  await hide(true);
+  fireEvent.click(button()!, { ...at, detail: 0 });
+  expect(root.style.pointerEvents, "a press from the keyboard").toBe("");
+  fireEvent.click(button()!, at);
+  pointer("pointermove", at);
+  expect(root.style.pointerEvents, "the page moved, not the pointer").toBe("none");
+  pointer("pointermove", { ...at, screenY: 23 });
+  expect(root.style.pointerEvents).toBe("");
+  fireEvent.click(button()!, at);
+  pointer("pointerdown", at);
+  expect(root.style.pointerEvents, "a press ends it too").toBe("");
 });
 
 test("an empty part of the bar moves the window only where its buttons are in the page", async () => {
