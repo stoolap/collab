@@ -35,6 +35,7 @@ import { captureField, capturePreview, captureRecordings, installRecordingPage, 
   verifyGestures, verifyReaderTypography, verifyReplyRhythm, verifyStandalone } from "./recording-browser.mjs";
 import { verifyFocusRings } from "./ring-browser.mjs";
 import { verifyScrolling, verifyThoughtScrolling, verifyThoughtSteps } from "./scroll-browser.mjs";
+import { verifyTranscriptSelection } from "./selection-browser.mjs";
 import { verifySheetMotion } from "./sheet-browser.mjs";
 import { verifyApprovalLooks, verifyDeniedOutput, verifyTaskList, verifyWorkPermission, verifyWorkRows, verifyWorkThoughts } from "./work-browser.mjs";
 import { capturePalette, verifyButtonWeights, verifyDisabledHover, verifyKindStyles, verifyRichSpans, verifyStyles } from "./style-browser.mjs";
@@ -117,6 +118,7 @@ async function runChecks({ family, address: base, corpus, shots, kinds }) {
       for (const { name, driver, executablePath } of dock) {
         browser = await driver.launch({ executablePath });
         try {
+          if (name !== "firefox") await check(`${name} transcript selection`, () => verifyTranscriptSelection(base, browser));
           await verifyFileOrigins(base, name, browser);
           await verifyLiveColors(base, name, browser, shots);
           await verifyDockMotion(base, shots, name, browser);

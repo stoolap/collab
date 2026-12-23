@@ -91,7 +91,7 @@ export function wordAt(text: string, at: number): [number, number] {
 const knownKeys: Partial<Record<string, "back" | "delete" | "left" | "right" | "enter">> =
   { Backspace: "back", Delete: "delete", ArrowLeft: "left", ArrowRight: "right", Enter: "enter" };
 
-export interface Keyboard { dispose(): void; focus(): void }
+export interface Keyboard { dispose(): void; focus(): void; focusUnlessSelected(): void }
 
 /** What a screen reader reads for the focused field. `text` is the id of its drawn text; a secret has none. */
 export interface FieldName { label: string; placeholder?: string; multiline: boolean; readonly: boolean; text?: string }
@@ -194,8 +194,24 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
   const own = () => root.getRootNode() as ShadowRoot | Document;
   const focused = () => { const node = store.focus ? store.node(store.focus) : undefined; return isField(node) ? node : undefined; };
   const picked = () => {
-    const sel = (own() as Document).getSelection?.() ?? root.ownerDocument.getSelection();
-    return sel && !sel.isCollapsed && root.contains(sel.anchorNode) ? sel.toString() : "";
+    const tree = own();
+    const local = (tree as Document).getSelection?.();
+    const sel = local ?? root.ownerDocument.getSelection();
+    if (!sel) return false;
+    if (root.contains(sel.anchorNode)) return !sel.isCollapsed && !!sel.toString();
+    // WebKit reports the shadow host as the document selection's anchor.
+    if (local || !(tree instanceof ShadowRoot)) return false;
+    if (sel.isCollapsed && !sel.toString()) return false;
+    if (sel.getComposedRanges) {
+      try {
+        const range = sel.getComposedRanges({ shadowRoots: [tree] })[0];
+        return !!range && (root.contains(range.startContainer) || root.contains(range.endContainer)) && !!sel.toString();
+      } catch (error) {
+        if (!(error instanceof TypeError)) throw error;
+        // Older WebKit takes ShadowRoot arguments instead of an options object.
+      }
+    }
+    return true;
   };
   // `input` is what the bytes do to the focused field's text.
   const write = (data: string, input?: Input) => {
@@ -600,6 +616,7 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
   for (const box of [boxes.text, boxes.secret]) for (const [type, listener] of boxListeners) box.addEventListener(type, listener);
   return {
     focus: keys,
+    focusUnlessSelected() { if (!picked()) keys(); },
     dispose() {
       highlight(null);
       for (const [type, listener] of listeners) top.removeEventListener(type, listener);
