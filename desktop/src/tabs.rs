@@ -9,6 +9,7 @@ use std::sync::mpsc::{Sender, channel};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
 
+use collab::app::Waiting;
 use serde::Serialize;
 use tauri::utils::config::WindowConfig;
 use tauri::webview::{NewWindowResponse, WebviewBuilder};
@@ -17,7 +18,9 @@ use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, PhysicalPosition, 
 use crate::projects::{ADDRESS, Projects};
 use crate::{notices::Notifications, remote, transport};
 
+mod marks;
 pub(crate) mod window;
+use marks::{Dot, Marks};
 
 const ROW: &str = "tabs";
 const ROW_PAGE: &str = "/tabs.html";
@@ -40,24 +43,21 @@ struct State {
     /// The labels in the row, in their order. A page outside it loads, or its project keeps running.
     row: Vec<String>,
     front: Option<String>,
-    drawn: Vec<Tab>,
+    visible: bool,
+    drawn: Row,
     #[cfg(test)]
     frames: HashMap<String, (Position, LogicalSize<f64>)>,
 }
 
 struct Page {
     title: String,
-    dot: Option<Dot>,
+    marks: Marks,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum Dot {
-    /// The project waits for the person.
-    Waiting,
-    Working,
-    /// The remote connection ended.
-    Lost,
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+struct Row {
+    rows: Vec<Tab>,
+    visible: bool,
 }
 
 /// What the row draws.
@@ -66,11 +66,27 @@ struct Tab {
     label: String,
     name: String,
     dot: Option<Dot>,
+    arrival: u32,
     front: bool,
     close: bool,
 }
 
 impl State {
+    fn select(&mut self, label: &str) -> Option<String> {
+        if let Some(page) = self.pages.get_mut(label) {
+            page.marks.open();
+        }
+        self.front.replace(label.to_owned())
+    }
+
+    fn update_marks(&mut self, label: &str, update: impl FnOnce(&mut Marks, bool)) -> bool {
+        let back = self.front.as_deref() != Some(label) && self.row.iter().any(|tab| tab == label);
+        let Some(page) = self.pages.get_mut(label) else { return false };
+        let before = (page.marks.dot(), page.marks.arrival);
+        update(&mut page.marks, back);
+        before != (page.marks.dot(), page.marks.arrival)
+    }
+
     /// Put a page in the row, in the place of `from` or at the end. A page that is there keeps its place.
     /// Return false for a page that closed: a late answer can still ask for it.
     fn put(&mut self, label: &str, from: Option<&str>) -> bool {
@@ -104,7 +120,7 @@ impl State {
             let list = chooser == Some(label);
             // The window keeps the app's name while the list is in front. In the row it could be a project's.
             let name = if list { "Projects".to_owned() } else { page.title.clone() };
-            Some(Tab { label: label.clone(), name, dot: page.dot, front, close: !alone || !list })
+            Some(Tab { label: label.clone(), name, dot: page.marks.dot(), arrival: page.marks.arrival, front, close: !alone || !list })
         };
         self.row.iter().filter_map(tab).collect()
     }
@@ -141,7 +157,7 @@ fn turns(app: AppHandle) -> Sender<Turn> {
 pub(crate) fn add(app: &AppHandle, title: &str, builder: WebviewBuilder<Wry>, label: &str) -> tauri::Result<Webview> {
     let window = window::get(app)?;
     // The page can call a command before `add_child` returns.
-    app.state::<Tabs>().state().pages.insert(label.to_owned(), Page { title: title.to_owned(), dot: None });
+    app.state::<Tabs>().state().pages.insert(label.to_owned(), Page { title: title.to_owned(), marks: Marks::default() });
     let size = area(&window)?;
     let view = window.add_child(builder, PhysicalPosition::new(AWAY, 0), size);
     match view {
@@ -313,7 +329,7 @@ fn leave(page: &Webview, gone: fn(&Webview)) {
 fn select(page: &Webview) {
     let app = page.app_handle();
     let Some(window) = app.get_window(window::LABEL) else { return };
-    let before = app.state::<Tabs>().state().front.replace(page.label().to_owned());
+    let before = app.state::<Tabs>().state().select(page.label());
     if let Err(error) = place(page, &window) {
         eprintln!("Could not place a Collab page: {error}");
     }
@@ -448,14 +464,40 @@ fn name_window(window: &Window, title: &str) {
     }
 }
 
-pub(crate) fn mark(page: &Webview, dot: Option<Dot>) {
-    on_main(page, move |page| {
-        let app = page.app_handle();
-        let changed = app.state::<Tabs>().state().pages.get_mut(page.label()).is_some_and(|page| std::mem::replace(&mut page.dot, dot) != dot);
-        if changed {
-            draw(app);
-        }
-    });
+fn update_marks(page: &Webview, update: impl FnOnce(&mut Marks, bool)) {
+    let changed = page.state::<Tabs>().state().update_marks(page.label(), update);
+    if changed {
+        draw(page.app_handle());
+    }
+}
+
+pub(crate) fn local_status(page: &Webview, working: bool, waiting: &[Waiting]) {
+    update_marks(page, |marks, back| marks.local(back, working, waiting));
+}
+
+pub(crate) fn task_finished(page: &Webview) {
+    update_marks(page, Marks::finish);
+}
+
+pub(crate) fn reset_marks(page: &Webview) {
+    on_main(page, |page| update_marks(page, |marks, _| marks.reset()));
+}
+
+pub(crate) fn remote_notice(page: &Webview) {
+    if page.label().starts_with(ADDRESS) {
+        update_marks(page, Marks::remote);
+    }
+}
+
+pub(crate) fn remote_lost(page: &Webview) {
+    on_main(page, |page| update_marks(page, |marks, _| marks.disconnect()));
+}
+
+fn show_row(app: &AppHandle, visible: bool) {
+    let old = std::mem::replace(&mut app.state::<Tabs>().state().visible, visible);
+    if old != visible {
+        draw(app);
+    }
 }
 
 /// Whether the person can see the page, unless another window covers it.
@@ -481,22 +523,24 @@ fn on_main(page: &Webview, act: impl FnOnce(&Webview) + Send + 'static) {
 
 fn draw(app: &AppHandle) {
     let Some(row) = app.get_webview(ROW) else { return };
-    let tabs = tabs(app);
+    let contents = contents(app);
     {
         let shared = app.state::<Tabs>();
         let mut state = shared.state();
-        if state.drawn == tabs {
+        if state.drawn == contents {
             return;
         }
-        state.drawn.clone_from(&tabs);
+        state.drawn.clone_from(&contents);
     }
     // A row that still loads asks for the list itself.
-    let _ = row.eval(format!("window.collabTabs?.({})", serde_json::json!(tabs)));
+    let _ = row.eval(format!("window.collabTabs?.({})", serde_json::json!(contents)));
 }
 
-fn tabs(app: &AppHandle) -> Vec<Tab> {
+fn contents(app: &AppHandle) -> Row {
     let chooser = app.try_state::<Projects>().and_then(|projects| projects.chooser(app));
-    app.state::<Tabs>().state().tabs(chooser.as_ref().map(Webview::label))
+    let tabs = app.state::<Tabs>();
+    let state = tabs.state();
+    Row { rows: state.tabs(chooser.as_ref().map(Webview::label)), visible: state.visible }
 }
 
 fn add_row(window: &Window, config: &WindowConfig) -> tauri::Result<Webview> {
@@ -541,7 +585,7 @@ fn is_row(label: &str, url: Option<&Url>) -> bool {
 #[tauri::command]
 pub(crate) fn tab_list(window: Webview) -> Result<serde_json::Value, &'static str> {
     authorize(&window)?;
-    Ok(serde_json::json!(tabs(window.app_handle())))
+    Ok(serde_json::json!(contents(window.app_handle())))
 }
 
 /// The row can still draw a tab that is gone, so an unknown label does nothing.
@@ -580,7 +624,7 @@ mod tests {
     use super::*;
 
     fn state(row: &[&str], front: &str) -> State {
-        let page = |label: &&str| ((*label).to_owned(), Page { title: label.to_uppercase(), dot: None });
+        let page = |label: &&str| ((*label).to_owned(), Page { title: label.to_uppercase(), marks: Marks::default() });
         State {
             pages: row.iter().map(page).collect(),
             row: row.iter().map(|label| (*label).to_owned()).collect(),

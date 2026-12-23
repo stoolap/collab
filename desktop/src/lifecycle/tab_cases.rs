@@ -1,6 +1,7 @@
 //! The one window: its row of tabs, and what each close does.
 //! The projects have no process here: the case ends them itself.
 
+use crate::notices::Notifications;
 use collab::app::{StatusEvent, WaitKind, Waiting};
 
 use super::address_cases::{addresses, enter, opened, page, run, site};
@@ -173,7 +174,7 @@ fn the_row_keeps_its_page_and_its_buttons_and_opens_no_menu() {
         let row = row(app);
         // A redraw between the press and the release must not take the button away.
         row.eval("window.kept = [...document.querySelectorAll('.tab')]").unwrap();
-        tabs::mark(&orders, Some(Dot::Working));
+        tabs::local_status(&orders, true, &[]);
         row_shows(app, "row-kept", "document.querySelector('[data-dot=working]') && kept.every((tab, i) => tab === document.querySelectorAll('.tab')[i])");
         // Only the main button acts, and `✕` waits for the release.
         row.eval(format!(
@@ -194,6 +195,81 @@ fn the_row_keeps_its_page_and_its_buttons_and_opens_no_menu() {
         row_shows(app, "row-still-here", "FRONT === 'orders'");
         assert!(orders.is_front() && !warning_dialog(app, None));
         app.state::<Projects>().release(&orders);
+        app.exit(0);
+    });
+}
+
+#[test]
+fn the_row_plays_each_visible_arrival_once() {
+    run("lifecycle::tests::tab_cases::the_row_plays_each_visible_arrival_once", 0, |app, start| {
+        page_shows(start, "arrivals-start", "!document.getElementById('project-empty').hidden");
+        row_shows(app, "arrivals-row", "typeof window.collabTabs === 'function' && !document.hidden");
+        row(app)
+            .eval(
+                r#"(() => {
+                    const check = (condition, reason) => { if (!condition) throw new Error(reason); };
+                    const row = (label, front = false, dot = null, arrival = 0) => ({ label, name: label, front, dot, arrival, close: true });
+                    const alpha = row('alpha', true, 'working'), beta = row('beta', false, 'waiting', 1);
+                    const gamma = row('gamma', false, 'working'), delta = row('delta', false, 'finished', 1);
+                    const draw = (rows, visible = true) => window.collabTabs({ rows, visible });
+                    const element = name => [...document.querySelectorAll('.tab')].find(tab => tab.querySelector('.tab-name').textContent === name);
+                    const motion = tab => getComputedStyle(tab.querySelector('.tab-dot')).animationName;
+                    const finish = tab => tab.querySelector('.tab-dot').dispatchEvent(new AnimationEvent('animationend', { animationName: 'tab-pop' }));
+                    window.arrivals = false;
+                    try {
+                        drawn = false;
+                        draw([alpha, beta, gamma]);
+                        check(!document.querySelector('[data-arrival]'), 'first draw');
+                        check(motion(element('alpha')) === 'none' && motion(element('gamma')) === 'tab-breathe', 'working in front and in back');
+                        check(getComputedStyle(element('gamma').querySelector('.tab-dot')).animationTimingFunction === 'steps(7)', 'working steps');
+                        const more = { ...beta, arrival: 2 };
+                        draw([alpha, more, gamma]);
+                        check(element('beta').dataset.arrival === 'waiting' && motion(element('beta')) === 'tab-pop', 'new wait');
+                        const firstPop = element('beta').querySelector('.tab-dot').getAnimations().find(animation => animation.animationName === 'tab-pop');
+                        const renamed = { ...more, name: 'renamed' };
+                        draw([alpha, renamed, gamma]);
+                        check(element('renamed').querySelector('.tab-dot').getAnimations().includes(firstPop), 'rename with the effect in progress');
+                        draw([renamed, gamma, alpha]);
+                        check(!element('renamed').hasAttribute('data-arrival'), 'reorder with the effect in progress');
+                        finish(element('renamed'));
+                        draw([alpha, renamed, gamma, delta]);
+                        check(!document.querySelector('[data-arrival]'), 'new tab');
+                        draw([delta, gamma, renamed, alpha]);
+                        check(!document.querySelector('[data-arrival]'), 'reorder');
+                        draw([delta, gamma, { ...renamed, front: true }, { ...alpha, front: false, arrival: 1 }]);
+                        check(!document.querySelector('[data-arrival]'), 'open another tab');
+                        const unseen = { ...delta, arrival: 2 };
+                        draw([row('alpha', true), unseen, gamma], false);
+                        check(!document.querySelector('[data-arrival]') && motion(element('gamma')) === 'none', 'hidden window');
+                        draw([row('alpha', true), unseen, gamma]);
+                        check(!document.querySelector('[data-arrival]'), 'show after a hidden arrival');
+                        const done = { ...unseen, arrival: 3 };
+                        draw([row('alpha', true), done, gamma]);
+                        check(element('delta').dataset.arrival === 'finished', 'new finish');
+                        draw([{ ...done, front: true, arrival: 4 }, row('alpha'), gamma]);
+                        check(!document.querySelector('[data-arrival]'), 'front arrival');
+                        draw([row('alpha', true), { ...done, arrival: 4 }, gamma]);
+                        check(!document.querySelector('[data-arrival]'), 'already seen in front');
+                        const kept = { ...done, dot: 'waiting', arrival: 5 };
+                        draw([row('alpha', true), kept, gamma]);
+                        check(element('delta').dataset.arrival === 'waiting', 'waiting before kept finish');
+                        draw([row('alpha', true), { ...kept, dot: 'finished' }, gamma]);
+                        check(!document.querySelector('[data-arrival]'), 'uncovered finish');
+                        check(!document.querySelector('[style]'), 'no inline styles');
+                        location.hash = 'arrivals-ok';
+                    } catch (error) {
+                        location.hash = 'arrivals-' + encodeURIComponent(error.message);
+                    }
+                })()"#,
+            )
+            .unwrap();
+        let webview = row(app);
+        let mut result = String::new();
+        until(|| {
+            result = webview.url().unwrap().fragment().unwrap_or_default().to_owned();
+            result.starts_with("arrivals-") && result != "arrivals-row"
+        });
+        assert_eq!(result, "arrivals-ok");
         app.exit(0);
     });
 }
@@ -223,8 +299,8 @@ fn the_row_shows_the_state_of_each_project_and_ten_tabs_fit() {
         let (orders, orders_life) = project(app, "orders");
         let (website, _) = project(app, "website");
         let dot = |name: &str| format!("({})", tab(name, ".tab-dot"));
-        tabs::mark(&orders, Some(Dot::Waiting));
-        tabs::mark(&website, Some(Dot::Working));
+        tabs::local_status(&orders, false, &[Waiting { kind: WaitKind::Question, key: 1, member: "alice".into(), text: "Fixture".into() }]);
+        tabs::local_status(&website, true, &[]);
         let marked = format!(
             "{}.dataset.dot === 'waiting' && {}.dataset.dot === 'working' && {}.hidden && {}.getAttribute('aria-label') === 'orders, waiting for you'",
             dot("orders"),
@@ -493,6 +569,22 @@ fn a_page_of_the_app_or_of_a_group_gets_no_command_of_the_row() {
         enter(start, &site(page));
         let remote = opened(app);
         until(|| list(app).is_none());
+        tabs::raise(&orders);
+        until(|| orders.is_front());
+        let target = remote.clone();
+        on_main(app, move |app| {
+            Notifications::page(app, target.label(), "fixture", &Url::parse("collab-notice://working/?title=not-a-request").unwrap());
+        });
+        row_shows(app, "remote-no-other-state", "!document.querySelector('[data-dot]:not([hidden])')");
+        let target = remote.clone();
+        on_main(app, move |app| {
+            Notifications::page(app, target.label(), "fixture", &Url::parse("collab-notice://show/?title=private-text&dot=finished&label=orders").unwrap());
+        });
+        row_shows(
+            app,
+            "remote-notice-only",
+            "document.querySelectorAll('[data-dot=notice]').length === 1 && !document.querySelector('[data-dot=working], [data-dot=finished]') && !document.body.innerHTML.includes('private-text')",
+        );
         for page in [&orders, &remote] {
             tabs::raise(page);
             for command in ["tab_list", "tab_show", "tab_close", "tab_new", "plugin:window|start_dragging", "plugin:window|set_theme", "plugin:window|close"] {
@@ -505,6 +597,7 @@ fn a_page_of_the_app_or_of_a_group_gets_no_command_of_the_row() {
                 page_shows(page, &marker, &format!("window.answer === '{marker}'"));
             }
         }
+        row_shows(app, "remote-notice-read", "!document.querySelector('[data-dot=notice]')");
         assert!(list(app).is_none() && orders.is_visible().unwrap());
         // A press on a tab that is gone does nothing.
         row(app).eval("window.__TAURI_INTERNALS__.invoke('tab_close', { label: 'project-gone' })").unwrap();

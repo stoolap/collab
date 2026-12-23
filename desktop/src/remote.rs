@@ -439,7 +439,7 @@ fn ended(app: &AppHandle, label: &str) {
     crate::notices::Notifications::projects_changed(app);
     let _ = window.eval(CUT);
     tabs::retitle(&window, &format!("{title} (Disconnected)"));
-    tabs::mark(&window, Some(tabs::Dot::Lost));
+    tabs::remote_lost(&window);
     if unsaved::unsaved(vec![window.clone()]).is_empty() {
         lose(app, &window);
     } else {

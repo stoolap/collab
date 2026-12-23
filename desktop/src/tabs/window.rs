@@ -225,6 +225,8 @@ fn reveal(app: &AppHandle, focus: bool) {
     }
     if let Err(error) = show_with(&window, focus) {
         eprintln!("Could not show the Collab window: {error}");
+    } else {
+        super::show_row(app, true);
     }
 }
 
@@ -282,6 +284,7 @@ fn conceal(app: &AppHandle) {
         return;
     }
     app.state::<Tabs>().window.hidden.store(true, Ordering::Relaxed);
+    super::show_row(app, false);
     super::pages(app).iter().for_each(|page| transport::suspend(page, true));
 }
 

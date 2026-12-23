@@ -1,10 +1,25 @@
 // The row only draws what the app sends. No project page gets this list.
 const list = document.getElementById("tabs");
 const invoke = (command, args) => window.__TAURI_INTERNALS__.invoke(command, args).catch(console.error);
-const STATES = { waiting: "waiting for you", working: "working", lost: "disconnected" };
+const STATES = { waiting: "waiting for you", finished: "task finished", working: "working", notice: "new notification", lost: "disconnected" };
 /** The elements of each tab, by its label. A tab keeps them, so a redraw cannot end a press. */
 const shown = new Map();
 let drawn = false;
+let visible = false;
+const still = matchMedia("(prefers-reduced-motion: reduce), (forced-colors: active)");
+
+function stopArrivals() {
+  for (const { tab } of shown.values()) tab.removeAttribute("data-arrival");
+}
+
+function showMotion() {
+  const moving = visible && !document.hidden;
+  document.body.toggleAttribute("data-visible", moving);
+  if (!moving || still.matches) stopArrivals();
+}
+
+document.addEventListener("visibilitychange", showMotion);
+still.addEventListener("change", showMotion);
 
 /** A press acts at once and keeps the keyboard in the project's page. The keyboard sends only a click. */
 function onPress(button, act) {
@@ -30,11 +45,18 @@ function makeTab(label) {
   // As in a browser, a close waits for the release on the same button.
   close.addEventListener("mousedown", event => event.preventDefault());
   close.addEventListener("click", () => invoke("tab_close", { label }));
-  return { tab, open, dot, name, close };
+  dot.addEventListener("animationend", event => {
+    if (event.animationName === "tab-pop") tab.removeAttribute("data-arrival");
+  });
+  return { tab, open, dot, name, close, arrival: undefined };
 }
 
-window.collabTabs = rows => {
+window.collabTabs = snapshot => {
+  const { rows } = snapshot;
+  const canArrive = drawn && visible && snapshot.visible && !document.hidden && !still.matches;
   drawn = true;
+  visible = snapshot.visible;
+  showMotion();
   const labels = new Set(rows.map(row => row.label));
   for (const [label, { tab }] of shown) {
     if (labels.has(label)) continue;
@@ -45,19 +67,38 @@ window.collabTabs = rows => {
     let parts = shown.get(row.label);
     if (!parts) shown.set(row.label, parts = makeTab(row.label));
     const { tab, open, dot, name, close } = parts;
-    if (list.children[index] !== tab) list.insertBefore(tab, list.children[index] ?? null);
+    if (list.children[index] !== tab) {
+      // Moving a node can restart its CSS animation. Treat its arrival as seen.
+      tab.removeAttribute("data-arrival");
+      list.insertBefore(tab, list.children[index] ?? null);
+    }
     tab.toggleAttribute("data-front", row.front);
     open.setAttribute("aria-selected", String(row.front));
-    open.setAttribute("aria-label", row.dot ? `${row.name}, ${STATES[row.dot]}` : row.name);
-    open.title = name.textContent = row.name;
+    const label = row.dot ? `${row.name}, ${STATES[row.dot]}` : row.name;
+    open.setAttribute("aria-label", label);
+    open.title = label;
+    name.textContent = row.name;
     dot.hidden = !row.dot;
     dot.dataset.dot = row.dot ?? "";
     close.hidden = !row.front || !row.close;
     close.setAttribute("aria-label", `Close ${row.name}`);
+    const news = row.dot === "waiting" || row.dot === "finished" || row.dot === "notice";
+    if (row.front || !news || tab.dataset.arrival !== row.dot) {
+      tab.removeAttribute("data-arrival");
+    }
+    if (canArrive && !row.front && news && parts.arrival !== undefined && row.arrival !== parts.arrival) {
+      if (tab.hasAttribute("data-arrival")) {
+        tab.removeAttribute("data-arrival");
+        // Finish the style change before starting a new arrival of the same colour.
+        void tab.offsetWidth;
+      }
+      tab.dataset.arrival = row.dot;
+    }
+    parts.arrival = row.arrival;
     if (row.front) tab.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   });
 };
 
 onPress(document.getElementById("new-tab"), () => invoke("tab_new"));
 // The app can draw a newer list before this answer comes.
-invoke("tab_list").then(rows => { if (!drawn && rows) window.collabTabs(rows); });
+invoke("tab_list").then(snapshot => { if (!drawn && snapshot) window.collabTabs(snapshot); });

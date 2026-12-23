@@ -102,6 +102,9 @@ impl Notifications {
             let focused = tabs::in_front(&window);
             let changes = state.notices.lock().unwrap_or_else(PoisonError::into_inner).page(label, site, focused, Instant::now(), request);
             shown = !changes.show.is_empty();
+            if shown {
+                tabs::remote_notice(&window);
+            }
             state.apply(app, changes);
         }
         // The page sends its next request only after this answer. Never put text of the page in this script.

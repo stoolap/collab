@@ -18,8 +18,7 @@ use crate::notices::Notifications;
 use crate::projects::resolve;
 use crate::projects::{HideWarning, Projects};
 use crate::recent::{Active, Status};
-use crate::tabs::{self, Dot};
-use crate::{transport, unsaved};
+use crate::{tabs, transport, unsaved};
 
 mod child;
 
@@ -374,8 +373,9 @@ impl Lifecycle {
             // A finished task brings no status, so it has no name to read.
             if event == StatusEvent::Changed {
                 projects.rename(&target, status.name);
-                let working = (!status.working.is_empty()).then_some(Dot::Working);
-                tabs::mark(&target, if status.waiting.is_empty() { working } else { Some(Dot::Waiting) });
+                tabs::local_status(&target, !status.working.is_empty(), &status.waiting);
+            } else {
+                tabs::task_finished(&target);
             }
             if target.try_state::<Notifications>().is_some()
                 && let Some(name) = projects.project_name(target.label())
@@ -439,7 +439,7 @@ fn signal_stop(window: &Webview, worker: Option<Arc<child::Signal>>) {
 
 /// The project's process ends or starts again: nothing works or waits in it.
 fn retire_notices(window: &Webview) {
-    tabs::mark(window, None);
+    tabs::reset_marks(window);
     if window.try_state::<Notifications>().is_some() {
         let target = window.clone();
         let _ = window.run_on_main_thread(move || Notifications::retire(target.app_handle(), target.label()));

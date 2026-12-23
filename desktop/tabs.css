@@ -45,6 +45,7 @@
   font-weight: var(--theme-semibold);
 }
 .tab > [role="tab"] {
+  position: relative;
   display: flex;
   align-items: center;
   gap: var(--theme-space-8);
@@ -55,11 +56,47 @@
   border-radius: 8px 8px 0 0;
   text-align: start;
 }
-.tab-dot { flex: none; box-sizing: border-box; width: 7px; height: 7px; border-radius: 50%; }
-.tab-dot[data-dot="working"] { background: var(--theme-accent); }
-.tab-dot[data-dot="waiting"] { background: var(--theme-warning); }
+.tab-dot { position: relative; flex: none; box-sizing: border-box; width: 8px; height: 8px; border-radius: 50%; background: var(--mark); }
+.tab-dot[data-dot="working"] { --mark: var(--theme-accent); }
+.tab-dot:is([data-dot="waiting"], [data-dot="notice"]), .tab:is([data-arrival="waiting"], [data-arrival="notice"]) { --mark: var(--theme-warning); }
+.tab-dot[data-dot="finished"], .tab[data-arrival="finished"] { --mark: var(--theme-success); }
 .tab-dot[data-dot="lost"] { border: 1px solid var(--theme-muted); }
-.tab-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tab-name { position: relative; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (prefers-reduced-motion: no-preference) {
+  .tab-row[data-visible] .tab:not([data-front]) .tab-dot[data-dot="working"] { animation: tab-breathe 1.8s steps(7) infinite; }
+}
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .tab-row[data-visible] .tab:not([data-front])[data-arrival] > [role="tab"]::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    background: linear-gradient(90deg, color-mix(in srgb, var(--mark) 34%, transparent), color-mix(in srgb, var(--mark) 14%, transparent) 60%, color-mix(in srgb, var(--mark) 6%, transparent));
+    animation: tab-wash .9s cubic-bezier(.2,.7,.2,1) both;
+  }
+  .tab-row[data-visible] .tab:not([data-front])[data-arrival] .tab-dot { animation: tab-pop .9s cubic-bezier(.2,.7,.2,1) both; }
+  .tab-row[data-visible] .tab:not([data-front])[data-arrival] .tab-dot::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border: 1.5px solid var(--mark);
+    border-radius: 50%;
+    pointer-events: none;
+    animation: tab-ring .9s cubic-bezier(.2,.7,.2,1) both;
+  }
+}
+@keyframes tab-breathe { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+@keyframes tab-wash { 0%, 100% { opacity: 0; } 14%, 40% { opacity: 1; } }
+@keyframes tab-pop { 0% { transform: scale(.5); } 24% { transform: scale(1.4); } 48%, 100% { transform: scale(1); } }
+@keyframes tab-ring { 0% { transform: scale(1); opacity: .8; } 75%, 100% { transform: scale(3.4); opacity: 0; } }
+@media (forced-colors: active) {
+  .tab-dot { forced-color-adjust: none; }
+  .tab-dot[data-dot="working"] { --mark: LinkText; }
+  .tab-dot:is([data-dot="waiting"], [data-dot="notice"]) { --mark: Highlight; }
+  .tab-dot[data-dot="finished"] { --mark: CanvasText; }
+  .tab-dot[data-dot="lost"] { border-color: GrayText; }
+}
 .tab-row :is(.tab-close, #new-tab) {
   flex: none;
   display: grid;
