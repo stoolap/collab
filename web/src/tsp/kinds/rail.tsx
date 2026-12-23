@@ -82,6 +82,11 @@ function clipRail(rail: HTMLElement, start: number, end: number) {
   motion.onfinish = () => delete rail.dataset.moving;
   return motion;
 }
+// The shadow keeps to the edge that the clip shows, and fades as the rail nears its closed width.
+function slideShade(shade: HTMLElement, start: number, end: number) {
+  const at = (width: number) => ({ transform: `translateX(${width - open}px)`, opacity: (width - closed) / (open - closed), visibility: "visible" });
+  return shade.animate([at(start), at(end)], sheetTiming(shade, "slide"));
+}
 const animates = (el: HTMLElement | null | undefined): el is HTMLElement => !!el && typeof el.animate === "function" && !reduceSheetMotion(el);
 
 export function useRailWidth(surface: RefObject<HTMLElement | null>, storageKey?: string) {
@@ -144,7 +149,7 @@ export function useRailWidth(surface: RefObject<HTMLElement | null>, storageKey?
 // stored choice stays. A press before the delay ends, a held button or touch opens nothing; the toggle pins it.
 const peekDelay = 1000, leaveDelay = 200;
 function usePeek(expanded: boolean) {
-  const nav = useRef<HTMLElement>(null);
+  const nav = useRef<HTMLElement>(null), shade = useRef<HTMLDivElement>(null);
   const [peek, setPeek] = useState(false);
   const timer = useRef<number>(undefined);
   const from = useRef<number>(undefined);
@@ -166,19 +171,21 @@ function usePeek(expanded: boolean) {
   useLayoutEffect(() => {
     const rail = nav.current, start = from.current;
     from.current = undefined;
-    if (!rail || start === undefined) return;
-    const motion = clipRail(rail, start, shown ? open : closed);
+    if (!rail || !shade.current || start === undefined) return;
+    const end = shown ? open : closed;
+    const moving = [clipRail(rail, start, end), slideShade(shade.current, start, end)];
     return () => {
-      motion.cancel();
+      moving.forEach(motion => motion.cancel());
       delete rail.dataset.moving;
     };
-  }, [shown]);
+    // The toggle's own motion takes over from a peek that still closes.
+  }, [shown, expanded]);
   // Project files is a portal from a rail item. Use DOM boundaries, not React ancestry.
   const crossesRail = (event: ReactPointerEvent) => {
     const contains = (target: EventTarget | null) => target instanceof Node && event.currentTarget.contains(target);
     return contains(event.target) && !contains(event.relatedTarget);
   };
-  return { nav, peek: shown, events: {
+  return { nav, shade, peek: shown, events: {
     onPointerOver(event: ReactPointerEvent) {
       if (!expanded && event.pointerType !== "touch" && !event.buttons && crossesRail(event)) later(shown ? undefined : peekDelay, true);
     },
@@ -194,15 +201,17 @@ export function Rail({ options, ids, item, version, expanded, canExpand, toggle 
   version?: string;
 }) {
   const tip = useId();
-  const { nav, peek, events } = usePeek(expanded);
+  const { nav, shade, peek, events } = usePeek(expanded);
   const { notificationSwitch: Notifications, themeSwitch: Theme } = options;
   const grouped = (group: Entry["group"]) => entries.filter(entry => entry.group === group).flatMap(entry => {
     const children = ids.filter(id => matches(entry, keyOf(options.extras, id))).map(item);
     return entry.key === "keys" ? [Notifications && <Notifications key="notifications" />, Theme && <Theme key="theme" />, ...children] : children;
   });
   const name = expanded ? "Collapse toolbar" : peek && canExpand ? "Keep toolbar open" : "Expand toolbar";
-  return <nav className="cb-rail" ref={nav} aria-label="Workspace tools" data-expanded={expanded || undefined} data-peek={peek || undefined}
-    style={{ "--cb-rail-open": `${open}px` } as CSSProperties} {...events}
+  const style = { "--cb-rail-open": `${open}px` } as CSSProperties;
+  return <><div className="cb-rail-shade" ref={shade} data-peek={peek || undefined} style={style} />
+  <nav className="cb-rail" ref={nav} aria-label="Workspace tools" data-expanded={expanded || undefined} data-peek={peek || undefined}
+    style={style} {...events}
     onKeyDown={event => { if (event.key === "Tab") event.stopPropagation(); }}>
     <div className="cb-rail-scroll">
       <div className="cb-rail-brand">
@@ -220,7 +229,7 @@ export function Rail({ options, ids, item, version, expanded, canExpand, toggle 
       <div className="cb-rail-status">{grouped("status")}</div>
       <div className="cb-rail-bottom">{grouped("bottom")}</div>
     </div>
-  </nav>;
+  </nav></>;
 }
 
 export function RailSegment({ attrs, node, element }: Pick<NodeView, "attrs" | "node"> & { element?: Ref<HTMLDivElement> }) {

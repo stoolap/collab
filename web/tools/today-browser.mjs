@@ -701,10 +701,32 @@ async function checkPeek(page, reader, shots) {
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await door.hover();
   await rail.and(page.locator("[data-peek][data-moving]")).waitFor();
-  assert.deepEqual(await reader.evaluate(el => Array.from(el.querySelectorAll(".cb-rail, .cb-main-area, .cb-dock"), part => part.getAnimations().length)), [1, 0, 0],
-    "a peek moves only the rail");
+  const moving = () => reader.evaluate(el => Array.from(el.querySelectorAll(".cb-rail-shade, .cb-rail, .cb-main-area, .cb-dock"), part => part.getAnimations().length));
+  assert.deepEqual(await moving(), [1, 1, 0, 0], "a peek moves only the rail and its shadow");
+  const shadow = () => reader.locator(".cb-rail-shade").evaluate(el => {
+    const { visibility, opacity } = getComputedStyle(el);
+    return { edge: el.getBoundingClientRect().right, seen: visibility === "visible" && +opacity > 0 };
+  });
+  const shadowFollows = async way => {
+    for (const part of [10, 4, 2]) {
+      const { rail: edge } = await railAt(reader, part), shade = await shadow();
+      assert.ok(shade.seen && Math.abs(shade.edge - edge) < 1, `the shadow keeps to the rail's edge at ${edge} px as it ${way}: ${JSON.stringify(shade)}`);
+    }
+    await reader.evaluate(el => el.getAnimations({ subtree: true }).filter(motion => motion.playState === "paused" && motion.effect.getComputedTiming().endTime !== Infinity)
+      .forEach(motion => motion.finish()));
+  };
+  await shadowFollows("opens");
+  await railWidth(rail, 232, false);
+  assert.deepEqual(await shadow(), { edge: 232, seen: true }, "the open peek has its shadow");
+  await away();
+  await rail.and(page.locator('[data-moving="close"]')).waitFor();
+  await shadowFollows("closes");
+  await railWidth(rail, 48);
+  assert.equal((await shadow()).seen, false, "the closed rail has no shadow");
+  await door.hover();
   await railWidth(rail, 232, false);
   await rail.getByRole("button", { name: "Keep toolbar open" }).click();
+  assert.equal((await shadow()).seen, false, "a pinned rail has no shadow");
   await railWidth(rail, 232);
   assert.equal(await peeking(), false);
   await reader.evaluate(el => Promise.all(el.getAnimations({ subtree: true }).filter(motion => motion.effect.getComputedTiming().endTime !== Infinity).map(motion => motion.finished)));
@@ -2096,7 +2118,7 @@ async function sameDoorInk(rail, where) {
 
 async function checkRailOrder(rail, project) {
   assert.deepEqual(await rail.locator(":is(.cb-rail-doors, .cb-rail-bottom) > .cb-rail-item > .cb-rail-label").allTextContents(),
-    [project, "Messages", "Tasks", "Members", "Branches", "Work Tape", "Usage", "Notifications", "Help"]);
+    [project, "Messages", "Tasks", "Members", "Branches", "Work Tape", "Usage", "Notifications", "Theme", "Help"]);
 }
 
 async function checkRailBrand(rail, project) {
