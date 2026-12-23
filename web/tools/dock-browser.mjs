@@ -47,7 +47,8 @@ export async function verifyDockMotion(base, shots, engine, browser) {
     window.readAboveDock = () => { view.scrollTop -= 700; view.dispatchEvent(new Event("scroll")); };
     window.dockSample = sample;
     window.startDockTrace = () => { trace = [sample(performance.now())]; frame = requestAnimationFrame(tick); };
-    window.stopDockTrace = () => { cancelAnimationFrame(frame); return trace; };
+    window.lastDockFrame = () => trace.at(-1);
+    window.stopDockTrace =() => { cancelAnimationFrame(frame); return trace; };
   }, records);
 
   if (shots) await mkdir(shots, { recursive: true });
@@ -55,6 +56,11 @@ export async function verifyDockMotion(base, shots, engine, browser) {
   const pip = page.locator(".cb-tray-pip").first();
   const editor = page.locator('[data-id="dock.line.ed"]');
   await pip.waitFor();
+  // On a busy computer the frames can be 250 ms apart: trace the changed dock, then 250 ms of its motion.
+  const settled = async folded => {
+    await page.waitForFunction(folded => window.lastDockFrame().folded === folded, folded, { timeout: 5000, polling: 50 });
+    await page.waitForTimeout(250);
+  };
   for (const following of [true, false]) {
     if (following) await shot("folded");
     else await page.evaluate(() => window.readAboveDock());
@@ -62,11 +68,11 @@ export async function verifyDockMotion(base, shots, engine, browser) {
     await page.evaluate(() => window.startDockTrace());
     await pip.click({ force: true });
     if (following) await shot("opening");
-    await page.waitForTimeout(250);
+    await settled(false);
     const opened = await page.evaluate(() => window.dockSample());
     if (following) await shot("open");
     await editor.click({ force: true });
-    await page.waitForTimeout(250);
+    await settled(true);
     const trace = await page.evaluate(() => window.stopDockTrace());
     if (following) await shot("refolded");
 

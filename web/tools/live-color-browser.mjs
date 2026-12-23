@@ -32,7 +32,8 @@ export async function verifyLiveColors(base, engine, browser, shots) {
     await form.waitFor();
     const check = async (connected, scheme) => {
       await page.emulateMedia({ colorScheme: scheme });
-      const colors = await page.evaluate(() => {
+      await painted(page);
+      const colors =await page.evaluate(() => {
         const root = document.documentElement, probe = document.createElement("span");
         probe.style.color = "var(--theme-docked-panel)";
         probe.style.backgroundColor = "var(--theme-page)";
@@ -114,9 +115,11 @@ async function verifyWindowTrim(page, engine, check, shots) {
   }
 }
 
+/** Lets the engine paint a theme change. Before that, WebKit can still compute the old theme's colors. */
+const painted = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+
 async function capture(page, path) {
-  // Let the engine paint the theme change before capturing the frame.
-  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await painted(page);
   await page.screenshot({ animations: "disabled", path });
 }
 
