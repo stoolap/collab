@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { parse } from "postcss";
-import { expect, test, vi } from "vitest";
+import { expect, test } from "vitest";
 import checklist from "../../fixtures/kinds/checklist.jsonl?raw";
 import { memberBar } from "../tsp/kinds/member-bar";
 import { fixture } from "./tsp-fixture";

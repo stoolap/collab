@@ -6,12 +6,14 @@ import registry from "../../registry.json";
 import { Surfaces } from "../engine/surfaces";
 import { parseRecording } from "../link/recording";
 import { rendererFamilies, roleFamilies, type Renderers } from "../tsp";
-import { commonProps, type Roles } from "../tsp/common";
+import type { Roles } from "../tsp/common";
+import { partProps } from "../tsp/parts";
 import { webReplayRoles, webRole, webRoleSelectors } from "../tsp/role-names";
 
 const root = new URL("../../fixtures/", import.meta.url);
 const dir = new URL("kinds/", root);
 const fixtures = readdirSync(dir).filter(name => name.endsWith(".jsonl")).map(name => name.slice(0, -".jsonl".length));
+const commonProps = ["grow", "shrink", "basis", "min", "max", "hidden", "tone", "role", "title", "aria", "key", "mark", "href", "class", "actions", ...partProps] as const;
 
 // A fixture of a documented role drawn over a kind: the tray is a `col`.
 const roleFixtures: Readonly<Record<string, string>> = { tray: "collab.view.tray", tape: "collab.view.tape", "tray-keyboard": "collab.view.tray", poll: "collab.view.poll", "member-sheet": "collab.view.member-details", tasks: "collab.view.tasks" };

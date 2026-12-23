@@ -1,6 +1,6 @@
 import type { ComponentType, CSSProperties, HTMLAttributes, KeyboardEvent, PointerEvent, ReactNode } from "react";
 import { object, type Node } from "../engine";
-import { partProps, partsFor } from "./parts";
+import { partsFor } from "./parts";
 
 export type EventBody = { ev: string; id?: string; [field: string]: unknown };
 export type NodeAttrs = HTMLAttributes<HTMLElement> & { "data-id": string; "data-role"?: string; "data-tone"?: string };
@@ -60,7 +60,6 @@ export type Renderers = Readonly<Record<string, Renderer>>;
 /** A role's props, on top of its kind's; with a `View`, the role draws its node instead of the kind. */
 export type Roles = Readonly<Record<string, Omit<Renderer, "View"> & { View?: Renderer["View"] }>>;
 
-export const commonProps = ["grow", "shrink", "basis", "min", "max", "hidden", "tone", "role", "title", "aria", "key", "mark", "href", "class", "actions", ...partProps] as const;
 const tones = ["neutral", "accent", "info", "success", "warning", "error", "pending", "muted", "user"];
 // These rendered Tern kinds use `title` as visible content, not a tooltip.
 const visibleTitles = new Set(["empty", "picker", "tool"]);

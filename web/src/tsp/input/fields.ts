@@ -193,7 +193,6 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
   const { program } = store;
   const own = () => root.getRootNode() as ShadowRoot | Document;
   const focused = () => { const node = store.focus ? store.node(store.focus) : undefined; return isField(node) ? node : undefined; };
-  const writable = () => { const node = focused(); return node && node.props.readonly !== true && store.canAct(node.id) ? node : undefined; };
   const picked = () => {
     const sel = (own() as Document).getSelection?.() ?? root.ownerDocument.getSelection();
     return sel && !sel.isCollapsed && root.contains(sel.anchorNode) ? sel.toString() : "";

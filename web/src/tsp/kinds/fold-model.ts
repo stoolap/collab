@@ -2,7 +2,7 @@ import type { Node } from "../../engine";
 import { number, text } from "../common";
 import { chatPart, liveThought } from "../parts";
 import { recordsMove } from "./diff";
-import { readThought, thoughtBodyId, thoughtLive, thoughtSection } from "./thought-model";
+import { readThought, thoughtBodyId, thoughtLive } from "./thought-model";
 import { toolIcon } from "./symbols";
 import { changeCount, preparingWrite, workActor } from "./work-meta";
 
