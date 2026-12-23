@@ -69,6 +69,10 @@ lock=$cache/locks/deps-$key
 exec 3>>"$lock"
 web_lock 3 shared
 if [ ! -d "$deps" ]; then
+    if [ "${COLLAB_WEB_DEPS_CACHED_ONLY:-}" = 1 ]; then
+        echo 'Web dependencies are not cached. Run sh web/check.sh from the repository root.' >&2
+        exit 1
+    fi
     # Serialize installation, not readers. Keep the shared lease while waiting so a
     # newly published directory cannot disappear between the recheck and first use.
     exec 5>>"$lock.install"

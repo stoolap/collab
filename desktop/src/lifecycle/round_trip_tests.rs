@@ -341,7 +341,7 @@ fn check_start_screen(app: &tauri::AppHandle, running: &Webview, dir: &Path) {
         "(() => {
             const probe = document.createElement('span');
             probe.style.backgroundColor = matchMedia('(prefers-reduced-transparency: reduce)').matches
-                ? 'var(--theme-docked-panel)' : 'var(--theme-native-frame)';
+                ? 'var(--theme-docked-panel)' : 'var(--projects-native-frame)';
             document.body.append(probe);
             const tint = getComputedStyle(probe).backgroundColor, clear = 'rgba(0, 0, 0, 0)';
             probe.remove();

@@ -237,9 +237,11 @@ fn backdrop_case(app: &tauri::AppHandle, start: &Webview) {
         start.eval(format!("{FULL} document.querySelector('{button}').click()")).unwrap();
         let open = format!("document.getElementById('{name}-dialog').open");
         screenshot(start, &format!("dialog-{name}"), &open);
-        for (mark, color) in
-            [("", "color-mix(in srgb, var(--theme-page) 60%, transparent)"), ("macos", "var(--theme-native-frame)"), ("windows", "var(--theme-native-frame)")]
-        {
+        for (mark, color) in [
+            ("", "color-mix(in srgb, var(--theme-page) 60%, transparent)"),
+            ("macos", "var(--projects-native-frame)"),
+            ("windows", "var(--projects-native-frame)"),
+        ] {
             let dims = format!(
                 "{open} && (() => {{
                     if ('{mark}') document.documentElement.dataset.windowBackdrop = '{mark}';

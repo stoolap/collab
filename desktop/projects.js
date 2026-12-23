@@ -1,38 +1,45 @@
 const { invoke, transformCallback } = window.__TAURI_INTERNALS__;
-const rows = document.getElementById("project-rows");
-const empty = document.getElementById("project-empty");
-const count = document.getElementById("projects-count");
-const error = document.getElementById("projects-error");
-const open = document.querySelector(".open-folder");
-const icon = document.getElementById("folder-icon").content;
-const quit = document.getElementById("quit-collab");
-const help = document.getElementById("start-help");
-const stopDialog = document.getElementById("stop-dialog");
-const addressDialog = document.getElementById("address-dialog");
-const addressForm = addressDialog.querySelector("form");
-const addressField = document.getElementById("address-field");
-const addressError = document.getElementById("address-error");
-const addressOpen = document.getElementById("address-open");
-const sshDialog = document.getElementById("ssh-dialog");
-const sshForm = sshDialog.querySelector("form");
-const sshHost = document.getElementById("ssh-host");
-const sshSecret = document.getElementById("ssh-secret");
-const sshError = document.getElementById("ssh-error");
-const sshNext = document.getElementById("ssh-next");
-const sshCancel = document.getElementById("ssh-cancel");
-const cliNotice = document.getElementById("terminal-cli");
-const cliHelp = document.getElementById("terminal-cli-help");
-const cliDetail = document.getElementById("terminal-cli-detail");
-const cliAction = document.getElementById("terminal-cli-action");
-const cliDismiss = document.getElementById("terminal-cli-dismiss");
-const cliShow = document.getElementById("terminal-cli-show");
-const updateCard = document.getElementById("desktop-update");
-const updateDetail = document.getElementById("update-detail");
-const updateButtons = Array.from(updateCard.querySelectorAll("[data-update]"));
+// The markup test checks that projects.html provides each of these required elements.
+/** @param {string} id */
+const element = id => /** @type {HTMLElement} */ (document.getElementById(id));
+const rows = element("project-rows");
+const empty = element("project-empty");
+const count = element("projects-count");
+const error = element("projects-error");
+const open = /** @type {HTMLButtonElement} */ (document.querySelector(".open-folder"));
+const icon = /** @type {HTMLTemplateElement} */ (element("folder-icon")).content;
+const quit = element("quit-collab");
+const help = element("start-help");
+const stopDialog = /** @type {HTMLDialogElement} */ (element("stop-dialog"));
+const addressDialog = /** @type {HTMLDialogElement} */ (element("address-dialog"));
+const addressForm = /** @type {HTMLFormElement} */ (addressDialog.querySelector("form"));
+const addressField = /** @type {HTMLInputElement} */ (element("address-field"));
+const addressError = element("address-error");
+const addressOpen = /** @type {HTMLButtonElement} */ (element("address-open"));
+const sshDialog = /** @type {HTMLDialogElement} */ (element("ssh-dialog"));
+const sshForm = /** @type {HTMLFormElement} */ (sshDialog.querySelector("form"));
+const sshHost = /** @type {HTMLInputElement} */ (element("ssh-host"));
+const sshSecret = /** @type {HTMLInputElement} */ (element("ssh-secret"));
+const sshError = element("ssh-error");
+const sshNext = element("ssh-next");
+const sshCancel = element("ssh-cancel");
+const cliNotice = element("terminal-cli");
+const cliHelp = element("terminal-cli-help");
+const cliDetail = element("terminal-cli-detail");
+const cliAction = /** @type {HTMLButtonElement} */ (element("terminal-cli-action"));
+const cliDismiss = element("terminal-cli-dismiss");
+const cliShow = element("terminal-cli-show");
+const updateCard = element("desktop-update");
+const updateDetail = element("update-detail");
+const updateButtons = Array.from(/** @type {NodeListOf<HTMLButtonElement>} */ (updateCard.querySelectorAll("[data-update]")));
+/** @param {HTMLButtonElement} button */
+const updateAction = button => /** @type {UpdateAction} */ (button.dataset.update);
 const cliPreference = "collab.desktop.dismissed-cli";
 const cliActions = { undo: "Undo", set_up: "Set up again" };
+/** @type {CliCard | null | undefined} */
 let cli;
 let cliAsked = false;
+/** @type {string | null | undefined} */
 let dismissedCli;
 try { dismissedCli = localStorage.getItem(cliPreference); } catch { /* The notice still works in this window. */ }
 const states = {
@@ -47,8 +54,9 @@ const computer = "M3 5h18v11H3zM9 20h6m-3-4v4";
 const globe ="M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM2 12h20M12 2c5 5.5 5 14.5 0 20M12 2c-5 5.5-5 14.5 0 20";
 let busy = false;
 let dirty = false;
-const updates = `__CHANNEL__:${transformCallback(message => { if (!message.end) requestRefresh(); })}`;
+const updates = `__CHANNEL__:${transformCallback(/** @param {ChannelMessage<null>} message */ message => { if (!message.end) requestRefresh(); })}`;
 
+/** @template {keyof HTMLElementTagNameMap} K @param {K} tag @param {string} className */
 function node(tag, className, text = "") {
   const element = document.createElement(tag);
   element.className = className;
@@ -57,10 +65,12 @@ function node(tag, className, text = "") {
 }
 
 // The words between two backticks are code. The rest shows as it is.
+/** @param {string} text */
 function coded(text) {
   return text.split(/`([^`]+)`/).map((part, i) => i % 2 ? node("code", "", part) : part);
 }
 
+/** @param {string} outline */
 function lineIcon(outline) {
   const ns = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(ns, "svg");
@@ -72,6 +82,7 @@ function lineIcon(outline) {
   return svg;
 }
 
+/** @param {RecentProject} project */
 function item({ id, name, path, state, status: text, can_stop }) {
   const missing = state === "missing";
   const li = document.createElement("li");
@@ -89,7 +100,7 @@ function item({ id, name, path, state, status: text, can_stop }) {
     remove.addEventListener("click", () => act("recent_remove", { id }, true));
     row.append(remove);
   } else {
-    row.type = "button";
+    (/** @type {HTMLButtonElement} */ (row)).type = "button";
     row.addEventListener("click", () => act("recent_open", { id }));
     const arrow = node("span", "project-arrow");
     arrow.append(lineIcon(forward));
@@ -103,7 +114,7 @@ function item({ id, name, path, state, status: text, can_stop }) {
     stop.addEventListener("click", () => {
       stopDialog.dataset.id = id;
       stopDialog.returnValue = "cancel";
-      document.getElementById("stop-title").textContent = `Stop ${name}?`;
+      element("stop-title").textContent = `Stop ${name}?`;
       stopDialog.showModal();
     });
     li.append(stop);
@@ -111,6 +122,7 @@ function item({ id, name, path, state, status: text, can_stop }) {
   return li;
 }
 
+/** @param {string} address */
 function addressItem(address) {
   const li = document.createElement("li");
   const row = node("button", "project-row");
@@ -135,6 +147,7 @@ function addressItem(address) {
   return li;
 }
 
+/** @param {string} name @param {string} detail */
 function identity(name, detail) {
   const element = node("span", "project-identity");
   const label = node("span", "project-name", name);
@@ -145,6 +158,7 @@ function identity(name, detail) {
   return element;
 }
 
+/** @param {SshPlace} place */
 function hostItem({ host, folder }) {
   const li = document.createElement("li");
   const row = node("button", "project-row");
@@ -163,10 +177,11 @@ function hostItem({ host, folder }) {
   return li;
 }
 
+/** @param {RecentList["update"]} update */
 function renderUpdate(update) {
   const active = document.activeElement;
   updateCard.hidden = !update || update.status === "disabled";
-  if (updateCard.hidden) return;
+  if (!update || update.status === "disabled") return;
   const release = update.version ? `Collab ${update.version}` : "Collab";
   const messages = {
     idle: "Check whether a new version of Collab is available.",
@@ -183,8 +198,8 @@ function renderUpdate(update) {
   };
   const message = messages[update.status];
   if (updateDetail.textContent !== message) updateDetail.textContent = message;
-  for (const button of updateButtons) button.hidden = !update.actions.includes(button.dataset.update);
-  if (updateButtons.includes(active) && active.hidden) {
+  for (const button of updateButtons) button.hidden = !update.actions.includes(updateAction(button));
+  if (updateButtons.find(button => button === active)?.hidden) {
     (updateButtons.find(button => !button.hidden) ?? open).focus();
   }
 }
@@ -193,9 +208,9 @@ function renderUpdate(update) {
 function renderCli() {
   cliNotice.hidden = !cli || !(cliAsked || (cli.key && cli.key !== dismissedCli));
   cliShow.hidden = !cli || !cliNotice.hidden;
-  if (cliNotice.hidden) return;
-  document.getElementById("terminal-cli-title").textContent = cli.title;
-  const lines = document.getElementById("terminal-cli-lines");
+  if (!cli || cliNotice.hidden) return;
+  element("terminal-cli-title").textContent = cli.title;
+  const lines = element("terminal-cli-lines");
   const text = cli.lines.join("\n");
   // The window reads a changed text aloud, so keep an equal one.
   if (lines.dataset.text !== text) {
@@ -206,11 +221,11 @@ function renderCli() {
       return p;
     }));
   }
-  const code = document.getElementById("terminal-cli-code");
+  const code = element("terminal-cli-code");
   code.hidden = !cli.code;
   code.textContent = cli.code ?? "";
   cliAction.hidden = !cli.action;
-  cliAction.textContent = cliActions[cli.action] ?? "";
+  cliAction.textContent = cli.action ? cliActions[cli.action] : "";
   cliHelp.hidden = !cli.detail;
   cliDetail.textContent = cli.detail ?? "";
   if (!cli.detail) cliDetail.hidden = true;
@@ -222,25 +237,25 @@ async function refresh() {
   cli = terminal_cli;
   renderCli();
   rows.replaceChildren(...projects.map(item));
-  document.getElementById("app-version").textContent = `v${version}`;
+  element("app-version").textContent = `v${version}`;
   quit.hidden = !show_quit;
   help.hidden = !show_help;
   rows.hidden = projects.length === 0;
   empty.hidden = !rows.hidden;
   count.hidden = rows.hidden;
   count.textContent = `${projects.length} ${projects.length === 1 ? "project" : "projects"}`;
-  document.getElementById("address-rows").replaceChildren(...addresses.map(addressItem));
-  document.getElementById("saved-addresses").hidden = addresses.length === 0;
-  document.getElementById("open-ssh").hidden = !hosts;
-  document.getElementById("host-rows").replaceChildren(...(hosts?.places ?? []).map(hostItem));
-  document.getElementById("saved-hosts").hidden = !hosts?.places.length;
+  element("address-rows").replaceChildren(...addresses.map(addressItem));
+  element("saved-addresses").hidden = addresses.length === 0;
+  element("open-ssh").hidden = !hosts;
+  element("host-rows").replaceChildren(...(hosts?.places ?? []).map(hostItem));
+  element("saved-hosts").hidden = !hosts?.places.length;
   if (hosts?.again) connectSsh(hosts.again.host, hosts.again.folder, true);
   const [title, intro] = projects.length ? ["Your projects", "Continue a recent project or open another folder."]
     : hosts?.places.length ?["Open a project", "Choose a folder, or open a group you used before."]
     : addresses.length ? ["Open a project", "Choose a folder, or open a saved address."]
     : ["Open your first project", "Choose the folder you want to work in."];
-  document.getElementById("projects-title").textContent = title;
-  document.getElementById("projects-intro").textContent = intro;
+  element("projects-title").textContent = title;
+  element("projects-intro").textContent = intro;
 }
 
 function requestRefresh() {
@@ -248,23 +263,27 @@ function requestRefresh() {
   if (!busy) void act();
 }
 
-/** The app calls this too, when a folder cannot open after its dialog closed. */
+/** The app calls this too, when a folder cannot open after its dialog closed. @param {unknown} problem */
 function showProblem(problem) {
   error.textContent = String(problem);
   error.hidden = false;
 }
 
-async function act(command, args, focusAfter = false) {
+/** @typedef {"recent_open" | "recent_remove" | "recent_stop" | "recent_pick" | "recent_watch" | "quit_app"
+ *  | "start_help" | "start_releases" | "desktop_update" | "terminal_command" | "address_remove" | "ssh_remove"} ProjectCommand
+ */
+/** @param {[] | [...NativeCall<ProjectCommand>, focusAfter?: boolean]} call */
+async function act(...call) {
   if (busy) return;
   busy = true;
   error.hidden = true;
   try {
-    if (command) await invoke(command, args);
+    if (call.length) await invoke(.../** @type {NativeCall<ProjectCommand>} */ (call.slice(0, 2)));
     do {
       dirty = false;
       await refresh();
     } while (dirty);
-    if (focusAfter) open.focus();
+    if (call[2]) open.focus();
   } catch (problem) {
     showProblem(problem);
   } finally {
@@ -273,27 +292,30 @@ async function act(command, args, focusAfter = false) {
 }
 
 open.prepend(icon.cloneNode(true));
-empty.querySelector(".project-tile").append(icon.cloneNode(true));
+(/** @type {HTMLElement} */ (empty.querySelector(".project-tile"))).append(icon.cloneNode(true));
 open.addEventListener("click", () => act("recent_pick"));
 quit.addEventListener("click", () => act("quit_app"));
-document.getElementById("open-help").addEventListener("click", () => act("start_help"));
-document.getElementById("open-releases").addEventListener("click", () => act("start_releases"));
+element("open-help").addEventListener("click", () => act("start_help"));
+element("open-releases").addEventListener("click", () => act("start_releases"));
 for (const button of updateButtons) {
-  button.addEventListener("click", () => act("desktop_update", { action: button.dataset.update }));
+  button.addEventListener("click", () => act("desktop_update", { action: updateAction(button) }));
 }
 stopDialog.addEventListener("close", () => {
-  if (stopDialog.returnValue === "stop") void act("recent_stop", { id: stopDialog.dataset.id });
+  if (stopDialog.returnValue === "stop") void act("recent_stop", { id: /** @type {string} */ (stopDialog.dataset.id) });
 });
+/** @param {string} address */
 function showAddress(address) {
   addressField.value = address;
   addressError.hidden = true;
   addressDialog.showModal();
   addressField.select();
 }
-document.getElementById("open-address").addEventListener("click", () => showAddress(addressField.value));
-document.getElementById("address-cancel").addEventListener("click", () => addressDialog.close());
+element("open-address").addEventListener("click", () => showAddress(addressField.value));
+element("address-cancel").addEventListener("click", () => addressDialog.close());
 // The time names one attempt: a reloaded page must not use a number again.
+/** @type {number | undefined} */
 let addressAttempt;
+/** @param {number} [attempt] */
 function addressPending(attempt) {
   addressAttempt = attempt;
   addressOpen.disabled = addressField.readOnly = attempt !== undefined;
@@ -326,26 +348,33 @@ addressForm.addEventListener("submit", async event => {
 });
 // One attempt to connect: its number as above, the host, the saved group it
 // is for, and the questions of ssh that wait for an answer.
+/** @typedef {{ attempt: number, host: string, folder: string | undefined, again: boolean, questions: SshQuestion[] }} SshAttempt */
+/** @type {SshAttempt | undefined} */
 let ssh;
+/** @typedef {"host" | "busy" | "opening" | "groups" | SshQuestion["step"]} SshDialogStep */
+/** @type {Record<SshDialogStep, { title: () => string, detail?: string, next?: string, focus?: HTMLElement, place?: () => string | undefined }>} */
 const sshSteps = {
   host: { title: () => "Connect over SSH", detail: "Open a group that runs on another computer.", next: "Connect", focus: sshHost },
-  busy: { title: () => "Connecting…", place: () => ssh.host, focus: sshCancel },
-  opening: { title: () => "Opening…", place: () => ssh.folder, focus: sshCancel },
-  secret: { title: () => `Sign in to ${ssh.host}`, detail: "SSH asks this. Collab gives the answer to SSH and does not save it.", next: "Continue", focus: sshSecret },
-  host_key: { title: () => `Trust ${ssh.host}?`, detail: "SSH does not know this computer yet. Compare the fingerprint with one that you trust.", next: "Trust and connect", focus: sshCancel },
-  confirm: { title: () => `SSH asks about ${ssh.host}`, detail: "", next: "Allow", focus: sshCancel },
-  groups: { title: () => `Groups on ${ssh.host}`, detail: "" },
+  busy: { title: () => "Connecting…", place: () => ssh?.host, focus: sshCancel },
+  opening: { title: () => "Opening…", place: () => ssh?.folder, focus: sshCancel },
+  secret: { title: () => `Sign in to ${ssh?.host}`, detail: "SSH asks this. Collab gives the answer to SSH and does not save it.", next: "Continue", focus: sshSecret },
+  host_key: { title: () => `Trust ${ssh?.host}?`, detail: "SSH does not know this computer yet. Compare the fingerprint with one that you trust.", next: "Trust and connect", focus: sshCancel },
+  confirm: { title: () => `SSH asks about ${ssh?.host}`, detail: "", next: "Allow", focus: sshCancel },
+  groups: { title: () => `Groups on ${ssh?.host}`, detail: "" },
 };
 
+/** @param {SshDialogStep} name */
 function showSsh(name) {
   const step = sshSteps[name];
   sshDialog.dataset.step = name;
-  for (const part of sshDialog.querySelectorAll("[data-steps]")) part.hidden = !part.dataset.steps.split(" ").includes(name);
-  document.getElementById("ssh-title").textContent = step.title();
-  const detail = document.getElementById("ssh-detail");
+  for (const part of /** @type {NodeListOf<HTMLElement>} */ (sshDialog.querySelectorAll("[data-steps]"))) {
+    part.hidden = !part.dataset.steps?.split(" ").includes(name);
+  }
+  element("ssh-title").textContent = step.title();
+  const detail = element("ssh-detail");
   // The place can be longer than its two lines.
   detail.title = step.place?.() ?? "";
-  detail.textContent = detail.title || step.detail;
+  detail.textContent = detail.title || step.detail || "";
   detail.hidden = !detail.textContent;
   sshNext.textContent = step.next ?? "";
   sshSecret.value = "";
@@ -355,10 +384,10 @@ function showSsh(name) {
 
 // ssh asks one question at a time, but one for each host on its way.
 function askSsh() {
-  const [question] = ssh.questions;
+  const question = ssh?.questions[0];
   if (!question) return showSsh("busy");
   // A fingerprint is one part, so that the person can compare it in one line.
-  document.getElementById("ssh-prompt").replaceChildren(...question.text.split(/(SHA256:\S+)/).map((text, i) => {
+  element("ssh-prompt").replaceChildren(...question.text.split(/(SHA256:\S+)/).map((text, i) => {
     if (i % 2 === 0) return text;
     const fingerprint = document.createElement("span");
     fingerprint.textContent = text;
@@ -367,12 +396,15 @@ function askSsh() {
   showSsh(question.step);
 }
 
+/** @param {string | boolean} answer */
 function answerSsh(answer) {
-  const { question } = ssh.questions.shift();
-  void invoke("ssh_answer", { attempt: ssh.attempt, question, answer }).catch(() => { /* ssh ended: its last step says why. */ });
+  const question = ssh?.questions.shift();
+  if (!ssh || !question) return;
+  void invoke("ssh_answer", { attempt: ssh.attempt, question: question.question, answer }).catch(() => { /* ssh ended: its last step says why. */ });
   askSsh();
 }
 
+/** @param {SshGroup} group */
 function groupItem({ id, folder, web, connected, why }) {
   const li = document.createElement("li");
   const row = node(web ? "button" : "div", "project-row");
@@ -382,7 +414,7 @@ function groupItem({ id, folder, web, connected, why }) {
   if (note) text.append(node("span", "group-note", note));
   row.append(text);
   if (web) {
-    row.type = "button";
+    (/** @type {HTMLButtonElement} */ (row)).type = "button";
     row.addEventListener("click", () => openGroup(id, folder));
     const arrow = node("span", "project-arrow");
     arrow.append(lineIcon(forward));
@@ -392,24 +424,28 @@ function groupItem({ id, folder, web, connected, why }) {
   return li;
 }
 
+/** @param {string} id @param {string} folder */
 function openGroup(id, folder) {
+  if (!ssh) return;
   ssh.folder = folder;
   showSsh("opening");
   const { attempt } = ssh;
   invoke("ssh_open", { attempt, id }).catch(problem => failSsh(attempt, String(problem)));
 }
 
+/** @param {SshGroups} result */
 function showGroups({ groups, more }) {
-  const wanted = groups.find(group => group.folder === ssh.folder && group.web);
+  const wanted = groups.find(group => group.folder === ssh?.folder && group.web);
   // After a lost connection the host can still count this app's own window.
-  if (wanted && (ssh.again || !wanted.connected)) return openGroup(wanted.id, wanted.folder);
-  document.getElementById("ssh-groups").replaceChildren(...groups.map(groupItem));
-  document.getElementById("ssh-more").textContent = more ? `${more} more ${more === 1 ? "group is" : "groups are"} not in this list.` : "";
+  if (wanted && (ssh?.again || !wanted.connected)) return openGroup(wanted.id, wanted.folder);
+  element("ssh-groups").replaceChildren(...groups.map(groupItem));
+  element("ssh-more").textContent = more ? `${more} more ${more === 1 ? "group is" : "groups are"} not in this list.` : "";
   showSsh("groups");
-  (document.querySelector("#ssh-groups button") ?? sshCancel).focus();
+  ((/** @type {HTMLButtonElement | null} */ (document.querySelector("#ssh-groups button"))) ?? sshCancel).focus();
 }
 
 // `detail` is not the app's own text, so it marks no code.
+/** @param {number} attempt @param {string} text */
 function failSsh(attempt, text, detail = "") {
   if (ssh?.attempt !== attempt) return;
   ssh = undefined;
@@ -419,8 +455,9 @@ function failSsh(attempt, text, detail = "") {
 }
 
 // `folder` is the group of a saved row, or of a lost window with `again`.
+/** @param {string} host @param {string} [folder] */
 function connectSsh(host, folder, again = false) {
-  const open = document.querySelector("dialog[open]");
+  const open = /** @type {HTMLDialogElement | null} */ (document.querySelector("dialog[open]"));
   if (open !== sshDialog) {
     open?.close();
     sshDialog.showModal();
@@ -429,7 +466,7 @@ function connectSsh(host, folder, again = false) {
   sshHost.value = host;
   ssh = { attempt, host, folder, again, questions: [] };
   showSsh("busy");
-  const steps = `__CHANNEL__:${transformCallback(({ message, end }) => {
+  const steps = `__CHANNEL__:${transformCallback(/** @param {ChannelMessage<SshStep>} payload */ ({ message, end }) => {
     if (end || ssh?.attempt !== attempt) return;
     if (message.step === "failed") return failSsh(attempt, message.text, message.detail);
     if (message.step === "opened") {
@@ -443,7 +480,7 @@ function connectSsh(host, folder, again = false) {
   invoke("ssh_connect", { host, folder, attempt, steps }).catch(problem => failSsh(attempt, String(problem)));
 }
 
-document.getElementById("open-ssh").addEventListener("click", () => {
+element("open-ssh").addEventListener("click", () => {
   sshDialog.showModal();
   showSsh("host");
   sshHost.select();
@@ -471,7 +508,7 @@ cliHelp.addEventListener("click", () => {
 });
 cliDismiss.addEventListener("click", () => {
   cliAsked = false;
-  if (cli.key) {
+  if (cli?.key) {
     dismissedCli = cli.key;
     try { localStorage.setItem(cliPreference, dismissedCli); } catch { /* Keep this window dismissed. */ }
   }
@@ -484,7 +521,7 @@ cliShow.addEventListener("click", () => {
   cliDismiss.focus();
 });
 cliAction.addEventListener("click", async () => {
-  if (busy) return;
+  if (busy || !cli?.action) return;
   // The result shows also when its card has no key. The shell can take seconds.
   cliAsked = true;
   cliAction.disabled = true;

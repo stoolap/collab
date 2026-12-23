@@ -34,8 +34,8 @@ body:has(.projects) {
 }
 /* The app sets this mark when the window has a native backdrop. Only this page shows it, with one tint. */
 :root[data-window-backdrop]:has(.projects) {
-  --theme-native-frame: color-mix(in srgb, var(--theme-safari-body) 60%, transparent);
-  background: var(--theme-native-frame);
+  --projects-native-frame: color-mix(in srgb, var(--theme-safari-body) 60%, transparent);
+  background: var(--projects-native-frame);
 }
 @media (prefers-reduced-transparency: reduce) {
   :root[data-window-backdrop]:has(.projects) { background: var(--theme-docked-panel); }
@@ -165,7 +165,7 @@ body:has(.projects) {
 }
 .start-dialog::backdrop { background: color-mix(in srgb, var(--theme-page) 60%, transparent); }
 /* The frame's own tint keeps the page and the window's frame one surface. */
-:root[data-window-backdrop] .start-dialog::backdrop { background: var(--theme-native-frame); }
+:root[data-window-backdrop] .start-dialog::backdrop { background: var(--projects-native-frame); }
 .start-dialog .project-actions { justify-content: end; margin-top: var(--theme-space-24); }
 .start-dialog h2 { margin: 0; font-size: var(--theme-title-size); line-height: var(--theme-title-line); overflow-wrap: anywhere; }
 .start-dialog p { margin: var(--theme-space-8) 0 0; }

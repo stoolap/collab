@@ -1,0 +1,139 @@
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { test } from "node:test";
+
+// desktop/check.sh runs this in the leased Web dependency directory.
+const require = createRequire(`${process.cwd()}/package.json`);
+const { parse } = require("parse5");
+const postcss = require("postcss");
+const ts = require("typescript");
+const desktop = new URL("../", import.meta.url);
+const read = path => readFileSync(new URL(path, desktop), "utf8");
+const sourceFiles = extension => Object.fromEntries(readdirSync(desktop)
+  .filter(name => name.endsWith(extension)).map(name => [name, read(name)]));
+
+function markup(html) {
+  const ids = new Set(), classes = new Set();
+  function walk(node) {
+    for (const { name, value } of node.attrs ?? []) {
+      if (name === "id") ids.add(value);
+      if (name === "class") for (const part of value.split(/\s+/)) classes.add(part);
+    }
+    for (const child of node.childNodes ?? []) walk(child);
+    if (node.content) walk(node.content);
+  }
+  walk(parse(html));
+  return { ids, classes };
+}
+
+function selectorNames(selector) {
+  // A dot or hash inside an attribute's value is not a class or ID selector.
+  return selector.replace(/\[(?:[^\]"']|"[^"]*"|'[^']*')*\]/g, "")
+    .matchAll(/([.#])(-?[_a-zA-Z][\w-]*)/g);
+}
+
+function scriptNames(file, script) {
+  const reads = [], classes = new Set(), computed = [];
+  const tree = ts.createSourceFile(file, script, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  function name(value, take) {
+    if (value && ts.isStringLiteralLike(value)) take(value.text);
+    else computed.push(`${file}: nonliteral name ${value?.getText(tree) ?? "(missing)"}`);
+  }
+  function addClasses(text) {
+    for (const part of text.split(/\s+/)) classes.add(part);
+  }
+  function walk(node) {
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken
+      && ts.isPropertyAccessExpression(node.left) && node.left.name.text === "className") {
+      // projects.js sets this parameter in node(); the call sites below provide its names.
+      if (file !== "projects.js" || node.right.getText(tree) !== "className") name(node.right, addClasses);
+    }
+    if (ts.isCallExpression(node)) {
+      const arg = node.arguments[0], expr = node.expression;
+      if (ts.isPropertyAccessExpression(expr)) {
+        const method = expr.name.text;
+        if (method === "getElementById") {
+          // The projects.js helper is checked at its call sites.
+          if (file !== "projects.js" || arg?.getText(tree) !== "id") name(arg, text => reads.push(["#", text]));
+        } else if (["querySelector", "querySelectorAll", "matches", "closest"].includes(method)) {
+          name(arg, text => { for (const [, prefix, value] of selectorNames(text)) reads.push([prefix, value]); });
+        } else if (method === "getElementsByClassName") {
+          name(arg, text => { for (const part of text.trim().split(/\s+/)) reads.push([".", part]); });
+        } else if (method === "setAttribute" && arg && ts.isStringLiteralLike(arg) && arg.text === "class") {
+          name(node.arguments[1], addClasses);
+        } else if (ts.isPropertyAccessExpression(expr.expression) && expr.expression.name.text === "classList") {
+          if (["add", "replace", "toggle"].includes(method)) {
+            for (const value of method === "add" ? node.arguments : method === "replace" ? node.arguments.slice(1) : [arg]) name(value, addClasses);
+          }
+          if (["contains", "remove", "replace", "toggle"].includes(method)) {
+            for (const value of method === "remove" ? node.arguments : [arg]) name(value, text => reads.push([".", text]));
+          }
+        }
+      } else if (file === "projects.js" && ts.isIdentifier(expr)) {
+        if (expr.text === "node") name(node.arguments[1], addClasses);
+        if (expr.text === "element") name(arg, text => reads.push(["#", text]));
+      }
+    }
+    ts.forEachChild(node, walk);
+  }
+  walk(tree);
+  return { reads, classes, computed };
+}
+
+function issues(html, scripts, styles, theme, sharedEditorClass) {
+  const standAlone = new Map(Object.entries(html).map(([file, text]) => [file, markup(text)]));
+  const pages = [...standAlone.values()];
+  const allMarkup = {
+    ids: new Set(pages.flatMap(page => [...page.ids])),
+    classes: new Set(pages.flatMap(page => [...page.classes])),
+  };
+  const classes = new Set(allMarkup.classes);
+  const themeTokens = new Set();
+  postcss.parse(theme).walkDecls(/^--theme-/, decl => { themeTokens.add(decl.prop); });
+  const invalid = [];
+
+  for (const [file, text] of Object.entries(scripts)) {
+    const found = scriptNames(file, text);
+    for (const name of found.classes) classes.add(name);
+    invalid.push(...found.computed);
+    const page = standAlone.get(file.replace(/\.js$/, ".html")) ?? allMarkup;
+    for (const [prefix, name] of found.reads) {
+      // edit-menu.js runs on the shared Web scene; view.tsx supplies its key box.
+      if (file === "edit-menu.js" && prefix === "." && name === "cb-ime" && sharedEditorClass) continue;
+      const available = prefix === "#" ? page.ids : page.classes;
+      if (!available.has(name)) invalid.push(`${file}: no HTML element for ${prefix}${name}`);
+    }
+  }
+  for (const [file, text] of Object.entries(styles)) {
+    const css = postcss.parse(text, { from: file });
+    css.walkRules(rule => {
+      for (const [, prefix, name] of selectorNames(rule.selector)) {
+        if (prefix === "." && !classes.has(name)) invalid.push(`${file}: unused class .${name}`);
+      }
+    });
+    css.walkDecls(decl => {
+      for (const [, name] of decl.value.matchAll(/\bvar\(\s*(--theme-[\w-]+)/g)) {
+        if (!themeTokens.has(name)) invalid.push(`${file}: unknown theme token ${name}`);
+      }
+    });
+  }
+  return [...new Set(invalid)];
+}
+
+test("desktop styles and scripts use names that the pages define", () => {
+  const theme = read("../web/src/tsp/theme.css");
+  const editor = read("../web/src/tsp/view.tsx");
+  assert.deepEqual(issues(sourceFiles(".html"), sourceFiles(".js"), sourceFiles(".css"), theme,
+    /\bclassName=["']cb-ime["']/.test(editor)), []);
+
+  // Exercise each failure path without editing a product page.
+  assert.deepEqual(issues({ "test.html": '<p id="present" class="present"></p>' },
+    { "test.js": 'document.getElementById("gone"); document.querySelector(".missing");' },
+    { "test.css": '.unused { color: var(--theme-missing); }' }, "", false), [
+    "test.js: no HTML element for #gone",
+    "test.js: no HTML element for .missing",
+    "test.css: unused class .unused",
+    "test.css: unknown theme token --theme-missing",
+  ]);
+});

@@ -1,5 +1,7 @@
 # Collab Desktop
 
+Run `sh desktop/check.sh` from the repository root to check the desktop pages and Rust crate. If the locked Web dependencies are not cached, run `sh web/check.sh` first. The desktop check does not install them.
+
 ## Linux
 
 This crate builds separately from the CLI. Install the WebKitGTK 4.1 and GTK 3 development packages, `pkg-config`, and the Node.js, npm and Perl versions used by `web/build.sh`. The build embeds the same Web package from that script. It does not start a development server.

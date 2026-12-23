@@ -6,11 +6,16 @@ document.addEventListener("DOMContentLoaded", () => {
   if (!theme) return;
   const root = document.documentElement;
   const forced = window.matchMedia("(forced-colors: active)");
-  const native = (command, args) => window.__TAURI_INTERNALS__.invoke(command, args).catch(console.error);
-  let pixel, lastCaption;
+  /** @param {NativeCall<"windows_caption" | "plugin:window|set_theme">} call */
+  const native = (...call) => window.__TAURI_INTERNALS__.invoke(...call).catch(console.error);
+  /** @type {CanvasRenderingContext2D | null | undefined} */
+  let pixel;
+  /** @type {string | undefined} */
+  let lastCaption;
   const caption = () => {
     if (root.dataset.windowBackdrop !== "windows") return;
     const { choice } = theme.snapshot();
+    /** @type {[number, number, number] | null} */
     let rgb = null;
     if (!forced.matches) {
       if (!pixel) {
@@ -22,13 +27,14 @@ document.addEventListener("DOMContentLoaded", () => {
       // The title bar and the tab row below it are one band.
       pixel.fillStyle = window.getComputedStyle(document.body).backgroundColor;
       pixel.fillRect(0, 0, 1, 1);
-      rgb = Array.from(pixel.getImageData(0, 0, 1, 1).data.slice(0, 3));
+      rgb = /** @type {[number, number, number]} */ (Array.from(pixel.getImageData(0, 0, 1, 1).data.slice(0, 3)));
     }
     const key = `${choice}:${rgb}`;
     if (key === lastCaption) return;
     lastCaption = key;
     native("windows_caption", { rgb });
   };
+  /** @type {ThemeChoice | undefined} */
   let sent;
   const send = () => {
     const { choice } = theme.snapshot();

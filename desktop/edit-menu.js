@@ -1,4 +1,5 @@
 // The TSP surface draws its text and keeps its key box empty.
+/** @param {"undo" | "redo" | "selectAll"} action */
 (action) => {
   let field = document.activeElement;
   while (field?.shadowRoot?.activeElement) field = field.shadowRoot.activeElement;

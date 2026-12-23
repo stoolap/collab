@@ -1,0 +1,97 @@
+// Types for the interfaces that native code and the shared theme script provide.
+type ThemeChoice = "system" | "light" | "dark";
+
+// src/recent.rs, src/remote.rs, src/terminal_cli.rs and src/update.rs.
+type RecentProject = {
+  id: string;
+  name: string;
+  path: string;
+  state: "attention" | "running" | "starting" | "stopping" | "stopped" | "missing";
+  status: string;
+  can_stop: boolean;
+};
+type SshPlace = { host: string; folder: string };
+type SshGroup = { id: string; folder: string; web: boolean; connected: boolean; why: string | null };
+type SshQuestion = { step: "secret" | "host_key" | "confirm"; question: number; text: string };
+type SshGroups = { step: "groups"; groups: SshGroup[]; more: number };
+type SshStep = SshQuestion | SshGroups | { step: "opened" } | { step: "failed"; text: string; detail: string };
+type CliAction = "undo" | "set_up";
+type CliCard = { key: string | null; title: string; lines: string[]; code: string | null; detail: string | null; action: CliAction | null };
+type UpdateAction = "check" | "install" | "cancel" | "relaunch";
+type UpdateView = {
+  status: "disabled" | "idle" | "checking" | "current" | "ready" | "waiting_for_projects" | "waiting_for_terminal"
+    | "cancelled" | "failed" | "installing" | "relaunching" | "relaunch_failed";
+  version: string | null;
+  actions: UpdateAction[];
+};
+type RecentList = {
+  projects: RecentProject[];
+  addresses: string[];
+  ssh: { places: SshPlace[]; again: SshPlace | null };
+  version: string;
+  show_quit: boolean;
+  show_help: boolean;
+  terminal_cli: CliCard | null;
+  update?: UpdateView | null;
+};
+
+// src/tabs.rs omits failed_members when it is empty.
+type TabRow = { label: string; name: string; arrival: number; front: boolean; close: boolean } & (
+  { dot: "failed"; failed_members: string[] } | { dot: "waiting" | "finished" | "working" | "notice" | "lost" | null }
+);
+type TabSnapshot = { rows: TabRow[]; visible: boolean };
+
+type NativeArgs = {
+  // src/transport.rs
+  startup_view: undefined;
+  recent_list: undefined;
+  recent_watch: { updates: string };
+  recent_open: { id: string };
+  recent_remove: { id: string };
+  recent_stop: { id: string };
+  recent_pick: undefined;
+  quit_app: undefined;
+  start_help: undefined;
+  start_releases: undefined;
+  terminal_command: { action: CliAction };
+  desktop_update: { action: UpdateAction };
+  macos_appearance: { dark: boolean | null };
+  windows_caption: { rgb: [number, number, number] | null };
+  // src/address.rs
+  address_open: { address: string; attempt: number };
+  address_cancel: { attempt: number };
+  address_remove: { address: string };
+  // src/remote.rs
+  ssh_connect: { host: string; folder: string | undefined; attempt: number; steps: string };
+  ssh_cancel: { attempt: number };
+  ssh_open: { attempt: number; id: string };
+  ssh_answer: { attempt: number; question: number; answer: string | boolean };
+  ssh_remove: { place: SshPlace };
+  // src/tabs.rs and src/switcher.rs
+  tab_drag: undefined;
+  tab_list: undefined;
+  tab_move: { label: string; to: number };
+  tab_show: { label: string };
+  tab_close: { label: string };
+  tab_new: undefined;
+  tab_menu: { left: number };
+  // Tauri's window plugin.
+  "plugin:window|set_theme": { value: Exclude<ThemeChoice, "system"> | null };
+};
+type NativeResult = { startup_view: string | null; recent_list: RecentList; tab_list: TabSnapshot };
+type NativeCall<K extends keyof NativeArgs> = K extends keyof NativeArgs
+  ? NativeArgs[K] extends undefined ? [command: K, args?: undefined] : [command: K, args: NativeArgs[K]]
+  : never;
+type ChannelMessage<T> = { index: number } & (
+  { message: T; end?: never } | { end: true; message?: never }
+);
+
+interface Window {
+  __TAURI_INTERNALS__: {
+    invoke<K extends keyof NativeArgs>(...call: NativeCall<K>): Promise<K extends keyof NativeResult ? NativeResult[K] : unknown>;
+    transformCallback<T>(callback: (payload: ChannelMessage<T>) => void): number;
+  };
+  collabTabs(snapshot: TabSnapshot): void;
+  collabWindowTheme?: boolean;
+  collabTheme?: { snapshot(): { choice: ThemeChoice }; subscribe(callback: () => void): void };
+}

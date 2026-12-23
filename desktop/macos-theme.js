@@ -3,6 +3,7 @@ window.collabWindowTheme = true;
 document.addEventListener("DOMContentLoaded", () => {
   const theme = window.collabTheme;
   if (!theme) return;
+  /** @type {ThemeChoice | undefined} */
   let sent;
   const send = () => {
     const { choice } = theme.snapshot();

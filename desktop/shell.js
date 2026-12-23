@@ -1,7 +1,8 @@
-const heading = document.getElementById("connection-title");
-const message = document.getElementById("connection-message");
+const heading = /** @type {HTMLElement} */ (document.getElementById("connection-title"));
+const message = /** @type {HTMLElement} */ (document.getElementById("connection-message"));
 const { invoke } = window.__TAURI_INTERNALS__;
 
+/** @param {string} reason */
 function stopped(reason) {
   heading.textContent = "Collab stopped";
   heading.hidden = false;

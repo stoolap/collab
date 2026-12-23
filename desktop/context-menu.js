@@ -1,12 +1,13 @@
+/** @param {boolean} allowNativeMenus */
 allowNativeMenus => {
   window.addEventListener("contextmenu", event => {
     if (allowNativeMenus) {
       const target = event.composedPath()[0];
       if (target instanceof Element && !target.closest("a[href], img, image")) {
-        const field = target.closest("input, textarea");
+        const field = /** @type {HTMLInputElement | HTMLTextAreaElement | null} */ (target.closest("input, textarea"));
         if (field && !field.matches(":disabled") && (field.localName === "textarea" ||
           ["text", "search", "url", "tel", "email", "password", "number"].includes(field.type))) return;
-        if (target.closest("[contenteditable]")?.isContentEditable) return;
+        if ((/** @type {HTMLElement | null} */ (target.closest("[contenteditable]")))?.isContentEditable) return;
 
         const selection = window.getSelection();
         if (selection && !selection.isCollapsed && selection.containsNode(target, true)) {

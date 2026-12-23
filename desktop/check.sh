@@ -2,6 +2,14 @@
 set -eu
 
 cd "$(dirname "$0")"
+desktop=$PWD
+(
+    cd ../web
+    COLLAB_WEB_DEPS_CACHED_ONLY=1
+    . ./deps.sh
+    node node_modules/typescript/bin/tsc -p "$desktop/tsconfig.json"
+    node --test "$desktop/tests/page-names.mjs"
+)
 cargo fmt --check
 cargo clippy -q --all-targets -- -D warnings
 node --test tests/window-theme.mjs tests/address-notice.mjs tests/verify-update.mjs

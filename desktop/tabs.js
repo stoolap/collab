@@ -1,9 +1,12 @@
 // The row only draws what the app sends. No project page gets this list.
-const list = document.getElementById("tabs");
-const all = document.getElementById("all-tabs");
-const invoke = (command, args) => window.__TAURI_INTERNALS__.invoke(command, args).catch(console.error);
+const list = /** @type {HTMLDivElement} */ (document.getElementById("tabs"));
+const all = /** @type {HTMLButtonElement} */ (document.getElementById("all-tabs"));
+/** @template {keyof NativeArgs} K @param {NativeCall<K>} call */
+const invoke = (...call) => window.__TAURI_INTERNALS__.invoke(...call).catch(console.error);
 const STATES = { waiting: "waiting for you", finished: "task finished", working: "working", notice: "new notification", lost: "disconnected" };
-/** The elements of each tab, by its label. A tab keeps them, so a redraw cannot end a press. */
+/** The elements of each tab, by its label. A tab keeps them, so a redraw cannot end a press.
+ * @type {Map<string, ReturnType<typeof makeTab>>}
+ */
 const shown = new Map();
 let drawn = false;
 let visible = false;
@@ -22,7 +25,9 @@ function showMotion() {
 document.addEventListener("visibilitychange", showMotion);
 still.addEventListener("change", showMotion);
 
-/** A press acts at once and keeps the keyboard in the project's page. The keyboard sends only a click. */
+/** A press acts at once and keeps the keyboard in the project's page. The keyboard sends only a click.
+ * @param {HTMLButtonElement} button @param {() => void} act
+ */
 function onPress(button, act) {
   button.addEventListener("mousedown", event => {
     event.preventDefault();
@@ -37,9 +42,13 @@ const SLACK = 5;
 const SCROLL = 12;
 /** The width of a faded edge in tabs.css, in pixels. */
 const FADE = 16;
-/** The tab that the main button holds. `place` is where a release puts it, once the tab moves. */
+/** The tab that the main button holds. `place` is where a release puts it, once the tab moves.
+ * @typedef {{ tab: HTMLDivElement, label: string, start: number, pointer: number, grab: number, place?: number, frame?: number }} Drag
+ */
+/** @type {Drag | undefined} */
 let drag;
 
+/** @param {HTMLButtonElement} open @param {HTMLDivElement} tab @param {string} label */
 function onDrag(open, tab, label) {
   open.addEventListener("pointerdown", event => {
     if (event.button !== 0 || !event.isPrimary) return;
@@ -66,41 +75,46 @@ function onDrag(open, tab, label) {
 
 /** Put the held tab under the pointer. A tab that it covers by half makes room. */
 function moveDrag() {
-  const { tab } = drag;
-  const tabs = [...list.children];
+  // Only a held tab calls this, and its release cancels the pending frame.
+  const held = /** @type {Drag} */ (drag);
+  const { tab } = held;
+  const tabs = /** @type {HTMLDivElement[]} */ ([...list.children]);
   const from = tabs.indexOf(tab);
   const width = tab.offsetWidth;
   // A transform does not change these.
+  /** @param {HTMLDivElement} other */
   const start = other => other.offsetLeft - list.offsetLeft;
-  const last = start(tabs.at(-1)) + tabs.at(-1).offsetWidth - width;
-  const left = Math.max(0, Math.min(last, drag.pointer - drag.grab - list.getBoundingClientRect().left + list.scrollLeft));
-  drag.place = 0;
+  const tail = /** @type {HTMLDivElement} */ (tabs.at(-1));
+  const last = start(tail) + tail.offsetWidth - width;
+  const left = Math.max(0, Math.min(last, held.pointer - held.grab - list.getBoundingClientRect().left + list.scrollLeft));
+  held.place = 0;
   tabs.forEach((other, index) => {
     if (other === tab) return;
     const middle = start(other) + other.offsetWidth / 2;
     const before = index < from ? left >= middle : left + width > middle;
-    if (before) drag.place++;
+    if (before) (/** @type {Drag & { place: number }} */ (held)).place++;
     other.style.transform = before === index < from ? "" : `translateX(${before ? -width : width}px)`;
   });
   tab.style.transform = `translateX(${left - start(tab)}px)`;
 
-  cancelAnimationFrame(drag.frame);
+  cancelAnimationFrame(/** @type {number} */ (held.frame));
   const under = Math.min(0, left - list.scrollLeft), over = Math.max(0, left + width - list.scrollLeft - list.clientWidth);
   const scrolled = list.scrollLeft;
   list.scrollLeft += Math.max(-SCROLL, Math.min(SCROLL, under + over));
-  if (list.scrollLeft !== scrolled) drag.frame = requestAnimationFrame(moveDrag);
+  if (list.scrollLeft !== scrolled) held.frame = requestAnimationFrame(moveDrag);
   fade();
 }
 
-/** The held tab takes its new place, or goes back. */
+/** The held tab takes its new place, or goes back. @param {boolean} keep */
 function endDrag(keep) {
-  const { tab, label, place, frame } = drag ?? {};
+  const held = drag;
   drag = undefined;
-  if (place === undefined) return;
-  cancelAnimationFrame(frame);
+  if (held?.place === undefined) return;
+  const { tab, label, place, frame } = held;
+  cancelAnimationFrame(/** @type {number} */ (frame));
   list.removeAttribute("data-dragging");
   tab.removeAttribute("data-dragged");
-  const tabs = [...list.children];
+  const tabs = /** @type {HTMLDivElement[]} */ ([...list.children]);
   for (const other of tabs) other.style.transform = "";
   const from = tabs.indexOf(tab);
   if (from >= 0) {
@@ -116,8 +130,10 @@ addEventListener("keydown", event => {
   if (event.key === "Escape" && drag?.place !== undefined) endDrag(false);
 });
 
+/** @param {string} label */
 function makeTab(label) {
-  const [tab, open, dot, name, close] = ["div", "button", "span", "span", "button"].map(kind => document.createElement(kind));
+  const tab = document.createElement("div"), open = document.createElement("button"), dot = document.createElement("span"),
+    name = document.createElement("span"), close = document.createElement("button");
   tab.className = "tab";
   tab.setAttribute("role", "presentation");
   open.type = close.type = "button";
@@ -135,7 +151,7 @@ function makeTab(label) {
   dot.addEventListener("animationend", event => {
     if (event.animationName === "tab-pop") tab.removeAttribute("data-arrival");
   });
-  return { tab, open, dot, name, close, arrival: undefined };
+  return { tab, open, dot, name, close, arrival: /** @type {number | undefined} */ (undefined) };
 }
 
 window.collabTabs = snapshot => {
@@ -161,7 +177,7 @@ window.collabTabs = snapshot => {
     }
     tab.toggleAttribute("data-front", row.front);
     open.setAttribute("aria-selected", String(row.front));
-    const state = row.dot === "failed" ? `failed: ${row.failed_members.join(", ")}` : STATES[row.dot];
+    const state = row.dot === "failed" ? `failed: ${row.failed_members.join(", ")}` : row.dot && STATES[row.dot];
     const label = state ? `${row.name}, ${state}` : row.name;
     open.setAttribute("aria-label", label);
     open.title = label;
@@ -180,7 +196,7 @@ window.collabTabs = snapshot => {
         // Finish the style change before starting a new arrival of the same colour.
         void tab.offsetWidth;
       }
-      tab.dataset.arrival = row.dot;
+      tab.dataset.arrival = /** @type {NonNullable<TabRow["dot"]>} */ (row.dot);
     }
     parts.arrival = row.arrival;
   });
@@ -196,7 +212,7 @@ function fit() {
   const full = list.scrollWidth > list.clientWidth + (all.hidden ? 0 : all.offsetWidth + 8);
   all.hidden = !full;
   if (full) {
-    all.textContent = shown.size;
+    all.textContent = String(shown.size);
     all.setAttribute("aria-label", `All projects, ${shown.size} tabs`);
   }
   if (drag?.place === undefined) list.querySelector("[data-front]")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
@@ -206,15 +222,14 @@ function fit() {
 /** Fade an edge of the list that hides tabs, but not the front tab when it is at that edge. */
 function fade() {
   const box = list.getBoundingClientRect(), front = list.querySelector("[data-front]")?.getBoundingClientRect();
-  const clear = room => !front || Math.abs(room) >= FADE;
-  list.toggleAttribute("data-more-left", list.scrollLeft > 1 && clear(front?.left - box.left));
-  list.toggleAttribute("data-more-right", list.scrollWidth - list.clientWidth - list.scrollLeft > 1 && clear(box.right - front?.right));
+  list.toggleAttribute("data-more-left", list.scrollLeft > 1 && (!front || Math.abs(front.left - box.left) >= FADE));
+  list.toggleAttribute("data-more-right", list.scrollWidth - list.clientWidth - list.scrollLeft > 1 && (!front || Math.abs(box.right - front.right) >= FADE));
 }
 
 list.addEventListener("scroll", fade, { passive: true });
 addEventListener("resize", fit);
 all.addEventListener("mousedown", event => event.preventDefault());
 all.addEventListener("click", () => invoke("tab_menu", { left: all.getBoundingClientRect().left }));
-onPress(document.getElementById("new-tab"), () => invoke("tab_new"));
+onPress(/** @type {HTMLButtonElement} */ (document.getElementById("new-tab")), () => invoke("tab_new"));
 // The app can draw a newer list before this answer comes.
-invoke("tab_list").then(snapshot => { if (!drawn && snapshot) window.collabTabs(snapshot); });
+window.__TAURI_INTERNALS__.invoke("tab_list").catch(console.error).then(snapshot => { if (!drawn && snapshot) window.collabTabs(snapshot); });
