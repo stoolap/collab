@@ -489,14 +489,18 @@ fn the_row_shows_the_state_of_each_project_and_seven_tabs_fit() {
              return [tab.right - close.right, close.top - tab.top, tab.bottom - close.bottom].every(room => Math.abs(room - 7) < 0.1) && close.width === 18
                 && [plus.left - tab.right - 5, plus.top - tab.top, tab.bottom - plus.bottom].every(room => Math.abs(room - 4) < 0.1) && plus.width === 24; })()",
         );
-        // One line stands between the row and the plus, also when the last tab is in front or the row is cut.
+        // A line stands between the row and the plus, but not beside a last tab that is in front or under the pointer. Its room stays.
         // It is a border, because forced colors remove a gradient.
-        let end_line = "(() => { const end = document.getElementById('tabs-end'), line = end.getBoundingClientRect(), row = list.getBoundingClientRect();
-             const drawn = getComputedStyle(end);
-             return line.width === 1 && line.height === 16 && Math.abs(line.left - row.right - 4) < 0.1
-                && drawn.borderLeftWidth === '1px' && drawn.borderLeftStyle === 'solid' && drawn.borderLeftColor !== 'rgba(0, 0, 0, 0)'
-                && getComputedStyle(list.lastElementChild, '::after').content === 'none'; })()";
-        row_shows(app, "end-line-front", &format!("list.lastElementChild.hasAttribute('data-front') && {end_line}"));
+        let end_line = |shown: bool| {
+            format!(
+                "(() => {{ const end = document.getElementById('tabs-end'), line = end.getBoundingClientRect(), row = list.getBoundingClientRect();
+                 const drawn = getComputedStyle(end);
+                 return line.width === 1 && line.height === 16 && Math.abs(line.left - row.right - 4) < 0.1 && (drawn.visibility === 'visible') === {shown}
+                    && drawn.borderLeftWidth === '1px' && drawn.borderLeftStyle === 'solid' && drawn.borderLeftColor !== 'rgba(0, 0, 0, 0)'
+                    && getComputedStyle(list.lastElementChild, '::after').content === 'none'; }})()"
+            )
+        };
+        row_shows(app, "end-line-front", &format!("list.lastElementChild.hasAttribute('data-front') && {}", end_line(false)));
         // The front tab's name has the room of the others.
         row_shows(
             app,
@@ -539,6 +543,15 @@ fn the_row_shows_the_state_of_each_project_and_seven_tabs_fit() {
             "overflow-scrolled",
             &format!("list.scrollLeft === 0 && drag.place === 0 && !document.getElementById('all-tabs').hidden && {}", fades(false, true)),
         );
+        // The last tab is in front, but the pointer holds it at the other end.
+        row_shows(
+            app,
+            "end-line-dragged",
+            &format!(
+                "list.lastElementChild.hasAttribute('data-front') && getComputedStyle(document.getElementById('tabs-end')).visibility === 'visible' && {}",
+                fades(false, true)
+            ),
+        );
         let escape = (gtk::gdk::keys::constants::Escape, 9);
         key(app, escape, gtk::gdk::ModifierType::empty(), true);
         key(app, escape, gtk::gdk::ModifierType::empty(), false);
@@ -553,7 +566,6 @@ fn the_row_shows_the_state_of_each_project_and_seven_tabs_fit() {
                 fades(true, false)
             ),
         );
-        row_shows(app, "end-line-cut", end_line);
         // Neither the pointer nor a tab change moves anything in a row of the narrowest tabs.
         row(app)
             .eval(
@@ -570,8 +582,10 @@ fn the_row_shows_the_state_of_each_project_and_seven_tabs_fit() {
             "FRONT === 'a-longer-project-name-6' && [...document.querySelectorAll('.tab')].every(tab => tab.offsetWidth === 124 && tab.firstChild.offsetWidth === 92)
              && widths() === before",
         );
+        row_shows(app, "end-line-rest", &format!("!document.querySelector('.tab:last-child:is([data-front], :hover)') && {}", end_line(true)));
+        screenshot(&more[2], "tabs-end-rest", "true");
         mouse(app, gtk::gdk::EventType::MotionNotify, 540.0);
-        row_shows(app, "end-line-hover", &format!("document.querySelector('.tab:last-child:not([data-front]):hover') && {end_line}"));
+        row_shows(app, "end-line-hover", &format!("document.querySelector('.tab:last-child:not([data-front]):hover') && {}", end_line(false)));
         screenshot(&more[2], "tabs-end-hover", "true");
         tabs::hide(&website);
         row_shows(app, "six-tabs", "document.getElementById('all-tabs').textContent === '6'");

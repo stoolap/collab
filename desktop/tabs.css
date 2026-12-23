@@ -52,9 +52,11 @@
   border-radius: 8px 8px 0 0;
   background-color: var(--theme-hover-fill);
 }
-/* The line before the plus stays in each state of the last tab, and the fade of the row does not reach it. It has the same
-   room on both sides, so it does not look like the edge of a front tab. */
+/* The line before the plus is outside the row, so the row's fade does not reach it. It has the same room on both sides. */
 #tabs-end { flex: none; margin: 0 0 calc((var(--tab-height) - 16px) / 2) 4px; }
+/* It goes for the last tab as the others do, but keeps its room, so the plus stays in its place. A tab that is dragged leaves
+   that end, and in a row that is cut there the last tab is not beside the line. */
+#tabs:not([data-dragging], [data-more-right]):has(> .tab:last-child:is([data-front], :hover)) + #tabs-end { visibility: hidden; }
 #tabs[data-dragging] .tab:not([data-front]) > [role="tab"]:hover { background: var(--theme-hover-fill); }
 .tab[data-front] {
   border-radius: 8px 8px 0 0;
