@@ -68,6 +68,20 @@ fn folder_dialog(start: &WebviewWindow, cancel: bool) -> bool {
     receive.recv_timeout(Duration::from_secs(3)).unwrap()
 }
 
+#[test]
+fn the_start_page_keeps_only_allowed_native_context_menus() {
+    address_cases::run("lifecycle::tests::start_button_cases::the_start_page_keeps_only_allowed_native_context_menus", 0, context_menu_case);
+}
+
+fn context_menu_case(app: &tauri::AppHandle, start: &WebviewWindow) {
+    page_shows(start, "context-menu-ready", "!document.getElementById('project-empty').hidden");
+    context_menu_probe(start, true);
+    // On Windows both kinds of native menus are off. The same script handles that setting.
+    start.eval(concat!("(", include_str!("../../context-menu.js"), ")(false);")).unwrap();
+    context_menu_probe(start, false);
+    app.exit(0);
+}
+
 /// Show every button of the start page. The page's own code shows some of them only in states that need a project, an update or a second CLI.
 const SETUP: &str = r##"
 document.querySelectorAll('.projects [hidden], #terminal-cli-show').forEach(part => { part.hidden = false; });

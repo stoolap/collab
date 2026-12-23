@@ -162,6 +162,7 @@ fn site_case(app: &tauri::AppHandle, start: &WebviewWindow) {
     window.eval("document.title = 'remote-project · collab'").unwrap();
     until(|| window.title().unwrap() == format!("remote-project — {host}"));
     page_shows(&window, "remote-page", "document.getElementById('remote')");
+    context_menu_probe(&window, true);
     screenshot(&window, "address-window", "document.getElementById('remote')");
     // The switcher lists this window without treating it as a local project.
     assert!(app.state::<Projects>().claimed().is_empty());

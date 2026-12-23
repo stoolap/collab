@@ -236,6 +236,19 @@ fn web_processes() -> Vec<u32> {
         .collect()
 }
 
+fn context_menu_probe(window: &WebviewWindow, allow_native: bool) {
+    let case = include_str!("../../tests/context-menu-probe.js");
+    let marker = format!("context-menu-{allow_native}");
+    window.eval(format!("try {{ location.hash = '{marker}-' + ({case})({allow_native}); }} catch (e) {{ location.hash = '{marker}-' + e.message; }}")).unwrap();
+    let prefix = format!("{marker}-");
+    let mut answer = String::new();
+    until(|| {
+        answer = window.url().unwrap().fragment().unwrap_or_default().strip_prefix(&prefix).unwrap_or_default().to_owned();
+        !answer.is_empty()
+    });
+    assert_eq!(answer, "ok");
+}
+
 #[track_caller]
 fn page_shows(window: &WebviewWindow, marker: &str, condition: &str) {
     let script = format!("if ({condition}) location.hash = '{marker}';");

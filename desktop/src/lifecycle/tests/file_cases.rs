@@ -37,6 +37,7 @@ pub(super) fn exercise(window: &WebviewWindow, paths: &Paths, dir: &Path) {
 
     let id = transport::workspace(window).unwrap().transport.lock().id;
     ready(window, id);
+    context_menu_probe(window, true);
     window.eval(format!("window.outsideFixture = {}", json!(outside))).unwrap();
     js(
         window,

@@ -186,7 +186,9 @@ pub(crate) fn window(app: &AppHandle, label: &str, site: Site, load: Sender<Load
     let (ui, from_window) = (app.clone(), label.to_owned());
     #[cfg(target_os = "macos")]
     let (navigation, document) = (caption.clone(), caption.clone());
-    let builder = WebviewWindowBuilder::from_config(app, &config)?.initialization_script(include_str!("../address-notice.js"));
+    let builder = WebviewWindowBuilder::from_config(app, &config)?
+        .initialization_script_for_all_frames(transport::context_menu_script())
+        .initialization_script(include_str!("../address-notice.js"));
     #[cfg(target_os = "macos")]
     let builder = builder.initialization_script(include_str!("../address-caption.js"));
     let builder = builder

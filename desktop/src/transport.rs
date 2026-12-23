@@ -821,6 +821,11 @@ pub fn start_window(app: &impl Manager<Wry>, label: &str) -> tauri::Result<Webvi
     window_for(app, label, Lifecycle::default(), Some(RecentPage::default()), None)
 }
 
+pub(crate) fn context_menu_script() -> String {
+    // WebView2 includes Print and Import passwords even in its selection and edit menus.
+    format!("({})({});", include_str!("../context-menu.js"), !cfg!(windows))
+}
+
 fn window_for(
     app: &impl Manager<Wry>,
     label: &str,
@@ -852,7 +857,7 @@ fn window_for(
     #[cfg(any(windows, target_os = "macos"))]
     let backdrop = Arc::new(AtomicBool::new(false));
     let hidden = !config.visible;
-    let builder = WebviewWindowBuilder::from_config(app, &config)?;
+    let builder = WebviewWindowBuilder::from_config(app, &config)?.initialization_script_for_all_frames(context_menu_script());
     #[cfg(windows)]
     let builder = builder.initialization_script(include_str!("../window-theme.js"));
     #[cfg(target_os = "macos")]
