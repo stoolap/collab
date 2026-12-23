@@ -142,6 +142,15 @@ test.each(["connecting", "wrong"] as const)("a page that connects drops a code t
   expect(submit).not.toHaveBeenCalled();
 });
 
+test("the hidden form gives the focus up at once, so the message box can take it", () => {
+  const { view, code, digits } = scene();
+  view.status("code", "");
+  digits("417902");
+  expect(document.activeElement).toBe(code);
+  view.hide();
+  expect(document.activeElement).toBe(document.body);
+});
+
 test("a connected page takes no offered code", () => {
   const { view, submit } = scene();
   view.hide();

@@ -161,6 +161,8 @@ export function connectionPanel(panel: HTMLElement, submit: (code: string) => vo
       useOffered();
     },
     hide() {
+      // WebKit moves the focus off a hidden field only later. The message box, which comes now, takes it only when it is free.
+      code.blur();
       panel.hidden = form.hidden = true;
       clear();
     },
