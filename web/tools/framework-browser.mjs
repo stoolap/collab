@@ -29,6 +29,7 @@ import { verifyNotificationSwitch } from "./notify-browser.mjs";
 import { ownedCwd } from "./owned-directory.mjs";
 import { pageFault } from "./page-faults.mjs";
 import { verifyQuestionCard } from "./question-browser.mjs";
+import { verifyReading } from "./reading-browser.mjs";
 import { captureField, capturePreview, captureRecordings, installRecordingPage, verifyContent,
   verifyGestures, verifyReaderTypography, verifyReplyRhythm, verifyStandalone } from "./recording-browser.mjs";
 import { verifyFocusRings } from "./ring-browser.mjs";
@@ -118,6 +119,7 @@ async function runChecks({ family, address: base, corpus, shots, kinds }) {
           await verifyFileOrigins(base, name, browser);
           await verifyLiveColors(base, name, browser, shots);
           await verifyDockMotion(base, shots, name, browser);
+          if (name !== "firefox") await verifyReading(base, name, browser);
           await verifyTrayModels(base, name, browser, shots);
           if (name === "webkit" && corpus) await verifyWebKitInboxGeometry(base, browser, corpus);
         } finally { await browser.close(); browser = undefined; }

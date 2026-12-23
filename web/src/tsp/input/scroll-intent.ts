@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, type RefObject } from "react";
 
 export const followSlop = 12;
-type ScrollIntent = (event: Event) => boolean;
+type ScrollIntent = (event: Event, towardEnd?: boolean) => boolean;
+type WheelFollow = (view: HTMLElement, towardEnd: boolean) => void;
 export type ScrollMotion = { height: number; cancel: (notify?: boolean) => void };
 type JumpRef = RefObject<ScrollMotion | null>;
 const jumpDuration = 350;
@@ -47,14 +48,14 @@ export function startScrollJump(view: HTMLElement, motion: JumpRef, finish: (end
   }
 }
 
-export function useScrollIntent(view: RefObject<HTMLElement | null>, enabled = true, motion?: JumpRef) {
+export function useScrollIntent(view: RefObject<HTMLElement | null>, enabled = true, motion?: JumpRef, wheelFollow?: WheelFollow) {
   const intent = useRef<ScrollIntent>(null);
   useLayoutEffect(() => {
     if (!enabled || !view.current) return;
     const input = new AbortController();
-    intent.current = watchScrollIntent(view.current, input.signal, motion);
+    intent.current = watchScrollIntent(view.current, input.signal, motion, wheelFollow);
     return () => { input.abort(); intent.current = null; motion?.current?.cancel(false); };
-  }, [view, enabled, motion]);
+  }, [view, enabled, motion, wheelFollow]);
   return intent;
 }
 
@@ -82,30 +83,54 @@ export function updateScrollPin(view: HTMLElement, pin: ScrollPin, event: Event,
 
 // A native scroll event does not say why it moved. A layout clamp can be
 // reported after the old range has already returned.
-function watchScrollIntent(view: HTMLElement, signal: AbortSignal, motion?: JumpRef) {
+function watchScrollIntent(view: HTMLElement, signal: AbortSignal, motion?: JumpRef, wheelFollow?: WheelFollow): ScrollIntent {
   let recent = -Infinity;
+  let down = false;
+  let touchY: number | undefined;
   let pointer: number | undefined;
   let dragging = false;
-  const mark = (event: Event, interrupt = true) => {
+  const mark = (event: Event, interrupt = true, towardEnd = true) => {
     recent = event.timeStamp;
+    down = towardEnd;
     if (interrupt) motion?.current?.cancel();
   };
   const listen = { signal, capture: true, passive: true };
   view.addEventListener("wheel", event => {
-    if (event.isTrusted && event.deltaY && !event.ctrlKey) mark(event);
+    if (!event.isTrusted || !event.deltaY || event.ctrlKey) return;
+    const towardEnd = event.deltaY > 0;
+    if (wheelFollow) {
+      if (event.defaultPrevented || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+      for (const target of event.composedPath()) {
+        if (target === view) break;
+        if (!(target instanceof HTMLElement)) continue;
+        const end = target.scrollHeight - target.clientHeight;
+        if (end <= 0) continue;
+        const style = getComputedStyle(target);
+        const canScroll = towardEnd ? target.scrollTop < end : target.scrollTop > 0;
+        if (/^(auto|scroll)$/.test(style.overflowY) && (canScroll || style.overscrollBehaviorY !== "auto")) return;
+      }
+    }
+    mark(event, true, towardEnd);
+    wheelFollow?.(view, towardEnd);
+  }, wheelFollow ? { signal, passive: true } : listen);
+  view.addEventListener("touchstart", event => { if (event.isTrusted) touchY = event.touches[0]?.clientY; }, listen);
+  view.addEventListener("touchmove", event => {
+    if (!event.isTrusted) return;
+    const y = event.touches[0]?.clientY;
+    mark(event, true, y !== undefined && touchY !== undefined && y < touchY);
+    touchY = y;
   }, listen);
-  view.addEventListener("touchmove", event => { if (event.isTrusted) mark(event); }, listen);
   view.addEventListener("keydown", event => {
     if (!event.isTrusted || event.defaultPrevented ||
       !/^(ArrowUp|ArrowDown|PageUp|PageDown|Home|End| )$/.test(event.key)) return;
     // A focused viewport, not the program, owns the key that interrupts its jump.
     if (motion?.current && event.target === view) event.stopPropagation();
-    mark(event);
+    mark(event, true, event.key === "ArrowDown" || event.key === "PageDown" || event.key === "End" || event.key === " " && !event.shiftKey);
   }, { signal });
   // Tab can enter from outside the viewport. The browser scrolls the new focus into view.
   view.addEventListener("focusin", event => {
     if (event.isTrusted && event.target instanceof Element && event.target !== view &&
-      event.target.matches(":focus-visible")) mark(event, false);
+      event.target.matches(":focus-visible")) mark(event, false, false);
   }, listen);
   view.addEventListener("pointerdown", event => {
     if (!event.isTrusted || event.pointerType !== "mouse" || event.button !== 0) return;
@@ -127,5 +152,5 @@ function watchScrollIntent(view: HTMLElement, signal: AbortSignal, motion?: Jump
   view.ownerDocument.addEventListener("pointercancel", release, listen);
   view.ownerDocument.defaultView?.addEventListener("blur", () => { pointer = undefined; dragging = false; }, { signal });
   // An asynchronous wheel, key, or touch scroll can arrive after its input event.
-  return (event: Event) => dragging || event.timeStamp - recent <= 250;
+  return (event, towardEnd) => dragging || (!towardEnd || down) && event.timeStamp - recent <= 250;
 }

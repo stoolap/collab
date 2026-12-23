@@ -1225,8 +1225,8 @@ export async function verifyScrolling({ evaluate, send, shots, capture }) {
     }
 
     await wheel(-8);
-    assert.ok((await gap()) <= 12 && await evaluate("followView.hasAttribute('data-following')"),
-      "a small wheel movement does not unpin the viewport");
+    assert.ok((await gap()) > 2 && (await gap()) <= 12, "the small wheel step moved the viewport");
+    await preserves("one small wheel step");
     await wheel(-8);
     await preserves("cumulative wheel movement");
     await wheel(10000);

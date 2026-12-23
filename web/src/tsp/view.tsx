@@ -262,9 +262,8 @@ export function SurfaceView({ store, scope, app, version, dark, fold, reveal, re
     el.hidden = true;
     describe(el);
   }, [store]);
-  const scroll = useRef({ top: 0, end: 0 });
+  const lastTop = useRef(0);
   const motion = useRef<ScrollMotion>(null);
-  const userScroll = useScrollIntent(scroller, true, motion);
   const updateJump = useCallback((view: HTMLElement, gap: number, resized = false) => {
     const button = jump.current;
     if (!button || motion.current) return;
@@ -294,21 +293,31 @@ export function SurfaceView({ store, scope, app, version, dark, fold, reveal, re
     motion.current?.cancel(false);
     view.toggleAttribute("data-following", true);
     view.scrollTop = view.scrollHeight;
-    scroll.current.top = scroll.current.end = view.scrollTop;
+    lastTop.current = view.scrollTop;
     updateJump(view, 0);
   }, [updateJump]);
+  const wheelFollow = useCallback((view: HTMLElement, towardEnd: boolean) => {
+    const following = view.hasAttribute("data-following");
+    if (towardEnd) {
+      // At the end a wheel input can have no scroll event to resume on.
+      if (!following && view.scrollHeight - view.clientHeight - view.scrollTop <= 2) followEnd();
+    } else if (following && view.scrollTop > 0) {
+      // Leave before a resize can pin the viewport between the wheel and scroll events.
+      view.removeAttribute("data-following");
+    }
+  }, [followEnd]);
+  const userScroll = useScrollIntent(scroller, true, motion, wheelFollow);
   const mode = text(store.surface.options.mode) ?? "inline";
   const jumpToEnd = (button: HTMLButtonElement) => {
     const view = scroller.current!;
     if ((view.getRootNode() as ShadowRoot).activeElement === button) view.focus({ preventScroll: true });
     startScrollJump(view, motion, end => {
       view.setAttribute("data-following", "");
-      scroll.current.top = scroll.current.end = end;
+      lastTop.current = end;
       updateJump(view, 0);
     }, () => {
-      scroll.current.top = view.scrollTop;
-      scroll.current.end = Math.max(0, view.scrollHeight - view.clientHeight);
-      updateJump(view, scroll.current.end - scroll.current.top);
+      lastTop.current = view.scrollTop;
+      updateJump(view, view.scrollHeight - view.clientHeight - lastTop.current);
     });
   };
   const reading = reader && mode === "inline";
@@ -350,10 +359,7 @@ export function SurfaceView({ store, scope, app, version, dark, fold, reveal, re
       }
       if (motion.current) motion.current.height = view.clientHeight;
       else if (view.hasAttribute("data-following")) followEnd();
-      else {
-        scroll.current.end = Math.max(0, view.scrollHeight - view.clientHeight);
-        updateJump(view, scroll.current.end - view.scrollTop, true);
-      }
+      else updateJump(view, view.scrollHeight - view.clientHeight - view.scrollTop, true);
     });
     observer.observe(content, { box: "border-box" });
     observer.observe(view);
@@ -373,7 +379,7 @@ export function SurfaceView({ store, scope, app, version, dark, fold, reveal, re
     <input className="cb-ime" type="password" ref={secretRef} tabIndex={-1} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} />
     {rail && !!toolbar.width && <ReaderRail store={store} surface={surface} options={rail} version={version} {...toolbar} />}
     <div className="cb-main-area">
-      <div className="cb-main-viewport" ref={scroller} tabIndex={0} data-following="" onScroll={onScroll}>
+      <div className="cb-main-viewport" ref={scroller} tabIndex={0} data-following="" onScrollCapture={onScroll}>
         <div className="cb-main-content" ref={body}><Region store={store} id="main" scope={scope} app={app} fold={fold} reveal={reveal} /></div>
         {reading && <div className="cb-main-fade" aria-hidden="true" />}
       </div>
@@ -404,23 +410,22 @@ export function SurfaceView({ store, scope, app, version, dark, fold, reveal, re
 
   function onScroll(e: UIEvent<HTMLDivElement>) {
     const view = e.currentTarget;
+    if (e.target !== view) return;
     if (motion.current) {
       if (e.nativeEvent.isTrusted) return;
       // A program scroll or an explicit keyboard placement takes over from the jump.
       motion.current.cancel(false);
     }
     const top = view.scrollTop;
-    const last = scroll.current;
     const following = view.hasAttribute("data-following");
-    if (e.nativeEvent.isTrusted && following && top === last.top) return;
+    if (e.nativeEvent.isTrusted && following && top === lastTop.current) return;
     const end = Math.max(0, view.scrollHeight - view.clientHeight);
     if (!e.nativeEvent.isTrusted) {
       // Explicit scroll, reveal and position restoration report the position immediately.
-      last.top = top;
-      last.end = end;
+      lastTop.current = top;
       view.toggleAttribute("data-following", end - top <= 2);
     } else if (following) {
-      const up = Math.min(last.top, end) - top;
+      const up = Math.min(lastTop.current, end) - top;
       if (up <= 1) return;
       if (!userScroll.current?.(e.nativeEvent)) {
         // The range can shrink and grow before the browser reports its clamp.
@@ -428,14 +433,14 @@ export function SurfaceView({ store, scope, app, version, dark, fold, reveal, re
         return;
       }
       if (up <= followSlop) return;
-      last.top = top;
+      lastTop.current = top;
       view.removeAttribute("data-following");
-    } else if (top > last.top && Math.min(last.end, end) - top <= 2) {
-      // The person reached the last drawn end. Content can grow before this event arrives.
+    } else if (top > lastTop.current && end - top <= 2 && userScroll.current?.(e.nativeEvent, true)) {
+      // Check the current end before another scroll handler can add content.
       followEnd();
       return;
     } else {
-      last.top = top;
+      lastTop.current = top;
     }
     updateJump(view, end - top);
   }
