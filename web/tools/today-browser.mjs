@@ -668,6 +668,7 @@ async function checkPeek(page, reader, shots) {
   await checkRailBrand(rail, "paper-kite");
   assert.equal(await door.getByRole("tooltip").isVisible(), false, "the labels show, so the tooltip goes");
   assert.equal(await mainLeft(), left, "the conversation keeps its place under a peek");
+  await checkCaptionShadow(page, reader);
   await sameDoorInk(rail, "in the light peek");
   await capture(page, shots, "paper-kite-rail-peek");
   await page.emulateMedia({ colorScheme: "dark" });
@@ -699,6 +700,14 @@ async function checkPeek(page, reader, shots) {
   await away();
   // With motion, only the rail's clip moves; the toggle then pins the open rail and the conversation moves beside it.
   await page.emulateMedia({ reducedMotion: "no-preference" });
+  // Hold each motion at its start: a busy machine can miss all of its 320 ms.
+  await rail.evaluate(el => {
+    window.held = new MutationObserver(() => {
+      if (el.dataset.moving) el.parentElement.getAnimations({ subtree: true })
+        .filter(motion => motion.effect.getComputedTiming().endTime !== Infinity).forEach(motion => motion.pause());
+    });
+    window.held.observe(el, { attributeFilter: ["data-moving"] });
+  });
   await door.hover();
   await rail.and(page.locator("[data-peek][data-moving]")).waitFor();
   const moving = () => reader.evaluate(el => Array.from(el.querySelectorAll(".cb-rail-shade, .cb-rail, .cb-main-area, .cb-dock"), part => part.getAnimations().length));
@@ -721,6 +730,7 @@ async function checkPeek(page, reader, shots) {
   await away();
   await rail.and(page.locator('[data-moving="close"]')).waitFor();
   await shadowFollows("closes");
+  await page.evaluate(() => window.held.disconnect());
   await railWidth(rail, 48);
   assert.equal((await shadow()).seen, false, "the closed rail has no shadow");
   await door.hover();
@@ -736,6 +746,21 @@ async function checkPeek(page, reader, shots) {
   await away();
   await railWidth(rail, 48);
   await page.emulateMedia({ reducedMotion: "reduce" });
+}
+
+// The peek's shadow falls beside the rail and leaves the app window's caption above it clear.
+async function checkCaptionShadow(page, reader) {
+  await captionRule(reader, true);
+  await settle(page);
+  const { y } = await reader.locator(".cb-rail").boundingBox();
+  assert.ok(y > 0, "the caption is above the rail");
+  const shoot = shadow => reader.locator(".cb-rail-shade").evaluate((el, shadow) => { el.style.boxShadow = shadow; }, shadow)
+    .then(() => Promise.all([0, y].map(top => page.screenshot({ clip: { x: 232, y: top, width: 40, height: y } }))));
+  const [[clearCaption, clearPage], [caption, beside]] = [await shoot("none"), await shoot("")];
+  assert.ok(caption.equals(clearCaption), "the peek's shadow leaves the caption clear");
+  assert.ok(!beside.equals(clearPage), "the peek has a shadow beside the rail");
+  await captionRule(reader, false);
+  await settle(page);
 }
 
 async function checkTreeHover(page, rail, files, folderIcon) {
@@ -1658,6 +1683,18 @@ async function headingRule(panel, selector = ".cb-ov-head") {
   return line.y;
 }
 
+// Headless Chromium cannot supply a native caption. Apply the real media rule with a sample safe area.
+async function captionRule(reader, on) {
+  await reader.evaluate((el, on) => {
+    const query = "(display-mode: window-controls-overlay)";
+    const rules = el.getRootNode().querySelector("style").sheet.cssRules;
+    const caption = Array.from(rules).find(rule => rule.cssText.includes("--cb-title-width") && rule.conditionText === (on ? query : "all"));
+    caption.media.mediaText = on ? "all" : query;
+    el.style.setProperty("--cb-title-x", on ? "80px" : "");
+    el.style.setProperty("--cb-title-width", on ? "calc(100% - 220px)" : "");
+  }, on);
+}
+
 async function captureDockedHeadings(base, browser, inbox, shots, scheme) {
   await withScene(browser, base, inbox, async (page, reader) => {
     await segment(reader, "folder").click();
@@ -1674,14 +1711,7 @@ async function captureDockedHeadings(base, browser, inbox, shots, scheme) {
     }
     await capture(page, shots, `paper-kite-panel-heading-tab-${scheme}`);
 
-    // Headless Chromium cannot supply a native caption. Apply the real media rule with a sample safe area.
-    await reader.evaluate(el => {
-      const rules = el.getRootNode().querySelector("style").sheet.cssRules;
-      const caption = Array.from(rules).find(rule => rule.conditionText === "(display-mode: window-controls-overlay)");
-      caption.media.mediaText = "all";
-      el.style.setProperty("--cb-title-x", "80px");
-      el.style.setProperty("--cb-title-width", "calc(100% - 220px)");
-    });
+    await captionRule(reader, true);
     await settle(page);
     const { height, y } = await bar.boundingBox();
     for (const side of [tree, panel]) {
@@ -2063,12 +2093,14 @@ export async function withScene(browser, base, recording, run, colorScheme = "li
           socket.send(recording);
           onConnect?.(socket);
         } else if (Buffer.isBuffer(message)) {
-          const packet = message.toString();
-          if (packet.startsWith("\x1b_tsp;e;") && packet.endsWith("\x1b\\")) {
-            const event = JSON.parse(packet.slice("\x1b_tsp;e;".length, -2));
+          // An input the page numbers comes in one packet with its `typing` and `typed` events.
+          const keys = message.toString().replace(/\x1b_tsp;e;([^\x1b]*)\x1b\\/g, (_, body) => {
+            const event = JSON.parse(body);
             if (event.ev === "action") onAction?.(event, socket);
             if (event.ev === "select") onSelect?.(event, socket);
-          } else onInput?.(packet, socket);
+            return "";
+          });
+          if (keys) onInput?.(keys, socket);
         }
       });
       socket.send(JSON.stringify({ t: "hello", page: key, files: true }));

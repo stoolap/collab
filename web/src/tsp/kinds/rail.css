@@ -1,5 +1,5 @@
 .cb-rail {
-  position: absolute; inset: 0 auto 0 0; z-index: 2;
+  position: absolute; inset: var(--cb-rail-top, 0px) auto 0 0; z-index: 2;
   width: var(--cb-rail-width);
   background: linear-gradient(var(--theme-line), var(--theme-line)) right center /
     1px calc(100% - 2 * var(--theme-space-12)) no-repeat var(--cb-window-frame, var(--theme-docked-panel));
@@ -112,10 +112,12 @@
 /* A peek opens over the conversation and its panels. Show tips only for the project name and the pin control. */
 .cb-rail[data-peek] { width: var(--cb-rail-open); background-color: var(--theme-docked-panel); }
 .cb-rail:is([data-peek], [data-moving]) { z-index: 4; }
-/* The clip of a moving rail would cut its own shadow. This box behind it draws the shadow and slides with the edge. */
+/* The clip of a moving rail would cut its own shadow. This box behind it draws the shadow and slides with the edge.
+   Its own clip keeps the shadow off the caption above the rail and leaves room for the blur on the right. */
 .cb-rail-shade {
   position: absolute; inset: 0 auto 0 0; z-index: 4; width: var(--cb-rail-open);
   box-shadow: var(--theme-elevation-raised); pointer-events: none;
+  clip-path: inset(var(--cb-rail-top, 0px) calc(-1 * var(--theme-space-16)) 0 0);
 }
 .cb-rail-shade:not([data-peek]) { visibility: hidden; }
 .cb-rail[data-peek] :not([data-project-door], .cb-rail-toggle, .cb-notify-switch[aria-disabled="true"]) > .cb-rail-tip:not([data-notify-failed]) { display: none; }

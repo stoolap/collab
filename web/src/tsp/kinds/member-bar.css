@@ -32,11 +32,9 @@
       content: ""; position: absolute; inset: 0 0 auto; box-sizing: border-box; height: var(--cb-member-bar-height);
       z-index: 4; border-bottom: var(--theme-panel-divider); pointer-events: none;
     }
-    /* Start the vertical seams at the full-width divider. */
-    & > .cb-rail,
-    & > .cb-layer > .cb-file-sheet {
-      top: var(--cb-member-bar-height);
-    }
+    /* Start the vertical seams and the rail's shadow at the full-width divider. */
+    --cb-rail-top: var(--cb-member-bar-height);
+    & > .cb-layer > .cb-file-sheet { top: var(--cb-member-bar-height); }
     /* The dialog and its dim start below the caption. */
     & > .cb-layer > :is(.cb-overlay:not(.at-node, .at-caret, .at-side), .cb-picker) {
       top: var(--cb-member-bar-height);
