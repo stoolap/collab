@@ -54,6 +54,8 @@ const computer = "M3 5h18v11H3zM9 20h6m-3-4v4";
 const globe ="M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM2 12h20M12 2c5 5.5 5 14.5 0 20M12 2c-5 5.5-5 14.5 0 20";
 let busy = false;
 let dirty = false;
+/** The refresh that runs with no action. @type {Promise<void> | undefined} */
+let refreshing;
 let refreshFailed = false;
 const updates = `__CHANNEL__:${transformCallback(/** @param {ChannelMessage<null>} message */ message => { if (!message.end) requestRefresh(); })}`;
 
@@ -257,7 +259,7 @@ async function refresh() {
 
 function requestRefresh() {
   dirty = true;
-  if (!busy) void act();
+  if (!busy) refreshing = act().finally(() => { refreshing = undefined; });
 }
 
 /** The app calls this too, when a folder from its dialog or its menu cannot open. @param {unknown} problem */
@@ -272,6 +274,8 @@ function showProblem(problem) {
  */
 /** @param {[] | [...NativeCall<ProjectCommand>, focusAfter?: boolean]} call */
 async function act(...call) {
+  // The window's focus starts a refresh, so a press can come while it runs.
+  if (call.length && refreshing) await refreshing;
   if (busy) return;
   busy = true;
   // The list refreshes when its tab comes to the front. That must not hide why a folder did not open.
@@ -532,7 +536,7 @@ cliShow.addEventListener("click", () => {
   cliDismiss.focus();
 });
 cliAction.addEventListener("click", async () => {
-  if (busy || !cli?.action) return;
+  if ((busy && !refreshing) || !cli?.action) return;
   // The result shows also when its card has no key. The shell can take seconds.
   cliAsked = true;
   cliAction.disabled = true;

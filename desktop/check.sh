@@ -8,7 +8,7 @@ desktop=$PWD
     COLLAB_WEB_DEPS_CACHED_ONLY=1
     . ./deps.sh
     node node_modules/typescript/bin/tsc -p "$desktop/tsconfig.json"
-    node --test "$desktop/tests/page-names.mjs"
+    node --test "$desktop/tests/page-names.mjs" "$desktop/tests/projects-page.mjs"
 )
 sh tests/measure/check.sh
 cargo fmt --check
