@@ -33,7 +33,7 @@
 .cb-picker-hact { display: inline-flex; align-items: center; justify-content: center; width: 26px; min-height: calc(var(--theme-ui-line) + var(--theme-space-6)); padding: 0; border-radius: var(--theme-radius-small); }
 .cb-picker-hact .ico { width: 15px; height: 15px; }
 .cb-picker-hact.on { color: var(--cb-c-accent); background: var(--cb-fill); }
-.cb-picker-hact.off { opacity: .45; pointer-events: none; }
+.cb-picker-hact.off { opacity: .45; }
 :is(.cb-picker-esc, .cb-picker-hact:not(.off)):hover { background: var(--theme-hover-fill); color: var(--t1); }
 :is(.cb-picker-esc, .cb-picker-hact:not(.off)):active { background: var(--theme-press-fill); }
 .cb-picker-scopebtn { flex: none; display: none; align-items: center; gap: var(--theme-space-6); height: 28px; max-width: 160px; padding: 0 var(--theme-space-8) 0 var(--theme-space-10); border-radius: var(--theme-radius-small); background: var(--cb-fill); }

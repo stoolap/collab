@@ -34,7 +34,7 @@ function Button({ node, attrs, useNodeValue, press, emit }: NodeView) {
   return <button type="button" {...attrs} {...handlers} aria-label={name}
     className={classes(attrs.className, !disabled && !busy && "cb-act", p.on === true && "on", disabled && "disabled", busy && "busy", !label && !!icon && "only-ic")}
     data-variant={close ? "quiet" : pick(p.variant, ["primary", "quiet", "danger"]) ?? "default"} data-size={close ? "md" : groupSize ?? pick(p.size, sizes) ?? "md"}
-    title={undefined} data-tip={tip} aria-description={tip !== (name ?? label) ? tip : undefined}
+    title={tip ? "" : undefined} data-tip={tip} aria-description={tip !== (name ?? label) ? tip : undefined}
     aria-pressed={p.on === true ? true : undefined} aria-disabled={disabled || undefined} aria-busy={busy || undefined}>
     {busy ? <span className="cb-btn-ic"><span className="cb-orbit"><i /></span></span> : icon && <span className="cb-btn-ic"><Icon name={icon} /></span>}
     {label && <span className="cb-btn-label">{label}</span>}
@@ -253,7 +253,7 @@ function Field({ node: { props: p }, attrs, children }: NodeView) {
     <div className="cb-field-lbl" id={`${id}-label`}>
       {variant === "row" && (error || warning) && <span className="cb-field-ic"><Icon name="warn" /></span>}
       <span className="cb-field-t">{spans(p.label)}</span>
-      <span className={classes("cb-field-req", p.required !== true && "cb-hidden")} title="Required">*</span>
+      <span className={classes("cb-field-req", p.required !== true && "cb-hidden")} data-tip="Required" aria-label="Required">*</span>
     </div>
     <div className="cb-field-ctl">{children}</div>
     <div className="cb-field-note" id={`${id}-note`} role={error || warning ? "alert" : undefined}>

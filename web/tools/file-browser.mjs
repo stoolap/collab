@@ -259,7 +259,7 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
     assert.equal(await evaluate(`${node(".cb-file-viewer")}.querySelectorAll('.cb-ln').length`), 500);
     const pageButtons = ["Previous lines", "Next lines"].map(label => `.cb-file-pages button[aria-label="${label}"]`);
     const [previousPage, nextPage] = pageButtons.map(node);
-    assert.deepEqual(await evaluate(`[${node(editFile)}, ${previousPage}, ${nextPage}].map(b => [b.title, !!b.querySelector('svg'), b.disabled])`),
+    assert.deepEqual(await evaluate(`[${node(editFile)}, ${previousPage}, ${nextPage}].map(b => [b.dataset.tip, !!b.querySelector('svg'), b.disabled])`),
       [["Edit", true, false], ["Previous lines", true, true], ["Next lines", true, false]]);
     const fill = button => evaluate(`getComputedStyle(${button}).backgroundColor`);
     const hoverPage = async selector => {
@@ -272,6 +272,16 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
     const nextRest = await fill(nextPage);
     await hoverPage(pageButtons[1]);
     assert.notEqual(await fill(nextPage), nextRest, "enabled Next has a hover fill");
+    await hoverPage(editFile);
+    const tip = node(".cb-tip:popover-open");
+    await wait(`${tip}?.textContent === 'Edit'`);
+    assert.ok(await evaluate(`(() => {
+      const el = ${tip}, box = el.getBoundingClientRect();
+      const at = el.getRootNode().elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+      return box.left >= 8 && box.right <= innerWidth - 8 && at !== el;
+    })()`), "the file viewer tip fits and does not intercept the pointer");
+    if (shots) await capture(`project-viewer-edit-tip-${name}`);
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 0, y: 0 });
     if (shots) await capture(`project-code-${name}`);
     await clickKind(pageButtons[1]);
     await wait(`${node(".cb-file-viewer .cb-gut")}?.textContent === '501'`);

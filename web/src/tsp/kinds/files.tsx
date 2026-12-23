@@ -186,11 +186,11 @@ function FileTree({ id, panel, root, provider, folders, onExpanded, showing, onS
       <header className="cb-ov-head">
         <span className="cb-ov-ic"><Icon name="folder-open" /></span><span className="cb-ov-title" title={root}>{rootName}</span>
         <span className="cb-ov-end">
-          <button type="button" aria-label={copyStatus ?? "Copy project path"} title={copyStatus ?? "Copy project path"} {...localButton(() => write(root))}>
+          <button type="button" aria-label={copyStatus ?? "Copy project path"} data-tip={copyStatus ?? "Copy project path"} {...localButton(() => write(root))}>
             <Icon name={copyStatus === "Copied" ? "check" : "copy"} />
           </button>
-          <button type="button" aria-label="Refresh folders" title="Refresh folders" {...localButton(reload)}><Icon name="repeat" /></button>
-          <button type="button" aria-label="Close project files" title="Close project files (Esc)" {...localButton(close)}><Icon name="x" /></button>
+          <button type="button" aria-label="Refresh folders" data-tip="Refresh folders" {...localButton(reload)}><Icon name="repeat" /></button>
+          <button type="button" aria-label="Close project files" aria-keyshortcuts="Escape" data-tip="Close project files (Esc)" {...localButton(close)}><Icon name="x" /></button>
         </span>
       </header>
       <div className="cb-ov-body cb-file-rows" role="tree" aria-label={rootName}>
@@ -208,7 +208,7 @@ function FileTree({ id, panel, root, provider, folders, onExpanded, showing, onS
             onClick={e => { e.stopPropagation(); choose(row, e.currentTarget); }}>
             <span className="cb-file-chevron">{row.entry.dir && <Icon name={isOpen ? "chevron-down" : "chevron-right"} />}</span>
             <Icon name={isOpen ? "folder-open" : row.icon} /><span className="cb-file-name">{row.entry.name}</span>
-            {recorded && <span className="cb-file-changed" title="Recorded changes"><Icon name="diff" /></span>}
+            {recorded && <span className="cb-file-changed" title="" data-tip="Recorded changes"><Icon name="diff" /></span>}
           </button>;
         })}
       </div>
@@ -275,8 +275,9 @@ function ProjectFolder({ view, root, provider, storageKey }: { view: NodeView; r
     save({ ...pref, shown: true });
     if (view.rail) showFolder(rootPath);
   }
+  const action = pref.shown ? "Close project files" : "Open project files";
   const attrs = { ...view.attrs, ...localButton(toggle),
-    className: classes(view.attrs.className, "cb-act"), title: pref.shown ? "Close project files" : "Open project files",
+    className: classes(view.attrs.className, "cb-act"), title: view.rail ? action : undefined, "data-tip": view.rail ? undefined : action,
     role: "button", tabIndex: 0, "aria-label": "Project files", "aria-expanded": pref.shown, "aria-controls": pref.shown ? id : undefined,
     onKeyDown: (e: KeyboardEvent<HTMLElement>) => {
       if (e.key !== "Enter" && e.key !== " ") return;

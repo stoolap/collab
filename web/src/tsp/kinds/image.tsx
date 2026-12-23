@@ -27,6 +27,7 @@ function ImageView({ node, attrs, children, press, emit, passive }: NodeView & {
     ? { ev: act, item: node.id } : { ev: "action", act }))) : undefined;
   const overChild = ({ target, currentTarget }: { target: EventTarget; currentTarget: HTMLElement }) =>
     target instanceof Element && target.closest(".cb-img-over")?.parentElement === currentTarget;
+  const status = blob === null || p.builtin ? "Image unavailable" : "Image loading";
   return <div {...attrs} aria-label={undefined} className={classes(attrs.className, !blob && "missing", zoom && "cb-zoom", !!custom && "cb-act")} style={style}
     onPointerDown={events && (e => { if (!overChild(e)) events.onPointerDown(e); })}
     onPointerCancel={events?.onPointerCancel}
@@ -35,9 +36,9 @@ function ImageView({ node, attrs, children, press, emit, passive }: NodeView & {
         onPointerUp={e => e.stopPropagation()} onKeyDown={e => { if (e.key === "Enter" || e.key === " ") e.stopPropagation(); }}
         {...ownClick({ onClick: e => open(node.id, e.currentTarget) })}><Picture blob={blob} alt={alt} /></button>
       : <Picture blob={blob} alt={alt} />
-      : <div className="cb-img-card" role="img" aria-label={alt} title={blob === null || p.builtin ? "Image unavailable" : "The image data has not arrived"}>
+      : <div className="cb-img-card" role="img" aria-label={alt} aria-description={status}>
         <Icon name="image" />
-        <span className="cb-img-alt">{text(p.alt) ?? (blob === null || p.builtin ? "Image unavailable" : "Image loading")}</span>
+        <span className="cb-img-alt">{status}{text(p.alt) ? ` · ${alt}` : ""}</span>
       </div>}
     {children.length > 0 && <div className="cb-img-over">{children}</div>}
   </div>;

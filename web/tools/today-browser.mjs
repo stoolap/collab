@@ -840,7 +840,7 @@ async function captureStreamFilter(base, browser, corpus, shots) {
           assert.deepEqual((await shape(pill)).slice(1), [24, "0px"]);
           assert.deepEqual((await shape(pill.locator(".cb-icon svg"))).slice(0, 2), [14, 14]);
           assert.deepEqual((await shape(clear)).slice(0, 2), [16, 16]);
-          assert.equal(await clear.getAttribute("title"), "Show everyone  Esc");
+          assert.equal(await clear.getAttribute("data-tip"), "Show everyone  Esc");
           assert.ok(await composer.evaluate(el => el.scrollWidth <= el.clientWidth), "the composer does not scroll sideways");
           if (scene !== "group") {
             assert.deepEqual((await shape(pill.locator(".cb-avatar"))).slice(0, 2), [16, 16]);

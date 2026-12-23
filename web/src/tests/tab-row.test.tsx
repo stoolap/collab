@@ -56,7 +56,7 @@ test("the button shows only while the tab row is hidden", async () => {
   expect(button()).toBeNull();
   await hide(true);
   expect(bar.firstElementChild).toBe(button());
-  expect([button()!.title, button()!.getAttribute("aria-label")]).toEqual(["Show tabs", "Show tabs"]);
+  expect([button()!.dataset.tip, button()!.getAttribute("aria-label")]).toEqual(["Show tabs", "Show tabs"]);
   expect(fireEvent.mouseDown(button()!), "a press leaves the focus where it is").toBe(false);
   told = [];
   await userEvent.setup().click(button()!);

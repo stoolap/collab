@@ -22,6 +22,7 @@ import { verifyComposerActions, verifyEditing, verifyFlow } from "./input-browse
 import { installKindPage } from "./kind-browser.mjs";
 import { verifyActivityEnd, verifyClosingNotes, verifyFoldedLink, verifyReviewCards, verifyComposerLayout, verifyReaderLayout, verifyReviewHeader, verifySpendLayout, verifyWelcomeNotice } from "./layout-browser.mjs";
 import { verifySignalCards } from "./notice-browser.mjs";
+import { verifyPanelTips } from "./panel-tip-browser.mjs";
 import { verifyLiveColors } from "./live-color-browser.mjs";
 import { verifyMembersPicker } from "./member-browser.mjs";
 import { verifyMemberSheet } from "./member-sheet-browser.mjs";
@@ -123,6 +124,7 @@ async function runChecks({ family, address: base, corpus, shots, kinds }) {
           await verifyFileOrigins(base, name, browser);
           await verifyLiveColors(base, name, browser, shots);
           await verifyDockMotion(base, shots, name, browser);
+          if (name !== "firefox") await check(`${name} disabled tooltip`, () => verifyPanelTips(base, name, browser, shots));
           if (name !== "firefox") await verifyDockEdges(base, name, browser, shots);
           if (name !== "firefox") await verifyTabRow(base, name, browser, shots);
           if (name !== "firefox") await verifyReading(base, name, browser);

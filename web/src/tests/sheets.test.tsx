@@ -373,17 +373,18 @@ test("a picker draws Tern's rows, groups, facts and marks", () => {
   expect([...rows[1].querySelectorAll(".cb-picker-fact")].map(el => el.textContent)).toEqual(["200k", "$15", ""]);
   expect((rows[1].querySelector(".cb-picker-meter > i") as HTMLElement).style.width).toBe("70%");
   expect([...rows[4].querySelectorAll(".cb-picker-badge")].map(el => el.textContent)).toEqual(["new", "beta", "long", "+1"]);
-  expect(rows[4].querySelector(".cb-picker-badge.more")!.getAttribute("title")).toBe("fourth");
+  expect(rows[4].querySelector(".cb-picker-badge.more")!.getAttribute("data-tip")).toBe("fourth");
   expect(rows[4].querySelector(".cb-picker-lead > .cb-picker-dot")!.getAttribute("data-tone")).toBe("success");
   // A provider's mark is its logo, not the initials.
   expect([rows[4].querySelector(".cb-picker-mark.logo svg.brand"), rows[4].querySelector(".cb-picker-mark")!.textContent]).toEqual([expect.anything(), ""]);
-  expect(rows[5].getAttribute("title")).toBe("Not on your plan");
+  expect(rows[5].getAttribute("aria-description")).toBe("Not on your plan");
+  expect(rows[5].getAttribute("data-tip")).toBe("Not on your plan");
   expect(rows[5].querySelector(".cb-picker-lead")!.className).toBe("cb-picker-lead none");
   expect(view.$(".cb-picker-pv-empty").textContent).toBe("Nothing to preview");
   // The head esc gives way to a bar action bound to Escape.
-  expect([view.$(".cb-picker-esc").textContent, view.$(".cb-picker-esc").title, !!view.$(".cb-picker-esc svg.ico")]).toEqual(["", "Close (Esc)", true]);
+  expect([view.$(".cb-picker-esc").textContent, view.$(".cb-picker-esc").dataset.tip, !!view.$(".cb-picker-esc svg.ico")]).toEqual(["", "Close (Esc)", true]);
   expect([...picker.querySelectorAll(".cb-picker-bar > *")].map(el => el.className)).toEqual(["cb-picker-bar-fill", "cb-picker-btn cb-act primary"]);
-  expect(view.$(".cb-picker-btn.primary").title).toBe("Use  enter");
+  expect(view.$(".cb-picker-btn.primary").dataset.tip).toBe("Use  enter");
   expect(view.shadow().querySelector(".cb-region.cb-main")!.classList.contains("cb-covered")).toBe(true);
   view.done();
 });
@@ -407,7 +408,7 @@ test("visible titles are not tooltips, but controls and symbols keep their tips"
     expect(view.node(id).textContent).toContain(label);
   }
   expect(view.node("button").getAttribute("data-tip")).toBe("Save a copy");
-  expect(view.node("button").hasAttribute("title")).toBe(false);
+  expect(view.node("button").getAttribute("title")).toBe("");
   for (const [id, title] of [["meter", "Context used"], ["avatar", "Member details"], ["image", "Report image"]]) {
     expect(view.node(id).getAttribute("title")).toBe(title);
   }

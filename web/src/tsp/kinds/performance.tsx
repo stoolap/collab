@@ -151,10 +151,14 @@ export function Performance({ id, period, setPeriod, useNodeValue, button }: {
             {columns.map((label, i) => <option key={label} value={i}>{label}</option>)}
           </select></label>
           <button type="button" {...button(() => sort(column))}>{ascending ? "Ascending ↑" : "Descending ↓"}</button>
+          <details><summary>Column help</summary>
+            {Object.entries(columnHelp).map(([label, help]) => <p key={label}><strong>{label}:</strong> {help}</p>)}
+          </details>
         </div>
         <div className="cb-perf-table"><table aria-label="Member performance">
           <thead><tr>{columns.map((label, i) => <th key={label} scope="col" aria-label={label} aria-sort={i === column ? (ascending ? "ascending" : "descending") : undefined}>
-            <button type="button" title={columnHelp[label]} {...button(() => sort(i))}>{label}{i === column && <span aria-hidden="true">{ascending ? " ↑" : " ↓"}</span>}</button>
+            <button type="button" data-tip={columnHelp[label]} aria-description={columnHelp[label]}
+              {...button(() => sort(i))}>{label}{i === column && <span aria-hidden="true">{ascending ? " ↑" : " ↓"}</span>}</button>
           </th>)}</tr></thead>
           <tbody>{sorted.map(row => {
             const { name, mark, role, left, work, values } = row;
@@ -170,7 +174,7 @@ export function Performance({ id, period, setPeriod, useNodeValue, button }: {
                   <MemberName name={name} mark={mark} />{name === winner && <AwardStar label="Member of the day" />}
                   {role && <small>{role}</small>}{left && <small>Left</small>}
                 </button></th>
-                {metrics.map((metric, i) => <td key={columns[i + 1]}><span className="cb-perf-mobile-label" aria-hidden="true" title={columnHelp[columns[i + 1]]}>{columns[i + 1]}</span>{metric}</td>)}
+                {metrics.map((metric, i) => <td key={columns[i + 1]}><span className="cb-perf-mobile-label" aria-hidden="true">{columns[i + 1]}</span>{metric}</td>)}
               </tr>
               {expanded && <tr className="cb-perf-details"><td colSpan={columns.length}><Details row={row} /></td></tr>}
             </Fragment>;

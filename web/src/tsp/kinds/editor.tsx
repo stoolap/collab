@@ -285,14 +285,15 @@ function Field({ node, attrs, emit, canAct }: NodeView) {
     emit({ ev: "action", act: name });
   };
   const part = (cls: string, name: string, label: string, content: ReactNode, inert = false) =>
-    <button type="button" className={classes(cls, "cb-in-act", inert && "disabled")} data-act={name} aria-label={label} title={label}
+    <button type="button" className={classes(cls, "cb-in-act", inert && "disabled")} data-act={name} aria-label={label} data-tip={label}
       disabled={inert || undefined} {...pointerOnly} onClick={e => { e.stopPropagation(); if (!inert) act(name); }}>{content}</button>;
   const attached = buttons.map((b, i) => {
     const inert = b.disabled || b.busy || !live;
     const label = b.title ?? (b.text || b.act);
     const icon = b.busy ? <span className="cb-btn-ic"><span className="cb-orbit"><i /></span></span> : b.icon && <span className="cb-btn-ic"><Icon name={b.icon} /></span>;
     const inset = b.variant !== "default";
-    return <button key={i} type="button" data-act={b.act} title={b.reason ?? label} aria-label={b.text ? undefined : label}
+    return <button key={i} type="button" data-act={b.act} data-tip={b.reason ?? label} aria-label={b.text ? undefined : label}
+      aria-description={b.reason ?? (b.text && label !== b.text ? label : undefined)}
       className={classes(inset ? "cb-button cb-in-btn" : "cb-in-seg", "cb-in-act", !b.text && "only-ic", b.disabled && "disabled", b.busy && "busy")}
       data-variant={inset ? b.variant : undefined} data-size={inset ? "sm" : undefined} disabled={inert || undefined}
       {...pointerOnly} onClick={e => { e.stopPropagation(); if (!inert) act(b.act); }}>
@@ -325,11 +326,11 @@ function Field({ node, attrs, emit, canAct }: NodeView) {
     {input && text(p.unit) && <span className="cb-in-unit">{text(p.unit)}</span>}
     {input && p.clear === true && value && !readonly && part("cb-in-x", "clear", "Clear", <Icon name="x" />)}
     {input && keys.length > 0 && !focused && !value && <Keys keys={keys} attrs={{ className: "cb-kbd cb-in-keys", "aria-hidden": "true" } as never} />}
-    {mode && <span className="cb-ed-mode on" data-mode={mode.toLowerCase()} title={`Mode: ${mode.toUpperCase()}`}>{mode.toUpperCase()}</span>}
+    {mode && <span className="cb-ed-mode on" data-mode={mode.toLowerCase()} data-tip={`Mode: ${mode.toUpperCase()}`}>{mode.toUpperCase()}</span>}
     {(input ? text(p.suffix) || secret || buttons.length || p.stepper === true : buttons.length) ? <span className={input ? "cb-in-end" : "cb-ed-btns"}>
       {input && text(p.suffix) && <span className="cb-in-suf cb-in-well">{text(p.suffix)}</span>}
       {secret && <button type="button" className={classes("cb-in-seg cb-in-act cb-in-eye only-ic", !hidden && "on")} aria-label={hidden ? "Show" : "Hide"}
-        aria-pressed={!hidden} {...pointerOnly} onClick={e => {
+        data-tip={hidden ? "Show" : "Hide"} aria-pressed={!hidden} {...pointerOnly} onClick={e => {
           e.stopPropagation();
           if (live) store.setLocal(node.id, { ...store.local(node.id), revealed: { on: hidden, prop: p.reveal } });
         }}><Icon name="eye" /></button>}

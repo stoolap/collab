@@ -83,9 +83,11 @@ function Tags({ item }: { item: Rec }) {
   const chips = recs(item.chips);
   if (!badges.length && !chips.length) return null;
   const rest = badges.slice(3);
+  const more = rest.length ? rest.map(badge => text(badge.text)).join(", ") : undefined;
   return <span className="cb-picker-tags">
-    {badges.slice(0, 3).map((badge, i) => <span key={i} className="cb-picker-badge cb-tint" data-tone={text(badge.tone)} title={text(badge.title)}>{text(badge.text)}</span>)}
-    {rest.length > 0 && <span className="cb-picker-badge cb-tint more" title={rest.map(badge => text(badge.text)).join(", ")}>+{rest.length}</span>}
+    {badges.slice(0, 3).map((badge, i) => <span key={i} className="cb-picker-badge cb-tint" data-tone={text(badge.tone)} data-tip={text(badge.title)}
+      title={text(badge.title) ? "" : undefined} aria-description={text(badge.title)}>{text(badge.text)}</span>)}
+    {rest.length > 0 && <span className="cb-picker-badge cb-tint more" title="" data-tip={more} aria-description={more}>+{rest.length}</span>}
     {chips.map((chip, i) => <span key={`c${i}`} className={classes("cb-picker-chip", chip.on === true && "on", chip.auto === true && "auto")}>
       {text(chip.dot) && <span className="cb-picker-cdot" data-span={text(chip.dot)} />}{text(chip.text)}</span>)}
   </span>;
@@ -250,9 +252,13 @@ function Picker({ node, attrs, child, emit, canAct }: NodeView) {
     const off = reason(item.disabled);
     const hits = hitsOf(object(allHits) && Object.hasOwn(allHits, id) ? allHits[id] : item.hits);
     const isSel = id === selected;
+    const title = text(item.title);
+    const full = title && (title === plain(item.label) || item.mono === true && title.includes("/") ||
+      object(item.facts) && Object.values(item.facts).includes(title));
+    const tip = text(item.disabled) ?? (full ? undefined : title);
     return <div key={id} id={`cb-picker-${id}`} role="option" aria-selected={isSel} aria-disabled={off || undefined} style={style}
       className={classes("cb-picker-row", !off && "cb-act", isSel && "sel", current.has(id) && "cur", off && "off")} data-pk="row" data-v={id}
-      data-tone={text(item.tone)} title={text(item.disabled) ?? text(item.title)}
+      data-tone={text(item.tone)} title={full && !tip ? title : undefined} data-tip={tip} aria-description={tip}
       onClick={e => click(e, item)}>
       <Lead item={item} />
       <div className="cb-picker-txt"><div className="cb-picker-l1">
@@ -273,11 +279,13 @@ function Picker({ node, attrs, child, emit, canAct }: NodeView) {
     const label = text(a.label) ?? (a.id as string);
     const keys = Array.isArray(a.keys) ? a.keys.filter(key => typeof key === "string").join(" ") : "";
     const off = reason(a.disabled);
+    const iconOnly = cls === "cb-picker-hact";
+    const tip = text(a.disabled) ?? (keys ? `${label}  ${keys}` : iconOnly ? label : undefined);
     return <button key={a.id as string} type="button" data-pk="act" data-v={a.id as string}
       className={classes(cls, !off && "cb-act", a.primary === true && "primary", a.danger === true && "danger", a.on === true && "on", off && "off", escapes(a) && "esc")}
-      title={text(a.disabled) ?? (keys ? `${label}  ${keys}` : cls === "cb-picker-hact" ? label : undefined)} aria-pressed={a.on === true || undefined}
+      data-tip={tip} aria-description={tip !== label ? tip : undefined} aria-label={iconOnly ? label : undefined} aria-pressed={a.on === true || undefined}
       aria-disabled={off || undefined} onClick={e => { e.stopPropagation(); if (!off) action(a.id as string); }}>
-      {cls === "cb-picker-hact" ? Icon({ name: text(a.icon) }) ?? [...label][0] : label}
+      {iconOnly ? Icon({ name: text(a.icon) }) ?? [...label][0] : label}
     </button>;
   };
   const headActions = actions.filter(a => a.head === true);
@@ -301,7 +309,7 @@ function Picker({ node, attrs, child, emit, canAct }: NodeView) {
       const off = reason(scope.disabled);
       out.push(<button key={scope.id as string} type="button" role="tab" aria-selected={scope.id === p.scope}
         className={classes("cb-picker-scope nav-row", !off && "cb-act", scope.id === p.scope && "on", off && "dis")} data-pk="scope" data-v={scope.id as string}
-        title={text(scope.disabled)} onClick={e => { e.stopPropagation(); setMenu(false); action("scope", scope.id as string); }}>
+        data-tip={text(scope.disabled)} aria-description={text(scope.disabled)} onClick={e => { e.stopPropagation(); setMenu(false); action("scope", scope.id as string); }}>
         {object(scope.mark) ? <Mark mark={scope.mark} /> : Icon({ name: text(scope.icon) }) ?? <span className="cb-picker-mark none" />}
         <span className="lbl">{spans(scope.label)}</span>
         {dot && <span className="cb-picker-dot" data-tone={dot} />}
@@ -317,6 +325,7 @@ function Picker({ node, attrs, child, emit, canAct }: NodeView) {
   const strip = object(p.strip) ? p.strip : undefined;
   const level = object(p.level) ? p.level : undefined;
   const steps = level ? recs(level.steps).filter(step => text(step.id)) : [];
+  const levelTip = text(level?.disabled) ?? (Array.isArray(level?.keys) ? level.keys.join(" ") : undefined);
   const empty = !state && !(win ? win.size : listed.length);
   const tabAction = actions.find(a => Array.isArray(a.keys) && a.keys.includes("tab"));
   const retry = actions.find(a => a.id === "retry");
@@ -345,7 +354,7 @@ function Picker({ node, attrs, child, emit, canAct }: NodeView) {
         <span className="cb-picker-count">{state === "loading" ? "…" :
           `${total !== undefined && total !== shown ? `${thousands(shown)} of ${thousands(total)}` : thousands(shown)} ${(total ?? shown) === 1 ? singular(noun) : noun}`}</span>
         {headActions.length > 0 && <span className="cb-picker-hacts">{headActions.map(a => actionButton(a, "cb-picker-hact"))}</span>}
-        {!actions.some(escapes) && <button type="button" className="cb-picker-esc cb-act" data-pk="act" data-v={escape} title="Close (Esc)"
+        {!actions.some(escapes) && <button type="button" className="cb-picker-esc cb-act" data-pk="act" data-v={escape} data-tip="Close (Esc)"
           data-picker-tab-close={query === undefined && !tabAction && !headActions.length && !scopes.length ? "" : undefined}
           aria-label="Close (Esc)" onClick={e => { e.stopPropagation(); action(escape); }}><Icon name="x" /></button>}
       </div>}
@@ -394,12 +403,12 @@ function Picker({ node, attrs, child, emit, canAct }: NodeView) {
             {text(chip.dot) && <span className="cb-picker-cdot" data-span={text(chip.dot)} />}{spans(chip.label)}
           </button>)}</div>
       </div>}
-      {level && <div className={classes("cb-picker-level", reason(level.disabled) && "dis")} title={text(level.disabled)}>
+      {level && <div className={classes("cb-picker-level", reason(level.disabled) && "dis")} data-tip={levelTip}>
         <span className="cb-picker-lv-l">{level.icon ? <Icon name={text(level.icon)} /> : spans(level.label)}</span>
-        <div className="cb-picker-lv-track" title={Array.isArray(level.keys) ? level.keys.join(" ") : undefined}>
+        <div className="cb-picker-lv-track">
           {steps.map(step => <button key={step.id as string} type="button" className={classes("cb-picker-lv-step",
             step.id === level.value ? "on" : !reason(level.disabled) && "cb-act")}
-            data-pk="level" data-v={step.id as string} onClick={e => {
+            data-pk="level" data-v={step.id as string} aria-description={levelTip} onClick={e => {
               e.stopPropagation();
               if (!reason(level.disabled) && step.id !== level.value) action("level", step.id as string);
             }}>{spans(step.label)}</button>)}

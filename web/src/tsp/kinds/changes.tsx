@@ -141,7 +141,7 @@ function ChangesDialog({ store, steps, added, removed, close }: {
   return <Modal store={store} className="cb-changes" labelledBy={titleId} close={close}>
     <header className="cb-changes-bar">
       <Icon name="diff" /><h2 id={titleId}>Recorded changes</h2>
-      <button type="button" className="cb-changes-close" data-autofocus aria-label="Close recorded changes" title="Close (Esc)" onClick={close}><Icon name="x" /></button>
+      <button type="button" className="cb-changes-close" data-autofocus aria-label="Close recorded changes" aria-keyshortcuts="Escape" data-tip="Close (Esc)" onClick={close}><Icon name="x" /></button>
     </header>
     {file && props ? <div className="cb-changes-main">
       <section className="cb-changes-view" aria-label={file.path}>
@@ -155,12 +155,12 @@ function ChangesDialog({ store, steps, added, removed, close }: {
           <Counts added={file.added} removed={file.removed} />
           {count > 0 && <span className="cb-changes-tools">
             <span className="cb-changes-modes" role="group" aria-label="Layout">
-              <button type="button" aria-pressed={!split} aria-label="One column" title="One column" onClick={() => setSplit(false)}><Icon name="lines" /></button>
-              <button type="button" aria-pressed={split} aria-label="Two columns" title="Two columns" onClick={() => setSplit(true)}><Icon name="columns" /></button>
+              <button type="button" aria-pressed={!split} aria-label="One column" data-tip="One column" onClick={() => setSplit(false)}><Icon name="lines" /></button>
+              <button type="button" aria-pressed={split} aria-label="Two columns" data-tip="Two columns" onClick={() => setSplit(true)}><Icon name="columns" /></button>
             </span>
-            <button type="button" aria-label="Previous change" title="Previous change" disabled={index <= 0} onClick={() => go(index - 1)}><Icon name="chevron-up" /></button>
+            <button type="button" aria-label="Previous change" data-tip="Previous change" disabled={index <= 0} onClick={() => go(index - 1)}><Icon name="chevron-up" /></button>
             <span className="cb-changes-count" aria-live="polite">{index + 1}/{count}</span>
-            <button type="button" aria-label="Next change" title="Next change" disabled={index >= count - 1} onClick={() => go(index + 1)}><Icon name="chevron-down" /></button>
+            <button type="button" aria-label="Next change" data-tip="Next change" disabled={index >= count - 1} onClick={() => go(index + 1)}><Icon name="chevron-down" /></button>
           </span>}
         </div>
         <div ref={pane} className="cb-changes-diff" tabIndex={0} aria-label={`Changes in ${file.path}`}>

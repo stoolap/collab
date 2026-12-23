@@ -536,8 +536,11 @@ async function verifyUsagePerformance(base, browser, initial, shots) {
         assert.equal(await passColor("birch"), "", "50% keeps the default color");
         assert.notEqual(await passColor("maple"), "", "48% uses the low color");
         for (const label of ["Tokens per finished task", "USD per finished task"]) {
-          const title = await section.getByRole("columnheader", { name: label }).getByRole("button").getAttribute("title");
-          assert.match(title, /^Period .* divided by finished tasks\.$/);
+          const button = section.getByRole("columnheader", { name: label }).getByRole("button");
+          await button.hover();
+          const help = page.locator(".cb-tip:popover-open");
+          assert.match(await help.textContent(), /^Period .* divided by finished tasks\.$/);
+          assert.equal(await button.getAttribute("aria-description"), await help.textContent());
         }
         assert.equal(asked[0].period, 7);
         assert.equal(asked[0].days.length, 7);

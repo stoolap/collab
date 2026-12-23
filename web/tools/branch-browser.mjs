@@ -162,7 +162,7 @@ export async function verifyCommitIds(base, browser, corpus, shots) {
         const row = list.getByRole("option").filter({ hasText: short });
         const chip = reader.getByRole("button", { name: "Copy commit id" });
         assert.equal(await chip.textContent(), short);
-        assert.equal(await chip.getAttribute("title"), "Copy commit id");
+        assert.equal(await chip.getAttribute("data-tip"), "Copy commit id");
         assert.equal(await row.getAttribute("title"), short);
         assert.equal(await row.locator(".cb-picker-fact.c0").textContent(), short);
         if (narrow) await verifyNarrowCommitFacts(row);

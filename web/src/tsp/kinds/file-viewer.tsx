@@ -134,11 +134,11 @@ function Source({ source, lines, path, line, syntax }: { source: string; lines: 
   const colors = useSourceColors(syntax, grammar, colorText);
   return <>
     {lines.length > pageLines && <nav className="cb-file-pages" aria-label="Source pages">
-      <button type="button" aria-label="Previous lines" title="Previous lines" disabled={!page} onClick={() => setPage(page - 1)}>
+      <button type="button" aria-label="Previous lines" data-tip="Previous lines" disabled={!page} onClick={() => setPage(page - 1)}>
         <Icon name="chevron-up" />Previous
       </button>
       <span aria-live="polite">{offset + 1}–{end} of {lines.length}</span>
-      <button type="button" aria-label="Next lines" title="Next lines" disabled={end === lines.length} onClick={() => setPage(page + 1)}>
+      <button type="button" aria-label="Next lines" data-tip="Next lines" disabled={end === lines.length} onClick={() => setPage(page + 1)}>
         Next<Icon name="chevron-down" />
       </button>
     </nav>}
@@ -296,21 +296,21 @@ export function FileViewer({ path, line, returnFocus, provider, store, close, gu
     <header className="cb-changes-bar cb-file-header">
       <div className="cb-file-location">
         <div className="cb-file-history" role="group" aria-label="File history">
-          <button type="button" aria-label="Previous file" title="Previous file" disabled={!back} onClick={back}><Icon name="chevron-left" /></button>
-          <button type="button" aria-label="Next file" title="Next file" disabled={!forward} onClick={forward}><Icon name="chevron-right" /></button>
+          <button type="button" aria-label="Previous file" data-tip="Previous file" disabled={!back} onClick={back}><Icon name="chevron-left" /></button>
+          <button type="button" aria-label="Next file" data-tip="Next file" disabled={!forward} onClick={forward}><Icon name="chevron-right" /></button>
         </div>
         <Breadcrumbs path={path} root={root} heading={heading} headingRef={headingRef} reveal={reveal} />
       </div>
       <div className="cb-file-actions">
-        {dirty && <span className="cb-file-dirty" role="img" aria-label="Unsaved changes" title="Unsaved changes">●</span>}
+        {dirty && <span className="cb-file-dirty" role="img" aria-label="Unsaved changes" data-tip="Unsaved changes" tabIndex={0}>●</span>}
         {loaded && <span className="cb-file-details">{lines.length} {lines.length === 1 ? "line" : "lines"} · UTF-8</span>}
         {note && <span className="cb-file-save-note" role="alert">{note}</span>}
         {markdown && loaded && !editing && <button type="button" className="cb-file-mode" onClick={() => setRaw(!raw)}>{raw ? "Preview" : "Source"}</button>}
         {editable && !editing && (ends === "mixed" ? <span className="cb-file-save-note">Mixed line endings: editing is off for this file.</span>
-          : <button type="button" aria-label="Edit" title="Edit" {...localButton(() => { setRaw(true); setEditing(true); })}><Icon name="pen" /></button>)}
-        {editing && <button type="button" aria-keyshortcuts="Control+S Meta+S" title="Save (Ctrl+S)" disabled={!dirty || saving || !!reconnect}
+          : <button type="button" aria-label="Edit" data-tip="Edit" {...localButton(() => { setRaw(true); setEditing(true); })}><Icon name="pen" /></button>)}
+        {editing && <button type="button" aria-keyshortcuts="Control+S Meta+S" data-tip="Save (Ctrl+S)" disabled={!dirty || saving || !!reconnect}
           {...localButton(saveNow)}>{saving ? "Saving…" : "Save"}</button>}
-        <button type="button" aria-label="Close file" title="Close (Esc)" data-autofocus {...localButton(close)}><Icon name="x" /></button>
+        <button type="button" aria-label="Close file" aria-keyshortcuts="Escape" data-tip="Close (Esc)" data-autofocus {...localButton(close)}><Icon name="x" /></button>
       </div>
     </header>
     <div className={editing ? "cb-file-content editing" : "cb-file-content"} tabIndex={editing ? undefined : 0} aria-label="File content">

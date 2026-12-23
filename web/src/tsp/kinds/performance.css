@@ -61,6 +61,7 @@
   .cb-perf { padding: 0; }
   .cb-perf-narrow-sort { display: flex; visibility: visible; }
   .cb-perf-narrow-sort select, .cb-perf-narrow-sort button { padding-inline: var(--theme-space-4); }
+  .cb-perf-narrow-sort details { flex-basis: 100%; }
   .cb-perf-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .cb-perf-table thead button { visibility: hidden; }
   .cb-perf-table :is(table, tbody, .cb-perf-details, .cb-perf-details td) { display: block; }

@@ -8,7 +8,7 @@ const steerText = "Steer: deliver this now. A running command continues in the b
 const openTip = page => page.locator(".cb-tip:popover-open");
 
 async function checkSteerTip(page, steer, expected) {
-  assert.equal(await steer.getAttribute("title"), null);
+  assert.equal(await steer.getAttribute("title"), "", "suppress even an inherited browser tooltip");
   assert.equal(await steer.getAttribute("aria-description"), expected);
   await steer.hover();
   assert.equal(await openTip(page).textContent(), expected);

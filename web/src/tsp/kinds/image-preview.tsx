@@ -171,10 +171,10 @@ export function ImagePreview({ store, children }: { store: ViewStore; children: 
         <header className="cb-img-toolbar">
           <span className="cb-img-title" id={titleId} title={title}>{title}</span>
           {multi && <span className="cb-img-count">{index + 1} / {gallery.length}</span>}
-          {blob && <><button type="button" aria-label="Zoom out" title="Zoom out" onClick={() => setZoom(-1)}><Icon name="minus" /></button>
-          <button type="button" aria-label="Zoom in" title="Zoom in" onClick={() => setZoom(1)}><Icon name="plus" /></button>
+          {blob && <><button type="button" aria-label="Zoom out" data-tip="Zoom out" onClick={() => setZoom(-1)}><Icon name="minus" /></button>
+          <button type="button" aria-label="Zoom in" data-tip="Zoom in" onClick={() => setZoom(1)}><Icon name="plus" /></button>
           <button type="button" aria-label={scale === undefined ? "Actual size" : "Fit to window"} onClick={toggleSize}>{scale === undefined ? "1:1" : "Fit"}</button></>}
-          <button type="button" data-autofocus aria-label="Close image" title="Close image (Esc)" onClick={close}><Icon name="x" /></button>
+          <button type="button" data-autofocus aria-label="Close image" aria-keyshortcuts="Escape" data-tip="Close image (Esc)" onClick={close}><Icon name="x" /></button>
         </header>
         {!blob && local && <p className="cb-img-status" role={local.error ? "alert" : "status"}>{local.error ?? "Opening image…"}</p>}
         {blob && <div ref={stage} className="cb-img-stage" data-scale={scale === undefined ? "fit" : "zoom"}

@@ -106,7 +106,7 @@ function ignorePointer({ screenX, screenY }: { screenX: number; screenY: number 
 }
 
 /** `keys` gives the focus to the message box: the button leaves with the focus that a press from the keyboard needs. */
-export const ShowTabs = ({ keys }: { keys: () => void }) => <button type="button" className="cb-show-tabs" aria-label="Show tabs" title="Show tabs"
+export const ShowTabs = ({ keys }: { keys: () => void }) => <button type="button" className="cb-show-tabs" aria-label="Show tabs" data-tip="Show tabs"
   onMouseDown={event => event.preventDefault()} onClick={event => {
     tell("show-tabs");
     if (event.detail === 0) keys();
