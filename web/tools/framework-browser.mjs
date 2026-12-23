@@ -14,6 +14,7 @@ import { verifyLiveDiffTail, verifyRecordedChanges } from "./changes-browser.mjs
 import { verifyCorpusTypography } from "./corpus-type-browser.mjs";
 import { verifyCursors } from "./cursor-browser.mjs";
 import { verifyDockMotion } from "./dock-browser.mjs";
+import { verifyDockEdges } from "./dock-edge-browser.mjs";
 import { verifyProjectFiles } from "./file-browser.mjs";
 import { verifyFileOrigins } from "./file-origin-browser.mjs";
 import { verifyInboxSearch, verifyInboxSearchKeys, verifyWebKitInboxGeometry } from "./inbox-search-browser.mjs";
@@ -119,6 +120,7 @@ async function runChecks({ family, address: base, corpus, shots, kinds }) {
           await verifyFileOrigins(base, name, browser);
           await verifyLiveColors(base, name, browser, shots);
           await verifyDockMotion(base, shots, name, browser);
+          if (name !== "firefox") await verifyDockEdges(base, name, browser, shots);
           if (name !== "firefox") await verifyReading(base, name, browser);
           await verifyTrayModels(base, name, browser, shots);
           if (name === "webkit" && corpus) await verifyWebKitInboxGeometry(base, browser, corpus);

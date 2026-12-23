@@ -3,6 +3,11 @@
   position: relative; z-index: 1; align-self: end; min-height: 0;
   max-height: calc(100% - min(25%, 108px)); overflow: clip; overflow-clip-margin: 4px; pointer-events: none; /* The margin holds a focus ring. */
 }
+/* WebKit ignores the clip margin. One pixel above and beside the rows keeps their outlines inside the clip there. */
+.cb-reader .cb-dock {
+  padding: var(--theme-space-1) var(--theme-space-1) 0;
+  margin-left: calc(var(--cb-reader-start) - var(--theme-space-1)); margin-right: calc(var(--cb-reader-right, 0px) - var(--theme-space-1));
+}
 /* The composer extends past the shared edges of the dock rows and member tray. */
 .cb-reader .cb-dock { --cb-dock-w: min(var(--cb-dock-column, var(--cb-reader-column)), 100%); }
 .cb-reader .cb-dock > * { width: calc(var(--cb-dock-w) - 2 * var(--theme-composer-inset)); align-self: center; pointer-events: auto; }

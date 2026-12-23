@@ -163,6 +163,24 @@ test("the decision head has a divider only while its body has content", () => {
   expect(divided()).toBeNull();
 });
 
+test("the decision head keeps its space and the dock keeps room for the card's outline", () => {
+  const value = (file: string, selector: string, prop: string) => {
+    const values: string[] = [];
+    parse(readFileSync(`src/tsp/kinds/${file}.css`, "utf8")).walkDecls(prop, decl => {
+      if (decl.parent?.type === "rule" && decl.parent.selector === selector) values.push(decl.value);
+    });
+    return values;
+  };
+  expect(value("work", ".cb-decision-head", "padding")).toEqual(["var(--theme-space-14)"]);
+  expect(value("work", ".cb-decision-head:has(+ .cb-decision-body:not(:empty))", "padding-block-end")).toEqual(["var(--theme-space-10)"]);
+  expect(value("work", ".cb-decision-body", "padding")).toEqual(["var(--theme-space-10) var(--theme-space-14) var(--theme-space-12)"]);
+  // The card draws its 1 px line outside its box, and WebKit clips at the dock's edge.
+  expect(value("work", ".cb-decision-card", "box-shadow")).toEqual(["var(--theme-light-card-shadow)"]);
+  expect(value("dock", ".cb-reader .cb-dock", "padding")).toEqual(["var(--theme-space-1) var(--theme-space-1) 0"]);
+  expect(value("dock", ".cb-reader .cb-dock", "margin-left")).toEqual(["calc(var(--cb-reader-start) - var(--theme-space-1))"]);
+  expect(value("dock", ".cb-reader .cb-dock", "margin-right")).toEqual(["calc(var(--cb-reader-right, 0px) - var(--theme-space-1))"]);
+});
+
 test("Web permission has one decision band with scoped actions and shortcut titles", async () => {
   const { node, frame, sent } = fixture(tool);
   const id = "main.card";

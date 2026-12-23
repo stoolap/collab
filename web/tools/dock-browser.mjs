@@ -83,7 +83,8 @@ export async function verifyDockMotion(base, shots, engine, browser) {
       const { composer, dock, cards } = frame;
       const equal = (x, y) => Math.abs(x - y) <= 1;
       return frame.mode !== (frame.folded ? "grid" : "flex") ||
-        !equal(dock.width, frame.folded ? before.composer.width : frame.view.width) ||
+        // The open dock has one pixel at each side for the rows' outlines.
+        !equal(dock.width, frame.folded ? before.composer.width : frame.view.width + 2) ||
         !equal(composer.width, before.composer.width) || !equal(composer.height, before.composer.height) ||
         !equal(composer.x, before.composer.x) || composer.x < dock.x - 1 || composer.x + composer.width > dock.x + dock.width + 1 ||
         cards.some((card, i) => card.width < 150 || (i > 0 && card.x < cards[i - 1].x + cards[i - 1].width - 1)) ||
