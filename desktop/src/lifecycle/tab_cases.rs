@@ -669,12 +669,12 @@ fn a_drag_moves_a_tab_along_the_row_and_the_shortcuts_follow() {
         row_shows(
             app,
             "drag-row",
-            "NAMES === 'Projects|orders|website|api' && FRONT === 'api' && list.offsetLeft === 52 && list.children[1].offsetLeft === 262",
+            "NAMES === 'Projects|orders|website|api' && FRONT === 'api' && list.offsetLeft === 48 && list.children[1].offsetLeft === 258",
         );
         // From the left edge of the list.
-        let press = |x| mouse(app, EventType::ButtonPress, 52.0 + x);
-        let to = |x| mouse(app, EventType::MotionNotify, 52.0 + x);
-        let release = |x| mouse(app, EventType::ButtonRelease, 52.0 + x);
+        let press = |x| mouse(app, EventType::ButtonPress, 48.0 + x);
+        let to = |x| mouse(app, EventType::MotionNotify, 48.0 + x);
+        let release = |x| mouse(app, EventType::ButtonRelease, 48.0 + x);
         let order = || tabs::order(app).iter().map(|label| label.trim_start_matches("project-of-").to_owned()).collect::<Vec<_>>()[1..].join("|");
         let idle = "!document.querySelector('[data-dragging], [data-dragged]') && [...list.children].every(tab => !tab.style.transform)";
         screenshot(orders, "drag-before", "true");
