@@ -62,7 +62,8 @@ fn a_restarted_openai_member_s_saved_share_renders_in_both_cards() {
     use crate::harness::openai::{models, responses::Usage};
     use crate::store::{Ended, Request};
     let home = tempfile::tempdir().unwrap();
-    let model = models::Model { slug: "gpt-6-sol".into(), display_name: "GPT-6 Sol".into(), window: Some(500_000), priority: None, tiers: None };
+    let model =
+        models::Model { slug: "gpt-6-sol".into(), display_name: "GPT-6 Sol".into(), window: Some(500_000), priority: None, tiers: None, effort_updates: false };
     std::fs::write(home.path().join(models::FILE), serde_json::to_vec(&[model]).unwrap()).unwrap();
     models::HOME.set(Some(home.path().to_owned()));
     let before = App::offline(&["test"]);
@@ -941,7 +942,8 @@ fn a_sign_in_is_offered_only_when_none_lets_a_member_run() {
     assert_eq!(offered(&mut app), want(true), "none kept");
     sign_in_fake(home.path());
     let keep = || {
-        let sol = models::Model { slug: "gpt-6.2-sol".into(), display_name: "GPT-6.2 Sol".into(), window: None, priority: None, tiers: None };
+        let sol =
+            models::Model { slug: "gpt-6.2-sol".into(), display_name: "GPT-6.2 Sol".into(), window: None, priority: None, tiers: None, effort_updates: false };
         std::fs::write(home.path().join(models::FILE), serde_json::to_vec(&[sol]).unwrap()).unwrap();
     };
     keep();

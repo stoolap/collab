@@ -455,6 +455,7 @@ fn model_pickers_cost() {
             window: Some(500_000),
             priority: None,
             tiers: None,
+            effort_updates: false,
         })
         .collect();
     std::fs::write(home.path().join("codex-models.json"), serde_json::to_vec(&models).unwrap()).unwrap();

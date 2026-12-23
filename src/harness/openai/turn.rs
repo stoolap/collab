@@ -39,6 +39,7 @@ use crate::runtime::member::{AgentEvent, ApiAttempt, Limit, PartialCall, Preview
 use crate::store::{self, Session};
 
 mod compact;
+mod effort;
 mod images;
 mod request;
 mod tools;
@@ -53,6 +54,7 @@ pub use crate::harness::now_ms;
 #[cfg(all(test, unix))]
 pub(super) use compact::WINDOW;
 pub use compact::compact_at;
+pub(super) use effort::Efforts;
 use images::ImageRetry;
 pub(super) use images::RejectedImages;
 use request::{ApiRetry, keep_on, send_on};
@@ -107,6 +109,7 @@ pub struct Member<'a> {
     /// with this reason after it.
     pub no_images: &'a mut Option<String>,
     pub(super) rejected_images: &'a mut RejectedImages,
+    pub(super) efforts: &'a mut Efforts,
     /// The person's MCP server settings and the project whose new offers
     /// use them. With none, no personal MCP tool is called.
     pub mcp: Option<(&'a Path, u64)>,
@@ -140,6 +143,7 @@ pub struct Member<'a> {
 }
 
 /// What one turn runs with.
+#[derive(Clone, Copy)]
 pub struct Settings<'a> {
     pub model: &'a str,
     pub effort: Option<&'a str>,
@@ -244,16 +248,21 @@ pub fn aside_capped<'a>(
     {
         return Err(Error::Bad("The OpenAI credential changed. Send a message to the member before you ask a side question."));
     }
-    let rejected_images = if matches!(kind, "btw" | "suggest") {
-        RejectedImages::load(store, session).map_err(|_| Error::Bad("Collab cannot read the conversation's rejected images."))?
+    let (rejected_images, efforts) = if matches!(kind, "btw" | "suggest") {
+        (
+            RejectedImages::load(store, session).map_err(|_| Error::Bad("Collab cannot read the conversation's rejected images."))?,
+            Efforts::load(store, session).map_err(|_| Error::Bad("Collab cannot read the conversation's effort."))?,
+        )
     } else {
-        RejectedImages::default()
+        Default::default()
     };
     let pace = pace.into();
+    let sent = efforts.held(model, login.route(), pace.effort, input);
+    let pace = Pace { effort: sent.request, ..pace };
     let req = Request {
         model,
         service_tier: pace.tier(),
-        input: Input { instructions, items: input, rejected_images: &rejected_images },
+        input: Input { instructions, items: input, rejected_images: &rejected_images, updates: sent.updates },
         tools,
         tool_choice: "none",
         parallel_tool_calls: true,
@@ -301,7 +310,7 @@ pub fn aside_capped<'a>(
     });
     // a failed sign-in before the first try sent no request: none is kept
     if tried.tries > 0 {
-        let row = store::Request { name, session, turn: now_ms(), seq: 0, kind, model, effort: pace.effort };
+        let row = store::Request { name, session, turn: now_ms(), seq: 0, kind, model, effort: sent.now };
         keep(store, &row, &mut got, &tried);
     }
     if let (Some((ledger, attempt)), Some(limits), Some(at)) = (scope, tried.api_limits, tried.api_observed) {
@@ -345,6 +354,8 @@ struct Input<'a> {
     instructions: &'a str,
     items: &'a [Box<RawValue>],
     rejected_images: &'a RejectedImages,
+    /// The effort updates go too; without, they are left out.
+    updates: bool,
 }
 
 impl Serialize for Input<'_> {
@@ -365,12 +376,13 @@ impl Serialize for Input<'_> {
         }
         let mut seq = s.serialize_seq(Some(self.items.len() + 1))?;
         seq.serialize_element(&Developer { kind: "message", role: "developer", content: [Text { kind: "input_text", text: self.instructions }] })?;
+        let items = self.items.iter().filter(|i| self.updates || store::effort_of(i).is_none());
         if self.rejected_images.is_empty() {
-            for item in self.items {
+            for item in items {
                 seq.serialize_element(item)?;
             }
         } else {
-            for item in self.items {
+            for item in items {
                 match self.rejected_images.replacement(item) {
                     Some(projected) => seq.serialize_element(&projected)?,
                     None => seq.serialize_element(item)?,
@@ -621,14 +633,18 @@ impl Member<'_> {
             // in plan mode, the last message: its plan block goes to the
             // group; a plan approved during the turn ends it
             let planning = self.mode(set.mode) == "plan";
+            let sent = match self.next_effort(set, items, &mut kept) {
+                Ok(sent) => sent,
+                Err(e) => return self.end(format!("collab cannot keep the effort: {e}"), &items[kept..], emit),
+            };
             let req = Request {
                 model: set.model,
                 service_tier: set.pace().tier(),
-                input: Input { instructions: self.instructions, items, rejected_images: image_retry.projected(self.rejected_images) },
+                input: Input { instructions: self.instructions, items, rejected_images: image_retry.projected(self.rejected_images), updates: sent.updates },
                 tools: self.specs,
                 tool_choice: "auto",
                 parallel_tool_calls: true,
-                reasoning: Reasoning { effort: set.effort, summary: "auto" },
+                reasoning: Reasoning { effort: sent.request, summary: "auto" },
                 store: false,
                 stream: true,
                 include: ["reasoning.encrypted_content"],
@@ -642,7 +658,9 @@ impl Member<'_> {
             let before = items.len();
             // the answer shows as kept once the store keeps it, not before
             let mut answered = false;
-            let (mut got, _, limits) = self.request("turn", set, &body, |e| match e {
+            let mut effort = None;
+            let (mut got, _, limits) = self.request("turn", &Settings { effort: sent.now, ..*set }, &body, |e| match e {
+                Event::Effort(level) => effort = Some(level),
                 Event::ApiAttempt(ApiAttempt::Commit) => answered = true,
                 Event::ApiAttempt(attempt) => {
                     if matches!(attempt, ApiAttempt::Discard(_)) {
@@ -762,7 +780,11 @@ impl Member<'_> {
                 emit(AgentEvent::Limits(limits));
             }
             drop(body);
-            match image_retry.observe(self, &got, &items[..before]) {
+            self.default_effort(sent, effort);
+            if self.effort_refused(set.model, sent, &got) {
+                continue;
+            }
+            match image_retry.observe(self, &got, &items[..before], sent.updates) {
                 Ok(true) => {
                     pending.clear();
                     said.clear();

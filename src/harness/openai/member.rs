@@ -169,6 +169,7 @@ struct Own {
     /// Why view_image refuses in this run: the service refused an image.
     no_images: Option<String>,
     rejected_images: super::turn::RejectedImages,
+    efforts: super::turn::Efforts,
     /// The person's MCP server settings and the project's identity.
     mcp: Option<(PathBuf, u64)>,
     /// A new session that has sent nothing: its first turn adds the MCP
@@ -424,6 +425,7 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         url: format!("{url}/responses"),
         history_route: store.request_route(&session).map_err(io::Error::other)?.unwrap_or_default(),
         rejected_images: super::turn::RejectedImages::load(&store, &session)?,
+        efforts: super::turn::Efforts::load(&store, &session).map_err(io::Error::other)?,
         session,
         instructions,
         specs,
@@ -716,7 +718,9 @@ fn recap_error(error: crate::http::Error) -> io::Error {
 
 /// How many of `items` reply `at` ends: none when `at` is not one of them.
 fn reply_at(items: &[Box<RawValue>], at: &str) -> Option<usize> {
-    at.split_once('-').and_then(|(n, _)| n.parse::<usize>().ok()).filter(|&n| n <= items.len() && reply_id(&items[..n]).as_deref() == Some(at))
+    let count = at.split_once('-')?.0.parse::<usize>().ok()?;
+    let (last, _) = items.iter().enumerate().filter(|(_, i)| store::effort_of(i).is_none()).nth(count.checked_sub(1)?)?;
+    Some(last + 1).filter(|&n| reply_id(&items[..n]).as_deref() == Some(at))
 }
 
 /// The session to go on with, its conversation, and why `asked` is gone
@@ -997,6 +1001,7 @@ fn turn(
         web_ok: &mut own.web_ok,
         no_images: &mut own.no_images,
         rejected_images: &mut own.rejected_images,
+        efforts: &mut own.efforts,
         mcp: own.mcp.as_ref().map(|(dir, project)| (dir.as_path(), *project)),
         answers,
         stop,
@@ -1144,12 +1149,14 @@ fn guess(own: &mut Own, human: &str, set: &Settings, items: &mut Vec<Box<RawValu
 }
 
 /// The id /rewind goes back to the end of `items` by: their count, and a
-/// hash of the last, so a compaction since is seen and not cut wrong.
+/// hash of the last, so a compaction since is seen and not cut wrong. An
+/// effort update is not counted: 0.8.0 finds the same reply.
 fn reply_id(items: &[Box<RawValue>]) -> Option<String> {
-    let last = items.last()?;
+    let counted = || items.iter().filter(|i| store::effort_of(i).is_none());
+    let last = counted().next_back()?;
     // FNV-1a: the same in every build and run
     let hash = last.get().bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
-    Some(format!("{}-{hash:x}", items.len()))
+    Some(format!("{}-{hash:x}", counted().count()))
 }
 
 /// /rewind: a new session, named by `new`, with `from`'s conversation up

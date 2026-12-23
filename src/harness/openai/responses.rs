@@ -72,6 +72,8 @@ pub enum Event<'a> {
     Resending(bool),
     Retrying(String),
     RemoteTool,
+    /// The effort the response was made at, as it completed.
+    Effort(&'static str),
 }
 
 /// What the service said of a failed API response: the local log keeps it.
@@ -556,10 +558,26 @@ struct Done {
     usage: Option<Usage>,
     #[serde(default, deserialize_with = "tier")]
     service_tier: Option<Tier>,
+    #[serde(rename = "reasoning", default, deserialize_with = "effort")]
+    effort: Option<Level>,
     #[serde(default)]
     error: Option<Failure>,
     #[serde(default)]
     incomplete_details: Option<Incomplete>,
+}
+
+/// An effort collab knows: a bare `&'static str` would make serde ask for
+/// input that lives as long.
+struct Level(&'static str);
+
+/// The effort a response was made at.
+fn effort<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Level>, D::Error> {
+    #[derive(Deserialize)]
+    struct Reasoning<'a> {
+        #[serde(borrow, default)]
+        effort: Option<Cow<'a, str>>,
+    }
+    Ok(Option::<Reasoning>::deserialize(d)?.and_then(|r| super::models::level(&r.effort?).map(Level)))
 }
 
 /// The tier a response was served at, before its request's day prices it;
@@ -587,6 +605,12 @@ struct Failure {
     kind: String,
     #[serde(default)]
     param: Option<String>,
+}
+
+/// A 400 whose message names the update's item type. No refusal of one is
+/// recorded: that it names it is an assumption.
+fn effort_update(status: u16, error: Option<&Failure>) -> Option<Error> {
+    error.filter(|e| status == 400 && e.message.contains("configuration_update")).map(|_| Error::EffortUpdate)
 }
 
 /// The Responses SDK documents these codes. An HTTP 400 carrying one
@@ -692,7 +716,7 @@ fn stream_upto(
         if route == Route::Api {
             // a body not JSON says nothing kept: it may quote the request
             let r: Refusal = serde_json::from_str(&text).unwrap_or_default();
-            let image = invalid_image(res.status, r.error.as_ref());
+            let image = effort_update(res.status, r.error.as_ref()).or_else(|| invalid_image(res.status, r.error.as_ref()));
             let said = r.error.as_ref().map_or(text.len(), |e| e.message.len());
             let failure = ApiFailure::new("http", r.error, None, said).with_head(&res, api);
             // only a 400's code changes the error
@@ -712,7 +736,7 @@ fn stream_upto(
             on(Event::Code(FULL));
             return Err(Error::Full);
         }
-        if let Some(error) = invalid_image(res.status, r.error.as_ref()) {
+        if let Some(error) = effort_update(res.status, r.error.as_ref()).or_else(|| invalid_image(res.status, r.error.as_ref())) {
             return Err(error);
         }
         if res.status == 400
@@ -866,7 +890,12 @@ fn event(data: &[u8], searches: &mut Vec<(String, Instant)>, on: &mut impl FnMut
                 }
             }
         }
-        "response.completed" => return Ok(Some(d.response.and_then(|r| r.used()).unwrap_or_default())),
+        "response.completed" => {
+            if let Some(&Level(effort)) = d.response.as_ref().and_then(|r| r.effort.as_ref()) {
+                on(Event::Effort(effort));
+            }
+            return Ok(Some(d.response.and_then(|r| r.used()).unwrap_or_default()));
+        }
         // developers.openai.com/api/reference/resources/responses/streaming-events:
         // response.failed and response.incomplete carry the response, with
         // its error or incomplete_details; an error event has code and

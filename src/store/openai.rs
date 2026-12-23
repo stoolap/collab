@@ -18,6 +18,27 @@
 use super::*;
 use crate::openai_accounting::{Route, Tier, pricing::Total};
 
+/// The item that changes a conversation's effort from its place on, as
+/// codex writes it (codex-rs protocol/src/models.rs, ConfigurationUpdate,
+/// at 3d86e43b), around its level.
+const EFFORT_ITEM: (&str, &str) = (r#"{"type":"configuration_update","reasoning":{"effort":""#, r#""}}"#);
+
+pub(super) const EFFORT_ADD: &str = "UPDATE openai_items SET effort = $2 WHERE id = (SELECT id FROM openai_items WHERE session = $1 ORDER BY id DESC LIMIT 1)";
+pub(super) const EFFORT_PIN: &str = "SELECT effort_pin FROM openai_prompts WHERE session = $1";
+pub(super) const EFFORT_PIN_SET: &str = "UPDATE openai_prompts SET effort_pin = $2 WHERE session = $1";
+
+/// The effort update to `level`, one of the known levels: a plain word.
+pub(crate) fn effort_item(level: &str) -> Box<RawValue> {
+    // a word between the two is JSON
+    #[allow(clippy::expect_used)]
+    RawValue::from_string([EFFORT_ITEM.0, level, EFFORT_ITEM.1].concat()).expect("an effort is a plain word")
+}
+
+/// The level of `item` when it is an effort update.
+pub(crate) fn effort_of(item: &RawValue) -> Option<&str> {
+    item.get().strip_prefix(EFFORT_ITEM.0)?.strip_suffix(EFFORT_ITEM.1)
+}
+
 impl Session {
     /// OpenAI call `call` of `session` as it was kept, if it was.
     pub fn call_of(&self, session: &str, call: &str) -> Result<Option<Call>> {
@@ -186,7 +207,10 @@ impl Session {
         self.db.execute("BEGIN", ())?;
         let added = items
             .iter()
-            .try_for_each(|i| self.item_add.execute((session, i.get())).map(drop))
+            .try_for_each(|i| match effort_of(i) {
+                Some(level) => self.effort_add(session, level),
+                None => self.item_add.execute((session, i.get())).map(drop),
+            })
             .and_then(|()| told.iter().try_for_each(|&call| super::job_told(self.job_told.execute((session, call))?, session, call)));
         match added {
             Ok(()) => self.db.execute("COMMIT", ()).map(drop),
@@ -202,11 +226,35 @@ impl Session {
     pub fn items_of(&self, session: &str, out: &mut Vec<Box<RawValue>>) -> Result<()> {
         let mut rows = self.items_get.query((session,))?;
         while rows.advance() {
-            let item = RawValue::from_string(text(rows.current_row(), 0).to_owned())
-                .map_err(|e| stoolap::Error::internal(format!("a kept item of {session} is not JSON: {e}")))?;
+            let row = rows.current_row();
+            let item =
+                RawValue::from_string(text(row, 0).to_owned()).map_err(|e| stoolap::Error::internal(format!("a kept item of {session} is not JSON: {e}")))?;
             out.push(item);
+            out.extend(row.get(1).and_then(Value::as_str).map(effort_item));
         }
         rows.error().map_or(Ok(()), Err)
+    }
+
+    /// Keeps an effort update after `session`'s last item, in that item's
+    /// row: 0.8.0 reads only `item`, so it never sends an update to a model
+    /// that may refuse it.
+    fn effort_add(&self, session: &str, level: &str) -> Result<()> {
+        match self.db.execute(EFFORT_ADD, (session, level))? {
+            1 => Ok(()),
+            _ => Err(stoolap::Error::internal(format!("session {session} has no item before its effort update"))),
+        }
+    }
+
+    /// What each request of `session`'s context window sends as its effort,
+    /// as turn::effort writes it.
+    pub(crate) fn effort_pin(&self, session: &str) -> Result<Option<String>> {
+        let mut rows = self.db.query(EFFORT_PIN, (session,))?;
+        let pin = if rows.advance() { rows.current_row().get(0).and_then(Value::as_str).map(str::to_owned) } else { None };
+        rows.error().map_or(Ok(pin), Err)
+    }
+
+    pub(crate) fn effort_pin_set(&self, session: &str, pin: Option<&str>) -> Result<()> {
+        self.db.execute(EFFORT_PIN_SET, (session, pin)).map(drop)
     }
 
     pub(crate) fn rejected_images(&self, session: &str) -> Result<Option<String>> {
@@ -418,8 +466,8 @@ impl Session {
     pub(crate) fn prompt_fork(&self, from: &str, new: &str) -> Result<()> {
         self.db
             .execute(
-                "INSERT INTO openai_prompts (session, instructions, tools, api, mcp_refused) \
-                 SELECT $2, instructions, tools, api, mcp_refused FROM openai_prompts WHERE session = $1",
+                "INSERT INTO openai_prompts (session, instructions, tools, api, mcp_refused, effort_pin) \
+                 SELECT $2, instructions, tools, api, mcp_refused, effort_pin FROM openai_prompts WHERE session = $1",
                 (from, new),
             )
             .map(drop)

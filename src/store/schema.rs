@@ -174,6 +174,11 @@ const LATER: &[&str] = &[
     "ALTER TABLE openai_prompts ADD COLUMN api BOOLEAN",
     // The service refused an MCP definition in this conversation.
     "ALTER TABLE openai_prompts ADD COLUMN mcp_refused BOOLEAN",
+    // the effort the conversation goes on with after this item; NULL: no change
+    "ALTER TABLE openai_items ADD COLUMN effort TEXT",
+    // the model, the effort its requests send and the service's default
+    // ("gpt-6.2-sol - medium"); NULL: the next request sets it
+    "ALTER TABLE openai_prompts ADD COLUMN effort_pin TEXT",
     // what a Claude member spent on the API in all, as its turn ended;
     // NULL for another member and a turn from before
     "ALTER TABLE turns ADD COLUMN api FLOAT",

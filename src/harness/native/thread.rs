@@ -120,6 +120,9 @@ impl Handle {
         // set here, in collab's order of sends and modes: a send still in
         // the channel takes no approval back
         self.live.planning.store(turn.planning, Ordering::SeqCst);
+        if turn.effort.is_some() {
+            self.live.set_effort(turn.effort);
+        }
         self.tell(Cmd::Send {
             seq: self.sent,
             text: text.to_owned(),
@@ -186,6 +189,7 @@ impl Harness for Handle {
     }
 
     fn set_effort(&mut self, effort: Option<&str>) -> io::Result<()> {
+        self.live.set_effort(effort);
         self.tell(Cmd::Effort(effort.map(str::to_owned)))
     }
 

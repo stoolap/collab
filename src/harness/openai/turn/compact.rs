@@ -117,10 +117,13 @@ impl Member<'_> {
     pub(super) fn transition(&mut self, set: &Settings, items: &mut Vec<Box<RawValue>>, emit: &mut dyn FnMut(AgentEvent)) -> Result<(), String> {
         let mut input: Vec<_> = items.iter().filter(|i| !encrypted_reasoning(i)).cloned().collect();
         input.push(item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": SUMMARIZE}]})));
+        // no cached prefix to keep here: the effort goes in the request
+        let effort = self.held_effort(set, items).now;
+        let set = &Settings { effort, ..*set };
         let req = Request {
             model: set.model,
             service_tier: set.pace().tier(),
-            input: Input { instructions: self.instructions, items: &input, rejected_images: self.rejected_images },
+            input: Input { instructions: self.instructions, items: &input, rejected_images: self.rejected_images, updates: false },
             tools: self.specs,
             tool_choice: "none",
             parallel_tool_calls: false,
@@ -171,6 +174,7 @@ impl Member<'_> {
         }
         self.session = Cow::Owned(session);
         *self.rejected_images = RejectedImages::default();
+        self.efforts.renew();
         self.history_route = route;
         *items = new;
         self.estimate = 0;
@@ -255,15 +259,21 @@ impl Member<'_> {
                 Some((s, _)) => (s, 0),
                 None => (&mut *items, from),
             };
+            let effort = self.held_effort(set, &list[at..]);
             list.push(ask.clone());
             let req = Request {
                 model: set.model,
                 service_tier: set.pace().tier(),
-                input: Input { instructions: self.instructions, items: &list[at..], rejected_images: image_retry.projected(self.rejected_images) },
+                input: Input {
+                    instructions: self.instructions,
+                    items: &list[at..],
+                    rejected_images: image_retry.projected(self.rejected_images),
+                    updates: effort.updates,
+                },
                 tools: self.specs,
                 tool_choice: "none",
                 parallel_tool_calls: true,
-                reasoning: Reasoning { effort: set.effort, summary: "auto" },
+                reasoning: Reasoning { effort: effort.request, summary: "auto" },
                 store: false,
                 stream: true,
                 include: ["reasoning.encrypted_content"],
@@ -276,7 +286,7 @@ impl Member<'_> {
             // the last message's text, as codex's last assistant message,
             // and whether the model called a tool in its place
             let (mut summary, mut called) = (None, false);
-            let (got, row, limits) = self.request("compact", set, &body, |e| match e {
+            let (got, row, limits) = self.request("compact", &Settings { effort: effort.now, ..*set }, &body, |e| match e {
                 Event::ApiAttempt(attempt) => {
                     if matches!(attempt, ApiAttempt::Discard(_)) {
                         summary = None;
@@ -295,7 +305,10 @@ impl Member<'_> {
                 emit(AgentEvent::Limits(limits));
             }
             let sent = short.as_ref().map_or(&items[from..], |(s, _)| &s[..]);
-            if image_retry.observe(self, &got, sent).map_err(|e| format!("collab cannot keep the rejected image: {e}"))? {
+            if self.effort_refused(set.model, effort, &got) {
+                continue;
+            }
+            if image_retry.observe(self, &got, sent, effort.updates).map_err(|e| format!("collab cannot keep the rejected image: {e}"))? {
                 continue;
             }
             match &got {
@@ -382,6 +395,7 @@ impl Member<'_> {
             self.history_route = route;
         }
         *items = new;
+        self.efforts.renew();
         let added = if let Some((i, t)) = fresh {
             use super::super::member::{has_questions, has_task_edits};
             let added = crate::harness::native::prompt::added_tools(self.specs, &t);

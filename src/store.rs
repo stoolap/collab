@@ -38,6 +38,7 @@ pub(crate) mod open_questions;
 pub(crate) use mcp_offers::{ACP_CALL, acp_scope};
 pub use mcp_offers::{Offered, mcp_calls, move_calls};
 mod openai;
+pub(crate) use openai::{effort_item, effort_of};
 pub(crate) mod openai_migration;
 #[cfg(test)]
 mod openai_plans;
@@ -695,7 +696,7 @@ impl Session {
             jobs_left: db.prepare("UPDATE calls SET status = 'told' WHERE session = $1 AND tool = 'job' AND status IN ('started', 'done')")?,
             jobs_untold: db.prepare("SELECT call, result FROM calls WHERE session = $1 AND tool = 'job' AND status = 'done' ORDER BY id")?,
             item_add: db.prepare("INSERT INTO openai_items (session, item) VALUES ($1, $2)")?,
-            items_get: db.prepare("SELECT item FROM openai_items WHERE session = $1 ORDER BY id")?,
+            items_get: db.prepare("SELECT item, effort FROM openai_items WHERE session = $1 ORDER BY id")?,
             rejected_images_get: db.prepare("SELECT images FROM openai_rejected_images WHERE session = $1")?,
             rejected_images_set: db.prepare(
                 "INSERT INTO openai_rejected_images (session, images) VALUES ($1, $2) ON CONFLICT (session) DO UPDATE SET images = EXCLUDED.images",

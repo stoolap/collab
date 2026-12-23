@@ -82,10 +82,11 @@ impl RejectedImages {
 
     /// A new projection, if any. The index refers to the actual slice
     /// sent, after the developer item.
-    fn with_rejection(&self, sent: &[Box<RawValue>], index: Option<usize>) -> Option<Self> {
+    /// Without `updates`, the slice's effort updates were not sent.
+    fn with_rejection(&self, sent: &[Box<RawValue>], index: Option<usize>, updates: bool) -> Option<Self> {
         let mut next = self.clone();
         if let Some(index) = index {
-            let raw = sent.get(index.checked_sub(1)?).filter(|raw| image(raw).is_some())?;
+            let raw = sent.iter().filter(|i| updates || store::effort_of(i).is_none()).nth(index.checked_sub(1)?).filter(|raw| image(raw).is_some())?;
             next.0.entry(digest(raw)).or_insert(false);
         } else {
             let mut unseen = Vec::new();
@@ -120,7 +121,13 @@ impl ImageRetry {
         self.trial.as_ref().unwrap_or(kept)
     }
 
-    pub(super) fn observe(&mut self, member: &mut Member<'_>, got: &Result<responses::Usage, Error>, sent: &[Box<RawValue>]) -> std::io::Result<bool> {
+    pub(super) fn observe(
+        &mut self,
+        member: &mut Member<'_>,
+        got: &Result<responses::Usage, Error>,
+        sent: &[Box<RawValue>],
+        updates: bool,
+    ) -> std::io::Result<bool> {
         let (trial, capability) = (self.trial.take(), self.capability.take());
         match got {
             Ok(_) => {
@@ -140,7 +147,7 @@ impl ImageRetry {
                     Error::Status(400, why) if !self.tried && member.no_images.is_none() && responses::unspecified_capability(why) => (None, true, true),
                     _ => return Ok(false),
                 };
-                let Some(images) = member.rejected_images.with_rejection(sent, index) else { return Ok(false) };
+                let Some(images) = member.rejected_images.with_rejection(sent, index, updates) else { return Ok(false) };
                 if probe {
                     // A refusal with no part is not evidence against an image.
                     // Try the projection once before keeping it.

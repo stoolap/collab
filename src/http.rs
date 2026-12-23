@@ -60,6 +60,8 @@ pub enum Error {
     Full,
     /// Encrypted reasoning from another credential could not be read.
     EncryptedReasoning,
+    /// The service refused an effort update in the conversation.
+    EffortUpdate,
     /// The service refused an image. The index, if known, is in the wire input.
     InvalidImage(Option<usize>),
     /// The ChatGPT plan refused an image capability at this wire index.
@@ -85,6 +87,7 @@ impl fmt::Display for Error {
             Error::PlanRefused { message, .. } => f.write_str(message),
             Error::Full => f.write_str("the conversation is longer than the model's context window"),
             Error::EncryptedReasoning => f.write_str("OpenAI rejected encrypted reasoning in this conversation"),
+            Error::EffortUpdate => f.write_str("HTTP 400: OpenAI refused an effort update in this conversation"),
             Error::InvalidImage(_) => f.write_str("HTTP 400: OpenAI rejected an image in this request"),
             Error::ImageCapability(_) => f.write_str("HTTP 400: the ChatGPT plan does not support this image"),
         }

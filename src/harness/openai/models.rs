@@ -25,7 +25,7 @@ use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 
-use super::auth::Login;
+use super::auth::{Login, Route};
 use crate::harness::{NoSpeed, Speed};
 use crate::http;
 use crate::openai_accounting::{Tier, pricing::multiplier};
@@ -55,6 +55,33 @@ pub struct Model {
     /// `service_tier` names them. None: a list kept before collab read them.
     #[serde(default)]
     pub tiers: Option<Vec<String>>,
+    /// It takes an effort change as an item of the conversation. False: a
+    /// list kept before collab read it.
+    #[serde(default)]
+    pub effort_updates: bool,
+}
+
+/// The efforts a request can name, in codex's words.
+const LEVELS: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+/// `effort` as a known level.
+pub(super) fn level(effort: &str) -> Option<&'static str> {
+    LEVELS.into_iter().find(|level| *level == effort)
+}
+
+/// The models that take `configuration_update` on the billed API, whose
+/// listing does not say: codex's bundled list
+/// (codex-rs models-manager/models.json at 3d86e43b), which it uses for
+/// an API key too.
+const API_EFFORT_UPDATES: [&str; 6] = ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6-astra", "gpt-6.1-sol", "gpt-6.1-terra"];
+
+/// Whether model `slug` takes an effort change as an item of the
+/// conversation (`configuration_update`), which keeps the prompt cache.
+pub(super) fn takes_effort_updates(slug: &str, route: Route) -> bool {
+    match route {
+        Route::Api => API_EFFORT_UPDATES.contains(&slug),
+        Route::Plan => kept().iter().any(|m| m.slug == slug && m.effort_updates),
+    }
 }
 
 /// A request's `service_tier` for `speed`, as codex sends it
@@ -140,6 +167,7 @@ struct Listed {
     max_context_window: Option<u64>,
     priority: Option<i32>,
     service_tiers: Option<Vec<ListedTier>>,
+    supports_reasoning_effort_updates: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -177,6 +205,7 @@ fn parse(text: &str) -> Result<Vec<Model>, String> {
             window: m.context_window.or(m.max_context_window),
             priority: m.priority,
             tiers: m.service_tiers.map(|tiers| tiers.into_iter().map(|t| t.id).collect()),
+            effort_updates: m.supports_reasoning_effort_updates == Some(true),
             slug: m.slug,
         })
         .collect())
@@ -293,7 +322,8 @@ mod tests {
     fn only_listed_models_are_shown_with_their_window() {
         let text = serde_json::json!({"models": [
             {"slug": "gpt-6.2-sol", "display_name": "GPT-6.2 Sol", "visibility": "list", "context_window": 500000, "max_context_window": 872000, "shell_type": "x",
-             "service_tiers": [{"id": "priority", "name": "Fast", "description": "2x speed, increased usage"}]},
+             "service_tiers": [{"id": "priority", "name": "Fast", "description": "2x speed, increased usage"}],
+             "supports_reasoning_effort_updates": true},
             {"slug": "gpt-hidden", "display_name": "Hidden", "visibility": "hide", "context_window": 1},
             {"slug": "gpt-none", "display_name": "None", "visibility": "none"},
             {"slug": "gpt-unsaid", "display_name": "Unsaid"},
@@ -309,9 +339,10 @@ mod tests {
                     display_name: "GPT-6.2 Sol".into(),
                     window: Some(500_000),
                     priority: None,
-                    tiers: Some(vec!["priority".into()])
+                    tiers: Some(vec!["priority".into()]),
+                    effort_updates: true,
                 },
-                Model { slug: "gpt-max".into(), display_name: "gpt-max".into(), window: Some(9), priority: None, tiers: None },
+                Model { slug: "gpt-max".into(), display_name: "gpt-max".into(), window: Some(9), priority: None, tiers: None, effort_updates: false },
             ]
         );
         assert!(parse("[]").is_err() && parse(r#"{"models": 1}"#).is_err());

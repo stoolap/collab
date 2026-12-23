@@ -1576,7 +1576,7 @@ fn a_member_spawned_on_a_model_is_kept_on_it() {
     // openai/X runs on OpenAI, as the plan lists X
     use harness::openai::models::{self, Model};
     let home = tempfile::tempdir().unwrap();
-    let astra = Model { slug: "gpt-6.2-astra".into(), display_name: "GPT-6.2 Astra".into(), window: None, priority: None, tiers: None };
+    let astra = Model { slug: "gpt-6.2-astra".into(), display_name: "GPT-6.2 Astra".into(), window: None, priority: None, tiers: None, effort_updates: false };
     // signed in first: a sign-in drops the list kept before it
     harness::openai::oauth::sign_in_fake(home.path());
     std::fs::write(home.path().join(models::FILE), serde_json::to_vec(&[astra]).unwrap()).unwrap();

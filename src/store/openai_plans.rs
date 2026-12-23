@@ -56,6 +56,10 @@ fn openai_store_plans_keep_their_indexes_on_disk() {
     indexed!(prompt_update, ("s1", "test", "[]"), "Values: 1 row(s)");
     indexed!(prompt_route, ("s1", true), "Index openai_prompts_session");
     indexed!(prompt_drop, ("s1",), "Index openai_prompts_session");
+    // the row to change comes from the session's index, as this finds it
+    check(&db, "effort_add", openai::EFFORT_ADD, ("s1", "high"), "openai_items", false);
+    check(&db, "effort_pin", openai::EFFORT_PIN, ("s1",), "Index openai_prompts_session", false);
+    check(&db, "effort_pin_set", openai::EFFORT_PIN_SET, ("s1", "gpt-test low -"), "Index openai_prompts_session", false);
     let request = vec![
         "ann".into(),
         "s1".into(),

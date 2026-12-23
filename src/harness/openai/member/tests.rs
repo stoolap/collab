@@ -1,5 +1,6 @@
 use super::*;
 
+mod effort;
 mod fast_mode;
 mod mcp_compact;
 use std::sync::Mutex;
@@ -183,6 +184,7 @@ fn own_of(
         specs,
         no_images: None,
         rejected_images: super::super::turn::RejectedImages::default(),
+        efforts: super::super::turn::Efforts::load(&store, session).unwrap(),
         mcp: None,
         mcp_due: false,
         web_ok: false,

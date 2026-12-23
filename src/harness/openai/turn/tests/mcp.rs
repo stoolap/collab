@@ -88,6 +88,7 @@ fn mcp_turn_answer(
         web_ok: &mut false,
         no_images: &mut None,
         rejected_images: &mut RejectedImages::default(),
+        efforts: &mut Efforts::default(),
         mcp: Some((mcp, 0)),
         answers: &rx,
         stop,

@@ -56,6 +56,9 @@ pub struct Answered {
 pub struct Live {
     pub planning: AtomicBool,
     pub mode: std::sync::Mutex<Option<String>>,
+    /// The effort collab set last (the inner none: the default), which the
+    /// next request of a running turn reads; none: the turn's.
+    pub(crate) effort: std::sync::Mutex<Option<Option<String>>>,
     pub(crate) moves: std::sync::Arc<crate::runtime::move_lines::State>,
     pub(crate) forward: std::sync::Arc<crate::runtime::forward::State>,
     /// The id of the card a call waits on now (`Runner::card`): its answer
@@ -180,6 +183,16 @@ impl Live {
     /// else `fallback`, the turn's.
     pub fn mode(&self, fallback: &str) -> String {
         self.with_mode(fallback, str::to_owned)
+    }
+
+    /// Its effort now: the one set last, else `fallback`, the turn's.
+    pub(crate) fn effort(&self, fallback: Option<&str>) -> Option<String> {
+        let set = self.effort.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        set.clone().unwrap_or_else(|| fallback.map(str::to_owned))
+    }
+
+    pub(crate) fn set_effort(&self, effort: Option<&str>) {
+        *self.effort.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(effort.map(str::to_owned));
     }
 
     pub fn with_mode<T>(&self, fallback: &str, f: impl FnOnce(&str) -> T) -> T {
