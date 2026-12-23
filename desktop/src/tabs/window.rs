@@ -99,7 +99,7 @@ fn build(app: &AppHandle) -> tauri::Result<Window> {
         super::keys::listen(&window)?;
     }
     #[cfg(windows)]
-    super::read_keys(&row);
+    super::set_keys(&row);
     #[cfg(not(target_os = "linux"))]
     {
         #[cfg(target_os = "macos")]

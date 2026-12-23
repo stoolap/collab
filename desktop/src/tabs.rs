@@ -173,7 +173,7 @@ pub(crate) fn add(app: &AppHandle, title: &str, builder: WebviewBuilder<Wry>, la
         Ok(view) => {
             put_away(&view);
             #[cfg(windows)]
-            read_keys(&view);
+            set_keys(&view);
             Ok(view)
         }
         Err(error) => {
@@ -183,9 +183,12 @@ pub(crate) fn add(app: &AppHandle, title: &str, builder: WebviewBuilder<Wry>, la
     }
 }
 
-/// Without the shortcuts the row still works with the mouse.
+/// The page opens also when this fails: the row still works with the mouse.
 #[cfg(windows)]
-fn read_keys(page: &Webview) {
+fn set_keys(page: &Webview) {
+    if let Err(error) = keys::turn_off_browser_keys(page) {
+        eprintln!("Could not turn off the browser's keys in a Collab page: {error}");
+    }
     if let Err(error) = keys::listen(page) {
         eprintln!("Could not read the tab shortcuts of a Collab page: {error}");
     }

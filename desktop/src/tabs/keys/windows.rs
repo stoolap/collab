@@ -1,9 +1,10 @@
 use tauri::{Manager, Webview};
 use webview2_com::AcceleratorKeyPressedEventHandler;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
-    COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_PHYSICAL_KEY_STATUS, ICoreWebView2AcceleratorKeyPressedEventArgs,
+    COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_PHYSICAL_KEY_STATUS, ICoreWebView2AcceleratorKeyPressedEventArgs, ICoreWebView2Settings3,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_MENU, VK_SHIFT};
+use windows::core::Interface;
 
 use super::{Held, Shortcut, shortcut, windows_key};
 
@@ -28,6 +29,19 @@ pub(in crate::tabs) fn listen(page: &Webview) -> tauri::Result<()> {
         // SAFETY: `with_webview` runs on the page's own thread.
         if let Err(error) = unsafe { view.controller().add_AcceleratorKeyPressed(&handler, &raw mut token) } {
             eprintln!("Could not read the tab shortcuts of a Collab page: {error}");
+        }
+    })
+}
+
+/// Turn off the keys that the browser takes for itself: reload, print, find, zoom, back and forward.
+/// The page still gets them, and the keys that edit text or move in it stay.
+pub(in crate::tabs) fn turn_off_browser_keys(page: &Webview) -> tauri::Result<()> {
+    page.with_webview(|view| {
+        // Tauri does not pass on wry's `with_browser_accelerator_keys`.
+        // SAFETY: `with_webview` runs on the page's own thread.
+        let set = unsafe { (|| view.controller().CoreWebView2()?.Settings()?.cast::<ICoreWebView2Settings3>()?.SetAreBrowserAcceleratorKeysEnabled(false))() };
+        if let Err(error) = set {
+            eprintln!("Could not turn off the browser's keys in a Collab page: {error}");
         }
     })
 }

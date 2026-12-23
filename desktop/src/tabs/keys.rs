@@ -15,7 +15,7 @@ mod windows;
 #[cfg(target_os = "linux")]
 pub(super) use linux::listen;
 #[cfg(windows)]
-pub(super) use windows::listen;
+pub(super) use windows::{listen, turn_off_browser_keys};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Shortcut {
