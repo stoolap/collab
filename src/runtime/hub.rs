@@ -803,15 +803,7 @@ impl Hub {
             return Ok(Ok(false));
         }
         let mut body = format!("@{author} changed acceptance criteria for task {id}.");
-        for (label, list) in [("Before", before.as_str()), ("After", accept)] {
-            let _ = write!(body, "\n{label}:");
-            if list.is_empty() {
-                body.push_str(" (none)");
-            }
-            for line in list.lines() {
-                let _ = write!(body, "\n- {line}");
-            }
-        }
+        task_edit::criteria_change(&mut body, &before, accept);
         let about = About { whom: owner.clone(), ..About::of(author, Some(id), Some("task.accept")) };
         if stop() || self.is_stopping() {
             return stopped();

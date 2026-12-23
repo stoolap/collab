@@ -49,6 +49,29 @@ pub(super) fn keep_source<'a>(title: &'a str, before: &str) -> Result<Cow<'a, st
     })
 }
 
+/// Adds only the changed criteria to the notice: every member reads it.
+pub(super) fn criteria_change(body: &mut String, before: &str, after: &str) {
+    let listed = |list: &str, line: &str| list.lines().any(|l| l == line);
+    let start = body.len();
+    for (label, list, other) in [("Removed", before, after), ("Added", after, before)] {
+        let mut lines = list.lines().filter(|line| !listed(other, line)).peekable();
+        if lines.peek().is_some() {
+            let _ = write!(body, "\n{label}:");
+        }
+        for line in lines {
+            let _ = write!(body, "\n- {line}");
+        }
+    }
+    if body.len() == start {
+        body.push_str("\nOrder changed.");
+        return;
+    }
+    let kept = after.lines().filter(|line| listed(before, line)).count();
+    if kept > 0 {
+        let _ = write!(body, "\nUnchanged: {kept}.");
+    }
+}
+
 impl Hub {
     /// One change and one notice, under the same writer lock and transaction.
     pub(crate) fn person_task_change(&self, id: i64, person: &str, change: PersonTaskChange<'_>) -> stoolap::Result<Result<String, String>> {

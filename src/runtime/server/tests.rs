@@ -2340,7 +2340,7 @@ fn task_accept_edits_only_the_authors_open_claimed_or_scheduled_task() {
     assert_eq!(notices[1].mentions, ["bob"]);
     assert_eq!(notices[1].about.task, Some(1));
     assert_eq!(notices[1].about.whom.as_deref(), Some("bob"));
-    assert_eq!(notices[1].body, "@ann changed acceptance criteria for task 1.\nBefore:\n- open\nAfter:\n- claimed");
+    assert_eq!(notices[1].body, "@ann changed acceptance criteria for task 1.\nRemoved:\n- open\nAdded:\n- claimed");
     let (text, err) = call(&mut bob, "read", serde_json::json!({}));
     assert!(!err && text.contains(&notices[1].body), "{text}");
 
@@ -2358,7 +2358,36 @@ fn task_accept_edits_only_the_authors_open_claimed_or_scheduled_task() {
     let (text, err) = call(&mut ann, "task_accept", val(1, vec![]));
     assert!(err && text.contains("is done"), "{text}");
     let (text, err) = call(&mut ann, "query", serde_json::json!({"sql":"SELECT actor, task, body FROM messages WHERE step = 'task.accept' ORDER BY id"}));
-    assert!(!err && text.contains("ann | 1 | @ann changed") && text.contains("ann | 2 | @ann changed") && text.contains("After: (none)"), "{text}");
+    assert!(!err && text.contains("ann | 1 | @ann changed") && text.contains("ann | 2 | @ann changed") && text.contains("Removed:⏎- old"), "{text}");
+}
+
+#[test]
+fn task_accept_posts_only_the_changed_lines() {
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = Paths::new(tmp.path().to_owned(), tmp.path().join("sock"));
+    let (hub, _server) = start(&paths).unwrap();
+    let mut ann = Local::join(hub.clone(), &paths, "ann").unwrap().with_task_edits(true);
+    let (tx, posts) = mpsc::channel();
+    hub.set_listener(tx);
+    let mut call = |name, args: serde_json::Value| {
+        let (text, err) = ann.call(name, Some(&RawValue::from_string(args.to_string()).unwrap()), "1", &AtomicBool::new(false));
+        assert!(!err, "{text}");
+    };
+    call("task", serde_json::json!({"title":"parser"}));
+    for (args, change) in [
+        // The first criteria on a task with none.
+        (serde_json::json!({"id":1,"accept":["a","b","c"]}), "Added:\n- a\n- b\n- c"),
+        // One line edited among several kept.
+        (serde_json::json!({"id":1,"accept":["a","b2","c"]}), "Removed:\n- b\nAdded:\n- b2\nUnchanged: 2."),
+        (serde_json::json!({"id":1,"add":["a","d"]}), "Added:\n- d\nUnchanged: 3."),
+        (serde_json::json!({"id":1,"accept":["a","c","d"]}), "Removed:\n- b2\nUnchanged: 3."),
+        (serde_json::json!({"id":1,"accept":["d","a","c"]}), "Order changed."),
+        (serde_json::json!({"id":1,"accept":[]}), "Removed:\n- d\n- a\n- c"),
+    ] {
+        call("task_accept", args);
+        let notice = posts.try_iter().find(|p| p.about.step.as_deref() == Some("task.accept")).expect("a notice");
+        assert_eq!(notice.body, format!("@ann changed acceptance criteria for task 1.\n{change}"));
+    }
 }
 
 #[test]
