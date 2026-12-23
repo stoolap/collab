@@ -56,7 +56,7 @@ body:has(.projects) {
 .project-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--theme-space-8); }
 /* In a narrow window the last button, Open Folder…, goes to the top line. */
 .projects-intro .project-actions { flex-wrap: wrap-reverse; }
-.open-folder, .remove-project, .stop-project, #quit-collab, #open-address, #open-ssh, .start-dialog button:not(.project-row) {
+.open-folder, .remove-project, .stop-project, #open-address, #open-ssh, .start-dialog button:not(.project-row) {
   align-items: center;
   gap: var(--theme-space-8);
   padding: var(--theme-space-8) var(--theme-space-14);
@@ -135,7 +135,7 @@ body:has(.projects) {
   stroke-linejoin: round;
   vertical-align: middle;
 }
-#quit-collab, #open-address, #open-ssh, .start-dialog button:not(.project-row), .projects :is(.remove-project, .stop-project) { color: var(--theme-text); background-color: var(--theme-inline-code-fill); }
+#open-address, #open-ssh, .start-dialog button:not(.project-row), .projects :is(.remove-project, .stop-project) { color: var(--theme-text); background-color: var(--theme-inline-code-fill); }
 .projects :is(.remove-project, .stop-project) { padding: var(--theme-space-3) var(--theme-space-8); }
 .stop-project, li > .remove-project { margin-inline-end: var(--theme-space-14); }
 .project-arrow { color: var(--theme-muted); }

@@ -169,6 +169,30 @@ fn closing_a_tab_behind_keeps_the_front_page_and_its_keys() {
 }
 
 #[test]
+fn projects_focuses_open_folder_on_load_without_taking_keys_from_the_front_tab() {
+    use gtk::gdk::{ModifierType, keys::constants as keys};
+    run("lifecycle::tests::tab_cases::projects_focuses_open_folder_on_load_without_taking_keys_from_the_front_tab", 0, |app, start| {
+        let ready = "!document.getElementById('project-empty').hidden";
+        page_shows(start, "projects-initial-focus", &format!("{ready} && document.activeElement === open"));
+        let (orders, _) = project(app, "orders");
+        orders.eval("const draft = document.createElement('input'); draft.id = 'draft'; document.body.append(draft); draft.focus()").unwrap();
+        page_shows(&orders, "front-draft-ready", "document.activeElement?.id === 'draft'");
+        start.eval("location.search = '?reload-behind'").unwrap();
+        page_shows(
+            start,
+            "projects-loaded-behind",
+            "location.search === '?reload-behind' && document.getElementById('app-version').textContent.startsWith('v')",
+        );
+        key(app, (keys::x, 53), ModifierType::empty(), true);
+        key(app, (keys::x, 53), ModifierType::empty(), false);
+        page_shows(&orders, "front-draft-typed", "document.activeElement?.id === 'draft' && document.getElementById('draft').value === 'x'");
+        assert!(orders.is_front());
+        app.state::<Projects>().release(&orders);
+        app.exit(0);
+    });
+}
+
+#[test]
 fn a_folder_opens_in_the_place_of_the_list_and_its_error_stays_in_the_list() {
     run("lifecycle::tests::tab_cases::a_folder_opens_in_the_place_of_the_list_and_its_error_stays_in_the_list", 0, |app, start| {
         page_shows(start, "folder-start", "!document.getElementById('project-empty').hidden");

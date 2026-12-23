@@ -589,6 +589,8 @@ pub fn live_project(app: &tauri::AppHandle, label: &str) -> Option<(Webview, rec
     Some((window, active))
 }
 
+const SHOW_QUIT: bool = cfg!(target_os = "linux");
+
 #[derive(serde::Serialize)]
 struct RecentList {
     projects: Vec<recent::Row>,
@@ -641,7 +643,7 @@ fn recent_list(window: Webview) -> Result<RecentList, String> {
         addresses,
         ssh: crate::remote::list(app),
         version: env!("CARGO_PKG_VERSION"),
-        show_quit: !cfg!(target_os = "macos"),
+        show_quit: SHOW_QUIT,
         show_help: !cfg!(target_os = "macos"),
         terminal_cli,
         #[cfg(any(test, not(target_os = "linux")))]
@@ -889,6 +891,16 @@ fn page_for(app: &tauri::AppHandle, label: &str, lifecycle: Lifecycle, recent: O
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_linux_shows_quit_on_the_projects_page() {
+        let expected = match std::env::consts::OS {
+            "linux" => true,
+            "windows" | "macos" => false,
+            other => panic!("No Projects quit policy for {other}"),
+        };
+        assert_eq!(SHOW_QUIT, expected);
+    }
 
     #[test]
     fn a_child_page_closure_cannot_end_its_replacement_or_deliver_more_frames() {

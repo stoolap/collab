@@ -540,4 +540,5 @@ cliAction.addEventListener("click", async () => {
   cliAction.disabled = false;
   cliAction.focus();
 });
+if (!document.hidden && document.activeElement === document.body) open.focus();
 void act("recent_watch", { updates });
