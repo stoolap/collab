@@ -7,8 +7,8 @@ import { corpusScene } from "./recording-browser.mjs";
 import { verifyPalette, visibleContrast } from "./theme-browser.mjs";
 import { verifyTypography } from "./type-browser.mjs";
 
-/** A main action button has the weight of the button beside it: its fill marks it, not its text. */
-export async function verifyButtonWeights({ corpus, evaluate, shots, capture }) {
+/** A main action button has the weight and side padding of the button beside it: its fill marks it, not its text. */
+export async function verifyDecisionButtons({ corpus, evaluate, shots, capture }) {
   if (!corpus) return;
   const band = ".cb-decision-band", plan = '[data-id^="layer.plan.body.acts.', task = '[data-id="layer.diff.body.acts.';
   const cases = [
@@ -32,16 +32,16 @@ export async function verifyButtonWeights({ corpus, evaluate, shots, capture }) 
       if (panel) panel.dataset.reviewState = 'yours';
       if (${JSON.stringify(name)} === 'plan-panel-whole-note') root.querySelector('.cb-review-target').dataset.target = 'Whole plan';
       const styles = ${JSON.stringify([main, beside])}.map(selector => getComputedStyle(root.querySelector(selector)));
-      return { weights: styles.map(style => style.fontWeight), marked: styles[0].backgroundColor !== styles[1].backgroundColor || styles[0].boxShadow !== styles[1].boxShadow };
+      return { weights: styles.map(style => style.fontWeight), insets: styles.map(style => style.paddingInline), marked: styles[0].backgroundColor !== styles[1].backgroundColor || styles[0].boxShadow !== styles[1].boxShadow };
     })()`);
     const label = `button-weight-${name}-${dark ? "dark" : "light"}`;
     if (shots) await capture(label);
-    if (!weights.marked || weights.weights.join() !== "500,500") failures.push({ label, ...weights });
+    if (!weights.marked || weights.weights.join() !== "500,500" || weights.insets.join() !== "12px,12px") failures.push({ label, ...weights });
   }
   const projects = await projectsWeights(evaluate);
   if (projects.join() !== "400,400") failures.push({ label: "button-weight-projects", weights: projects });
-  assert.deepEqual(failures, [], "a main action button has the weight of the button beside it");
-  console.log("Chromium: seven main action buttons have the weight of the button beside them in both themes, and Open Folder on the desktop's Projects page");
+  assert.deepEqual(failures, [], "a main action button has the weight and the 12 px side padding of the button beside it");
+  console.log("Chromium: seven main action buttons have the weight and side padding of the button beside them in both themes, and Open Folder on the desktop's Projects page");
 }
 
 /** The computed weights of Open Folder and Open Address, on the desktop's page with its own styles and no scripts. */

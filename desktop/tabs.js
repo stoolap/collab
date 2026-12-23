@@ -236,6 +236,16 @@ all.addEventListener("click", () => invoke("tab_menu", { left: all.getBoundingCl
 const plus = /** @type {HTMLButtonElement} */ (document.getElementById("new-tab"));
 plus.title = `Projects (${navigator.platform.startsWith("Mac") ? "⌘N" : "Ctrl+N"})`;
 onPress(plus, () => invoke("tab_new"));
-onPress(hide, () => invoke("tab_fold"));
+/** Where the pointer came on the button after the last press. @type {PointerEvent | undefined} */
+let entry;
+// The row can come back under a pointer that rests, and that is an entry too. So the tip waits until the pointer
+// enters and moves, or until the keyboard comes to the button.
+const showTip = () => hide.removeAttribute("data-pressed");
+onPress(hide, () => { entry = undefined; hide.toggleAttribute("data-pressed", true); invoke("tab_fold"); });
+hide.addEventListener("pointerenter", event => { entry = event; });
+hide.addEventListener("pointermove", event => {
+  if (entry && (event.clientX !== entry.clientX || event.clientY !== entry.clientY)) showTip();
+});
+hide.addEventListener("focus", showTip);
 // The app can draw a newer list before this answer comes.
 window.__TAURI_INTERNALS__.invoke("tab_list").catch(console.error).then(snapshot => { if (!drawn && snapshot) window.collabTabs(snapshot); });

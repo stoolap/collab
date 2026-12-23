@@ -171,8 +171,24 @@
   border-width: 0 1.5px 1.5px 0;
   transform: rotate(45deg);
 }
-#hide-tabs { --room: 4px; }
-#hide-tabs:disabled { opacity: .4; }
+#hide-tabs { --room: 4px; position: relative; }
+#hide-tabs:disabled::before { opacity: .4; }
 #hide-tabs::before { margin: 4px 0 0; transform: rotate(225deg); }
+/* It looks as the page's tip for "Show tabs". The row's page ends below the tabs, so the tip is beside the button. */
+#hide-tabs:is(:hover, :focus-visible):not([data-pressed])::after {
+  content: attr(data-tip);
+  position: absolute;
+  inset-inline-start: calc(100% + var(--theme-space-4));
+  z-index: 2;
+  padding: var(--theme-space-2) var(--theme-space-8);
+  border: 1px solid var(--theme-line);
+  border-radius: var(--theme-radius-small);
+  background: var(--theme-panel);
+  color: var(--theme-text);
+  font-size: var(--theme-detail-size);
+  line-height: var(--theme-detail-line);
+  white-space: nowrap;
+  pointer-events: none;
+}
 /* The first tab starts at the edge of the page's closed rail, so the tab and the page have one straight edge. On macOS it is after it already. */
 :root:not([data-window-controls="left"]) #hide-tabs { margin-inline-end: 12px; }

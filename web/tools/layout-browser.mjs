@@ -2052,7 +2052,8 @@ async function verifyApprovalBubble({ corpus, evaluate, send, shots, capture }) 
       gap: bounds.right - buttons.at(-1).getBoundingClientRect().right,
       status: [status.textContent, getComputedStyle(status).fontSize, getComputedStyle(status).fontWeight],
       secondLine: buttons[0].getBoundingClientRect().top >= status.getBoundingClientRect().bottom,
-      controls: buttons.map(b => [b.querySelector('.cb-btn-label').textContent, b.offsetHeight, getComputedStyle(b).borderRadius, b.scrollWidth <= b.clientWidth]),
+      controls: buttons.map(b => [b.querySelector('.cb-btn-label').textContent, b.offsetHeight, getComputedStyle(b).borderRadius, getComputedStyle(b).padding, b.scrollWidth <= b.clientWidth]),
+      oneRow: new Set(buttons.map(b => b.getBoundingClientRect().top)).size === 1,
       key: band.querySelector('.kbd')?.textContent, oldCard: !!body.querySelector('.ask-card'),
       quote: body.querySelector('.cb-msg-quote')?.textContent ?? null,
       overflow: Math.max(port ? port.scrollWidth - port.clientWidth : 0, band.scrollWidth - band.clientWidth), samples, low };
@@ -2063,10 +2064,11 @@ async function verifyApprovalBubble({ corpus, evaluate, send, shots, capture }) 
     for (const text of ["Needs your approval", ...labels, got.key]) assert.ok(ratios[text] >= 4.5, `${name}: ${text}: ${JSON.stringify(ratios)}`);
     return ratios;
   };
-  for (const width of [1440, 390]) {
+  const controls = labels.map(label => [label, 30, "8px", "0px 12px", true]);
+  for (const width of [1440, 390, 320]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
     for (const theme of ["light", "dark"]) {
-      const name = `approval-band-${width}-${theme}`, phone = width === 390 ? "-phone" : "";
+      const name = `approval-band-${width}-${theme}`, phone = width <= 390 ? "-phone" : "";
       let neutral;
       for (const addressed of [false, true]) {
         await draw(`browser-approval${addressed ? "" : "-ordinary"}${phone}`, theme);
@@ -2074,7 +2076,7 @@ async function verifyApprovalBubble({ corpus, evaluate, send, shots, capture }) 
         if (!addressed) neutral = got.bubble;
         assert.equal(got.bubble, neutral, `${name}: the normal bubble fill wins even when addressed`);
         assert.equal(got.fill, theme === "dark" ? "rgb(227, 179, 65)" : "rgb(242, 199, 68)");
-        assert.equal(got.fullLine, width === 390, `${name}: only a narrow stream moves the avatar into the head`);
+        assert.equal(got.fullLine, !!phone, `${name}: only a narrow stream moves the avatar into the head`);
         if (phone) assert.equal(got.tail[0], "none", `${name}: the full-width plan has no tail`);
         else assert.deepEqual(got.tail, ['""', got.bubble], `${name}: the tail takes the body fill`);
         assert.deepEqual(got.frame, ["0px", "none"]);
@@ -2082,9 +2084,10 @@ async function verifyApprovalBubble({ corpus, evaluate, send, shots, capture }) 
         assert.ok(got.edges.every(edge => Math.abs(edge) <= .5), `${name}: band flush with body ${got.edges}`);
         assert.equal(got.radius[0], got.radius[1]);
         assert.deepEqual(got.status, ["Needs your approval", "13px", "600"]);
-        assert.equal(got.secondLine, width === 390);
+        assert.equal(got.secondLine, !!phone);
         assert.ok(got.gap > 0 && got.gap <= 16);
-        assert.deepEqual(got.controls, labels.map(label => [label, 30, "8px", true]));
+        assert.deepEqual(got.controls, controls, name);
+        assert.equal(got.oneRow, width > 320, `${name}: the buttons wrap only at 320 pixels`);
         assert.equal(got.quote, addressed ? "Verify the offline queue after reconnect." : null);
         assert.ok(got.overflow <= 1, `${name}: no horizontal overflow`);
         const ratios = checkContrast(got, name);
@@ -2104,8 +2107,8 @@ async function verifyApprovalBubble({ corpus, evaluate, send, shots, capture }) 
         assert.equal(got.bubble, neutral);
         assert.equal(got.fullLine, true, `${name}: the plan uses the whole narrow thread`);
         assert.equal(got.tail[0], "none");
-        assert.deepEqual(got.controls, labels.map(label => [label, 30, "8px", true]));
-        assert.ok(got.overflow <= 1 && got.gap >= 6 && got.secondLine, `${name}: buttons wrap inside My messages: ${JSON.stringify(got)}`);
+        assert.deepEqual(got.controls, controls, `${name}-my-messages`);
+        assert.ok(got.overflow <= 1 && got.gap >= 6 && got.secondLine && got.oneRow, `${name}: buttons wrap inside My messages: ${JSON.stringify(got)}`);
         assert.equal(await evaluate(`${root}.querySelectorAll(${JSON.stringify(inbox)}).length`), 2);
         checkContrast(got, `${name}-my-messages`);
         if (shots) await capture(`${name}-my-messages`);
@@ -2145,7 +2148,7 @@ async function verifyDecisionPermission({ corpus, evaluate, send, shots, capture
   if (!corpus) return;
   const root = "document.querySelector('main .tsp-surface').shadowRoot";
   const card = `${root}.querySelector('.cb-dock > .cb-decision-card')`;
-  for (const width of [1440, 390]) {
+  for (const width of [1440, 390, 320]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
     for (const theme of ["light", "dark"]) for (const kind of ["command", "mcp", "once"]) {
       const name = `decision-permission-${kind}-${width}-${theme}`;
@@ -2163,15 +2166,15 @@ async function verifyDecisionPermission({ corpus, evaluate, send, shots, capture
           secondLine: box(actions).top >= box(status).bottom, right: box(band).right - box(actions).right,
           overflow: Math.max(...[card, band, body, ...buttons].map(el => el.scrollWidth - el.clientWidth)),
           scroll: body.scrollHeight > body.clientHeight, rule: body.querySelector('.cb-decision-detail pre code')?.textContent ?? null, low, samples,
-          buttons: buttons.map(b => [b.querySelector('.cb-btn-label').textContent, box(b).height, getComputedStyle(b).borderRadius]) };
+          buttons: buttons.map(b => [b.querySelector('.cb-btn-label').textContent, box(b).height, getComputedStyle(b).borderRadius, getComputedStyle(b).padding]) };
       })()`);
       const labels = kind === "once" ? ["Deny", "Allow once"] : ["Deny", "Always allow", "Allow once"];
       assert.equal(got.fill, theme === "dark" ? "rgb(227, 179, 65)" : "rgb(242, 199, 68)", name);
       assert.deepEqual([got.radius, got.avatar, got.status, got.count], ["14px", 20, "Needs your permission", kind === "command" ? "+2 more" : null], name);
-      assert.deepEqual(got.buttons, labels.map(label => [label, 30, "8px"]), name);
+      assert.deepEqual(got.buttons, labels.map(label => [label, 30, "8px", "0px 12px"]), name);
       assert.ok(got.aligned.every(delta => Math.abs(delta) < 1) && got.below && got.flush, `${name}: card and band edges`);
       assert.ok(got.overflow <= 1 && got.right === 14, `${name}: fits and aligns right`);
-      assert.equal(got.secondLine, width === 390, name);
+      assert.equal(got.secondLine, width <= 390, name);
       assert.equal(got.scroll, kind === "mcp", `${name}: only long content scrolls`);
       if (kind === "once") assert.match(got.rule, /"file_path": "notes.txt"/, `${name}: the once-only rule keeps its formatted detail`);
       assert.deepEqual(got.low, [], name);

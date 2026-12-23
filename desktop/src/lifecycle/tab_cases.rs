@@ -1078,14 +1078,20 @@ fn the_button_hides_the_row_until_the_page_in_front_shows_it_again() {
         shows(&website, "fold-no-bar", false);
         row_shows(app, "fold-dim", &format!("!{button}.hidden && {button}.disabled"));
         asks(&website, "bar", "bar/?on=1");
-        row_shows(app, "fold-ready", &format!("!{button}.disabled && {button}.title === 'Hide tabs'"));
+        // The tip shows at once, beside the button. A press takes it away.
+        let tip = |shown: bool| format!("(getComputedStyle({button}, '::after').content === '\"Hide tabs\"') === {shown}");
+        row_shows(app, "fold-ready", &format!("!{button}.disabled && {}", tip(false)));
         screenshot(&website, "tabs-button", "true");
+        mouse(app, gtk::gdk::EventType::MotionNotify, 20.0);
+        row_shows(app, "fold-tip", &format!("{button}.matches(':hover') && {}", tip(true)));
+        screenshot(&website, "tabs-button-tip", "true");
         website.eval("window.draft = document.createElement('textarea'); document.body.append(draft); draft.focus()").unwrap();
         page_shows(&website, "fold-draft", "document.activeElement === window.draft");
         // A press from the keyboard: the row has the focus, and the page gets it back.
         row(app).with_webview(|view| view.inner().grab_focus()).unwrap();
         press(app, button);
         shows(&website, "fold-hidden", true);
+        row_shows(app, "fold-tip-gone", &tip(false));
         key(app, (keys::x, 53), ModifierType::empty(), true);
         key(app, (keys::x, 53), ModifierType::empty(), false);
         page_shows(&website, "fold-typed", "window.draft.value === 'x'");
@@ -1140,10 +1146,37 @@ fn the_button_hides_the_row_until_the_page_in_front_shows_it_again() {
         asks(&website, "tabs", "tabs/");
         shows(&website, "fold-shown", false);
         until(|| saved() == Some(false));
+        row_shows(app, "fold-tip-waits", &tip(false));
         // It never hides the row.
         asks(&website, "tabs", "tabs/");
         settled(app);
         shows(&website, "fold-still-shown", false);
+
+        // The tip comes with the next entry, and not for a pointer that rests where the row comes back.
+        let moves = |to: &[f64]| to.iter().for_each(|x| mouse(app, gtk::gdk::EventType::MotionNotify, *x));
+        moves(&[200.0]);
+        row_shows(app, "fold-left", &format!("!{button}.matches(':hover') && {}", tip(false)));
+        moves(&[20.0, 22.0]);
+        row_shows(app, "fold-tip-again", &tip(true));
+        // The keyboard presses the button while the pointer is away from it.
+        let with_keyboard = |marker: &str| {
+            moves(&[200.0]);
+            row_shows(app, &format!("{marker}-away"), &format!("!{button}.matches(':hover')"));
+            row(app).with_webview(|view| view.inner().grab_focus()).unwrap();
+            row(app).eval(format!("{button}.focus(); {button}.click()")).unwrap();
+            shows(&website, &format!("{marker}-hidden"), true);
+            asks(&website, "tabs", "tabs/");
+            shows(&website, &format!("{marker}-shown"), false);
+            row_shows(app, &format!("{marker}-waits"), &tip(false));
+        };
+        with_keyboard("fold-keys");
+        moves(&[20.0]);
+        row_shows(app, "fold-keys-rests", &format!("{button}.matches(':hover') && {}", tip(false)));
+        moves(&[22.0]);
+        row_shows(app, "fold-keys-enters", &tip(true));
+        with_keyboard("fold-focus");
+        row(app).with_webview(|view| view.inner().grab_focus()).unwrap();
+        row_shows(app, "fold-focus-again", &tip(true));
         [&orders, &website].iter().for_each(|page| app.state::<Projects>().release(page));
         app.exit(0);
     });

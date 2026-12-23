@@ -86,7 +86,7 @@ export async function verifyTypography({ evaluate, send }) {
           const measure = node => [...type(node), css(node).lineHeight];
           return { title: [title.textContent, type(title), title.scrollWidth <= title.clientWidth + 1],
             room: [title.scrollWidth, title.clientWidth, box(head).width, css(head).gap, css(head).paddingInline, ...nav.map(el => box(el).width)],
-            actions: nav.map(el => [el.textContent || el.getAttribute('aria-label'), ...button(el)]),
+            actions: nav.map(el => [el.innerText || el.getAttribute('aria-label'), ...button(el)]),
             fits: nav.every(el => box(el).right <= box(head).right && box(el).left >= box(title).right),
             plan: [...ask.querySelectorAll('.cb-tool-ask-btn')].map(button),
             prose: ['p', 'h3', 'strong'].map(selector => measure(body.querySelector(selector))),

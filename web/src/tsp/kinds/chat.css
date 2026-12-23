@@ -86,7 +86,7 @@
 }
 :is(.cb-row[data-role="collab.view.plan.approval"], .cb-decision-band) .cb-button {
   height: var(--theme-decision-button-height); min-height: var(--theme-decision-button-height);
-  padding: 0 var(--theme-space-10); border-radius: var(--theme-decision-button-radius);
+  padding: 0 var(--theme-decision-button-inset); border-radius: var(--theme-decision-button-radius);
   font-size: var(--theme-ui-size); color: inherit; background: transparent;
 }
 :is(.cb-row[data-role="collab.view.plan.approval"], .cb-decision-band) .cb-button[data-variant="default"] { box-shadow: inset 0 0 0 1px currentColor; }
@@ -103,7 +103,6 @@
 @container (width <= 345px) {
   .cb-msg-body > .cb-row[data-role="collab.view.plan.approval"] > .cb-text { flex-basis: 100%; }
   .cb-row[data-role="collab.view.plan.approval"] > .cb-row { gap: var(--theme-space-6); }
-  .cb-row[data-role="collab.view.plan.approval"] .cb-button { padding-inline: var(--theme-space-6); }
 }
 .cb-msg-quote {
   display: flex; align-items: center; gap: var(--theme-space-6);

@@ -130,6 +130,7 @@
   --theme-message-bubble-width: 560px;
   --theme-decision-button-height: 30px;
   --theme-decision-button-radius: 8px;
+  --theme-decision-button-inset: var(--theme-space-12);
   --theme-decision-card-radius: 14px;
   --theme-decision-body-cap: min(30vh, 240px);
   --theme-icon-action-size: 22px;
