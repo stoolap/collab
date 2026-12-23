@@ -1,4 +1,0 @@
-# All window tests share one display. This one moves the pointer, so no other window may lie over its own.
-[[profile.default.overrides]]
-filter = "test(every_start_button_answers_the_pointer_and_shows_its_focus)"
-threads-required = "num-test-threads"

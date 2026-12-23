@@ -1,6 +1,6 @@
 use std::io::Write;
 use std::os::unix::net::UnixStream;
-use std::process::{Child, ExitStatus, Output};
+use std::process::{ExitStatus, Output};
 
 use collab::app::{WaitKind, Waiting};
 use collab::runtime::server;
@@ -59,7 +59,9 @@ exec sleep 60
         )
         .unwrap();
         fs::set_permissions(fake, fs::Permissions::from_mode(0o700)).unwrap();
+        let display = Display::start();
         let mut command = test_command(stage);
+        display.show(&mut command);
         command
             .current_dir(project)
             .env("COLLAB_ROUND_TRIP_DIR", dir.path())

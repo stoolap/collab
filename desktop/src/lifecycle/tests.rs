@@ -1,7 +1,8 @@
 use std::collections::HashSet;
 use std::fs;
+use std::io::{BufRead, BufReader};
 use std::os::unix::fs::PermissionsExt;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
@@ -208,8 +209,44 @@ exec sleep 60
     }
 }
 
+/// An X display for one window test. On a shared one, the window of another test takes the focus and the pointer.
+struct Display {
+    server: Child,
+    name: String,
+}
+
+impl Display {
+    fn start() -> Self {
+        let mut server = Command::new("Xvfb")
+            .args(["-displayfd", "1", "-screen", "0", "1280x1024x24", "-nolisten", "tcp"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("the window tests need Xvfb");
+        // The server writes its free number when it is ready.
+        let mut number = String::new();
+        BufReader::new(server.stdout.take().unwrap()).read_line(&mut number).unwrap();
+        assert!(!number.is_empty(), "Xvfb did not start");
+        Self { server, name: format!(":{}", number.trim()) }
+    }
+
+    fn show(&self, command: &mut Command) {
+        command.env("DISPLAY", &self.name).env("GDK_BACKEND", "x11");
+    }
+}
+
+impl Drop for Display {
+    fn drop(&mut self) {
+        // SIGTERM, so that the server removes its lock file and its socket.
+        let _ = Command::new("kill").arg(self.server.id().to_string()).status();
+        let _ = self.server.wait();
+    }
+}
+
 fn run_window_test(test: &str, case_dir: &Path, home: &Path, tools: &Path, project: Option<(&Path, &Path)>) {
+    let display = Display::start();
     let mut command = Command::new(std::env::current_exe().unwrap());
+    display.show(&mut command);
     if let Some((cli, root)) = project {
         command.env("COLLAB_DESKTOP_TEST_PROJECT", root).env("COLLAB_DESKTOP_TEST_CLI", cli);
     }

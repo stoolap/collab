@@ -15,7 +15,5 @@ cargo fmt --check
 cargo clippy -q --all-targets -- -D warnings
 node --test tests/window-theme.mjs tests/address-notice.mjs tests/page-requests.mjs tests/verify-update.mjs
 
-if [ "$(uname -s)" = Linux ]; then
-    exec xvfb-run -a cargo nextest run
-fi
-exec cargo nextest run
+# On Linux each window test starts its own display. Without this one, a test that forgets it fails.
+exec env -u DISPLAY -u WAYLAND_DISPLAY cargo nextest run

@@ -8,9 +8,11 @@ This crate builds separately from the CLI. Install the WebKitGTK 4.1 and GTK 3 d
 
 ```sh
 cargo run --locked --manifest-path desktop/Cargo.toml
-xvfb-run -a cargo nextest run --locked --manifest-path desktop/Cargo.toml
+cargo nextest run --locked --manifest-path desktop/Cargo.toml
 sh desktop/package.sh /tmp/collab-desktop.deb
 ```
+
+The window tests need `Xvfb`. Each one starts its own display, so no window opens on your screen.
 
 The unsigned local package adds **Collab** to your applications menu. It puts `collab-desktop` in `/usr/bin` and its private CLI in `/usr/lib/collab-desktop`. If `/usr/bin/collab` does not exist, the package links it to that CLI, so `collab` works in a new terminal.
 
