@@ -902,6 +902,7 @@ impl App {
                     self.agent_event(i, AgentEvent::ToolResult { id, is_error, text: report });
                 }
             }
+            AgentEvent::SubAgentLost(id) => self.interrupt_subagent(i, &id),
             event @ (AgentEvent::Session(_) | AgentEvent::SessionAt(_, _)) => {
                 let (id, cwd) = match event {
                     AgentEvent::Session(id) => (id, None),

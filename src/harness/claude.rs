@@ -42,6 +42,7 @@ use crate::trust::{self, Blocked, Snapshot};
 
 pub(crate) mod session_env;
 mod steer;
+mod tasks;
 
 const SKILL_INVENTORY: &str = "collab-skill-inventory";
 
@@ -477,7 +478,7 @@ fn finish_output(child: &Mutex<Child>, gone: &AtomicBool, grace: Duration) -> bo
 /// call whose shell did not start for its command line's size: the person
 /// hears it once a process, with `env`, its session's env files.
 #[cfg(test)]
-fn process_events(name: String, mcp: Option<std::path::PathBuf>, env: Option<std::path::PathBuf>) -> impl FnMut(Value) -> Vec<AgentEvent> {
+pub(crate) fn process_events(name: String, mcp: Option<std::path::PathBuf>, env: Option<std::path::PathBuf>) -> impl FnMut(Value) -> Vec<AgentEvent> {
     events_for(Arc::default(), Arc::default(), name, mcp, env)
 }
 
@@ -497,6 +498,7 @@ fn events_for(
     // One assistant line per content block. Take the parsed IDs without
     // copying them. Keep the set's capacity between turns.
     let mut requests = HashSet::new();
+    let mut tasks = tasks::Tasks::default();
     move |m| {
         with_summary(&mut held, m, |mut m| {
             // a lookup costs: the line's type is read once for both
@@ -535,6 +537,12 @@ fn events_for(
                     let count = requests.len() as u64;
                     requests.clear();
                     events_with_requests(m, count)
+                }
+                Some("system") => {
+                    let lost = tasks.read(&mut m);
+                    let mut out = member_events(&moves, &forward, &name, mcp.as_deref(), m);
+                    out.extend(lost);
+                    out
                 }
                 _ => {
                     if kind == Some("assistant")

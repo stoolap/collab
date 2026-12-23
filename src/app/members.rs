@@ -283,6 +283,21 @@ impl App {
         }
     }
 
+    /// Close a background subagent that ended without a report, and its
+    /// steps. Keep their ids, as `interrupt_tools` does.
+    pub(super) fn interrupt_subagent(&mut self, agent: usize, call: &str) {
+        let now = Instant::now();
+        if self.tools.get(call).is_none_or(|&ix| self.entries[ix].bg.is_none()) {
+            return;
+        }
+        for (id, &ix) in &self.tools {
+            let e = &mut self.entries[ix];
+            if e.agent == Some(agent) && (id == call || e.under == call) {
+                e.interrupt_tool(now);
+            }
+        }
+    }
+
     pub(crate) fn is_personal_shell(&self, entry: &Entry) -> bool {
         matches!(entry.kind, Kind::Tool(_)) && entry.agent.is_none() && entry.who == self.opts.human
     }

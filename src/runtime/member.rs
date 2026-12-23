@@ -386,6 +386,9 @@ pub enum AgentEvent {
         is_error: bool,
         report: String,
     },
+    /// The subagent of the Agent call with this id runs no more, and its
+    /// process stays up. Its result is unknown; a report can still come.
+    SubAgentLost(String),
     /// After its turn, what Claude Code thinks its user would write next
     /// (--prompt-suggestions).
     Suggestion(String),

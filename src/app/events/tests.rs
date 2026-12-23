@@ -96,6 +96,114 @@ fn a_running_subagent_keeps_a_pass_until_it_ends() {
     assert!(app.completed_jobs.is_empty());
 }
 
+/// A Claude Code member whose process stays up, fed its stream lines, with
+/// `calls` launched as background subagents: (call id, task id, run id).
+/// The lines have the shapes of the Agent SDK's types (0.3.356).
+fn with_subagents(calls: &[(&str, &str, Option<&str>)]) -> (App, impl FnMut(&mut App, serde_json::Value) + use<>) {
+    use serde_json::json;
+    let mut app = App::offline(&["alice"]);
+    app.agents[0].harness = harness::Kind::Claude;
+    let mut parse = harness::claude::process_events("alice".into(), None, None);
+    let mut feed = move |app: &mut App, line| parse(line).into_iter().for_each(|e| app.agent_event(0, e));
+    for &(call, task, run) in calls {
+        let input = json!({"description": call, "subagent_type": "Explore", "run_in_background": true});
+        feed(&mut app, json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": call, "name": "Agent", "input": input}]}}));
+        let mut started = json!({"type": "system", "subtype": "task_started", "task_id": task, "tool_use_id": call, "task_type": "local_agent", "description": call, "is_backgrounded": true});
+        if let Some(run) = run {
+            started["run_id"] = json!(run);
+        }
+        feed(&mut app, started);
+        let launched = format!("Async agent launched successfully.\nagentId: {task} (internal ID)");
+        feed(&mut app, json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": call, "content": launched}]}}));
+    }
+    (app, feed)
+}
+
+fn running(app: &App) -> Vec<&str> {
+    app.subs().map(|(id, _)| id.as_str()).collect()
+}
+
+fn snapshot(tasks: &[(&str, Option<&str>)]) -> serde_json::Value {
+    let tasks: Vec<_> = tasks
+        .iter()
+        .map(|(task, run)| {
+            let mut t = serde_json::json!({"task_id": task, "task_type": "local_agent", "description": "d"});
+            if let Some(run) = run {
+                t["run_id"] = serde_json::json!(run);
+            }
+            t
+        })
+        .collect();
+    serde_json::json!({"type": "system", "subtype": "background_tasks_changed", "tasks": tasks})
+}
+
+#[test]
+fn a_subagents_end_without_a_tool_use_id_ends_its_own_row() {
+    let end = serde_json::json!({"type": "system", "subtype": "task_notification", "task_id": "a1", "status": "completed", "output_file": "", "summary": "It holds hello."});
+    // a run id on both, and a Claude Code that sends none
+    for run in [Some("r1"), None] {
+        let (mut app, mut feed) = with_subagents(&[("t1", "a1", run), ("t2", "a2", run.map(|_| "r2"))]);
+        assert_eq!(running(&app), ["t1", "t2"]);
+        let mut end = end.clone();
+        if let Some(run) = run {
+            end["run_id"] = serde_json::json!(run);
+        }
+        feed(&mut app, end);
+        assert_eq!(running(&app), ["t2"], "run {run:?}");
+        let ended = app.entries.iter().find(|e| e.call == "t1").unwrap();
+        assert!(ended.kind == Kind::Tool(ToolState::Ok) && ended.detail.ends_with("It holds hello."));
+    }
+}
+
+#[test]
+fn an_earlier_runs_late_end_leaves_the_new_run() {
+    let late = |run: Option<&str>| {
+        let mut m =
+            serde_json::json!({"type": "system", "subtype": "task_notification", "task_id": "a1", "status": "completed", "output_file": "", "summary": "old"});
+        if let Some(run) = run {
+            m["run_id"] = serde_json::json!(run);
+        }
+        m
+    };
+    for run in [Some("r1"), None] {
+        let (mut app, mut feed) = with_subagents(&[("t1", "a1", run), ("t2", "a1", run.map(|_| "r2"))]);
+        feed(&mut app, snapshot(&[("a1", run.map(|_| "r2"))]));
+        feed(&mut app, late(run));
+        assert!(running(&app).contains(&"t2"), "run {run:?}");
+        // the new run's own end, told by the list alone
+        feed(&mut app, snapshot(&[]));
+        assert!(!running(&app).contains(&"t2"), "run {run:?}");
+    }
+}
+
+#[test]
+fn a_subagent_gone_from_the_running_list_ends_with_no_result() {
+    let (mut app, mut feed) = with_subagents(&[("t1", "a1", Some("r1")), ("t2", "a2", Some("r2"))]);
+    let step = serde_json::json!({"type": "assistant", "parent_tool_use_id": "t1", "message": {"content": [{"type": "tool_use", "id": "s1", "name": "Read", "input": {"file_path": "/a"}}]}});
+    feed(&mut app, step);
+    // a list from before the start names neither: nothing ended
+    feed(&mut app, snapshot(&[]));
+    assert_eq!(running(&app), ["t1", "t2"]);
+    feed(&mut app, snapshot(&[("a1", Some("r1")), ("a2", Some("r2"))]));
+    assert_eq!(running(&app), ["t1", "t2"]);
+    feed(&mut app, snapshot(&[("a2", Some("r2"))]));
+    assert_eq!(running(&app), ["t2"]);
+    for id in ["t1", "s1"] {
+        assert!(app.entries[app.tools[id]].kind == Kind::Tool(ToolState::Interrupted), "{id}");
+    }
+    // a paused one leaves the list too, but has not ended
+    feed(&mut app, serde_json::json!({"type": "system", "subtype": "task_updated", "task_id": "a2", "run_id": "r2", "patch": {"status": "paused"}}));
+    feed(&mut app, snapshot(&[]));
+    assert_eq!(running(&app), ["t2"]);
+    // a report that comes after all still fills its card
+    feed(
+        &mut app,
+        serde_json::json!({"type": "system", "subtype": "task_notification", "task_id": "a1", "run_id": "r1", "status": "completed", "output_file": "", "summary": "Late."}),
+    );
+    let ended = app.entries.iter().find(|e| e.call == "t1").unwrap();
+    assert!(ended.kind == Kind::Tool(ToolState::Ok) && ended.detail.ends_with("Late."));
+}
+
 #[test]
 fn the_last_active_member_leaving_clears_passed_jobs_but_keeps_final_failures() {
     use job_output::Readout;
