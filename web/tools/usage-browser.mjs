@@ -543,11 +543,25 @@ async function verifyUsagePerformance(base, browser, initial, shots) {
         assert.equal(asked[0].days.length, 7);
         const teamStats = section.locator(".cb-perf-stats").first();
         const teamValue = label => teamStats.locator("div").filter({ has: page.getByText(label, { exact: true }) }).locator("dd").innerText();
-        assert.match(await teamValue("Tokens per finished task"), /^12\.6M/);
-        assert.match(await teamValue("USD per finished task"), /^\$1\.57/);
+        assert.match(await teamValue("Tokens per task"), /^12\.6M\s*Finished tasks · 92% cached$/);
+        assert.match(await teamValue("USD per task"), /^\$1\.57\s*Finished tasks · reporting members$/);
+        for (const [width, tilesInRow] of [[1440, 5], [390, 2]]) {
+          await page.setViewportSize({ width, height: 940 });
+          const tiles = await teamStats.locator("div").evaluateAll(all => all.map(tile => {
+            const heading = document.createRange();
+            heading.selectNodeContents(tile.querySelector("dt"));
+            return { lines: heading.getClientRects().length, value: tile.querySelector("dd").getBoundingClientRect().top };
+          }));
+          assert.equal(tiles.length, 5);
+          tiles.forEach(({ lines, value }, i) => {
+            assert.equal(lines, 1, `team heading ${i + 1} takes one line at ${width} px`);
+            assert.equal(value, tiles[i - i % tilesInRow].value, `team value ${i + 1} is level with its row at ${width} px`);
+          });
+        }
+        await page.setViewportSize({ width: 1100, height: 940 });
         await selectPeriod("Today");
         assert.equal(asked[1].until - asked[1].from, 23 * 3600000, "the local DST day is not 24 hours");
-        for (const [label, cell] of [["Tokens per finished task", 4], ["USD per finished task", 5]]) {
+        for (const [label, cell] of [["Tokens per task", 4], ["USD per task", 5]]) {
           assert.match(await teamValue(label), /^—/, `the old server's team ${label} uses merges, not finishes`);
           assert.match(await first.locator("td").nth(cell).innerText(), /—/);
         }

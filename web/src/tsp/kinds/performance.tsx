@@ -135,8 +135,9 @@ export function Performance({ id, period, setPeriod, useNodeValue, button }: {
         ["Merged tasks", count(team.merged), perDay === undefined ? undefined : `${perDay.toLocaleString(undefined, { maximumFractionDigits: perDay < 0.1 ? 2 : 1 })} a day`],
         ["First pass", percent(ratio(team.firstPass, team.merged)), "Approved at first review"],
         ["Claim → merge", duration(team.medianMs), "Median"],
-        [tokensPerTask, tokens(hasFinishedCounts ? team.tokensPerTask : undefined), team.cachedShare == null ? undefined : `${percent(team.cachedShare)} cached`],
-        [usdPerTask, dollars(hasFinishedCounts ? team.usdPerTask : undefined), "Reporting members"],
+        ["Tokens per task", tokens(hasFinishedCounts ? team.tokensPerTask : undefined),
+          team.cachedShare == null ? "Finished tasks" : `Finished tasks · ${percent(team.cachedShare)} cached`],
+        ["USD per task", dollars(hasFinishedCounts ? team.usdPerTask : undefined), "Finished tasks · reporting members"],
       ]} />
       {(winner || yesterday) && <div className="cb-perf-winner" data-empty={!winner || undefined}>
         {winner ? <><AwardStar /><MemberName name={winner} mark={sorted.find(row => row.name === winner)?.mark ?? {}} />
