@@ -166,6 +166,8 @@ export function TaskTape({ source, nodes }: { source: NodeView; nodes: readonly 
   }, []);
   const day = Math.min(now, Math.max(localDay, receivedDay ?? localDay));
   const { from, to } = tapeRange(range, day, now, right);
+  // The narrow list cannot move the window. It shows Live only for a window that a wider view moved back.
+  const live = to >= now;
   const windowBucket = !narrow && range === "1 h" && receivedDay === localDay ? day + Math.floor((to - day) / hour) * hour : undefined;
   const requested = useRef<number | undefined>(undefined);
   const segmentCache = useRef(new Map<number, Map<number, Segment[]>>());
@@ -332,6 +334,7 @@ export function TaskTape({ source, nodes }: { source: NodeView; nodes: readonly 
       <div className="cb-task-tape-ranges" aria-label="Time range">
         {ranges.map(option => <button key={option} type="button" aria-pressed={range === option} onClick={() => { setRange(option); setRight(undefined); }}>{option}</button>)}
       </div>
+      {(!narrow || !live) && <button type="button" className="cb-task-tape-live" aria-pressed={live} onClick={() => setRight(undefined)}>Live</button>}
       <button type="button" className="cb-task-tape-close" onClick={closeTape} aria-label="Close" title="Close"><Icon name="x" /></button>
     </header>
     {!narrow && nowPanel}
@@ -345,14 +348,14 @@ export function TaskTape({ source, nodes }: { source: NodeView; nodes: readonly 
       : <div className="cb-task-tape-grid" onPointerDown={pan} onPointerMove={shift} onPointerUp={endPan} onPointerCancel={endPan}>
         <div className="cb-task-tape-axis"><div /> <div>
           {times.map(at => <span key={at} style={{ left: `${where(at)}%` }}>{stamp(at)}</span>)}
-          {to >= now && <strong>{stamp(now)}</strong>}
+          {live && <strong>{stamp(now)}</strong>}
         </div></div>
         {visible.length === 0 && <p className="cb-task-tape-empty">No task moved in this range</p>}
         {lanes.map(lane => <div className="cb-task-tape-lane" key={lane.owner}>
           <div className="cb-task-tape-name">{avatar(lane.owner)}<b>{lane.owner}</b></div>
           <div className="cb-task-tape-track" data-activity={lane.activity.length > 0 || undefined} style={{ "--tape-rows": lane.rows } as CSSProperties}>
             {times.map(at => <i key={at} className="cb-task-tape-gridline" style={{ left: `${where(at)}%` }} />)}
-            {to >= now && <i className="cb-task-tape-nowline" />}
+            {live && <i className="cb-task-tape-nowline" />}
             {lane.parents.map(task => block(task, 0))}{lane.blocks.map(({ task, row }) => block(task, row))}
             {lane.reviews.map(([at, kind], i) => <i key={i} className="cb-task-tape-review" data-back={kind === "review-back" || undefined} style={{ left: `${where(at)}%` }} />)}
             {lane.activity.map(period => {

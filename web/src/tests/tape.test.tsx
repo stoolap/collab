@@ -90,6 +90,60 @@ test("the task Tape moves focus through three overlaps and Esc closes the story 
   } finally { view.done(); clock.mockRestore(); }
 });
 
+test("Live shows whether the task Tape ends at now and brings it back in the same range", () => {
+  let narrow = false;
+  const listeners = new Set<() => void>();
+  vi.stubGlobal("matchMedia", (query: string) => ({ get matches() { return query === "(max-width: 600px)" && narrow; },
+    addEventListener(_: string, listener: () => void) { listeners.add(listener); }, removeEventListener(_: string, listener: () => void) { listeners.delete(listener); } }));
+  const resize = (value: boolean) => act(() => { narrow = value; listeners.forEach(listener => listener()); });
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date(2026, 11, 20, 23, 59, 50));
+  const view = mount();
+  try {
+    view.frame(["set", "layer.tape.t", { detail: "task-timeline" }]);
+    const button = (name: string) => [...view.shadow().querySelectorAll<HTMLButtonElement>(".cb-task-tape-head button")].find(b => b.textContent === name);
+    const pressed = (name: string) => button(name)?.getAttribute("aria-pressed");
+    const back = () => fireEvent.wheel(view.$(".cb-task-tape-grid")!, { deltaX: -100 });
+    const live = (range: string) => {
+      expect(pressed("Live")).toBe("true");
+      expect(view.$(".cb-task-tape-axis strong")).not.toBeNull();
+      expect(pressed(range)).toBe("true");
+    };
+    live("4 h");
+    for (const range of ["4 h", "1 h"]) {
+      fireEvent.click(button(range)!);
+      live(range);
+      back();
+      expect(pressed("Live")).toBe("false");
+      expect(view.$(".cb-task-tape-axis strong")).toBeNull();
+      fireEvent.click(button("Live")!);
+      live(range);
+    }
+    back();
+    fireEvent.click(button("4 h")!);
+    live("4 h");
+    fireEvent.click(button("Today")!);
+    back();
+    live("Today");
+    fireEvent.click(button("1 h")!);
+    // The narrow list cannot move the window: its Live shows only while there is a moved window to bring back.
+    resize(true);
+    expect(button("Live")).toBeUndefined();
+    resize(false);
+    back();
+    resize(true);
+    expect(pressed("Live")).toBe("false");
+    fireEvent.click(button("Live")!);
+    expect(button("Live")).toBeUndefined();
+    resize(false);
+    back();
+    expect(pressed("Live")).toBe("false");
+    act(() => vi.advanceTimersByTime(20_000));
+    live("1 h");
+    expect(view.sent.filter(e => e.act === "range")).toHaveLength(2);
+  } finally { view.done(); vi.useRealTimers(); vi.unstubAllGlobals(); }
+});
+
 test("Now opens the member or the exact decision, and a story shows only held steps", () => {
   const view = mount();
   const day = new Date(2026, 11, 20).getTime(), now = day + 12 * 60 * minute;

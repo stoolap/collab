@@ -19,10 +19,13 @@
 .cb-task-tape-head .ico { width: 16px; height: 16px; }
 .cb-task-tape-count { color: var(--theme-muted); flex: 1; }
 .cb-task-tape-ranges { display: flex; margin-left: auto; border: 1px solid var(--tape-line); border-radius: var(--theme-radius-small); }
-.cb-task-tape-ranges button, .cb-task-tape-close { display: grid; place-items: center; min-height: 24px; background: transparent; border: 0; border-radius: var(--theme-radius-small); padding: 0 var(--theme-space-8); white-space: nowrap; }
-.cb-task-tape-ranges button[aria-pressed="true"] { background: var(--tape-worked); color: var(--theme-accent-on-tint); font-weight: var(--theme-semibold); }
+.cb-task-tape-ranges button, .cb-task-tape-live, .cb-task-tape-close { display: grid; place-items: center; min-height: 24px; background: transparent; border: 0; border-radius: var(--theme-radius-small); padding: 0 var(--theme-space-8); white-space: nowrap; }
+.cb-task-tape-live { box-sizing: content-box; align-content: center; border: 1px solid var(--tape-line); }
+/* Hold the width of the pressed, bolder word, so the head does not move with the state. */
+.cb-task-tape-live::after { content: "Live"; height: 0; overflow: hidden; visibility: hidden; font-weight: var(--theme-semibold); }
+.cb-task-tape-ranges button[aria-pressed="true"], .cb-task-tape-live[aria-pressed="true"] { background: var(--tape-worked); color: var(--theme-accent-on-tint); font-weight: var(--theme-semibold); }
 .cb-task-tape-close { padding: 0 var(--theme-space-2); }
-.cb-task-tape-close:hover, .cb-task-tape-ranges button:hover { background: var(--theme-hover-fill); }
+.cb-task-tape-close:hover, .cb-task-tape-ranges button:hover, .cb-task-tape-live:hover { background: var(--theme-hover-fill); }
 .cb-task-tape-roster { flex: none; max-height: 34%; overflow: auto; padding: var(--theme-space-6) var(--theme-space-14); border-bottom: 1px solid var(--tape-line); }
 .cb-task-tape-roster > div { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: var(--theme-space-4); }
 .cb-task-tape-roster h2 { margin: 0; font: var(--theme-semibold) var(--theme-badge-size)/var(--theme-ui-line) var(--cb-sans); color: var(--theme-muted); }
@@ -127,7 +130,10 @@
 .cb-task-tape-list button > span:nth-child(2) > span, .cb-task-tape-list small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .cb-task-tape-list small, .cb-task-tape-list time { color: var(--theme-muted); }
 @media (max-width: 600px) {
-  .cb-task-tape-head { gap: var(--theme-space-8); padding-inline: var(--theme-space-9); }
+  .cb-task-tape-head { flex-wrap: wrap; gap: var(--theme-space-8); padding-inline: var(--theme-space-9); }
+  .cb-task-tape-head h1 { flex: 1 1 0; min-width: 0; }
+  /* The first row has no space for Live beside Close, so it takes its own row. */
+  .cb-task-tape-live { order: 1; box-sizing: border-box; flex: 0 0 100%; }
   .cb-task-tape-count { display: none; }
   .cb-task-tape-steps > li { grid-template-columns: 5ch minmax(5ch, 8ch) minmax(0, 1fr) 5ch 8ch; padding-inline: var(--theme-space-3); }
 }

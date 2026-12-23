@@ -209,12 +209,53 @@ export async function verifyNarrowTape({ evaluate, send, shots, capture }, { cli
         assert.equal(await detail('.cb-task-tape-steps'), undefined);
         if (shots) await capture(`task-tape-member-end-${dark ? "dark" : "light"}`);
         await harness("key", "Escape");
-        const start = await evaluate("centerOf('.cb-task-tape-axis > div:last-child')");
-        await send("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", buttons: 1, clickCount: 1, ...start });
-        await send("Input.dispatchMouseEvent", { type: "mouseMoved", button: "left", buttons: 1, x: start.x + 280, y: start.y });
-        await send("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", clickCount: 1, x: start.x + 280, y: start.y });
-        await evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))");
-        assert.equal(await evaluate(`!!${root}.querySelector('.cb-task-tape-nowline')`), false, "drag pans away from Now");
+        const live = () => evaluate(`(() => {
+          const tape = ${root}.querySelector('.cb-task-tape');
+          return { now: !!tape.querySelector('.cb-task-tape-nowline'), pressed: tape.querySelector('.cb-task-tape-live').getAttribute('aria-pressed'),
+            boxes: [...tape.querySelectorAll('.cb-task-tape-head button')].map(el => { const { x, y, width, height } = el.getBoundingClientRect(); return [x, y, width, height]; }) };
+        })()`);
+        const drag = async () => {
+          const start = await evaluate("centerOf('.cb-task-tape-axis > div:last-child')");
+          await send("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", buttons: 1, clickCount: 1, ...start });
+          await send("Input.dispatchMouseEvent", { type: "mouseMoved", button: "left", buttons: 1, x: start.x + 280, y: start.y });
+          await send("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", clickCount: 1, x: start.x + 280, y: start.y });
+          await evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))");
+        };
+        const atNow = await live();
+        assert.deepEqual([atNow.now, atNow.pressed], [true, "true"]);
+        await drag();
+        const moved = await live();
+        assert.deepEqual([moved.now, moved.pressed], [false, "false"], "drag pans away from Now");
+        assert.deepEqual(moved.boxes, atNow.boxes, "the head keeps its place when Live changes");
+        if (shots) await capture(`task-tape-moved-1440-${dark ? "dark" : "light"}`);
+        await clickKind(".cb-task-tape-live");
+        assert.deepEqual(await live(), atNow, "Live brings the window back to Now");
+        await drag();
+        const resize = async width => {
+          await send("Emulation.setDeviceMetricsOverride", { width, height: 730, deviceScaleFactor: 1, mobile: false });
+          await evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))");
+        };
+        // Each head button: its name, and whether it is whole in the card and takes the pointer at its corners.
+        const head = () => evaluate(`(() => {
+          const host = ${root}, tape = host.querySelector('.cb-task-tape');
+          const card = (tape.closest('.cb-ov-card') ?? tape).getBoundingClientRect();
+          return [...tape.querySelectorAll('.cb-task-tape-head button')].map(el => {
+            const box = el.getBoundingClientRect();
+            const hit = [[box.left + 3, box.top + 3], [box.right - 3, box.bottom - 3]].every(([x, y]) => el.contains(host.elementFromPoint(x, y)));
+            return [el.textContent || el.title, hit && box.left >= card.left && box.right <= card.right && box.bottom <= card.bottom];
+          });
+        })()`);
+        const usable = names => names.map(name => [name, true]);
+        for (const width of [390, 360]) {
+          await resize(width);
+          assert.deepEqual(await head(), usable(["1 h", "4 h", "Today", "Live", "Close"]), `a moved window keeps Live and Close usable at ${width} px`);
+          if (shots && width === 390) await capture(`task-tape-moved-390-${dark ? "dark" : "light"}`);
+        }
+        await clickKind(".cb-task-tape-live");
+        assert.deepEqual(await head(), usable(["1 h", "4 h", "Today", "Close"]), "the narrow list at Now has no Live");
+        await resize(1440);
+        assert.deepEqual(await live(), atNow, "the narrow Live brings the wide window back to Now");
+        await drag();
         await evaluate(`(async () => {
           ${root}.querySelector('.cb-task-tape-grid').dispatchEvent(new WheelEvent('wheel', { deltaX: -10000 }));
           await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
