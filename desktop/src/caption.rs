@@ -60,7 +60,9 @@ pub fn appearance(window: &Window, dark: Option<bool>) {
 
 /// The person pressed an empty part of the page's bar, which has the place of the hidden row.
 pub(crate) fn pressed(page: &Webview, request: &Request) {
-    thread_local!(static ZOOMED: Cell<Option<Instant>> = const { Cell::new(None) });
+    thread_local!(
+        static ZOOMED: Cell<Option<Instant>> = const { Cell::new(None) };
+    );
     let window = page.window();
     let press = Press {
         has_window: tabs::fold::has_window(page),

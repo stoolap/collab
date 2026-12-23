@@ -1,5 +1,6 @@
 # app: one CLI or desktop application owner, not a project
 app desktop/src/address/saved.rs:RECORD
+app desktop/src/caption.rs:ZOOMED
 app desktop/src/lifecycle/child.rs:SEARCH_PATH
 app desktop/src/recent.rs:RECORD
 app desktop/src/remote/saved.rs:RECORD
