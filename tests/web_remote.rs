@@ -43,7 +43,8 @@ impl Remote {
     }
 
     fn send(&mut self, line: &str) {
-        writeln!(self.input.as_mut().unwrap(), "{line}").unwrap();
+        // One write: a line over the cap ends the server before a second one.
+        self.input.as_mut().unwrap().write_all(format!("{line}\n").as_bytes()).unwrap();
     }
 
     fn ask(&mut self, request: Value) -> Value {
