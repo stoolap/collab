@@ -11,6 +11,8 @@ use super::*;
 #[path = "address_cases.rs"]
 mod address_cases;
 mod file_cases;
+#[path = "file_menu_cases.rs"]
+mod file_menu_cases;
 #[path = "placement_cases.rs"]
 mod placement_cases;
 #[path = "process_cases.rs"]

@@ -100,8 +100,12 @@ pub(crate) fn rows(app: &AppHandle) -> Vec<(String, String)> {
 }
 
 fn menu_text(title: &str, status: &str) -> String {
-    let title = collab::text::plain(title, 512).replace('\n', " ").replace('&', "&&");
-    format!("{title} — {status}")
+    format!("{} — {status}", item_text(title))
+}
+
+/// A name as a menu item shows it. A single `&` would mark a key.
+pub(crate) fn item_text(name: &str) -> String {
+    collab::text::plain(name, 512).replace('\n', " ").replace('&', "&&")
 }
 
 fn by_place(rows: &mut [(String, String)], order: &[String]) {

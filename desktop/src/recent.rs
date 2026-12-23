@@ -199,6 +199,50 @@ pub(super) fn list(home: &Path) -> io::Result<Vec<Project>> {
     Ok(projects)
 }
 
+/// What a row of the `Open Recent` menu opens.
+#[cfg(any(all(test, target_os = "linux"), target_os = "macos"))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Target {
+    Project(PathBuf),
+    Address(String),
+    Group(crate::remote::Place),
+}
+
+/// The rows of the `Open Recent` menu: the ten last opened of all the saved rows. Each shows where it is.
+#[cfg(any(all(test, target_os = "linux"), target_os = "macos"))]
+pub(super) fn menu_rows(
+    projects: Vec<Project>,
+    addresses: Vec<(String, u64)>,
+    groups: Vec<(crate::remote::Place, u64)>,
+    home: Option<&Path>,
+) -> Vec<(Target, String)> {
+    let projects = projects.into_iter().map(|project| {
+        let text = menu_text(&format!("{} — ", shown_name(project.name.as_deref(), &project.root)), &display_path(&project.root, home));
+        (project.last_opened, Target::Project(project.root), text)
+    });
+    let addresses = addresses.into_iter().map(|(address, opened)| (Some(opened), Target::Address(address.clone()), address));
+    let groups = groups.into_iter().map(|(place, opened)| {
+        let [name, host, folder] = place.parts();
+        let text = menu_text(&format!("{name} — {host}:"), folder);
+        (Some(opened), Target::Group(place), text)
+    });
+    let mut rows: Vec<_> = projects.chain(addresses).chain(groups).collect();
+    rows.sort_by_key(|(opened, _, _)| std::cmp::Reverse(*opened));
+    rows.into_iter().take(10).map(|(_, target, text)| (target, text)).collect()
+}
+
+/// A long folder loses its start: its end tells it from others.
+#[cfg(any(all(test, target_os = "linux"), target_os = "macos"))]
+fn menu_text(head: &str, folder: &str) -> String {
+    const CHARS: usize = 80;
+    let (room, long) = (CHARS.saturating_sub(head.chars().count()), folder.chars().count());
+    if long <= room {
+        return format!("{head}{folder}");
+    }
+    let end: String = folder.chars().skip(long - room.saturating_sub(1)).collect();
+    format!("{head}…{end}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -321,6 +365,61 @@ mod tests {
         let rows = Snapshot::default().refresh(list(&home).unwrap(), [(roots[0].clone(), running)].into(), Some(dir.path())).unwrap();
         let shown: Vec<_> = rows.iter().map(|row| (&*row.name, row.path.rsplit(std::path::MAIN_SEPARATOR).next().unwrap())).collect();
         assert_eq!(shown, [("Paper Kite", "running"), ("plain", "plain"), ("Orders2", "stopped"), ("Old notes", "missing")]);
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn open_recent_has_the_ten_last_opened_rows_of_each_kind_and_shows_where_they_are() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        for age in 0..12 {
+            record(&home, &dir.path().join(format!("p{age}")), Some(100 - age));
+        }
+        for root in ["p1", "p3"] {
+            fs::write(home.join(root).join("12345678/name"), "Orders & more").unwrap();
+        }
+        let place: crate::remote::Place = serde_json::from_value(serde_json::json!({ "host": "robin@mac", "folder": "/work/site/" })).unwrap();
+        let rows = || {
+            let addresses = vec![("https://collab.example".to_owned(), 101), ("http://127.0.0.1:1".to_owned(), 1)];
+            menu_rows(list(&home).unwrap(), addresses, vec![(place.clone(), 98)], Some(dir.path()))
+        };
+        let texts: Vec<_> = rows().into_iter().map(|(_, text)| text).collect();
+        let expected = [
+            "https://collab.example",
+            "p0 — ~/p0",
+            "Orders & more — ~/p1",
+            "p2 — ~/p2",
+            "site — robin@mac:/work/site/",
+            "Orders & more — ~/p3",
+            "p4 — ~/p4",
+            "p5 — ~/p5",
+            "p6 — ~/p6",
+            "p7 — ~/p7",
+        ];
+        assert_eq!(texts, expected);
+
+        list(&home).unwrap().into_iter().find(|project| project.root.ends_with("p0")).unwrap().remove().unwrap();
+        assert_eq!(rows()[1].0, Target::Project(dir.path().join("p1")), "a removed project is in the menu");
+        assert_eq!(rows()[3].0, Target::Group(place.clone()));
+        assert_eq!(rows().last().unwrap().0, Target::Project(dir.path().join("p8")));
+        assert!(menu_rows(vec![], vec![], vec![], None).is_empty());
+
+        // A record without a time comes last.
+        record(&home, &dir.path().join("old"), None);
+        let rows = menu_rows(list(&home).unwrap().into_iter().skip(9).collect(), vec![("http://127.0.0.1:1".to_owned(), 1)], vec![], None);
+        assert!(matches!(&rows.last().unwrap().0, Target::Project(root) if root.ends_with("old")), "{rows:?}");
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn a_long_menu_row_is_cut_only_in_its_folder() {
+        let fits = "f".repeat(80 - "site — robin@mac:".chars().count());
+        assert_eq!(menu_text("site — robin@mac:", &fits), format!("site — robin@mac:{fits}"));
+        let cut = menu_text("site — robin@mac:", &format!("/work/{}/ğsite", "f".repeat(90)));
+        assert_eq!(cut.chars().count(), 80);
+        assert!(cut.starts_with("site — robin@mac:…f") && cut.ends_with("f/ğsite"), "{cut}");
+        let name = format!("{} — ", "n".repeat(90));
+        assert_eq!(menu_text(&name, "~/site"), format!("{name}…"));
     }
 
     #[test]

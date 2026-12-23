@@ -55,12 +55,20 @@ struct RecentUpdates {
     start: Option<StartAction>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum StartAction {
     OpenProject,
     #[cfg(any(all(test, target_os = "linux"), target_os = "macos"))]
     OpenAddress,
     ConnectSsh,
+    /// Open a saved address, as a click on its row.
+    #[cfg(any(all(test, target_os = "linux"), target_os = "macos"))]
+    Address(String),
+    /// Connect to a saved group, as a click on its row.
+    #[cfg(any(all(test, target_os = "linux"), target_os = "macos"))]
+    Group(crate::remote::Place),
+    /// Show why a folder did not open.
+    #[cfg(any(all(test, target_os = "linux"), target_os = "macos"))]
+    Problem(String),
 }
 
 impl StartAction {
@@ -75,8 +83,42 @@ impl StartAction {
             #[cfg(any(all(test, target_os = "linux"), target_os = "macos"))]
             Self::OpenAddress => start.eval("document.getElementById('open-address')?.click()").map_err(|error| error.to_string()),
             Self::ConnectSsh => start.eval("document.getElementById('open-ssh')?.click()").map_err(|error| error.to_string()),
+            #[cfg(any(all(test, target_os = "linux"), target_os = "macos"))]
+            Self::Address(address) => start.eval(format!("openAddress({})", serde_json::json!(address))).map_err(|error| error.to_string()),
+            #[cfg(any(all(test, target_os = "linux"), target_os = "macos"))]
+            Self::Group(place) => {
+                start.eval(format!("(({{ host, folder }}) => connectSsh(host, folder))({})", serde_json::json!(place))).map_err(|error| error.to_string())
+            }
+            #[cfg(any(all(test, target_os = "linux"), target_os = "macos"))]
+            Self::Problem(problem) => show_problem(start, &problem).map_err(|error| error.to_string()),
         }
     }
+}
+
+fn show_problem(start: &Webview, problem: &str) -> tauri::Result<()> {
+    start.eval(format!("showProblem({})", serde_json::json!(problem)))
+}
+
+/// Open a saved row from a menu. The Projects tab in front gives its place, as when its own row opens it.
+/// That tab shows how an address or a group connects: ssh can ask for the password there.
+#[cfg(any(all(test, target_os = "linux"), target_os = "macos"))]
+pub(crate) fn open_recent(app: &tauri::AppHandle, target: recent::Target) {
+    tabs::later(app, move |app| {
+        let projects = app.state::<projects::Projects>();
+        if projects.quitting() {
+            return;
+        }
+        let front = tabs::front(app);
+        let start = projects.chooser(app).filter(|list| front.is_some_and(|front| front.label() == list.label()));
+        let action = match target {
+            recent::Target::Project(root) => open_root(app, start, root).err().map(StartAction::Problem),
+            recent::Target::Address(address) => (!crate::address::raise(app, &address, start)).then_some(StartAction::Address(address)),
+            recent::Target::Group(place) => (!crate::remote::raise(app, &place, start)).then_some(StartAction::Group(place)),
+        };
+        if let Some(action) = action {
+            open_start_action(app, action);
+        }
+    });
 }
 
 pub(crate) fn open_start_action(app: &tauri::AppHandle, action: StartAction) {
@@ -531,7 +573,7 @@ pub fn recent_shown(window: &Webview) {
     }
 }
 
-fn recent_projects() -> std::io::Result<Vec<recent::Project>> {
+pub(crate) fn recent_projects() -> std::io::Result<Vec<recent::Project>> {
     collab::platform::paths::collab_home().and_then(|home| recent::list(&home))
 }
 
@@ -592,11 +634,7 @@ fn recent_list(window: Webview) -> Result<RecentList, String> {
     let update = app.try_state::<crate::update::Updates>().map(|updates| updates.view());
     let known = recent_projects().map_err(|error| error.to_string())?;
     let projects = recent.rows().refresh(known, live_projects(app), collab::platform::paths::user_home().as_deref()).map_err(|error| error.to_string())?;
-    // An unreadable address record must not hide the projects.
-    let addresses = collab::platform::paths::collab_home().and_then(|home| crate::address::saved::list(&home)).unwrap_or_else(|error| {
-        eprintln!("Could not read the saved Collab addresses: {error}");
-        Vec::new()
-    });
+    let addresses = crate::address::saved::readable("Collab addresses", crate::address::saved::list);
     let terminal_cli = app.state::<crate::terminal_cli::Terminal>().card();
     Ok(RecentList {
         projects,
@@ -627,16 +665,20 @@ async fn recent_open(window: Webview, id: String) -> Result<(), String> {
 fn open_row(window: &Webview, id: &str) -> Result<(), String> {
     let recent = recent_page(window)?;
     let root = recent.rows().get(id).map_err(|error| error.to_string())?.root.clone();
-    let app = window.app_handle();
+    open_root(window.app_handle(), Some(window.clone()), root)
+}
+
+/// Bring the tab of an open project to the front, or open the project.
+fn open_root(app: &tauri::AppHandle, start: Option<Webview>, root: std::path::PathBuf) -> Result<(), String> {
     let projects = app.state::<projects::Projects>();
     if projects.quitting() {
         return Err("Collab is quitting".into());
     }
     if let Some(page) = projects.project_window(app, &root) {
-        tabs::raise_from(&page, Some(window.clone()));
+        tabs::raise_from(&page, start);
         return Ok(());
     }
-    projects.open_from(app, window, root).map_err(|error| error.to_string())
+    projects.open_from(app, start, root).map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -665,9 +707,9 @@ pub(crate) fn stop_project(app: &tauri::AppHandle, expected: recent::Active) {
 #[tauri::command]
 fn recent_remove(window: Webview, id: String) -> Result<(), String> {
     let recent = recent_page(&window)?;
-    let rows = recent.rows();
-    let project = rows.get(&id).map_err(|error| error.to_string())?;
-    project.remove().map_err(|error| error.to_string())
+    recent.rows().get(&id).and_then(recent::Project::remove).map_err(|error| error.to_string())?;
+    recent_changed(window.app_handle());
+    Ok(())
 }
 
 #[tauri::command]
@@ -682,11 +724,11 @@ fn recent_pick(window: Webview) -> Result<(), String> {
             let start = window.clone();
             tabs::later(window.app_handle(), move |app| {
                 let opened = choice.map_err(tauri::Error::from).and_then(|root| match root {
-                    Some(root) => app.state::<projects::Projects>().open_from(app, &start, root),
+                    Some(root) => app.state::<projects::Projects>().open_from(app, Some(start.clone()), root),
                     None => Ok(()),
                 });
                 if let Err(error) = opened {
-                    let _ = start.eval(format!("showProblem({})", serde_json::json!(error.to_string())));
+                    let _ = show_problem(&start, &error.to_string());
                 }
             });
         });

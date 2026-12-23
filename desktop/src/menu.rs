@@ -11,8 +11,7 @@ use crate::lifecycle::{DialogChoice, STOP_DETAIL, close_dialog};
 use crate::projects::Projects;
 use crate::recent::{Active, Status};
 use crate::tabs::keys::Shortcut;
-use crate::transport::{self, StartAction};
-use crate::{switcher, tabs};
+use crate::{file_menu, switcher, tabs, transport};
 
 const PROJECTS: &str = "collab-menu-projects";
 const PREVIOUS: &str = "collab-menu-previous-project";
@@ -20,12 +19,6 @@ const PREVIOUS_TAB: &str = "collab-menu-previous-tab";
 const NEXT_TAB: &str = "collab-menu-next-tab";
 const HELP: &str = "collab-menu-help";
 const RELEASES: &str = "collab-menu-releases";
-const OPEN_FOLDER: &str = "collab-menu-open-folder";
-const OPEN_ADDRESS: &str = "collab-menu-open-address";
-const CONNECT_SSH: &str = "collab-menu-connect-ssh";
-const CLOSE_TAB: &str = "collab-menu-close-tab";
-const CLOSE_WINDOW: &str = "collab-menu-close-window";
-const STOP: &str = "collab-menu-stop-project";
 const UNDO: &str = "collab-menu-undo";
 const REDO: &str = "collab-menu-redo";
 const SELECT_ALL: &str = "collab-menu-select-all";
@@ -53,14 +46,7 @@ pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
         .separator()
         .quit()
         .build()?;
-    let open_folder = MenuItem::with_id(app, OPEN_FOLDER, "Open Folder…", true, Some("Cmd+O"))?;
-    let open_address = MenuItem::with_id(app, OPEN_ADDRESS, "Open Address…", true, None::<&str>)?;
-    let connect_ssh = MenuItem::with_id(app, CONNECT_SSH, "Connect over SSH…", true, None::<&str>)?;
-    let stop = MenuItem::with_id(app, STOP, "Stop Project…", false, None::<&str>)?;
-    let close_tab = MenuItem::with_id(app, CLOSE_TAB, "Close Tab", true, Some("Cmd+W"))?;
-    let close_window = MenuItem::with_id(app, CLOSE_WINDOW, "Close Window", true, Some("Cmd+Shift+W"))?;
-    let file =
-        SubmenuBuilder::new(app, "File").items(&[&open_folder, &open_address, &connect_ssh]).separator().items(&[&close_tab, &close_window, &stop]).build()?;
+    let (file, stop) = file_menu::build(app)?;
     let undo = MenuItem::with_id(app, UNDO, "Undo", true, Some("Cmd+Z"))?;
     let redo = MenuItem::with_id(app, REDO, "Redo", true, Some("Cmd+Shift+Z"))?;
     let select_all = MenuItem::with_id(app, SELECT_ALL, "Select All", true, Some("Cmd+A"))?;
@@ -87,11 +73,15 @@ pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
     app.set_menu(MenuBuilder::new(app).items(&[&application, &file, &edit, &view, &window, &help]).build()?)?;
     app.manage(WindowMenu { window, previous, steps, shown: Mutex::default(), history: Mutex::default() });
     app.manage(StopItem(stop));
+    if let Err(error) = file_menu::refresh(app) {
+        eprintln!("Could not update Open Recent in the Collab File menu: {error}");
+    }
     app.on_menu_event(|app, event| {
         let result = match event.id().as_ref() {
+            id if file_menu::selected(app, id) => return,
             PROJECTS => return crate::show_projects(app),
-            CLOSE_TAB => return on_tabs(app, Shortcut::Close),
-            CLOSE_WINDOW => {
+            file_menu::CLOSE_TAB => return on_tabs(app, Shortcut::Close),
+            file_menu::CLOSE_WINDOW => {
                 if front(app).is_some() {
                     app.state::<Projects>().close_window(app);
                 }
@@ -100,10 +90,7 @@ pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
             PREVIOUS => return previous_project(app),
             PREVIOUS_TAB => return on_tabs(app, Shortcut::Previous),
             NEXT_TAB => return on_tabs(app, Shortcut::Next),
-            OPEN_FOLDER => return transport::open_start_action(app, StartAction::OpenProject),
-            OPEN_ADDRESS => return transport::open_start_action(app, StartAction::OpenAddress),
-            CONNECT_SSH => return transport::open_start_action(app, StartAction::ConnectSsh),
-            STOP => return confirm_stop(app),
+            file_menu::STOP => return confirm_stop(app),
             UNDO => return Edit::Undo.apply(app),
             REDO => return Edit::Redo.apply(app),
             SELECT_ALL => return Edit::SelectAll.apply(app),

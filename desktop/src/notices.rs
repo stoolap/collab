@@ -64,6 +64,10 @@ impl Notifications {
                 if let Err(error) = crate::menu::refresh(&target, &rows) {
                     eprintln!("Could not update the Collab Window menu: {error}");
                 }
+                #[cfg(target_os = "macos")]
+                if let Err(error) = crate::file_menu::refresh(&target) {
+                    eprintln!("Could not update Open Recent in the Collab File menu: {error}");
+                }
                 tray::refresh(&target, rows);
             })
             .is_err()

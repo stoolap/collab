@@ -12,7 +12,7 @@ const KEEP: Option<gtk::ResponseType> = Some(gtk::ResponseType::Accept);
 const STOP: Option<gtk::ResponseType> = Some(gtk::ResponseType::Reject);
 
 /// Run `act` on the main thread and wait for its answer.
-fn on_main<T: Send + 'static>(app: &tauri::AppHandle, act: impl FnOnce(&tauri::AppHandle) -> T + Send + 'static) -> T {
+pub(super) fn on_main<T: Send + 'static>(app: &tauri::AppHandle, act: impl FnOnce(&tauri::AppHandle) -> T + Send + 'static) -> T {
     let (send, answer) = channel();
     let ui = app.clone();
     app.run_on_main_thread(move || send.send(act(&ui)).unwrap()).unwrap();
@@ -138,7 +138,7 @@ fn a_folder_opens_in_the_place_of_the_list_and_its_error_stays_in_the_list() {
         page_shows(start, "folder-start", "!document.getElementById('project-empty').hidden");
         let from_list = |start: &Webview, root: PathBuf| {
             let start = start.clone();
-            on_main(app, move |app| app.state::<Projects>().open_from(app, &start, root).map_err(|error| error.to_string()))
+            on_main(app, move |app| app.state::<Projects>().open_from(app, Some(start), root).map_err(|error| error.to_string()))
         };
         let work = collab::platform::paths::collab_home().unwrap().join("work");
         let error = from_list(start, work.join("gone")).unwrap_err();

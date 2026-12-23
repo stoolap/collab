@@ -72,13 +72,13 @@ impl Projects {
         self.open_in(app, project, None)
     }
 
-    /// Open a project in the place of the list `start`. The list stays when the folder cannot be read.
-    pub fn open_from(&self, app: &AppHandle, start: &Webview, root: PathBuf) -> tauri::Result<()> {
+    /// Open a project, in the place of the list `start` if given. The list stays when the folder cannot be read.
+    pub fn open_from(&self, app: &AppHandle, start: Option<Webview>, root: PathBuf) -> tauri::Result<()> {
         let paths = resolve(&root)?;
         if cfg!(target_os = "macos") {
             check_folder_access(&paths.root)?;
         }
-        self.open_in(app, Ok(Some(root)), Some(start.clone())).map(|_| ())
+        self.open_in(app, Ok(Some(root)), start).map(|_| ())
     }
 
     fn open_in(&self, app: &AppHandle, project: io::Result<Option<PathBuf>>, from: Option<Webview>) -> tauri::Result<Webview> {

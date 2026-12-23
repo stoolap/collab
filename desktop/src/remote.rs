@@ -15,11 +15,12 @@ use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, Url, Webview};
 
+use crate::address::saved::readable;
 use crate::projects::Projects;
 use crate::ssh::{Attempt, Code, Connection, Failure, Group, Host, Hosts, Prompt};
 use crate::{address, tabs, transport, unsaved};
 
-mod saved;
+pub(crate) mod saved;
 
 /// `Reconnect` goes here, in the app's own page and in the group's page (web/src/pages/live-page.ts).
 const RECONNECT: &str = "collab-reconnect";
@@ -41,6 +42,12 @@ impl Place {
     pub(crate) fn title(&self, name: Option<&str>) -> String {
         let folder = || plain(self.folder_name(), usize::MAX).replace('\n', " ");
         format!("{} — {}", name.map_or_else(folder, str::to_owned), self.host)
+    }
+
+    /// The folder's name, the host and the whole folder.
+    #[cfg(any(all(test, target_os = "linux"), target_os = "macos"))]
+    pub(crate) fn parts(&self) -> [&str; 3] {
+        [self.folder_name(), &self.host, &self.folder]
     }
 }
 
@@ -143,11 +150,7 @@ pub(crate) struct List {
 }
 
 pub(crate) fn list(app: &AppHandle) -> List {
-    let places = collab_home().and_then(|home| saved::list(&home)).unwrap_or_else(|error| {
-        eprintln!("Could not read the saved SSH hosts: {error}");
-        Vec::new()
-    });
-    List { places, again: app.state::<Remote>().lock().again.take() }
+    List { places: readable("SSH hosts", saved::list), again: app.state::<Remote>().lock().again.take() }
 }
 
 pub(crate) fn open_windows(app: &AppHandle) -> Vec<(String, String, &'static str)> {
@@ -241,6 +244,13 @@ impl Remote {
         let labels = inner.windows.iter().filter(|(_, shown)| shown.place == *place && shown.state == State::Lost);
         labels.filter_map(|(label, _)| tabs::page(app, label)).collect()
     }
+}
+
+/// Bring the tab of a connected group to the front. False when there is none.
+#[cfg(any(all(test, target_os = "linux"), target_os = "macos"))]
+pub(crate) fn raise(app: &AppHandle, place: &Place, start: Option<Webview>) -> bool {
+    let page = app.state::<Remote>().window(app, place);
+    page.map(|page| tabs::raise_from(&page, start)).is_some()
 }
 
 /// `folder` names the group of a saved row, whose window can still be open.

@@ -52,6 +52,18 @@ pub(crate) fn address_remove(window: Webview, address: String) -> Loaded {
     Ok(())
 }
 
+/// Bring the open tab of a saved address to the front. False when there is none.
+#[cfg(any(all(test, target_os = "linux"), target_os = "macos"))]
+pub(crate) fn raise(app: &AppHandle, address: &str, start: Option<Webview>) -> bool {
+    let page = Url::parse(address).ok().and_then(|url| app.state::<Projects>().address_window(app, &url));
+    page.map(|page| raise_page(app, &page, address, start)).is_some()
+}
+
+fn raise_page(app: &AppHandle, page: &Webview, origin: &str, start: Option<Webview>) {
+    keep(app, origin);
+    tabs::raise_from(page, start);
+}
+
 /// Show the tab only when its page is there, so that no failure leaves a blank one. It takes the place of the list `start`.
 fn open(start: &Webview, address: &str, attempt: u64) -> Loaded {
     let origin = collab::web::address(address).map_err(|error| error.to_string())?;
@@ -61,8 +73,7 @@ fn open(start: &Webview, address: &str, attempt: u64) -> Loaded {
     // Closing the list cancels too.
     let cancelled = || projects.address_cancelled(attempt) || tabs::page(app, start.label()).is_none();
     if let Some(page) = projects.address_window(app, &url) {
-        keep(app, &origin);
-        tabs::raise_from(&page, Some(start.clone()));
+        raise_page(app, &page, &origin, Some(start.clone()));
         return Ok(());
     }
     let reached = reach(&url);
@@ -167,7 +178,9 @@ pub(crate) fn page(app: &AppHandle, label: &str, site: Site, load: Sender<Loaded
     let title_home = home.clone();
     let (denied, origin, page) = (load.clone(), home.clone(), home);
     let (ui, own) = (app.clone(), label.to_owned());
+    let blank = tabs::window::blank(&tabs::window::get(app)?);
     let builder = WebviewBuilder::from_config(&config)
+        .background_color(blank)
         .initialization_script_for_all_frames(transport::context_menu_script())
         .initialization_script(include_str!("../address-notice.js"))
         .on_navigation(move |url| {

@@ -54,6 +54,7 @@ const computer = "M3 5h18v11H3zM9 20h6m-3-4v4";
 const globe ="M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM2 12h20M12 2c5 5.5 5 14.5 0 20M12 2c-5 5.5-5 14.5 0 20";
 let busy = false;
 let dirty = false;
+let refreshFailed = false;
 const updates = `__CHANNEL__:${transformCallback(/** @param {ChannelMessage<null>} message */ message => { if (!message.end) requestRefresh(); })}`;
 
 /** @template {keyof HTMLElementTagNameMap} K @param {K} tag @param {string} className */
@@ -127,11 +128,7 @@ function addressItem(address) {
   const li = document.createElement("li");
   const row = node("button", "project-row");
   row.type = "button";
-  // The dialog shows the wait, Cancel and any error.
-  row.addEventListener("click", () => {
-    showAddress(address);
-    addressForm.requestSubmit();
-  });
+  row.addEventListener("click", () => openAddress(address));
   const tile = node("span", "project-tile");
   tile.append(lineIcon(globe));
   const label = node("span", "project-name", address);
@@ -263,10 +260,11 @@ function requestRefresh() {
   if (!busy) void act();
 }
 
-/** The app calls this too, when a folder cannot open after its dialog closed. @param {unknown} problem */
+/** The app calls this too, when a folder from its dialog or its menu cannot open. @param {unknown} problem */
 function showProblem(problem) {
   error.textContent = String(problem);
   error.hidden = false;
+  refreshFailed = false;
 }
 
 /** @typedef {"recent_open" | "recent_remove" | "recent_stop" | "recent_pick" | "recent_watch" | "quit_app"
@@ -276,7 +274,8 @@ function showProblem(problem) {
 async function act(...call) {
   if (busy) return;
   busy = true;
-  error.hidden = true;
+  // The list refreshes when its tab comes to the front. That must not hide why a folder did not open.
+  if (call.length || refreshFailed) error.hidden = true;
   try {
     if (call.length) await invoke(.../** @type {NativeCall<ProjectCommand>} */ (call.slice(0, 2)));
     do {
@@ -286,6 +285,7 @@ async function act(...call) {
     if (call[2]) open.focus();
   } catch (problem) {
     showProblem(problem);
+    refreshFailed = !call.length;
   } finally {
     busy = false;
   }
@@ -307,8 +307,19 @@ stopDialog.addEventListener("close", () => {
 function showAddress(address) {
   addressField.value = address;
   addressError.hidden = true;
-  addressDialog.showModal();
+  if (!addressDialog.open) addressDialog.showModal();
   addressField.select();
+}
+/** Open a saved address. The app calls this too, for a row of its menu. The dialog shows the wait, Cancel and any error.
+ *  @param {string} address */
+function openAddress(address) {
+  // Its own `close` event would come late and cancel the new attempt.
+  if (addressAttempt) void invoke("address_cancel", { attempt: addressAttempt });
+  addressPending();
+  const open = /** @type {HTMLDialogElement | null} */ (document.querySelector("dialog[open]"));
+  if (open !== addressDialog) open?.close();
+  showAddress(address);
+  addressForm.requestSubmit();
 }
 element("open-address").addEventListener("click", () => showAddress(addressField.value));
 element("address-cancel").addEventListener("click", () => addressDialog.close());

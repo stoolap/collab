@@ -33,6 +33,39 @@ fn a_group_opens_over_ssh_and_reconnects() {
 }
 
 #[test]
+fn a_menu_row_raises_a_connected_group_or_connects_to_it() {
+    run_ssh("lifecycle::tests::ssh_cases::a_menu_row_raises_a_connected_group_or_connects_to_it", |app, start, server| {
+        let window = remote_window(app, start, server);
+        let (id, text) = super::tab_cases::on_main(app, |app| {
+            let (file, _) = crate::file_menu::build(app).unwrap();
+            crate::file_menu::refresh(app).unwrap();
+            let row = file.items().unwrap()[4].as_submenu().unwrap().items().unwrap().remove(0);
+            (row.id().0.clone(), row.as_menuitem().unwrap().text().unwrap())
+        });
+        let folder = saved()[0]["folder"].as_str().unwrap().to_owned();
+        assert_eq!(text, format!("{} — trial:{folder}", folder.rsplit('/').next().unwrap()));
+        let press = || {
+            let id = id.clone();
+            assert!(super::tab_cases::on_main(app, move |app| crate::file_menu::selected(app, &id)));
+        };
+
+        new_list(app, "list-before-menu");
+        press();
+        until(|| window.is_front() && app.state::<Projects>().chooser(app).is_none());
+        assert_eq!(addresses(app).len(), 1);
+
+        // Without a connection the list connects, and the group takes its place.
+        server.ends(|| close_tab(&window));
+        until(|| addresses(app).is_empty());
+        press();
+        let window = opened(app);
+        until(|| window.is_front() && app.state::<Projects>().chooser(app).is_none());
+        server.ends(|| close_tab(&window));
+        app.exit(0);
+    });
+}
+
+#[test]
 fn a_lost_connection_keeps_unsaved_text_and_loads_nothing() {
     run_ssh("lifecycle::tests::ssh_cases::a_lost_connection_keeps_unsaved_text_and_loads_nothing", |app, start, server| {
         let window = remote_window(app, start, server);
