@@ -25,12 +25,6 @@
 .cb-host .cb-main:has(> [data-role="collab.setup"]) { min-height: 0; }
 /* The card is short: draw it whole. A skipped row cuts a field's focus ring, and WebKit can leave it unpainted. */
 .cb-host [data-role="collab.setup"], .cb-host [data-role="collab.setup"] .cb { content-visibility: visible; }
-/* In a window with a system backdrop, the start card stands in place of the whole surface's card. */
-.cb-host .cb-surface[data-mode="screen"]:has([data-role="collab.setup"]) {
-  margin-inline: 0;
-  background-color: var(--cb-window-frame, var(--page));
-  box-shadow: none;
-}
 .cb-host [data-role="collab.setup"] {
   --start-inset: var(--theme-space-24);
   flex: 0 1 auto;

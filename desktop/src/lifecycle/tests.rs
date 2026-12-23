@@ -116,7 +116,7 @@ fn the_shell_centers_status_and_wraps_long_errors() {
                 let opening = "document.getElementById('connection-message')?.textContent === 'Opening project…'";
                 page_shows(&window, "shell-opening", opening);
                 screenshot(&window, "shell-opening", opening);
-                marked_backdrop(&window, "backdrop-opening", "document.getElementById('connection')", "true");
+                marked_backdrop(&window, "backdrop-opening", &fills("document.body"));
                 window.eval(format!("window.shellChecks = [{CENTERED}]")).unwrap();
 
                 let denied = io::Error::new(io::ErrorKind::PermissionDenied, "raw denial");
@@ -131,7 +131,7 @@ fn the_shell_centers_status_and_wraps_long_errors() {
                 })()"#;
                 page_shows(&window, "shell-mac-folder-denied", folder_help);
                 screenshot(&window, "shell-mac-folder-denied", folder_help);
-                marked_backdrop(&window, "backdrop-stopped", "document.getElementById('connection')", "true");
+                marked_backdrop(&window, "backdrop-stopped", &fills("document.body"));
                 page_shows(&window, "shell-centered", &format!("window.shellChecks?.every(Boolean) && {CENTERED}"));
 
                 window.window().set_size(tauri::PhysicalSize::new(390, 250)).unwrap();
@@ -347,31 +347,22 @@ fn screenshot_pixels(directory: std::ffi::OsString, scene: &str) {
     assert!(status.success());
 }
 
-fn marked_backdrop(window: &Webview, scene: &str, card: &str, frame: &str) {
-    let check = format!(
-        "(() => {{ const card = ({card}); return !!card
-            && getComputedStyle(document.body).backgroundColor === 'rgba(0, 0, 0, 0)'
-            && getComputedStyle(card).backgroundColor !== 'rgba(0, 0, 0, 0)'
-            && parseFloat(getComputedStyle(card).borderStartStartRadius) > 0
-            && getComputedStyle(card).boxShadow !== 'none' && ({frame}); }})()"
-    );
-    let tinted = format!(
-        "({check}) && (() => {{
-        const root = document.documentElement;
-        const probe = document.createElement('span');
-        probe.style.backgroundColor = matchMedia('(prefers-reduced-transparency: reduce)').matches
-            ? 'var(--theme-docked-panel)' : 'var(--theme-native-frame)';
-        document.body.append(probe);
-        const expected = getComputedStyle(probe).backgroundColor;
-        probe.remove();
-        return expected !== 'rgba(0, 0, 0, 0)' && getComputedStyle(root).backgroundColor === expected;
-    }})()"
-    );
+/// The element covers the page to its edges, with a color and no frame of its own.
+fn fills(element: &str) -> String {
+    format!(
+        "(area => {{ if (!area) return false; const style = getComputedStyle(area), box = area.getBoundingClientRect();
+            return style.backgroundColor !== 'rgba(0, 0, 0, 0)' && style.borderRadius === '0px' && style.boxShadow === 'none'
+                && box.left === 0 && box.top === 0 && box.right === document.documentElement.clientWidth && box.bottom >= innerHeight; }})({element})"
+    )
+}
+
+/// The page as it shows in a window with a native backdrop. Only the Projects page lets it through.
+fn marked_backdrop(window: &Webview, scene: &str, drawn: &str) {
     for mark in ["windows", "macos"] {
         window.eval(format!("document.documentElement.dataset.windowBackdrop = '{mark}'")).unwrap();
-        page_shows(window, &format!("{scene}-{mark}"), &tinted);
+        page_shows(window, &format!("{scene}-{mark}"), drawn);
     }
-    screenshot(window, scene, &tinted);
+    screenshot(window, scene, drawn);
     window.eval("document.documentElement.removeAttribute('data-window-backdrop')").unwrap();
     page_shows(window, "backdrop-removed", "getComputedStyle(document.body).backgroundColor !== 'rgba(0, 0, 0, 0)'");
 }

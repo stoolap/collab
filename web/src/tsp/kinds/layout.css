@@ -41,13 +41,6 @@
 .cb-region { display: flex; flex-direction: column; min-width: 0; }
 /* The region defines the rhythm. Only its direct children are rendered as nodes. */
 .cb-main { gap: var(--cb-block-gap, var(--theme-space-16)); padding-block: var(--theme-space-6); }
-.cb-surface[data-mode="screen"] {
-  top: var(--cb-window-card-edge, auto);
-  margin-inline: var(--cb-window-card-edge, 0px);
-  height: calc(100% - 2 * var(--cb-window-card-edge, 0px));
-  border-radius: var(--cb-window-card-radius, 0px);
-  box-shadow: var(--cb-window-card-line, none);
-}
 .cb-surface[data-mode="screen"] .cb-main-content { display: flex; flex-direction: column; min-height: 100%; }
 .cb-surface[data-mode="screen"] .cb-main { flex: 1; }
 .cb-region.cb-sans { font-family: var(--cb-sans); }
@@ -59,7 +52,6 @@
 /* --cb-reader-column is the composer's column; a side panel sits beside the conversation only where it fits whole (view.tsx fitReaderPanels). */
 .cb-reader {
   display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr);
-  background-color: var(--cb-window-frame, var(--page));
   /* The host sets the reader's size. Keep layout inside its existing paint boundary. */
   contain: size layout paint;
   --cb-reader-start: calc(var(--cb-rail-width, 0px) + var(--cb-reader-left, 0px));
@@ -81,12 +73,7 @@
 :where(.cb-surface :is(button, input, select, textarea)) { font: inherit; letter-spacing: inherit; }
 :where(.cb-surface button) { font-weight: var(--theme-medium); }
 .cb-reader > :is(.cb-main-area, .cb-dock) { grid-area: 1 / 1; margin-left: var(--cb-reader-start); margin-right: var(--cb-reader-right, 0px); }
-.cb-reader > .cb-main-area {
-  display: block;
-  background-color: var(--cb-window-card, transparent);
-  border-radius: var(--cb-window-card-radius, 0px);
-  box-shadow: var(--cb-window-card-line, none);
-}
+.cb-reader > .cb-main-area { display: block; }
 /* Extend the transcript and add the same empty space at its tail. The scroll range stays the same. */
 .cb-reader .cb-main-viewport {
   /* A block with a definite height can be a relayout root; a flex item cannot here. */

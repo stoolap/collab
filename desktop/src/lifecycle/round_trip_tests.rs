@@ -335,7 +335,22 @@ fn check_start_screen(app: &tauri::AppHandle, running: &Webview, dir: &Path) {
     .unwrap();
     page_shows(&start, "pending-on-start", pending);
     screenshot(&start, "start-projects", pending);
-    marked_backdrop(&start, "backdrop-projects", "document.querySelector('.projects')", "true");
+    marked_backdrop(
+        &start,
+        "backdrop-projects",
+        "(() => {
+            const probe = document.createElement('span');
+            probe.style.backgroundColor = matchMedia('(prefers-reduced-transparency: reduce)').matches
+                ? 'var(--theme-docked-panel)' : 'var(--theme-native-frame)';
+            document.body.append(probe);
+            const tint = getComputedStyle(probe).backgroundColor, clear = 'rgba(0, 0, 0, 0)';
+            probe.remove();
+            const card = getComputedStyle(document.querySelector('.projects'));
+            return tint !== clear && getComputedStyle(document.documentElement).backgroundColor === tint
+                && getComputedStyle(document.body).backgroundColor === clear
+                && card.backgroundColor !== clear && parseFloat(card.borderStartStartRadius) > 0 && card.boxShadow !== 'none';
+        })()",
+    );
     start.eval("document.body.dataset.oldPage = '1'; location.reload()").unwrap();
     page_shows(&start, "pending-after-reload", &format!("!document.body.dataset.oldPage && ({pending})"));
     let target = running.clone();

@@ -1,11 +1,3 @@
 #connection { grid-template-rows: none; align-content: center; }
 #connection > .connection-brand, #connection > .connection-details { grid-row: auto; }
 #status { overflow-wrap: anywhere; }
-:root[data-window-backdrop] #connection {
-  min-height: calc(100dvh - 2 * var(--cb-window-card-edge));
-  margin: var(--cb-window-card-edge);
-  padding: var(--theme-connection-gutter);
-  border-radius: var(--cb-window-card-radius);
-  background: var(--cb-window-card);
-  box-shadow: var(--cb-window-card-line);
-}

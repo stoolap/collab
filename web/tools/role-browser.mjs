@@ -158,18 +158,12 @@ async function verifyLongReviewPath({ records, dark, evaluate, capture }) {
 // A start screen is one card: one left edge, its width, one filled button at most, and its actions in view.
 async function verifyStartCards({ corpus, send, evaluate, capture }) {
   const wide = ["trust", "trust-details"];
-  // This page has no live.css; the marked document needs its rule for the window's card.
-  const [backdrop] = readFileSync(new URL("../src/pages/live.css", import.meta.url), "utf8").match(/^:root\[data-window-backdrop\] \{[^}]+\}/m);
   for (const scene of ["setup", "setup-api-key", "first-commit", "missing-git", "git-identity", ...wide]) {
     const records = readFileSync(join(corpus, `${scene}.jsonl`), "utf8").trim().split("\n").map(JSON.parse).filter(record => record.verb !== "x");
-    for (const [width, height] of [[1280, 800], [390, 844], [1280, 420]]) for (const marked of [false, true]) {
+    for (const [width, height] of [[1280, 800], [390, 844], [1280, 420]]) for (const dark of [false, true]) {
       await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
       const card = await evaluate(`(async () => {
-        const mark = document.createElement('style');
-        mark.textContent = ${JSON.stringify(marked ? backdrop : "")};
-        document.head.append(mark);
-        document.documentElement.toggleAttribute('data-window-backdrop', ${marked});
-        await window.drawRecording(${JSON.stringify(records)}, null, ${marked});
+        await window.drawRecording(${JSON.stringify(records)}, null, ${dark});
         // The page's first scene can still take the new window size.
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         const root = document.querySelector('main .tsp-surface').shadowRoot;
@@ -190,12 +184,11 @@ async function verifyStartCards({ corpus, send, evaluate, capture }) {
         const stuck = !scrolls || !actions || Math.abs(actions.getBoundingClientRect().bottom - body.getBoundingClientRect().bottom) < 0.5;
         const result = { lefts, stuck, scrolls, width: box.width, whole: box.top >= 0 && box.bottom <= innerHeight, outside: buttons.filter(node => !inside(node.getBoundingClientRect()) || !inside(text(node))).map(node => [node.outerHTML, JSON.stringify(text(node))]),
           filled: buttons.filter(node => node.dataset.variant === 'primary').length, opaque: !/, 0\\)|transparent/.test(style.backgroundColor),
-          outer: surface.boxShadow !== 'none' || /, 0\\)|transparent/.test(surface.backgroundColor) !== ${marked} };
+          outer: surface.boxShadow !== 'none' || /, 0\\)|transparent/.test(surface.backgroundColor) };
         return result;
       })()`);
-      await capture(`start-card-${scene}-${width}x${height}${marked ? "-marked" : ""}`);
-      await evaluate(`document.documentElement.removeAttribute('data-window-backdrop'); document.head.lastElementChild.remove()`);
-      const said = `${scene} start card, ${width}x${height}, marked=${marked}: ${JSON.stringify(card)}`;
+      await capture(`start-card-${scene}-${width}x${height}-${dark ? "dark" : "light"}`);
+      const said = `${scene} start card, ${width}x${height}, dark=${dark}:${JSON.stringify(card)}`;
       const lefts = Object.values(card.lefts);
       assert.ok(lefts.length > 1 && Math.max(...lefts) - Math.min(...lefts) < 0.5, said);
       assert.equal(card.width, width === 390 ? 366 : wide.includes(scene) ? 640 : 480, said);

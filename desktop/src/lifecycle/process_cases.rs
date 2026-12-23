@@ -103,8 +103,10 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
     marked_backdrop(
         &first,
         "backdrop-setup",
-        &format!("{shadow}?.querySelector('[data-role=\"collab.setup\"]')"),
-        "document.documentElement.scrollHeight === document.documentElement.clientHeight",
+        &format!(
+            "{} && document.documentElement.scrollHeight === document.documentElement.clientHeight",
+            fills(&format!("{shadow}?.querySelector('.cb-surface:has([data-role=\"collab.setup\"])')"))
+        ),
     );
     first.eval("document.body.dataset.oldPage = '1'; location.reload()").unwrap();
     page_shows(&first, "worker-setup-reloaded", &format!("!document.body.dataset.oldPage && ({setup})"));
@@ -244,15 +246,14 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
     until(|| Notifications::waiting(&first, 0) > 0);
     reopen(app, &projects[0].root);
     page_shows(&first, "worker-fresh-after-hide", &format!("document.querySelector('.tsp-surface')?.shadowRoot?.textContent.includes('{MESSAGE}')"));
-    marked_backdrop(
-        &first,
-        "backdrop-live",
-        &format!("{shadow}?.querySelector('.cb-main-area')"),
-        &format!(
-            "(() => {{ const [rail, bar, card] = ['.cb-rail', '.cb-member-bar', '.cb-main-area'].map(part => getComputedStyle({shadow}.querySelector(part)).backgroundColor);
-            return rail === 'rgba(0, 0, 0, 0)' && bar === card; }})()"
-        ),
+    // The page looks as in a browser: no frame around the conversation, and the rail has its own color.
+    let filled = format!(
+        "{} && (() => {{ const [reader, rail, bar, area] = ['.cb-reader', '.cb-rail', '.cb-member-bar', '.cb-main-area'].map(part => getComputedStyle({shadow}.querySelector(part)));
+        return bar.backgroundColor === reader.backgroundColor && ![reader.backgroundColor, 'rgba(0, 0, 0, 0)'].includes(rail.backgroundColor)
+            && area.borderRadius === '0px' && area.boxShadow === 'none'; }})()",
+        fills(&format!("{shadow}?.querySelector('.cb-reader')"))
     );
+    marked_backdrop(&first, "backdrop-live", &filled);
 
     let supervisor = one.lock().worker.as_ref().unwrap().pid;
     let bundled = &app.state::<TestCli>().0;
@@ -276,7 +277,7 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
         first.eval(format!("{rail}.querySelector('.cb-rail-toggle').click()")).unwrap();
         let settled = format!("!{rail}.dataset.moving && !!{rail}.dataset.expanded === {open}");
         page_shows(&first, scene, &settled);
-        screenshot(&first, scene, &settled);
+        marked_backdrop(&first, scene, &format!("{settled} && {filled}"));
     }
     assert!(two.is_running());
     file_cases::check_restarted_files(&first, &projects[0].root, old);
