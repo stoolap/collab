@@ -292,12 +292,15 @@ function Field({ node, attrs, emit, canAct }: NodeView) {
     const label = b.title ?? (b.text || b.act);
     const icon = b.busy ? <span className="cb-btn-ic"><span className="cb-orbit"><i /></span></span> : b.icon && <span className="cb-btn-ic"><Icon name={b.icon} /></span>;
     const inset = b.variant !== "default";
+    const description = b.reason ?? (b.text && label !== b.text ? label : undefined);
+    const descriptionId = `${textId}-action-${i}`;
     return <button key={i} type="button" data-act={b.act} data-tip={b.reason ?? label} aria-label={b.text ? undefined : label}
-      aria-description={b.reason ?? (b.text && label !== b.text ? label : undefined)}
+      aria-describedby={description ? descriptionId : undefined}
       className={classes(inset ? "cb-button cb-in-btn" : "cb-in-seg", "cb-in-act", !b.text && "only-ic", b.disabled && "disabled", b.busy && "busy")}
       data-variant={inset ? b.variant : undefined} data-size={inset ? "sm" : undefined} disabled={inert || undefined}
       {...pointerOnly} onClick={e => { e.stopPropagation(); if (!inert) act(b.act); }}>
       {icon}{b.text && <span className="cb-btn-label">{b.text}</span>}{inset && b.keys.length > 0 && <Keys keys={b.keys} attrs={{ className: "cb-kbd" }} />}
+      {description && <span id={descriptionId} hidden>{description}</span>}
     </button>;
   });
 

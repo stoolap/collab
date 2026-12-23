@@ -17,7 +17,7 @@ export async function verifyPanelTips(base, name, browser, shots) {
       await page.evaluate(({ scene, dark }) => window.drawKind(scene, dark, 0, { reader: true, height: 700 }), { scene, dark });
       const button = page.getByRole("button", { name: "Save draft" });
       assert.equal(await button.getAttribute("disabled"), "", `${name}: button remains natively disabled`);
-      assert.equal(await button.getAttribute("aria-description"), reason);
+      assert.equal(await button.evaluate(el => el.getRootNode().getElementById(el.getAttribute("aria-describedby"))?.textContent), reason);
       await button.hover();
       const tip = page.locator(".cb-tip:popover-open");
       assert.equal(await tip.textContent({ timeout: 1000 }), reason, `${name}: native disabled button shows its reason`);

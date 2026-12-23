@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useState, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useId, useMemo, useState, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from "react";
 import { object } from "../../engine";
 import { number, text, type NodeView } from "../common";
 import { useStore } from "../view";
@@ -102,6 +102,7 @@ export function Performance({ id, period, setPeriod, useNodeValue, button }: {
   const today = records(day.today), yesterday = text(records(day.yesterday).name), winner = text(today.name);
   const [[column, ascending], setSort] = useState<[number, boolean]>([1, false]);
   const [open, setOpen] = useState<string>();
+  const helpId = useId();
   const sort = (index: number) => setSort(([last, asc]) => [index, last === index ? !asc : index === 0]);
   const sorted = useMemo(() => {
     const compare = (a: ReturnType<typeof member>, b: ReturnType<typeof member>) => {
@@ -157,8 +158,9 @@ export function Performance({ id, period, setPeriod, useNodeValue, button }: {
         </div>
         <div className="cb-perf-table"><table aria-label="Member performance">
           <thead><tr>{columns.map((label, i) => <th key={label} scope="col" aria-label={label} aria-sort={i === column ? (ascending ? "ascending" : "descending") : undefined}>
-            <button type="button" data-tip={columnHelp[label]} aria-description={columnHelp[label]}
+            <button type="button" data-tip={columnHelp[label]} aria-describedby={columnHelp[label] ? `${helpId}-${i}` : undefined}
               {...button(() => sort(i))}>{label}{i === column && <span aria-hidden="true">{ascending ? " ↑" : " ↓"}</span>}</button>
+            {columnHelp[label] && <span id={`${helpId}-${i}`} hidden>{columnHelp[label]}</span>}
           </th>)}</tr></thead>
           <tbody>{sorted.map(row => {
             const { name, mark, role, left, work, values } = row;

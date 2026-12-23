@@ -540,7 +540,7 @@ async function verifyUsagePerformance(base, browser, initial, shots) {
           await button.hover();
           const help = page.locator(".cb-tip:popover-open");
           assert.match(await help.textContent(), /^Period .* divided by finished tasks\.$/);
-          assert.equal(await button.getAttribute("aria-description"), await help.textContent());
+          assert.equal(await button.evaluate(el => el.getRootNode().getElementById(el.getAttribute("aria-describedby"))?.textContent), await help.textContent());
         }
         assert.equal(asked[0].period, 7);
         assert.equal(asked[0].days.length, 7);

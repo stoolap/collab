@@ -243,16 +243,24 @@ test("buttons draw their documented parts and states, and a group's size wins", 
   expect(view.node("more").querySelector(".cb-btn-ic")!.childElementCount).toBe(0);
   expect(view.node("why").querySelector(".kbds")).toBeNull();
   expect(view.node("why").dataset.tip).toBe("Sign in to publish");
-  expect(view.node("why").getAttribute("aria-description")).toBe("Sign in to publish");
+  const description = view.shadow().getElementById(view.node("why").getAttribute("aria-describedby")!)!;
+  expect([description.hidden, description.textContent]).toEqual([true, "Sign in to publish"]);
   expect(view.node("why").getAttribute("aria-disabled")).toBe("true");
+  const why = view.node("why");
+  why.focus();
+  act(() => view.tsp.accept(out("f", { sf: "s", s: 2, ops: [["set", "why", { disabled: "Wait for the connection" }]] })));
+  expect(view.shadow().activeElement).toBe(why);
+  expect(why.getAttribute("aria-describedby")).toBe(description.id);
+  expect(description.textContent).toBe("Wait for the connection");
   expect(view.node("more").className).toContain("only-ic");
   expect(view.node("more").dataset.variant).toBe("default");
   // Tern's "esc" close cap draws an X here; the tip keeps the key.
   const esc = view.node("esc");
   expect([esc.textContent, esc.className, esc.dataset.variant, esc.dataset.size]).toEqual(["", "cb cb-button cb-act only-ic", "quiet", "md"]);
   expect([esc.dataset.tip, esc.getAttribute("aria-label"), !!esc.querySelector(".cb-btn-ic svg.ico")]).toEqual(["Close (Esc)", "Close (Esc)", true]);
+  expect(esc.hasAttribute("aria-describedby")).toBe(false);
   // A labeled button draws no esc key cap either; its tip still names the key.
-  expect([view.node("back").textContent, view.node("back").querySelector(".kbds"), view.node("back").dataset.tip]).toEqual(["Back", null, "Back  esc"]);
+  expect([view.node("back").querySelector(".cb-btn-label")?.textContent, view.node("back").querySelector(".kbds"), view.node("back").dataset.tip]).toEqual(["Back", null, "Back  esc"]);
   expect([...view.node("clear").querySelectorAll(".kbd")].map(cap => cap.textContent)).toEqual(["⌃"]);
   expect(view.node("group").getAttribute("role")).toBe("toolbar");
   expect(view.node("group").getAttribute("aria-label")).toBe("View");

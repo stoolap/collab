@@ -31,14 +31,18 @@ function Button({ node, attrs, useNodeValue, press, emit }: NodeView) {
   const caps = keys.filter(key => !/^esc(ape)?$/i.test(key!));
   const name = close ? "Close (Esc)" : attrs["aria-label"] ?? (!label && icon ? attrs.title : undefined);
   const tip = reason ?? (close ? "Close (Esc)" : attrs.title) ?? ((label || name) && keys.length ? `${label || name}  ${keys.join(" ")}` : name);
+  const help = reason ?? (!close ? attrs.title : undefined);
+  const description = help && help !== (name ?? label) ? help : keys.length > caps.length ? "Esc" : undefined;
+  const descriptionId = useId();
   return <button type="button" {...attrs} {...handlers} aria-label={name}
     className={classes(attrs.className, !disabled && !busy && "cb-act", p.on === true && "on", disabled && "disabled", busy && "busy", !label && !!icon && "only-ic")}
     data-variant={close ? "quiet" : pick(p.variant, ["primary", "quiet", "danger"]) ?? "default"} data-size={close ? "md" : groupSize ?? pick(p.size, sizes) ?? "md"}
-    title={tip ? "" : undefined} data-tip={tip} aria-description={tip !== (name ?? label) ? tip : undefined}
+    title={tip ? "" : undefined} data-tip={tip} aria-describedby={description ? descriptionId : undefined}
     aria-pressed={p.on === true ? true : undefined} aria-disabled={disabled || undefined} aria-busy={busy || undefined}>
     {busy ? <span className="cb-btn-ic"><span className="cb-orbit"><i /></span></span> : icon && <span className="cb-btn-ic"><Icon name={icon} /></span>}
     {label && <span className="cb-btn-label">{label}</span>}
     {caps.length > 0 && <Keys keys={caps} attrs={{ className: "cb-kbd" }} />}
+    {description && <span id={descriptionId} hidden>{description}</span>}
   </button>;
 }
 

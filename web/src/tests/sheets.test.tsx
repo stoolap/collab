@@ -227,6 +227,12 @@ test("Performance requests only the selected period and keeps one member detail 
   expect(card().textContent).toContain("Loading performance");
   reply(3, today);
   expect(rows()).toEqual(["cedar", "pine", "oak"]);
+  const describedHeaders = [...card().querySelectorAll("thead button[aria-describedby]")];
+  expect(describedHeaders.map(header => view.shadow().getElementById(header.getAttribute("aria-describedby")!)))
+    .toEqual([
+      expect.objectContaining({ hidden: true, textContent: "Period input and output tokens divided by finished tasks." }),
+      expect.objectContaining({ hidden: true, textContent: "Period reported USD divided by finished tasks." }),
+    ]);
   expect(view.$(".cb-perf-winner").textContent).toContain("cedar");
   const star = view.$('.cb-perf-member [aria-label="Member of the day"]');
   expect(star.parentElement?.textContent).toContain("cedar");
@@ -377,7 +383,10 @@ test("a picker draws Tern's rows, groups, facts and marks", () => {
   expect(rows[4].querySelector(".cb-picker-lead > .cb-picker-dot")!.getAttribute("data-tone")).toBe("success");
   // A provider's mark is its logo, not the initials.
   expect([rows[4].querySelector(".cb-picker-mark.logo svg.brand"), rows[4].querySelector(".cb-picker-mark")!.textContent]).toEqual([expect.anything(), ""]);
-  expect(rows[5].getAttribute("aria-description")).toBe("Not on your plan");
+  const description = (row: Element) => view.shadow().getElementById(row.getAttribute("aria-describedby")!);
+  expect(description(rows[5])).toMatchObject({ hidden: true, textContent: "Not on your plan" });
+  expect(description(rows[4])).toMatchObject({ hidden: true, textContent: "fourth" });
+  expect(picker.querySelectorAll("span[hidden][id]")).toHaveLength(3);
   expect(rows[5].getAttribute("data-tip")).toBe("Not on your plan");
   expect(rows[5].querySelector(".cb-picker-lead")!.className).toBe("cb-picker-lead none");
   expect(view.$(".cb-picker-pv-empty").textContent).toBe("Nothing to preview");
