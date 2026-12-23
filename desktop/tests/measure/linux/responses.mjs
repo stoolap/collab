@@ -9,7 +9,8 @@ const fake = createServer((request, response) => {
   request.resume().on('end', async () => {
     response.writeHead(200, {'content-type': 'text/event-stream'});
     let text = '';
-    const limit = process.env.TRIAL_SECTION === 'cpu' ? 1800 : 1;
+    const section = process.env.TRIAL_SECTION;
+    const limit = section === 'cpu' ? 1800 : section === 'close' ? 120 : 1;
     for (let i = 0; i < limit && !response.destroyed; i++) {
       const delta = i % 15 === 14 ? 'fixture.\n\n' : 'words ';
       text += delta;

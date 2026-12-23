@@ -5,7 +5,8 @@ here=$(CDPATH='' cd -- "$(dirname "$0")" && pwd)
 package=$(CDPATH='' cd -- "$1" && pwd)
 kind=$2 section=$3
 case "$kind" in before|after) ;; *) exit 2 ;; esac
-case "$section" in cpu|frames|foreground|sweep|drag|ui) ;; *) exit 2 ;; esac
+case "$section" in cpu|frames|foreground|sweep|drag|close|ui) ;; *) exit 2 ;; esac
+if [ "$section" = close ]; then test "$kind" = after; fi
 test -x "$package/usr/bin/collab-desktop"
 test -x "$package/usr/lib/collab-desktop/collab"
 case "$section" in

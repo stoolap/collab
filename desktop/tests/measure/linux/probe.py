@@ -24,6 +24,8 @@ app = root / 'pkg/usr/bin/collab-desktop'
 cli = root / 'pkg/usr/lib/collab-desktop/collab'
 remote_cli = Path(os.environ.get('TRIAL_WEB_CLI', cli))
 projects = {name: root / name for name in ('Alpha', 'Beta', 'Gamma', 'Delta', 'Far')}
+if section == 'close':
+    projects['Long-project-name'] = root / 'Long-project-name'
 for directory in projects.values():
     seed(directory)
 for group in Path(os.environ['COLLAB_HOME']).glob('*/*'):
@@ -139,8 +141,8 @@ def show(name):
         x('windowactivate', '--sync', xid_for(name))
 
 
-def shot(tag):
-    run(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-y', '-f', 'x11grab', '-draw_mouse', '0',
+def shot(tag, pointer=False):
+    run(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-y', '-f', 'x11grab', '-draw_mouse', str(int(pointer)),
          '-video_size', '1180x850', '-i', os.environ['DISPLAY'], '-frames:v', '1', '-threads', '1', out / f'{tag}.png'])
 
 
@@ -471,6 +473,71 @@ def drag():
     return f'initial {before}; committed {swapped}; Escape in full row retained {all_tabs} and active Beta'
 
 
+def close_behind():
+    long = 'Long-project-name'
+    open_local(long)
+    click(until(lambda: named('Open the Projects list'), 'add tab'))
+    until(lambda: tab('Projects'), 'Projects tab')
+    show('Alpha')
+    until(lambda: front('Alpha') and composer(), 'Alpha in front')
+
+    def close(name):
+        return next((node for node in descendants(ax(0)) if showing(node) and node.get_name().startswith(f'Close {name}')), None)
+
+    for choice in ('Light', 'Dark'):
+        theme(choice)
+        x('mousemove', *composer_position())
+        until(lambda: close('Alpha') and not close(long) and not close('Projects'), 'only the front close button')
+        before = {name: rect(tab(name)) for name in ('Alpha', long, 'Projects')}
+        shot(f'close-away-{choice.lower()}', pointer=True)
+        x('mousemove', *middle(tab(long)))
+        until(lambda: close(long), 'background close button')
+        left, top, width, height = rect(tab(long))
+        assert (left, top, width + 32, height) == before[long], (before, rect(tab(long)))
+        assert all(rect(tab(name)) == before[name] for name in ('Alpha', 'Projects')), 'neighbor moved'
+        shot(f'close-hover-{choice.lower()}', pointer=True)
+        if choice == 'Dark':
+            x('mousemove', *middle(close(long)))
+            shot('close-over-button-dark', pointer=True)
+            note(f'Pointer over close: {width - 28} px for the name without a mark')
+
+    click(until(composer, 'front composer'))
+    x('type', 'close-behind-draft-')
+    x('mousemove', *middle(tab('Projects')))
+    click(until(lambda: close('Projects'), 'Projects close button'))
+    until(lambda: not tab('Projects'), 'closed Projects tab')
+    assert front('Alpha'), active_title()
+    x('key', 'x', 'Return')
+    until(lambda: 'close-behind-draft-x' in prop('env', '-C', projects['Alpha'], cli, 'read', '-n', 5),
+          'next letter and intact draft received in Alpha')
+
+    for name in ('Beta', 'Gamma', 'Delta'):
+        open_local(name)
+    show('Alpha')
+    until(lambda: front('Alpha'), 'Alpha before resizing')
+    window = int(prop('xdotool', 'getactivewindow'))
+    x('windowsize', window, 455, 690)
+    x('mousemove', *composer_position())
+    until(lambda: rect(tab(long))[2] == 84, 'background tab at its minimum width')
+    x('mousemove', *middle(tab(long)))
+    until(lambda: close(long), 'close at minimum width')
+    assert rect(tab(long))[2] == 52, rect(tab(long))
+    shot('close-hover-minimum-dark', pointer=True)
+    note('Minimum tab: 84 px, 52 px open button after the close appears, 24 px for the name without a mark')
+    say(long, '@alice Write the fixture text.')
+    until(lambda: tab(long).get_name().endswith(', working'), 'minimum tab working mark')
+    shot('close-hover-minimum-mark-dark', pointer=True)
+    note('Minimum tab with a mark: 8 px for the name after the gap and mark')
+
+    click(close(long))
+    keep = until(lambda: named('Keep running'), 'background local close question')
+    assert named('Stop project') and prop('xdotool', 'getwindowname', window).startswith(long), active_title()
+    action(keep)
+    until(lambda: not tab(long), 'local tab hidden after Keep running')
+    assert worker(long), 'Keep running stopped the project'
+    note('Background Projects closed with Alpha in front and draft intact; background local tab asked before hiding')
+
+
 def frames():
     for name in ('Alpha', 'Beta'):
         show(name)
@@ -549,7 +616,7 @@ try:
     desktop = start([app, projects['Alpha']], 'app.log')
     until(lambda: front('Alpha') and composer(), 'Alpha composer')
     alpha_window = active_title()
-    if section != 'foreground':
+    if section not in ('foreground', 'close'):
         open_local('Beta')
     if section == 'cpu':
         open_local('Gamma')
@@ -579,6 +646,8 @@ try:
             note('Drag:', drag())
         finally:
             note('After drag:', desktop.pid, sample())
+    elif section == 'close':
+        close_behind()
     else:
         remote = address()
         note('Remote paired; tabs:', [n.get_name() for n in tab_nodes()])

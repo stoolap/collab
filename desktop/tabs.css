@@ -44,7 +44,11 @@
 }
 /* The tab in front and the tab under the pointer have edges of their own. */
 .tab:hover, .tab:has(+ :is([data-front], :hover)) { --divider: transparent; }
-.tab:not([data-front]) > [role="tab"]:hover { background: var(--theme-hover-fill); }
+#tabs:not([data-dragging]) .tab:not([data-front]):hover {
+  border-radius: 8px 8px 0 0;
+  background-color: var(--theme-hover-fill);
+}
+#tabs[data-dragging] .tab:not([data-front]) > [role="tab"]:hover { background: var(--theme-hover-fill); }
 .tab[data-front] {
   /* The close button takes 32px of it, and the name is bold. */
   min-width: 124px;
@@ -121,6 +125,9 @@
   border-radius: 6px;
   color: var(--theme-muted);
 }
+#tabs .tab-close[hidden],
+#tabs .tab:not([data-front], :hover, :focus-within) > .tab-close,
+#tabs[data-dragging] .tab:not([data-dragged]) > .tab-close { display: none; }
 .tab-row :is(.tab-close, #new-tab):hover { background: var(--theme-hover-fill); color: var(--theme-text); }
 /* Two lines draw the icon, so it has the same size with each system's font. A border also shows in forced colors. */
 :is(.tab-close, #new-tab)::before, :is(.tab-close, #new-tab)::after {

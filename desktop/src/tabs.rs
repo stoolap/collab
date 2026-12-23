@@ -655,7 +655,13 @@ pub(crate) fn tab_show(window: Webview, label: String) -> Result<(), &'static st
 
 #[tauri::command]
 pub(crate) fn tab_close(window: Webview, label: String) -> Result<(), &'static str> {
-    act(&window, label, Projects::close_tab)
+    act(&window, label, |page| {
+        // A click can give the keyboard to the row. Closing a tab behind does not select a page.
+        if let Some(front) = front(page.app_handle()).filter(|front| front.label() != page.label()) {
+            focus(&front);
+        }
+        Projects::close_tab(page);
+    })
 }
 
 /// The person drags a tab along the row. Until `tab_move` the row has the keyboard, so that it gets `Esc`.

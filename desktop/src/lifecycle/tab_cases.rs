@@ -90,7 +90,7 @@ fn a_press_on_a_tab_or_the_plus_button_changes_the_page_in_front() {
         row_shows(
             app,
             "three-tabs",
-            "NAMES === 'Projects|orders|website' && FRONT === 'website' && document.querySelectorAll('.tab-close:not([hidden])').length === 1
+            "NAMES === 'Projects|orders|website' && FRONT === 'website' && [...document.querySelectorAll('.tab-close')].filter(button => button.offsetWidth).length === 1
              && [...document.querySelectorAll('.tab')].every(tab => tab.offsetWidth === 210)",
         );
 
@@ -128,6 +128,42 @@ fn a_press_on_a_tab_or_the_plus_button_changes_the_page_in_front() {
         row_shows(app, "list-is-last", "NAMES === 'orders|website|Projects'");
         app.state::<Projects>().release(&orders);
         app.state::<Projects>().release(&website);
+        app.exit(0);
+    });
+}
+
+#[test]
+fn closing_a_tab_behind_keeps_the_front_page_and_its_keys() {
+    use gtk::gdk::{ModifierType, keys::constants as keys};
+    use gtk::prelude::WidgetExt;
+    run("lifecycle::tests::tab_cases::closing_a_tab_behind_keeps_the_front_page_and_its_keys", 0, |app, start| {
+        page_shows(start, "close-behind-start", "!document.getElementById('project-empty').hidden");
+        let (orders, _) = project(app, "orders");
+        // Keyboard focus reveals an eligible close, but a drag hides it on other tabs.
+        let open = tab("Projects", "[role=tab]");
+        let close = tab("Projects", ".tab-close");
+        row_shows(app, "close-behind-hidden", &format!("FRONT === 'orders' && !{close}.offsetWidth"));
+        row(app).with_webview(|view| view.inner().grab_focus()).unwrap();
+        row(app).eval(format!("{open}.focus()")).unwrap();
+        row_shows(app, "close-behind-focus", &format!("{close}.offsetWidth === 18 && {close}.getAttribute('aria-label') === 'Close Projects'"));
+        row(app).eval("list.toggleAttribute('data-dragging', true)").unwrap();
+        row_shows(app, "close-behind-dragging", &format!("!{close}.offsetWidth"));
+        row(app).eval(format!("list.removeAttribute('data-dragging'); {open}.blur()")).unwrap();
+
+        tabs::raise(&orders);
+        orders
+            .eval("const draft = document.createElement('input'); draft.id = 'draft'; draft.value = 'draft'; document.body.append(draft); draft.focus()")
+            .unwrap();
+        page_shows(&orders, "close-behind-draft", "document.activeElement?.id === 'draft'");
+        // A pointer press in GTK gives focus to the row before the close command runs.
+        row(app).with_webview(|view| view.inner().grab_focus()).unwrap();
+        press(app, &close);
+        row_shows(app, "close-behind-closed", "NAMES === 'orders' && FRONT === 'orders' && !list.hasAttribute('data-dragging')");
+        key(app, (keys::x, 53), ModifierType::empty(), true);
+        key(app, (keys::x, 53), ModifierType::empty(), false);
+        page_shows(&orders, "close-behind-typed", "document.activeElement?.id === 'draft' && document.getElementById('draft').value === 'draftx'");
+        assert!(orders.is_front());
+        app.state::<Projects>().release(&orders);
         app.exit(0);
     });
 }
@@ -1003,9 +1039,9 @@ fn a_closed_tab_keeps_its_project_and_draft_or_stops_only_that_project() {
         press(app, &tab("website", ".tab-close"));
         until(|| warning_dialog(app, CANCEL));
         assert!(website.is_front() && website_life.is_running());
-        tabs::raise(&orders);
-        until(|| orders.is_front());
         press(app, &tab("orders", ".tab-close"));
+        until(|| warning_dialog(app, None));
+        assert!(orders.is_front(), "the question did not bring the background tab to the front");
         until(|| warning_dialog(app, KEEP));
         until(|| !orders.is_visible().unwrap());
         assert!(website.is_front() && orders_life.is_running() && suspended(&orders));

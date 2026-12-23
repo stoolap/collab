@@ -184,7 +184,7 @@ window.collabTabs = snapshot => {
     name.textContent = row.name;
     dot.hidden = !row.dot;
     dot.dataset.dot = row.dot ?? "";
-    close.hidden = !row.front || !row.close;
+    close.hidden = !row.close;
     close.setAttribute("aria-label", `Close ${row.name}`);
     const news = row.dot === "waiting" || row.dot === "finished" || row.dot === "notice" || row.dot === "failed";
     if (row.front || !news || tab.dataset.arrival !== row.dot) {
