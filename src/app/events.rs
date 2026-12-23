@@ -265,6 +265,7 @@ impl App {
             }
             Ev::Agent(i, e) => self.agent_event(i, e),
             Ev::Forwarded(name, card) => self.forwarded_card(&name, card),
+            Ev::EffortClaimed(claimed) => self.effort_claimed(claimed),
             Ev::Report(wake) => self.send_report(wake),
             Ev::IdleTasks(ticket) => self.send_idle_tasks(ticket),
             // as Retry, unless the person pressed it or a turn ended since
@@ -942,6 +943,7 @@ impl App {
                 self.agents[i].init = Some(init);
                 self.agents[i].paid_changed();
                 self.tell_pays();
+                self.sync_efforts();
                 self.its_model(i);
                 if self.agents[i].harness.features().mcp_news == harness::McpNews::OnInit {
                     self.forwarded_news(i);

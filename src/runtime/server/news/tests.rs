@@ -37,7 +37,7 @@ fn catch_up_keeps_the_latest_result_for_each_older_task() {
     fill(&s, 12, 200);
     notice(201, 5, "merge", "merge.ok", "alice", None, Some("abcd9876"), "recent merge, already shown whole");
     let mut out = String::new();
-    assert_eq!(news(&s, "ann", false, &[], 0, &mut out).unwrap(), 201);
+    assert_eq!(news(&s, "ann", None, &[], 0, &mut out).unwrap(), 201);
     let results = out.split_once("Task results:\n").expect("results are lost from the older page").1.split_once("\nThe latest,").unwrap().0;
     let expected = format!(
         "- task 1 done, no commit: Title 1\n- task 2 merged ff23456: Title 2\n- task 9 dropped: {}\n- task 8 done, no commit: Title 8\n- task 7 done, no commit: Title 7\n- task 4 dropped: Title 4\n- task 3 sent back: Title 3\n",
@@ -53,7 +53,7 @@ fn catch_up_without_results_keeps_its_previous_bytes() {
     s.post(1, "reader", "say", "Look here.", &About::default()).unwrap();
     fill(&s, 2, 201);
     let mut out = String::new();
-    assert_eq!(news(&s, "ann", false, &[], 0, &mut out).unwrap(), 201);
+    assert_eq!(news(&s, "ann", None, &[], 0, &mut out).unwrap(), 201);
     let mut expected = "You missed 171 messages, #1 to #171. Of those, below are only the ones that mention you \
         and the user's, whole, and plans and decisions, cut to one line; `read` with before=N shows the messages before #N whole.\n\
         #1 reader [say] Look here.\n\nThe latest, from #172:\n"
@@ -83,7 +83,7 @@ fn catch_up_reserves_space_for_the_user_and_points_to_results_that_do_not_fit() 
         }
         fill(&s, 101, 230);
         let mut out = String::new();
-        assert_eq!(news(&s, "ann", false, &[], 0, &mut out).unwrap(), 230);
+        assert_eq!(news(&s, "ann", None, &[], 0, &mut out).unwrap(), 230);
         let older = out.split_once('\n').unwrap().1.split_once("\nThe latest,").unwrap().0;
         assert!(older.len() <= CATCH_UP_BYTES);
         if important {

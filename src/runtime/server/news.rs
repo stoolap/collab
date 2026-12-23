@@ -21,17 +21,43 @@ use std::collections::HashSet;
 #[cfg(test)]
 mod tests;
 
-/// Appends the messages after `since` that member `name`, an `advisor` or
-/// not, is told, and returns the last id read. When they are too many to
-/// read whole, it is a catch-up.
-pub(super) fn news(session: &Session, name: &str, advisor: bool, members: &[String], since: i64, out: &mut String) -> stoolap::Result<i64> {
-    news_inner(session, name, advisor, members, since, false, out)
+/// Appends the messages after `since` that member `name` is told, and
+/// returns the last id read. An advisor comes with the members on `auto` now
+/// (`on_auto`). When they are too many to read whole, it is a catch-up.
+pub(super) fn news(session: &Session, name: &str, on_auto: Option<&[String]>, members: &[String], since: i64, out: &mut String) -> stoolap::Result<i64> {
+    news_inner(session, name, on_auto, members, since, false, out)
 }
 
-fn news_inner(session: &Session, name: &str, advisor: bool, members: &[String], since: i64, automatic: bool, out: &mut String) -> stoolap::Result<i64> {
+fn news_inner(
+    session: &Session,
+    name: &str,
+    on_auto: Option<&[String]>,
+    members: &[String],
+    since: i64,
+    automatic: bool,
+    out: &mut String,
+) -> stoolap::Result<i64> {
     let start = out.len();
     let wake = automatic.then_some(name);
+    let advisor = on_auto.is_some();
+    // the members that went on `auto`: one line for all, for an advisor. One
+    // that left it since is not named
+    let mut autos: Vec<&str> = Vec::new();
+    let mut auto = |author: &str, kind: &str, body: &str| {
+        let is = author == SYSTEM && kind == hub::AUTO_EFFORT;
+        if is
+            && let Some(who) = body.strip_prefix('@').and_then(|b| b.split(' ').next())
+            && let Some(who) = on_auto.unwrap_or_default().iter().find(|a| *a == who)
+            && !autos.contains(&who.as_str())
+        {
+            autos.push(who);
+        }
+        is
+    };
     let (mut last, n) = session.news_since(since, READ_LIMIT, wake, advisor, |id, author, kind, body| {
+        if auto(author, kind, body) {
+            return;
+        }
         if let Some(body) = told(name, author, kind, body) {
             if aside(name, members, author, kind, &body) {
                 aside_line(out, id, author, kind, &body);
@@ -44,6 +70,7 @@ fn news_inner(session: &Session, name: &str, advisor: bool, members: &[String], 
         out.truncate(start);
         let mut msgs = Vec::new();
         last = session.news_after(since, wake, advisor, &mut msgs)?;
+        msgs.retain(|m| !auto(&m.author, &m.kind, &m.body));
         msgs.retain_mut(|m| match told(name, &m.author, &m.kind, &m.body) {
             None => false,
             Some(Cow::Borrowed(_)) => true,
@@ -53,6 +80,9 @@ fn news_inner(session: &Session, name: &str, advisor: bool, members: &[String], 
             }
         });
         catch_up(session, name, members, &msgs, out)?;
+    }
+    if !autos.is_empty() {
+        let _ = writeln!(out, "{}", hub::auto_news(&autos));
     }
     Ok(last)
 }
@@ -87,6 +117,7 @@ pub(super) fn digest(hub: &Hub, name: &str, slot: usize, codex: bool, news: &str
             let _ = write!(out, "\nThe change of task {id} to review:\n{diff}\n");
         }
     }
+    hub.write_auto_effort(name, out);
     out.push_str("\nTasks:\n");
     hub.board_for(slot, out)?;
     Ok(changes)
@@ -100,8 +131,8 @@ pub fn read_for(hub: &Arc<Hub>, name: &str, codex: bool) -> Option<(String, Read
     let since = hub.seen_at(slot);
     let mut news = String::new();
     let members = hub.members();
-    let advisor = hub.role(name) == Some(hub::Role::Advisor);
-    let last = hub.read(|s| news_inner(s, name, advisor, &members, since, true, &mut news)).ok()?;
+    let on_auto = hub.autos_for(name);
+    let last = hub.read(|s| news_inner(s, name, on_auto.as_deref(), &members, since, true, &mut news)).ok()?;
     let mut out = String::new();
     let changes = digest(hub, name, slot, codex, &news, &mut out).ok()?;
     Some((out, hub.mark_seen(slot, since, last).carrying(changes)))

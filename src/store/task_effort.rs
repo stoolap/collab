@@ -15,6 +15,9 @@
 //! A task's effort: one `effort: LEVEL` line, kept first in its criteria.
 //! It is not a criterion, so nothing checks the work against it.
 
+use super::{Session, int, text};
+use std::collections::HashMap;
+
 const LINES: [&str; 4] = ["effort: low", "effort: medium", "effort: high", "effort: xhigh"];
 pub(crate) const EFFORT_PREFIX: &str = "effort:";
 
@@ -72,4 +75,33 @@ pub(crate) fn effort_refused(effort: TaskEffort) -> String {
 /// Always a notice's second line, so no title or criterion is taken for it.
 pub(crate) fn effort_change(before: TaskEffort, after: TaskEffort) -> String {
     format!("Effort: {} → {}", effort_name(before), effort_name(after))
+}
+
+impl Session {
+    /// The effort of the task member `name` works on: of its claimed tasks,
+    /// the one that came to it last, by a claim, a due time or a return.
+    /// `None`: it holds none, or that task has no effort.
+    pub(crate) fn member_effort(&self, name: &str) -> stoolap::Result<TaskEffort> {
+        // the owner is the task's row, not a name in the notice: a failed
+        // check's return names no `whom`
+        let mut rows = self.db.query(
+            "SELECT t.accept FROM tasks t LEFT JOIN messages m ON m.task = t.id \
+             AND (m.kind IN ('claim', 'assign') OR m.step IN ('review.back', 'check.back', 'task.due')) \
+             WHERE t.owner = $1 AND t.status = 'claimed' ORDER BY COALESCE(m.id, 0) DESC, t.id DESC LIMIT 1",
+            (name,),
+        )?;
+        if rows.advance() { Ok(task_effort(text(rows.current_row(), 0))) } else { rows.error().map_or(Ok(None), Err) }
+    }
+
+    /// The effort of each task on the board that has one.
+    pub(crate) fn board_efforts(&self) -> stoolap::Result<HashMap<i64, &'static str>> {
+        let mut rows =
+            self.db.query("SELECT id, accept FROM tasks WHERE status IN ('open', 'claimed', 'review', 'scheduled') AND accept LIKE 'effort: %'", ())?;
+        let mut efforts = HashMap::new();
+        while rows.advance() {
+            let row = rows.current_row();
+            efforts.extend(task_effort(text(row, 1)).map(|effort| (int(row, 0), effort)));
+        }
+        rows.error().map_or(Ok(efforts), Err)
+    }
 }

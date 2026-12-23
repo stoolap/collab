@@ -23,6 +23,7 @@ use std::path::PathBuf;
 mod tests;
 
 pub(crate) const EXTERNAL_STATUS: &str = "status:antigravity";
+pub(super) const MODEL_UNKNOWN: &str = "Its model is not known before its first turn. Pick one with /model first.";
 
 struct Choice {
     member: usize,
@@ -434,6 +435,7 @@ impl App {
         }
         self.tell_pays();
         self.warn_api_window(api_model.as_deref());
+        self.sync_efforts();
         // off a signed-out provider it may work, and be picked, again
         self.sign_state();
     }
@@ -618,13 +620,17 @@ impl App {
         };
         let levels = efforts_for(self.agents[i].harness);
         match words.next() {
+            Some("auto") => self.set_auto_effort(i),
             None => {
                 let on = self.agents[i].effort.as_deref().unwrap_or("default");
                 let at = if self.tern { 0 } else { levels.iter().position(|e| *e == on).unwrap_or(0) };
                 self.panel = Some((Panel::Effort(i), at as u16));
             }
             Some(e) if levels.contains(&e) => self.set_effort(i, e),
-            Some(e) => self.command_reply(format!("/effort @{name} {e}: not one of {}", levels.join(", "))),
+            Some(e) => {
+                let auto = if self.takes_auto_effort(i).is_ok() { ", auto" } else { "" };
+                self.command_reply(format!("/effort @{name} {e}: not one of {}{auto}", levels.join(", ")));
+            }
         }
     }
 
@@ -635,9 +641,13 @@ impl App {
         let a = &mut self.agents[i];
         let name = a.name.clone();
         match a.set_effort(own) {
-            Ok(()) => self.command_reply(format!("@{name} now thinks at {e}")),
+            Ok(()) => {
+                a.auto_effort = false;
+                self.command_reply(format!("@{name} now thinks at {e}"));
+            }
             Err(err) => self.error(format!("could not switch @{name}'s effort: {err}")),
         }
+        self.sync_efforts();
         self.keep_picks();
     }
 
@@ -691,17 +701,24 @@ impl App {
         let Some(takes) = features.speed else {
             return Err(NoSpeed::No(format!("{} has no {} mode in Collab. Switch to another model with /model first.", self.model_of(i), speed.name())));
         };
-        // an alias, and no model at all, by what its own program says it
-        // runs: another member's can run another version. Before it says
-        // one, an alias by the version this collab knows
+        let Some(model) = self.runs_on(a) else {
+            return Err(NoSpeed::Unknown(MODEL_UNKNOWN.into()));
+        };
+        let api = self.uses_api(a) || a.harness == harness::Kind::Claude && spend::claude_paid(a) == crate::store::Paid::Api;
+        takes(model, speed, api, a.context)
+    }
+
+    /// The model member `a` runs on, with its version and without its
+    /// program's prefix: an alias, and no model at all, by what its own
+    /// program says it runs, as another member's can run another version.
+    /// Before it says one, an alias by the version this collab knows.
+    pub(super) fn runs_on<'a>(&'a self, a: &'a Agent) -> Option<&'a str> {
+        let features = a.harness.features();
         let picked = a.model.as_deref().or(self.opts.model.as_deref());
         let version = picked.and_then(|m| features.versions.iter().find(|(alias, _)| *alias == m));
         let said = a.init.as_ref().map(|x| x.model.as_str()).filter(|m| !m.is_empty() && (picked.is_none() || version.is_some()));
-        let Some(model) = said.or(version.map(|&(_, known)| known)).or(picked) else {
-            return Err(NoSpeed::Unknown("Its model is not known before its first turn. Pick one with /model first.".into()));
-        };
-        let api = self.uses_api(a) || a.harness == harness::Kind::Claude && spend::claude_paid(a) == crate::store::Paid::Api;
-        takes(model.strip_prefix(features.prefix).unwrap_or(model), speed, api, a.context)
+        let model = said.or(version.map(|&(_, known)| known)).or(picked)?;
+        Some(model.strip_prefix(features.prefix).unwrap_or(model))
     }
 
     /// Turns member `i`'s speed mode off when what it runs on has none now,
@@ -720,8 +737,9 @@ impl App {
     }
 
     /// `unfit_speed` for the OpenAI members, once the plan's list or the
-    /// sign-in changed.
+    /// sign-in changed; the efforts of those on `auto` too.
     pub(super) fn unfit_speeds(&mut self) {
+        self.sync_efforts();
         for i in 0..self.agents.len() {
             if self.agents[i].speed.is_some()
                 && self.agents[i].harness == harness::Kind::OpenAi

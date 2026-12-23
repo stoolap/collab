@@ -68,6 +68,7 @@ pub(super) const FEATURES: Features = Features {
     efforts: Some(&["low", "medium", "high", "xhigh", "default"]),
     default_effort: Some("default · Antigravity session default"),
     speed: None,
+    effort_keeps_cache: None,
     catalog_ids: true,
 };
 

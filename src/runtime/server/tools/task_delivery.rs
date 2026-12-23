@@ -503,6 +503,7 @@ impl Conn {
                 let about = About { sha: head.clone(), whom: reviewer.clone(), ..About::of(&self.name, Some(a.id), step) };
                 if claim {
                     self.hub.notice_to(call.name, &b.scratch, None, about).map_err(db)?;
+                    self.hub.await_effort(&self.name, a.id, self.program.as_ref(), stop);
                 } else {
                     if let Some(r) = &reviewer {
                         if checked {

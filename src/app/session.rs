@@ -176,6 +176,9 @@ fn begin(
     let (mcp_tx, mcp_rx) = mpsc::channel();
     hub.set_forwarded(mcp_tx, opts.permission_mode.as_deref() == Some("plan"));
     event_workers.forward(mcp_rx, tx.clone(), |(name, card)| Ev::Forwarded(name, card))?;
+    let (claim_tx, claim_rx) = mpsc::channel();
+    hub.set_effort_claims(claim_tx);
+    event_workers.forward(claim_rx, tx.clone(), Ev::EffortClaimed)?;
     event_workers.forward(hub.pairing.listen(), tx.clone(), Ev::Pairing)?;
 
     // in tern the session reads the keys

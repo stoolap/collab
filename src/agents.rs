@@ -230,8 +230,14 @@ pub struct Agent {
     pub rewound: Option<String>,
     /// Its own model (/model), over collab's --model; none: that one.
     pub model: Option<String>,
-    /// Its own effort (/effort); none: Claude Code's default.
+    /// Its effort now: its own (/effort), or its task's on `auto`; none:
+    /// Claude Code's default.
     pub effort: Option<String>,
+    /// `/effort @name auto`: collab sets `effort` by the task it holds.
+    pub auto_effort: bool,
+    /// The effort its turn runs at, for a program that takes a new one in a
+    /// turn only with a message.
+    turn_effort: Option<String>,
     /// Its speed mode (/fast, /ultrafast); none: the standard speed.
     pub speed: Option<harness::Speed>,
     /// The mode went on while a turn ran, which can still say it is off.
@@ -359,6 +365,8 @@ impl Agent {
             rewound: None,
             model: None,
             effort: None,
+            auto_effort: false,
+            turn_effort: None,
             speed: None,
             speed_due: false,
             side: Vec::new(),
@@ -745,6 +753,7 @@ impl Agent {
     pub fn begin_turn(&mut self) {
         if self.since.is_none() {
             self.fail_status = None;
+            self.turn_effort.clone_from(&self.effort);
             self.since = Some(Instant::now());
             self.turn_from = (self.cost(), self.tokens_to.as_ref().map_or(0, |t| t.1));
         }
@@ -871,6 +880,20 @@ impl Agent {
         Ok(())
     }
 
+    /// Its turn goes on at its effort now, set for `task`, which it claimed
+    /// in it: a program that waits for a message gets one line. None when
+    /// the turn runs at that effort.
+    pub fn work_at_effort(&mut self, task: i64) -> io::Result<()> {
+        if self.stopped || self.turn_effort == self.effort || !matches!(self.status, Status::Working | Status::Asking) {
+            return Ok(());
+        }
+        let line = format!("[collab] Task {task} runs at {} effort. Go on.", self.effort.as_deref().unwrap_or("default"));
+        if running(&mut self.proc)?.note(&line)? {
+            self.turn_effort.clone_from(&self.effort);
+        }
+        Ok(())
+    }
+
     /// Its speed mode from its next turn (none: the standard speed). A mode
     /// its process does not take leaves the pick as it was; off is off for
     /// its next start even then, as a mode costs more.
@@ -886,7 +909,13 @@ impl Agent {
     /// What the person picked for it, as the next start finds it, kept
     /// under `name`.
     pub fn pick<'a>(&'a self, name: &'a str) -> Pick<'a> {
-        Pick { name, model: self.model.as_deref(), effort: self.effort.as_deref(), speed: self.speed.map(harness::Speed::name) }
+        Pick {
+            name,
+            model: self.model.as_deref(),
+            effort: self.effort.as_deref().filter(|_| !self.auto_effort),
+            speed: self.speed.map(harness::Speed::name),
+            auto: self.auto_effort,
+        }
     }
 
     /// Stops the shell `id` it runs in the background; its next
@@ -901,6 +930,7 @@ impl Agent {
         }
         if self.status == Status::Working && !self.stopped && self.harness.features().steer_jobs && running(&mut self.proc)?.steer(post, text)? {
             self.steering.push(post);
+            self.turn_effort.clone_from(&self.effort);
             return Ok(true);
         }
         Ok(false)

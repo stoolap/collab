@@ -343,6 +343,41 @@ fn a_side_question_keeps_the_conversations_effort_and_prefix() {
     assert!(f.prefix(2).starts_with(&f.prefix(1)));
 }
 
+/// A member on `auto` claims a task and finishes it in one turn: the request
+/// after the claim's reply runs at the task's effort. Sent back, its next
+/// turn's first request does. No line is added to the conversation.
+#[test]
+fn a_claimed_tasks_effort_is_in_the_next_request_of_the_turn() {
+    use crate::platform::paths::Paths;
+    use crate::runtime::{hub::Hub, server::Local};
+    let claim = calls("c1", "claim", serde_json::json!({"id": 1}));
+    let mut f = Fixture::new(&[claim, answer("done"), answer("fixed")]);
+    let paths = Paths::new(f.home.path().to_owned(), f.home.path().join("sock"));
+    paths.make_data().unwrap();
+    let db = stoolap::Database::open(&paths.dsn).unwrap();
+    crate::store::init_schema(&db).unwrap();
+    let hub = Arc::new(Hub::new(Session::new(db).unwrap()).unwrap());
+    hub.write(|s| s.add_task(1, "work", "fay", None, Some("effort: high"))).unwrap();
+    f.own.collab = Collab(Some(Local::join(hub.clone(), &paths, "ann").unwrap()));
+    // the app's part: it tells the member's program, then lets the reply go
+    hub.set_auto_effort(vec!["ann".into()]);
+    let (tx, claims) = mpsc::channel::<crate::runtime::hub::Claimed>();
+    hub.set_effort_claims(tx);
+    let live = f.own.live.clone();
+    let app = std::thread::spawn(move || {
+        let claimed = claims.recv().unwrap();
+        live.set_effort(hub.read(|s| s.member_effort(&claimed.member)).unwrap());
+        claimed.told.send(()).unwrap();
+    });
+    f.run(SOL, None, Some("one"));
+    app.join().unwrap();
+    f.run(SOL, Some("high"), Some("two"));
+    assert_eq!(f.sent(), ["-", "- high", "- high"]);
+    let got = f.got.lock().unwrap();
+    let texts = got[2]["input"].as_array().unwrap().iter().filter(|i| i["role"] == "user").count();
+    assert_eq!(texts, 2, "the two turns' own messages alone");
+}
+
 /// 0.8.0 reads and writes `openai_items (session, item)` with these
 /// statements (src/store.rs at v0.8.0): it gets no update, finds the same
 /// /rewind point, and 0.9.0 goes on after what it added.

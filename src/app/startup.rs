@@ -60,9 +60,11 @@ pub(super) fn load_roles(paths: &Paths, hub: &Hub) {
 /// The model, effort and speed mode the person picked for member `a`,
 /// before a restart, and its program by them (`default`: `--model`).
 pub(super) fn kept_pick(a: &mut Agent, paths: &Paths, default: Option<&str>) {
-    let [model, effort, speed] = paths.pick(&a.name);
+    let pick = paths.pick(&a.name);
     // a word this collab does not know is no mode
-    (a.model, a.effort, a.speed) = (model, effort, speed.as_deref().and_then(harness::Speed::parse));
+    (a.model, a.effort, a.speed) = (pick.model, pick.effort, pick.speed.as_deref().and_then(harness::Speed::parse));
+    // the start sets its task's effort (`sync_efforts`)
+    a.auto_effort = pick.auto;
     a.harness = harness::Kind::of(a.model.as_deref().or(default));
 }
 

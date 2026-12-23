@@ -457,6 +457,9 @@ struct Conn {
     /// None for a member in collab's own process (`Local`): its answers
     /// are returned, not written.
     writer: Option<Mutex<Stream>>,
+    /// Set once the program that connected is gone; none for one collab did
+    /// not start and for a `Local`.
+    program: Option<Arc<AtomicBool>>,
     /// The last message id this member has read; stored when it leaves.
     seen: AtomicI64,
     waits: AtomicU64,
@@ -577,6 +580,7 @@ fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: 
         root,
         data,
         name: name.to_owned(),
+        program: hub.program(name).filter(|_| managed),
         managed,
         codex: false,
         acp,
@@ -714,6 +718,7 @@ impl Local {
             mcp: None,
             slot,
             writer: None,
+            program: None,
             seen: AtomicI64::new(seen),
             waits: AtomicU64::new(0),
             pending: Mutex::new(None),

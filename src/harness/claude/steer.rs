@@ -21,6 +21,9 @@ use serde_json::{Value, json};
 
 const MOVE: &str = "collab-steer:";
 pub(super) const STOP: &str = "collab-steer-stop:";
+/// The post of collab's own line to a running turn: no one's, so no queue
+/// has it, and no command moves to the background for it.
+const NOTE: i64 = i64::MIN;
 
 pub(super) fn uuid() -> io::Result<String> {
     use ring::rand::SecureRandom as _;
@@ -97,11 +100,34 @@ impl State {
         self.supported && (self.bash.iter().any(|b| !b.id.is_empty()) || self.has_agent) && self.permissions.is_empty() && self.fallback.is_none()
     }
 
+    /// Whether a line of collab's own can join the turn: it comes with the
+    /// next tool results.
+    pub fn can_note(&self) -> bool {
+        self.supported && self.fallback.is_none()
+    }
+
     pub fn continues(&self) -> bool {
         !self.pending.is_empty()
     }
 
+    /// Whether a post waits that a running command moves aside for.
+    fn waits(&self) -> bool {
+        self.pending.iter().any(|m| !m.taken && m.post != NOTE)
+    }
+
+    pub fn noted(&mut self, uuid: String, line: Value) {
+        self.push(uuid, NOTE, line);
+    }
+
     pub fn sent(&mut self, uuid: String, post: i64, line: Value) -> Change {
+        self.push(uuid, post, line);
+        self.moving = true;
+        let mut change = Change::default();
+        self.move_ready(&mut change);
+        change
+    }
+
+    fn push(&mut self, uuid: String, post: i64, line: Value) {
         self.pending.push(Message {
             uuid,
             post,
@@ -113,10 +139,6 @@ impl State {
             user_stop: false,
             stop_on_start: false,
         });
-        self.moving = true;
-        let mut change = Change::default();
-        self.move_ready(&mut change);
-        change
     }
 
     pub fn stop(&mut self) -> bool {
@@ -182,7 +204,7 @@ impl State {
                 change.taken.push(message.post);
             }
             self.between_turns = false;
-            self.moving &= self.pending.iter().any(|m| !m.taken);
+            self.moving &= self.waits();
         }
     }
 
@@ -267,7 +289,7 @@ impl State {
                                 } else if !message.taken {
                                     change.taken.push(message.post);
                                 }
-                                self.moving &= self.pending.iter().any(|m| !m.taken);
+                                self.moving &= self.waits();
                                 change.drained = self.pending.is_empty() && std::mem::take(&mut self.between_turns);
                             }
                         }
@@ -375,7 +397,7 @@ impl State {
                 } else {
                     self.fallback = None;
                 }
-                self.moving &= self.pending.iter().any(|m| !m.taken);
+                self.moving &= self.waits();
                 self.between_turns = !self.pending.is_empty();
                 self.stop_result_seen |= self.pending.iter().any(|m| m.user_stop);
                 if !self.stop_again_used && self.pending.iter().any(|m| m.taken && m.stop_on_start) {
@@ -424,6 +446,26 @@ mod tests {
         assert!(state.continues());
         state.observe(&json!({"type":"result","user_message_uuids":["a"]}));
         assert!(!state.continues());
+    }
+
+    #[test]
+    fn a_note_of_an_effort_moves_no_bash_and_a_stop_cancels_it() {
+        let mut state = State::default();
+        assert!(!state.can_note(), "a program that does not say what it took");
+        state = self::state();
+        // with no command running
+        assert!(state.can_note() && !state.can_send());
+        state.noted("n".into(), json!({}));
+        state.bash_started("one");
+        assert!(ready(&mut state, "one").writes.is_empty());
+        // a post beside it moves the command, and none after it was taken
+        assert_eq!(state.sent("p".into(), 1, json!({})).writes.len(), 1);
+        assert_eq!(state.observe(&json!({"type":"user","isReplay":true,"uuid":"p"})).taken, [1]);
+        state.bash_started("two");
+        assert!(ready(&mut state, "two").writes.is_empty());
+        state.stop();
+        let ended = state.observe(&json!({"type":"command_lifecycle","state":"cancelled","command_uuid":"n"}));
+        assert_eq!((ended.cancelled, ended.taken), (vec![NOTE], vec![]));
     }
 
     #[test]

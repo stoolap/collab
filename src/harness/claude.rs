@@ -439,6 +439,10 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
     let moves = l.hub.map(|hub| hub.moves.clone()).unwrap_or_default();
     let forward = l.hub.map(|hub| hub.personal_mcp.clone()).unwrap_or_default();
     let mut proc = Claude::with_state(child, stdin, l.name, moves.clone(), forward.clone())?;
+    // before it connects
+    if let Some(hub) = l.hub {
+        hub.set_program(l.name, proc.gone.clone());
+    }
     let mut status = Command::new(crate::platform::paths::claude());
     if blocked.is_some() {
         // Do not report an auth source from project settings the member is
@@ -828,6 +832,24 @@ fn speed(model: &str, speed: super::Speed, api: bool, context: u64) -> Result<St
     Ok(cost)
 }
 
+/// The first version of each model family that keeps the prompt cache when
+/// the effort changes in a conversation:
+/// https://platform.claude.com/docs/en/build-with-claude/effort-per-message,
+/// read December 23, 2026.
+const EFFORT_KEEPS_CACHE: [(&str, (u32, u32)); 4] = [("fable", (5, 1)), ("opus", (5, 5)), ("sonnet", (5, 5)), ("haiku", (5, 5))];
+
+/// `Features::effort_keeps_cache`: by the family and the version in the name
+/// ("claude-opus-5-6[1m]"). A name with no version it knows does not.
+fn effort_keeps_cache(model: &str) -> bool {
+    let mut parts = model.split('[').next().unwrap_or_default().split('-');
+    let (Some("claude"), Some(family)) = (parts.next(), parts.next()) else { return false };
+    // a date is no version: "claude-opus-5-20250101"
+    let mut number = || parts.next().filter(|p| p.len() <= 2).and_then(|p| p.parse().ok());
+    let Some(major) = number() else { return false };
+    let version = (major, number().unwrap_or(0));
+    EFFORT_KEEPS_CACHE.iter().any(|&(f, from)| f == family && version >= from)
+}
+
 /// Why a turn did not run in fast mode, as its record `m` says; none: it
 /// did. `fast_mode_disabled_reason` comes with some of them.
 fn not_fast(m: &Value) -> Option<String> {
@@ -872,6 +894,7 @@ pub(super) const FEATURES: super::Features = super::Features {
     efforts: None,
     default_effort: None,
     speed: Some(speed),
+    effort_keeps_cache: Some(|model, _| effort_keeps_cache(model)),
     catalog_ids: false,
 };
 
@@ -1659,6 +1682,19 @@ impl Harness for Claude {
             // The message is already queued. Do not report it as unwritten.
             let _ = self.write(&move_task);
         }
+        Ok(true)
+    }
+
+    fn note(&mut self, text: &str) -> io::Result<bool> {
+        let mut stop = self.stop.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !stop.active || stop.waiter.is_some() || !stop.steer.can_note() {
+            return Ok(false);
+        }
+        let uuid = steer::uuid()?;
+        let mut line = user(text);
+        line["uuid"] = json!(uuid);
+        self.write(&line)?;
+        stop.steer.noted(uuid, line);
         Ok(true)
     }
 
@@ -2832,6 +2868,84 @@ mod tests {
         assert!(matches!(receive(), AgentEvent::SteerTaken(42)));
         assert!(matches!(receive(), AgentEvent::TurnEnd { .. }));
         assert!(matches!(receive(), AgentEvent::Exited));
+    }
+
+    /// A claim's effort reaches Claude Code as the setting, then one line
+    /// that its next request carries.
+    #[cfg(unix)]
+    #[test]
+    fn an_effort_in_a_turn_is_the_setting_then_a_queued_line() {
+        let script = r#"
+            IFS= read -r initial
+            printf '%s\n' '{"type":"system","subtype":"init","session_id":"fixture","capabilities":["interrupt_receipt_v1","msg_lifecycle_v1"]}'
+            printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"c1","name":"mcp__collab__claim","input":{"id":12}}]}}'
+            IFS= read -r effort
+            case "$effort" in *'"effortLevel":"low"'*) ;; *) exit 1;; esac
+            IFS= read -r note
+            uuid=$(printf '%s\n' "$note" | grep -o '"uuid":"[^"]*"' | cut -d '"' -f4)
+            case "$note" in *'"content":"[collab] Task 12 runs at low effort. Go on."'*) ;; *) exit 2;; esac
+            printf '{"type":"user","isReplay":true,"uuid":"%s","message":{"content":"x"}}\n' "$uuid"
+            printf '{"type":"result","user_message_uuids":["%s"]}\n' "$uuid"
+        "#;
+        let mut child = Command::new("sh").args(["-c", script]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut claude = Claude::new(child, stdin, "effort-fixture").unwrap();
+        assert!(!claude.note("no turn").unwrap());
+        claude.listen(stdout, 0, tx, events).unwrap();
+        claude.send_user("start", None).unwrap();
+        let receive = || rx.recv_timeout(Duration::from_secs(5)).unwrap().1;
+        while !matches!(receive(), AgentEvent::ToolUse { id, .. } if id == "c1") {}
+        claude.set_effort(Some("low")).unwrap();
+        assert!(claude.note("[collab] Task 12 runs at low effort. Go on.").unwrap());
+        while !matches!(receive(), AgentEvent::TurnEnd { .. }) {}
+        assert!(matches!(receive(), AgentEvent::Exited), "one turn, and each line as awaited");
+    }
+
+    /// The hub knows a member's Claude Code, and that it ended by itself
+    /// before the app reads so. A /stop is not its end.
+    #[cfg(unix)]
+    #[test]
+    fn the_hub_knows_when_a_members_claude_code_ended_by_itself() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let program = root.path().join("claude");
+        std::fs::write(&program, "#!/bin/sh\n[ \"$1\" = auth ] && exit\nwhile read -r line; do case \"$line\" in *effortLevel*) exit;; esac; done\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = std::env::join_paths([root.path(), std::path::Path::new("/usr/bin"), std::path::Path::new("/bin")]).unwrap();
+        // SAFETY: nextest runs each test in its own process.
+        unsafe { std::env::set_var("PATH", path) };
+        let paths = crate::platform::paths::Paths::new(root.path().to_owned(), root.path().join("sock"));
+        paths.make_data().unwrap();
+        let db = stoolap::Database::open_in_memory().unwrap();
+        crate::store::init_schema(&db).unwrap();
+        let hub = Arc::new(Hub::new(crate::store::Session::new(db).unwrap()).unwrap());
+        let l = Launch {
+            name: "ann",
+            dir: root.path(),
+            paths: &paths,
+            model: Some("opus"),
+            effort: None,
+            speed: None,
+            session: None,
+            origin: None,
+            rewind_at: None,
+            place: "place",
+            mode: "auto",
+            edits: true,
+            group: None,
+            hub: Some(&hub),
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut started = start(&l, 0, &tx).unwrap();
+        let gone = hub.program("ann").unwrap();
+        started.proc.interrupt().unwrap();
+        assert!(!gone.load(Ordering::Acquire));
+        // it ends at this line
+        started.proc.set_effort(Some("low")).unwrap();
+        while !matches!(rx.recv_timeout(Duration::from_secs(5)).unwrap().1, AgentEvent::Exited) {}
+        assert!(gone.load(Ordering::Acquire));
     }
 
     #[cfg(unix)]

@@ -41,6 +41,7 @@ use prompt::Prompt;
 pub(crate) mod activity;
 pub(crate) mod askpass;
 mod asks;
+mod auto_effort;
 pub(crate) mod browser_link;
 pub(crate) mod ci;
 pub(crate) mod close_screen;
@@ -169,6 +170,7 @@ pub(crate) enum Ev {
     Post(Posted),
     Agent(usize, AgentEvent),
     Forwarded(String, crate::runtime::forward::Card),
+    EffortClaimed(hub::Claimed),
     Report(hub::ReportWake),
     IdleTasks(u64),
     /// /restart's build ended: its error output if it failed.

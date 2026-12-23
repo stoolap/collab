@@ -852,7 +852,7 @@ impl App {
             Msg::SetEffort(i, e) => {
                 if i < self.agents.len()
                     && super::super::efforts_for(self.agents[i].harness).contains(&e.as_str())
-                    && self.agents[i].effort.as_deref().unwrap_or("default") != e
+                    && (self.agents[i].auto_effort || self.agents[i].effort.as_deref().unwrap_or("default") != e)
                 {
                     self.set_effort(i, &e);
                 }

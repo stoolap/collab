@@ -582,7 +582,7 @@ impl Session {
             read_msgs: db.prepare("SELECT id, author, kind, body FROM messages WHERE id > $1 ORDER BY id LIMIT $2")?,
             news_msgs: db.prepare("SELECT id, author, kind, body, step, whom FROM messages WHERE id > $1 ORDER BY id LIMIT $2")?,
             older_msgs: db.prepare("SELECT id, author, kind, body FROM messages WHERE id < $1 ORDER BY id DESC LIMIT $2")?,
-            recent_msgs: db.prepare("SELECT id, author, kind, body, at, actor, task, sha, step, whom FROM messages WHERE kind <> 'join' AND kind <> 'leave' AND kind <> 'shell' ORDER BY id DESC LIMIT $1")?,
+            recent_msgs: db.prepare("SELECT id, author, kind, body, at, actor, task, sha, step, whom FROM messages WHERE kind <> 'join' AND kind <> 'leave' AND kind <> 'shell' AND kind <> 'effort' ORDER BY id DESC LIMIT $1")?,
             last_msg: db.prepare("SELECT MAX(id) FROM messages")?,
             last_task: db.prepare("SELECT MAX(id) FROM tasks")?,
             open_leaves: db.prepare("SELECT COUNT(*) FROM tasks t WHERE t.status = 'open' AND NOT EXISTS (SELECT 1 FROM tasks p WHERE p.parent = t.id) AND NOT EXISTS (SELECT 1 FROM task_waits w WHERE w.task = t.id)")?,

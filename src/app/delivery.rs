@@ -177,6 +177,11 @@ impl App {
             self.surface.day_history.post(&p, chrono::Utc::now().timestamp_millis());
         }
         self.surface.web_tasks.get_mut().posted(&p);
+        // a claim, a return, a done or a new effort: before a wake below
+        // starts a turn
+        if p.about.task.is_some() || p.kind == "leave" {
+            self.sync_efforts();
+        }
         if matches!(p.about.step.as_deref(), Some("merge.ok" | "review.approve" | "review.back" | "drop.drop" | "drop.give" | "drop.reopen"))
             || p.about.step.as_deref().is_some_and(|step| {
                 matches!(step, "done.alone" | "check.alone") && crate::store::finished_without_commit(step, p.about.sha.as_deref().unwrap_or_default(), &p.body)
@@ -1059,6 +1064,7 @@ impl App {
         self.surface.web_tasks.get_mut().clear();
         self.tell_pays();
         self.tell_jobs();
+        self.sync_efforts();
     }
 
     /// Tells the hub how each member's turns are paid, for picking: called

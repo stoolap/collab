@@ -37,7 +37,9 @@ mod plan_delegation;
 mod polls;
 mod questions;
 pub use questions::QuestionWake;
+mod auto_effort;
 mod held_calls;
+pub(crate) use auto_effort::{AUTO_EFFORT, Claimed, auto_news};
 #[cfg(test)]
 pub(crate) use questions::saved_test_answer;
 mod idle_tasks;
@@ -122,6 +124,7 @@ pub struct Hub {
     pub(crate) personal_mcp: Arc<super::forward::State>,
     pub(crate) askpass: Arc<super::askpass::Askpass>,
     pub(crate) pairing: super::pairing::Asks,
+    auto_effort: auto_effort::State,
 }
 
 #[derive(Default)]
@@ -528,6 +531,7 @@ impl Hub {
             personal_mcp: Arc::default(),
             askpass: Arc::default(),
             pairing: Default::default(),
+            auto_effort: Default::default(),
         })
     }
 
@@ -1016,6 +1020,11 @@ impl Hub {
     pub fn board_for(&self, slot: usize, out: &mut String) -> stoolap::Result<()> {
         let mut board = String::new();
         self.board(&mut board)?;
+        let role = {
+            let st = self.lock();
+            role_of(&st.roles, &st.agents[slot].name)
+        };
+        self.mark_efforts(role, &mut board)?;
         let mut st = self.lock();
         let last = &mut st.agents[slot].board;
         if *last == board {

@@ -173,6 +173,7 @@ const WRAPPER: Features = Features {
     efforts: None,
     default_effort: None,
     speed: None,
+    effort_keeps_cache: None,
     catalog_ids: false,
 };
 
@@ -390,6 +391,10 @@ pub struct Features {
     pub default_effort: Option<&'static str>,
     /// None: its program has no speed mode.
     pub speed: Option<TakesSpeed>,
+    /// Whether an effort change keeps the prompt cache on a model (without
+    /// `prefix`), paid by the API or not: `/effort @name auto` works there.
+    /// None: on no model.
+    pub effort_keeps_cache: Option<fn(model: &str, api: bool) -> bool>,
     /// Its program lists its models as a picker opens: a typed id of its
     /// `prefix` is accepted as it is, and the usage line offers no
     /// `prefix…` to type.
@@ -665,6 +670,11 @@ pub trait Harness: Send {
     fn interrupt(&mut self) -> io::Result<()>;
     /// Writes a saved post into the current turn, if it can preserve its work.
     fn steer(&mut self, _post: i64, _text: &str) -> io::Result<bool> {
+        Ok(false)
+    }
+    /// Adds collab's own line to the current turn, for a program that takes
+    /// a new effort in a turn only with a message; whether it did.
+    fn note(&mut self, _text: &str) -> io::Result<bool> {
         Ok(false)
     }
     /// A provider refused a transfer after it received a Steer message.
