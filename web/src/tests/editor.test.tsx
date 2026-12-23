@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
 import { act, createEvent, fireEvent } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { parseRecording } from "../link/recording";
 import { mountTsp } from "../tsp";
@@ -411,6 +412,99 @@ test("browser shortcuts bypass the program while editing and Ctrl commands keep 
   } finally {
     view.done();
     mac.mockRestore();
+  }
+});
+
+function menuClipboard(box: HTMLElement, type: string) {
+  const event = new Event(type, { bubbles: true, cancelable: true, composed: true });
+  const setData = vi.fn();
+  Object.assign(event, { clipboardData: { setData } });
+  act(() => { box.dispatchEvent(event); });
+  return { canceled: event.defaultPrevented, setData };
+}
+
+test.each(["copy", "cut"])("the Edit menu can %s a drawn selection without filling the key box", command => {
+  const view = mount(["edit"], [{ id: "draft", k: "editor", p: { text: "abc" } }]);
+  try {
+    view.frame([["focus", "draft"]]);
+    const box = view.ime();
+    expect(menuClipboard(box, `before${command}`).canceled).toBe(false);
+    expect(menuClipboard(box, command).setData).not.toHaveBeenCalled();
+    expect(view.events()).toEqual([]);
+    expect(view.node("draft").querySelector(".cb-ed-text")?.textContent).toBe("abc");
+    view.key("ArrowLeft", { shiftKey: true });
+    view.key("ArrowLeft", { shiftKey: true });
+    expect(menuClipboard(box, `before${command}`).canceled).toBe(true);
+    const copied = menuClipboard(box, command);
+    expect(copied.canceled).toBe(true);
+    expect(copied.setData.mock.calls).toEqual([["text/plain", "bc"]]);
+    expect(view.events()).toEqual(command === "cut" ? [
+      { ev: "edit", id: "draft", from: 1, to: 3, text: "", cursor: 1, len: 3, sf: "s" },
+    ] : []);
+    expect(box.value).toBe("");
+  } finally {
+    view.done();
+  }
+});
+
+test.each(["copy", "cut"])("a %s event takes only dots from a secret", command => {
+  const view = mount(["edit"], [{ id: "token", k: "input", p: { text: "secret", secret: true } }]);
+  try {
+    view.frame([["focus", "token"]]);
+    const box = view.ime();
+    view.key("ArrowLeft", { shiftKey: true });
+    const copied = menuClipboard(box, command);
+    expect(copied.setData.mock.calls).toEqual([["text/plain", "•"]]);
+    expect(box.value).toBe("");
+  } finally {
+    view.done();
+  }
+});
+
+test("Copy and Cut leave native fields and page selections to the browser", () => {
+  const view = mount(["edit"], [{ id: "draft", k: "editor", p: { text: "abc" } }]);
+  try {
+    view.frame([["focus", "draft"]]);
+    view.key("ArrowLeft", { shiftKey: true });
+    const text = document.createElement("p");
+    text.textContent = "page text";
+    const field = document.createElement("textarea");
+    field.value = "native field";
+    view.shadow().querySelector(".cb-surface")!.append(text, field);
+    field.focus();
+    field.select();
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    document.getSelection()!.addRange(range);
+    for (const [target, commands] of [[field, ["copy", "cut"]], [text, ["copy"]]] as const) {
+      for (const command of commands) {
+        expect(menuClipboard(target, `before${command}`).canceled).toBe(false);
+        const copied = menuClipboard(target, command);
+        expect(copied.canceled).toBe(false);
+        expect(copied.setData).not.toHaveBeenCalled();
+      }
+    }
+    expect(view.events()).toEqual([]);
+  } finally {
+    document.getSelection()!.removeAllRanges();
+    view.done();
+  }
+});
+
+test.each(["c", "x"])("one Ctrl+%s writes the selection only once and cancels the browser shortcut", key => {
+  userEvent.setup();
+  const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  const view = mount(["edit"], [{ id: "draft", k: "editor", p: { text: "abc" } }]);
+  try {
+    view.frame([["focus", "draft"]]);
+    view.key("ArrowLeft", { shiftKey: true });
+    expect(view.key(key, { ctrlKey: true })).toBe(true);
+    expect(write.mock.calls).toEqual([["c"]]);
+    expect(view.events()).toHaveLength(key === "x" ? 1 : 0);
+    expect(view.ime().value).toBe("");
+  } finally {
+    view.done();
+    write.mockRestore();
   }
 });
 

@@ -259,10 +259,13 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
     store.typeAhead(node.id, { at: ahead?.at ?? model(store, node).cursor, text: (ahead?.text ?? "") + text });
   };
 
-  const copy = (node: Node, from: number, to: number) => {
+  const copyText = (node: Node, from: number, to: number) => {
     const text = model(store, node).text.slice(from, to);
     // A secret's selection copies its dots, never its text.
-    void navigator.clipboard?.writeText(secret(node) ? "•".repeat(text.length) : text).catch(() => undefined);
+    return secret(node) ? "•".repeat(text.length) : text;
+  };
+  const copy = (node: Node, from: number, to: number) => {
+    void navigator.clipboard?.writeText(copyText(node, from, to)).catch(() => undefined);
   };
 
   // A key that native editing takes; true when it was taken.
@@ -525,9 +528,24 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
   const leave = (e: DragEvent) => {
     if (!highlighted?.contains(e.relatedTarget as globalThis.Node | null)) highlight(null);
   };
+  const clipboardField = (e: Event) => {
+    const node = focused();
+    return e.target === own().activeElement && local(node) ? node : undefined;
+  };
+  const beforeCopy = (e: Event) => {
+    // WebKit enables its menu command when this event is canceled, even though the key box is empty.
+    const node = clipboardField(e);
+    if (node && selection(store, node)) e.preventDefault();
+  };
   const copied = (e: ClipboardEvent) => {
-    // A cut or copy of a hidden key box holds nothing: a secret's text never stays there.
-    if (isBox(e.target)) e.preventDefault();
+    if (!isBox(e.target) || e.defaultPrevented) return;
+    e.preventDefault();
+    const node = clipboardField(e);
+    const sel = node && selection(store, node);
+    if (!node || !sel || !e.clipboardData) return;
+    const from = Math.min(sel.anchor, sel.cursor), to = Math.max(sel.anchor, sel.cursor);
+    e.clipboardData.setData("text/plain", copyText(node, from, to));
+    if (e.type === "cut") edit(store, node, from, to);
   };
   // A press on the surface gives it the keys, unless it selected text of the page.
   const released = (e: PointerEvent) => {
@@ -546,16 +564,17 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
   ];
   if (store.files) listeners.push(["dragover", inside(over)], ["dragleave", inside(leave)], ["drop", inside(drop)]);
   for (const [type, listener] of listeners) top.addEventListener(type, listener);
-  const typing: [string, EventListener][] = [
+  const boxListeners: [string, EventListener][] = [
     ["beforeinput", beforeInput], ["input", inputted], ["compositionstart", start], ["compositionupdate", update as EventListener], ["compositionend", end as EventListener],
+    ["beforecopy", beforeCopy], ["beforecut", beforeCopy],
   ];
-  for (const box of [boxes.text, boxes.secret]) for (const [type, listener] of typing) box.addEventListener(type, listener);
+  for (const box of [boxes.text, boxes.secret]) for (const [type, listener] of boxListeners) box.addEventListener(type, listener);
   return {
     focus: keys,
     dispose() {
       highlight(null);
       for (const [type, listener] of listeners) top.removeEventListener(type, listener);
-      for (const box of [boxes.text, boxes.secret]) for (const [type, listener] of typing) box.removeEventListener(type, listener);
+      for (const box of [boxes.text, boxes.secret]) for (const [type, listener] of boxListeners) box.removeEventListener(type, listener);
     },
   };
 }
