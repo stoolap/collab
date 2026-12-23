@@ -487,8 +487,16 @@ fn the_row_shows_the_state_of_each_project_and_seven_tabs_fit() {
             "button-room",
             "(() => { const [tab, close, plus] = ['.tab[data-front]', '.tab[data-front] .tab-close', '#new-tab'].map(part => document.querySelector(part).getBoundingClientRect());
              return [tab.right - close.right, close.top - tab.top, tab.bottom - close.bottom].every(room => Math.abs(room - 7) < 0.1) && close.width === 18
-                && [plus.left - tab.right, plus.top - tab.top, tab.bottom - plus.bottom].every(room => Math.abs(room - 4) < 0.1) && plus.width === 24; })()",
+                && [plus.left - tab.right - 5, plus.top - tab.top, tab.bottom - plus.bottom].every(room => Math.abs(room - 4) < 0.1) && plus.width === 24; })()",
         );
+        // One line stands between the row and the plus, also when the last tab is in front or the row is cut.
+        // It is a border, because forced colors remove a gradient.
+        let end_line = "(() => { const end = document.getElementById('tabs-end'), line = end.getBoundingClientRect(), row = list.getBoundingClientRect();
+             const drawn = getComputedStyle(end);
+             return line.width === 1 && line.height === 16 && Math.abs(line.left - row.right - 4) < 0.1
+                && drawn.borderLeftWidth === '1px' && drawn.borderLeftStyle === 'solid' && drawn.borderLeftColor !== 'rgba(0, 0, 0, 0)'
+                && getComputedStyle(list.lastElementChild, '::after').content === 'none'; })()";
+        row_shows(app, "end-line-front", &format!("list.lastElementChild.hasAttribute('data-front') && {end_line}"));
         // The front tab's name has the room of the others.
         row_shows(
             app,
@@ -545,6 +553,7 @@ fn the_row_shows_the_state_of_each_project_and_seven_tabs_fit() {
                 fades(true, false)
             ),
         );
+        row_shows(app, "end-line-cut", end_line);
         // Neither the pointer nor a tab change moves anything in a row of the narrowest tabs.
         row(app)
             .eval(
@@ -561,6 +570,9 @@ fn the_row_shows_the_state_of_each_project_and_seven_tabs_fit() {
             "FRONT === 'a-longer-project-name-6' && [...document.querySelectorAll('.tab')].every(tab => tab.offsetWidth === 124 && tab.firstChild.offsetWidth === 92)
              && widths() === before",
         );
+        mouse(app, gtk::gdk::EventType::MotionNotify, 540.0);
+        row_shows(app, "end-line-hover", &format!("document.querySelector('.tab:last-child:not([data-front]):hover') && {end_line}"));
+        screenshot(&more[2], "tabs-end-hover", "true");
         tabs::hide(&website);
         row_shows(app, "six-tabs", "document.getElementById('all-tabs').textContent === '6'");
         press(app, "document.getElementById('all-tabs')");

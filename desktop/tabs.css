@@ -31,7 +31,10 @@
 #tabs:is([data-more-left], [data-more-right]) {
   mask-image: linear-gradient(90deg, transparent, #000 var(--left, 0px), #000 calc(100% - var(--right, 0px)), transparent);
 }
+/* A border draws each line: forced colors remove a gradient. They also show a transparent border, so a hidden line has no box. */
+.tab::after, #tabs-end { height: 16px; border-inline-start: 1px solid var(--divider); }
 .tab {
+  position: relative;
   display: flex;
   align-items: center;
   flex: 0 1 auto;
@@ -40,15 +43,18 @@
   /* The close button takes 32px of it. */
   min-width: 124px;
   height: var(--tab-height);
-  background: linear-gradient(var(--divider) 0 0) 100% 50% / 1px 16px no-repeat;
   color: var(--theme-muted);
 }
-/* The tab in front and the tab under the pointer have edges of their own. */
-.tab:hover, .tab:has(+ :is([data-front], :hover)) { --divider: transparent; }
+.tab::after { content: ""; position: absolute; inset: calc((var(--tab-height) - 16px) / 2) 0 auto auto; }
+/* The tab in front and the tab under the pointer have edges of their own. The last tab has the line before the plus. */
+.tab:is([data-front], :hover, :last-child, :has(+ :is([data-front], :hover)))::after { content: none; }
 #tabs:not([data-dragging]) .tab:not([data-front]):hover {
   border-radius: 8px 8px 0 0;
   background-color: var(--theme-hover-fill);
 }
+/* The line before the plus stays in each state of the last tab, and the fade of the row does not reach it. It has the same
+   room on both sides, so it does not look like the edge of a front tab. */
+#tabs-end { flex: none; margin: 0 0 calc((var(--tab-height) - 16px) / 2) 4px; }
 #tabs[data-dragging] .tab:not([data-front]) > [role="tab"]:hover { background: var(--theme-hover-fill); }
 .tab[data-front] {
   border-radius: 8px 8px 0 0;
@@ -58,7 +64,7 @@
 }
 /* The tab that the pointer holds lies over the others, and they make room for it. */
 .tab[data-dragged] { z-index: 1; }
-#tabs[data-dragging] .tab:not([data-dragged]) { --divider: inherit; }
+#tabs[data-dragging] .tab:not([data-dragged], [data-front])::after { content: ""; }
 @media (prefers-reduced-motion: no-preference) {
   #tabs[data-dragging] .tab:not([data-dragged]) { transition: transform .15s ease-out; }
 }
