@@ -418,7 +418,7 @@ impl Conn {
                 if claim {
                     return s.claim(a.id, &self.name, title).map(Ok);
                 }
-                if s.accept(a.id)? != accept {
+                if !store::task_criteria(&s.accept(a.id)?).eq(store::task_criteria(&accept)) {
                     return Ok(Err("Acceptance criteria changed during `done`. Read the new criteria and call `done` again.".to_owned()));
                 }
                 // read again in the write that finishes it, so a
@@ -528,7 +528,7 @@ impl Conn {
                             }
                         }
                         // what the reviewer checks it against
-                        for c in accept.lines() {
+                        for c in store::task_criteria(&accept) {
                             let _ = write!(b.scratch, "\n- accept: {c}");
                         }
                         parts_review(&self.hub, &self.root, a.id, &mut b.scratch).map_err(db)?;

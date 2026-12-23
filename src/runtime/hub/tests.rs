@@ -54,6 +54,50 @@ fn person_task_change_survives_restart_and_is_read_once() {
 }
 
 #[test]
+fn the_persons_effort_line_changes_only_the_effort_and_wakes_nobody() {
+    use PersonTaskChange::*;
+
+    let db = stoolap::Database::open_in_memory().unwrap();
+    crate::store::init_schema(&db).unwrap();
+    let hub = Hub::new(Session::new(db).unwrap()).unwrap();
+    hub.set_person("robin");
+    let (tx, posts) = std::sync::mpsc::channel();
+    hub.set_listener(tx);
+    hub.write(|s| s.add_task(1, "Parser", "ann", None, Some("one\ntwo"))).unwrap();
+    hub.write(|s| s.claim(1, "ann", &mut String::new())).unwrap();
+    let edit = |accept| hub.person_task_change(1, "robin", Edit { title: None, accept: Some(accept) }).unwrap();
+    let accept = || hub.read(|s| s.accept(1)).unwrap();
+
+    assert_eq!(edit("effort: high").unwrap(), "Edited task 1. Effort: default → high.");
+    assert_eq!(accept(), "effort: high\none\ntwo");
+    let post = posts.try_recv().unwrap();
+    assert_eq!(post.body, "@robin edited the effort of task 1.\nEffort: default → high\nOwner: @ann.");
+    assert_eq!((post.about.step.as_deref(), post.about.actor.as_deref(), post.mentions.len()), (Some("task.effort"), Some("robin"), 0));
+    assert!(edit("effort: max").unwrap_err().contains("Only the user can give a member `max`"));
+
+    // New criteria keep the effort. In the form, where the line shows, its absence removes it.
+    edit("three").unwrap();
+    assert_eq!(accept(), "effort: high\nthree");
+    let post = posts.try_recv().unwrap();
+    assert_eq!((post.about.step.as_deref(), &post.mentions[..]), (Some("task.accept"), &["ann".to_owned()][..]));
+    assert!(!post.body.contains("effort"), "{}", post.body);
+    let stored = accept();
+    let form = |accept| hub.person_task_change_from(1, "robin", Edit { title: Some("Lexer"), accept: Some(accept) }, (None, Some(&stored))).unwrap();
+    form("four").unwrap();
+    assert_eq!(accept(), "four");
+    let post = posts.try_recv().unwrap();
+    assert_eq!(post.body.lines().nth(1), Some("Effort: high → default"), "{}", post.body);
+
+    // In review only the effort can change.
+    hub.write(|s| s.done_as(1, "ann", Some("done"), Some("bob"), true, None, &mut String::new())).unwrap();
+    assert!(edit("five").unwrap_err().contains("review"));
+    edit("effort: low").unwrap();
+    assert_eq!(accept(), "effort: low\nfour");
+    hub.write(|s| s.review(1, true, "ok")).unwrap();
+    assert!(edit("effort: high").unwrap_err().contains("done"));
+}
+
+#[test]
 fn person_task_change_rolls_back_if_its_notice_does_not_save() {
     let db = stoolap::Database::open_in_memory().unwrap();
     crate::store::init_schema(&db).unwrap();

@@ -15,6 +15,7 @@
 use std::borrow::Cow;
 
 use super::*;
+use crate::store::{effort_change, take_effort, task_criteria, task_effort, with_effort};
 
 pub(crate) enum PersonTaskChange<'a> {
     Edit { title: Option<&'a str>, accept: Option<&'a str> },
@@ -94,8 +95,10 @@ impl Hub {
             Drop(_) => "drop",
             Reopen(_) => "reopen",
         };
-        if !person_task_actions(&status).contains(&verb) {
-            return Ok(Err(format!("Cannot {verb} task {id}: it is {status}.")));
+        let refused = || Ok(Err(format!("Cannot {verb} task {id}: it is {status}.")));
+        let allowed = person_task_actions(&status).contains(&verb);
+        if !allowed && !(status == "review" && matches!(change, Edit { accept: Some(_), .. })) {
+            return refused();
         }
         let notice = |step| About { whom: owner.clone(), ..About::of(person, Some(id), Some(step)) };
         let (kind, body, about, reply) = match change {
@@ -111,22 +114,47 @@ impl Hub {
                     Ok(title) => title.unwrap_or(Cow::Borrowed(&before)),
                     Err(reason) => return Ok(Err(reason.into())),
                 };
-                let accept = accept.unwrap_or(&old);
+                let old_effort = task_effort(&old);
+                let old_criteria: Vec<&str> = task_criteria(&old).collect();
+                let (criteria, effort) = match accept {
+                    None => (old_criteria.clone(), old_effort),
+                    Some(accept) => {
+                        let mut lines = accept.lines().collect();
+                        let given = match take_effort(&mut lines) {
+                            Ok(given) => given,
+                            Err(why) => return Ok(Err(why)),
+                        };
+                        // the form shows the line, so there its absence removes it
+                        let effort = given.unwrap_or(if base.1.is_some() { None } else { old_effort });
+                        let effort_only = given.is_some() && lines.is_empty() && base.1.is_none();
+                        (if effort_only { old_criteria.clone() } else { lines }, effort)
+                    }
+                };
                 let required = st.session.review_accept(id, &old)?;
-                if let Some(line) = required.lines().find(|line| !accept.lines().any(|a| a == *line)) {
+                if let Some(line) = required.lines().find(|line| !criteria.contains(line)) {
                     return Ok(Err(format!("Keep the review command in task {id}: {line}")));
                 }
-                let (step, field) = match (title != before, accept != old) {
+                let (step, field) = match (title != before, criteria != old_criteria) {
                     (true, true) => ("task.edit", "title and acceptance criteria"),
                     (true, false) => ("task.rename", "title"),
                     (false, true) => ("task.accept", "acceptance criteria"),
+                    (false, false) if effort != old_effort => ("task.effort", "effort"),
                     (false, false) => return Ok(Ok(format!("Task {id} is unchanged."))),
                 };
+                if !allowed && step != "task.effort" {
+                    return refused();
+                }
                 let mut body = format!("@{person} edited the {field} of task {id}");
                 if title == before {
                     body.push('.');
                 } else {
                     let _ = write!(body, ": {title}");
+                }
+                let mut reply = format!("Edited task {id}.");
+                if effort != old_effort {
+                    let change = effort_change(old_effort, effort);
+                    let _ = write!(body, "\n{change}");
+                    let _ = write!(reply, " {change}.");
                 }
                 if let Some(owner) = &owner {
                     let _ = write!(body, "\nOwner: @{owner}.");
@@ -134,15 +162,16 @@ impl Hub {
                 if title != before {
                     let _ = write!(body, "\nTitle before: {before}\nTitle after: {title}");
                 }
-                if accept != old {
-                    let _ = write!(body, "\nCriteria before:\n{}\nCriteria after:\n{}", empty(&old), empty(accept));
+                if criteria != old_criteria {
+                    let _ = write!(body, "\nCriteria before:\n{}\nCriteria after:\n{}", empty(&old_criteria.join("\n")), empty(&criteria.join("\n")));
                 }
-                let about = notice(step);
+                // an effort wakes nobody: the owner's work stays as it is
+                let about = if step == "task.effort" { About::of(person, Some(id), Some(step)) } else { notice(step) };
                 if self.is_stopping() {
                     return stopped();
                 }
-                st.session.post_task_edit(&title, accept, &required, st.next_msg, &body, &about)?;
-                ("task", body, about, format!("Edited task {id}."))
+                st.session.post_task_edit(&title, &with_effort(&criteria, effort), &required, st.next_msg, &body, &about)?;
+                ("task", body, about, reply)
             }
             Drop(reason) | Reopen(reason) => {
                 let reason = reason.trim();
@@ -177,7 +206,7 @@ impl Hub {
             }
         };
         st.board_ok = false;
-        self.publish_locked(st, SYSTEM, kind, &body, Some(person), owner.as_deref().filter(|o| *o != person), &about, false);
+        self.publish_locked(st, SYSTEM, kind, &body, Some(person), about.whom.as_deref().filter(|o| *o != person), &about, false);
         Ok(Ok(reply))
     }
 }

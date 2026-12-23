@@ -2362,6 +2362,93 @@ fn task_accept_edits_only_the_authors_open_claimed_or_scheduled_task() {
 }
 
 #[test]
+fn only_an_advisor_sets_a_tasks_effort_also_on_another_members_task() {
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = Paths::new(tmp.path().to_owned(), tmp.path().join("sock"));
+    let (hub, _server) = start(&paths).unwrap();
+    hub.set_roles(vec![("fay".into(), Role::Advisor), ("ann".into(), Role::Writer), ("bob".into(), Role::Reviewer)]);
+    let mut fay = Local::join(hub.clone(), &paths, "fay").unwrap();
+    let mut ann = Local::join(hub.clone(), &paths, "ann").unwrap();
+    let mut bob = Local::join(hub.clone(), &paths, "bob").unwrap();
+    let (tx, posts) = mpsc::channel();
+    hub.set_listener(tx);
+    let call = |local: &mut Local, name, args: serde_json::Value| {
+        local.call(name, Some(&RawValue::from_string(args.to_string()).unwrap()), "1", &AtomicBool::new(false))
+    };
+    let lines = |id, accept: &[&str]| serde_json::json!({"id": id, "accept": accept});
+    let accept = |id| hub.read(|s| s.accept(id)).unwrap();
+
+    // A writer sets none, neither as it adds its task nor later.
+    let (text, err) = call(&mut ann, "task", serde_json::json!({"title":"parser","accept":["one","effort: high"]}));
+    assert!(err && text.contains("Only an advisor or the user can set a task's effort. Remove the line `effort: high`."), "{text}");
+    assert!(!call(&mut ann, "task", serde_json::json!({"title":"parser","accept":["one","two"],"claim":true})).1);
+    let (text, err) = call(&mut ann, "task_accept", lines(1, &["effort: low"]));
+    assert!(err && text.contains("Only an advisor"), "{text}");
+
+    // An advisor sets it on the writer's task; the criteria stay and nobody is woken.
+    posts.try_iter().for_each(drop);
+    let (text, err) = call(&mut fay, "task_accept", lines(1, &["effort: high"]));
+    assert!(!err && text.contains("Changed the effort of task 1. Effort: default → high."), "{text}");
+    assert_eq!(accept(1), "effort: high\none\ntwo");
+    let post = posts.try_iter().find(|p| p.about.task == Some(1)).unwrap();
+    assert_eq!(post.body, "@fay changed the effort of task 1.\nEffort: default → high");
+    assert_eq!((post.about.step.as_deref(), post.about.actor.as_deref(), post.about.whom, post.mentions.len()), (Some("task.effort"), Some("fay"), None, 0));
+    let (text, err) = call(&mut fay, "task_accept", lines(1, &["effort: high"]));
+    assert!(!err && text.contains("The effort of task 1 is unchanged."), "{text}");
+    let (text, err) = call(&mut fay, "task_accept", lines(1, &["effort: high", "three"]));
+    assert!(err && text.contains("Only the author"), "{text}");
+
+    // Another member may not send the line alone, also when it changes nothing.
+    for local in [&mut ann, &mut bob] {
+        let (text, err) = call(local, "task_accept", lines(1, &["effort: high"]));
+        assert!(err && text.contains("Only an advisor"), "{text}");
+    }
+    let (text, err) = call(&mut ann, "task", serde_json::json!({"title":"other","accept":["effort: default"]}));
+    assert!(err && text.contains("Remove the line `effort: default`."), "{text}");
+
+    // The author's new criteria keep it, with the line and without it.
+    assert!(!call(&mut ann, "task_accept", lines(1, &["one"])).1);
+    assert_eq!(accept(1), "effort: high\none");
+    assert!(!call(&mut ann, "task_accept", lines(1, &["one", "three", "effort: high"])).1);
+    assert_eq!(accept(1), "effort: high\none\nthree");
+    let (text, err) = call(&mut ann, "task_accept", lines(1, &["effort: default"]));
+    assert!(err && text.contains("Only an advisor"), "{text}");
+
+    for bad in ["effort: max", "effort: huge", "effort:"] {
+        let (text, err) = call(&mut fay, "task_accept", lines(1, &[bad]));
+        assert!(err && text.contains("`low`, `medium`, `high` or `xhigh`") && text.contains("Only the user can give a member `max`"), "{text}");
+    }
+    for two in [["effort: low", "effort: high"], ["effort: high", "effort: high"]] {
+        let (text, err) = call(&mut fay, "task_accept", lines(1, &two));
+        assert!(err && text.contains("Use one `effort:` line"), "{text}");
+        let (text, err) = call(&mut fay, "task", serde_json::json!({"title":"other","accept":two}));
+        assert!(err && text.contains("Use one `effort:` line"), "{text}");
+    }
+    assert!(!call(&mut fay, "task_accept", serde_json::json!({"id":1,"add":["effort: medium"]})).1);
+    assert_eq!(accept(1), "effort: medium\none\nthree");
+
+    // Its line is no criterion for the reviewer; in review the effort can still change.
+    assert!(!call(&mut ann, "done", serde_json::json!({"id":1,"note":"ready","no_commit":true})).1);
+    let done = posts.try_iter().find(|p| p.kind == "done").unwrap();
+    assert!(done.body.contains("- accept: one") && !done.body.contains("effort"), "{}", done.body);
+    assert!(!call(&mut fay, "task_accept", lines(1, &["effort: xhigh"])).1);
+    assert_eq!(posts.try_iter().map(|p| p.mentions.len()).sum::<usize>(), 0);
+    let (text, err) = call(&mut bob, "review", serde_json::json!({"id":1,"approve":true,"note":"ok","checked":["read the result"]}));
+    assert!(!err, "{text}");
+    let (text, err) = call(&mut fay, "task_accept", lines(1, &["effort: low"]));
+    assert!(err && text.contains("Set the effort only on a task that is not closed"), "{text}");
+
+    // Its own task takes it at once, and `default` removes it with the criteria changed.
+    assert!(!call(&mut fay, "task", serde_json::json!({"title":"lexer","accept":["a","effort: low"]})).1);
+    assert_eq!(accept(2), "effort: low\na");
+    posts.try_iter().for_each(drop);
+    assert!(!call(&mut fay, "task_accept", lines(2, &["b", "effort: default"])).1);
+    assert_eq!(accept(2), "b");
+    let post = posts.try_iter().next().unwrap();
+    assert_eq!(post.body, "@fay changed acceptance criteria for task 2.\nEffort: low → default\nRemoved:\n- a\nAdded:\n- b");
+}
+
+#[test]
 fn task_accept_posts_only_the_changed_lines() {
     let tmp = tempfile::tempdir().unwrap();
     let paths = Paths::new(tmp.path().to_owned(), tmp.path().join("sock"));

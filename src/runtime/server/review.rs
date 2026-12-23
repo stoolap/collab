@@ -529,7 +529,7 @@ pub(super) fn parts_review(hub: &Hub, root: &Path, task: i64, out: &mut String) 
         let checked: Vec<&str> = approval.lines().filter_map(|l| l.strip_prefix("- checked: ")).collect();
         // the rest, as `query` reads it
         let more = if checked.is_empty() {
-            for c in p.accept.lines() {
+            for c in store::task_criteria(&p.accept) {
                 lines.push(format!("  not reviewed: {c}"));
             }
             format!("SELECT accept FROM tasks WHERE id = {}", p.id)

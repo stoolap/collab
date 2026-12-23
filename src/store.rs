@@ -50,6 +50,7 @@ pub(crate) mod questions;
 pub(crate) mod refusals;
 mod report;
 mod schema;
+mod task_effort;
 mod task_panel;
 mod tasks;
 pub(crate) use openai_migration::backup::BACKUP;
@@ -60,6 +61,7 @@ pub use report::{ReportBatch, ReportTask};
 #[cfg(test)]
 use schema::SCHEMA;
 pub use schema::{MESSAGES_WARN, create, init_schema, table_rows};
+pub(crate) use task_effort::{EFFORT_PREFIX, effort_change, effort_refused, take_effort, task_criteria, task_effort, with_effort};
 pub use task_panel::{PanelTask, PanelTaskDetail, PanelTaskEvent, PanelTaskStage, PanelTasks};
 pub(crate) use tasks::DeliveryCommands;
 pub(crate) use tasks::{IDLE_TASK_ADVISOR, IDLE_TASK_WAKE, PR_WAIT_CHANGE, PrObservation, TaskWait, WAIT_RELEASE, WAIT_REPLY, WaitTarget};

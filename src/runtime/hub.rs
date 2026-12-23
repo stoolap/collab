@@ -772,46 +772,83 @@ impl Hub {
     /// Replaces the author's criteria without removing a review command.
     #[cfg(test)]
     pub(super) fn task_accept(&self, id: i64, author: &str, accept: &str, stop: impl Fn() -> bool) -> stoolap::Result<Result<bool, String>> {
-        self.edit_task_accept(id, author, accept, false, stop)
+        let edit = self.edit_task_accept(id, author, accept.lines().collect(), false, stop)?;
+        Ok(edit.map(|reply| reply.starts_with("Changed")))
     }
 
-    pub(super) fn edit_task_accept(&self, id: i64, author: &str, accept: &str, add: bool, stop: impl Fn() -> bool) -> stoolap::Result<Result<bool, String>> {
+    /// The effort line alone changes only the effort. An advisor can set it on
+    /// any task that is not closed. Other lines without it keep the effort.
+    pub(super) fn edit_task_accept(
+        &self,
+        id: i64,
+        author: &str,
+        mut lines: Vec<&str>,
+        add: bool,
+        stop: impl Fn() -> bool,
+    ) -> stoolap::Result<Result<String, String>> {
+        use crate::store::{effort_change, effort_refused, take_effort, task_criteria, task_effort, with_effort};
         let stopped = || Ok(Err("The edit was stopped before it was saved.".into()));
+        let given = match take_effort(&mut lines) {
+            Ok(given) => given,
+            Err(why) => return Ok(Err(why)),
+        };
+        let effort_only = given.is_some() && lines.is_empty();
         let Some(mut st) = self.lock_until(&self.state, &stop) else { return stopped() };
         let Some((status, owner, ..)) = st.session.task(id)? else { return Ok(Err(format!("There is no task {id}."))) };
-        if st.session.author(id)? != author {
+        let stored = st.session.accept(id)?;
+        let old = task_effort(&stored);
+        let effort = given.unwrap_or(old);
+        // an author may send the stored line back among its criteria
+        if (effort_only || effort != old) && role_of(&st.roles, author) != Some(Role::Advisor) {
+            return Ok(Err(effort_refused(effort)));
+        }
+        if !effort_only && st.session.author(id)? != author {
             return Ok(Err(format!("Only the author of task {id} can change its acceptance criteria.")));
         }
-        if !matches!(status.as_str(), "open" | "claimed" | "scheduled") {
-            return Ok(Err(format!("Task {id} is {status}. Change criteria only on open, claimed or scheduled tasks.")));
+        let before: Vec<&str> = task_criteria(&stored).collect();
+        let lines: Vec<&str> =
+            if effort_only || add { before.iter().copied().chain(lines.into_iter().filter(|line| !before.contains(line))).collect() } else { lines };
+        let same = lines == before;
+        if !matches!(status.as_str(), "open" | "claimed" | "scheduled") && !(status == "review" && same && given.is_some()) {
+            return Ok(Err(if effort_only {
+                format!("Task {id} is {status}. Set the effort only on a task that is not closed.")
+            } else {
+                format!("Task {id} is {status}. Change criteria only on open, claimed or scheduled tasks.")
+            }));
         }
-        let before = st.session.accept(id)?;
-        let appended;
-        let accept = if add {
-            let mut lines: Vec<_> = before.lines().collect();
-            lines.extend(accept.lines().filter(|line| !before.lines().any(|old| old == *line)));
-            appended = lines.join("\n");
-            appended.as_str()
-        } else {
-            accept
-        };
-        let required = st.session.review_accept(id, &before)?;
-        if let Some(line) = required.lines().find(|line| !accept.lines().any(|a| a == *line)) {
+        let required = st.session.review_accept(id, &stored)?;
+        if let Some(line) = required.lines().find(|line| !lines.contains(line)) {
             return Ok(Err(format!("Keep the review command in task {id}: {line}")));
         }
-        if before == accept {
-            return Ok(Ok(false));
+        if same && effort == old {
+            return Ok(Ok(if effort_only {
+                format!("The effort of task {id} is unchanged.")
+            } else {
+                format!("Acceptance criteria for task {id} are unchanged.")
+            }));
         }
-        let mut body = format!("@{author} changed acceptance criteria for task {id}.");
-        task_edit::criteria_change(&mut body, &before, accept);
-        let about = About { whom: owner.clone(), ..About::of(author, Some(id), Some("task.accept")) };
+        let what = if same { format!("the effort of task {id}.") } else { format!("acceptance criteria for task {id}.") };
+        let mut body = format!("@{author} changed {what}");
+        let mut reply = format!("Changed {what}");
+        if effort != old {
+            let change = effort_change(old, effort);
+            let _ = write!(body, "\n{change}");
+            let _ = write!(reply, " {change}.");
+        }
+        // an effort wakes nobody: the owner's work stays as it is
+        let (step, whom) = if same { ("task.effort", None) } else { ("task.accept", owner) };
+        if !same {
+            task_edit::criteria_change(&mut body, &before.join("\n"), &lines.join("\n"));
+        }
+        let accept = with_effort(&lines, effort);
+        let about = About { whom: whom.clone(), ..About::of(author, Some(id), Some(step)) };
         if stop() || self.is_stopping() {
             return stopped();
         }
-        st.session.post_task_accept(id, accept, &required, st.next_msg, &body, &about)?;
+        st.session.post_task_accept(id, &accept, &required, st.next_msg, &body, &about)?;
         st.board_ok = false;
-        self.publish_locked(st, SYSTEM, "task", &body, Some(author), owner.as_deref().filter(|o| *o != author), &about, false);
-        Ok(Ok(true))
+        self.publish_locked(st, SYSTEM, "task", &body, Some(author), whom.as_deref().filter(|o| *o != author), &about, false);
+        Ok(Ok(reply))
     }
 
     pub(super) fn task_rename(&self, id: i64, author: &str, title: &str, stop: impl Fn() -> bool) -> stoolap::Result<Result<bool, String>> {

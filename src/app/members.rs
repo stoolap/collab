@@ -617,7 +617,7 @@ impl App {
         for h in &held {
             if h.owner == name && !h.review {
                 lines.push_str(&format!("\n- task {} is yours: {}", h.id, h.title));
-                for c in self.hub.write(|s| s.accept(h.id)).unwrap_or_default().lines() {
+                for c in crate::store::task_criteria(&self.hub.write(|s| s.accept(h.id)).unwrap_or_default()) {
                     lines.push_str(&format!("\n  - accept: {c}"));
                 }
             } else if h.owner == name {

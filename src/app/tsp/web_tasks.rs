@@ -102,6 +102,7 @@ fn history_verb(key: &str) -> Option<&'static str> {
         "task.edit" => "edited the title and acceptance criteria",
         "task.rename" => "edited the title",
         "task.accept" => "edited the acceptance criteria",
+        "task.effort" => "changed the effort",
         "task.due" => "opened the scheduled task",
         "task.idle.wake" => "offered the task to idle members",
         "task.idle.advisor" => "asked the advisor about the idle task",

@@ -39,7 +39,8 @@ fn accept_lines<'a>(lines: &'a [Cow<'_, str>]) -> Result<Vec<&'a str>, String> {
         if line.contains(['\r', '\n']) {
             return Err("An acceptance criterion must be one line.".into());
         }
-        if !accept.contains(&line) {
+        // take_effort refuses a second effort line, also the same one
+        if line.starts_with(store::EFFORT_PREFIX) || !accept.contains(&line) {
             accept.push(line);
         }
     }
@@ -550,7 +551,15 @@ impl Conn {
                         None => return Err(format!("there is no task {p}")),
                     }
                 }
-                let accept = accept_lines(&a.accept)?;
+                let mut accept = accept_lines(&a.accept)?;
+                let effort = store::take_effort(&mut accept)?;
+                if let Some(effort) = effort
+                    && self.hub.role(&self.name) != Some(Role::Advisor)
+                {
+                    return Err(store::effort_refused(effort));
+                }
+                let accept = store::with_effort(&accept, effort.flatten());
+                let accept: Vec<&str> = accept.lines().collect();
                 // scheduled: off the board until then, held for this member
                 // when it claims it
                 let due = match a.at.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
@@ -645,13 +654,8 @@ impl Conn {
                     (Some(_), Some(_)) => return Err("Use either accept or add, not both.".into()),
                     (None, None) => return Err("missing field: use accept or add".into()),
                 };
-                let accept = accept_lines(&lines)?.join("\n");
                 let cancelled = || stop.is_some_and(|s| s.load(Ordering::Acquire));
-                let _ = match self.hub.edit_task_accept(a.id, &self.name, &accept, add, cancelled).map_err(db)? {
-                    Ok(true) => write!(b.text, "Changed acceptance criteria for task {}.", a.id),
-                    Ok(false) => write!(b.text, "Acceptance criteria for task {} are unchanged.", a.id),
-                    Err(why) => return Err(why),
-                };
+                b.text.push_str(&self.hub.edit_task_accept(a.id, &self.name, accept_lines(&lines)?, add, cancelled).map_err(db)??);
                 Ok(Some(true))
             }
             "claim" | "done" => self.claim_or_done(call, stop, b),
