@@ -1272,6 +1272,9 @@ impl App {
         if self.surface.browser && shell && !readonly && !why_shown {
             ed = ed.prop("shellPrefix", super::super::commands::SHELL_PREFIX);
         }
+        if self.surface.kept_sends > 0 {
+            ed = ed.prop("kept", self.surface.kept_sends);
+        }
         if self.input.all() && !text.is_empty() {
             ed = ed.anchor(0usize);
         }

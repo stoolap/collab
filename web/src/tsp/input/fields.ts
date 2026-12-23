@@ -6,7 +6,7 @@ import type { Node } from "../../engine";
 import { byData } from "../common";
 import { placed, visibleHeight } from "../effects";
 import { clean, encode, paste } from "./keys";
-import type { FieldLocal, FieldValue, ViewStore } from "../store";
+import type { FieldEcho, FieldLocal, FieldValue, ViewStore } from "../store";
 
 export const isField = (node?: Node) => node?.kind === "editor" || node?.kind === "input";
 const str = (value: unknown) => typeof value === "string" ? value : "";
@@ -19,6 +19,9 @@ export function clamp(text: string, offset: unknown) {
   const at = Math.max(0, Math.min(text.length, Math.floor(offset)));
   return at > 0 && at < text.length && /[\udc00-\udfff]/.test(text[at]) && /[\ud800-\udbff]/.test(text[at - 1]) ? at - 1 : at;
 }
+
+/** How many sends the program counts that left a draft in the field. */
+export const keptCount = (node?: Node) => typeof node?.props.kept === "number" ? node.props.kept : 0;
 
 /** Native editing is on for a field of a program with `edit`, without a vim `mode`, not read-only. */
 export const native = (store: ViewStore, node?: Node): node is Node => isField(node) && store.program.features.has("edit") &&
@@ -34,7 +37,7 @@ const drawn = (node: Node): FieldValue => {
   return { text, cursor: clamp(text, node.props.cursor) };
 };
 
-function expect(store: ViewStore, node: Node, next: FieldValue) {
+function expect(store: ViewStore, node: Node, next: FieldEcho) {
   const previous = store.local(node.id).model;
   patch(store, node.id, { sel: undefined, model: { base: previous?.base ?? drawn(node), pending: [...(previous?.pending ?? []), next] } });
 }
@@ -375,13 +378,10 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
     if (isBox(target) && e.key === "Enter" && !e.metaKey && !e.ctrlKey && native(store, node) && besideSheet(node)) {
       if (e.shiftKey || e.altKey) return e.preventDefault(), typed("\n");
       // An empty composer's Enter goes to the program as a key: it opens the row picked in a side panel.
-      const { text, cursor } = model(store, node);
+      const { text } = model(store, node);
       if (text.trim() && send(store, node.id, text)) {
-        const prefix = str(node.props.shellPrefix);
-        if (prefix && text.startsWith(prefix) && !/\P{White_Space}/u.test(text.slice(prefix.length))) {
-          // The program keeps a shell draft with no command and places the caret at its end.
-          if (cursor !== text.length) expect(store, node, { text, cursor: text.length });
-        } else expect(store, node, { text: "", cursor: 0 });
+        // Only the program knows if it takes the text. When it keeps the draft, it changes the field's `kept`.
+        expect(store, node, { text: "", cursor: 0, sent: { text, kept: keptCount(node) } });
         e.preventDefault();
         if (returnsToEnd(store, node)) followEnd();
         return;

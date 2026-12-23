@@ -329,6 +329,21 @@ async function verifyShellDraft() {
   await key("t", 84, 2, "KeyT");
   await until("Tasks sits beside the composer", () => dom(`${root}.querySelector('[data-id="layer.board"]')?.hasAttribute('data-beside')`));
   await click(composer);
+  // A refused command stays: what is typed next joins it, with and without a wait for the refusal.
+  for (const command of ["/review", "/role"]) {
+    await type(command + " ");
+    await expectDraft(command + " ", false);
+    await key("Enter", 13);
+    await type("a");
+    await expectDraft(command + " a", false);
+    await key("Backspace", 8);
+    await expectDraft(command + " ", false);
+    await key("Enter", 13);
+    await delay(500);
+    await type("b");
+    await expectDraft(command + " b", false);
+    await clear();
+  }
   for (const [spaces, command] of [[" ", "printf shell-first"], ["   ", "printf shell-second"]]) {
     await type("$");
     if (spaces.length > 1) await type(spaces.slice(1));
@@ -342,6 +357,15 @@ async function verifyShellDraft() {
     await until("shell command ran", () => dom(`${root}.querySelector('[data-role="collab.view.shell.result"]')?.textContent.includes('Exit 0') &&
       ${root}.querySelector('[data-role="collab.view.shell.result"]')?.textContent.includes(${JSON.stringify(command)})`));
   }
+  // Both Enters go before the page can have a frame: the command still runs in the shell.
+  await type("$ ");
+  await expectDraft("$ ", true);
+  await Promise.all([key("Enter", 13), send("Input.insertText", { text: "printf shell-fast" }), key("Enter", 13)]);
+  await until("the fast shell command ran", () => dom(`${root}.querySelector('[data-role="collab.view.shell.result"]')?.textContent.includes('printf shell-fast')`));
+  await expectDraft("", false);
+  await type("z");
+  await expectDraft("z", false);
+  await clear();
 }
 
 const traffic = () => readFileSync(join(home, "web-smoke.events"), "utf8").trim().split("\n");

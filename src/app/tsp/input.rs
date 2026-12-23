@@ -21,6 +21,35 @@ use crate::app::decision::Decision;
 
 const STOP_RETURN_GRACE: Duration = Duration::from_millis(400);
 
+/// A draft that stayed after a send. Until the page has the frame that says
+/// so, it measures its edits on an empty composer. Sizes are in UTF-16.
+#[derive(Default)]
+pub(super) struct KeptDraft {
+    /// Where the page's text starts: the caret when the send ended.
+    at: usize,
+    /// The length of what the page typed there since.
+    typed: usize,
+    /// The draft with it. Any other text ends this state.
+    text: String,
+}
+
+impl KeptDraft {
+    /// Takes the text after an edit of what was typed.
+    fn follow(self, text: &str) -> Option<Self> {
+        let typed = (self.typed + utf16(text)).checked_sub(utf16(&self.text))?;
+        Some(Self { typed, text: text.to_owned(), ..self })
+    }
+
+    /// Whether a send has only what the page typed since.
+    fn typed_is(&self, sent: &str) -> bool {
+        self.typed == utf16(sent) && self.text.encode_utf16().skip(self.at).take(self.typed).eq(sent.encode_utf16())
+    }
+}
+
+fn utf16(text: &str) -> usize {
+    text.encode_utf16().count()
+}
+
 impl App {
     pub(super) fn reply_index(&self) -> Option<usize> {
         self.reading.filter(|&i| matches!(self.panel, Some((Panel::Inbox, _))) && i < self.entries.len())
@@ -64,6 +93,9 @@ impl App {
         if self.inbox_review_open() {
             return;
         }
+        // The page did not know yet that the draft before it stayed: both go, as the composer has them.
+        let kept = self.surface.kept_draft.take().filter(|kept| kept.text == self.input.text());
+        let text = text.map(|sent| kept.filter(|kept| kept.typed_is(&sent)).map_or(sent, |kept| kept.text));
         if text.as_deref().is_some_and(Provider::is_return_address) {
             self.error(crate::harness::sign_in::CLOSED_ADDRESS.into());
             return;
@@ -107,6 +139,26 @@ impl App {
         if !self.input.is_empty() {
             self.submit_input_to(false, watched);
         }
+    }
+
+    /// After a send from the Web composer: tells the page when a draft is still in it.
+    fn note_kept_draft(&mut self) {
+        let kept = !self.input.is_empty() && self.noting.is_none() && self.editor_focus() == EDITOR;
+        self.surface.kept_draft =
+            kept.then(|| KeptDraft { at: utf16(&self.input.text()[..self.input.cursor()]), typed: 0, text: self.input.text().to_owned() });
+        self.surface.kept_sends += u32::from(kept);
+    }
+
+    /// Where in the draft an edit goes that the page measured on `len` units
+    /// of text: at its own offsets, or in what was typed on a kept draft.
+    /// None if the text has changed since.
+    fn edit_offset(&mut self, len: usize) -> Option<usize> {
+        if len == utf16(self.input.text()) {
+            self.surface.kept_draft = None;
+            return Some(0);
+        }
+        self.surface.kept_draft = self.surface.kept_draft.take().filter(|kept| kept.text == self.input.text());
+        self.surface.kept_draft.as_ref().filter(|kept| kept.typed == len).map(|kept| kept.at)
     }
 
     /// The leading address, its member (none for @all), and the length to clear.
@@ -509,22 +561,24 @@ impl App {
                     self.error(crate::harness::sign_in::CLOSED_ADDRESS.into());
                     return fx;
                 }
-                if len == self.input.text().encode_utf16().count() {
+                if let Some(at) = self.edit_offset(len) {
+                    let (from, to, cursor) = (from + at, to + at, cursor + at);
                     if self.surface.browser && text.len() >= 33 && self.commands.is_attachment(std::path::Path::new(&text)) {
                         // A space after each mark keeps the next image apart from it.
                         let mark = self.mark_image(&text) + " ";
-                        self.input.edit(from, to, &mark, from + mark.encode_utf16().count());
-                        return fx;
+                        self.input.edit(from, to, &mark, from + utf16(&mark));
+                    } else {
+                        // a Backspace into a reference ("pr://1364") takes it whole
+                        let (from, to, cursor) = match text.is_empty() {
+                            true => {
+                                let (f, t) = super::super::refs::whole(self.input.text(), from, to);
+                                (f, t, f)
+                            }
+                            false => (from, to, cursor),
+                        };
+                        self.input.edit(from, to, &text, cursor);
                     }
-                    // a Backspace into a reference ("pr://1364") takes it whole
-                    let (from, to, cursor) = match text.is_empty() {
-                        true => {
-                            let (f, t) = super::super::refs::whole(self.input.text(), from, to);
-                            (f, t, f)
-                        }
-                        false => (from, to, cursor),
-                    };
-                    self.input.edit(from, to, &text, cursor);
+                    self.surface.kept_draft = self.surface.kept_draft.take().and_then(|kept| kept.follow(self.input.text()));
                 }
             }
             Msg::WhyEdit(from, to, text, cursor, len) => {
@@ -1546,7 +1600,11 @@ impl App {
                 if matches!(&event, Event::Edit(e) if e.id == REPLY) || matches!(&event, Event::Send(s) if s.id == REPLY) {
                     self.surface.returned = false;
                 }
+                let sent = matches!(m, Msg::ComposerSend(..));
                 effect = self.on_msg(m);
+                if sent && self.surface.browser {
+                    self.note_kept_draft();
+                }
             }
             Input::Clipboard(_) => {}
         }

@@ -459,6 +459,86 @@ test("the composer takes typed text as an edit only while the surface shows it b
   view.done();
 });
 
+function besideComposer(props: Record<string, unknown>) {
+  const view = mount();
+  view.frame([
+    ["add", "dock", "s", null, { id: "dock", k: "col", c: [{ id: "ed", k: "editor", p: { sendable: true, ...props } }] }],
+    ["add", "layer", "s", null, { id: "layer", k: "col", c: [{ id: "panel", k: "overlay", p: { side: "right", head: "Tasks" } }] }],
+    ["focus", "ed"],
+  ]);
+  view.shadow().querySelector<HTMLElement>(".cb-surface")!.dataset.sheet = "beside";
+  const edits = () => view.events().filter(event => event.ev === "edit").map(({ from, to, text, cursor, len }) => [from, to, text, cursor, len]);
+  return { ...view, edits };
+}
+
+test("a send the program did not take leaves the draft, and the next edits are measured on it", () => {
+  const view = besideComposer({ text: "/review", cursor: 7 });
+  view.key("Enter");
+  expect(view.events()).toEqual([expect.objectContaining({ ev: "send", id: "ed", text: "/review" })]);
+  view.frame([["set", "ed", { kept: 1 }]]);
+  view.type(" 3");
+  expect(view.edits()).toEqual([[7, 7, " ", 8, 7], [8, 8, "3", 9, 8]]);
+  // A second refusal of the same draft counts again.
+  view.frame([["set", "ed", { text: "/review 3", cursor: 9 }]]);
+  view.key("Enter");
+  view.frame([["set", "ed", { kept: 2 }]]);
+  view.key("Backspace");
+  expect(view.edits().at(-1)).toEqual([8, 9, "", 8, 9]);
+  view.done();
+});
+
+test("text typed before the refusal arrives joins the kept draft, however the frames group it", () => {
+  for (const together of [false, true]) {
+    const view = besideComposer({ text: "/review", cursor: 7 });
+    view.key("Enter");
+    view.type("ab");
+    expect(view.edits()).toEqual([[0, 0, "a", 1, 0], [1, 1, "b", 2, 1]]);
+    view.frame([["set", "ed", together ? { kept: 1, text: "/reviewa", cursor: 8 } : { kept: 1 }]]);
+    view.type("c");
+    expect(view.edits().at(-1)).toEqual([9, 9, "c", 10, 9]);
+    view.frame([["set", "ed", { text: "/reviewabc", cursor: 10 }]]);
+    view.type("d");
+    expect(view.edits().at(-1)).toEqual([10, 10, "d", 11, 10]);
+    view.done();
+  }
+});
+
+test("two sends before a frame keep the page in step, whichever of them the program did not take", () => {
+  const cases: [string, Record<string, unknown>[], string][] = [
+    ["the first, its frame alone", [{ kept: 1 }], "$ pwd"],
+    ["the first, then the joined text goes through", [{ kept: 1 }, { text: "", cursor: 0 }], ""],
+    ["the first, both in one frame", [{ kept: 1, text: "", cursor: 0 }], ""],
+    ["the second", [{ kept: 1, text: "pwd", cursor: 3 }], "pwd"],
+    ["both, in one frame", [{ kept: 2, text: "$ pwd", cursor: 5 }], "$ pwd"],
+    ["both, in two frames", [{ kept: 1 }, { kept: 2, text: "$ pwd", cursor: 5 }], "$ pwd"],
+  ];
+  for (const [name, frames, draft] of cases) {
+    const view = besideComposer({ text: "$ ", cursor: 2 });
+    view.key("Enter");
+    view.type("pwd");
+    view.key("Enter");
+    expect(view.events().filter(event => event.ev === "send").map(event => event.text)).toEqual(["$ ", "pwd"]);
+    for (const frame of frames) view.frame([["set", "ed", frame]]);
+    // After the first frame alone, the second send still counts as taken.
+    const at = name === "the first, its frame alone" ? 0 : draft.length;
+    view.type("x");
+    expect(view.edits().at(-1), name).toEqual([at, at, "x", at + 1, at]);
+    view.done();
+  }
+});
+
+test("a send that goes through clears the draft before its frame, without a count or with an earlier one", () => {
+  for (const earlier of [{}, { kept: 3 }]) {
+    const view = besideComposer({ text: "hello", cursor: 5, ...earlier });
+    view.key("Enter");
+    view.type("a");
+    view.frame([["set", "ed", { text: "", cursor: 0 }]]);
+    view.type("b");
+    expect(view.edits()).toEqual([[0, 0, "a", 1, 0], [1, 1, "b", 2, 1]]);
+    view.done();
+  }
+});
+
 function fileEdits(fields: unknown[] = []) {
   const add = vi.fn<(target: FileTarget, files: readonly File[]) => void>();
   const view = mount(["edit"], fields, { files: { accepts: () => true, add, wait: () => false } });

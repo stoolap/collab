@@ -150,6 +150,11 @@ pub(crate) struct ScreenState {
     /// in its reply, the keys Tern still sends to the main editor go into
     /// the reply, and that editor's Enter sends nothing (#26533).
     returned: bool,
+    /// How many sends of the Web composer left a draft in it. The page takes
+    /// each send for an empty composer until this number changes.
+    kept_sends: u32,
+    /// The draft the last of them left, until the page edits it as it stands.
+    kept_draft: Option<input::KeptDraft>,
     /// The serial of the conversation opened on an unread message. While it
     /// stays open, Tern is told collab still waits, so the window Tern
     /// brought to the middle stays (#22912). None once the person replies

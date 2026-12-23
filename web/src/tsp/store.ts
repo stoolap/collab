@@ -1,6 +1,6 @@
 import { type Delta, type Node, type Surface } from "../engine";
 import type { EventBody, NodeView, Renderers, Roles } from "./common";
-import { clamp, masked, type FieldFiles, type FieldName, type KeyBoxes } from "./input/fields";
+import { clamp, keptCount, masked, type FieldFiles, type FieldName, type KeyBoxes } from "./input/fields";
 import { Controls } from "./input/form";
 import type { KeyModes } from "./input/keys";
 import { TrayKeys } from "./input/tray-keys";
@@ -22,13 +22,16 @@ export interface Program {
 }
 
 export type FieldValue = { readonly text: string; readonly cursor: number };
+/** A value a field should echo. The empty one a send expects holds the sent text and the field's `kept` then. */
+export type FieldEcho = FieldValue & { readonly sent?: { readonly text: string; readonly kept: number } };
+interface FieldModel { readonly base: FieldValue; readonly pending: readonly FieldEcho[] }
 /** A field's state that only the view keeps. Offsets are UTF-16, in the text the program will hold. */
 export interface FieldLocal {
   readonly focused?: boolean;
   /** The native selection, drawn instead of `cursor` and `anchor` while the text is `source`. */
   readonly sel?: { anchor: number; cursor: number; source: string };
   /** The last drawn value and the expected echoes of edits or a send, in order. */
-  readonly model?: { readonly base: FieldValue; readonly pending: readonly FieldValue[] };
+  readonly model?: FieldModel;
   /** Text typed at `at`, drawn until a frame shows it; `secret` is the field's when it was typed. */
   readonly ahead?: { at: number; text: string; secret: boolean };
   readonly preedit?: string;
@@ -47,6 +50,28 @@ export interface FieldDom {
 const none: FieldLocal = {};
 const formEvents = new Set(["action", "select", "activate", "change"]);
 const text = (node?: Node) => typeof node?.props.text === "string" ? node.props.text : "";
+
+/**
+ * The model once the program counts more refused sends than a pending send knew. A refused text stays,
+ * and what was typed since joins its end, also in the next send. The count does not say which send it was:
+ * the one whose texts hold the drawn value, else the first.
+ */
+function afterRefusal(model: FieldModel, kept: number, matches: (field: FieldValue) => boolean): FieldModel {
+  let first: FieldModel | undefined;
+  for (const [at, { sent }] of model.pending.entries()) {
+    if (!sent || sent.kept >= kept) continue;
+    const { text } = sent, rest = model.pending.slice(at + 1), next = rest.findIndex(field => field.sent);
+    const pending = rest.map((field, i): FieldEcho => {
+      if (field.sent) return { ...field, sent: { text: i === next ? text + field.sent.text : field.sent.text, kept: sent.kept + 1 } };
+      return next < 0 || i < next ? { text: text + field.text, cursor: text.length + field.cursor } : field;
+    });
+    const found = afterRefusal({ base: { text, cursor: text.length }, pending }, kept, matches);
+    if (matches(found.base) || found.pending.some(matches)) return found;
+    first ??= found;
+  }
+  return first ?? model;
+}
+
 // Text typed ahead goes this long after the first frame since the last key, if no frame shows it.
 export const aheadMs = 5000;
 
@@ -198,7 +223,7 @@ export class ViewStore {
   }
 
   #reconcileField(id: string, node: Node | undefined, local: FieldLocal) {
-    const { model } = local;
+    let { model } = local;
     if (!model) return;
     if (node?.props.readonly === true || node?.props.secret === true) {
       this.#local.set(id, { ...local, model: undefined });
@@ -206,6 +231,11 @@ export class ViewStore {
     }
     const value = text(node), cursor = clamp(value, node?.props.cursor);
     const matches = (field: FieldValue) => field.text === value && field.cursor === cursor;
+    const refused = afterRefusal(model, keptCount(node), matches);
+    if (refused !== model) {
+      model = refused;
+      this.#local.set(id, { ...local, model: model.pending.length ? model : undefined });
+    }
     if (matches(model.base)) return;
     // A repeated value can be the first echo, with later edits still in flight.
     const echoed = model.pending.findIndex(matches);

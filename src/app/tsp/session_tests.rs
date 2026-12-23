@@ -449,6 +449,55 @@ fn edits_to_the_main_editor_of_a_returned_reply_keep_their_selection() {
     assert_eq!(app.input.text(), "ak");
 }
 
+/// The Web page takes a send for an empty composer until `kept` says that the
+/// draft stayed: what is typed before that frame goes to the draft's end, once.
+#[test]
+fn edits_typed_before_the_page_knows_its_send_was_refused_join_the_kept_draft() {
+    use serde_json::json;
+    let edit = |from: usize, to: usize, text: &str, len: usize| json!({"ev":"edit","sf":"s1","id":EDITOR,"from":from,"to":to,"text":text,"cursor":from + text.encode_utf16().count(),"len":len});
+    let send = |text: &str| json!({"ev":"send","sf":"s1","id":EDITOR,"text":text});
+    let after = |browser: bool, events: Script| {
+        let mut app = conversation();
+        app.tern = true;
+        app.surface.browser = browser;
+        let output = run(&mut app, true, events).concat();
+        (app.input.text().to_owned(), app.input.cursor(), output)
+    };
+    let backspace = || json!("\u{7f}");
+    let cases: [(&str, Script, &str); 9] = [
+        ("two letters and a deletion", vec![send("/review"), edit(0, 0, "a", 0), edit(1, 1, "b", 1), edit(1, 2, "", 2)], "/reviewa"),
+        ("a wide letter, then one after it", vec![send("/review 🧪"), edit(0, 0, "😀", 0), edit(2, 2, "x", 2)], "/review 🧪😀x"),
+        ("then edits of the page that has the frame", vec![send("/review"), edit(0, 0, "a", 0), edit(8, 8, "b", 8), edit(9, 9, "c", 9)], "/reviewabc"),
+        ("a normal edit ends it", vec![send("/review"), edit(7, 7, " ", 7), edit(0, 0, "x", 0)], "/review "),
+        ("a draft changed by a key ends it", vec![send("/review"), backspace(), edit(0, 0, "x", 0)], "/revie"),
+        ("the kept draft of a member command", vec![send("/role"), edit(0, 0, " ", 0)], "/role "),
+        ("the kept draft of a skill with no such member", vec![send("/some-skill @nobody"), edit(0, 0, "!", 0)], "/some-skill @nobody!"),
+        ("a shell prefix alone", vec![send("$   "), edit(0, 0, "l", 0), edit(1, 1, "s", 1)], "$   ls"),
+        ("a send that goes through", vec![send("/review"), send("hello"), edit(0, 0, "a", 0), edit(1, 1, "b", 1)], "ab"),
+    ];
+    for (name, events, text) in cases {
+        let (draft, cursor, output) = after(true, events);
+        assert_eq!((draft.as_str(), cursor), (text, text.len()), "{name}");
+        assert!(output.contains(r#""kept":1"#), "{name}");
+    }
+    let (draft, _, output) = after(true, vec![send("/review"), send("/review")]);
+    assert_eq!(draft, "/review");
+    assert!(output.contains(r#""kept":2"#), "each refusal is a new count");
+    let (draft, _, output) = after(true, vec![send("/review"), edit(0, 0, " x", 0), send(" x"), edit(0, 0, "y", 0)]);
+    assert_eq!(draft, "/review xy", "a second send takes the draft that it joined, and can stay too");
+    assert!(output.contains(r#""kept":2"#));
+    let mut app = conversation();
+    app.tern = true;
+    app.surface.browser = true;
+    run(&mut app, true, vec![send("$ "), edit(0, 0, "tru", 0), edit(3, 3, "e", 3), send("true"), edit(0, 0, "a", 0)]);
+    assert_eq!(app.input.text(), "a");
+    let last = app.entries.last().unwrap();
+    assert!(matches!(last.kind, Kind::Tool(_)) && last.text == "Bash true", "a shell command, not a message to the group: {}", last.text);
+    let (draft, _, output) = after(false, vec![send("/review"), edit(0, 0, "x", 0)]);
+    assert_eq!(draft, "/review", "Tern measures on the text it has");
+    assert!(!output.contains(r#""kept""#), "Tern gets no count");
+}
+
 /// A question to the person comes 5 s in, while tests/tern-returned-reply.sh
 /// shows another tab; back on this one, its reply has the keys (#26518).
 /// The project check card open on an empty command over a draft of the
