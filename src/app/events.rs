@@ -56,6 +56,9 @@ impl App {
         if let Ev::ProjectCheck(reply) = ev {
             return self.project_check_reply(reply);
         }
+        if let Ev::Runs(timed) = ev {
+            return self.runs_changed(timed);
+        }
         if let Ev::JobOutput(ref r, begun, ref got) = ev
             && (!self.job_output_is_live(r, begun) || self.job_readouts.get(r) == Some(got))
         {
@@ -192,7 +195,14 @@ impl App {
                 (c.refs, c.read_at, c.reading) = (read, Some(std::time::Instant::now()), false);
             }
             // read again while the shell waits on it; a shell ended leaves
-            Ev::Run(r, args, jobs) => {
+            Ev::Runs(timed) => {
+                self.runs_changed(timed);
+            }
+            Ev::Run(r, args, mut answer) => {
+                if self.run_answer(&r, &args, &mut answer) {
+                    return;
+                }
+                let jobs = answer.map(|(jobs, _)| jobs);
                 let waits = self.agents.iter().any(|a| a.jobs.iter().any(|j| format!("{}/{}", a.name, j.id) == r));
                 if !waits {
                     self.watched.remove(&r);
@@ -201,7 +211,7 @@ impl App {
                 if jobs.is_some() {
                     self.watched.insert(r.clone(), jobs);
                 }
-                self.read_run(r, args, RUN_EVERY);
+                self.read_run(r, args, RUN_EVERY, None);
             }
             Ev::JobOutput(r, begun, got) => {
                 if let Some((member, job)) = self.job_output_indices(&r, begun) {

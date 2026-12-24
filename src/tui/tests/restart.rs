@@ -56,14 +56,7 @@ fn idle_tasks_reach_a_member_after_the_last_background_job_ends() {
     app.hub.write(|s| s.add_task(1, "Writer task", "alice", None, None)).unwrap();
     app.hub.post(SYSTEM, "task", "Alice added task 1.").unwrap();
     app.handle(Ev::Post(post_rx.try_recv().unwrap()));
-    app.agents[0].jobs.push(member_types::Job {
-        id: "job".into(),
-        what: "Work".into(),
-        source: None,
-        web_log: String::new(),
-        since: Instant::now(),
-        show_progress: false,
-    });
+    app.agents[0].jobs.push(member_types::Job::new("job".into(), "Work".into()));
     app.prepare_report(false);
     assert!(rx.try_recv().is_err());
 

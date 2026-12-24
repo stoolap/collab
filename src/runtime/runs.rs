@@ -12,8 +12,11 @@
 //! `Report` names.
 
 use std::io::{self, BufRead, Read};
-use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
@@ -128,23 +131,91 @@ pub fn valid_repo(repo: &str) -> bool {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Run {
+    /// Given by `Runs`, from 1.
+    pub id: u64,
     pub report: Report,
     /// The session of the shell call that started it, as the kernel says it:
     /// all programs of one call are in it, also those `timeout` puts in a
     /// group of their own.
     pub session: u32,
+    /// When that session's leader, the call's shell, started.
+    started: Option<i64>,
+    /// The device and inode of the file that takes the shell's own output.
+    pub log: Option<(u64, u64)>,
+    /// Where a CI call without a repository's name works. Memory only.
+    pub folder: Option<PathBuf>,
+    pub since: Instant,
     pub progress: Option<Progress>,
+    /// Its CI run has ended: the calls that still ask for it open no view.
+    pub over: bool,
+}
+
+/// What a CI call asks for. A run's number is the only one on GitHub; a pull
+/// request's is its repository's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ci {
+    pub pull_request: bool,
+    pub number: u64,
+    place: Option<(Option<String>, Option<PathBuf>)>,
+}
+
+impl Run {
+    /// The run that process `peer` reports; none for a CI run whose shell
+    /// has ended or whose place collab cannot tell.
+    pub(crate) fn of(report: Report, peer: u32) -> Option<Self> {
+        let session = proc::session_of(peer)?;
+        let started = proc::started_at(session);
+        let log = proc::stdout_file(session);
+        let folder = (report.run.is_ci() && report.repo.is_none()).then(|| proc::folder_of(peer)).flatten();
+        let mut run = Self { id: 0, report, session, started, log, folder, since: Instant::now(), progress: None, over: false };
+        if !run.shell_lives() {
+            // The number of an ended process can be another's by now.
+            run.log = None;
+            return (!run.report.run.is_ci()).then_some(run);
+        }
+        (!run.report.run.is_ci() || run.report.repo.is_some() || run.folder.is_some()).then_some(run)
+    }
+
+    fn shell_lives(&self) -> bool {
+        self.started.is_some() && proc::started_at(self.session) == self.started
+    }
+
+    pub fn ci(&self) -> Option<Ci> {
+        let pull_request = self.report.run == What::GhPrChecks;
+        let number = self.report.number.filter(|_| self.report.run.is_ci())?;
+        Some(Ci { pull_request, number, place: pull_request.then(|| (self.report.repo.clone(), self.folder.clone())) })
+    }
+
+    /// The tool, its subcommand and the fields that `Report` checks.
+    pub fn label(&self) -> String {
+        let Report { run, package, number, .. } = &self.report;
+        let name = match run {
+            What::GhRunWatch | What::GhRunView => "gh run".into(),
+            run => serde_json::to_value(run).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default(),
+        };
+        match (package, number) {
+            (Some(package), _) => format!("{name} -p {package}"),
+            (None, Some(number)) => format!("{name} {number}"),
+            (None, None) => name,
+        }
+    }
 }
 
 /// The group's runs, the oldest first. A CI entry stays after its `gh` call
-/// has ended, until the same call comes again or newer ones need its place.
+/// has ended, until the shell that called it ends or newer ones need its
+/// place.
 #[derive(Default)]
-pub struct Runs(Mutex<State>);
+pub struct Runs {
+    state: Mutex<State>,
+    screen: OnceLock<Sender<()>>,
+    /// The screen was told of a change that it has not read.
+    told: AtomicBool,
+}
 
 #[derive(Default)]
 struct State {
     last: u64,
-    kept: Vec<(u64, Run)>,
+    kept: Vec<Run>,
 }
 
 /// A run whose connection is open.
@@ -155,39 +226,77 @@ struct Open<'a> {
 
 impl Drop for Open<'_> {
     fn drop(&mut self) {
-        self.runs.state().kept.retain(|(id, _)| *id != self.id);
+        self.runs.end(self.id);
     }
 }
 
 impl Runs {
     fn state(&self) -> MutexGuard<'_, State> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Sends one `()` for all the changes since the last `list`.
+    pub fn set_screen(&self, tx: Sender<()>) {
+        let _ = self.screen.set(tx);
+    }
+
+    fn tell(&self) {
+        if let Some(tx) = self.screen.get()
+            && !self.told.swap(true, Ordering::AcqRel)
+        {
+            let _ = tx.send(());
+        }
+    }
+
+    /// The runs now, without the CI entries whose shell has ended.
     pub fn list(&self) -> Vec<Run> {
-        self.state().kept.iter().map(|(_, run)| run.clone()).collect()
+        self.told.store(false, Ordering::Release);
+        let mut state = self.state();
+        state.kept.retain(|run| !run.report.run.is_ci() || run.shell_lives());
+        state.kept.clone()
     }
 
     /// Keeps `run`; none when only open runs are kept and there is no room.
-    fn keep(&self, run: Run) -> Option<u64> {
+    /// A CI run that its shell asked for before is the entry it was.
+    pub(crate) fn keep(&self, mut run: Run) -> Option<u64> {
         let mut state = self.state();
-        if run.report.run.is_ci() {
-            state.kept.retain(|(_, old)| (old.session, &old.report) != (run.session, &run.report));
+        if let Some(ci) = run.ci() {
+            let same =
+                |old: &&Run| (old.session, old.started, &old.report.member) == (run.session, run.started, &run.report.member) && old.ci().as_ref() == Some(&ci);
+            if let Some(old) = state.kept.iter().find(same) {
+                return Some(old.id);
+            }
         }
         if state.kept.len() >= KEPT {
-            let oldest = state.kept.iter().position(|(_, old)| old.report.run.is_ci())?;
+            let oldest = state.kept.iter().position(|old| old.report.run.is_ci())?;
             state.kept.remove(oldest);
         }
         state.last += 1;
+        run.id = state.last;
+        state.kept.push(run);
         let id = state.last;
-        state.kept.push((id, run));
+        drop(state);
+        self.tell();
         Some(id)
     }
 
-    fn progress(&self, id: u64, progress: Progress) {
-        if let Some((_, run)) = self.state().kept.iter_mut().find(|(kept, _)| *kept == id) {
+    /// The CI run `ci` that `member`'s shells ask for has ended.
+    pub fn end_ci(&self, member: &str, ci: &Ci) {
+        for run in self.state().kept.iter_mut().filter(|run| run.report.member == member && run.ci().as_ref() == Some(ci)) {
+            run.over = true;
+        }
+    }
+
+    pub(crate) fn progress(&self, id: u64, progress: Progress) {
+        if let Some(run) = self.state().kept.iter_mut().find(|run| run.id == id) {
             run.progress = Some(progress);
         }
+        self.tell();
+    }
+
+    pub(crate) fn end(&self, id: u64) {
+        self.state().kept.retain(|run| run.id != id);
+        self.tell();
     }
 }
 
@@ -199,11 +308,11 @@ pub(crate) fn serve(hub: &Hub, request: &[u8], mut reader: impl BufRead, stream:
     if !hub.may_join(&report.member) {
         return refused("not a member");
     }
-    // A short `gh` call can have ended.
-    let Some(session) = ipc::peer_pid(stream).and_then(proc::session_of) else { return Ok(()) };
     let ci = report.run.is_ci();
+    // A short `gh` call can have ended.
+    let Some(run) = ipc::peer_pid(stream).and_then(|peer| Run::of(report, peer)) else { return Ok(()) };
     let runs: Arc<Runs> = hub.runs.clone();
-    let Some(id) = runs.keep(Run { report, session, progress: None }) else { return refused("too many runs") };
+    let Some(id) = runs.keep(run) else { return refused("too many runs") };
     if ci {
         return Ok(());
     }

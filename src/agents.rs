@@ -147,6 +147,9 @@ pub struct Agent {
     pub cache: Option<(Instant, Duration)>,
     /// The shells it runs in the background; its process ending ends them.
     pub jobs: Vec<Job>,
+    /// The long runs of its shell calls that are no background job's
+    /// (`App::update_runs`). They count nowhere as background work.
+    pub runs: Vec<Job>,
     /// A native member's job ended since collab last woke it for one: its
     /// end waits for its next request, or a turn of its own once it is idle.
     pub jobs_due: bool,
@@ -359,6 +362,11 @@ impl MemberState for Agent {
 }
 
 impl Agent {
+    /// What the screens list under it: its background jobs, then its runs.
+    pub(crate) fn job_rows(&self) -> impl Iterator<Item = &Job> {
+        self.jobs.iter().chain(&self.runs)
+    }
+
     /// A member that goes on with its own `session`, or else with a copy of
     /// `origin` (so the original stays as it is), or else starts anew.
     pub fn new(name: &str, dir: PathBuf, origin: Option<String>, session: Option<String>) -> Agent {
@@ -431,6 +439,7 @@ impl Agent {
             contexts: Vec::new(),
             cache: None,
             jobs: Vec::new(),
+            runs: Vec::new(),
             jobs_due: false,
             plan: None,
             init: None,

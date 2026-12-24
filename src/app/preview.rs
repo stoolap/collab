@@ -122,6 +122,7 @@ impl App {
             session_pick: None,
             steps: String::new(),
             watched: HashMap::new(),
+            live_runs: Default::default(),
             job_reader: None,
             job_readouts: HashMap::new(),
             completed_jobs: HashMap::new(),

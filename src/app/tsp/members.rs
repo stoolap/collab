@@ -109,14 +109,16 @@ impl App {
 
     pub(super) fn web_background_jobs(&self) -> Option<Node<Msg>> {
         let background = &self.surface.background;
-        let shells = self.agents.iter().filter(|a| !a.removed).flat_map(|a| a.jobs.iter().map(move |job| (a, job)));
+        let shells = self.agents.iter().filter(|a| !a.removed).flat_map(|a| a.job_rows().map(move |job| (a, job)));
         let subs = self.subs();
+        // a run of a member's own call is no background work
+        let mut runs = 0;
         let mut running = 0;
         let mut passed = 0;
         let mut failed = 0;
         let mut rows = Vec::new();
         for (a, job) in shells {
-            running += 1;
+            *if job.run { &mut runs } else { &mut running } += 1;
             if background.open {
                 rows.push(BackgroundRow { key: job_ref(a, job), owner: a, name: &job.what, since: job.since, completed: None, shell: true });
             }
@@ -141,7 +143,7 @@ impl App {
                 rows.push(BackgroundRow { key: key.clone(), owner, name: &job.what, since: job.since, completed: Some(completed), shell: true });
             }
         }
-        if running + passed + failed == 0 {
+        if runs + running + passed + failed == 0 {
             return None;
         }
         let states = "p".repeat(passed) + &"r".repeat(running) + &"f".repeat(failed);
@@ -150,16 +152,19 @@ impl App {
             .prop("states", states)
             .prop("open", background.open)
             .on_action_with("background.open", |a| Msg::BackgroundOpen(a.value.as_ref().and_then(serde_json::Value::as_bool).unwrap_or(false)));
+        if runs > 0 {
+            node = node.prop("runs", runs);
+        }
         if background.open {
             if let Some(row) = background.peek.as_ref().and_then(|key| rows.iter().find(|row| row.shell && row.key == *key)) {
-                let detail = row.completed.map(|c| &c.1).or_else(|| row.owner.jobs.iter().find(|j| job_ref(row.owner, j) == row.key));
+                let detail = row.completed.map(|c| &c.1).or_else(|| row.owner.job_rows().find(|j| job_ref(row.owner, j) == row.key));
                 if let Some(job) = detail {
                     let run = match row.completed.and_then(|c| c.3.as_ref()) {
                         Some(Readout::Ci(run)) => Some(run.as_slice()),
                         None if row.completed.is_none() => self.job_ci(&row.key),
                         _ => None,
                     };
-                    return Some(node.child(web_job_detail(row.owner, job, run, row.completed)));
+                    return Some(node.child(web_job_detail(row.owner, job, run, self.run_tests(&row.key), row.completed)));
                 }
             }
             rows.sort_unstable_by(|a, b| (a.priority(), &a.key).cmp(&(b.priority(), &b.key)));
@@ -293,14 +298,14 @@ impl App {
     }
 
     pub(super) fn dock_tray(&self, board: &str) -> Node<Msg> {
-        let jobs: Vec<(&Agent, &Job)> = self.agents.iter().filter(|a| !a.removed).flat_map(|a| a.jobs.iter().map(move |j| (a, j))).collect();
+        let jobs: Vec<(&Agent, &Job)> = self.agents.iter().filter(|a| !a.removed).flat_map(|a| a.job_rows().map(move |j| (a, j))).collect();
         let subs = self.subs();
         let members = self.urgent_members();
         let quiet = self.quiet();
         let value = |a: &tern_sdk::wire::Action| a.value.as_ref().and_then(|v| v.as_str()).unwrap_or_default().to_owned();
         let peek = self.peek.as_deref().and_then(|n| match members.iter().find(|(_, a, _)| a.name == n) {
             Some((_, a, failure)) => Some(self.peek_at(a, board, *failure)),
-            None => jobs.iter().find(|(a, j)| job_ref(a, j) == n).map(|&(a, j)| job_peek(a, j, self.job_ci(n), self.job_tail(n))),
+            None => jobs.iter().find(|(a, j)| job_ref(a, j) == n).map(|&(a, j)| job_peek(a, j, self.job_ci(n), self.run_tests(n), self.job_tail(n))),
         });
         let mut tray = ui::col()
             .key("tray")

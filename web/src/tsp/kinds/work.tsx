@@ -582,8 +582,8 @@ export const work = {
       return status === "ask" && view.trail === undefined && object(permission) ? Permission(view, permission) : <Tool {...view} />;
     } },
   agent: { props: ["name", "agent", "badges", "task", "status", "model", "thinking", "stats", "tool", "retry", "depth", "collapsible", "collapsed", "open"], View: Agent },
-  "background-jobs": { props: ["open", "states"], View: BackgroundJobs, ownClick: true },
-  "background-detail": { props: ["label", "status", "command", "path", "exitCode", "log"], View: BackgroundDetail, ownClick: true },
+  "background-jobs": { props: ["open", "states", "runs"], View: BackgroundJobs, ownClick: true },
+  "background-detail": { props: ["label", "status", "command", "path", "exitCode", "log", "run"], View: BackgroundDetail, ownClick: true },
   checklist: { props: ["phases", "mode", "note", "taskLinks"], View: Checklist },
   block: { props: ["cmd", "line", "cwd", "lens", "state", "exit", "took", "age"], View: Block },
 } satisfies Renderers;

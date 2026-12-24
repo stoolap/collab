@@ -780,11 +780,13 @@ impl TerminalApp {
                     Span::styled(format!("  {}", elapsed(time)), dim),
                 ]));
             }
-        } else if let Some((a, j)) = members.iter().flat_map(|a| a.jobs.iter().map(move |j| (*a, j))).find(|(a, j)| tsp::job_ref(a, j) == r) {
+        } else if let Some((a, j)) = members.iter().flat_map(|a| a.job_rows().map(move |j| (*a, j))).find(|(a, j)| tsp::job_ref(a, j) == r) {
             head.push(Span::styled("● ", Style::default().fg(Color::Cyan)));
             head.push(Span::styled(j.what.clone(), Style::default().add_modifier(Modifier::BOLD)));
-            head.push(Span::styled(format!("  @{} · {}  {}", a.name, j.id, elapsed(j.since.elapsed())), Style::default().fg(Color::Gray)));
-            buttons.push(("Stop", tsp::Msg::Stop(r.to_owned())));
+            head.push(Span::styled(format!("  {}  {}", tsp::job_owner(a, j), elapsed(j.since.elapsed())), Style::default().fg(Color::Gray)));
+            if !j.run {
+                buttons.push(("Stop", tsp::Msg::Stop(r.to_owned())));
+            }
             match self.job_ci(r) {
                 Some(jobs) => {
                     lines.push(Line::styled(ci::summary(jobs), dim));
@@ -804,6 +806,7 @@ impl TerminalApp {
                         ]));
                     }
                 }
+                None if j.run => lines.extend(live_runs::no_output(self.run_tests(r)).lines().map(|l| Line::styled(l.to_owned(), dim))),
                 None => {
                     let out = self.job_tail(r);
                     if out.is_empty() {

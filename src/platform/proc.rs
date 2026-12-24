@@ -94,6 +94,64 @@ pub fn session_of(pid: u32) -> Option<u32> {
     job::leader(pid)
 }
 
+/// The device and inode of the regular file that takes the stdout of `pid`,
+/// as `files::unix_regular_id` gives them.
+pub(crate) fn stdout_file(pid: u32) -> Option<(u64, u64)> {
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = pid;
+        None
+    }
+    #[cfg(target_os = "linux")]
+    return super::files::unix_regular_id(std::path::Path::new(&format!("/proc/{pid}/fd/1")));
+    #[cfg(target_os = "macos")]
+    {
+        /// `struct vnode_fdinfo` of <sys/proc_info.h>.
+        #[repr(C)]
+        struct VnodeFd {
+            open_flags: u32,
+            status: u32,
+            offset: i64,
+            kind: i32,
+            guard_flags: u32,
+            vnode: libc::vnode_info,
+        }
+        const PROC_PIDFDVNODEINFO: i32 = 1;
+        let mut info = std::mem::MaybeUninit::<VnodeFd>::zeroed();
+        let size = std::mem::size_of::<VnodeFd>() as i32;
+        // SAFETY: info has size writable bytes, and any bytes are a valid VnodeFd.
+        let info = unsafe {
+            (libc::proc_pidfdinfo(i32::try_from(pid).ok()?, 1, PROC_PIDFDVNODEINFO, info.as_mut_ptr().cast(), size) == size).then(|| info.assume_init())
+        }?;
+        let stat = info.vnode.vi_stat;
+        // As std widens st_dev, which is signed.
+        (stat.vst_mode & libc::S_IFMT == libc::S_IFREG).then_some((stat.vst_dev as i32 as u64, stat.vst_ino))
+    }
+}
+
+/// The folder `pid` works in.
+pub(crate) fn folder_of(pid: u32) -> Option<std::path::PathBuf> {
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = pid;
+        None
+    }
+    #[cfg(target_os = "linux")]
+    return std::fs::read_link(format!("/proc/{pid}/cwd")).ok();
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let mut info = std::mem::MaybeUninit::<libc::proc_vnodepathinfo>::zeroed();
+        let size = std::mem::size_of::<libc::proc_vnodepathinfo>() as i32;
+        // SAFETY: info has size writable bytes, and any bytes are a valid proc_vnodepathinfo.
+        let info = unsafe {
+            (libc::proc_pidinfo(i32::try_from(pid).ok()?, libc::PROC_PIDVNODEPATHINFO, 0, info.as_mut_ptr().cast(), size) == size).then(|| info.assume_init())
+        }?;
+        let path: Vec<u8> = info.pvi_cdir.vip_path.as_flattened().iter().map(|&c| c as u8).take_while(|&b| b != 0).collect();
+        (!path.is_empty()).then(|| std::ffi::OsStr::from_bytes(&path).into())
+    }
+}
+
 /// A process's program name, and whether it runs as root.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Caller {

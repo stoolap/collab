@@ -19,6 +19,7 @@ mod personal_shell;
 mod plans;
 mod receipts;
 mod render_cost;
+mod runs;
 mod spend;
 mod stream;
 mod stream_actions;

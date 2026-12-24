@@ -20,7 +20,7 @@ use super::*;
 use crate::app::gitdiff::FileDiff;
 use crate::app::help::{COMMAND_GROUPS, KEYS};
 use crate::app::matches::Matches;
-use crate::app::{Entry, ci, context_share, diags};
+use crate::app::{Entry, ci, context_share, diags, live_runs};
 use crate::runtime::hub::Role;
 use tern_sdk::ui::Span;
 
@@ -540,6 +540,11 @@ pub(crate) fn job_ref(a: &Agent, j: &Job) -> String {
     format!("{}/{}", a.name, j.id)
 }
 
+/// Whose it is, as a closer look says it: a background job by its id.
+pub(crate) fn job_owner(a: &Agent, j: &Job) -> String {
+    format!("@{} · {}", a.name, if j.run { "run" } else { &j.id })
+}
+
 /// A shell a member runs in the background as tern's `job` card: what it
 /// does, whose it is, how long it has run, and the last line it wrote, or
 /// the counts of the CI run it waits on.
@@ -570,33 +575,37 @@ pub(super) fn job_card(a: &Agent, j: &Job, r: String, run: Option<&[ci::Job]>, t
 
 /// The closer look at a background shell: its head, then the CI run it
 /// waits on, each job and its state, or else the last cached lines it wrote.
-pub(super) fn job_peek(a: &Agent, j: &Job, run: Option<&[ci::Job]>, tail: &[String]) -> Node<Msg> {
+pub(super) fn job_peek(a: &Agent, j: &Job, run: Option<&[ci::Job]>, tests: Option<crate::nextest::Progress>, tail: &[String]) -> Node<Msg> {
     let head = ui::row()
         .key("head")
         .role("omp.tray.peek.head")
         .child(ui::text("").key("dot").role("omp.tray.dot").prop("status", "running"))
         .child(ui::text(j.what.clone()).key("name").role("omp.tray.name").prop("wrap", "none"))
-        .child(
-            ui::text(format!("@{} · {}", a.name, j.id))
-                .key("meta")
-                .role("omp.tray.peek.meta")
-                .prop("wrap", "none")
-                .prop("truncate", "end")
-                .prop("grow", 1)
-                .prop("shrink", 1),
-        )
+        .child(ui::text(job_owner(a, j)).key("meta").role("omp.tray.peek.meta").prop("wrap", "none").prop("truncate", "end").prop("grow", 1).prop("shrink", 1))
         .child(ui::node("elapsed").key("time").role("omp.tray.time").prop("age", j.since.elapsed().as_millis() as u64))
-        .child(ui::button("Stop").key("stop").on_click(Msg::Stop(job_ref(a, j))))
+        .children((!j.run).then(|| ui::button("Stop").key("stop").on_click(Msg::Stop(job_ref(a, j)))))
         .child(ui::button("×").key("close").on_click(Msg::Peek(String::new())));
     let mut body = ui::col().key("tail").role("omp.tray.tail").children(run.map(ci_view));
     if run.is_none() {
-        let out = if tail.is_empty() { "no output yet".to_owned() } else { tail.join("\n") };
+        let out = if j.run {
+            live_runs::no_output(tests)
+        } else if tail.is_empty() {
+            "no output yet".to_owned()
+        } else {
+            tail.join("\n")
+        };
         body = body.child(ui::text(out).key("out").role("omp.tray.out").prop("wrap", "none").prop("truncate", "end"));
     }
     ui::col().key("peek").role("omp.tray.peek").prop("ref", job_ref(a, j)).child(head).child(body).into()
 }
 
-pub(super) fn web_job_detail(a: &Agent, j: &Job, run: Option<&[ci::Job]>, completed: Option<&crate::app::job_output::Completed>) -> Node<Msg> {
+pub(super) fn web_job_detail(
+    a: &Agent,
+    j: &Job,
+    run: Option<&[ci::Job]>,
+    tests: Option<crate::nextest::Progress>,
+    completed: Option<&crate::app::job_output::Completed>,
+) -> Node<Msg> {
     let status = match completed.map(|c| c.0) {
         Some(crate::runtime::member::JobOutcome::Failed) => "failed",
         Some(crate::runtime::member::JobOutcome::Passed) => "done",
@@ -610,7 +619,7 @@ pub(super) fn web_job_detail(a: &Agent, j: &Job, run: Option<&[ci::Job]>, comple
     let command = j.source.as_ref().map_or(j.what.as_str(), |source| source.command.as_str());
     let mut node = ui::node("background-detail")
         .key("peek")
-        .prop("label", format!("@{} · {}", a.name, j.id))
+        .prop("label", job_owner(a, j))
         .prop("command", command)
         .prop("status", status)
         .child(elapsed)
@@ -618,7 +627,9 @@ pub(super) fn web_job_detail(a: &Agent, j: &Job, run: Option<&[ci::Job]>, comple
     if let Some(source) = &j.source {
         node = node.prop("path", source.path.to_string_lossy().as_ref());
     }
-    if completed.is_none() {
+    if j.run {
+        node = node.prop("run", true);
+    } else if completed.is_none() {
         node = node.on_action("background.stop", Msg::Stop(job_ref(a, j)));
     }
     if let Some(code) = completed.and_then(|end| end.4) {
@@ -626,6 +637,8 @@ pub(super) fn web_job_detail(a: &Agent, j: &Job, run: Option<&[ci::Job]>, comple
     }
     if let Some(run) = run {
         node = node.child(ci_view(run));
+    } else if j.run {
+        node = node.prop("log", live_runs::no_output(tests));
     } else {
         node = node.prop("log", j.web_log.as_str());
     }

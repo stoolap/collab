@@ -290,6 +290,16 @@ fn log_id(path: &Path) -> LogId {
     LogId::Path(path.canonicalize().unwrap_or_else(|_| path.to_owned()))
 }
 
+/// The id and the output file of the background job that a Bash result
+/// names: a call that started one, or one that Claude Code or the person
+/// moved to the background while it ran.
+pub(super) fn moved(result: &str) -> Option<(&str, &str)> {
+    let (head, out) = result.strip_prefix("Command ")?.split_once(". Output is being written to: ")?;
+    let (_, id) = head.split_once("ID: ").filter(|_| head.contains("background"))?;
+    let id = id.split(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '-' | '_')).next()?;
+    Some((id, out.split(". ").next().unwrap_or(out).trim_end_matches('.')))
+}
+
 impl App {
     pub(super) fn update_native_jobs(&mut self, i: usize, now: Vec<NativeJob>, finished: Option<JobEnd>) {
         self.update_live_jobs(i, now.into_iter().map(|job| (job.id, job.label, Some(job.source))), finished);
@@ -313,7 +323,7 @@ impl App {
                     }
                     job
                 }
-                None => Job { id, what, source, web_log: String::new(), since: Instant::now(), show_progress: false },
+                None => Job { source, ..Job::new(id, what) },
             })
             .collect();
         self.tell_jobs();
@@ -339,6 +349,7 @@ impl App {
                 self.completed_jobs.insert(key, (outcome, job, elapsed, readout, exit_code, i));
             }
         }
+        self.update_runs();
     }
 
     /// Keep completed rows while the browser card is open. Otherwise return the next expiry.
@@ -368,6 +379,7 @@ impl App {
         self.finish_member_job_outputs(i);
         self.agents[i].jobs.clear();
         self.tell_jobs();
+        self.update_runs();
     }
 
     pub(super) fn watch_job_output(&mut self, key: String, begun: Instant, since: SystemTime, source: Source) {
@@ -407,9 +419,9 @@ impl App {
     }
 
     pub(super) fn job_tests(&self, key: &str) -> Option<Progress> {
-        match self.job_readouts.get(key)?.as_ref()? {
-            Readout::Tests(tests, _) => Some(*tests),
-            _ => None,
+        match self.job_readouts.get(key).and_then(Option::as_ref) {
+            Some(Readout::Tests(tests, _)) => Some(*tests),
+            _ => self.run_tests(key),
         }
     }
 
@@ -430,7 +442,7 @@ impl App {
         let has_readouts = !self.job_readouts.is_empty() || !self.watched.is_empty();
         let mut rows = Vec::new();
         for a in self.agents.iter().filter(|a| !a.removed) {
-            for job in &a.jobs {
+            for job in a.job_rows() {
                 if !job.show_progress && !has_readouts {
                     continue;
                 }

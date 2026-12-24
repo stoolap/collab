@@ -386,7 +386,7 @@ fn a_shell_waiting_on_a_ci_run_shows_its_jobs() {
     let job = |name: &str, state, why: &str| CiJob { name: name.into(), state, took: String::new(), link: String::new(), why: why.into() };
     let jobs = vec![job("build (linux)", State::Pass, ""), job("build (macos)", State::Running, ""), job("test", State::Fail, "Run cargo test")];
     let args = vec!["run".to_owned(), "view".to_owned(), "5".to_owned(), "-R".to_owned(), "o/r".to_owned()];
-    app.handle(super::super::super::Ev::Run("alice/b1".into(), args.clone(), Some(jobs)));
+    app.handle(super::super::super::Ev::Run("alice/b1".into(), args.clone(), Some((jobs, false))));
     let t = tray(&app);
     let card = t["c"].as_array().unwrap().iter().find(|c| c["p"]["item"] == "job").expect("the job card");
     assert!(card.to_string().contains(r#""text":"1 failed · 1 running · 1 passed""#), "{card}");
@@ -419,8 +419,9 @@ fn collab_s_own_ci_query_is_no_run_of_a_member() {
     app.paths.root = dir.path().to_owned();
     let (tx, rx) = std::sync::mpsc::channel();
     app.tx = Some(tx);
-    app.read_run_with("alice/b1".into(), Vec::new(), std::time::Duration::ZERO, gh.into());
-    let super::super::super::Ev::Run(_, _, Some(jobs)) = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap() else { panic!("no jobs") };
+    app.live_runs.gh = gh.into();
+    app.read_run("alice/b1".into(), Vec::new(), std::time::Duration::ZERO, None);
+    let super::super::super::Ev::Run(_, _, Some((jobs, _))) = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap() else { panic!("no jobs") };
     assert_eq!(jobs[0].name, "inside 1");
 }
 

@@ -29,6 +29,24 @@ test("the background mark counts running jobs and keeps the other segments", () 
   }
 });
 
+test("a long run of a member's own call is named a run, beside the background jobs", () => {
+  const { frame, node, shadow } = fixture(background);
+  const id = "main.stream-activity.background";
+  const cases = [
+    [1, "", "1 run", "Runs", ["active"]],
+    [2, "rf", "2 runs · 1 background · 1 failed", "Runs and background jobs", ["active", "active", "active", "failed"]],
+    [null, "r", "1 background", "Background jobs", ["active"]],
+  ] as const;
+  fireEvent.click(within(node(id)).getByRole("button"));
+  for (const [i, [runs, states, label, title, segments]] of cases.entries()) {
+    frame(i + 2, [["set", id, { runs, states, open: true }]]);
+    const mark = node(id).querySelector(".cb-background-mark")!;
+    expect(mark.textContent).toBe(label);
+    expect(shadow.querySelector(".cb-background-pop")?.getAttribute("aria-label")).toBe(title);
+    expect([...mark.querySelectorAll(".cb-member-task-bars i")].map(part => part.getAttribute("data-state"))).toEqual(segments);
+  }
+});
+
 test("standalone tool heads, approvals and agent rows choose the icon from the tool name", () => {
   const bare = fixture(tool, undefined, { foldWork: false });
   const foldedView = fixture(folded);

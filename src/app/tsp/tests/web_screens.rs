@@ -1682,7 +1682,7 @@ fn sdk_web_screen_corpus() {
         AgentEvent::NativeJobs(vec![NativeJob {
             id: "check".into(),
             label: "Check export".into(),
-            source: JobSource { command: "check export.json".into(), path: "/logs/check.log".into(), lock: None },
+            source: JobSource { command: "check export.json".into(), path: "/logs/check.log".into(), session: 0, lock: None },
         }]),
     );
     web.agent_event(
@@ -1696,6 +1696,23 @@ fn sdk_web_screen_corpus() {
     web.surface.background.peek = Some("finch/check".into());
     let view = web.view_for_web(None, Instant::now(), &[]);
     save("browser-background-detail", record_view(&temp.path().join("browser-background-detail"), SurfaceOptions::inline(), view), "background-detail");
+
+    use crate::runtime::member::Job;
+    web.agent_event(0, AgentEvent::Jobs(vec![("serve".into(), "Serve the docs".into())]));
+    let run = |id: &str, what: &str, age| Job {
+        run: true,
+        show_progress: true,
+        since: Instant::now() - Duration::from_secs(age),
+        ..Job::new(id.into(), what.into())
+    };
+    web.agents[0].runs = vec![run("run-1", "cargo nextest run", 81), run("run-2", "gh run 5", 34)];
+    let ci = "\nJOBS\n✓ Build in 1m21s (ID 1)\n* Test on macOS (ID 2)\n* Test on Windows (ID 3)\n\n";
+    web.watched.insert("finch/run-2".into(), crate::app::ci::read_watch_tail(ci));
+    for (name, peek) in [("browser-runs", None), ("browser-run-detail", Some("finch/run-1")), ("browser-run-ci", Some("finch/run-2"))] {
+        web.surface.background.peek = peek.map(str::to_owned);
+        let view = web.view_for_web(None, Instant::now(), &[]);
+        save(name, record_view(&temp.path().join(name), SurfaceOptions::inline(), view), "\"runs\":2");
+    }
 
     let patch = "diff --git a/demo.txt b/demo.txt\n--- a/demo.txt\n+++ b/demo.txt\n@@ -1 +1 @@\n-old\n+new\n";
     let i = app.entry("cedar", Some(0), Kind::Tool(ToolState::Ok), "Bash git diff".into(), format!("{{}}\n\n── result ──\n{patch}"));

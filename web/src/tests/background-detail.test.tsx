@@ -48,6 +48,16 @@ test("a finished job has no Stop and names a failure by its exit code, else as f
   expect([...head({ status: "done" }).querySelectorAll("button")].map(button => button.getAttribute("aria-label"))).toEqual(["Back to jobs"]);
 });
 
+test("a member's own run has no Stop and no job in its names, and its text is no output", () => {
+  const note = "3/9\nCollab shows only the progress of this run.";
+  const { node } = detail({ label: "@pebble · run", status: "running", command: "cargo nextest run", run: true, log: note });
+  const root = node("main.peek");
+  expect([...root.querySelectorAll("button")].map(button => button.getAttribute("aria-label"))).toEqual(["Back to the list"]);
+  expect(root.querySelector(".cb-background-body")?.getAttribute("aria-label")).toBe("Run progress");
+  expect(root.querySelector(".cb-background-note")?.textContent).toBe(note);
+  expect(root.querySelector(".cb-background-log")).toBeNull();
+});
+
 test("a CI job shows its run in place of the log, and an empty log says so", () => {
   const ci = { id: "main.peek.ci", k: "col", p: { key: "ci" }, c: [{ id: "main.peek.ci.build", k: "text", p: { key: "build", text: "Build" } }] };
   const { node } = detail({ ...running, log: undefined }, [ci]);

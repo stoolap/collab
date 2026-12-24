@@ -59,6 +59,7 @@ pub(crate) mod history;
 pub(crate) mod job_output;
 pub(crate) mod key;
 mod keys;
+pub(crate) mod live_runs;
 pub(crate) mod matches;
 pub(crate) mod member_command;
 mod members;
@@ -199,8 +200,11 @@ pub(crate) enum Ev {
     /// `App::session_pick` that has this stop flag.
     Sessions(Arc<AtomicBool>, io::Result<claude_sessions::Read>),
     /// What gh read of the CI run a background shell waits on: the shell's
-    /// ref, its gh arguments and the jobs, None when gh failed.
-    Run(String, Vec<String>, Option<Vec<ci::Job>>),
+    /// ref, its gh arguments and `ci::answer`, None when gh failed.
+    Run(String, Vec<String>, Option<(Vec<ci::Job>, bool)>),
+    /// The members' long runs changed, or the time came to look at them:
+    /// then true (`App::update_runs`).
+    Runs(bool),
     JobOutput(String, Instant, Option<job_output::Readout>),
     ProjectCheck(project_check::Reply),
     /// A side question's (/btw) answer came: the member asked, and Claude
@@ -933,6 +937,7 @@ pub(crate) struct App {
     /// The CI runs members' background shells wait on, by the shell's ref
     /// ("alice/b1"): each job's state as gh last read it, None until read.
     pub(crate) watched: HashMap<String, Option<Vec<ci::Job>>>,
+    pub(crate) live_runs: live_runs::LiveRuns,
     job_reader: Option<mpsc::Sender<job_output::Request>>,
     job_readouts: HashMap<String, Option<job_output::Readout>>,
     completed_jobs: HashMap<String, job_output::Completed>,

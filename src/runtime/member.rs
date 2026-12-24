@@ -37,6 +37,17 @@ pub struct Job {
     pub since: Instant,
     /// A test run or CI watch can appear before it reports a count.
     pub show_progress: bool,
+    /// The device and inode of the file that Claude Code writes its output to.
+    pub log: Option<(u64, u64)>,
+    /// A long run of the member's own shell call (`App::update_runs`), not a
+    /// background job: it has no output here, and `/stop` is what ends it.
+    pub run: bool,
+}
+
+impl Job {
+    pub fn new(id: String, what: String) -> Self {
+        Self { id, what, source: None, web_log: String::new(), since: Instant::now(), show_progress: false, log: None, run: false }
+    }
 }
 
 pub struct NativeJob {
@@ -48,6 +59,8 @@ pub struct NativeJob {
 pub struct JobSource {
     pub command: String,
     pub path: PathBuf,
+    /// The session that its command leads.
+    pub session: u32,
     /// The lock its command waits for or holds, when collab sees it.
     pub(crate) lock: Option<crate::platform::lock_job::LockWait>,
 }

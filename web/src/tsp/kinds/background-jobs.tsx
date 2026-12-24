@@ -28,10 +28,11 @@ function JobAction({ icon, label, act, emit, canAct }: { icon: string; label: st
 }
 
 /** One background job, open in the jobs card: a head row (state, `@member · id`, elapsed, outcome, Stop, Back), the
- *  command in at most two lines, then its CI run (child 1) or its plain log, which scrolls on its own from its end. */
+ *  command in at most two lines, then its CI run (child 1) or its plain log, which scrolls on its own from its end.
+ *  With `run` it is a long run of the member's own call: no Stop, and `log` is a sentence, no output. */
 export function BackgroundDetail({ node, attrs, children, canAct, emit }: NodeView) {
   const p = node.props;
-  const status = text(p.status) ?? "running";
+  const status = text(p.status) ?? "running", run = p.run === true;
   const command = text(p.command) ?? "", path = text(p.path), log = text(p.log);
   const code = typeof p.exitCode === "number" ? p.exitCode : undefined;
   const outcome = status === "failed" ? (code ? `exit ${code}` : "failed") : undefined;
@@ -48,13 +49,13 @@ export function BackgroundDetail({ node, attrs, children, canAct, emit }: NodeVi
       <span className="cb-background-label" title={path}>{text(p.label)}</span>
       {children[0]}
       {outcome && <span className="cb-background-outcome">{outcome}</span>}
-      {status === "running" && <JobAction icon="square" label="Stop job" act="background.stop" emit={emit} canAct={canAct} />}
-      <JobAction icon="arrow-left" label="Back to jobs" act="background.back" emit={emit} canAct={canAct} />
+      {status === "running" && !run && <JobAction icon="square" label="Stop job" act="background.stop" emit={emit} canAct={canAct} />}
+      <JobAction icon="arrow-left" label={run ? "Back to the list" : "Back to jobs"} act="background.back" emit={emit} canAct={canAct} />
     </div>
     {command && <code className="cb-background-command" title={command}>{command}</code>}
-    {(ci || log !== undefined) && <div ref={out} className="cb-background-body" tabIndex={0} role="region" aria-label="Job output"
+    {(ci || log !== undefined) && <div ref={out} className="cb-background-body" tabIndex={0} role="region" aria-label={run ? "Run progress" : "Job output"}
       onScroll={event => { const el = event.currentTarget; atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 2; }}>
-      {ci ?? <pre className="cb-background-log">{log || "no output yet"}</pre>}</div>}
+      {ci ?? (run ? <p className="cb-background-note">{log}</p> : <pre className="cb-background-log">{log || "no output yet"}</pre>)}</div>}
   </div>;
 }
 
@@ -132,6 +133,9 @@ export function BackgroundJobs({ node, attrs, children, canAct, emit }: NodeView
       doc.removeEventListener("pointerdown", outside, true);
     };
   }, [surface]);
+  // The long runs of the members' own calls: beside the background jobs, not among them.
+  const runs = typeof node.props.runs === "number" ? node.props.runs : 0;
+  const name = runs === 0 ? "Background jobs" : segments ? "Runs and background jobs" : "Runs";
   let running = 0, failed = 0;
   const bars = Array.from(segments, state => {
     if (state === "r") running++;
@@ -143,11 +147,12 @@ export function BackgroundJobs({ node, attrs, children, canAct, emit }: NodeView
       aria-expanded={!!open} aria-controls={open ? popupId : undefined}
       onPointerEnter={event => { enter(); if (event.pointerType === "mouse" && !mode.current) change("hover"); }}
       onPointerLeave={depart} {...localButton(() => change(mode.current === "pinned" ? null : "pinned"))}>
-      <Icon name="list-checks" /><ProgressBars states={bars} />
-      <span>{running > 0 ? <>{running}<span className="cb-background-word"> background</span></> : failed === 0 ? "Finished" : null}
+      <Icon name="list-checks" /><ProgressBars states={[...Array.from({ length: runs }, () => states.r), ...bars]} />
+      <span>{runs > 0 && <>{runs} {runs === 1 ? "run" : "runs"}{segments && " · "}</>}
+        {runs > 0 && !segments ? null : running > 0 ? <>{running}<span className="cb-background-word"> background</span></> : failed === 0 ? "Finished" : null}
         {failed > 0 && <span className="cb-background-failure-label">{running > 0 && " · "}<span className="cb-background-failures">{failed} failed</span></span>}</span>
     </button>
-    {surface && createPortal(<div ref={popup} id={popupId} className="cb-checklist cb-ck-pop cb-background-pop" role="group" aria-label="Background jobs"
+    {surface && createPortal(<div ref={popup} id={popupId} className="cb-checklist cb-ck-pop cb-background-pop" role="group" aria-label={name}
       onPointerEnter={enter} onPointerLeave={depart}>
       {node.props.open ? children : <span>Loading jobs…</span>}
     </div>, surface)}

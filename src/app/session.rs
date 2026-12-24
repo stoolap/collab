@@ -178,6 +178,9 @@ fn begin(
     let (redraw_tx, redraw_rx) = mpsc::channel::<()>();
     hub.set_redraw(redraw_tx);
     event_workers.forward(redraw_rx, tx.clone(), |()| Ev::Redraw)?;
+    let (runs_tx, runs_rx) = mpsc::channel::<()>();
+    hub.runs.set_screen(runs_tx);
+    event_workers.forward_and_wake(runs_rx, tx.clone(), |()| Ev::Runs(false), || thread::park_timeout(live_runs::UPDATE_EVERY))?;
     let (agent_tx, agent_rx) = mpsc::channel::<(usize, AgentEvent)>();
     event_workers.forward(agent_rx, tx.clone(), |(i, e)| Ev::Agent(i, e))?;
     let (mcp_tx, mcp_rx) = mpsc::channel();
@@ -320,6 +323,7 @@ fn begin(
         session_pick: None,
         steps: String::new(),
         watched: HashMap::new(),
+        live_runs: Default::default(),
         job_reader: None,
         job_readouts: HashMap::new(),
         completed_jobs: HashMap::new(),

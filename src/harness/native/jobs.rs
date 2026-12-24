@@ -530,7 +530,7 @@ fn listed(running: &[Running]) -> Vec<NativeJob> {
         .iter()
         .map(|r| {
             let lock = crate::rules::direct_lock(&r.command).map(|argv| lock_wait::LockWait::new(&argv[2], r.lock_wait.clone()));
-            let source = JobSource { command: r.command.clone(), path: r.path.clone(), lock };
+            let source = JobSource { command: r.command.clone(), path: r.path.clone(), session: r.pid, lock };
             NativeJob { id: r.id.clone(), label: first_line(&r.command, SHOWN), source }
         })
         .collect()

@@ -71,6 +71,25 @@ export async function verifyBackgroundDetail({ evaluate, send, shots, capture },
         if (shots) await capture(`background-detail-${name}-${width}-${dark ? "dark" : "light"}`);
       }
     }
+    // A member's own run: named a run in the mark, its counter and a sentence in place of a log, and only Back.
+    for (const [width, height] of [[390, 844], [1440, 900]]) for (const dark of [false, true]) {
+      const where = `${width}px ${dark ? "dark" : "light"}`;
+      const records = scene({ log: "142/2849\nCollab shows only the progress of this run." });
+      const card = records.at(-1).body.ops[0][4].c[0].c[0];
+      Object.assign(card.p, { runs: 1, states: "rf" });
+      Object.assign(card.c[0].p, { label: "@pebble · run", command: "cargo nextest run", run: true });
+      await viewport(width, height);
+      await draw(records, dark, height);
+      assert.deepEqual(await mark(), { text: "1 run · 1 background · 1 failed", icon: "muted", label: "muted", failed: "error",
+        segments: ["accent", "accent", "error"] }, `the mark names the run apart (${where})`);
+      const open = await look();
+      assert.ok(open.pop.left >= 0 && open.pop.right <= width && open.headFits && !open.scrolls, `the run fits its card (${where})`);
+      assert.deepEqual(await evaluate(`(() => {
+        const mark = ${root}.querySelector('.cb-background-mark').getBoundingClientRect();
+        return [mark.right <= ${width}, Array.from(${root}.querySelectorAll('.cb-background-head button'), el => el.getAttribute('aria-label'))];
+      })()`), [true, ["Back to the list"]], `the mark fits and a run has no Stop (${where})`);
+      if (shots) await capture(`background-run-${width}-${dark ? "dark" : "light"}`);
+    }
     // Keyboard: Stop acts on Enter, Tab moves to Back and shows its tooltip, and Space acts on it.
     await viewport(390, 844);
     await draw(scene({ log }), false, 844);

@@ -295,12 +295,13 @@ impl App {
             self.agents[i].doing_tool = None;
         }
         // a shell sent to the background says where its output goes
-        if let Some((job, out)) = text.strip_prefix("Command running in background with ID: ").and_then(|t| t.split_once(". Output is being written to: "))
+        if let Some((job, out)) = job_output::moved(&text)
             && let Some(j) = self.agents[i].jobs.iter_mut().find(|j| j.id == job)
         {
             let r = format!("{name}/{job}");
-            let path = std::path::Path::new(out.split(". ").next().unwrap_or(out).trim_end_matches('.'));
+            let path = std::path::Path::new(out);
             let begun = j.since;
+            j.log = crate::platform::files::unix_regular_id(path);
             let entry = self.tools.get(&id).map(|&ix| &self.entries[ix]);
             let input = entry.and_then(|e| serde_json::from_str::<Value>(&e.detail).ok());
             let command = entry.and_then(|e| e.text.strip_prefix("Bash ")).map(|heading| input.as_ref().and_then(|v| v["command"].as_str()).unwrap_or(heading));
@@ -315,8 +316,10 @@ impl App {
             // Preserve the established read-only poll for a literal CI run.
             if let Some(args) = gh.filter(|_| !self.watched.contains_key(&r)) {
                 self.watched.insert(r.clone(), None);
-                self.read_run(r, args, Duration::ZERO);
+                self.read_run(r, args, Duration::ZERO, None);
             }
+            // a run of it can have a row of its own from before it moved
+            self.update_runs();
         }
         // a subagent sent to the background: its call runs on until
         // its report comes

@@ -408,14 +408,7 @@ fn paper_kite_member_bar_scenes() {
     worker.cache = Some((now, Duration::from_secs(3600)));
     worker.reported_usd = Some(12.40);
     worker.over.push((42, 0.25));
-    worker.jobs.push(Job {
-        id: "fixture".into(),
-        what: "Watch the export check".into(),
-        source: None,
-        web_log: String::new(),
-        since: now,
-        show_progress: false,
-    });
+    worker.jobs.push(Job { since: now, ..Job::new("fixture".into(), "Watch the export check".into()) });
     app.hub.write(|store| {
         assert!(store.review(41, true, "Headers match.").unwrap());
         store.add_task(42, "Compare the saved batches", "robin", None, None).unwrap();
@@ -683,7 +676,7 @@ fn web_background_detail_sends_only_selected_data_and_does_not_resend_the_log_wi
     let job = || NativeJob {
         id: "check".into(),
         label: "Run export checks".into(),
-        source: JobSource { command: "Run export checks\nwith distinct fixture arguments".into(), path: "/logs/check.log".into(), lock: None },
+        source: JobSource { command: "Run export checks\nwith distinct fixture arguments".into(), path: "/logs/check.log".into(), session: 0, lock: None },
     };
     app.agent_event(3, AgentEvent::NativeJobs(vec![job()]));
     app.agents[3].jobs[0].since = now;
@@ -1055,7 +1048,7 @@ fn paper_kite_background_detail_scenes() {
         let job = |id: &str, command: &str| NativeJob {
             id: id.into(),
             label: "Check the export".into(),
-            source: JobSource { command: command.into(), path: format!("/logs/{id}.log").into(), lock: None },
+            source: JobSource { command: command.into(), path: format!("/logs/{id}.log").into(), session: 0, lock: None },
         };
         let command = "cargo nextest run --workspace --no-fail-fast --locked --all-targets --test integration --features report,export,verify,fixture";
         app.agent_event(3, AgentEvent::NativeJobs(vec![job("check", command), job("keep", "Watch another check")]));

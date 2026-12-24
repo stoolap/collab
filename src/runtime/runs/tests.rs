@@ -71,12 +71,73 @@ fn a_run_is_kept_with_its_session_and_progress_until_its_connection_ends() {
 fn a_ci_run_stays_after_its_call_once_for_each_shell_call() {
     let group = Group::new();
     let line = |number| format!("collab-run {{\"member\":\"ann\",\"run\":\"gh run view\",\"number\":{number},\"repo\":\"o/r\"}}\n");
+    let kept = || group.hub.runs.list().iter().map(|run| (run.id, run.report.number.unwrap(), run.over)).collect::<Vec<_>>();
     // a loop asks again and again
     for number in [5, 5, 6, 5] {
         assert!(closed(group.say(&line(number))));
     }
-    let numbers: Vec<_> = group.hub.runs.list().iter().map(|run| run.report.number.unwrap()).collect();
-    assert_eq!(numbers, [6, 5]);
+    assert_eq!(kept(), [(1, 5, false), (2, 6, false)]);
+    // an ended one stays ended for the calls that still ask
+    let ci = group.hub.runs.list()[0].ci().unwrap();
+    group.hub.runs.end_ci("ann", &ci);
+    for _ in 0..3 {
+        assert!(closed(group.say(&line(5).replace("view", "watch"))));
+    }
+    assert_eq!(kept(), [(1, 5, true), (2, 6, false)]);
+}
+
+fn report(run: What, number: Option<u64>) -> Report {
+    Report { member: "ann".into(), run, package: None, number, repo: None, out: None }
+}
+
+/// A shell as a member's harness starts it, which lives until it is killed.
+fn shell(dir: &Path) -> std::process::Child {
+    let out = std::fs::File::create(dir.join("out")).unwrap();
+    let mut cmd = std::process::Command::new("sleep");
+    proc::spawn_group(cmd.arg("60").current_dir(dir).stdout(out)).unwrap()
+}
+
+fn end(mut shell: std::process::Child) {
+    let _ = proc::kill_group(shell.id());
+    shell.wait().unwrap();
+    proc::ended(shell.id());
+}
+
+#[test]
+fn a_run_knows_its_shell_s_output_and_folder_and_a_ci_run_ends_with_the_shell() {
+    let dir = tempfile::tempdir().unwrap();
+    let shell = shell(dir.path());
+    let run = Run::of(report(What::GhPrChecks, Some(7)), shell.id()).unwrap();
+    assert_eq!(run.session, shell.id());
+    assert_eq!(run.log, crate::platform::files::unix_regular_id(&dir.path().join("out")));
+    assert!(run.log.is_some());
+    assert_eq!(run.folder, dir.path().canonicalize().ok());
+    // only a call without a repository's name needs the folder
+    let named = Report { repo: Some("o/r".into()), ..report(What::GhPrChecks, Some(7)) };
+    assert_eq!(Run::of(named, shell.id()).unwrap().folder, None);
+    assert_eq!(Run::of(report(What::CargoTest, None), shell.id()).unwrap().folder, None);
+
+    let runs = Runs::default();
+    let (tx, rx) = std::sync::mpsc::channel();
+    runs.set_screen(tx);
+    runs.keep(run).unwrap();
+    runs.keep(Run::of(report(What::GhRunView, Some(7)), shell.id()).unwrap()).unwrap();
+    assert_eq!(rx.try_iter().count(), 1, "one message until the screen reads");
+    assert_eq!(runs.list().len(), 2);
+    let gone = shell.id();
+    end(shell);
+    assert_eq!(runs.list(), []);
+    assert_eq!(Run::of(report(What::GhRunView, Some(7)), gone), None);
+}
+
+#[test]
+fn a_label_has_the_tool_and_the_checked_fields_only() {
+    let label = |report| Run::of(report, std::process::id()).unwrap().label();
+    assert_eq!(label(report(What::CargoNextest, None)), "cargo nextest run");
+    assert_eq!(label(Report { package: Some("collab".into()), ..report(What::CargoTest, None) }), "cargo test -p collab");
+    assert_eq!(label(report(What::GoTest, None)), "go test");
+    assert_eq!(label(report(What::GhRunWatch, Some(12))), "gh run 12");
+    assert_eq!(label(report(What::GhPrChecks, Some(5))), "gh pr checks 5");
 }
 
 #[test]
@@ -121,7 +182,7 @@ fn a_line_that_is_not_exact_is_refused_and_never_logged() {
 #[test]
 fn the_number_of_kept_runs_has_a_limit_and_open_ones_keep_their_place() {
     let runs = Runs::default();
-    let run = |run, number| Run { report: Report { member: "ann".into(), run, package: None, number, repo: None, out: None }, session: 1, progress: None };
+    let run = |run, number| Run::of(report(run, number), std::process::id()).unwrap();
     for number in 1..=KEPT as u64 {
         runs.keep(run(What::GhRunView, Some(number))).unwrap();
     }

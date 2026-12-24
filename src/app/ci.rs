@@ -136,18 +136,20 @@ fn run_jobs(block: &str) -> Option<Vec<Job>> {
 }
 
 /// `gh run view --json jobs`: each job's status and conclusion, which tell
-/// a queued job from a running one, its times, page and steps.
+/// a queued job from a running one, its times, page and steps. Also
+/// `gh pr checks --json`: a list whose `bucket` is the state.
 fn json(out: &str) -> Option<Vec<Job>> {
     let v: serde_json::Value = serde_json::from_str(out.trim()).ok()?;
-    let jobs: Vec<Job> = v["jobs"]
-        .as_array()?
+    // `gh run list` gives a list too, of runs.
+    let (jobs, state) = v.as_array().map(|checks| (checks, "bucket")).or_else(|| Some((v["jobs"].as_array()?, "status")))?;
+    let jobs: Vec<Job> = jobs
         .iter()
         .filter_map(|j| {
-            let state = match (j["status"].as_str()?, j["conclusion"].as_str().unwrap_or_default()) {
-                ("in_progress", _) => State::Running,
-                ("completed", "success") => State::Pass,
-                ("completed", "failure" | "timed_out" | "startup_failure") => State::Fail,
-                ("completed", _) => State::Skipped,
+            let state = match (j[state].as_str()?, j["conclusion"].as_str().unwrap_or_default()) {
+                ("pass", _) | ("completed", "success") => State::Pass,
+                ("fail", _) | ("completed", "failure" | "timed_out" | "startup_failure") => State::Fail,
+                ("skipping" | "cancel", _) | ("completed", _) => State::Skipped,
+                ("in_progress" | "pending", _) => State::Running,
                 _ => State::Queued,
             };
             let at = |k: &str| j[k].as_str().and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok());
@@ -160,7 +162,7 @@ fn json(out: &str) -> Option<Vec<Job>> {
                 name: j["name"].as_str()?.to_owned(),
                 state,
                 took,
-                link: j["url"].as_str().unwrap_or_default().to_owned(),
+                link: j["url"].as_str().or(j["link"].as_str()).unwrap_or_default().to_owned(),
                 why: failed.and_then(|s| s["name"].as_str()).unwrap_or_default().to_owned(),
             })
         })
@@ -184,16 +186,34 @@ fn took(s: i64) -> String {
 pub(super) fn watched(command: &str) -> Option<Vec<String>> {
     command.split(['\n', ';', '|', '&', '(', ')', '$', '`']).find_map(|call| {
         let words: Vec<&str> = call.split([' ', '"', '\'']).filter(|w| !w.is_empty()).collect();
-        let mut args = match words.get(..4)? {
-            ["gh", "run", "view" | "watch", id] if id.bytes().all(|b| b.is_ascii_digit()) => ["run", "view", *id, "--json", "jobs"].map(str::to_owned).to_vec(),
-            ["gh", "pr", "checks", n] if n.bytes().all(|b| b.is_ascii_digit()) => vec!["pr".to_owned(), "checks".to_owned(), (*n).to_owned()],
+        let (pull_request, number) = match words.get(..4)? {
+            ["gh", "run", "view" | "watch", id] => (false, id),
+            ["gh", "pr", "checks", n] => (true, n),
             _ => return None,
         };
-        if let Some(repo) = words.windows(2).find_map(|w| matches!(w[0], "-R" | "--repo").then_some(w[1])) {
-            args.extend(["-R".to_owned(), repo.to_owned()]);
-        }
-        Some(args)
+        let repo = words.windows(2).find_map(|w| matches!(w[0], "-R" | "--repo").then_some(w[1]));
+        number.bytes().all(|b| b.is_ascii_digit()).then(|| query(pull_request, number, repo))
     })
+}
+
+/// The gh arguments that read the CI run or the pull request `number`. As
+/// text, `gh pr checks` ends with an error while a check waits or failed.
+pub(super) fn query(pull_request: bool, number: &str, repo: Option<&str>) -> Vec<String> {
+    let call = if pull_request {
+        ["pr", "checks", number, "--json", "name,bucket,link,startedAt,completedAt"]
+    } else {
+        ["run", "view", number, "--json", "status,jobs"]
+    };
+    call.into_iter().chain(repo.into_iter().flat_map(|repo| ["-R", repo])).map(str::to_owned).collect()
+}
+
+/// What a `query` read: the jobs, and whether the run has ended. A run can
+/// get more jobs after all it has are done; a pull request does not say.
+pub(super) fn answer(out: &str) -> Option<(Vec<Job>, bool)> {
+    let jobs = read(out)?;
+    let status = serde_json::from_str::<serde_json::Value>(out).ok().and_then(|v| v["status"].as_str().map(|status| status == "completed"));
+    let ended = status.unwrap_or_else(|| jobs.iter().all(|job| !matches!(job.state, State::Running | State::Queued)));
+    Some((jobs, ended))
 }
 
 #[cfg(test)]
@@ -283,12 +303,32 @@ mod tests {
         let args = |c| watched(c).map(|a| a.join(" "));
         // a member's wait: a loop asking gh for the run's status
         let wait = r#"until s=$(gh run view 47365825305 -R stoolap/collab --json status,conclusion -q '.status') && [ "$s" = completed ]; do sleep 30; done"#;
-        assert_eq!(args(wait).as_deref(), Some("run view 47365825305 --json jobs -R stoolap/collab"));
-        assert_eq!(args("cd x && gh run watch 12 --exit-status").as_deref(), Some("run view 12 --json jobs"));
-        assert_eq!(args("gh pr checks 7 --watch --repo o/r").as_deref(), Some("pr checks 7 -R o/r"));
+        assert_eq!(args(wait).as_deref(), Some("run view 47365825305 --json status,jobs -R stoolap/collab"));
+        assert_eq!(args("cd x && gh run watch 12 --exit-status").as_deref(), Some("run view 12 --json status,jobs"));
+        assert_eq!(args("gh pr checks 7 --watch --repo o/r").as_deref(), Some("pr checks 7 --json name,bucket,link,startedAt,completedAt -R o/r"));
         // another call's -R is not this one's
-        assert_eq!(args("gh pr list -R a/b; gh run watch 9").as_deref(), Some("run view 9 --json jobs"));
+        assert_eq!(args("gh pr list -R a/b; gh run watch 9").as_deref(), Some("run view 9 --json status,jobs"));
         assert_eq!(args("gh run list"), None);
         assert_eq!(args("cargo test"), None);
+    }
+
+    #[test]
+    fn an_answer_tells_whether_the_run_has_ended() {
+        let run = |status: &str| format!(r#"{{"status":"{status}","jobs":[{{"name":"Build","status":"completed","conclusion":"success"}}]}}"#);
+        // The run gets its next jobs after the ones before them.
+        assert_eq!(answer(&run("in_progress")).map(|(jobs, ended)| (jobs[0].state, ended)), Some((State::Pass, false)));
+        assert_eq!(answer(&run("completed")).map(|(jobs, ended)| (jobs[0].state, ended)), Some((State::Pass, true)));
+        let checks = |bucket: &str| {
+            format!(
+                r#"[{{"bucket":"pass","name":"Lint","link":"https://github.com/o/r/1","startedAt":"2026-01-01T00:00:00Z","completedAt":"2026-01-01T00:01:05Z"}},{{"bucket":"{bucket}","name":"Test","link":"","startedAt":"2026-01-01T00:00:00Z","completedAt":"0001-01-01T00:00:00Z"}}]"#
+            )
+        };
+        let (jobs, ended) = answer(&checks("pending")).unwrap();
+        assert_eq!((states(&jobs), ended), (vec![("Lint", State::Pass, "1m5s", ""), ("Test", State::Running, "", "")], false));
+        assert_eq!(jobs[0].link, "https://github.com/o/r/1");
+        let (jobs, ended) = answer(&checks("cancel")).unwrap();
+        assert_eq!((jobs[1].state, ended), (State::Skipped, true));
+        assert_eq!(answer("no checks reported"), None);
+        assert_eq!(read(r#"[{"name":"CI","status":"in_progress","conclusion":""}]"#), None);
     }
 }

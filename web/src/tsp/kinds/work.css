@@ -474,6 +474,7 @@
 .cb-background-log {
   margin: 0; font-family: var(--cb-mono); font-size: var(--theme-badge-size); line-height: var(--theme-detail-line); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--theme-muted);
 }
+.cb-background-note { margin: 0; white-space: pre-line; color: var(--theme-muted); }
 .cb-block { border-inline-start: 2px solid var(--theme-line); padding-inline-start: var(--theme-space-8); }
 .cb-block[data-state="running"] { border-color: var(--cb-c-accent); }
 .cb-block.failed { border-color: var(--work-bad); }
