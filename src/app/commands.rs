@@ -719,6 +719,7 @@ impl App {
             self.stop_branch_preview(true);
         }
         self.hub.stop_checks(named);
+        self.hub.stop_fills(named);
         self.hub.stop_report(named);
         self.hub.stop_idle_tasks(named);
         self.interrupt(named);

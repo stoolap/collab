@@ -53,6 +53,20 @@ const TAG: &str = "CACHEDIR.TAG";
 const SUFFIX: &str = ".tar.zst";
 const PARTIAL: &str = ".new-";
 
+/// Removes what a crash left of an archive that was being written.
+pub(super) fn remove_partials(dir: &Path) {
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        if e.file_name().to_str().is_some_and(|f| f.starts_with(PARTIAL)) {
+            let _ = fs::remove_file(e.path());
+        }
+    }
+}
+
+/// The name a target has while it is archived: no build writes there.
+pub(super) fn packing(target: &Path) -> PathBuf {
+    target.with_extension("pack")
+}
+
 /// The build a target is unpacked in before it takes the target's name.
 pub(super) fn filling(target: &Path) -> PathBuf {
     target.with_extension("fill")

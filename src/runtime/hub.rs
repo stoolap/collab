@@ -184,6 +184,8 @@ struct State {
     /// The tasks whose check runs, the commit it checks and since when. Not
     /// stored: a restart forgets them, so no task waits on a check that is gone.
     checking: Vec<Arc<Check>>,
+    /// The members whose build target collab fills now, each with its stop.
+    filling: Vec<(String, Arc<AtomicBool>)>,
     /// The change each task in review shows its reviewer (task, reviewer,
     /// the diff, the git command that shows it, due): due once collab wakes
     /// the reviewer, then its next read carries it, once. Not stored, as
@@ -496,6 +498,7 @@ impl Hub {
                 approved,
                 done_at,
                 checking: Vec::new(),
+                filling: Vec::new(),
                 changes: Vec::new(),
                 roster: None,
                 idle_tasks,
@@ -1618,6 +1621,30 @@ impl Hub {
         if let Some(s) = st.agents.iter_mut().find(|s| s.name == name) {
             doing.clone_into(&mut s.doing);
             s.since = since;
+        }
+    }
+
+    /// Marks that collab fills member `name`'s build target, until
+    /// `end_fill`. The flag tells it to stop; None when one runs already.
+    pub(crate) fn start_fill(&self, name: &str) -> Option<Arc<AtomicBool>> {
+        let filling = &mut self.lock().filling;
+        if filling.iter().any(|(who, _)| who == name) {
+            return None;
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        filling.push((name.to_owned(), stop.clone()));
+        Some(stop)
+    }
+
+    pub(crate) fn end_fill(&self, name: &str) {
+        self.lock().filling.retain(|(who, _)| who != name);
+    }
+
+    /// /stop: the fills of `names`' build targets end and leave no part.
+    pub(crate) fn stop_fills(&self, names: &[String]) {
+        let all = names.iter().any(|n| n == "all");
+        for (_, stop) in self.lock().filling.iter().filter(|(who, _)| all || names.contains(who)) {
+            stop.store(true, Ordering::Release);
         }
     }
 

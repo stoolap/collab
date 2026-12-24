@@ -586,6 +586,9 @@ impl Conn {
                 {
                     let _ = write!(b.text, "\nscratch: {}", dir.display());
                 }
+                if claim {
+                    super::super::builds::after_claim(&self.hub, &self.data, &self.name);
+                }
                 // what the one who held it before left
                 let handoff = if claim { self.hub.write(|s| s.handoff(a.id)).map_err(db)? } else { String::new() };
                 if !handoff.is_empty() {

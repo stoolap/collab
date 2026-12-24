@@ -4,11 +4,13 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use crate::platform::scratch::{build_root, free_bytes, member_builds};
+use super::deps_archive;
+use crate::platform::scratch::{archive_dir, build_parts, build_root, free_bytes, member_builds};
 use crate::runtime::hub::Hub;
-use crate::runtime::worktree::{build_size, built_at, idle_for, remove_build};
+use crate::runtime::worktree::{TARGET_VAR, build_size, built_at, idle_for, member_target, remove_build, vars_in};
 use crate::store::Held;
 
 /// What a build takes from nothing: a member's directory measured 2.1 GB
@@ -18,6 +20,10 @@ pub(super) const CLEAN_BUILD: u64 = 2100 << 20;
 /// A build written to this recently is taken as in use, whatever the
 /// screen saw: `collab serve` has no screen to tell a running turn.
 const IN_USE: Duration = Duration::from_secs(10 * 60);
+
+/// The part of a target that the archive keeps: `cargo build`, `clippy`
+/// and `nextest` build there.
+const ROOT: &str = "debug";
 
 /// How long a merged member's builds wait for its turn to end.
 const TURN_END: Duration = Duration::from_secs(10 * 60);
@@ -36,9 +42,81 @@ fn drop_if_idle(hub: &Hub, who: &str, dir: &Path, stop: &dyn Fn() -> bool) {
         return;
     }
     let size = build_size(dir, stop);
-    let mut held = Vec::new();
-    if !stop() && hub.write(|s| s.held(&mut held)).is_ok() && idle(hub, &held, who) {
+    if idle_now(hub, who, stop) {
         remove_build(dir, size);
+    }
+}
+
+/// `idle`, with the tasks in hand read now; false when stopped.
+fn idle_now(hub: &Hub, who: &str, stop: &dyn Fn() -> bool) -> bool {
+    let mut held = Vec::new();
+    !stop() && hub.write(|s| s.held(&mut held)).is_ok() && idle(hub, &held, who)
+}
+
+/// Writes the dependencies in idle member `who`'s target `dir` to the
+/// archive, then removes the target. False when it did not take the target.
+fn archive_if_idle(hub: &Hub, data: &Path, who: &str, dir: &Path, stop: &dyn Fn() -> bool) -> bool {
+    let tree = data.join("worktrees").join(who);
+    if !tree.join("Cargo.lock").is_file() {
+        return false;
+    }
+    let Some(archive) = archive_dir(data) else { return false };
+    let Ok(archive) = archive.inspect_err(|why| crate::log!("collab: no dependency archive: {why}")) else { return false };
+    let pack = deps_archive::packing(dir);
+    if !idle_now(hub, who, stop) || std::fs::rename(dir, &pack).is_err() {
+        return false;
+    }
+    log_end(deps_archive::store(&archive, &tree, &pack, ROOT, stop));
+    remove_build(&pack, build_size(&pack, &|| false));
+    true
+}
+
+fn log_end(end: Result<Option<String>, String>) {
+    match end {
+        Ok(Some(line)) => crate::log!("collab: {line}"),
+        Ok(None) => {}
+        Err(why) => crate::log!("collab: dependency archive: {why}"),
+    }
+}
+
+/// Fills the target that member `who` builds in from the archive, if it is
+/// absent or empty, on a thread of its own: the claim does not wait. A
+/// target that the person's or the member's environment names is left alone.
+pub(super) fn after_claim(hub: &Arc<Hub>, data: &Path, who: &str) {
+    let inherited = std::env::var_os(TARGET_VAR).is_some();
+    let Some(target) = member_target(data, who, &vars_in(data, who), inherited) else { return };
+    let tree = data.join("worktrees").join(who);
+    if !tree.join("Cargo.lock").is_file() {
+        return;
+    }
+    let Some(stop) = hub.start_fill(who) else { return };
+    let (own, data, name) = (hub.clone(), data.to_owned(), who.to_owned());
+    let started = crate::platform::log::spawn(std::thread::Builder::new().name("fill".into()), move || {
+        // collab's end waits for this, so that no part stays
+        if let Some(_work) = own.admit()
+            && let Some(archive) = archive_dir(&data)
+        {
+            let stopped = || stop.load(Ordering::Acquire) || own.is_stopping();
+            log_end(archive.and_then(|dir| deps_archive::fill(&dir, &tree, &target, ROOT, &|| free_bytes(&target), &stopped)));
+        }
+        own.end_fill(&name);
+    });
+    if started.is_err() {
+        hub.end_fill(who);
+    }
+}
+
+/// Removes what a crash left of a fill or an archive: it holds the memory
+/// disk, and no list of builds shows it.
+pub(super) fn remove_parts(root: &Path, data: &Path) {
+    let Some(Ok(builds)) = build_root(data) else { return };
+    for dir in build_parts(&builds) {
+        remove_build(&dir, build_size(&dir, &|| false));
+    }
+    if root.join("Cargo.lock").is_file()
+        && let Some(Ok(dir)) = archive_dir(data)
+    {
+        deps_archive::remove_partials(&dir);
     }
 }
 
@@ -81,12 +159,13 @@ fn idle_builds(hub: &Hub, root: &Path) -> Result<Vec<(String, PathBuf)>, String>
 }
 
 /// Removes member `who`'s builds under build-dir once its work merged and
-/// it holds no other task: its next task builds again (about 45 s). A
-/// turn that runs (the one that called ready) is waited for, up to
-/// `TURN_END`, on a thread of its own.
+/// it holds no other task. The dependencies in its target go to the
+/// archive first, and its next claim takes them from there. A turn that
+/// runs (the one that called ready) is waited for, up to `TURN_END`, on a
+/// thread of its own.
 pub(super) fn after_merge(hub: Arc<Hub>, data: &Path, who: &str, stopped: impl Fn() -> bool + Send + 'static) {
     let Some(Ok(root)) = build_root(data) else { return };
-    let who = who.to_owned();
+    let (data, who) = (data.to_owned(), who.to_owned());
     let _ = crate::platform::log::spawn(std::thread::Builder::new().name("builds".into()), move || {
         let start = std::time::Instant::now();
         while hub.working(&who) {
@@ -95,8 +174,13 @@ pub(super) fn after_merge(hub: Arc<Hub>, data: &Path, who: &str, stopped: impl F
             }
             std::thread::sleep(Duration::from_secs(1));
         }
+        // collab's end waits for this, so that no part stays
+        let Some(_work) = hub.admit() else { return };
         for (_, dir) in member_builds(&root).into_iter().filter(|(name, _)| *name == who) {
-            drop_if_idle(&hub, &who, &dir, &stopped);
+            // `target`, not `main-target`: that one builds main's copy
+            if !dir.ends_with("target") || !archive_if_idle(&hub, &data, &who, &dir, &stopped) {
+                drop_if_idle(&hub, &who, &dir, &stopped);
+            }
         }
     });
 }
@@ -137,3 +221,6 @@ pub(super) fn room_with(hub: &Hub, data: &Path, target: &Path, low: u64, free: &
         _ => Ok(()),
     }
 }
+
+#[cfg(all(test, unix))]
+mod tests;

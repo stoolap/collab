@@ -271,6 +271,34 @@ fn size(path: &Path) -> u64 {
     std::fs::read_dir(path).map_or(0, |dirs| dirs.flatten().map(|d| size(&d.path())).sum())
 }
 
+/// Where Cargo builds.
+pub(crate) const TARGET_VAR: &str = "CARGO_TARGET_DIR";
+
+/// The build directory collab gives member `name`'s processes, from the
+/// person's build-dir: none when the member's own environment (`vars`)
+/// or collab's (`inherited`) names one, as that is the person's choice,
+/// or with no usable setting.
+pub(crate) fn member_target(data: &Path, name: &str, vars: &[(String, String)], inherited: bool) -> Option<PathBuf> {
+    if inherited || vars.iter().any(|(k, _)| crate::platform::run::env_key(k, TARGET_VAR)) {
+        return None;
+    }
+    crate::platform::scratch::member_build(data, name)
+}
+
+/// The pairs of member `name`'s own environment, in the order of its file.
+pub(crate) fn vars_in(data: &Path, name: &str) -> Vec<(String, String)> {
+    let bytes = crate::platform::files::file_text(&data.join("env").join(name)).map(|(_, t)| t).unwrap_or_default();
+    let text = String::from_utf8(bytes).unwrap_or_default();
+    text.lines()
+        .filter_map(|l| {
+            let l = l.trim();
+            let l = l.strip_prefix("export ").unwrap_or(l);
+            l.split_once('=').map(|(k, v)| (k.trim(), v.trim())).filter(|(k, _)| !k.is_empty() && !k.starts_with('#'))
+        })
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect()
+}
+
 /// Where member `name`'s session's system prompt and tool list are kept.
 pub(crate) fn prompt_file(paths: &Paths, name: &str) -> PathBuf {
     paths.data.join("prompt").join(name)

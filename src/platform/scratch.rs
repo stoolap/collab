@@ -98,8 +98,19 @@ fn private(dir: &Path) -> Result<(), String> {
 /// Where the group with data `data` keeps the archive of its compiled
 /// dependencies: on the disk, as it must outlive the memory disk that
 /// holds the builds. A COLLAB_HOME given (a test's) keeps it in that home.
+/// None on a system that has no archive.
 #[cfg(unix)]
-pub fn archive_dir(data: &Path) -> Result<PathBuf, String> {
+pub fn archive_dir(data: &Path) -> Option<Result<PathBuf, String>> {
+    Some(make_archive_dir(data))
+}
+
+#[cfg(not(unix))]
+pub fn archive_dir(_: &Path) -> Option<Result<PathBuf, String>> {
+    None
+}
+
+#[cfg(unix)]
+fn make_archive_dir(data: &Path) -> Result<PathBuf, String> {
     let name = |p: Option<&Path>| p.and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let group = format!("{}-{}", name(data.parent()), name(Some(data)));
     // a unit test's group keeps it in its own temporary directory
@@ -115,11 +126,6 @@ pub fn archive_dir(data: &Path) -> Result<PathBuf, String> {
     let dir = make_in(&base, &["collab", "target-archive", &group]).map_err(|e| e.to_string())?;
     private(&dir)?;
     Ok(dir)
-}
-
-#[cfg(not(unix))]
-pub fn archive_dir(_: &Path) -> Result<PathBuf, String> {
-    Err("not kept on this system".into())
 }
 
 #[cfg(not(unix))]
@@ -229,13 +235,24 @@ pub fn bench_build(root: &Path) -> Option<PathBuf> {
 /// Each level is a real directory: a link, which could name a directory
 /// outside the root, is not followed. The benchmark cache has its own lock.
 pub fn member_builds(root: &Path) -> Vec<(String, PathBuf)> {
+    member_dirs(root, ["target", "main-target"])
+}
+
+/// What a crash left of the members' targets under build root `root`: one
+/// that was being archived, and one that was being filled.
+pub fn build_parts(root: &Path) -> Vec<PathBuf> {
+    member_dirs(root, ["target.pack", "target.fill"]).into_iter().map(|(_, dir)| dir).collect()
+}
+
+/// The directories `names` of each member under `root`, as `member_builds`.
+fn member_dirs(root: &Path, names: [&str; 2]) -> Vec<(String, PathBuf)> {
     let mut out = Vec::new();
     for entry in fs::read_dir(root).into_iter().flatten().flatten() {
         let Ok(name) = entry.file_name().into_string() else { continue };
         if name == BENCH_CACHE || !entry.file_type().is_ok_and(|t| t.is_dir()) {
             continue;
         }
-        for build in ["target", "main-target"] {
+        for build in names {
             let dir = entry.path().join(build);
             if fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
                 out.push((name.clone(), dir));

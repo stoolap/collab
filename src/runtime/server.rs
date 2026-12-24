@@ -38,7 +38,6 @@ use crate::store::{self, Msg, NO_COMMIT_END, Refusal, SYSTEM, Session};
 
 mod builds;
 mod checks;
-#[allow(dead_code, reason = "a merge and a claim call it in the next commit")]
 mod deps_archive;
 mod merge;
 mod news;
@@ -230,6 +229,8 @@ pub(crate) fn start_owned(paths: &Paths, owner: ProjectOwner, stop: Option<&Atom
     let listener = bind(paths, stopped)?;
     let root: Arc<Path> = paths.root.clone().into();
     let data: Arc<Path> = paths.data.clone().into();
+    // before any merge or claim: they make these directories
+    builds::remove_parts(&root, &data);
     // a branch's move to its rebase, cut by a stop, ends before any
     // member commits or a check runs. Leave recovery pending if only
     // the Apple Git stub is present.
