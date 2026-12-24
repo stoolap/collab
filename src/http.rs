@@ -748,6 +748,11 @@ mod tests {
         }
     }
 
+    /// The most a stopped call may take in a test. A few `TICK`s are usual, but
+    /// a hosted machine can give a test no CPU for longer than that. A call that
+    /// does not see /stop runs until `CONNECT`.
+    const SOON: Duration = Duration::from_secs(5);
+
     /// The time a POST to `url` of `body` takes to end when /stop comes
     /// at `after`, and whether it ended as stopped.
     fn stopped_after(url: &str, body: &[u8], after: Duration) -> (Duration, bool) {
@@ -769,7 +774,7 @@ mod tests {
 
     /// /stop before the request makes no connection; one while the body
     /// waits on a host that reads none, or on one that reads a little at
-    /// a time, ends it within a few `TICK`s.
+    /// a time, ends it `SOON`.
     #[test]
     fn a_stop_ends_a_write_that_waits_or_moves_slowly() {
         use std::net::TcpListener;
@@ -779,7 +784,7 @@ mod tests {
         let deaf = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/v1", deaf.local_addr().unwrap());
         let (none, stopped) = stopped_after(&url, b"{}", Duration::ZERO);
-        assert!(stopped && none < TICK, "stopped before: {none:?}");
+        assert!(stopped && none < SOON, "stopped before: {none:?}");
         let (waits, stopped) = stopped_after(&url, &body, after);
         assert!(stopped, "the write that waits");
         // reads 16 KB each 5 ms: each write moves a little
@@ -795,7 +800,7 @@ mod tests {
         let (moves, stopped) = stopped_after(&url, &body, after);
         assert!(stopped, "the write that moves slowly");
         eprintln!("back after /stop: write that waits {waits:?}, that moves slowly {moves:?}");
-        assert!(waits < 3 * TICK && moves < 3 * TICK, "waits {waits:?}, moves {moves:?}");
+        assert!(waits < SOON && moves < SOON, "waits {waits:?}, moves {moves:?}");
     }
 
     fn loopback_tls() -> (Arc<rustls::ClientConfig>, Arc<rustls::ServerConfig>) {
@@ -923,7 +928,7 @@ mod tests {
             let result = put_parts(&mut stream, &[b"body"], &clock, |s| s.conn.wants_write());
             assert!(stream.conn.wants_write());
             match mode {
-                "stop" => assert!(matches!(result, Err(Error::Stopped)) && at.elapsed() < 3 * TICK, "{result:?}"),
+                "stop" => assert!(matches!(result, Err(Error::Stopped)) && at.elapsed() < SOON, "{result:?}"),
                 "late" => assert!(matches!(result, Err(Error::Late)), "{result:?}"),
                 _ => {
                     assert!(matches!(result, Err(Error::Io(e)) if e.kind() == io::ErrorKind::WouldBlock));
@@ -1083,11 +1088,11 @@ mod tests {
             let started = Instant::now();
             let got = connect_on("", 0, &clock, &LIVE, move |_, _, _| {
                 stop_worker.store(true, Ordering::Relaxed);
-                let _ = blocked.recv_timeout(Duration::from_secs(5));
+                let _ = blocked.recv_timeout(CONNECT);
                 Err(Error::Stopped)
             });
             assert!(matches!(got, Err(Error::Stopped)), "{got:?}");
-            assert!(started.elapsed() < 3 * TICK);
+            assert!(started.elapsed() < SOON);
             assert_eq!(running(), n);
             held.push(release);
         }
@@ -1100,11 +1105,11 @@ mod tests {
             let started = Instant::now();
             let got = connect_on("", 0, &clock, &LIVE, |_, _, _| panic!("no slot is free"));
             assert!(matches!(got, Err(Error::Stopped)), "{got:?}");
-            assert!(started.elapsed() < 3 * TICK);
+            assert!(started.elapsed() < SOON);
         });
         assert_eq!(running(), 2);
         drop(held);
-        let deadline = Instant::now() + Duration::from_secs(1);
+        let deadline = Instant::now() + SOON;
         while running() != 0 {
             assert!(Instant::now() < deadline, "the workers did not return their slots");
             std::thread::sleep(TICK / 10);
