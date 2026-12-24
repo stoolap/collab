@@ -8,9 +8,9 @@ const require = createRequire(`${process.cwd()}/package.json`);
 const { parse } = require("parse5");
 const postcss = require("postcss");
 const ts = require("typescript");
-const desktop = new URL("../", import.meta.url);
-const read = path => readFileSync(new URL(path, desktop), "utf8");
-const sourceFiles = extension => Object.fromEntries(readdirSync(desktop)
+const pages = new URL("../pages/", import.meta.url);
+const read = path => readFileSync(new URL(path, pages), "utf8");
+const sourceFiles = extension => Object.fromEntries(readdirSync(pages)
   .filter(name => name.endsWith(extension)).map(name => [name, read(name)]));
 
 function markup(html) {
@@ -136,8 +136,8 @@ test("Open Folder has the weight of Open Address beside it", () => {
 });
 
 test("desktop styles and scripts use names that the pages define", () => {
-  const theme = read("../web/src/tsp/theme.css");
-  const editor = read("../web/src/tsp/view.tsx");
+  const theme = read("../../web/src/tsp/theme.css");
+  const editor = read("../../web/src/tsp/view.tsx");
   const pages = sourceFiles(".html");
   for (const page of ['tabs.html', 'tab-tip.html']) pages[page] = pages[page].replace('<!-- tab-tip -->', pages['tab-tip-fragment.html']);
   delete pages['tab-tip-fragment.html'];

@@ -577,13 +577,13 @@ pub(crate) fn close_dialog(
 
 #[test]
 fn the_native_and_start_page_stop_questions_use_the_same_copy() {
-    let html = include_str!("../projects.html");
+    let html = include_str!("../pages/projects.html");
     assert!(html.contains(&format!("id=\"stop-detail\">{STOP_DETAIL}</p>")));
     for (value, choice) in [("cancel", DialogChoice::Cancel), ("stop", DialogChoice::Stop)] {
         let button = html.split_once(&format!("value=\"{value}\"")).unwrap().1;
         assert!(button.split_once('>').unwrap().1.starts_with(&format!("{}</button>", choice.label())));
     }
-    assert!(include_str!("../projects.js").contains("textContent = `Stop ${name}?`"));
+    assert!(include_str!("../pages/projects.js").contains("textContent = `Stop ${name}?`"));
 }
 
 #[test]

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 
-const script = ["page-requests.js", "address-notice.js"].map(name => readFileSync(new URL(`../${name}`, import.meta.url), "utf8")).join("\n");
+const script = ["page-requests.js", "address-notice.js"].map(name => readFileSync(new URL(`../pages/${name}`, import.meta.url), "utf8")).join("\n");
 
 /** `asks`: the web view asks the page before the app refuses a navigation, as on Windows. */
 function page({ asks = false } = {}) {

@@ -4,7 +4,7 @@ import {createRequire} from 'node:module';
 import {test} from 'node:test';
 
 const {JSDOM} = createRequire(`${process.cwd()}/package.json`)('jsdom');
-const read = name => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
+const read = name => readFileSync(new URL(`../pages/${name}`, import.meta.url), 'utf8');
 
 test('the row dismisses a tip on press, tab change or cancellation and never opens it on touch', () => {
   const {window} = new JSDOM(read('tabs.html').replace('<!-- tab-tip -->', read('tab-tip-fragment.html')), {

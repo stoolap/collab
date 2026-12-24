@@ -135,7 +135,7 @@ impl Edit {
                 Self::Redo => "redo",
                 Self::SelectAll => "selectAll",
             };
-            let _ = page.eval(format!("({})({command:?})", include_str!("../edit-menu.js")));
+            let _ = page.eval(format!("({})({command:?})", include_str!("../pages/edit-menu.js")));
         } else {
             let action = match self {
                 Self::Undo => sel!(undo:),

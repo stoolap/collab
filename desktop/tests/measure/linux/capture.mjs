@@ -130,17 +130,17 @@ async function chooser(browser, base, size, theme) {
     for (const [view, selector] of [['empty', '#project-empty'], ['projects', '#project-rows .project-row'], ['addresses', '#address-rows .project-row']]) {
       await attempt('desktop', `start-${view}`, theme, size, async () => {
         await page.goto(`${base}/projects.html?view=${view}`);
-        await shot('desktop', `start-${view}`, 'desktop/projects.*', page, theme, page.locator(selector).first());
+        await shot('desktop', `start-${view}`, 'desktop/pages/projects.*', page, theme, page.locator(selector).first());
       });
     }
     await attempt('desktop', 'address-form', theme, size, async () => {
       await page.locator('#open-address').click();
-      await shot('desktop', 'address-form', 'desktop/projects.*', page, theme, page.locator('#address-dialog[open]'));
+      await shot('desktop', 'address-form', 'desktop/pages/projects.*', page, theme, page.locator('#address-dialog[open]'));
     });
     await attempt('desktop', 'stop-confirmation', theme, size, async () => {
       await page.goto(`${base}/projects.html?view=projects`);
       await page.locator('.stop-project').click();
-      await shot('desktop', 'stop-confirmation', 'desktop/projects.*', page, theme, page.locator('#stop-dialog[open]'));
+      await shot('desktop', 'stop-confirmation', 'desktop/pages/projects.*', page, theme, page.locator('#stop-dialog[open]'));
     });
   } finally { await page.close(); }
 }

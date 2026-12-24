@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 
-const read = name => readFileSync(new URL(`../${name}`, import.meta.url), "utf8");
+const read = name => readFileSync(new URL(`../pages/${name}`, import.meta.url), "utf8");
 
 /** `remote`: a page at an address, which also shows notifications. */
 function page({ remote = false } = {}) {

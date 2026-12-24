@@ -5,7 +5,7 @@ use tauri::{AppHandle, Url, Webview};
 
 use crate::tabs;
 
-pub(crate) const SCRIPT: &str = include_str!("../page-requests.js");
+pub(crate) const SCRIPT: &str = include_str!("../pages/page-requests.js");
 const SCHEME: &str = "collab-caption";
 
 #[derive(Debug, PartialEq)]

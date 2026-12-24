@@ -12,13 +12,13 @@ export const { corpusScene } = await local('tools/recording-browser.mjs');
 export const { withScene } = await local('tools/today-browser.mjs');
 
 export async function routeProjects(page, repo) {
-  const [html, logo] = await Promise.all(['desktop/projects.html', 'src/app/logo.svg']
+  const [html, logo] = await Promise.all(['desktop/pages/projects.html', 'src/app/logo.svg']
     .map(file => readFile(join(repo, file), 'utf8')));
   const body = html.replace('<!-- live-styles -->', '<link rel="stylesheet" href="/src/pages/live.css">')
     .replace('<!-- collab-logo -->', () => logo);
   await page.route('**/projects.html*', route => route.fulfill({ contentType: 'text/html', body }));
   for (const file of ['projects.js', 'projects.css', 'shell.css', 'address-notice.js', 'context-menu.js', 'window-theme.js']) {
-    await page.route(`**/${file}`, route => route.fulfill({ path: join(repo, 'desktop', file) }));
+    await page.route(`**/${file}`, route => route.fulfill({ path: join(repo, 'desktop', 'pages', file) }));
   }
 }
 

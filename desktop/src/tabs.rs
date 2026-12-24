@@ -670,9 +670,9 @@ fn row_page(app: &AppHandle) -> WebviewBuilder<Wry> {
     config.url = WebviewUrl::App(ROW_PAGE.trim_start_matches('/').into());
     let builder = WebviewBuilder::from_config(&config).initialization_script_for_all_frames(transport::context_menu_script()).initialization_script(STAY);
     #[cfg(windows)]
-    let builder = builder.initialization_script(include_str!("../window-theme.js"));
+    let builder = builder.initialization_script(include_str!("../pages/window-theme.js"));
     #[cfg(target_os = "macos")]
-    let builder = builder.initialization_script(include_str!("../macos-theme.js"));
+    let builder = builder.initialization_script(include_str!("../pages/macos-theme.js"));
     builder
         .on_navigation(|url| transport::is_app(url, transport::APP_ORIGIN) && url.path() == ROW_PAGE)
         .on_new_window(|_, _| NewWindowResponse::Deny)

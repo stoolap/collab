@@ -46,7 +46,7 @@ export async function verifyDecisionButtons({ corpus, evaluate, shots, capture }
 
 /** The computed weights of Open Folder and Open Address, on the desktop's page with its own styles and no scripts. */
 function projectsWeights(evaluate) {
-  const desktop = file => readFileSync(join(process.env.COLLAB_WEB_BROWSER_REPO || resolve(".."), "desktop", file), "utf8");
+  const desktop = file => readFileSync(join(process.env.COLLAB_WEB_BROWSER_REPO || resolve(".."), "desktop", "pages", file), "utf8");
   const html = desktop("projects.html").replace(/<script\b[^>]*><\/script>/g, "")
     .replace("<!-- live-styles -->", '<link rel="stylesheet" href="/src/pages/live.css">')
     .replace(/<link rel="stylesheet" href="\/(shell|projects)\.css">/g, (_, name) => `<style>${desktop(`${name}.css`)}</style>`);

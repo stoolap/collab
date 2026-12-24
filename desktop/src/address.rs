@@ -183,7 +183,7 @@ pub(crate) fn page(app: &AppHandle, label: &str, site: Site, load: Sender<Loaded
         .background_color(blank)
         .initialization_script_for_all_frames(transport::context_menu_script())
         .initialization_script(page_requests::SCRIPT)
-        .initialization_script(include_str!("../address-notice.js"))
+        .initialization_script(include_str!("../pages/address-notice.js"))
         .on_navigation(move |url| {
             if page_requests::take(&ui, &own, url) {
                 return false;

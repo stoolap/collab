@@ -148,7 +148,7 @@ fn the_row_draws_only_what_changed_and_loses_the_hover_with_the_next_move() {
 fn the_buttons_have_the_size_of_the_styles() {
     let theme = include_str!("../../../web/src/tsp/theme.css");
     assert!(theme.contains(&format!("--theme-member-bar-height: {}px;", BAR + 1.0)));
-    let row = include_str!("../../tabs.css");
+    let row = include_str!("../../pages/tabs.css");
     assert!(row.contains(&format!("@media (width < {}px)", WIDTH + 1)), "a page is up to one pixel wider at some scales");
     assert!(row.contains(&format!("#window-buttons > button {{ display: grid; place-items: center; width: {}px;", WIDTH / 3)));
 }

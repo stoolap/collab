@@ -17,7 +17,7 @@ test("the window takes each theme choice once and System gives it back", () => {
     __TAURI_INTERNALS__: { invoke: async (command, { value }) => { calls.push([command, value]); } },
   });
   // The order in the app: the window's script runs before the page's own.
-  for (const path of ["../window-theme.js", "../../web/public/assets/theme-preference.js"]) {
+  for (const path of ["../pages/window-theme.js", "../../web/public/assets/theme-preference.js"]) {
     runInNewContext(read(path), { window, document, console });
   }
   document.dispatchEvent(new Event("DOMContentLoaded"));
@@ -39,7 +39,7 @@ test("a Mac window reports its own appearance", () => {
     localStorage: { getItem: () => "light", setItem() {} },
     __TAURI_INTERNALS__: { invoke: async (command, args) => { calls.push([command, JSON.stringify(args)]); } },
   });
-  for (const path of ["../macos-theme.js","../../web/public/assets/theme-preference.js"]) {
+  for (const path of ["../pages/macos-theme.js","../../web/public/assets/theme-preference.js"]) {
     runInNewContext(read(path), { window, document, console });
   }
   document.dispatchEvent(new Event("DOMContentLoaded"));

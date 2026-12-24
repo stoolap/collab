@@ -5,7 +5,7 @@ import { test } from "node:test";
 
 // desktop/check.sh runs this in the leased Web dependency directory.
 const { JSDOM } = createRequire(`${process.cwd()}/package.json`)("jsdom");
-const read = name => readFileSync(new URL(`../${name}`, import.meta.url), "utf8");
+const read = name => readFileSync(new URL(`../pages/${name}`, import.meta.url), "utf8");
 const settled = () => new Promise(resolve => setImmediate(resolve));
 
 /** The page with one saved SSH group. `calls` has each command that waits for `answer`. */

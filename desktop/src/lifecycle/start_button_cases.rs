@@ -89,7 +89,7 @@ fn context_menu_case(app: &tauri::AppHandle, start: &Webview) {
     page_shows(start, "context-menu-ready", "!document.getElementById('project-empty').hidden");
     context_menu_probe(start, true);
     // On Windows both kinds of native menus are off. The same script handles that setting.
-    start.eval(concat!("(", include_str!("../../context-menu.js"), ")(false);")).unwrap();
+    start.eval(concat!("(", include_str!("../../pages/context-menu.js"), ")(false);")).unwrap();
     context_menu_probe(start, false);
     app.exit(0);
 }

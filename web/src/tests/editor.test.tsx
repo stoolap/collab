@@ -711,7 +711,7 @@ function menuClipboard(box: HTMLElement, type: string) {
 }
 
 test.each([false, true])("macOS Edit menu reaches the drawn composer (undo supported: %s)", undo => {
-  const source = readFileSync(`${process.env.COLLAB_WEB_RUST_SRC ?? "../src"}/../desktop/edit-menu.js`, "utf8");
+  const source = readFileSync(`${process.env.COLLAB_WEB_RUST_SRC ?? "../src"}/../desktop/pages/edit-menu.js`, "utf8");
   const menu = new Function("action", `(${source})(action)`);
   const mac = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
   const view = mount(["send", "edit", ...(undo ? ["undo"] : [])], [composer]);

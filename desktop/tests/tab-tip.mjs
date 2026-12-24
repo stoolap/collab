@@ -6,7 +6,7 @@ import {runInNewContext} from 'node:vm';
 test('tab hover delays the first tip, replaces it immediately, and cancels pending work', () => {
   const window = {}, jobs = new Map(), sent = [];
   let timer = 0;
-  runInNewContext(readFileSync(new URL('../tab-hover.js', import.meta.url), 'utf8'), {
+  runInNewContext(readFileSync(new URL('../pages/tab-hover.js', import.meta.url), 'utf8'), {
     window,
     setTimeout(run, ms) { assert.equal(ms, 1000); jobs.set(++timer, run); return timer; },
     clearTimeout(id) { jobs.delete(id); },
@@ -37,7 +37,7 @@ test('tab hover delays the first tip, replaces it immediately, and cancels pendi
 test('the isolated tip draws one tab as text, not markup', () => {
   const nodes = new Map();
   const window = {};
-  const read = name => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
+  const read = name => readFileSync(new URL(`../pages/${name}`, import.meta.url), 'utf8');
   const node = id => nodes.get(id) ?? nodes.set(id, {
     dataset: {}, set innerHTML(_) { assert.fail('must not interpret HTML'); },
   }).get(id);

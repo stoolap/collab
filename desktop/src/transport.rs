@@ -837,7 +837,7 @@ pub fn start_page(app: &tauri::AppHandle, label: &str) -> tauri::Result<Webview>
 
 pub(crate) fn context_menu_script() -> String {
     // WebView2 includes Print and Import passwords even in its selection and edit menus.
-    format!("({})({});", include_str!("../context-menu.js"), !cfg!(windows))
+    format!("({})({});", include_str!("../pages/context-menu.js"), !cfg!(windows))
 }
 
 fn page_for(app: &tauri::AppHandle, label: &str, lifecycle: Lifecycle, recent: Option<RecentPage>) -> tauri::Result<Webview> {

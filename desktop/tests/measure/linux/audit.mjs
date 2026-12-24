@@ -13,7 +13,7 @@ const cssDir = join(repo, 'web/src/tsp/kinds');
 const cssFiles = (await readdir(cssDir)).filter(file => file.endsWith('.css'));
 const cssText = (await Promise.all(cssFiles.map(file => readFile(join(cssDir, file), 'utf8')))).join('\n');
 const cssRoles = [...new Set(Array.from(cssText.matchAll(/\[data-role(\^?=)"([^"]+)"\]/g), m => `${m[1]}${m[2]}`))];
-const desktopCss = await readFile(join(repo, 'desktop/projects.css'), 'utf8');
+const desktopCss = await readFile(join(repo, 'desktop/pages/projects.css'), 'utf8');
 const desktopIds = [...new Set(Array.from(desktopCss.matchAll(/#([a-z][\w-]+)/g), m => m[1]))];
 const candidates = 'button, a[href], input:not([type=hidden]), select, textarea, summary, [role=button], [role=link], [role=tab], [role^=menuitem], [role=option], [role=treeitem], [role=switch], [role=checkbox], [role=radio], [role=slider], .cb-act, .cb-perf-member, .cb-usage-members tr[data-expandable], .cb-tray-pip, .cb-tape-label, .cb-tape-span, .cb-tape-cmd, .cb-message[data-variant=flat]';
 const areas = [

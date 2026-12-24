@@ -30,10 +30,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=build-web.mjs");
     println!("cargo:rerun-if-changed=tauri.conf.json");
     println!("cargo:rerun-if-changed=tauri.windows.conf.json");
-    println!("cargo:rerun-if-changed=tab-tip-fragment.html");
-    for name in PAGES.iter().chain(&FILES) {
-        println!("cargo:rerun-if-changed={name}");
-    }
+    println!("cargo:rerun-if-changed=pages");
     for name in ["NODE_ENV", "NODE_OPTIONS", "BROWSERSLIST", "BROWSERSLIST_ENV", "BROWSERSLIST_CONFIG"] {
         println!("cargo:rerun-if-env-changed={name}");
     }
@@ -49,16 +46,17 @@ fn main() -> Result<(), Box<dyn Error>> {
         .map(str::trim_start)
         .find(|line| line.starts_with("<link rel=\"stylesheet\"") && line.contains("href=\"/assets/live-"))
         .ok_or_else(|| io::Error::other("Missing live stylesheet"))?;
+    let pages = Path::new("pages");
     for name in PAGES {
-        let page = fs::read_to_string(name)?;
+        let page = fs::read_to_string(pages.join(name))?;
         let page = page
             .replace("<!-- live-styles -->", stylesheet)
             .replace("<!-- collab-logo -->", include_str!("../src/app/logo.svg"))
-            .replace("<!-- tab-tip -->", include_str!("tab-tip-fragment.html"));
+            .replace("<!-- tab-tip -->", include_str!("pages/tab-tip-fragment.html"));
         write_changed(&web.join(name), page.as_bytes())?;
     }
     for name in FILES {
-        write_changed(&web.join(name), &fs::read(name)?)?;
+        write_changed(&web.join(name), &fs::read(pages.join(name))?)?;
     }
 
     let mut config: serde_json::Value = serde_json::from_str(include_str!("tauri.conf.json"))?;
