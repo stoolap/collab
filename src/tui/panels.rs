@@ -1139,7 +1139,7 @@ impl TerminalApp {
                         ])
                     })
                     .collect();
-                (format!(" Effort · @{} ", a.name), "How hard it thinks: more is slower and costs more; its prompt cache stays".into(), rows)
+                (format!(" Effort · @{} ", a.name), self.effort_subtitle(i).into(), rows)
             }
             _ => {
                 let rows = a.turns.iter().rev().map(|t| Line::from(vec![Span::styled(format!("{} ", t.at), dim), Span::raw(first_line(&t.text))])).collect();

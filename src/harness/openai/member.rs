@@ -37,7 +37,7 @@ use crate::harness::native::Tools;
 pub use crate::harness::native::prompt::estimated_tokens;
 use crate::harness::native::prompt::{self, AGENTS_HEAD, BASE, Collab};
 use crate::harness::native::thread::{Cmd, ENDED, Handle};
-use crate::harness::{Features, Launch, SideAnswer, SideQuestion, SideRun, Speed, Started};
+use crate::harness::{EffortChange, Features, Launch, SideAnswer, SideQuestion, SideRun, Speed, Started};
 use crate::runtime::member::{AgentEvent, TurnRetry, sign_in::Provider};
 use crate::store::{self, Session};
 
@@ -81,7 +81,11 @@ pub(crate) const FEATURES: Features = Features {
     efforts: None,
     default_effort: Some("default · OpenAI model default"),
     speed: Some(super::models::speed),
-    auto_effort: Some(|model, api| !api || super::models::takes_effort_updates(model, auth::Route::Api)),
+    effort_change: Some(|model, api| match api {
+        false => EffortChange::MayLoseCache,
+        true if super::models::takes_effort_updates(model, auth::Route::Api) => EffortChange::KeepsCache,
+        true => EffortChange::LosesCache,
+    }),
     catalog_ids: false,
 };
 

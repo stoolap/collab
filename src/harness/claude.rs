@@ -840,7 +840,7 @@ fn speed(model: &str, speed: super::Speed, api: bool, context: u64) -> Result<St
 /// read December 23, 2026.
 const EFFORT_KEEPS_CACHE: [(&str, (u32, u32)); 4] = [("fable", (5, 1)), ("opus", (5, 5)), ("sonnet", (5, 5)), ("haiku", (5, 5))];
 
-/// `Features::auto_effort`: by the family and the version in the name
+/// `Features::effort_change`: by the family and the version in the name
 /// ("claude-opus-5-6[1m]"). A name with no version it knows does not.
 fn effort_keeps_cache(model: &str) -> bool {
     let mut parts = model.split('[').next().unwrap_or_default().split('-');
@@ -896,7 +896,7 @@ pub(super) const FEATURES: super::Features = super::Features {
     efforts: None,
     default_effort: None,
     speed: Some(speed),
-    auto_effort: Some(|model, _| effort_keeps_cache(model)),
+    effort_change: Some(|model, _| if effort_keeps_cache(model) { super::EffortChange::KeepsCache } else { super::EffortChange::LosesCache }),
     catalog_ids: false,
 };
 

@@ -17,6 +17,7 @@
 
 use super::model_picker::MODEL_UNKNOWN;
 use super::*;
+use crate::harness::EffortChange;
 
 #[cfg(test)]
 mod tests;
@@ -70,20 +71,29 @@ impl App {
         if e == "auto" { self.set_auto_effort(i) } else { self.set_effort(i, e) }
     }
 
-    /// Whether `auto` works on member `i`'s model; none: that is not known
-    /// yet.
-    fn auto_effort_works(&self, i: usize) -> Option<bool> {
+    /// What an effort change does on member `i`'s model; none: that model is
+    /// not known yet.
+    fn effort_change(&self, i: usize) -> Option<EffortChange> {
         let a = &self.agents[i];
-        let Some(works) = a.harness.features().auto_effort else { return Some(false) };
-        Some(works(self.runs_on(a)?, self.uses_api(a)))
+        let Some(change) = a.harness.features().effort_change else { return Some(EffortChange::LosesCache) };
+        Some(change(self.runs_on(a)?, self.uses_api(a)))
+    }
+
+    /// The line under the title of member `i`'s /effort picker: the prompt
+    /// cache stays only where its model is known to keep it.
+    pub(crate) fn effort_subtitle(&self, i: usize) -> &'static str {
+        match self.effort_change(i) {
+            Some(EffortChange::KeepsCache) => "How hard it thinks: more is slower and costs more; its prompt cache stays",
+            _ => "How hard it thinks: more is slower and costs more",
+        }
     }
 
     /// Whether member `i` can go on `auto`, or why not.
     pub(super) fn takes_auto_effort(&self, i: usize) -> Result<(), String> {
-        match self.auto_effort_works(i) {
-            Some(true) => Ok(()),
+        match self.effort_change(i) {
+            Some(EffortChange::KeepsCache | EffortChange::MayLoseCache) => Ok(()),
             None => Err(MODEL_UNKNOWN.into()),
-            Some(false) => Err(format!(
+            Some(EffortChange::LosesCache) => Err(format!(
                 "An effort change makes {} read its whole context again without the prompt cache. Set one level, or switch to another model with /model first.",
                 self.model_of(i)
             )),
@@ -122,7 +132,7 @@ impl App {
             if !on(&self.agents[i]) {
                 continue;
             }
-            let (task, effort) = if self.auto_effort_works(i) == Some(false) {
+            let (task, effort) = if self.effort_change(i) == Some(EffortChange::LosesCache) {
                 (None, None)
             } else {
                 match self.hub.read(|s| s.member_effort(&self.agents[i].name)) {

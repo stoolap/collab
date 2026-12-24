@@ -511,6 +511,39 @@ fn auto_effort_is_on_offer_to_each_member_on_the_plan() {
     models::HOME.set(None);
 }
 
+/// The /effort picker promises that the prompt cache stays only where the
+/// member's model is known to keep it.
+#[test]
+fn the_effort_picker_promises_the_cache_only_where_it_stays() {
+    use harness::Kind;
+    const THINKS: &str = "How hard it thinks: more is slower and costs more";
+    let cases = [
+        (Kind::Claude, Some("opus"), false, true),
+        (Kind::Claude, Some("claude-opus-5-1"), false, false),
+        (Kind::Claude, None, false, false),
+        (Kind::OpenAi, Some("openai/gpt-6.2-sol"), false, false),
+        (Kind::OpenAi, Some("openai/gpt-6.2-sol"), true, true),
+        (Kind::OpenAi, Some("openai/gpt-test"), true, false),
+    ];
+    for (kind, model, api, stays) in cases {
+        let mut app = App::offline(&NAMES);
+        (app.agents[0].harness, app.agents[0].model) = (kind, model.map(str::to_owned));
+        app.hub.api_spend.select_api(api);
+        app.panel = Some((Panel::Effort(0), 0));
+        app.tern = true;
+        let tern = app.view().regions()[2].unwrap().child_nodes()[0].to_json().to_string();
+        app.tern = false;
+        let app = crate::tui::TerminalApp::new(app);
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(130, 40)).unwrap();
+        term.draw(|f| app.draw(f)).unwrap();
+        let terminal = crate::tui::buffer_text(term.backend().buffer(), false);
+        for screen in [tern, terminal] {
+            assert!(screen.contains(THINKS), "{model:?} api {api}: {screen}");
+            assert_eq!(screen.contains("; its prompt cache stays"), stays, "{model:?} api {api}: {screen}");
+        }
+    }
+}
+
 /// A switch from the plan to an API key takes `auto` away while the /effort
 /// picker is on it: Enter takes the last choice left, the one the picker marks.
 #[test]

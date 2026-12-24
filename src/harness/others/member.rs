@@ -82,7 +82,7 @@ pub(crate) const FEATURES: Features = Features {
     efforts: Some(&["default"]),
     default_effort: Some("default"),
     speed: None,
-    auto_effort: None,
+    effort_change: None,
     catalog_ids: false,
 };
 

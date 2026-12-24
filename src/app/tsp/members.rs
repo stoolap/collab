@@ -947,7 +947,7 @@ impl App {
             .key("effort")
             .size(ui::PickerSize::Md)
             .title(format!("Effort · @{}", a.name))
-            .subtitle("How hard it thinks: more is slower and costs more; its prompt cache stays".to_owned())
+            .subtitle(self.effort_subtitle(i).to_owned())
             .icon("brain")
             .noun("levels")
             .items(items)
