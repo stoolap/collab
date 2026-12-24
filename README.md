@@ -239,7 +239,10 @@ empties it. Release and signed builds do not use it. Run
    only manual workflow. It signs a disposable file to check Certum.
    Release signs and notarizes both macOS CLI binaries; Apple does not
    staple a ticket to a standalone executable.
-5. When the unpublished draft is ready, run this command from a trusted
+5. The draft notes start with **Downloads** for the desktop packages, then
+   **Highlights** and a collapsed **All changes** list. Without a highlights
+   file, the change list stays open.
+6. When the unpublished draft is ready, run this command from a trusted
    checkout in your own terminal. Use Minisign, Python 3.9 or newer, Node.js,
    `dpkg-deb` and an authenticated `gh`:
 

@@ -52,8 +52,12 @@ def update_targets(tag):
     }
 
 
+def mac_installer(tag):
+    return f"Collab_{version(tag)}_aarch64.dmg"
+
+
 def desktop_assets(tag):
-    return {DEB, DEB_SUMS, f"Collab_{version(tag)}_aarch64.dmg"} | {
+    return {DEB, DEB_SUMS, mac_installer(tag)} | {
         name for file in update_targets(tag).values() for name in (file, f"{file}.sig")
     }
 

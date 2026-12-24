@@ -398,6 +398,16 @@ mod tests {
         assert!(!update_keys(UPDATE_KEYS).unwrap().is_empty());
     }
 
+    #[test]
+    fn new_release_notes_keep_the_installed_version_summary() {
+        let old = include_str!("../tests/fixtures/release-notes-open.md");
+        let new = include_str!("../tests/fixtures/release-notes.md");
+        assert_eq!(short(new), short(old));
+        let downloads = new.split_once("## Highlights").unwrap().0;
+        let changes = old.split_once("## All changes\n\n").unwrap().1;
+        assert_eq!(short(&format!("{downloads}{changes}")), short(changes));
+    }
+
     #[cfg(unix)]
     #[test]
     fn closing_the_session_waits_for_partial_download_cleanup() {
