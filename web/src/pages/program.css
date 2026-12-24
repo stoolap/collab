@@ -137,9 +137,13 @@
 }
 
 /* collab.css tightens the effort steps for Tern's narrower preview. Here the Members preview beside the list is wider,
-   so each step keeps a small button's own padding. A preview below the list already has the room. */
+   so each step keeps a small button's own padding and the steps share the full width. A preview below the list already has the room. */
 .cb-picker[data-id="layer.members"] {
-  &:not(.pv-below-auto) .cb-picker-pv { width: 400px; }
+  &:not(.pv-below-auto) .cb-picker-pv {
+    width: 400px;
+    & .cb-buttons[aria-label="Effort"] { align-self: stretch; }
+    & [data-role="collab.effort-step"] { flex: auto; justify-content: center; }
+  }
   & [data-role="collab.effort-step"] { padding-inline: var(--theme-space-8) !important; }
 }
 

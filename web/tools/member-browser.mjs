@@ -108,7 +108,7 @@ export async function verifyMemberEfforts({ capture, corpus, evaluate, send, sho
         return [box(range).left - box(button).left, box(button).right - box(range).right];
       });
       return { steps: buttons.map(button => button.textContent), side: Math.min(...sides),
-        room: box(get('.cb-picker-pv-slot')).right - box(buttons.at(-1)).right,
+        gaps: [box(buttons[0]).left - box(get('.cb-picker-pv-slot')).left, box(get('.cb-picker-pv-slot')).right - box(buttons.at(-1)).right],
         place: getComputedStyle(preview).display === 'none' ? 'hidden'
           : box(preview).left >= box(get('.cb-picker-main')).right - 1 ? 'beside' : 'below',
         spill: Math.max(...[preview, get('.cb-picker-sheet'), get('.cb-picker-scroll')].map(el => el.scrollWidth - el.clientWidth)),
@@ -117,7 +117,9 @@ export async function verifyMemberEfforts({ capture, corpus, evaluate, send, sho
     const where = `Members efforts ${width}px ${dark ? "dark" : "light"}: ${JSON.stringify(got)}`;
     assert.deepEqual(got.steps, ["auto", "default", "low", "medium", "high", "xhigh", "max"], where);
     assert.ok(got.place === place && got.spill === 0 && got.cut === 0, where);
-    if (place !== "hidden") assert.ok(got.side >= 7.9 && got.room >= 16, where);
+    if (place !== "hidden") assert.ok(got.side >= 7.9 && Math.abs(got.gaps[0]) <= 1, where);
+    if (place === "beside") assert.ok(Math.abs(got.gaps[1]) <= 1, where);
+    if (place === "below") assert.ok(got.gaps[1] >= 16, where);
     if (shots) await capture(`members-efforts-${width}-${dark ? "dark" : "light"}`);
   }
   await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 700, deviceScaleFactor: 1, mobile: false });
