@@ -136,8 +136,12 @@
   & [data-role="collab.setup.actions"] { padding-block-start: var(--theme-space-12); border-block-start: var(--theme-panel-divider); }
 }
 
-/* collab.css tightens the effort steps for Tern's narrower preview. The Web's preview has room for a small button's own padding. */
-.cb-host [data-role="collab.effort-step"] { padding-inline: var(--theme-space-8) !important; }
+/* collab.css tightens the effort steps for Tern's narrower preview. Here the Members preview beside the list is wider,
+   so each step keeps a small button's own padding. A preview below the list already has the room. */
+.cb-picker[data-id="layer.members"] {
+  &:not(.pv-below-auto) .cb-picker-pv { width: 400px; }
+  & [data-role="collab.effort-step"] { padding-inline: var(--theme-space-8) !important; }
+}
 
 .cb-picker[data-role="collab.branch"] .cb-picker-fact.c0 { font-family: var(--theme-mono); color: var(--theme-muted); }
 .cb-overlay[data-id="layer.branch-screen"] button[data-id$=".commit.meta.sha"] { font-family: var(--theme-mono); }

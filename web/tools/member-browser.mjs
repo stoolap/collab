@@ -91,11 +91,12 @@ export async function verifyMemberHeader(evaluate) {
 }
 
 // The recorded panel has collab's own sheet and every effort step, `auto` too. 1060 px is close to the
-// narrowest window that keeps the preview beside the list.
+// narrowest window that keeps the preview beside the list, 720 px to the narrowest that shows it below.
+// A phone shows no preview. Rewind keeps the shared preview width.
 export async function verifyMemberEfforts({ capture, corpus, evaluate, send, shots }) {
   if (!corpus) return;
   const records = corpusScene(corpus, "members");
-  for (const width of [1440, 1060]) for (const dark of [false, true]) {
+  for (const [width, place] of [[1440, "beside"], [1060, "beside"], [720, "below"], [390, "hidden"]]) for (const dark of [false, true]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
     await evaluate(`window.drawRecording(${JSON.stringify(records)}, null, ${dark}, true)`);
     const got = await evaluate(`(() => {
@@ -108,14 +109,21 @@ export async function verifyMemberEfforts({ capture, corpus, evaluate, send, sho
       });
       return { steps: buttons.map(button => button.textContent), side: Math.min(...sides),
         room: box(get('.cb-picker-pv-slot')).right - box(buttons.at(-1)).right,
-        beside: box(preview).left >= box(get('.cb-picker-main')).right - 1, spill: preview.scrollWidth - preview.clientWidth,
+        place: getComputedStyle(preview).display === 'none' ? 'hidden'
+          : box(preview).left >= box(get('.cb-picker-main')).right - 1 ? 'beside' : 'below',
+        spill: Math.max(...[preview, get('.cb-picker-sheet'), get('.cb-picker-scroll')].map(el => el.scrollWidth - el.clientWidth)),
         cut: [...get('.cb-picker-rows').querySelectorAll('.cb-picker-label')].filter(el => el.scrollWidth > el.clientWidth).length };
     })()`);
     const where = `Members efforts ${width}px ${dark ? "dark" : "light"}: ${JSON.stringify(got)}`;
     assert.deepEqual(got.steps, ["auto", "default", "low", "medium", "high", "xhigh", "max"], where);
-    assert.ok(got.beside && got.side >= 7.9 && got.room >= 16 && got.spill === 0 && got.cut === 0, where);
+    assert.ok(got.place === place && got.spill === 0 && got.cut === 0, where);
+    if (place !== "hidden") assert.ok(got.side >= 7.9 && got.room >= 16, where);
     if (shots) await capture(`members-efforts-${width}-${dark ? "dark" : "light"}`);
   }
+  await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 700, deviceScaleFactor: 1, mobile: false });
+  await evaluate(`window.drawRecording(${JSON.stringify(corpusScene(corpus, "rewind"))}, null, false, true)`);
+  assert.equal(await evaluate(`document.querySelector('main .tsp-surface').shadowRoot.querySelector('.cb-picker-pv').getBoundingClientRect().width`),
+    340, "Rewind keeps the shared preview width");
   await evaluate("window.recording.dispose()");
 }
 
@@ -220,7 +228,7 @@ export async function verifyMembersPicker({ capture, evaluate, send, shots }, { 
     assert.equal(got.current, dark ? "rgb(0, 180, 255)" : "rgb(0, 113, 115)", where);
     assert.ok(got.selected && got.secondary && got.edge && got.ring && got.dot && got.effort && got.groups, where);
     assert.ok(got.contrast.checked >= 5 && !got.contrast.low.length, where);
-    if (width === 1440) assert.ok(got.preview === 400 && got.fit, where);
+    if (width === 1440) assert.ok(got.preview === 340 && got.fit, where);
     if (width === 1440) {
       // Focus stays in the wide rail after choosing a member, while the narrow menu closes.
       await clickKind('.cb-picker-scopes [data-v="w2"]');
