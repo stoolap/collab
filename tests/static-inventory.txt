@@ -16,6 +16,8 @@ app src/platform/proc.rs:OWNER_JOB
 app src/platform/proc.rs:UI_LAUNCH
 app src/platform/proc/interrupt.rs:HELD
 app src/platform/proc/interrupt.rs:INTERRUPTED
+app src/platform/relay.rs:EARLY
+app src/platform/relay.rs:PROGRAM
 app src/platform/run.rs:RUN
 app src/web/restart.rs:ARMED_HERE
 

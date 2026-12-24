@@ -425,6 +425,10 @@ fn main() -> ExitCode {
     if collab::runtime::askpass::is_helper(std::env::args_os().next().as_deref()) {
         return collab::runtime::askpass::helper(&args.first().map(|prompt| prompt.to_string_lossy()).unwrap_or_default(), false);
     }
+    #[cfg(unix)]
+    if let Some(tool) = collab::cli::watched::tool(std::env::args_os().next().as_deref()) {
+        return collab::cli::watched::run(tool);
+    }
     let _package = if cfg!(feature = "packaged-cli") {
         use collab::platform::{
             package::{self, Package},

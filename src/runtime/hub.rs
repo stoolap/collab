@@ -123,6 +123,8 @@ pub struct Hub {
     pub(crate) moves: Arc<super::move_lines::State>,
     pub(crate) personal_mcp: Arc<super::forward::State>,
     pub(crate) askpass: Arc<super::askpass::Askpass>,
+    /// The long runs of the members' shells.
+    pub(crate) runs: Arc<super::runs::Runs>,
     pub(crate) pairing: super::pairing::Asks,
     auto_effort: auto_effort::State,
 }
@@ -533,6 +535,7 @@ impl Hub {
             moves: Arc::default(),
             personal_mcp: Arc::default(),
             askpass: Arc::default(),
+            runs: Arc::default(),
             pairing: Default::default(),
             auto_effort: Default::default(),
         })

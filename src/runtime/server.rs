@@ -524,6 +524,9 @@ fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: 
     if let Some(request) = line.strip_prefix(super::askpass::HELLO) {
         return hub.askpass.serve(request, reader, stream, || hub.is_stopping());
     }
+    if let Some(request) = line.strip_prefix(super::runs::HELLO.as_bytes()) {
+        return super::runs::serve(&hub, request, reader, &stream);
+    }
     let Some(hello) = line.strip_prefix(HELLO).and_then(|n| std::str::from_utf8(n).ok()) else {
         return Ok(()); // not a member: a probe from a second `collab up`
     };

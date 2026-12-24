@@ -441,7 +441,11 @@ impl Runner<'_> {
         }
         // Use the same member values at approval and spawn, even if the
         // person's configuration changes while the approval card is open.
-        let shell_vars = (p.name == "shell").then(|| crate::harness::vars_in(self.data, self.name));
+        let shell_vars = (p.name == "shell").then(|| {
+            let mut vars = crate::harness::vars_in(self.data, self.name);
+            vars.extend(crate::runtime::runs::vars(self.data, &vars));
+            vars
+        });
         let target = shell_vars
             .as_ref()
             .and_then(|vars| crate::harness::member_target(self.data, self.name, vars, std::env::var_os(crate::harness::TARGET_VAR).is_some()));

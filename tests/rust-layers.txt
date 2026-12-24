@@ -3,17 +3,18 @@ order names model_names openai_accounting text platform settings_paths http mcp 
 
 # Conditions in production src/ modules outside the platform module.
 # Count one per cfg attribute, cfg_attr attribute or cfg! call with an OS predicate.
-cfg src/cli.rs 1 # The SSH relay needs Unix sockets.
+cfg src/cli.rs 2 # The SSH relay and the watched tools need Unix sockets.
 cfg src/cli/locks.rs 2 # Local advisory file locks.
 cfg src/cli/shim.rs 2 # Socket shutdown and process exit.
 cfg src/harness/antigravity/hooks.rs 17 # Hook launch, paths and executable permissions.
 cfg src/harness/claude/session_env.rs 5 # Session file sizing and replacement.
-cfg src/main.rs 8 # Process restart and entry point handling.
+cfg src/main.rs 9 # Process restart and entry point handling.
 cfg src/mcp/stdio.rs 14 # Environment, shell and cancellable child pipes.
 cfg src/rules.rs 4 # Shell comparison and path normalization.
 cfg src/rules/paths.rs 3 # Windows path case and containment.
 cfg src/runtime/askpass.rs 3 # The desktop is its own password helper on Windows, and only a job's process may ask.
 cfg src/runtime/move_lines.rs 5 # Roll back created directories by handle on Unix; other hosts require existing parents.
+cfg src/runtime/runs.rs 3 # Members' runs are watched on Unix only.
 cfg src/runtime/server/builds.rs 2 # Reclaim idle benchmark builds under disk pressure.
 cfg src/runtime/server/checks.rs 2 # Build cancellation and status.
 cfg src/store/openai_retention/backup.rs 2 # Check available space for accounting backups.

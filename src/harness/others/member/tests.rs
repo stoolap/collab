@@ -423,6 +423,36 @@ fn a_background_job_s_end_reaches_another_endpoint_s_member_once() {
     assert!(r.store.jobs_untold("others-s1").unwrap().is_empty());
 }
 
+/// A native member's shell calls, also in the background, find the folder
+/// that tells collab of long runs first, and their group's own socket.
+#[cfg(unix)]
+#[test]
+fn a_shell_call_finds_the_folder_of_the_watched_tools_first() {
+    use crate::runtime::runs::{DIR, SOCKET};
+    let out = tempfile::tempdir().unwrap();
+    let file = |name: &str| out.path().join(name);
+    let shell = |id, name: &str, background| {
+        let line = format!(r#"echo "$(command -v cargo) ${SOCKET}" > {}"#, file(name).display());
+        call(id, "shell", &json!({"command": line, "run_in_background": background}).to_string())
+    };
+    let (url, _took, server) = serve(vec![calls(&[shell("c1", "front", false)], None), calls(&[shell("c2", "back", true)], None), said("done", None)]);
+    let mut r = member(Some(&url), None, 0, QUICK);
+    let folder = r.dir.path().join(DIR);
+    std::fs::create_dir(&folder).unwrap();
+    std::os::unix::fs::symlink("/fake/sock", folder.join(".socket")).unwrap();
+    std::os::unix::fs::symlink("/bin/sh", folder.join("cargo")).unwrap();
+    r.member.send("go", &NO_MODEL).unwrap();
+    assert_eq!(turn_end(&r.events).1, None);
+    server.join().unwrap();
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    let found = |name| std::fs::read_to_string(file(name)).unwrap_or_default();
+    while !found("back").ends_with('\n') && std::time::Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let want = format!("{} /fake/sock\n", folder.join("cargo").display());
+    assert_eq!([found("front"), found("back")], [want.clone(), want]);
+}
+
 /// The events up to the turn's end: the Steer events among them, and its
 /// error, if any.
 fn steer_events(events: &Receiver<(usize, AgentEvent)>) -> (Vec<String>, Option<String>) {

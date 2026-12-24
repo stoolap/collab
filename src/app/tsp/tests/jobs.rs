@@ -405,6 +405,25 @@ fn a_shell_waiting_on_a_ci_run_shows_its_jobs() {
     assert!(!app.watched.contains_key("alice/b1"));
 }
 
+/// A collab that a member starts can find the member's `gh` first, which
+/// tells the group around it of a run: its own query is marked.
+#[cfg(unix)]
+#[test]
+fn collab_s_own_ci_query_is_no_run_of_a_member() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let gh = dir.path().join("gh");
+    std::fs::write(&gh, "#!/bin/sh\necho '{\"jobs\":[{\"name\":\"inside '$COLLAB_RUN_INSIDE'\",\"status\":\"queued\"}]}'\n").unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut app = app();
+    app.paths.root = dir.path().to_owned();
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.tx = Some(tx);
+    app.read_run_with("alice/b1".into(), Vec::new(), std::time::Duration::ZERO, gh.into());
+    let super::super::super::Ev::Run(_, _, Some(jobs)) = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap() else { panic!("no jobs") };
+    assert_eq!(jobs[0].name, "inside 1");
+}
+
 #[test]
 fn the_members_are_tern_tray_over_the_composer() {
     use crate::runtime::member::AgentEvent;

@@ -129,6 +129,13 @@ fn begin(
     let project_control = matches!(&screen, Screen::Plain(_)).then(|| control.clone());
     let (hub, server) = server::start_owned(&paths, owner, Some(stop))?;
     let _log = server.log.enter();
+    // a test's own binary is not collab. Without the folder the members run
+    // their tools as they are.
+    if !cfg!(test)
+        && let Err(e) = crate::platform::run::get().cli().and_then(|collab| crate::runtime::runs::install(&paths, collab))
+    {
+        crate::log!("collab: the members' long runs are not watched: {e}");
+    }
     // a start that fails from here closes the database too
     let starting = Starting(Some(server));
     // the kept credential's route, so a restored card has its model's

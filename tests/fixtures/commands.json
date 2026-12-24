@@ -35,7 +35,9 @@
     ],
     "dir": "/w",
     "env": [
-      "COLLAB_MEMBER=ann"
+      "COLLAB_MEMBER=ann",
+      "COLLAB_RUN_INSIDE=",
+      "COLLAB_RUN_SOCKET="
     ]
   },
   "claude_rewound": {
@@ -77,7 +79,9 @@
     ],
     "dir": "/w",
     "env": [
-      "COLLAB_MEMBER=ann"
+      "COLLAB_MEMBER=ann",
+      "COLLAB_RUN_INSIDE=",
+      "COLLAB_RUN_SOCKET="
     ]
   },
   "btw": {
@@ -107,7 +111,9 @@
     ],
     "dir": "/w",
     "env": [
-      "COLLAB_MEMBER=ann"
+      "COLLAB_MEMBER=ann",
+      "COLLAB_RUN_INSIDE=",
+      "COLLAB_RUN_SOCKET="
     ]
   }
 }

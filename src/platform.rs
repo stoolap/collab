@@ -26,6 +26,8 @@ pub mod log;
 pub mod package;
 pub mod paths;
 pub mod proc;
+#[cfg(unix)]
+pub(crate) mod relay;
 pub mod run;
 pub mod scratch;
 pub mod search_path;

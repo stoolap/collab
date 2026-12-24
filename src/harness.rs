@@ -601,9 +601,8 @@ pub(crate) fn own_env(cmd: &mut Command, paths: &Paths, name: &str) {
     if let Some(dir) = member_target(&paths.data, name, &vars, std::env::var_os(TARGET_VAR).is_some()) {
         cmd.env(TARGET_VAR, dir);
     }
-    for (k, v) in vars {
-        cmd.env(k, v);
-    }
+    let runs = crate::runtime::runs::vars(&paths.data, &vars);
+    cmd.envs(vars).envs(runs);
 }
 
 /// The pairs of member `name`'s own environment, in the order of its file.

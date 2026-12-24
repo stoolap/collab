@@ -24,6 +24,7 @@ pub mod media;
 pub mod member;
 pub(crate) mod move_lines;
 pub(crate) mod pairing;
+pub mod runs;
 pub mod server;
 pub(crate) mod shell_recovery;
 pub mod wake;

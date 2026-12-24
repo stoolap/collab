@@ -132,6 +132,22 @@ pub fn terminal_cli(path: &OsStr) -> Option<(PathBuf, PathBuf)> {
     })
 }
 
+/// The program `name` in `path` as a shell finds it, but in no folder with
+/// the name `skip` and never this process's own file.
+#[cfg(unix)]
+pub(crate) fn program(name: &str, path: &OsStr, skip: &str) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let own = std::env::current_exe().and_then(|exe| exe.canonicalize()).ok();
+    std::env::split_paths(path)
+        .filter(|dir| dir.file_name().is_none_or(|name| name != skip))
+        // an empty entry is the current folder
+        .map(|dir| if dir.as_os_str().is_empty() { Path::new(".").join(name) } else { dir.join(name) })
+        .find(|file| {
+            file.metadata().is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+                && file.canonicalize().is_ok_and(|file| own.as_ref() != Some(&file))
+        })
+}
+
 /// Each absolute folder once, in order. An empty or relative entry names the
 /// working directory, which is the project: a `git` file there must not run.
 fn join(paths: &[&OsStr], more: Vec<PathBuf>) -> OsString {

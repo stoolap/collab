@@ -655,7 +655,11 @@ impl App {
         let Some(tx) = self.tx.clone() else { return };
         let root = self.paths.root.clone();
         let _ = self.event_workers.after("run", after, move |stop| {
-            let out = crate::harness::provider::external_output(std::process::Command::new(gh).args(&args).current_dir(root), &stop, refs::READ_LIMIT);
+            let mut cmd = std::process::Command::new(gh);
+            // A collab that a member starts has the PATH of the member's
+            // shell: its query is no run of that member.
+            cmd.args(&args).current_dir(root).env(crate::runtime::runs::INSIDE, "1");
+            let out = crate::harness::provider::external_output(&mut cmd, &stop, refs::READ_LIMIT);
             let jobs = out.ok().and_then(|o| String::from_utf8(o).ok()).and_then(|o| ci::read(&o));
             let _ = tx.send(Ev::Run(r, args, jobs));
         });

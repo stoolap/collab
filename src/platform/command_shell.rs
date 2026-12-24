@@ -74,13 +74,21 @@ pub fn personal(cmd: &str) -> Command {
 pub(crate) fn askpass(cmd: &mut Command, helper: &Path, program: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
-        if std::fs::read_link(helper).ok().as_deref() != Some(program) {
-            let new = helper.with_extension(std::process::id().to_string());
-            let _ = std::fs::remove_file(&new);
-            std::os::unix::fs::symlink(program, &new)?;
-            std::fs::rename(&new, helper)?;
-        }
+        link(helper, program)?;
         cmd.env("SUDO_ASKPASS", helper).env("SSH_ASKPASS", helper).env("SSH_ASKPASS_REQUIRE", "force").env("GIT_ASKPASS", helper);
+    }
+    Ok(())
+}
+
+/// Makes `at` a link to `target`. A program that uses `at` at the same time
+/// finds the old link or the new one.
+#[cfg(unix)]
+pub(crate) fn link(at: &Path, target: &Path) -> io::Result<()> {
+    if std::fs::read_link(at).ok().as_deref() != Some(target) {
+        let new = at.with_extension(std::process::id().to_string());
+        let _ = std::fs::remove_file(&new);
+        std::os::unix::fs::symlink(target, &new)?;
+        std::fs::rename(&new, at)?;
     }
     Ok(())
 }
