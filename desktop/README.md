@@ -144,12 +144,17 @@ This setup does not protect against someone who can push to this repository:
 - A leaked Certum or Apple credential can be revoked. A leaked update key
   cannot: every installed app trusts it until a new version replaces its key.
 
-To ask for an approval again, an owner adds a required reviewer to the
-environment under Settings → Environments. The workflows need no change. The
-reviewer then holds the signing jobs, but a workflow that does not name the
-environment can still read the secrets. To close that too, move the secrets
-into the environment, remove them from the organization and the repository, and
-limit the environment to `v*` tags.
+An owner can add two separate things under Settings → Environments. Neither
+needs a workflow change:
+
+- **An approval:** add a required reviewer to the environment. Only the jobs
+  that name that environment then wait. Any other workflow can still read the
+  secrets.
+- **Protection of the secrets:** put each secret in the environment of the job
+  that uses it, and allow only `v*` tags there. Then delete the repository
+  copy and take away this repository's access to the organization copy. The
+  Windows signing rehearsal runs on `main`, so the tag rule stops its `sign`
+  job.
 
 The desktop build reuses generated Web files only if the inputs and generated files still match. After changing Node versions, run `cargo clean --manifest-path desktop/Cargo.toml` to make Cargo run the build script again.
 
