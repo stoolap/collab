@@ -794,7 +794,9 @@ fn a_moved_job_is_kept_whole_and_a_crash_after_it_leaves_one_note() {
     let held = held(&f, "c1", "sleep 300", Duration::ZERO);
     let pid = held.child.id() as i32;
     let (id, _) = adopt(&f, "c1", "sleep 300", held);
-    // collab dies here: its next start finds the job's group
+    // collab dies here: its next start finds the job's group. The job's
+    // watcher still runs in this process: the lock lets it keep no end
+    let _dead = lock(&f.jobs.0.store);
     assert_eq!(crate::runtime::shell_recovery::sweep(&s).unwrap(), 1);
     assert!(!alive(-pid), "group {pid} lives on");
     let (restarted, _rx) = on(&f.db, f.out.path(), "s");
