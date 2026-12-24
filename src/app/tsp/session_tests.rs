@@ -1026,7 +1026,8 @@ fn a_silent_wait_logs_a_stall_and_the_input_before_the_ack_that_ends_it() {
     app.run_tsp(session, rx, &mut Some(server), &mut false, None).unwrap();
     let text = std::fs::read_to_string(log).unwrap();
     let lines: Vec<_> = text.lines().filter(|l| l.contains(" Tern ")).collect();
-    assert_eq!(lines.len(), 2, "{text}");
+    // A slow machine can log another stall after these: nothing acks the frames that follow.
+    assert!(lines.len() >= 2, "{text}");
     assert!(lines[0].contains("Tern frames wait for an ack: for=") && lines[0].contains("unacked=1") && lines[0].contains("visible=true"), "{text}");
     assert!(lines[1].contains("Tern acked again after") && lines[1].ends_with("input before the ack=msg"), "{text}");
 }

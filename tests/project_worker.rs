@@ -115,7 +115,8 @@ impl Project {
     fn until(&self, mut check: impl FnMut(&Record) -> bool) -> Record {
         let end = Instant::now() + WAIT;
         loop {
-            let next = self.records.recv_timeout(end.saturating_duration_since(Instant::now())).unwrap();
+            // This panic names the caller's line.
+            let Ok(next) = self.records.recv_timeout(end.saturating_duration_since(Instant::now())) else { panic!("the expected record did not come") };
             if check(&next) {
                 return next;
             }
@@ -124,8 +125,15 @@ impl Project {
 
     fn attach(&self, page: u64) {
         self.send(Kind::Attach, page, Vec::new());
-        let hello = json!({"r":"hello", "v":1, "term":"collab-web", "apc":65536, "credits":64, "cols":120, "features":["dock", "styles", "scroll", "tray"]});
-        self.send(Kind::Input, page, format!("\x1b_tsp;r;{hello}\x1b\\").into_bytes());
+        self.send(Kind::Input, page, hello());
+    }
+
+    /// Attaches the page once the project runs. A slow start shows its own
+    /// screen first, and that screen would take the one hello of `attach`.
+    #[track_caller]
+    fn attach_running(&self, page: u64) {
+        self.until(|record| record.kind == Kind::Running);
+        self.attach(page);
     }
 
     fn stop(&self) {
@@ -180,6 +188,12 @@ impl Drop for Project {
         self.owner.take();
         let _ = self.process.wait();
     }
+}
+
+/// A page's answer to the hello of one screen. A screen without it ends after a second.
+fn hello() -> Vec<u8> {
+    let hello = json!({"r":"hello", "v":1, "term":"collab-web", "apc":65536, "credits":64, "cols":120, "features":["dock", "styles", "scroll", "tray"]});
+    format!("\x1b_tsp;r;{hello}\x1b\\").into_bytes()
 }
 
 fn contains(bytes: &[u8], text: &str) -> bool {
@@ -334,8 +348,7 @@ fn a_local_provider_failure_reaches_the_worker_status_without_its_detail() {
     let mut command = fixture.command();
     command.env("COLLAB_OPENAI_URL", url).env("COLLAB_OPENAI_TOKEN", "fixture-token");
     let mut child = Project::start_with(command);
-    child.attach(1);
-    child.until(|record| record.kind == Kind::Running);
+    child.attach_running(1);
     child.enter(1, "@alice start a test turn");
 
     let deadline = Instant::now() + WAIT;
@@ -347,6 +360,8 @@ fn a_local_provider_failure_reaches_the_worker_status_without_its_detail() {
                 Err(error) => panic!("the fake provider did not get its request: {error}"),
             }
         };
+        // On macOS the stream takes this setting from its listener.
+        stream.set_nonblocking(false).unwrap();
         stream.set_read_timeout(Some(WAIT)).unwrap();
         stream.set_write_timeout(Some(WAIT)).unwrap();
         let mut request = BufReader::new(stream);
@@ -399,8 +414,7 @@ fn running_project_answers_files_and_stops_cleanly() {
     let fixture = Fixture::new(true);
     fs::write(fixture.root.join("note.txt"), "fixture body").unwrap();
     let mut child = Project::start(&fixture);
-    child.attach(1);
-    child.until(|record| record.kind == Kind::Running);
+    child.attach_running(1);
     let initial = child.until(|record| record.kind == Kind::Status);
     let status: collab::app::ProjectStatus = serde_json::from_slice(&initial.body).unwrap();
     assert!(status.waiting.is_empty());
@@ -443,10 +457,12 @@ fn without_hello(bytes: &mut Cursor<Vec<u8>>) -> &[u8] {
 fn the_worker_discards_the_tail_of_a_canceled_upload_and_reuses_the_slot() {
     let fixture = Fixture::new(true);
     let (mut child, mut output) = Project::raw(fixture.command());
-    let initial = Queue::default();
-    initial.send(Record::new(Kind::Attach, 1, Vec::new())).unwrap();
-    output.write_all(encode(initial).get_ref()).unwrap();
+    output.write_all(encode(Queue::default()).get_ref()).unwrap();
     child.until(|record| record.kind == Kind::Running);
+    let page = Queue::default();
+    page.send(Record::new(Kind::Attach, 1, Vec::new())).unwrap();
+    page.send_screen(Kind::Input, 1, hello(), WAIT).unwrap();
+    output.write_all(without_hello(&mut encode(page))).unwrap();
 
     let upload = |request| {
         let queue = Queue::default();
@@ -499,8 +515,7 @@ fn the_worker_discards_the_tail_of_a_canceled_upload_and_reuses_the_slot() {
 fn restart_is_reported_only_after_the_worker_releases_its_project() {
     let fixture = Fixture::new(true);
     let mut child = Project::start(&fixture);
-    child.attach(1);
-    child.until(|record| record.kind == Kind::Running);
+    child.attach_running(1);
     child.enter(1, "/restart");
     assert_eq!(child.outcome(), 1);
     assert!(child.status().success());

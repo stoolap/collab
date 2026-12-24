@@ -270,7 +270,8 @@ fn run_window_test(test: &str, case_dir: &Path, home: &Path, tools: &Path, proje
         .env_remove("OPENAI_API_KEY")
         .spawn()
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(45);
+    // Each wait in the test has its own limit. This one is for the whole test: the longest takes 23 s here and twice that on a hosted runner.
+    let deadline = Instant::now() + Duration::from_secs(100);
     let status = loop {
         if let Some(status) = child.try_wait().unwrap() {
             break Some(status);
