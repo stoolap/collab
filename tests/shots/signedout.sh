@@ -1,4 +1,4 @@
-# the plan's models, and a sign-in the person ended (`collab logout codex`)
+# the plan's models, and a sign-in the person ended (`collab logout openai --chatgpt`)
 mkdir -p "$COLLAB_HOME"
 cat > "$COLLAB_HOME/codex-models.json" <<'EOF'
 [{"slug":"gpt-6.2-sol","display_name":"GPT-6.2 Sol","window":500000}]

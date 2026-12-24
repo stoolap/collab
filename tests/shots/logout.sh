@@ -1,4 +1,4 @@
-# the plan's models and a fake sign-in, as `collab login codex` keeps them;
+# the plan's models and a fake sign-in, as `collab login openai` keeps them;
 # no request leaves this machine: the shot only asks
 mkdir -p "$COLLAB_HOME"
 cat > "$COLLAB_HOME/codex-models.json" <<'EOF'

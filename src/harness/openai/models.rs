@@ -15,7 +15,7 @@
 //! The models an OpenAI member can run: the list the service
 //! gives the signed-in account (GET /models, codex-rs's `ModelsResponse`),
 //! kept in collab's home for the pickers. It is read only when
-//! `collab login codex` ends and when an OpenAI member starts, never on its
+//! `collab login openai` ends and when an OpenAI member starts, never on its
 //! own: no request goes to the account unasked.
 
 use std::path::{Path, PathBuf};

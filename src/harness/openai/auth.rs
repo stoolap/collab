@@ -14,7 +14,7 @@
 
 //! An OpenAI member's login: a Sign in with ChatGPT
 //! token, which its requests carry to the Responses API at api.openai.com.
-//! `collab login codex` (oauth.rs) gives the token.
+//! `collab login openai` (oauth.rs) gives the token.
 
 use std::ffi::OsString;
 use std::sync::atomic::AtomicBool;
@@ -126,7 +126,7 @@ impl Login for Token {
     }
 }
 
-/// The login `collab login codex` keeps.
+/// The login `collab login openai` keeps.
 pub fn signed_in() -> Result<Box<dyn Login>, Failure> {
     Ok(Box::new(super::oauth::Signed::load()?))
 }

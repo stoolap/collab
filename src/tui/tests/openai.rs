@@ -753,7 +753,7 @@ fn a_sign_out_stops_the_openai_members_and_keeps_what_comes_for_them() {
     app.tell(0, 7, "[collab] #7 @robin wrote to you".into());
     assert!(app.sign_in.is_some());
     assert_eq!(app.held.len(), 2);
-    // signed in again outside (`collab login codex`): with the next
+    // signed in again outside (`collab login openai`): with the next
     // message to it, each goes once
     app.sign_in = None;
     sign_in_fake(home.path());

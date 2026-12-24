@@ -14,7 +14,7 @@
 
 //! An OpenAI member on the live service: a small
 //! turn with one shell call, then a second turn for the prompt cache. It
-//! uses the Sign in with ChatGPT login (`collab login codex`) and the
+//! uses the Sign in with ChatGPT login (`collab login openai`) and the
 //! plan's quota on api.openai.com, so it runs only when asked:
 //! `cargo nextest run --test it real_openai:: --run-ignored only`. The record here is still
 //! the one from the ChatGPT backend; the next pilot run on

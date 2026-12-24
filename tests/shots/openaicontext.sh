@@ -1,4 +1,4 @@
-# the plan's models, as `collab login codex` keeps them: the member's window
+# the plan's models, as `collab login openai` keeps them: the member's window
 mkdir -p "$COLLAB_HOME"
 cat > "$COLLAB_HOME/codex-login.json" <<'EOF'
 {"issuer":"https://auth.openai.com","access_token":"fake","scopes":["chatgpt.tokens.use.direct"]}

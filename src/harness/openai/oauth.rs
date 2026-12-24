@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! `collab login codex`: Sign in
+//! `collab login openai`: Sign in
 //! with ChatGPT for an OpenAI member, as OpenAI's pages have it
 //! (developers.openai.com/siwc/token-sharing-open-source: sign-in,
 //! token-reference, profiles-and-sessions, errors-and-recovery,
@@ -102,7 +102,7 @@ struct Record {
     /// Fractional seconds reduce collisions between sign-ins.
     #[serde(skip_serializing_if = "Option::is_none")]
     signed_in_at: Option<String>,
-    /// When the person signed out (`collab logout codex`, /logout): a
+    /// When the person signed out (`collab logout openai --chatgpt` or `/logout openai --chatgpt`): a
     /// refresh the server refused signs out too, but does not write it.
     /// A new sign-in takes it away.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -593,7 +593,7 @@ fn answer(mut s: TcpStream, until: Instant, stop: &AtomicBool, state: &str) -> O
     query
 }
 
-/// `collab login codex [--no-browser]`: signs in through a browser, on
+/// `collab login openai [--no-browser]`: signs in through a browser, on
 /// this machine or another, and keeps the sign-in; what came of it is
 /// written to `out`.
 pub fn sign_in(out: &mut dyn Write, browser: bool, stop: &AtomicBool) -> Result<(), String> {
@@ -669,7 +669,7 @@ pub(in crate::harness) fn changed_at() -> Option<(std::time::SystemTime, u64)> {
     Some((m.modified().ok()?, m.len()))
 }
 
-/// `/logout codex`: as `collab logout codex`, what came of it.
+/// `/logout openai --chatgpt`: as `collab logout openai --chatgpt`, what came of it.
 pub(in crate::harness) fn sign_out_here(stop: &AtomicBool) -> Result<&'static str, String> {
     sign_out_at(&kept()?, stop, Duration::from_secs(1)).map_err(|e| e.replace("Run `collab logout openai --chatgpt`", "Enter `/logout openai --chatgpt`"))
 }
@@ -868,7 +868,7 @@ collab waits 10 minutes.
     )
 }
 
-/// `collab logout codex`: the session revoked at the server, then the
+/// `collab logout openai --chatgpt`: the session revoked at the server, then the
 /// tokens removed here unless stopped before confirmation. Keep the host and client.
 pub fn sign_out(out: &mut dyn Write, stop: &AtomicBool) -> Result<(), String> {
     let said = sign_out_at(&kept()?, stop, Duration::from_secs(1))?;
@@ -958,7 +958,7 @@ pub struct Signed {
 }
 
 impl Signed {
-    /// The sign-in `collab login codex` kept.
+    /// The sign-in `collab login openai` kept.
     pub fn load() -> Result<Signed, Failure> {
         Signed::at(Store::here()?)
     }
@@ -1087,7 +1087,7 @@ impl Login for Signed {
         write()
     }
 
-    /// The time the sign-in was made: a new `collab login codex` is a new
+    /// The time the sign-in was made: a new `collab login openai` is a new
     /// one. An older sign-in has none, and is "".
     fn sign_in(&self) -> Option<String> {
         Some(self.rec.signed_in_at.clone().unwrap_or_default())

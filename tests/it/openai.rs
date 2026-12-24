@@ -254,7 +254,7 @@ fn an_openai_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     // the one test in this binary: no other thread reads the environment;
     // the codex home holds no thread to go on with
     unsafe { std::env::set_var("CODEX_HOME", &codex) };
-    // collab's home holds no `collab login codex` sign-in
+    // collab's home holds no `collab login openai` sign-in
     unsafe { std::env::set_var("COLLAB_HOME", tmp.path().join("home")) };
     // the user's own instructions are the test's, not the developer's
     let user = tmp.path().join("user");
