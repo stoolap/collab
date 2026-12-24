@@ -126,7 +126,7 @@ in addition to the CLI release tools. CI never publishes.
 | `CERTUM_ACCOUNT`, `CERTUM_TOTP_SEED` | organization secrets that this repository can read |
 | `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_TEAM_ID`, `APPLE_ID`, `APPLE_PASSWORD` | organization secrets that this repository can read |
 | `WINDOWS_SIGNER_SHA256` | organization variable: the SHA-256 fingerprint of the Authenticode signing certificate |
-| `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | secrets of this repository only; not set yet, add them before the first tag |
+| `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | secrets of this repository only |
 
 A repository or environment value with the same name replaces the organization
 value. Do not add one. Never put a secret in a variable, and never copy the
