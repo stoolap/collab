@@ -1,0 +1,113 @@
+:root {
+  color-scheme: light dark;
+  --background: #f8fafc;
+  --surface: #eef2f7;
+  --text: #172033;
+  --link: #1655a2;
+  --line: #c9d3e1;
+  font: 100%/1.6 system-ui, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #11151e;
+    --surface: #1b2230;
+    --text: #e4eaf4;
+    --link: #a3c9ff;
+    --line: #3e4b60;
+  }
+}
+
+body {
+  margin: 0;
+  background: var(--background);
+  color: var(--text);
+}
+
+.wrap {
+  width: min(72ch, calc(100% - 2rem));
+  margin-inline: auto;
+}
+
+.site-header {
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+
+nav {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: .4rem 1rem;
+  padding-block: .8rem;
+}
+
+.brand {
+  margin-inline-end: auto;
+  color: var(--text);
+  font-weight: 750;
+  text-decoration: none;
+}
+
+main {
+  padding-block: clamp(1.5rem, 5vw, 3.5rem);
+  overflow-wrap: anywhere;
+}
+
+h1, h2, h3 {
+  line-height: 1.2;
+}
+
+h1 {
+  margin-top: 0;
+  font-size: clamp(2rem, 5vw, 3.25rem);
+}
+
+h2 {
+  margin-block-start: 2rem;
+}
+
+a { color: var(--link); }
+
+.home picture {
+  display: block;
+  margin-block: 1.5rem;
+}
+
+.home img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: .6rem;
+}
+
+code {
+  font-family: ui-monospace, monospace;
+  font-size: .9em;
+  background: var(--surface);
+}
+
+pre {
+  padding: .8rem 1rem;
+  overflow: auto;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: .4rem;
+}
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+th, td {
+  border: 1px solid var(--line);
+  padding: .35rem .55rem;
+  text-align: start;
+}
+
+blockquote {
+  margin-inline: 0;
+  padding-inline-start: 1rem;
+  border-inline-start: .25rem solid var(--line);
+}

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>{% if page.url != '/' %}{{ page.title | escape }} · {% endif %}Collab</title>
+  <link rel="stylesheet" href="{{ '/assets/site.css' | relative_url }}">
+</head>
+<body>
+  <header class="site-header">
+    <nav class="wrap" aria-label="Main">
+      <a class="brand" href="{{ '/' | relative_url }}">Collab</a>
+      <a href="{{ '/#downloads' | relative_url }}">Downloads</a>
+      <a href="{{ '/#documentation' | relative_url }}">Docs</a>
+      <a href="https://github.com/stoolap/collab">GitHub</a>
+    </nav>
+  </header>
+  <main class="wrap{% if page.url == '/' %} home{% endif %}">
+    {{ content }}
+  </main>
+</body>
+</html>

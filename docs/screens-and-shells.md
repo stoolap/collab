@@ -1,3 +1,6 @@
+---
+title: Screens and shells
+---
 # Screens and shells
 
 Type `/skill-name` to use a member's skill.

@@ -1,3 +1,6 @@
+---
+title: MCP servers
+---
 # MCP servers
 
 Add a server for all members from your terminal, outside collab:

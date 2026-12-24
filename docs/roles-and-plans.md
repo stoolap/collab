@@ -1,3 +1,6 @@
+---
+title: Roles and plans
+---
 # Roles and plans
 
 A member can have a role. Set it with `/role @name writer`, or with `r`

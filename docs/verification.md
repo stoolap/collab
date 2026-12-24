@@ -1,3 +1,6 @@
+---
+title: Verification notes
+---
 # Verification notes
 
 These results describe the versions and environments that were tested.

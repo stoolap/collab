@@ -1,3 +1,6 @@
+---
+title: Browser workspace
+---
 # Browser workspace
 
 ## Open a group in a browser

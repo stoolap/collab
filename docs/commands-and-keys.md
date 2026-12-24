@@ -1,3 +1,6 @@
+---
+title: Commands and keys
+---
 # Commands and keys
 
 `/help` shows the command list and key reference in collab.

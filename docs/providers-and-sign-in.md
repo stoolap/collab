@@ -1,3 +1,6 @@
+---
+title: Providers and sign-in
+---
 # Providers and sign-in
 
 Choose Claude Code, OpenAI, Antigravity or your own Chat Completions endpoint. collab does not recommend a

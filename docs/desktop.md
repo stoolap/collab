@@ -1,3 +1,6 @@
+---
+title: Desktop app
+---
 # Desktop app
 
 ## Open a project
@@ -99,7 +102,7 @@ From version 0.9.0, the [Releases page](https://github.com/stoolap/collab/releas
 | Windows on ARM64 | `Collab_VERSION_arm64-setup.exe` | The same as on x64. |
 | Debian-based Linux on x64 | `collab-desktop-x86_64-unknown-linux-gnu.deb` | The package itself is not signed. Its checksum file, `collab-desktop-x86_64-unknown-linux-gnu.deb.sha256`, has a Minisign signature in the `.minisig` file next to it. |
 
-There is no desktop package for Intel Macs or for Linux on ARM64. Use the [standalone CLI](../README.md#standalone-cli) there.
+There is no desktop package for Intel Macs or for Linux on ARM64. Use the [standalone CLI](https://github.com/stoolap/collab#standalone-cli) there.
 
 On macOS and Windows, the app finds updates and installs them when you agree:
 

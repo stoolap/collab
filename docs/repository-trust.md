@@ -1,3 +1,6 @@
+---
+title: Repository trust
+---
 # Repository trust
 
 At startup, Collab asks whether to trust unreviewed launch files it finds

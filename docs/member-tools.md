@@ -1,3 +1,6 @@
+---
+title: Member tools
+---
 # Member tools
 
 Members work with the group through collab's tools:

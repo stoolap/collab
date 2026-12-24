@@ -1,3 +1,6 @@
+---
+title: Data and maintenance
+---
 # Data and maintenance
 
 collab keeps each project's data in `~/.collab/<project>/<id>/`

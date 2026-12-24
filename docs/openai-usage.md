@@ -1,3 +1,6 @@
+---
+title: OpenAI usage data
+---
 # OpenAI usage data
 
 This page describes the OpenAI request data that collab keeps in the

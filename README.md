@@ -36,8 +36,8 @@ The [desktop app](docs/desktop.md) shows the conversation, members and
 permission requests, with a tab for each project you open:
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/screens/desktop-dark.png">
-  <img alt="Collab desktop with two project tabs, a user message, a member reading a file and a tool permission request" src="assets/screens/desktop-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/desktop-dark.png">
+  <img alt="Collab desktop with two project tabs, a user message, a member reading a file and a tool permission request" src="docs/assets/desktop-light.png">
 </picture>
 
 The conversation is also available in a [browser tab](docs/screens-and-shells.md)
