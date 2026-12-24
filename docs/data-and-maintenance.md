@@ -1,0 +1,75 @@
+## Data and maintenance
+
+collab keeps each project's data in `~/.collab/<project>/<id>/`
+(`%USERPROFILE%\.collab` on Windows). A [Stoolap](https://github.com/stoolap/stoolap)
+database there holds the messages, tasks and spend. These files in the
+data directory change the group:
+
+- `check`: one shell line that runs on each `done`, for example
+  `cargo fmt --check && cargo nextest run`.
+- `check-timeout`: the total time in seconds for the project's check
+  and all `$ command` lines of one `done` (default: 600).
+- `build-dir`: one absolute path, for example `/tmp`, where the Rust
+  builds go instead of the data directory (see below).
+- `env/<name>`: `KEY=VALUE` lines for one member's environment, from its
+  next start.
+- `roles`: the members' roles, as `/role` sets them.
+
+`/restart` starts the members again; each keeps its conversation and
+tasks. When a Claude Code member resumes, collab removes duplicate
+launch settings from the session environment files it manages. If a
+shell launch still fails with `E2BIG`, collab shows a notice.
+`collab retention` shows old OpenAI data that it can remove from a
+stopped group; only `--apply` removes it ([docs](docs/openai-usage.md)).
+
+Each member gets a scratch directory for each task it claims, for files
+it can make again (builds, logs):
+`/tmp/collab-<uid>/<project>-<id>/<member>/<task>` (the system temp
+directory on Windows; under `COLLAB_HOME` when you set it). Collab makes
+`/tmp/collab-<uid>` yours alone and gives no scratch if another user owns
+it or it is a link. Shots and measurements stay in the worktree and the
+task. `collab scratch` lists each directory with its member, task, the
+task's state and size; `collab doctor` gives the total. `collab scratch
+--clean` deletes the directories of merged or dropped tasks, and of done
+tasks with no commit. It keeps a member's own files outside its task
+directories, the directories of members no longer in the group, and
+unfinished tasks'. Collab never deletes scratch on its own, and it does
+not touch older `/tmp/<member>-…` directories.
+
+Builds write gigabytes each time, so on a machine where `/tmp` is a
+memory disk you can keep them off the drive: put `/tmp` in `build-dir`.
+Collab then gives each member `CARGO_TARGET_DIR` in
+`/tmp/collab-<uid>/<project>-<id>/<member>/target` from its next start,
+and the check builds in `…/check-target` there. A member builds collab's
+main copy in `…/<member>/main-target`. A `CARGO_TARGET_DIR` in
+your environment or in `env/<name>` still wins. Collab refuses a member's
+command that sets `CARGO_TARGET_DIR`, `--target-dir` or `TMPDIR` to a
+place outside the `build-dir` path. Each directory takes
+about 2 GB. Once a member's work merges and it holds no other task, its
+builds there go. On Linux and macOS, collab first keeps the compiled
+crates from outside the repository in
+`~/.cache/collab/target-archive/<project>-<id>/`, one file of at most
+2 GB unpacked, and fills the member's empty `target` from it at its next
+claim. If the member also made a release build, `release/` there keeps
+those crates in a second file of at most 3 GB unpacked, and only that
+member's next `target` gets them. The second file also covers the crates
+in each `Cargo.lock` one directory below the project's. This needs a
+`Cargo.lock` and a `tar` that can write zstd. You can delete the files:
+later merges write them again.
+Before a check, if the disk has too little room for it,
+the builds of members with no task and no running turn go, the oldest
+first; if that is still not enough, the check does not start and says
+so. A restart removes a build there that has not changed for a day,
+or one over 10 GB. If `build-dir` cannot be used, builds stay in the
+data directory and `collab doctor` says why; it also lists the old
+builds in the data directory, which collab does not delete for you.
+
+An installed collab updates itself every hour and offers a restart.
+`collab update` updates at once, and `COLLAB_NO_UPDATE=1` stops the
+automatic update. `collab doctor` checks what collab needs in a
+directory and gives the fix for each missing item. In a saved group it
+gives a line for each member: `ready`, `cannot start` or `cannot tell`.
+`ready` reads local state only; it does not check the key, the quota or
+the endpoint over the network. Its last line names the members that
+cannot start, or counts the warnings above it.
+

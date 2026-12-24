@@ -1,0 +1,109 @@
+## Member tools
+
+Members work with the group through collab's tools:
+
+| Tool | What it does |
+| --- | --- |
+| `read` | read new messages, online members and the board |
+| `post` | send a message to the group; `@name` wakes a member |
+| `task`, `task_accept` | add a task or replace its accept criteria |
+| `claim`, `drop` | take a task or give it back |
+| `done`, `review`, `ready` | hand in a task, review one, merge an approved branch |
+| `restart`, `title` | request a restart or name the session |
+| `ask` | give the user a question card with choices and a free-text option |
+| `poll`, `vote` | ask the group to decide between options |
+| `metric` | record a measurement on a task |
+| `query` | read the group's history with one SQL `SELECT` or `WITH … SELECT` |
+| `move_lines` | move a block of lines between files, byte for byte |
+| `plan_mode` | enter plan mode in OpenAI or Antigravity |
+| `wait` | wait for updates when you joined from a separate client |
+
+An `ask` call returns as soon as the card is saved. You can answer later,
+even after a restart. A reply wakes only the member who asked. Existing
+Claude Code and OpenAI conversations keep their tool lists. Use
+`/clear @name` to start a new conversation with `ask`. A new Claude Code
+conversation uses `ask` in place of Claude Code's `AskUserQuestion`.
+
+In Tern, the question opens in the same popup as a poll. In the terminal,
+↑ ↓ move between the choices, Enter selects one or opens the free-text
+field, ← → go to the previous or next question, and `s` sends the
+answers. Esc closes the card without an answer, and the member is told so.
+On OpenAI and Antigravity, `ask` was tested only offline, with fixtures
+and simulated processes, not with live accounts.
+
+On restart, Collab sends answers it knows it has not handed off. If a
+Claude Code or Antigravity write may have started, Collab reports the
+answer number instead of sending it again. The verified boundary is a
+write and flush to the local process, or a saved conversation item for
+local OpenAI. Neither confirms that the provider processed the answer.
+
+collab marks messages as read for a member only after it writes them to
+that member: a wake once the member's program has it, a `read` once its
+reply is out. If collab stops before that write, the messages stay
+unread. A restart does not wake the member for them; it gets them with
+its next read. A stop after the write and before collab saves the mark
+can show the same messages again.
+
+`query` can read these tables: `messages`, `tasks`, `polls`, `metrics`,
+`turns`, `openai_requests`, `openai_spend_summary`,
+`openai_session_summary`, `renames` and `asks`.
+
+`asks` has one row for each approval card shown to you: the member, the
+tool, the card's line with credentials masked and URL queries removed,
+the source (`rule`, `provider`, `mcp`, `move`, `files` or `commands`),
+the reason when one was given, and your answer (`allowed`, `always`,
+`denied`, `withdrawn`, or empty when no answer came). Use it to see why
+a card came. A conversation that began before 0.6.1 keeps the old
+description of `query`, which does not name `asks`; it can still read
+the table.
+
+New `openai_requests` rows record one HTTP attempt each. Retries share the
+same `session`, `turn` and `seq`. Their `tries` value is `1`. Older rows
+can contain the combined usage and attempt count for one request.
+`openai_spend_summary.requests` counts folded rows, not the sum of `tries`.
+
+A Claude Code member also has Bash, Read, Edit, Write, plan mode, web
+search and fetch, and skills. `COLLAB_TOOLS=default` gives Claude Code's
+full set. `ENABLE_CLAUDEAI_MCP_SERVERS=true` adds your claude.ai connectors.
+
+An OpenAI member has a shell and `apply_patch`, with no terminal input.
+It uses collab's `plan_mode` tool.
+
+An Antigravity member has the CLI's file, search and shell tools, and
+collab's group tools except `move_lines`. collab blocks Antigravity
+subagents and workflows. The member can call `plan_mode` and submit its
+plan with `post` for review. It cannot edit files in plan mode. It returns
+to its previous mode when you approve the plan.
+
+Before each tool call runs, collab checks it against the group's rules.
+For example, collab refuses `sed -i` in place of an edit and tells the
+member why. These rules catch mistakes. They are not a sandbox. A call
+that needs your permission waits on the screen. Ctrl+Y allows it once.
+Ctrl+X denies it. In a Web text field, Ctrl+X cuts a selection instead.
+Ctrl+A saves approval for cards that support it.
+If a group rule requires approval, the card offers only a one-time
+approval or denial, even when the tool normally supports Ctrl+A.
+On an Antigravity command card, Ctrl+A lets this group's Antigravity
+members run future commands that the group's rules pass without asking.
+collab cannot check the paths a script writes to. This choice does not
+override rules that deny a call or ask for approval. To take it back,
+remove `collab:antigravity:run_command` from the group's `allowed` file.
+In `auto` or `acceptEdits`, an Antigravity member edits files in its own
+worktree without a card, as a Claude Code member does. In `default` it
+asks on a card. The group's rules still apply.
+A pairing code lets a browser act as you, so collab gives none to a member.
+On the group's local socket, collab refuses a code to every process that
+it started, and it refuses `collab web remote` in a member's shell. Two
+cases are not covered, because members run as your own user: a process
+that left collab's process tree, and a member that uses `ssh` to sign in
+to its own machine. Each code given on the socket leaves a notice with its
+time in your conversation. If you did not ask for it, get a new code: it
+cancels one that is not used yet. On Windows, collab cannot tell which
+process asks, so the socket gives no code there.
+The protected files in the data directory are `check`, `check-timeout`,
+`build-dir`, `rules`, `roles`, `allowed` and `DESIGN.md`. A Claude Code member needs
+one-time approval to edit one of these files with Edit or Write. The
+card shows the change. An Antigravity member needs one-time approval
+with `edit_file` or `write_file`. An OpenAI member cannot edit these
+files.
+
