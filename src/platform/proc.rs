@@ -12,10 +12,10 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod group;
 mod interrupt;
 pub use interrupt::Interrupt;
-#[cfg(target_os = "macos")]
-mod macos_group;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod project;
@@ -246,7 +246,7 @@ fn exit_now(code: i32) -> ! {
         let groups = std::mem::take(&mut *GROUPS.lock().unwrap_or_else(|e| e.into_inner()));
         // One call, so that one limit is on the wait for all of them.
         #[cfg(target_os = "macos")]
-        let _ = macos_group::kill(&groups);
+        let _ = group::kill(&groups);
         #[cfg(not(target_os = "macos"))]
         for pid in groups {
             let _ = kill_group(pid);
@@ -293,9 +293,17 @@ fn parent_of(pid: u32) -> Option<u32> {
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) fn suspended(pid: u32) -> bool {
     #[cfg(target_os = "linux")]
-    return std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| s.rsplit_once(')').is_some_and(|(_, rest)| rest.trim_start().starts_with('T')));
+    return linux_state(pid) == Some('T');
     #[cfg(target_os = "macos")]
     return short_info(pid).is_some_and(|info| info.status == libc::SSTOP);
+}
+
+/// The state letter in `/proc/PID/stat`: `Z` has ended and is not waited for.
+#[cfg(target_os = "linux")]
+fn linux_state(pid: u32) -> Option<char> {
+    let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
+    let end = stat.iter().rposition(|&b| b == b')')?;
+    stat.get(end + 2).map(|&b| b.into())
 }
 
 /// Hold a Windows job for the UI's lifetime. Windows puts new children in
@@ -354,13 +362,14 @@ pub fn kill_groups(pids: &[u32], term: bool) -> std::io::Result<()> {
     if pids.is_empty() {
         return Ok(());
     }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if term {
+        return group::terminate(pids);
+    }
     #[cfg(target_os = "macos")]
     {
-        if term {
-            return macos_group::terminate(pids);
-        }
         // A group that has ended is no failure, as for the `kill` command below.
-        let _ = macos_group::kill(pids);
+        let _ = group::kill(pids);
         Ok(())
     }
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -385,7 +394,7 @@ pub fn kill_group(pid: u32) -> std::io::Result<()> {
 /// job registered for this PID, so no request was sent.
 pub(crate) fn signal_group(pid: u32) -> std::io::Result<bool> {
     #[cfg(target_os = "macos")]
-    return macos_group::kill(&[pid]).map(|()| true);
+    return group::kill(&[pid]).map(|()| true);
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         let pgid = i32::try_from(pid).map_err(std::io::Error::other)?;
@@ -824,9 +833,6 @@ pub(super) mod tests {
         (child, out)
     }
 
-    // Linux can miss such a process after SIGTERM too, about once in 1000 stops,
-    // and `kill_groups` does not look for it there yet.
-    #[cfg(target_os = "macos")]
     #[test]
     fn a_stop_ends_a_process_that_the_command_is_just_starting() {
         // The shell starts one process after another, so that the signal comes
