@@ -81,6 +81,7 @@ pub(super) fn dark(page: &Webview) {
 #[test]
 fn the_tab_tip_draws_text_without_joining_the_projects_or_taking_commands() {
     run("lifecycle::tests::tab_cases::the_tab_tip_draws_text_without_joining_the_projects_or_taking_commands", 0, |app, start| {
+        row_shows(app, "native-tip-ready", "NAMES === 'Projects' && !document.querySelector('[role=tab]').hasAttribute('title')");
         let name = "\"\\</script>\u{2028}<b>Beta</b>";
         let count = tabs::pages(app).len();
         let tip = on_main(app, move |app| {
@@ -400,7 +401,7 @@ fn the_row_plays_each_visible_arrival_once() {
                         const two = { ...red, failed_members: ['ada', 'bea'], arrival: 7 };
                         draw([alpha, two, gamma]);
                         const failed = element('delta').querySelector('[role="tab"]');
-                        check(failed.title === 'delta, failed: ada, bea' && failed.getAttribute('aria-label') === failed.title, 'failed label');
+                        check(failed.getAttribute('aria-label') === 'delta, failed: ada, bea', 'failed label');
                         check(element('delta').dataset.arrival === 'failed' && motion(element('delta')) === 'tab-pop', 'new failure');
                         finish(element('delta'));
                         draw([gamma, { ...two, name: 'renamed failure' }, alpha]);

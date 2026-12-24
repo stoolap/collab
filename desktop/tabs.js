@@ -23,8 +23,7 @@ const tips = window.collabTabHover((sequence, label) => {
   }
   const row = tabRows[index];
   const mac = navigator.platform.startsWith("Mac");
-  const scheme = getComputedStyle(document.documentElement).colorScheme;
-  const dark = scheme === "dark" || (scheme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+  const dark = document.documentElement.dataset.liveTheme === "dark";
   window.collabTabTip({name: row.name, dot: row.dot, failed_members: row.dot === "failed" ? row.failed_members : [],
     number: index < 9 ? index + 1 : null, mac, dark, shadow: false});
   tipProbe.hidden = false;
@@ -35,7 +34,13 @@ const tips = window.collabTabHover((sequence, label) => {
   // Rounding down can wrap the name onto one more line than the window fits.
   invoke("tab_tip", { sequence, target: { label, left, width: Math.min(360, Math.ceil(width)), height: Math.ceil(height), dark } });
 });
-window.collabTabTipEnabled = enabled => { tipsEnabled = enabled; };
+window.collabTabTipEnabled = enabled => {
+  tipsEnabled = enabled;
+  for (const { open } of shown.values()) {
+    if (enabled) open.removeAttribute("title");
+    else open.title = open.getAttribute("aria-label") ?? "";
+  }
+};
 window.collabTabTipCancel = () => tips.clear(false);
 const still = matchMedia("(prefers-reduced-motion: reduce), (forced-colors: active)");
 
@@ -238,7 +243,7 @@ window.collabTabs = snapshot => {
     const state = window.collabTabState(row);
     const label = state ? `${row.name}, ${state}` : row.name;
     open.setAttribute("aria-label", label);
-    open.title = label;
+    if (!tipsEnabled) open.title = label;
     name.textContent = row.name;
     dot.hidden = !row.dot;
     dot.dataset.dot = row.dot ?? "";

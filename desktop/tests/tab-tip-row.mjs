@@ -38,7 +38,9 @@ test('the row dismisses a tip on press, tab change or cancellation and never ope
   pointer(a, 'pointerenter', 'mouse');
   dwell();
   assert.equal(calls.length, 0, 'disabled by default');
+  assert.equal(b.firstElementChild.title, arialabel, 'the browser tip is the fallback');
   window.collabTabTipEnabled(true);
+  assert.equal(b.firstElementChild.hasAttribute('title'), false);
   pointer(a, 'pointerenter', 'touch');
   dwell();
   assert.equal(calls.length, 0);
@@ -48,11 +50,14 @@ test('the row dismisses a tip on press, tab change or cancellation and never ope
   assert.equal(calls[0].target.label, 'alpha');
   assert.equal(calls[0].target.width, 118);
   assert.equal(calls[0].target.height, 35);
+  assert.equal(calls[0].target.dark, false);
+  document.documentElement.dataset.liveTheme = 'dark';
   probe.getBoundingClientRect = () => ({width: 359.75, height: 70});
   pointer(a, 'pointerleave', 'pen', b.firstElementChild);
   pointer(b, 'pointerenter', 'pen');
   assert.equal(calls[1].target.label, 'beta', 'the next capsule has no delay');
   assert.equal(calls[1].target.width, 360);
+  assert.equal(calls[1].target.dark, true, 'the tip follows the row theme, not the OS theme');
   pointer(b, 'pointerdown', 'pen');
   assert.equal(calls[2].target, null);
 
@@ -69,7 +74,7 @@ test('the row dismisses a tip on press, tab change or cancellation and never ope
   assert.equal(calls.at(-1).target, null);
   assert.equal(arialabel, 'Beta, working');
   assert.equal(b.firstElementChild.getAttribute('aria-label'), arialabel);
-  assert.equal(b.firstElementChild.title, arialabel, 'browser tip stays until activation');
+  assert.equal(b.firstElementChild.hasAttribute('title'), false, 'snapshots do not restore the browser tip');
 
   pointer(a, 'pointerenter', 'mouse');
   dwell();

@@ -14,9 +14,10 @@ const LABEL: &str = "tab-tip";
 pub(crate) const PATH: &str = "/tab-tip.html";
 const SHADOW: f64 = if cfg!(windows) { 6.0 } else { 0.0 };
 #[cfg(target_os = "linux")]
-const ENABLED: bool = false;
+const ENABLED: bool = true;
 #[cfg(windows)]
-const ENABLED: bool = false;
+const ENABLED: bool = true;
+// Enable after the packaged focus, shadow and idle checks pass.
 #[cfg(target_os = "macos")]
 const ENABLED: bool = false;
 

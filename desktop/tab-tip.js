@@ -10,7 +10,7 @@ const tipStatus = /** @type {HTMLElement} */ (document.getElementById("tip-statu
 window.collabTabTip = ({ name, dot, failed_members, number, mac, dark, shadow }) => {
   const root = document.documentElement;
   if (root.classList.contains("tip-window")) {
-    root.style.colorScheme = dark ? "dark" : "light";
+    root.dataset.liveTheme = dark ? "dark" : "light";
     root.toggleAttribute("data-shadow", shadow);
   }
   tipName.textContent = name;
