@@ -5,7 +5,9 @@ import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rea
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const [out] = process.argv.slice(2);
+// build.rs writes its desktop files beside the Web build and names them here. Any other new file builds again.
+const [out, ...desktopNames] = process.argv.slice(2);
+const desktopFiles = new Set(desktopNames);
 const root = fileURLToPath(new URL('../', import.meta.url));
 const source = join(root, 'web');
 const logo = 'src/app/logo.svg';
@@ -13,8 +15,6 @@ const windows = process.env.CARGO_CFG_TARGET_OS === 'windows';
 const macos = process.env.CARGO_CFG_TARGET_OS === 'macos';
 const dest = join(out, 'web');
 const stamp = join(out, 'web-build-key');
-const desktopFiles = new Set(['shell.html', 'shell.css', 'shell.js', 'lost.html', 'lost.js', 'projects.html', 'projects.css', 'projects.js',
-  'tabs.html', 'tabs.css', 'tabs.js', 'tab-state.js', 'tab-tip.html', 'tab-tip.css', 'tab-tip.js']);
 
 function webFiles() {
   return ['package.json', 'package-lock.json', 'tsconfig.json', 'vite.config.ts',
