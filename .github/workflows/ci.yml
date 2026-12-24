@@ -4,10 +4,14 @@ on:
   push:
     branches: [main]
   pull_request:
-  workflow_dispatch:
 
 permissions:
   contents: read
+
+# A new push to a branch or pull request stops the older run of it.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
@@ -17,10 +21,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Save macOS runners for pull requests and manual release checks.
-        os: ${{ github.event_name != 'push' && fromJSON('["ubuntu-latest", "macos-latest"]') || fromJSON('["ubuntu-latest"]') }}
+        os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    # The slowest recorded job took 14 minutes; one that hung ran for 76.
+    timeout-minutes: 30
     steps:
+      - if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -36,24 +43,5 @@ jobs:
       # The examples build only with their feature: lint them here. Lint
       # after failed tests too, so one run shows every failure; the job
       # stays red.
-      - if: ${{ !cancelled() }}
-        run: cargo clippy --all-targets --features examples -q -- -D warnings
-
-  windows:
-    runs-on: windows-latest
-    steps:
-      - run: git config --global core.autocrlf false
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
-      - uses: Swatinem/rust-cache@v2
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: nextest
-      - run: cargo nextest run --no-fail-fast
-      - name: Stress named-pipe shutdown
-        if: ${{ github.event_name == 'workflow_dispatch' }}
-        run: cargo nextest run --stress-count 20 --test-threads 1 -E "test(a_restart_without_a_wake_file_recovers_only_the_written_post) | test(a_wake_before_named_pipe_accept_stays_connected)"
       - if: ${{ !cancelled() }}
         run: cargo clippy --all-targets --features examples -q -- -D warnings

@@ -1116,6 +1116,10 @@ To combine labeled PNGs for one review attachment, use FFmpeg with the
 tests/shots/compare.sh /tmp/review.png /tmp/before.png /tmp/after.png
 ```
 
+CI runs `cargo fmt`, nextest and clippy on Linux, macOS and Windows. It
+starts on each push to `main` and on each pull request; it has no manual
+start. A new push stops the older run of the same branch or pull request.
+
 `tests/remote-check.sh mac|win SHA` runs `cargo fmt`, clippy and nextest
 on one commit on a macOS or Windows machine over `ssh`. It copies the
 commit with vendored crates into a temporary directory, limits the time
