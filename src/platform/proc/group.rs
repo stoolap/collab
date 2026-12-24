@@ -145,6 +145,11 @@ mod tests {
             child.wait().unwrap();
             ended(child.id());
         }
+        // The wait is for the shells. On Linux the killed `sleep`s can still be ending.
+        let end = Instant::now() + LIMIT;
+        while groups.iter().any(|&pid| running(pid as i32).next().is_some()) && Instant::now() < end {
+            std::thread::sleep(STEP);
+        }
         // a group that is gone is not watched
         assert!(send(&groups, libc::SIGKILL).0.is_empty());
     }
