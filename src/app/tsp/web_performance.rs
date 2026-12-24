@@ -101,7 +101,7 @@ fn team_totals(work: &WorkRows, usage: &UsageRows) -> Value {
             measured_tasks += finished;
         }
     }
-    let ratio = |x: f64, n| (n != 0).then(|| x / n as f64);
+    let ratio = |x: f64, n| (n != 0).then_some(x / n as f64);
     json!({"merged": work.values().map(|w| u64::from(w.merged)).sum::<u64>(),
         "firstPass": work.values().map(|w| u64::from(w.first_pass)).sum::<u64>(), "medianMs": performance::median(&claims),
         "tokensPerTask": ratio(tokens as f64, measured_tasks), "cachedShare": ratio(cached as f64, input), "usdPerTask": ratio(billed, billed_tasks)})

@@ -36,7 +36,7 @@ jobs:
         if: inputs.smoke && inputs.target == 'x86_64-pc-windows-msvc'
         shell: powershell
         run: ./release/windows/tests/verify-release.ps1
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.101.0
         with:
           targets: ${{ inputs.target }}
       - uses: actions/setup-node@v6

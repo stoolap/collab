@@ -189,7 +189,7 @@ impl App {
                     "usageMember",
                     serde_json::json!({
                         "mark": self.member_mark(&a.name),
-                        "contextShare": (a.context > 0 && a.window > 0).then(|| a.context as f64 / a.window as f64),
+                        "contextShare": (a.context > 0 && a.window > 0).then_some(a.context as f64 / a.window as f64),
                         "context": context,
                         "route": route,
                         "apiEstimate": api,

@@ -315,7 +315,7 @@ fn update_keys(lines: &str) -> Result<Vec<minisign_verify::PublicKey>, String> {
 
 fn signed_hash(keys: &[minisign_verify::PublicKey], sums: &[u8], sig: &[u8], v: Version, name: &str) -> Result<String, String> {
     let invalid = || format!("invalid or untrusted update signature; see {} for update and key transition instructions", page(v));
-    let sig = std::str::from_utf8(sig).ok().and_then(|s| minisign_verify::Signature::decode(s).ok()).ok_or_else(&invalid)?;
+    let sig = std::str::from_utf8(sig).ok().and_then(|s| minisign_verify::Signature::decode(s).ok()).ok_or_else(invalid)?;
     if !keys.iter().any(|key| key.verify(sums, &sig, false).is_ok()) {
         return Err(invalid());
     }

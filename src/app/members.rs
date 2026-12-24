@@ -310,7 +310,7 @@ impl App {
         }
         let entry = self.entries.get(self.latest_shell?)?;
         let (args, output) = entry.detail.split_once("\n\n── result ──\n").unwrap_or((&entry.detail, ""));
-        let command = serde_json::from_str::<Args<'_>>(args).map_or_else(|_| Cow::Borrowed(entry.text.as_str()), |args| args.command);
+        let command = serde_json::from_str::<Args<'_>>(args).map_or(Cow::Borrowed(entry.text.as_str()), |args| args.command);
         let elapsed = now.saturating_duration_since(entry.since);
         let (status, output) = match entry.kind {
             Kind::Tool(ToolState::Running) => (format!("Running · {}s", elapsed.as_secs()).into(), output),
