@@ -680,10 +680,10 @@ fn the_idle_terminal_redraws_when_its_suggestion_expires() {
     let mut output = Vec::new();
     let mut term = ratatui::Terminal::with_options(ratatui::backend::CrosstermBackend::new(&mut output), ratatui::TerminalOptions { viewport }).unwrap();
     let (tx, rx) = mpsc::channel();
-    let left = Duration::from_millis(500);
+    let left = Duration::from_secs(1);
     app.remember_suggestion("alice", "newest suggestion", Instant::now() - (SUGGESTION_TTL - left));
     let close = thread::spawn(move || {
-        thread::sleep(left + Duration::from_millis(250));
+        thread::sleep(left + Duration::from_secs(2));
         drop(tx);
     });
     app.run(&mut term, &rx).unwrap();

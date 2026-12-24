@@ -90,7 +90,8 @@ fn force_dialog_only_targets_the_project_that_is_still_stopping() {
 #[cfg(target_os = "linux")]
 #[track_caller]
 pub(super) fn until(mut ready: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    // A new page takes more than 10 seconds on a loaded machine.
+    let deadline = Instant::now() + Duration::from_secs(25);
     while !ready() {
         assert!(Instant::now() < deadline, "desktop test did not reach the expected state");
         thread::sleep(Duration::from_millis(20));

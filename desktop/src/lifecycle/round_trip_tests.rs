@@ -113,7 +113,7 @@ fn round_trip(dir: &Path, cli: &Path, stage: &str) {
         }
     };
     if stage == "desktop-first" {
-        Process(test_command("window-first").spawn().unwrap()).success("window-first", Duration::from_secs(30));
+        Process(test_command("window-first").spawn().unwrap()).success("window-first", Duration::from_secs(60));
         check_web_processes("window-first");
         check_saved(dir, &paths, &[DESKTOP_POST]);
         let mut terminal = terminal(dir);

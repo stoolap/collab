@@ -16,7 +16,7 @@ pub(super) const LIMIT: usize = 8 << 20;
 const MAX_ITEMS: usize = 1024;
 pub(super) const SLOW: u16 = 4005;
 /// How long a browser may take no byte before its connection ends.
-const STALL: Duration = if cfg!(test) { Duration::from_millis(800) } else { Duration::from_secs(10) };
+const STALL: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 10 });
 /// How long a frame may go on after another tab took the place of this one.
 const REPLACED_WAIT: Duration = Duration::from_secs(1);
 

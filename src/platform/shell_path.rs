@@ -13,7 +13,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{files, paths, search_path};
 
-const ASK_WAIT: Duration = Duration::from_secs(3);
+/// A test starts real shells, also on a loaded machine.
+const ASK_WAIT: Duration = Duration::from_secs(if cfg!(test) { 30 } else { 3 });
 /// Ends our line, so that the person knows where it comes from.
 const SIGN: &str = "# added by Collab";
 

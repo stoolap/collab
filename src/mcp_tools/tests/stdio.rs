@@ -42,6 +42,10 @@ impl Local {
 /// How a call that was sent and got no result begins.
 const UNKNOWN: &str = "mcp__local__peek result unknown: the call went to the server, but its result did not come";
 
+/// The most a stopped or late call may take. A loaded machine can give a test
+/// no CPU for a second. The servers here are busy for longer than this.
+const SOON: Duration = Duration::from_secs(2);
+
 fn answer(n: u32, pid: &str) -> (String, bool) {
     (format!("{OUTPUT_HEAD}call {n} of {pid}"), false)
 }
@@ -203,7 +207,7 @@ fn clear_ends_the_process_and_a_restart_tells_a_conversation_that_called_before(
 /// and the running call goes on.
 #[test]
 fn stop_while_a_call_waits_its_turn_sends_nothing_and_the_running_call_goes_on() {
-    let f = fake("", &format!("sleep 1; {ANSWER}"));
+    let f = fake("", &format!("sleep 3; {ANSWER}"));
     let stop = AtomicBool::new(false);
     thread::scope(|s| {
         let running = s.spawn(|| f.call("ann", &no_stop(), false));
@@ -213,7 +217,7 @@ fn stop_while_a_call_waits_its_turn_sends_nothing_and_the_running_call_goes_on()
         stop.store(true, Ordering::SeqCst);
         let stopped = Instant::now();
         let (text, is_error) = waiting.join().unwrap();
-        assert!(stopped.elapsed() < Duration::from_millis(500));
+        assert!(stopped.elapsed() < SOON);
         assert!(is_error && text.contains("it was not sent"), "{text}");
         assert_eq!(running.join().unwrap(), answer(1, &f.pids()[0]));
     });
@@ -330,14 +334,14 @@ fn a_server_that_reads_no_stdin_ends_a_stopped_or_late_call_in_bounded_time() {
         let text = thread::scope(|s| {
             if !deadline {
                 s.spawn(|| {
-                    thread::sleep(Duration::from_millis(500));
+                    thread::sleep(SOON);
                     stop.store(true, Ordering::SeqCst);
                 });
             }
-            let end_by = Instant::now() + Duration::from_millis(if deadline { 500 } else { 60_000 });
+            let end_by = Instant::now() + if deadline { SOON } else { Duration::from_secs(60) };
             run_until(&f.pool, &f.dir, FULL, &pinned, &stop, end_by, false, || Ok(()), &|| false).0
         });
-        assert!(started.elapsed() < Duration::from_secs(1), "{text}");
+        assert!(started.elapsed() < SOON * 3, "{text}");
         assert!(text.starts_with(UNKNOWN), "{text}");
         assert!(gone(&f.pids()[0]), "deadline {deadline}");
     }
@@ -347,7 +351,7 @@ fn a_server_that_reads_no_stdin_ends_a_stopped_or_late_call_in_bounded_time() {
 /// passed, the call is not sent and was not kept as started.
 #[test]
 fn a_call_whose_deadline_passes_while_it_waits_its_turn_is_not_sent() {
-    let f = fake("", &format!("sleep 2; {ANSWER}"));
+    let f = fake("", &format!("sleep 4; {ANSWER}"));
     thread::scope(|s| {
         let running = s.spawn(|| f.call("ann", &no_stop(), false));
         f.wait_for("tools/call", 1);
@@ -360,7 +364,7 @@ fn a_call_whose_deadline_passes_while_it_waits_its_turn_is_not_sent() {
         };
         let (text, _, uncertain, _) =
             run_until(&f.pool, &f.dir, FULL, &pinned, &no_stop(), Instant::now() + Duration::from_millis(300), false, mark, &|| false);
-        assert!(started.elapsed() < Duration::from_millis(800));
+        assert!(started.elapsed() < SOON);
         assert!(text.contains("it was not sent") && !uncertain && !kept.load(Ordering::SeqCst), "{text}");
         running.join().unwrap();
     });

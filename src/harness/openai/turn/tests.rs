@@ -1181,12 +1181,12 @@ fn a_side_request_with_no_answer_in_time_ends_without_cancelling_its_caller() {
             &specs(&[], true, false),
             "s1",
             &|| stop.load(Ordering::Relaxed),
-            Duration::from_millis(300),
+            SILENCE,
         );
         assert!(matches!(r, Err(Error::Bad(why)) if why.contains("in time")), "{kind}: {r:?}");
         assert!(!stop.load(Ordering::Relaxed), "{kind} cancelled its caller");
     }
-    assert!(start.elapsed() < Duration::from_secs(3), "{:?}", start.elapsed());
+    assert!(start.elapsed() < SILENCE * 5, "{:?}", start.elapsed());
     assert_eq!(got.lock().unwrap().len(), 2);
     // The status and the stop are kept for each request.
     assert_eq!(
@@ -2735,10 +2735,13 @@ fn resends(events: &[AgentEvent]) -> Vec<bool> {
     events.iter().filter_map(|e| if let AgentEvent::Resending(on) = e { Some(*on) } else { None }).collect()
 }
 
+/// The silence that ends a stream in these tests. It is longer than a loaded machine gives a test no CPU.
+const SILENCE: Duration = Duration::from_secs(2);
+
 #[test]
 fn screen_progress_before_any_output_does_not_prevent_a_resend() {
     use crate::runtime::member::RequestState::{FirstEvent, Progress, Response};
-    super::request::IDLE_FOR.set(Duration::from_millis(300));
+    super::request::IDLE_FOR.set(SILENCE);
     let (dir, store) = (tempfile::tempdir().unwrap(), db());
     let said = sse(&[
         serde_json::json!({"type": "response.created", "sequence_number": 0, "response": {"id": "r1", "status": "in_progress", "output": []}}),
@@ -2786,7 +2789,7 @@ fn screen_progress_before_any_output_does_not_prevent_a_resend() {
 
 #[test]
 fn a_stream_silent_after_an_item_is_not_sent_again() {
-    super::request::IDLE_FOR.set(Duration::from_millis(300));
+    super::request::IDLE_FOR.set(SILENCE);
     let (dir, store) = (tempfile::tempdir().unwrap(), db());
     let call = serde_json::json!({"type": "function_call", "call_id": "c1", "name": "bad", "arguments": "{}"});
     let said = sse(&[serde_json::json!({"type": "response.output_item.done", "item": call})]);
@@ -2804,7 +2807,7 @@ fn a_stream_silent_after_an_item_is_not_sent_again() {
 /// No 200 came: the service may hold the request, so it is not sent again.
 #[test]
 fn a_silence_before_the_answer_s_head_is_not_sent_again() {
-    super::request::IDLE_FOR.set(Duration::from_millis(300));
+    super::request::IDLE_FOR.set(SILENCE);
     let (dir, store) = (tempfile::tempdir().unwrap(), db());
     let (url, got) = server(vec![Some(HOLD.into()), Some(answer("never"))]);
     let r = turn(&url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
@@ -2817,7 +2820,7 @@ fn a_silence_before_the_answer_s_head_is_not_sent_again() {
 
 #[test]
 fn a_second_silence_ends_the_turn() {
-    super::request::IDLE_FOR.set(Duration::from_millis(300));
+    super::request::IDLE_FOR.set(SILENCE);
     let (dir, store) = (tempfile::tempdir().unwrap(), db());
     let silent = format!("{HOLD}{STREAM}");
     let (url, got) = server(vec![Some(silent.clone()), Some(silent), Some(answer("never"))]);

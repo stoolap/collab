@@ -988,15 +988,16 @@ mod tests {
         listener.set_nonblocking(false).unwrap();
         for deadline in [false, true] {
             let stop = AtomicBool::new(false);
-            let until = deadline.then(|| Instant::now() + 3 * TICK);
+            // The connection comes before it, also on a slow machine.
+            let until = deadline.then(|| Instant::now() + 20 * TICK);
             std::thread::scope(|s| {
                 s.spawn(|| {
                     let (mut peer, _) = listener.accept().unwrap();
-                    peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+                    peer.set_read_timeout(Some(SOON)).unwrap();
                     assert_ne!(peer.read(&mut [0; 4096]).unwrap(), 0);
-                    // A partial handshake record, arriving without a pause as long as TICK.
+                    // A partial handshake record, arriving without a pause as long as TICK, past the deadline.
                     peer.write_all(&[22, 3, 3, 4, 0]).unwrap();
-                    for i in 0..80 {
+                    for i in 0..400 {
                         if i == 3 && !deadline {
                             stop.store(true, Ordering::Relaxed);
                         }
@@ -1019,8 +1020,9 @@ mod tests {
             let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             let sock = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
             let (peer, _) = listener.accept().unwrap();
-            sock.set_read_timeout(Some(TICK)).unwrap();
-            peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            // For the handshake. The read under test waits only TICK.
+            sock.set_read_timeout(Some(SOON)).unwrap();
+            peer.set_read_timeout(Some(SOON)).unwrap();
             let stop = AtomicBool::new(false);
             let (ready, start) = mpsc::channel();
             std::thread::scope(|s| {
@@ -1028,7 +1030,7 @@ mod tests {
                 s.spawn(move || {
                     let mut peer = rustls::StreamOwned::new(rustls::ServerConnection::new(server).unwrap(), peer);
                     peer.read_exact(&mut [0; 1]).unwrap();
-                    start.recv_timeout(Duration::from_secs(2)).unwrap();
+                    start.recv_timeout(SOON).unwrap();
                     // Raw fragment of an application data record after a valid handshake.
                     peer.sock.write_all(&[23, 3, 3, 4, 0]).unwrap();
                     if mode == "idle" {
@@ -1053,6 +1055,7 @@ mod tests {
                 }
                 tls.write_all(b"G").unwrap();
                 tls.flush().unwrap();
+                tls.sock.socket.set_read_timeout(Some(TICK)).unwrap();
                 let until = (mode == "late").then(|| Instant::now() + 3 * TICK);
                 tls.sock.until = until;
                 let idle = if mode == "idle" { 2 * TICK } else { Duration::from_secs(5) };

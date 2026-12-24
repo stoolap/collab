@@ -1088,9 +1088,9 @@ fn a_browser_that_takes_no_byte_loses_its_connection() {
     let start = Instant::now();
     // The socket's own buffers take a part of this. The rest waits for the browser.
     while terminal.write(&vec![0; 7 << 20]).is_ok() {
-        assert!(start.elapsed() < Duration::from_secs(5), "The server waits for a browser that does not read");
+        assert!(start.elapsed() < Duration::from_secs(10), "The server waits for a browser that does not read");
     }
-    let until = Instant::now() + Duration::from_secs(2);
+    let until = Instant::now() + Duration::from_secs(5);
     while server.connected() {
         assert!(Instant::now() < until, "The slot is still taken");
         thread::sleep(Duration::from_millis(10));

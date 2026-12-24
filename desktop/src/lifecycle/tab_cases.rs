@@ -917,10 +917,10 @@ fn a_drag_moves_a_tab_along_the_row_and_the_shortcuts_follow() {
     });
 }
 
-/// Every turn that was asked for before has run.
+/// Every turn that was asked for before has run, and each turn that one of them asked for: Ctrl+N opens the list in a second one.
 fn settled(app: &tauri::AppHandle) {
     let (send, ran) = channel();
-    tabs::later(app, move |_| send.send(()).unwrap());
+    tabs::later(app, move |app| tabs::later(app, move |_| send.send(()).unwrap()));
     ran.recv_timeout(Duration::from_secs(5)).unwrap();
 }
 

@@ -100,7 +100,7 @@ fn spend_shows_the_codex_program_s_limits_only_for_the_same_account() {
     std::fs::write(&mute, "#!/bin/sh\nexec sleep 60\n").unwrap();
     std::fs::set_permissions(&mute, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     let codex = std::mem::replace(&mut app.spend.codex, mute.display().to_string());
-    app.spend.codex_wait = Duration::from_millis(300);
+    let wait = std::mem::replace(&mut app.spend.codex_wait, Duration::from_millis(300));
     app.spend.codex_read = None;
     app.submit("/spend");
     let ev = rx.recv_timeout(Duration::from_secs(10)).unwrap();
@@ -108,7 +108,7 @@ fn spend_shows_the_codex_program_s_limits_only_for_the_same_account() {
     app.handle(ev);
     assert_eq!(codex_limits(&app), 0);
     assert_usage_link(&app);
-    app.spend.codex = codex;
+    (app.spend.codex, app.spend.codex_wait) = (codex, wait);
     // a sign-in with no email, or a blank one: nothing to compare, codex
     // is not started, and the limits read before go
     for email in [None, Some("  ")] {

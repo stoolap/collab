@@ -185,12 +185,16 @@ fn the_terminal_loop_draws_the_recap_when_its_wait_ends() {
     end(&mut app);
     app.recap.idle = Duration::from_millis(50);
     let (tx, rx) = mpsc::channel();
-    // the loop runs until the channel closes, long after the wait
+    let screen = Screen::default();
+    // the loop runs until the channel closes: when the line is drawn, or too late
+    let drawn = screen.clone();
     let held = thread::spawn(move || {
-        thread::sleep(Duration::from_millis(600));
+        let until = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < until && !String::from_utf8_lossy(&drawn.0.lock().unwrap()).contains("recap:") {
+            thread::sleep(Duration::from_millis(20));
+        }
         drop(tx);
     });
-    let screen = Screen::default();
     let viewport = ratatui::Viewport::Fixed(ratatui::layout::Rect::new(0, 0, 120, 30));
     let mut term = ratatui::Terminal::with_options(ratatui::backend::CrosstermBackend::new(screen.clone()), ratatui::TerminalOptions { viewport }).unwrap();
     app.run(&mut term, &rx).unwrap();

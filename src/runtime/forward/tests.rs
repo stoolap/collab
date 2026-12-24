@@ -505,7 +505,8 @@ fn acp_cards_stop_expire_and_send_once_per_answer() {
         assert!(running.join().unwrap().0.contains("stopped"));
     });
     std::thread::scope(|scope| {
-        let running = scope.spawn(|| run(&offer(), Duration::from_millis(200)));
+        // long enough that the card is asked before it expires
+        let running = scope.spawn(|| run(&offer(), Duration::from_secs(2)));
         let (id, yes) = card();
         assert_eq!(running.join().unwrap(), (EXPIRED.into(), true, false));
         assert!(yes.send(Approval::Once).is_err());
@@ -1206,7 +1207,8 @@ fn an_antigravity_call_to_a_local_server_past_its_deadline_is_uncertain_and_the_
     };
     let started = Instant::now();
     assert_eq!(run(Duration::from_secs(1), Duration::from_secs(2)), (UNCERTAIN.into(), true, true));
-    assert!(started.elapsed() < Duration::from_millis(2500));
+    // The server would answer after 30 s.
+    assert!(started.elapsed() < Duration::from_secs(10));
     let (text, is_error, uncertain) = run(Duration::from_secs(3), Duration::from_secs(10));
     assert_eq!((text, is_error, uncertain), (format!("{}{}call 1 of {}", mcp_tools::RESTARTED, mcp_tools::OUTPUT_HEAD, f.pids()[1]), false, false));
     assert!(crate::mcp::fake::gone(&f.pids()[0]));

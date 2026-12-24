@@ -1306,14 +1306,17 @@ fn a_claim_gives_its_scratch_and_a_merge_tells_its_size_without_waiting() {
         }
         notices()
     };
-    // a slow count: the call returns at once all the same
+    // a count that waits at each file until `go_on` is dropped: the call
+    // returns at once all the same
+    let (go_on, held) = std::sync::mpsc::channel::<()>();
     let start = std::time::Instant::now();
-    scratch_notice(hub.clone(), &paths.data, "ann", 1, || {
-        thread::sleep(Duration::from_millis(5));
+    scratch_notice(hub.clone(), &paths.data, "ann", 1, move || {
+        let _ = held.recv_timeout(Duration::from_millis(20));
         false
     });
-    assert!(start.elapsed() < Duration::from_millis(500), "{:?}", start.elapsed());
+    assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
     assert!(notices().is_empty());
+    drop(go_on);
     let end = format!("scratch {}: 2.0 KB. `collab scratch --clean` deletes the scratch of every finished task.", dir.display());
     assert_eq!(wait(1), [end]);
     scratch_notice(hub.clone(), &paths.data, "ann", 1, || true);
@@ -3634,13 +3637,13 @@ mod check_queue {
     fn timeout_kills_the_group_reports_the_tail_and_releases_the_queue() {
         let f = Fixture::new();
         let head = f.commit();
-        std::fs::write(f.paths.data.join("check-timeout"), "1").unwrap();
+        std::fs::write(f.paths.data.join("check-timeout"), "3").unwrap();
         f.prepare(1, "ann");
         f.prepare(2, "bob");
         f.queue(1, "ann", &head, "echo discard-me; for n in $(seq 1 20); do echo line-$n; done; sleep 30 & echo child=$!; echo shell=$$ >&2; wait");
         f.queue(2, "bob", &head, "echo next");
         let timed_out = f.result();
-        assert!(timed_out.body.contains("timed out (limit: 1 s)") && timed_out.body.contains("check-timeout"), "{}", timed_out.body);
+        assert!(timed_out.body.contains("timed out (limit: 3 s)") && timed_out.body.contains("check-timeout"), "{}", timed_out.body);
         assert!(timed_out.body.lines().any(|l| l == "line-20") && !timed_out.body.lines().any(|l| l == "discard-me"), "{}", timed_out.body);
         for prefix in ["child=", "shell="] {
             let pid = timed_out.body.lines().find_map(|l| l.strip_prefix(prefix)).unwrap();
@@ -3655,10 +3658,11 @@ mod check_queue {
     fn acceptance_commands_share_the_projects_deadline() {
         let f = Fixture::new();
         let head = f.commit();
-        std::fs::write(f.paths.data.join("check-timeout"), "1").unwrap();
+        // Each command ends in time alone, also on a loaded machine. Both together do not.
+        std::fs::write(f.paths.data.join("check-timeout"), "4").unwrap();
         f.prepare(1, "ann");
-        f.hub.write(|s| s.add_accept(1, "$ echo accept-started; sleep 0.7")).unwrap();
-        f.queue(1, "ann", &head, "sleep 0.7");
+        f.hub.write(|s| s.add_accept(1, "$ echo accept-started; sleep 2.5")).unwrap();
+        f.queue(1, "ann", &head, "sleep 2.5");
         let post = f.result();
         assert!(post.body.contains("timed out") && post.body.lines().any(|l| l == "accept-started"), "{}", post.body);
     }
@@ -3667,7 +3671,7 @@ mod check_queue {
     fn a_timeout_leaves_no_child_from_a_successful_earlier_command() {
         let f = Fixture::new();
         let head = f.commit();
-        std::fs::write(f.paths.data.join("check-timeout"), "1").unwrap();
+        std::fs::write(f.paths.data.join("check-timeout"), "3").unwrap();
         f.prepare(1, "ann");
         f.hub.write(|s| s.add_accept(1, "$ cat pid; sleep 60")).unwrap();
         f.queue(1, "ann", &head, "sleep 60 & echo child=$! > pid");

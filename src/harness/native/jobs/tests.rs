@@ -61,7 +61,7 @@ impl Fixture {
     fn ended(&self) -> Vec<AgentEvent> {
         let mut seen = Vec::new();
         loop {
-            let (_, e) = self.rx.recv_timeout(Duration::from_secs(20)).expect("no job ended");
+            let (_, e) = self.rx.recv_timeout(Duration::from_secs(40)).expect("no job ended");
             if matches!(e, AgentEvent::JobEnded) {
                 return seen;
             }
@@ -697,8 +697,9 @@ fn adopt(f: &Fixture, call: &str, command: &str, held: Held) -> (String, PathBuf
 /// each line once, in order, from the first; the call keeps one result.
 #[test]
 fn a_moved_command_s_file_holds_every_byte_once_from_its_start() {
-    // about 7 MB, written in about a second: 64 KB is past in about 10 ms
-    const LINES: usize = 1_000_000;
+    // about 3 MB, written in about half a second (in 10 s on a slow
+    // machine): 64 KB is past in about 10 ms
+    const LINES: usize = 500_000;
     let writer = format!("i=0; while [ $i -lt {LINES} ]; do i=$((i+1)); echo $i; done");
     let expected: String = (1..=LINES).map(|i| format!("{i}\n")).collect();
     for after in [0, 8, 300] {

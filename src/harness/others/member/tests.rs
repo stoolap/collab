@@ -456,7 +456,7 @@ fn steer_round(command: &str, replies: Vec<Reply>) -> (Run, Receiver<Took>, std:
 /// one result, the call after it not run, the message in the same turn.
 #[test]
 fn a_steer_message_moves_another_endpoint_s_command_and_goes_in_the_same_turn() {
-    let (mut r, took, server) = steer_round("sleep 0.5; echo finished", vec![said("seen", None)]);
+    let (mut r, took, server) = steer_round("sleep 3; echo finished", vec![said("seen", None)]);
     assert!(r.member.steer(42, "#42 robin: look at this").unwrap());
     assert_eq!(steer_events(&r.events), (vec!["taken 42".into()], None));
     server.join().unwrap();

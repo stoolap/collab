@@ -1802,8 +1802,8 @@ fn a_new_tab_gets_the_scene_first_and_then_one_image_at_a_time() {
     let next = |text: &str| {
         let mut images = 0;
         loop {
-            // A debug build takes seconds to hash and encode the largest image.
-            let bytes = tab.output.recv_timeout(WAIT * 10).unwrap();
+            // A debug build on a loaded machine takes half a minute to hash and encode the largest image.
+            let bytes = tab.output.recv_timeout(WAIT * 25).unwrap();
             images += usize::from(bytes.len() > rest);
             let packet = String::from_utf8_lossy(&bytes);
             if let Some(frame) = packet.strip_prefix("\x1b_tsp;f;").filter(|frame| frame.contains(text)) {

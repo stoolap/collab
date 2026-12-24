@@ -1010,7 +1010,7 @@ fn a_silent_wait_logs_a_stall_and_the_input_before_the_ack_that_ends_it() {
         (ms(0), format!("\x1b_tsp;r;{hello}\x1b\\").into_bytes()),
         // a key while the first frame waits, then silence past the stall
         (ms(50), ev(serde_json::json!({"ev":"edit","sf":"s1","id":EDITOR,"from":0,"to":0,"text":"a","cursor":1,"len":0}))),
-        (ms(900), ev(serde_json::json!({"ev":"ack","sf":"s1","s":1}))),
+        (ms(2500), ev(serde_json::json!({"ev":"ack","sf":"s1","s":1}))),
         (ms(100), ev(serde_json::json!({"ev":"theme","dark":true}))),
         (ms(50), ev(serde_json::json!({"ev":"gone","sf":"s1","ids":["s1"]}))),
     ]
