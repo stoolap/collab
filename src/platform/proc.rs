@@ -14,6 +14,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 mod interrupt;
 pub use interrupt::Interrupt;
+#[cfg(target_os = "macos")]
+mod macos_group;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod project;
@@ -242,6 +244,10 @@ fn exit_now(code: i32) -> ! {
     #[cfg(unix)]
     {
         let groups = std::mem::take(&mut *GROUPS.lock().unwrap_or_else(|e| e.into_inner()));
+        // One call, so that one limit is on the wait for all of them.
+        #[cfg(target_os = "macos")]
+        let _ = macos_group::kill(&groups);
+        #[cfg(not(target_os = "macos"))]
         for pid in groups {
             let _ = kill_group(pid);
         }
@@ -315,24 +321,31 @@ fn exit_descendants() -> Vec<i32> {
 #[cfg(target_os = "macos")]
 fn exit_descendants() -> Vec<i32> {
     let mut out = vec![std::process::id() as i32];
-    let mut children = vec![0; 32];
     let mut i = 0;
     while i < out.len() {
         let pid = out[i];
         i += 1;
-        loop {
-            // SAFETY: children points to bytes of writable pid storage.
-            let bytes = std::mem::size_of_val(children.as_slice()) as i32;
-            let n = unsafe { libc::proc_listchildpids(pid, children.as_mut_ptr().cast(), bytes) }.max(0) as usize;
-            if n < children.len() {
-                out.extend(children[..n].iter().copied().filter(|&pid| pid > 0));
-                break;
-            }
-            children.resize(children.len() * 2, 0);
-        }
+        // SAFETY: list_pids gives a buffer of that many writable bytes.
+        out.extend(list_pids(|buffer, bytes| unsafe { libc::proc_listchildpids(pid, buffer, bytes) }));
     }
     out.remove(0);
     out
+}
+
+/// The pids that one of libproc's list calls gives. `list` takes a buffer and
+/// its size in bytes, and returns how many pids it wrote.
+#[cfg(target_os = "macos")]
+fn list_pids(list: impl Fn(*mut libc::c_void, i32) -> i32) -> Vec<i32> {
+    let mut pids = vec![0i32; 32];
+    loop {
+        let n = list(pids.as_mut_ptr().cast(), std::mem::size_of_val(pids.as_slice()) as i32).max(0) as usize;
+        if n < pids.len() {
+            pids.truncate(n);
+            pids.retain(|&pid| pid > 0);
+            return pids;
+        }
+        pids.resize(pids.len() * 2, 0);
+    }
 }
 
 /// Ends the groups `spawn_group` started, led by `pids`: with SIGTERM when
@@ -341,7 +354,16 @@ pub fn kill_groups(pids: &[u32], term: bool) -> std::io::Result<()> {
     if pids.is_empty() {
         return Ok(());
     }
-    #[cfg(unix)]
+    #[cfg(target_os = "macos")]
+    {
+        if term {
+            return macos_group::terminate(pids);
+        }
+        // A group that has ended is no failure, as for the `kill` command below.
+        let _ = macos_group::kill(pids);
+        Ok(())
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
     {
         let groups = pids.iter().map(|p| format!("-{p}"));
         Command::new("kill").arg(if term { "-TERM" } else { "-KILL" }).arg("--").args(groups).stderr(Stdio::null()).status().map(drop)
@@ -353,8 +375,8 @@ pub fn kill_groups(pids: &[u32], term: bool) -> std::io::Result<()> {
     }
 }
 
-/// Ends the group `spawn_group` started, led by `pid`, with SIGKILL: one
-/// OS call, its failure returned. On Windows its job is ended.
+/// Ends the group `spawn_group` started, led by `pid`, with SIGKILL, and
+/// returns a failure to signal it. On Windows its job is ended.
 pub fn kill_group(pid: u32) -> std::io::Result<()> {
     signal_group(pid).map(|_| ())
 }
@@ -362,7 +384,9 @@ pub fn kill_group(pid: u32) -> std::io::Result<()> {
 /// Sends the termination request. Returns false if Windows no longer has a
 /// job registered for this PID, so no request was sent.
 pub(crate) fn signal_group(pid: u32) -> std::io::Result<bool> {
-    #[cfg(unix)]
+    #[cfg(target_os = "macos")]
+    return macos_group::kill(&[pid]).map(|()| true);
+    #[cfg(all(unix, not(target_os = "macos")))]
     {
         let pgid = i32::try_from(pid).map_err(std::io::Error::other)?;
         // SAFETY: a signal to the group spawn_group made, led by pid
@@ -792,6 +816,69 @@ pub(super) mod tests {
         assert!(out.contains("opens: terminal none none none."), "{out}");
     }
 
+    /// Starts `script` as a `$` command runs, and waits for its first line.
+    pub(super) fn started(script: &str) -> (Child, BufReader<std::process::ChildStdout>) {
+        let mut child = spawn_group(Command::new("sh").args(["-c", script]).stdout(Stdio::piped())).unwrap();
+        let mut out = BufReader::new(child.stdout.take().unwrap());
+        out.read_line(&mut String::new()).unwrap();
+        (child, out)
+    }
+
+    // Linux can miss such a process after SIGTERM too, about once in 1000 stops,
+    // and `kill_groups` does not look for it there yet.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_stop_ends_a_process_that_the_command_is_just_starting() {
+        // The shell starts one process after another, so that the signal comes
+        // while it does. At times a group that is gone and one that ignores
+        // SIGTERM are before it in the list.
+        let (mut gone, _out) = started("echo x");
+        gone.wait().unwrap();
+        ended(gone.id());
+        let stop = |worker: u64, round: u64, term: bool, other: u32| {
+            let (mut child, _out) = started("echo x; i=0; while [ $i -lt 40 ]; do sleep 30 & i=$((i + 1)); done; wait");
+            let pid = child.id();
+            thread::sleep(std::time::Duration::from_micros((worker * 61 + round * 137) % 2000));
+            let groups = [gone.id(), other, pid];
+            kill_groups(if round == 0 { &groups } else { &groups[2..] }, term).unwrap();
+            child.wait().unwrap();
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while group_left(pid) && std::time::Instant::now() < end {
+                thread::sleep(std::time::Duration::from_millis(1));
+            }
+            let left = group_left(pid);
+            let _ = kill_group(pid);
+            ended(pid);
+            left
+        };
+        let left = [true, false].map(|term| {
+            let (mut other, _out) = started("trap '' TERM; echo x; sleep 30");
+            let pid = other.id();
+            let left = thread::scope(|s| {
+                let workers: Vec<_> = (0..16).map(|w| s.spawn(move || (0..20).filter(|&r| stop(w, r, term, pid)).count())).collect();
+                workers.into_iter().map(|w| w.join().unwrap()).sum::<usize>()
+            });
+            let _ = kill_group(pid);
+            other.wait().unwrap();
+            ended(pid);
+            left
+        });
+        assert_eq!(left, [0, 0], "of 320 commands each ran on after SIGTERM and SIGKILL");
+    }
+
+    #[test]
+    fn a_stop_lets_a_command_clean_up() {
+        let (mut child, mut out) = started("trap 'sleep 0.02 && echo clean; exit' TERM; echo x; sleep 30");
+        // The shell now waits for its `sleep 30`.
+        thread::sleep(std::time::Duration::from_millis(300));
+        kill_groups(&[child.id()], true).unwrap();
+        let mut rest = String::new();
+        out.read_line(&mut rest).unwrap();
+        child.wait().unwrap();
+        ended(child.id());
+        assert_eq!(rest, "clean\n");
+    }
+
     #[test]
     fn a_kill_ends_what_its_child_started_in_a_session_of_its_own() {
         // as Claude Code runs a Bash command: setsid, out of the child's group;
@@ -1025,8 +1112,7 @@ fn sweep_group(pgid: i64, started: i64) -> Swept {
         return Swept::Gone;
     }
     if started_at(pid as u32) == Some(started) {
-        // SAFETY: a signal to a group proven the command's
-        unsafe { libc::kill(-pid, libc::SIGKILL) };
+        let _ = kill_group(pid as u32);
         return Swept::Stopped;
     }
     // SAFETY: signal 0 only asks whether the group has a process
