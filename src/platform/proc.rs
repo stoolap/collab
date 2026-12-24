@@ -314,6 +314,12 @@ pub fn own_ui_children() -> std::io::Result<()> {
     Ok(())
 }
 
+/// Let the Windows updater start its installer without tying it to the UI's exit.
+#[cfg(windows)]
+pub fn with_update_installer<T>(install: impl FnOnce() -> T) -> io::Result<T> {
+    job::with_update_installer(install)
+}
+
 #[cfg(target_os = "linux")]
 fn exit_descendants() -> Vec<i32> {
     let Ok(procs) = std::fs::read_dir("/proc") else { return Vec::new() };
@@ -432,12 +438,12 @@ mod job {
     use std::os::windows::process::CommandExt;
     use std::process::{Child, Command};
     use std::sync::atomic::Ordering;
-    use std::sync::{Mutex, OnceLock};
+    use std::sync::{Mutex, OnceLock, RwLock, RwLockWriteGuard};
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
     use windows_sys::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation, QueryInformationJobObject,
-        SetInformationJobObject, TerminateJobObject,
+        AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK,
+        JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation,
+        QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
     };
     use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED, GetCurrentProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
 
@@ -449,18 +455,24 @@ mod job {
 
     /// Each running group's job by its pid; a handle as usize, to be Send.
     static JOBS: Mutex<Vec<(u32, usize)>> = Mutex::new(Vec::new());
+    // Keep the handle until the kernel closes it at UI process exit.
+    static OWNER_JOB: OnceLock<Result<OwnedHandle, i32>> = OnceLock::new();
+    // True if the job still allows new children to leave it.
+    static UI_LAUNCH: RwLock<bool> = RwLock::new(false);
 
     fn tie(job: HANDLE) -> bool {
+        set_limits(job, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)
+    }
+
+    fn set_limits(job: HANDLE, flags: u32) -> bool {
         // SAFETY: a zeroed limit is no limit; job is a live job handle.
         let mut limit: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
-        limit.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        limit.BasicLimitInformation.LimitFlags = flags;
         let size = std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32;
         unsafe { SetInformationJobObject(job, JobObjectExtendedLimitInformation, (&raw const limit).cast(), size) != 0 }
     }
 
     pub(super) fn own_ui_children() -> io::Result<()> {
-        // Keep the handle until the kernel closes it at UI process exit.
-        static OWNER_JOB: OnceLock<Result<OwnedHandle, i32>> = OnceLock::new();
         let owned = OWNER_JOB.get_or_init(|| {
             let last = || io::Error::last_os_error().raw_os_error().unwrap_or(1);
             // SAFETY: null asks for a private job with a non-inheritable handle.
@@ -478,6 +490,58 @@ mod job {
         owned.as_ref().map(|_| ()).map_err(|&e| io::Error::from_raw_os_error(e))
     }
 
+    struct InstallerLaunch {
+        allowed: RwLockWriteGuard<'static, bool>,
+        job: HANDLE,
+    }
+
+    impl InstallerLaunch {
+        fn restore(&mut self) -> io::Result<()> {
+            if *self.allowed {
+                if !tie(self.job) {
+                    return Err(io::Error::last_os_error());
+                }
+                *self.allowed = false;
+            }
+            Ok(())
+        }
+    }
+
+    impl Drop for InstallerLaunch {
+        fn drop(&mut self) {
+            if let Err(error) = self.restore() {
+                eprintln!("Could not restore the Collab child process limit: {error}");
+            }
+        }
+    }
+
+    pub(super) fn with_update_installer<T>(install: impl FnOnce() -> T) -> io::Result<T> {
+        let job = OWNER_JOB.get().and_then(|result| result.as_ref().ok()).ok_or_else(|| io::Error::other("No Collab UI job"))?.as_raw_handle();
+        let mut allowed = UI_LAUNCH.try_write().map_err(|_| io::Error::new(io::ErrorKind::WouldBlock, "A Collab process is starting"))?;
+        if *allowed {
+            return Err(io::Error::other("Collab's child process limit was not restored"));
+        }
+        // Children already in the job stay in it. Tauri starts NSIS and exits on success.
+        if !set_limits(job, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK) {
+            return Err(io::Error::last_os_error());
+        }
+        *allowed = true;
+        let mut launch = InstallerLaunch { allowed, job };
+        let result = install();
+        launch.restore()?;
+        Ok(result)
+    }
+
+    #[cfg(test)]
+    pub(super) fn owner_limits() -> u32 {
+        let job = OWNER_JOB.get().unwrap().as_ref().unwrap().as_raw_handle();
+        let mut limit = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        let size = std::mem::size_of_val(&limit) as u32;
+        // SAFETY: job is live and limit has the size and type the query expects.
+        assert_ne!(unsafe { QueryInformationJobObject(job, JobObjectExtendedLimitInformation, (&raw mut limit).cast(), size, std::ptr::null_mut()) }, 0);
+        limit.BasicLimitInformation.LimitFlags
+    }
+
     /// `tied`: the job's processes end when its last handle, collab's, is
     /// closed, as when collab ends.
     pub fn spawn(cmd: &mut Command, tied: bool) -> io::Result<Child> {
@@ -485,6 +549,12 @@ mod job {
     }
 
     pub(super) fn spawn_hidden(cmd: &mut Command) -> io::Result<Child> {
+        // Both the desktop project worker and SSH use this path. Do not wait
+        // behind the updater while the caller holds its own cancellation lock.
+        let allowed = UI_LAUNCH.try_read().map_err(|_| io::Error::new(io::ErrorKind::WouldBlock, "The Collab updater is starting"))?;
+        if *allowed {
+            return Err(io::Error::other("Collab's child process limit was not restored"));
+        }
         spawn_with_flags(cmd, true, CREATE_NO_WINDOW, |_| ())
     }
 
@@ -932,6 +1002,48 @@ mod windows_tests {
     fn running(pid: &str) -> bool {
         let out = Command::new("tasklist").args(["/FI", &format!("PID eq {pid}"), "/NH"]).output().unwrap();
         String::from_utf8_lossy(&out.stdout).contains(pid)
+    }
+
+    #[test]
+    fn a_failed_update_restores_ui_child_cleanup() {
+        use windows_sys::Win32::System::JobObjects::{JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK};
+
+        const PID_FILE: &str = "COLLAB_TEST_UPDATE_CHILD_PID";
+        if let Some(file) = std::env::var_os(PID_FILE) {
+            own_ui_children().unwrap();
+            let child = Command::new("ping.exe").args(["-n", "60", "127.0.0.1"]).stdout(Stdio::null()).spawn().unwrap();
+            std::fs::write(file, child.id().to_string()).unwrap();
+            let error = with_update_installer(|| {
+                assert_eq!(job::owner_limits(), JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK);
+                let never = &mut Command::new("collab-test-command-that-must-not-start");
+                let worker = spawn_project_worker(never).unwrap_err();
+                assert_eq!(worker.kind(), io::ErrorKind::WouldBlock);
+                let ssh = crate::runtime::askpass::Askpass::default().start_hidden(never, |_| ()).unwrap_err();
+                assert_eq!(ssh.kind(), io::ErrorKind::WouldBlock);
+                Err::<(), _>(io::Error::other("installer launch failed"))
+            })
+            .unwrap()
+            .unwrap_err();
+            assert_eq!(error.to_string(), "installer launch failed");
+            assert_eq!(job::owner_limits(), JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE);
+            // The kernel ends the pre-existing child when this process exits normally.
+            std::process::exit(0);
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("pid");
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "platform::proc::windows_tests::a_failed_update_restores_ui_child_cleanup"])
+            .env(PID_FILE, &file)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let pid = std::fs::read_to_string(file).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while running(&pid) {
+            assert!(Instant::now() < deadline, "ping {pid} outlived its owner");
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 
     #[test]

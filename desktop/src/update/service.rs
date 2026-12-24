@@ -204,7 +204,10 @@ impl Updates {
     fn install(app: &AppHandle, verified: Verified, exclusive: File) {
         // macOS replaces the bundle here. Windows starts NSIS and exits on
         // success; NSIS must acquire this lock before its first write.
-        let result = install_under_lock(exclusive, || verified.update.install(verified.bytes));
+        let install = || verified.update.install(verified.bytes);
+        #[cfg(windows)]
+        let install = || collab::platform::proc::with_update_installer(install)?;
+        let result = install_under_lock(exclusive, install);
         let installed = app.state::<Self>().state().finish_install(result);
         if installed {
             Self::relaunch(app);
