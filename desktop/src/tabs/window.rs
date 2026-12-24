@@ -129,23 +129,32 @@ fn build(app: &AppHandle) -> tauri::Result<Window> {
     let app = app.clone();
     window.on_window_event(move |event| match event {
         WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+            super::tip::cancel(&app);
             super::lay_out(&app);
             #[cfg(windows)]
             super::buttons::moved(&app);
         }
-        #[cfg(windows)]
-        WindowEvent::Moved(_) => super::buttons::moved(&app),
-        #[cfg(windows)]
-        WindowEvent::Focused(_) => super::buttons::active(&app),
+        WindowEvent::Moved(_) => {
+            super::tip::cancel(&app);
+            #[cfg(windows)]
+            super::buttons::moved(&app);
+        }
+        WindowEvent::Focused(active) => {
+            if !active {
+                super::tip::cancel(&app);
+            }
+            #[cfg(windows)]
+            super::buttons::active(&app);
+            #[cfg(target_os = "macos")]
+            crate::menu::refresh_stop(&app);
+        }
         WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
-            super::tip::dismiss(&app);
+            super::tip::close(&app);
             if let Some(projects) = app.try_state::<Projects>() {
                 projects.close_window(&app);
             }
         }
-        #[cfg(target_os = "macos")]
-        WindowEvent::Focused(_) => crate::menu::refresh_stop(&app),
         WindowEvent::Destroyed => {
             super::tip::dismiss(&app);
             let labels: Vec<_> = {
@@ -264,7 +273,7 @@ pub(crate) fn raise(app: &AppHandle) -> bool {
 
 /// Hide the window with its tabs. The projects and the remote connections stay.
 pub(crate) fn hide(app: &AppHandle) {
-    super::tip::dismiss(app);
+    super::tip::close(app);
     #[cfg(target_os = "macos")]
     if leave_fullscreen(app) {
         return;

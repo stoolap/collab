@@ -9,7 +9,7 @@ use std::{
 /// The desktop's own pages. They get the Web build's stylesheet and the logo.
 const PAGES: [&str; 5] = ["shell.html", "lost.html", "projects.html", "tabs.html", "tab-tip.html"];
 /// The files those pages load, copied as they are.
-const FILES: [&str; 11] = [
+const FILES: [&str; 12] = [
     "lost.js",
     "shell.css",
     "shell.js",
@@ -20,6 +20,7 @@ const FILES: [&str; 11] = [
     "tab-state.js",
     "tab-tip.css",
     "tab-tip.js",
+    "tab-hover.js",
     "window-buttons.js",
 ];
 
@@ -29,6 +30,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=build-web.mjs");
     println!("cargo:rerun-if-changed=tauri.conf.json");
     println!("cargo:rerun-if-changed=tauri.windows.conf.json");
+    println!("cargo:rerun-if-changed=tab-tip-fragment.html");
     for name in PAGES.iter().chain(&FILES) {
         println!("cargo:rerun-if-changed={name}");
     }
@@ -49,7 +51,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         .ok_or_else(|| io::Error::other("Missing live stylesheet"))?;
     for name in PAGES {
         let page = fs::read_to_string(name)?;
-        let page = page.replace("<!-- live-styles -->", stylesheet).replace("<!-- collab-logo -->", include_str!("../src/app/logo.svg"));
+        let page = page
+            .replace("<!-- live-styles -->", stylesheet)
+            .replace("<!-- collab-logo -->", include_str!("../src/app/logo.svg"))
+            .replace("<!-- tab-tip -->", include_str!("tab-tip-fragment.html"));
         write_changed(&web.join(name), page.as_bytes())?;
     }
     for name in FILES {

@@ -138,7 +138,10 @@ test("Open Folder has the weight of Open Address beside it", () => {
 test("desktop styles and scripts use names that the pages define", () => {
   const theme = read("../web/src/tsp/theme.css");
   const editor = read("../web/src/tsp/view.tsx");
-  assert.deepEqual(issues(sourceFiles(".html"), sourceFiles(".js"), sourceFiles(".css"), theme,
+  const pages = sourceFiles(".html");
+  for (const page of ['tabs.html', 'tab-tip.html']) pages[page] = pages[page].replace('<!-- tab-tip -->', pages['tab-tip-fragment.html']);
+  delete pages['tab-tip-fragment.html'];
+  assert.deepEqual(issues(pages, sourceFiles(".js"), sourceFiles(".css"), theme,
     /\bclassName=["']cb-ime["']/.test(editor)), []);
 
   // Exercise each failure path without editing a product page.

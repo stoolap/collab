@@ -83,10 +83,13 @@ fn the_tab_tip_draws_text_without_joining_the_projects_or_taking_commands() {
     run("lifecycle::tests::tab_cases::the_tab_tip_draws_text_without_joining_the_projects_or_taking_commands", 0, |app, start| {
         let name = "\"\\</script>\u{2028}<b>Beta</b>";
         let count = tabs::pages(app).len();
-        let tip = on_main(app, move |app| tabs::tip::show_for_test(app, name).unwrap());
+        let tip = on_main(app, move |app| {
+            tabs::tip::show_for_test(app, "Previous tab", (210., 54.)).unwrap();
+            tabs::tip::show_for_test(app, name, (210., 54.)).unwrap()
+        });
         let text = format!("document.getElementById('tip-name')?.textContent === {} && !document.querySelector('.tab-tip b')", serde_json::json!(name));
         page_shows(&tip, "tip-text", &text);
-        tip.eval("window.__TAURI_INTERNALS__.invoke('tab_list').then(() => { location.hash = 'accepted'; }, () => { location.hash = 'denied'; });").unwrap();
+        tip.eval("Promise.allSettled([window.__TAURI_INTERNALS__.invoke('tab_list'), window.__TAURI_INTERNALS__.invoke('tab_tip', { sequence: 1, target: null })]).then(results => { location.hash = results.every(result => result.status === 'rejected') ? 'denied' : 'accepted'; });").unwrap();
         until(|| tip.url().is_ok_and(|url| url.fragment() == Some("denied")));
         assert_eq!(tabs::pages(app).len(), count);
         assert_eq!(tabs::front(app).unwrap().label(), start.label());
@@ -98,10 +101,61 @@ fn the_tab_tip_draws_text_without_joining_the_projects_or_taking_commands() {
         assert!(!window_open(app));
         on_main(app, |app| {
             tabs::window::raise(app);
-            tabs::tip::show_for_test(app, "Beta").unwrap();
+            tabs::tip::show_for_test(app, "Beta", (210., 54.)).unwrap();
         });
         close_window(app);
         until(|| app.get_window("tab-tip").is_none());
+    });
+}
+
+#[test]
+fn the_tab_tip_fits_the_last_line_of_a_long_name_and_its_state() {
+    run("lifecycle::tests::tab_cases::the_tab_tip_fits_the_last_line_of_a_long_name_and_its_state", 0, |app, _| {
+        let row = row(app);
+        let name = "A long project name that wraps across several lines without splitting the shortcut key caps at the end of the first line";
+        page_shows(&row, "tip-ruler-ready", "typeof window.collabTabTip === 'function'");
+        row.eval(format!(
+            "window.collabTabTip({{ name: {}, dot: 'working', failed_members: [], number: 2, mac: false, dark: false, shadow: false }});
+             const probe = document.getElementById('tabs-tip-probe');
+             probe.hidden = false;
+             const bounds = probe.getBoundingClientRect();
+             probe.hidden = true;
+             location.hash = `tip-size-${{Math.ceil(bounds.width)}}-${{Math.ceil(bounds.height)}}`;",
+            serde_json::json!(name)
+        ))
+        .unwrap();
+        let mut size = None;
+        until(|| {
+            let url = row.url().unwrap();
+            size = url
+                .fragment()
+                .and_then(|value| value.strip_prefix("tip-size-"))
+                .and_then(|value| value.split_once('-'))
+                .and_then(|(width, height)| Some((width.parse::<f64>().ok()?, height.parse::<f64>().ok()?)));
+            size.is_some()
+        });
+        let size = size.unwrap();
+        assert_eq!(size.0, 360.);
+        assert!(size.1 > 54.);
+        let tip = on_main(app, move |app| tabs::tip::show_for_test(app, name, size).unwrap());
+        let fits = format!(
+            "(() => {{
+                const name = document.getElementById('tip-name');
+                const lines = document.createRange();
+                lines.selectNodeContents(name);
+                const text = lines.getBoundingClientRect();
+                const keys = document.getElementById('tip-keys').getBoundingClientRect();
+                const state = document.getElementById('tip-state').getBoundingClientRect();
+                const box = document.querySelector('.tab-tip').getBoundingClientRect();
+                return name.textContent === {} && lines.getClientRects().length > 1 && keys.top < text.bottom &&
+                    keys.bottom < text.bottom && text.bottom <= state.top && state.bottom < box.bottom &&
+                    box.bottom <= innerHeight && box.right <= innerWidth;
+            }})()",
+            serde_json::json!(name)
+        );
+        page_shows(&tip, "long-tip-fits", &fits);
+        screenshot(&tip, "tab-tip-long", &fits);
+        close_window(app);
     });
 }
 

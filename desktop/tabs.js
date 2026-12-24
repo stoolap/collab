@@ -10,6 +10,33 @@ const invoke = (...call) => window.__TAURI_INTERNALS__.invoke(...call).catch(con
 const shown = new Map();
 let drawn = false;
 let visible = false;
+let tipsEnabled = false;
+/** @type {TabRow[]} */
+let tabRows = [];
+const tipProbe = /** @type {HTMLElement} */ (document.getElementById("tabs-tip-probe"));
+const tips = window.collabTabHover((sequence, label) => {
+  const index = tabRows.findIndex(row => row.label === label);
+  const tab = label && shown.get(label)?.tab;
+  if (!tipsEnabled || !tab || index < 0 || !visible || drag) {
+    invoke("tab_tip", { sequence, target: null });
+    return;
+  }
+  const row = tabRows[index];
+  const mac = navigator.platform.startsWith("Mac");
+  const scheme = getComputedStyle(document.documentElement).colorScheme;
+  const dark = scheme === "dark" || (scheme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+  window.collabTabTip({name: row.name, dot: row.dot, failed_members: row.dot === "failed" ? row.failed_members : [],
+    number: index < 9 ? index + 1 : null, mac, dark, shadow: false});
+  tipProbe.hidden = false;
+  const { width, height } = tipProbe.getBoundingClientRect();
+  tipProbe.hidden = true;
+  const rect = tab.getBoundingClientRect();
+  const left = Math.max(0, list.getBoundingClientRect().left, rect.left + 2);
+  // Rounding down can wrap the name onto one more line than the window fits.
+  invoke("tab_tip", { sequence, target: { label, left, width: Math.min(360, Math.ceil(width)), height: Math.ceil(height), dark } });
+});
+window.collabTabTipEnabled = enabled => { tipsEnabled = enabled; };
+window.collabTabTipCancel = () => tips.clear(false);
 const still = matchMedia("(prefers-reduced-motion: reduce), (forced-colors: active)");
 
 function stopArrivals() {
@@ -22,7 +49,12 @@ function showMotion() {
   if (!moving || still.matches) stopArrivals();
 }
 
-document.addEventListener("visibilitychange", showMotion);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) tips.clear();
+  showMotion();
+});
+addEventListener("pointerdown", () => tips.clear(), true);
+addEventListener("pagehide", () => tips.clear(false));
 still.addEventListener("change", showMotion);
 
 /** A press acts at once and keeps the keyboard in the project's page. The keyboard sends only a click.
@@ -135,6 +167,7 @@ function makeTab(label) {
   const tab = document.createElement("div"), open = document.createElement("button"), dot = document.createElement("span"),
     name = document.createElement("span"), close = document.createElement("button");
   tab.className = "tab";
+  tab.dataset.tipLabel = label;
   tab.setAttribute("role", "presentation");
   open.type = close.type = "button";
   open.setAttribute("role", "tab");
@@ -143,6 +176,15 @@ function makeTab(label) {
   close.className = "tab-close";
   open.append(dot, name);
   tab.append(open, close);
+  tab.addEventListener("pointerenter", event => {
+    if (tipsEnabled && visible && !drag && !event.buttons && (event.pointerType === "mouse" || event.pointerType === "pen")) tips.enter(label);
+  });
+  tab.addEventListener("pointerleave", event => {
+    if (tips.label !== label || (event.pointerType !== "mouse" && event.pointerType !== "pen")) return;
+    const next = event.relatedTarget instanceof Element ? /** @type {HTMLElement | null} */ (event.relatedTarget.closest("[data-tip-label]")) : null;
+    if (!drag && !event.buttons && next?.parentElement === list && next.dataset.tipLabel) tips.enter(next.dataset.tipLabel);
+    else tips.clear();
+  });
   onPress(open, () => invoke("tab_show", { label }));
   onDrag(open, tab, label);
   // As in a browser, a close waits for the release on the same button.
@@ -156,6 +198,20 @@ function makeTab(label) {
 
 window.collabTabs = snapshot => {
   const { rows } = snapshot;
+  const tipLabel = tips.label;
+  let refreshTip = false;
+  if (tipLabel) {
+    const before = tabRows.findIndex(row => row.label === tipLabel);
+    const at = rows.findIndex(row => row.label === tipLabel);
+    if (!snapshot.visible || at < 0 || tabRows.find(row => row.front)?.label !== rows.find(row => row.front)?.label) tips.clear();
+    else {
+      const old = tabRows[before], next = rows[at];
+      refreshTip = before !== at || old.name !== next.name || old.dot !== next.dot ||
+        (next.dot === "failed" && old.dot === "failed" && (old.failed_members.length !== next.failed_members.length ||
+          old.failed_members.some((name, index) => name !== next.failed_members[index])));
+    }
+  }
+  tabRows = rows;
   const canArrive = drawn && visible && snapshot.visible && !document.hidden && !still.matches;
   drawn = true;
   visible = snapshot.visible;
@@ -203,6 +259,7 @@ window.collabTabs = snapshot => {
     parts.arrival = row.arrival;
   });
   fit();
+  if (refreshTip) tips.refresh();
   // The tabs around the held one can be others now.
   if (drag && !drag.tab.isConnected) endDrag(false);
   else if (drag?.place !== undefined) moveDrag();
@@ -228,7 +285,10 @@ function fade() {
   list.toggleAttribute("data-more-right", list.scrollWidth - list.clientWidth - list.scrollLeft > 1 && (!front || Math.abs(box.right - front.right) >= FADE));
 }
 
-list.addEventListener("scroll", fade, { passive: true });
+list.addEventListener("scroll", () => {
+  tips.clear();
+  fade();
+}, { passive: true });
 addEventListener("resize", fit);
 all.addEventListener("mousedown", event => event.preventDefault());
 all.addEventListener("click", () => invoke("tab_menu", { left: all.getBoundingClientRect().left }));

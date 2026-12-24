@@ -40,6 +40,7 @@ pub(crate) struct Tabs {
     state: Mutex<State>,
     turns: OnceLock<Sender<Turn>>,
     window: window::Shared,
+    tip: Mutex<tip::Shared>,
     #[cfg(any(test, windows))]
     buttons: Mutex<buttons::Drawn>,
 }
@@ -388,6 +389,9 @@ fn select(page: &Webview) {
     let app = page.app_handle();
     let Some(window) = app.get_window(window::LABEL) else { return };
     let before = app.state::<Tabs>().state().select(page.label());
+    if before.as_deref() != Some(page.label()) {
+        tip::cancel(app);
+    }
     if let Err(error) = resized(app, &window) {
         eprintln!("Could not place a Collab page: {error}");
     }
@@ -672,14 +676,13 @@ fn row_page(app: &AppHandle) -> WebviewBuilder<Wry> {
     builder
         .on_navigation(|url| transport::is_app(url, transport::APP_ORIGIN) && url.path() == ROW_PAGE)
         .on_new_window(|_, _| NewWindowResponse::Deny)
-        .on_page_load(|_row, _payload| {
-            #[cfg(target_os = "macos")]
-            if _payload.event() == tauri::webview::PageLoadEvent::Finished {
-                crate::caption::row_loaded(&_row);
-            }
-            #[cfg(windows)]
-            if _payload.event() == tauri::webview::PageLoadEvent::Finished {
-                buttons::loaded(_row.app_handle());
+        .on_page_load(|row, payload| {
+            if payload.event() == tauri::webview::PageLoadEvent::Finished {
+                tip::row_loaded(&row);
+                #[cfg(target_os = "macos")]
+                crate::caption::row_loaded(&row);
+                #[cfg(windows)]
+                buttons::loaded(row.app_handle());
             }
         })
 }

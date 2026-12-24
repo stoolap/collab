@@ -1,34 +1,175 @@
 //! A passive app window that draws one tab's tip, outside the row WebView.
 
-use serde::Serialize;
-use tauri::webview::{NewWindowResponse, WebviewBuilder};
-use tauri::window::WindowBuilder;
-use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, PhysicalPosition, Url, WebviewUrl, Window};
+use std::sync::{MutexGuard, PoisonError};
 
-use super::{HEIGHT, marks::Dot};
+use serde::{Deserialize, Serialize};
+use tauri::webview::{NewWindowResponse, PageLoadEvent, WebviewBuilder};
+use tauri::window::WindowBuilder;
+use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, PhysicalPosition, Url, Webview, WebviewUrl, Window};
+
+use super::{HEIGHT, ROW, Tabs, marks::Dot};
 use crate::transport::{APP_ORIGIN, is_app};
 
 const LABEL: &str = "tab-tip";
 pub(crate) const PATH: &str = "/tab-tip.html";
 const SHADOW: f64 = if cfg!(windows) { 6.0 } else { 0.0 };
+#[cfg(target_os = "linux")]
+const ENABLED: bool = false;
+#[cfg(windows)]
+const ENABLED: bool = false;
+#[cfg(target_os = "macos")]
+const ENABLED: bool = false;
+
+#[derive(Default)]
+pub(super) struct Shared {
+    epoch: u64,
+    sequence: u64,
+    paint: Option<String>,
+}
+
+impl Shared {
+    fn accept(&mut self, epoch: u64, sequence: u64) -> bool {
+        if self.epoch != epoch || sequence <= self.sequence {
+            return false;
+        }
+        self.sequence = sequence;
+        true
+    }
+
+    fn invalidate(&mut self) {
+        self.epoch += 1;
+        self.paint = None;
+    }
+
+    fn reload(&mut self) {
+        self.invalidate();
+        self.sequence = 0;
+    }
+}
+
+fn lock(tabs: &Tabs) -> MutexGuard<'_, Shared> {
+    tabs.tip.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(any(test, target_os = "linux"))]
+fn supports_display(name: Option<&str>) -> bool {
+    name == Some("GdkX11Display")
+}
+
+fn enabled() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        use gtk::prelude::ObjectExt;
+        ENABLED && gtk::gdk::Display::default().is_some_and(|display| supports_display(Some(display.type_().name())))
+    }
+    #[cfg(not(target_os = "linux"))]
+    ENABLED
+}
+
+pub(super) fn row_loaded(row: &Webview) {
+    if enabled() {
+        lock(&row.state::<Tabs>()).reload();
+        dismiss(row.app_handle());
+        let _ = row.eval("window.collabTabTipEnabled(true)");
+    }
+}
+
+pub(super) fn cancel(app: &AppHandle) {
+    if enabled() {
+        close(app);
+    }
+}
+
+pub(super) fn close(app: &AppHandle) {
+    dismiss(app);
+    if enabled()
+        && let Some(row) = app.get_webview(ROW)
+    {
+        lock(&app.state::<Tabs>()).invalidate();
+        let _ = row.eval("window.collabTabTipCancel()");
+    }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Target {
+    label: String,
+    left: f64,
+    width: f64,
+    height: f64,
+    dark: bool,
+}
+
+impl Target {
+    fn valid(&self) -> bool {
+        self.left.is_finite() && self.left >= 0. && self.width > 0. && self.width <= 360. && self.height > 0. && self.height <= 512.
+    }
+}
+
+#[tauri::command]
+pub(crate) fn tab_tip(window: Webview, sequence: u64, target: Option<Target>) -> Result<(), &'static str> {
+    super::authorize(&window)?;
+    if !enabled() {
+        return Err("Tab tips are not available on this display");
+    }
+    if target.as_ref().is_some_and(|target| !target.valid()) {
+        return Err("Invalid tab tip bounds");
+    }
+    let epoch = lock(&window.state::<Tabs>()).epoch;
+    super::later(window.app_handle(), move |app| {
+        if !lock(&app.state::<Tabs>()).accept(epoch, sequence) {
+            return;
+        }
+        if let Some(target) = target {
+            match open(app, &target) {
+                Ok(()) => return,
+                Err(error) => eprintln!("Could not open the Collab tab tip: {error}"),
+            }
+        }
+        dismiss(app);
+    });
+    Ok(())
+}
+
+fn open(app: &AppHandle, target: &Target) -> tauri::Result<()> {
+    let parent = app.get_window(super::window::LABEL).ok_or(tauri::Error::WindowNotFound)?;
+    if !parent.is_visible()? || parent.is_minimized()? || !super::window::is_active(&parent) {
+        return Err(tauri::Error::WindowNotFound);
+    }
+    let tabs = super::contents(app);
+    let (number, tab) = selected(&tabs, &target.label).ok_or(tauri::Error::WebviewNotFound)?;
+    let tip = Tip {
+        name: &tab.name,
+        dot: tab.dot,
+        failed_members: &tab.failed_members,
+        number,
+        dark: target.dark,
+        mac: cfg!(target_os = "macos"),
+        shadow: cfg!(windows),
+    };
+    show(&parent, target.left, target.width, target.height, &tip)
+}
+
+fn selected<'a>(row: &'a super::Row, label: &str) -> Option<(Option<u8>, &'a super::Tab)> {
+    if !row.visible {
+        return None;
+    }
+    let (at, tab) = row.rows.iter().enumerate().find(|(_, tab)| tab.label == label)?;
+    Some(((at < 9).then(|| at as u8 + 1), tab))
+}
 
 #[derive(Serialize)]
-pub(super) struct Tip<'a> {
-    pub name: &'a str,
-    pub dot: Option<Dot>,
-    pub failed_members: &'a [String],
-    pub number: Option<u8>,
-    pub dark: bool,
-    pub mac: bool,
-    pub shadow: bool,
+struct Tip<'a> {
+    name: &'a str,
+    dot: Option<Dot>,
+    failed_members: &'a [String],
+    number: Option<u8>,
+    dark: bool,
+    mac: bool,
+    shadow: bool,
 }
 
 fn script(tip: &Tip<'_>) -> tauri::Result<String> {
-    Ok(format!("window.collabTabTip({})", serde_json::to_string(tip)?))
-}
-
-fn when_ready(paint: &str) -> String {
-    format!("((draw) => {{ if (window.collabTabTip) draw(); else addEventListener('DOMContentLoaded', draw, {{ once: true }}); }})(() => {paint})")
+    Ok(format!("window.collabTabTip?.({})", serde_json::to_string(tip)?))
 }
 
 fn position(origin: PhysicalPosition<i32>, scale: f64, inner_width: f64, left: f64, width: f64) -> PhysicalPosition<i32> {
@@ -41,14 +182,13 @@ fn local(url: &Url) -> bool {
     is_app(url, APP_ORIGIN) && url.path() == PATH
 }
 
-/// The row will call this when its authorized request is enabled.
-#[allow(dead_code)]
-pub(super) fn show(parent: &Window, left: f64, width: f64, height: f64, tip: &Tip<'_>) -> tauri::Result<()> {
+fn show(parent: &Window, left: f64, width: f64, height: f64, tip: &Tip<'_>) -> tauri::Result<()> {
     let app = parent.app_handle();
     let scale = parent.scale_factor()?;
     let at = position(parent.inner_position()?, scale, parent.inner_size()?.width as f64 / scale, left, width);
     let size = LogicalSize::new(width + 2.0 * SHADOW, height + 2.0 * SHADOW);
-    let paint = when_ready(&script(tip)?);
+    let paint = script(tip)?;
+    lock(&app.state::<Tabs>()).paint = Some(paint.clone());
     if let Some(window) = app.get_window(LABEL) {
         window.set_size(size)?;
         window.set_position(at)?;
@@ -77,7 +217,13 @@ pub(super) fn show(parent: &Window, left: f64, width: f64, height: f64, tip: &Ti
         .focused(false)
         .on_navigation(local)
         .on_new_window(|_, _| NewWindowResponse::Deny)
-        .initialization_script(paint);
+        .on_page_load(|page, payload| {
+            if payload.event() == PageLoadEvent::Finished
+                && let Some(paint) = lock(&page.state::<Tabs>()).paint.clone()
+            {
+                let _ = page.eval(paint);
+            }
+        });
     #[cfg(windows)]
     let builder = builder.transparent(true);
     let result = (|| {
@@ -99,6 +245,7 @@ pub(super) fn show(parent: &Window, left: f64, width: f64, height: f64, tip: &Ti
 }
 
 pub(crate) fn dismiss(app: &AppHandle) {
+    lock(&app.state::<Tabs>()).paint = None;
     if let Some(window) = app.get_window(LABEL)
         && let Err(error) = window.destroy()
     {
@@ -107,15 +254,61 @@ pub(crate) fn dismiss(app: &AppHandle) {
 }
 
 #[cfg(all(test, target_os = "linux"))]
-pub(crate) fn show_for_test(app: &AppHandle, name: &str) -> tauri::Result<tauri::Webview> {
+pub(crate) fn show_for_test(app: &AppHandle, name: &str, (width, height): (f64, f64)) -> tauri::Result<tauri::Webview> {
     let parent = app.get_window(super::window::LABEL).ok_or(tauri::Error::WindowNotFound)?;
-    show(&parent, 100., 210., 54., &Tip { name, dot: Some(Dot::Working), failed_members: &[], number: Some(2), dark: false, mac: false, shadow: false })?;
+    show(&parent, 100., width, height, &Tip { name, dot: Some(Dot::Working), failed_members: &[], number: Some(2), dark: false, mac: false, shadow: false })?;
     app.get_webview(LABEL).ok_or(tauri::Error::WebviewNotFound)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tab_tip_drops_stale_requests_and_accepts_a_fresh_row() {
+        let mut tip = Shared::default();
+        assert!(tip.accept(0, 2));
+        assert!(!tip.accept(0, 1));
+        tip.invalidate();
+        assert!(!tip.accept(0, 3));
+        assert!(tip.accept(1, 3));
+        tip.reload();
+        assert!(!tip.accept(1, 4));
+        assert!(tip.accept(2, 1));
+    }
+
+    #[test]
+    fn tab_tip_uses_title_outside_x11_and_refuses_invalid_bounds() {
+        assert!(supports_display(Some("GdkX11Display")));
+        assert!(!supports_display(Some("GdkWaylandDisplay")) && !supports_display(None));
+        let mut target = Target { label: "beta".into(), left: 0., width: 360., height: 512., dark: false };
+        assert!(target.valid());
+        for left in [-1., f64::NAN, f64::INFINITY] {
+            target.left = left;
+            assert!(!target.valid());
+        }
+        target.left = 0.;
+        target.width = 360.01;
+        assert!(!target.valid());
+        target.width = 360.;
+        target.height = 0.;
+        assert!(!target.valid());
+        target.height = 513.;
+        assert!(!target.valid());
+    }
+
+    #[test]
+    fn tab_tip_names_only_a_visible_current_tab_and_keys_to_nine() {
+        use super::super::{Row, Tab};
+        let tab =
+            |n: u8| Tab { label: n.to_string(), name: format!("Project {n}"), dot: None, failed_members: Vec::new(), arrival: 0, front: n == 0, close: true };
+        let mut row = Row { visible: true, fold: true, rows: (0..10).map(tab).collect() };
+        assert_eq!(selected(&row, "8").map(|(key, tab)| (key, tab.name.as_str())), Some((Some(9), "Project 8")));
+        assert_eq!(selected(&row, "9").map(|(key, tab)| (key, tab.name.as_str())), Some((None, "Project 9")));
+        assert!(selected(&row, "gone").is_none());
+        row.visible = false;
+        assert!(selected(&row, "8").is_none());
+    }
 
     #[test]
     fn tip_has_one_position_at_fractional_scale() {
@@ -133,7 +326,7 @@ mod tests {
         let members = ["<img>".into()];
         let data = Tip { name, dot: Some(Dot::Failed), failed_members: &members, number: Some(2), dark: true, mac: false, shadow: false };
         let script = script(&data).unwrap();
-        let json = script.strip_prefix("window.collabTabTip(").unwrap().strip_suffix(')').unwrap();
+        let json = script.strip_prefix("window.collabTabTip?.(").unwrap().strip_suffix(')').unwrap();
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(json).unwrap(),
             serde_json::json!({

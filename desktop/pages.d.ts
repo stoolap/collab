@@ -42,8 +42,10 @@ type TabRow = { label: string; name: string; arrival: number; front: boolean; cl
 type TabSnapshot = { rows: TabRow[]; visible: boolean; fold: boolean };
 type TabState = { dot: TabRow["dot"]; failed_members?: string[] };
 type TabTip = TabState & { name: string; number: number | null; mac: boolean; dark: boolean; shadow: boolean };
+type TipTarget = { label: string; left: number; width: number; height: number; dark: boolean };
 
 type NativeArgs = {
+  tab_tip: { sequence: number; target: TipTarget | null };
   // src/transport.rs
   startup_view: undefined;
   recent_list: undefined;
@@ -101,6 +103,9 @@ interface Window {
   collabTabs(snapshot: TabSnapshot): void;
   collabTabState(row: TabState): string | null;
   collabTabTip(tip: TabTip): void;
+  collabTabHover(send: (sequence: number, label: string | null) => void): { enter(label: string): void; clear(notify?: boolean): void; refresh(): void; readonly label: string | null };
+  collabTabTipEnabled(enabled: boolean): void;
+  collabTabTipCancel(): void;
   /** page-requests.js. `done` gets the app's answer. */
   __collabRequest(kind: PageRequestKind, address: string, done?: (open: boolean) => void): void;
   collabWindowTheme?: boolean;
