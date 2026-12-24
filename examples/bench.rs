@@ -25,8 +25,8 @@ use std::io::{BufRead, BufReader, Write};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::Instant;
 
+use collab::platform::ipc::{self, Stream};
 use collab::platform::paths::Paths;
-use collab::runtime::ipc::{self, Stream};
 use collab::runtime::server;
 use stoolap_jemalloc::Jemalloc;
 
