@@ -231,11 +231,12 @@ empties it. Release and signed builds do not use it. Run
    that is still in progress. Tag only a commit whose CI run passed.
 3. Push a `vX.Y.Z` tag on that exact commit. Release stops before building if
    the commit is not on `main` or its latest CI push did not pass.
-4. Approve the signing environments on GitHub. See the [desktop release
-   settings](desktop/README.md#release-draft). Set `WINDOWS_SIGNER_SHA256` as a
-   repository variable, not in the `windows-signing` or `desktop-release`
-   environment. The [Windows signing rehearsal](release/windows/README.md)
-   is the only manual workflow. It signs a disposable file to check Certum.
+4. Wait for the signing jobs. They start without an approval, so the tag is
+   the last step before real signatures. The [desktop release
+   settings](desktop/README.md#signing-settings) list the secrets, the
+   organization variable `WINDOWS_SIGNER_SHA256` and what this setup does not
+   protect. The [Windows signing rehearsal](release/windows/README.md) is the
+   only manual workflow. It signs a disposable file to check Certum.
    Release signs and notarizes both macOS CLI binaries; Apple does not
    staple a ticket to a standalone executable.
 5. When the unpublished draft is ready, run this command from a trusted

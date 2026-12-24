@@ -104,17 +104,8 @@ the x64 Linux `.deb`, and the x64 and ARM64 Windows installers are ready.
 The Linux package has its own checksum record; the CLI `SHA256SUMS` covers only
 the six archives.
 
-Before tagging, set the desktop public key in `desktop/updater.conf.json`.
-Keep `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` in the
-`desktop-release` GitHub environment. Limit that environment to release tags
-and require maintainer approval. The separate `windows-signing` environment
-holds `CERTUM_ACCOUNT` and `CERTUM_TOTP_SEED`. Limit it to release tags and
-require maintainer approval. Set `WINDOWS_SIGNER_SHA256` as a repository
-variable to the SHA-256 fingerprint of the approved Authenticode signing
-certificate. Do not override it in the environments.
-For the first signing check only, allow the default branch in `windows-signing`;
-remove that branch from the environment after the check. Never put these secrets
-in repository-wide variables or copy the update private key to a signing machine.
+Before tagging, set the desktop public key in `desktop/updater.conf.json` and
+check the [signing settings](#signing-settings).
 
 The signing job signs both architectures in one session without access to the
 updater key. Separate jobs with no signing credentials verify the installer and
@@ -127,6 +118,38 @@ On the maintainer's machine, `release/publish.py publish` verifies the draft and
 signs the CLI and Linux checksum records with Minisign. After confirmation it
 uploads `latest.json` last and publishes. The command needs Node.js and `dpkg-deb`
 in addition to the CLI release tools. CI never publishes.
+
+### Signing settings
+
+| Name | Where it is set on GitHub |
+| --- | --- |
+| `CERTUM_ACCOUNT`, `CERTUM_TOTP_SEED` | organization secrets that this repository can read |
+| `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_TEAM_ID`, `APPLE_ID`, `APPLE_PASSWORD` | organization secrets that this repository can read |
+| `WINDOWS_SIGNER_SHA256` | organization variable: the SHA-256 fingerprint of the Authenticode signing certificate |
+| `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | secrets of this repository only; not set yet, add them before the first tag |
+
+A repository or environment value with the same name replaces the organization
+value. Do not add one. Never put a secret in a variable, and never copy the
+update private key to a signing machine.
+
+No signing job asks for an approval. The jobs still name the environments
+`windows-signing` and `desktop-release`. If one does not exist, GitHub creates
+it at the first run, with no secrets and no rules.
+
+This setup does not protect against someone who can push to this repository:
+
+- The secrets are available to every workflow in the repository, on every
+  branch. Anyone with write access can push a workflow that reads them, or push
+  a `v*` tag that signs with them. A pull request from a fork gets no secrets.
+- A leaked Certum or Apple credential can be revoked. A leaked update key
+  cannot: every installed app trusts it until a new version replaces its key.
+
+To ask for an approval again, an owner adds a required reviewer to the
+environment under Settings → Environments. The workflows need no change. The
+reviewer then holds the signing jobs, but a workflow that does not name the
+environment can still read the secrets. To close that too, move the secrets
+into the environment, remove them from the organization and the repository, and
+limit the environment to `v*` tags.
 
 The desktop build reuses generated Web files only if the inputs and generated files still match. After changing Node versions, run `cargo clean --manifest-path desktop/Cargo.toml` to make Cargo run the build script again.
 
