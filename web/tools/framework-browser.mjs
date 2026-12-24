@@ -34,7 +34,7 @@ import { verifyQuestionCard } from "./question-browser.mjs";
 import { verifyReading } from "./reading-browser.mjs";
 import { captureField, capturePreview, captureRecordings, installRecordingPage, verifyContent,
   verifyGestures, verifyReaderTypography, verifyReplyRhythm, verifyStandalone } from "./recording-browser.mjs";
-import { verifyFocusRings } from "./ring-browser.mjs";
+import { verifyFocusRings, verifyTabbedRing } from "./ring-browser.mjs";
 import { verifyScrolling, verifyThoughtScrolling, verifyThoughtSteps } from "./scroll-browser.mjs";
 import { verifyTranscriptSelection } from "./selection-browser.mjs";
 import { verifySheetMotion } from "./sheet-browser.mjs";
@@ -121,6 +121,7 @@ async function runChecks({ family, address: base, corpus, shots, kinds }) {
         browser = await driver.launch({ executablePath });
         try {
           if (name !== "firefox") await check(`${name} transcript selection`, () => verifyTranscriptSelection(base, browser));
+          await check(`${name} tabbed focus ring`, () => verifyTabbedRing(base, name, browser));
           await verifyFileOrigins(base, name, browser);
           await verifyLiveColors(base, name, browser, shots);
           await verifyDockMotion(base, shots, name, browser);

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { installKindPage } from "./kind-browser.mjs";
 import { corpusScene } from "./recording-browser.mjs";
 
 /** Focus each control style of the drawn scene and return the rings that are not whole, not visible or not the theme's.
@@ -109,6 +110,82 @@ export async function ringFaults(seen, must, inside) {
   root.activeElement?.blur();
   faults.push(...[...missing].map(selector => `${selector}: no such control took the focus`));
   return { faults, checked, inner };
+}
+
+/** Tab to a control at an edge of the scrolled conversation: the browser or the page must bring the whole ring into view. */
+export async function verifyTabbedRing(base, engine, browser) {
+  const page = await browser.newPage({ reducedMotion: "reduce" });
+  const look = (act, value) => page.evaluate(async ({ act, value }) => {
+    const root = document.querySelector(".tsp-surface").shadowRoot, view = root.querySelector(".cb-main-viewport");
+    const el = id => root.querySelector(`[data-id="${id}"]`), box = id => el(id).getBoundingClientRect();
+    const bottom = () => view.getBoundingClientRect().bottom - parseFloat(getComputedStyle(view).scrollPaddingBottom);
+    const align = edge => { view.scrollTop += edge === "top" ? box("stop.30").top - view.getBoundingClientRect().top : box("stop.30").bottom - bottom(); };
+    if (act === "from") el(value.id).focus({ preventScroll: true });
+    if (act === "from" || act === "align") align(value.edge);
+    if (act === "focus") el(value).focus({ preventScroll: true, focusVisible: true });
+    if (act === "end") {
+      view.scrollTop = view.scrollHeight;
+      view.dispatchEvent(new Event("scroll")); // It follows the end from now on.
+    }
+    for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
+    const focused = root.activeElement, at = box("stop.30");
+    return { id: focused?.dataset.id, room: Math.min(at.top - view.getBoundingClientRect().top, bottom() - at.bottom), top: view.scrollTop,
+      left: view.scrollHeight - view.clientHeight - view.scrollTop, following: view.hasAttribute("data-following"), center: [at.x + 10, at.y + at.height / 2] };
+  }, { act, value });
+  const text = (id, value) => ({ id, k: "text", p: { text: value } });
+  const rows = Array.from({ length: 60 }, (_, i) => i % 20 === 10 ? { id: `stop.${i}`, k: "button", p: { text: `Open part ${i}`, actions: { click: "open" } } } : text(`line.${i}`, `Line ${i}`));
+  const dock = { id: "dock", k: "col", c: [{ id: "ed", k: "editor", p: { text: "", cursor: 0, sendable: true } }] };
+  const add = (node, parent) => ["add", node.id, parent, null, node], frame = (s, ops) => ({ dir: "out", verb: "f", body: { sf: "s1", s, ops } });
+  try {
+    await page.goto(`${base}/framework.html`);
+    await installKindPage({ evaluate: expression => page.evaluate(expression) });
+    for (const [width, height] of [[390, 844], [1440, 900]]) for (const dark of [false, true]) {
+      const name = `${engine} ${width}px ${dark ? "dark" : "light"}`;
+      await page.setViewportSize({ width, height });
+      await page.evaluate(({ records, dark, height }) => window.drawKind(records, dark, 0, { reader: true, height }),
+        { records: [{ dir: "out", verb: "o", body: { id: "s1", mode: "inline" } }, frame(1, [add({ id: "main", k: "col", c: rows }, "s1"), add(dock, "s1")])], dark, height });
+      for (const [key, id] of [["Tab", "stop.10"], ["Shift+Tab", "stop.50"]]) for (const edge of ["top", "bottom"]) {
+        const cut = await look("from", { id, edge });
+        assert.ok(Math.abs(cut.room) < 1, `${name}: the control starts at the ${edge} edge: ${cut.room}`);
+        await page.keyboard.press(key);
+        const now = await look();
+        assert.equal(now.id, "stop.30", `${name}: ${key} moves the focus to the control at the ${edge} edge`);
+        assert.ok(now.room >= 3.5, `${name}: ${key} shows the whole ring at the ${edge} edge; ${now.room} px of its 4 px are in view`);
+      }
+
+      // Only the keyboard's own move makes room.
+      const still = async (what, from, to, act) => {
+        const before = await look("from", { id: from, edge: "top" });
+        assert.equal(before.id, from, `${name}: the focus is at ${from} before ${what}`);
+        await act(before);
+        const after = await look();
+        assert.equal(after.id, to, `${name}: the focus is at ${to} after ${what}`);
+        assert.equal(after.top, before.top, `${name}: ${what} does not move the view`);
+        return after.top;
+      };
+      await still("focus from the page's code", "stop.10", "stop.30", () => look("focus", "stop.30"));
+      const pressed = await still("a pointer press", "stop.10", "stop.30", async ({ center }) => {
+        await page.mouse.move(...center);
+        await page.mouse.down();
+      });
+      await page.mouse.up(); // The page gives the keys back to the composer.
+      assert.equal((await look()).top, pressed, `${name}: the end of a pointer press does not move the view`);
+      await page.locator('[data-id="ed"]').click();
+      const typing = await look("align", { edge: "top" });
+      await page.keyboard.type("ab");
+      assert.equal((await look()).top, typing.top, `${name}: typing in the composer does not move the view`);
+
+      // A Tab to a whole control leaves a view that follows new output at its end.
+      await look("focus", "stop.30");
+      const end = await look("end");
+      await page.keyboard.press("Tab");
+      const tabbed = await look();
+      assert.deepEqual([tabbed.id, tabbed.top, tabbed.following], ["stop.50", end.top, true], `${name}: Tab keeps the view at the end: ${JSON.stringify([end, tabbed])}`);
+      await page.evaluate(record => window.kind.accept(record), frame(1000, Array.from({ length: 5 }, (_, i) => add(text(`more.${i}`, `More ${i}`), "main"))));
+      const grown = await look();
+      assert.ok(grown.top > end.top && grown.left <= 2 && grown.following, `${name}: the view follows new output after Tab: ${JSON.stringify(grown)}`);
+    }
+  } finally { await page.close(); }
 }
 
 // Scenes that together hold every control style of the recordings.

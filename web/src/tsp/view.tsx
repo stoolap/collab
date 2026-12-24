@@ -19,9 +19,17 @@ const regionIds = ["main", "dock", "layer"] as const;
 const noChildren: readonly string[] = [];
 const StoreContext = createContext<ViewStore | null>(null);
 const identity = (node: Node | undefined) => node;
-// Native text fields match :focus-visible after a pointer click too.
 const showTabFocus = (event: KeyboardEvent<HTMLDivElement>) => {
-  if (event.key === "Tab") event.currentTarget.setAttribute("data-tab-focus", "");
+  if (event.key !== "Tab") return;
+  const surface = event.currentTarget;
+  // Native text fields match :focus-visible after a pointer click too.
+  if (surface.classList.contains("cb-reader")) surface.setAttribute("data-tab-focus", "");
+  // Firefox does not scroll to a control that is in view when only its ring is cut. Its scroll margin is the ring's room.
+  const root = surface.getRootNode() as ShadowRoot, from = root.activeElement;
+  requestAnimationFrame(() => {
+    const to = root.activeElement;
+    if (to !== from && to instanceof HTMLElement && to.tabIndex >= 0 && to.matches(":focus-visible")) to.scrollIntoView({ block: "nearest", inline: "nearest" });
+  });
 };
 const hideTabFocus = (event: PointerEvent<HTMLDivElement>) => event.currentTarget.removeAttribute("data-tab-focus");
 // The Reader's dock height does not inherit, so a new height does not restyle every node of a long transcript.
@@ -401,7 +409,7 @@ export function SurfaceView({ store, scope, app, version, dark, fold, reveal, re
   </>;
   return <StoreContext.Provider value={store}><ToastProvider store={store}><div className={classes("cb-surface", reading && "cb-reader")} ref={surface} tabIndex={-1} data-theme={dark ? "dark" : "light"} data-mode={text(store.surface.options.mode)}
     style={toolbar.width ? { "--cb-rail-width": `${toolbar.width}px` } as CSSProperties : undefined}
-    onKeyDownCapture={reading ? showTabFocus : undefined} onPointerDownCapture={reading ? hideTabFocus : undefined}><ImagePreview store={store}>
+    onKeyDownCapture={showTabFocus} onPointerDownCapture={reading ? hideTabFocus : undefined}><ImagePreview store={store}>
     <RailExtras.Provider value={toolbar.width ? rail?.extras : undefined}>
       <NarrowRailSwitches.Provider value={toolbar.width ? undefined : rail}>
         {fileView ? <FileViewHost options={fileView} store={store}>{regions}</FileViewHost> : regions}
