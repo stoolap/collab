@@ -472,11 +472,10 @@ fn terminal_takes_stop_at_once_before_and_amid_quiet_progress_ticks() {
         app.agents[0].status = Status::Working;
         app.agents[0].since = Some(Instant::now());
         app.agents[0].request_state = Some((Instant::now(), RequestState::Progress));
-        let flag = Arc::new(AtomicBool::new(false));
-        app.app.commands.side_runs.push(SideWork { name: app.app.agents[0].name.clone(), stop: flag.clone(), thread: thread::spawn(|| ()) });
+        let stopped = Arc::new(AtomicBool::new(false));
+        app.app.commands.side_runs.push(SideWork { name: app.app.agents[0].name.clone(), stop: stopped.clone(), thread: thread::spawn(|| ()) });
         let (tx, rx) = mpsc::channel();
         let (ready, first_frame) = mpsc::channel();
-        let stopped = flag.clone();
         let sender = thread::spawn(move || {
             // Measure input after startup and the initial draw, not Git or the first frame.
             first_frame.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -488,14 +487,21 @@ fn terminal_takes_stop_at_once_before_and_amid_quiet_progress_ticks() {
                 }
             };
             ticks(if amid { 25 } else { 0 });
-            let sent = Instant::now();
-            tx.send(Ev::Paste("/stop @all".into())).unwrap();
-            tx.send(Ev::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))).unwrap();
-            while !stopped.load(Ordering::Acquire) && sent.elapsed() < Duration::from_secs(5) {
-                thread::yield_now();
-            }
-            let taken = sent.elapsed();
+            let mut taken = [(); 21].map(|()| {
+                // The loop goes back to its wait first: it takes what comes sooner with the /stop before.
+                thread::sleep(Duration::from_millis(10));
+                ticks(if amid { 2 } else { 0 });
+                let sent = Instant::now();
+                tx.send(Ev::Paste("/stop @all".into())).unwrap();
+                tx.send(Ev::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))).unwrap();
+                while !stopped.swap(false, Ordering::AcqRel) {
+                    assert!(sent.elapsed() < Duration::from_secs(5), "amid {amid}: /stop reached the member's work");
+                    thread::yield_now();
+                }
+                sent.elapsed()
+            });
             ticks(25);
+            taken.sort();
             taken
         });
         let viewport = ratatui::Viewport::Fixed(ratatui::layout::Rect::new(0, 0, 100, 40));
@@ -503,9 +509,9 @@ fn terminal_takes_stop_at_once_before_and_amid_quiet_progress_ticks() {
         let mut term = ratatui::Terminal::with_options(backend, ratatui::TerminalOptions { viewport }).unwrap();
         app.run(&mut term, &rx).unwrap();
         let taken = sender.join().unwrap();
-        assert!(flag.load(Ordering::Acquire), "amid {amid}: /stop reached the member's work");
-        // taken as it came, not at the next 100ms tick
-        assert!(taken < Duration::from_millis(100), "amid {amid}: /stop took {taken:?}");
+        // Taken as it came, not at the next 100ms tick. Each /stop follows the one before, so a loop
+        // that waits is late for all of them. A pause of the machine makes only the one it falls on late.
+        assert!(taken[taken.len() / 2] < Duration::from_millis(50), "amid {amid}: /stop took {taken:?}");
     }
 }
 
