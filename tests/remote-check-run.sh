@@ -6,7 +6,8 @@
 # Keep it to bash 3.2: macOS runs this with /bin/bash.
 set -u
 echo $$ >"$dir/runner.pid"
-PATH="$HOME/.cargo/bin:$PATH"
+# ssh gives a Mac no Homebrew path, and the tests of the archives need its zstd.
+PATH="$HOME/.cargo/bin:$PATH:/opt/homebrew/bin"
 sysroot=$(rustc --print sysroot) || exit 2
 mkdir "$dir/home" "$dir/tmp" "$dir/cargo" "$dir/logs"
 printf '[source.crates-io]\nreplace-with = "vendored-sources"\n[source.vendored-sources]\ndirectory = "%s"\n' \

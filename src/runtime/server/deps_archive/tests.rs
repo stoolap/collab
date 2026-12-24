@@ -445,6 +445,8 @@ fn cargo_takes_the_dependencies_and_compiles_the_changed_project() {
         let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
         let mut cmd = Command::new(cargo);
         cmd.arg("build").current_dir(bed.at(tree)).env("CARGO_HOME", bed.at("home")).env("CARGO_TARGET_DIR", bed.at(target));
+        // cargo's offline mode also refuses a git dependency on this disk
+        cmd.env_remove("CARGO_NET_OFFLINE");
         run(cmd.env_remove("RUSTC_WRAPPER").env_remove("CARGO_BUILD_BUILD_DIR").env("CARGO_TERM_COLOR", "never"))
     };
     let compiled = |text: &str, name: &str| text.contains(&format!("Compiling {name} v"));
