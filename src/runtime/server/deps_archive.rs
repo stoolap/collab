@@ -32,12 +32,42 @@ use sha2::{Digest, Sha256};
 
 use super::builds::CLEAN_BUILD;
 use super::checks::{End, run_limited};
-use crate::platform::files::file_text;
+use crate::platform::files::{file_text, read_file};
 use crate::platform::scratch::{bytes, size};
 
-/// The most an archive takes unpacked: each working member holds that
-/// much of the memory disk. Collab's own took 873 MiB on 24 December.
-const LIMIT: u64 = 2 << 30;
+/// A directory of a cargo target that has an archive of its own.
+pub(super) struct Root {
+    pub(super) name: &'static str,
+    /// Where the archive is, under the group's archive directory.
+    pub(super) folder: &'static [&'static str],
+    /// The most the archive takes unpacked: each working member that gets
+    /// it holds that much of the memory disk.
+    limit: u64,
+    /// Whether it holds the packages of the lock files one directory below
+    /// the project's too (collab's desktop application has its own).
+    nested: bool,
+}
+
+/// `cargo build`, `clippy` and `nextest` build here. Collab's own took
+/// 873 MiB on 24 December.
+pub(super) const DEBUG: Root = Root { name: "debug", folder: &[], limit: 2 << 30, nested: false };
+
+/// Release builds and packages. Collab's own took 1670 MiB on 24 December,
+/// half of it for the desktop application.
+pub(super) const RELEASE: Root = Root { name: "release", folder: &["release"], limit: 3 << 30, nested: true };
+
+impl Root {
+    /// The list in an archive: its own file name, then each unit it holds.
+    fn list(&self) -> String {
+        format!("collab-archive-{}", self.name)
+    }
+
+    /// Whether cargo built in this root of `built`: a build leaves more
+    /// there than the units a fill puts there.
+    pub(super) fn used(&self, built: &Path) -> bool {
+        names(&built.join(self.name)).iter().any(|n| n != UNITS)
+    }
+}
 
 /// How long `tar` or `rustc` may take: a full archive takes seconds.
 const TOOL_LIMIT: Duration = Duration::from_secs(60);
@@ -47,8 +77,6 @@ const TOOL_LIMIT: Duration = Duration::from_secs(60);
 /// unit is found.
 const UNITS: &str = "build";
 
-/// The list in an archive: its own file name, then each unit it holds.
-const LIST: &str = "collab-archive";
 const TAG: &str = "CACHEDIR.TAG";
 const SUFFIX: &str = ".tar.zst";
 const PARTIAL: &str = ".new-";
@@ -116,15 +144,49 @@ fn compiler(tree: &Path, stop: &dyn Fn() -> bool) -> Option<String> {
     matches!(end, End::Exit(s) if s.success()).then(|| hash(version.as_bytes()))
 }
 
+/// The lock files whose packages the archive of `root` holds, as one text:
+/// None without one at the top of `tree`. One below it that cannot be read
+/// is an error: its own crates would not be known as the project's.
+fn lock_text(tree: &Path, root: &Root) -> Result<Option<String>, String> {
+    let Ok(mut text) = fs::read_to_string(tree.join("Cargo.lock")) else { return Ok(None) };
+    if !root.nested {
+        return Ok(Some(text));
+    }
+    let entries = fs::read_dir(tree).and_then(Iterator::collect::<io::Result<Vec<_>>>).map_err(|e| format!("{}: {e}", tree.display()))?;
+    let mut locks: Vec<_> = entries.iter().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.path().join("Cargo.lock")).collect();
+    locks.sort();
+    for path in locks {
+        let bytes = match read_file(&path) {
+            Ok((_, bytes)) => bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        };
+        let own = String::from_utf8(bytes).ok().filter(|t| whole(t)).ok_or_else(|| format!("{} is not a lock file", path.display()))?;
+        text.push('\n');
+        text.push_str(&own);
+    }
+    Ok(Some(text))
+}
+
+/// Whether `lock` lists packages and each has a name.
+fn whole(lock: &str) -> bool {
+    let mut packages = lock.split("[[package]]").skip(1).peekable();
+    packages.peek().is_some() && packages.all(|p| value(p, "name").is_some())
+}
+
+/// The text that `key` has in `package`, a part of a lock file.
+fn value<'a>(package: &'a str, key: &str) -> Option<&'a str> {
+    package.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix(" = \"")?.strip_suffix('"'))
+}
+
 /// The packages of lock file `lock` that come from outside the repository.
 /// A workspace crate or a path dependency has no source there; a name that
 /// both kinds use is left out.
 fn outside(lock: &str) -> BTreeSet<&str> {
     let (mut all, mut own) = (BTreeSet::new(), BTreeSet::new());
     for package in lock.split("[[package]]").skip(1) {
-        let value = |key: &str| package.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix(" = \"")?.strip_suffix('"'));
-        let Some(name) = value("name") else { continue };
-        if value("source").is_some() { &mut all } else { &mut own }.insert(name);
+        let Some(name) = value(package, "name") else { continue };
+        if value(package, "source").is_some() { &mut all } else { &mut own }.insert(name);
     }
     all.retain(|name| !own.contains(name));
     all
@@ -145,22 +207,23 @@ fn units(built: &Path, root: &str, packages: &BTreeSet<&str>) -> BTreeSet<String
     out
 }
 
-/// The list in build `built`: the archive it was filled from, and its units.
-fn list_in(built: &Path) -> Option<(Name, BTreeSet<String>)> {
-    let (_, text) = file_text(&built.join(LIST))?;
+/// The list of `root` in build `built`: the archive it was filled from, and
+/// its units.
+fn list_in(built: &Path, root: &Root) -> Option<(Name, BTreeSet<String>)> {
+    let (_, text) = file_text(&built.join(root.list()))?;
     let mut lines = std::str::from_utf8(&text).ok()?.lines().map(str::to_owned);
     Some((Name::parse(&lines.next()?)?, lines.collect()))
 }
 
-/// Writes the list of archive `name` in build `built` as a new file: what
-/// had that name can be a link to a file elsewhere, which stays as it is.
-fn write_list(built: &Path, name: &Name, units: &BTreeSet<String>) -> io::Result<()> {
+/// Writes the list of archive `name` in build `built` as a new file `list`:
+/// what had that name can be a link to a file elsewhere, which stays as it is.
+fn write_list(built: &Path, list: &str, name: &Name, units: &BTreeSet<String>) -> io::Result<()> {
     let mut file = tempfile::NamedTempFile::new_in(built)?;
     write!(file, "{}", name.file())?;
     for unit in units {
         write!(file, "\n{unit}")?;
     }
-    file.persist(built.join(LIST))?;
+    file.persist(built.join(list))?;
     Ok(())
 }
 
@@ -182,14 +245,10 @@ fn tool(cmd: &mut Command, stop: &dyn Fn() -> bool) -> Result<bool, String> {
 ///
 /// It writes for a new lock file or compiler, and for a build that was
 /// filled from the present archive and has more units than it.
-pub(super) fn store(dir: &Path, tree: &Path, built: &Path, root: &str, stop: &dyn Fn() -> bool) -> Result<Option<String>, String> {
-    store_within(dir, tree, built, root, LIMIT, stop)
-}
-
-fn store_within(dir: &Path, tree: &Path, built: &Path, root: &str, limit: u64, stop: &dyn Fn() -> bool) -> Result<Option<String>, String> {
+pub(super) fn store(dir: &Path, tree: &Path, built: &Path, root: &Root, stop: &dyn Fn() -> bool) -> Result<Option<String>, String> {
     let start = Instant::now();
-    let Ok(lock) = fs::read_to_string(tree.join("Cargo.lock")) else { return Ok(None) };
-    let units = units(built, root, &outside(&lock));
+    let Some(lock) = lock_text(tree, root)? else { return Ok(None) };
+    let units = units(built, root.name, &outside(&lock));
     if units.is_empty() || stop() {
         return Ok(None);
     }
@@ -197,33 +256,34 @@ fn store_within(dir: &Path, tree: &Path, built: &Path, root: &str, limit: u64, s
     let mut name = Name { rustc, lock: hash(lock.as_bytes()), unpacked: 0 };
     let old = current(dir);
     let same = old.as_ref().is_some_and(|o| o.rustc == name.rustc && o.lock == name.lock);
-    if same && !list_in(built).is_some_and(|(from, had)| Some(&from) == old.as_ref() && !units.is_subset(&had)) {
+    if same && !list_in(built, root).is_some_and(|(from, had)| Some(&from) == old.as_ref() && !units.is_subset(&had)) {
         return Ok(None);
     }
     for unit in &units {
-        match size(&built.join(root).join(UNITS).join(unit), false, start + TOOL_LIMIT, stop) {
+        match size(&built.join(root.name).join(UNITS).join(unit), false, start + TOOL_LIMIT, stop) {
             Some(n) => name.unpacked += n,
             None => return Ok(None),
         }
     }
-    if name.unpacked > limit {
+    if name.unpacked > root.limit {
         // units of old lock files add up: the next build then starts from
         // nothing. An archive for this lock file is still of use.
         if !same {
             remove_others(dir, None);
         }
-        return Err(format!("the dependencies take {}, over the limit of {}", bytes(name.unpacked), bytes(limit)));
+        return Err(format!("the dependencies take {}, over the limit of {}", bytes(name.unpacked), bytes(root.limit)));
     }
-    write_list(built, &name, &units).map_err(|e| format!("{LIST}: {e}"))?;
+    let list = root.list();
+    write_list(built, &list, &name, &units).map_err(|e| format!("{list}: {e}"))?;
     // removed when dropped: a stopped or failed write leaves no part
     let partial = tempfile::Builder::new().prefix(PARTIAL).tempfile_in(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let mut tar = Command::new("tar");
     // posix keeps the parts of a second in the times, which cargo compares
-    tar.args(["--zstd", "--format=posix", "-cf"]).arg(partial.path()).arg("-C").arg(built).arg(LIST);
+    tar.args(["--zstd", "--format=posix", "-cf"]).arg(partial.path()).arg("-C").arg(built).arg(list);
     if built.join(TAG).is_file() {
         tar.arg(TAG);
     }
-    tar.args(units.iter().map(|u| format!("{root}/{UNITS}/{u}"))).env("ZSTD_NBTHREADS", "4");
+    tar.args(units.iter().map(|u| format!("{}/{UNITS}/{u}", root.name))).env("ZSTD_NBTHREADS", "4");
     if !tool(&mut tar, stop)? || stop() {
         return Ok(None);
     }
@@ -251,57 +311,111 @@ fn remove_others(dir: &Path, keep: Option<&str>) {
     }
 }
 
-/// Fills `target`, absent or empty, with the archive in `dir` of `root` for
-/// a build of worktree `tree`; `free` reads the free bytes there. The answer
-/// is a line for the log; None when there was nothing to do, no room or
-/// `stop` said so. A build that starts meanwhile keeps the target it made.
+/// An archive that a fill takes.
+struct Take<'a> {
+    file: PathBuf,
+    root: &'a Root,
+    name: Name,
+}
+
+impl Take<'_> {
+    /// Removes an archive that is of no use; the answer says so.
+    fn discard(&self, why: &str) -> String {
+        let _ = fs::remove_file(&self.file);
+        format!("removed {}: {why}", self.file.display())
+    }
+
+    /// Unpacks it in `dir`, a new directory: how many units it holds, None
+    /// when stopped, or why it is of no use.
+    fn unpack(&self, dir: &Path, stop: &dyn Fn() -> bool) -> Result<Option<usize>, String> {
+        // tar takes the leading / from a name and refuses one with ..
+        let mut tar = Command::new("tar");
+        tar.args(["--zstd", "--no-same-owner", "-xf"]).arg(&self.file).arg("-C").arg(dir);
+        if tool(&mut tar, stop)? { holds(dir, self.root, &self.name).map(Some) } else { Ok(None) }
+    }
+}
+
+/// Fills `target`, absent or empty, with the archives `kept` (each root's
+/// directory) for a build of worktree `tree`; `free` reads the free bytes
+/// there. A root is left out when the room for it and the roots before it
+/// lacks, and when its archive is damaged, which removes that archive. The
+/// answer is a line for the log; None when there was nothing to do, no room
+/// or `stop` said so. A build that starts meanwhile keeps the target it made.
 pub(super) fn fill(
-    dir: &Path,
+    kept: &[(PathBuf, &Root)],
     tree: &Path,
     target: &Path,
-    root: &str,
     free: &dyn Fn() -> Option<u64>,
     stop: &dyn Fn() -> bool,
 ) -> Result<Option<String>, String> {
     let start = Instant::now();
-    let Some(name) = current(dir) else { return Ok(None) };
     if stop() || !tree.join("Cargo.lock").is_file() || !absent_or_empty(target) {
         return Ok(None);
     }
-    let archive = dir.join(name.file());
-    let discard = |why: String| {
-        let _ = fs::remove_file(&archive);
-        Err(format!("removed {}: {why}", archive.display()))
-    };
-    if name.unpacked > LIMIT {
-        return discard(format!("its name says {}, over the limit of {}", bytes(name.unpacked), bytes(LIMIT)));
+    let (mut takes, mut need, mut lines) = (Vec::new(), CLEAN_BUILD, Vec::new());
+    for (dir, root) in kept {
+        let Some(name) = current(dir) else { continue };
+        let take = Take { file: dir.join(name.file()), root, name };
+        let unpacked = take.name.unpacked;
+        if unpacked > root.limit {
+            lines.push(take.discard(&format!("its name says {}, over the limit of {}", bytes(unpacked), bytes(root.limit))));
+        } else if free().is_none_or(|n| n >= need + unpacked) {
+            need += unpacked;
+            takes.push(take);
+        }
     }
-    if free().is_some_and(|n| n < name.unpacked + CLEAN_BUILD) || compiler(tree, stop).is_none_or(|rustc| rustc != name.rustc) {
-        return Ok(None);
+    if !takes.is_empty() {
+        let rustc = compiler(tree, stop);
+        takes.retain(|t| rustc.as_ref() == Some(&t.name.rustc));
     }
-    let part = filling(target);
-    match crate::platform::paths::make_private_dir(&part, false) {
-        // another claim fills it now
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Ok(None),
-        made => made.map_err(|e| format!("{}: {e}", part.display()))?,
+    let mut filled = None;
+    if !takes.is_empty() {
+        let part = filling(target);
+        match crate::platform::paths::make_private_dir(&part, false) {
+            // another claim fills it now
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Ok(None),
+            made => made.map_err(|e| format!("{}: {e}", part.display()))?,
+        }
+        filled = unpack_all(&takes, &part, &mut lines, stop)
+            .map_err(|e| format!("{}: {e}", part.display()))
+            // the rename fails on a target that a build put a file in
+            .map(|held| held.filter(|_| !stop() && fs::rename(&part, target).is_ok()))
+            .unwrap_or_else(|why| {
+                lines.push(why);
+                None
+            });
+        if part.exists() {
+            let _ = fs::remove_dir_all(&part);
+        }
     }
-    // tar takes the leading / from a name and refuses one with ..
-    let mut tar = Command::new("tar");
-    tar.args(["--zstd", "--no-same-owner", "-xf"]).arg(&archive).arg("-C").arg(&part);
-    let unpacked = tool(&mut tar, stop).and_then(|done| if done { holds(&part, root, &name).map(Some) } else { Ok(None) });
-    let out = match unpacked {
-        Ok(Some(_)) if stop() => Ok(None),
-        // it fails on a target that a build put a file in
-        Ok(Some(units)) => Ok(fs::rename(&part, target)
-            .ok()
-            .map(|()| format!("filled {} ({}, {units} units) in {:.1} s", target.display(), bytes(name.unpacked), start.elapsed().as_secs_f64()))),
-        Ok(None) => Ok(None),
-        Err(why) => discard(why),
-    };
-    if part.exists() {
-        let _ = fs::remove_dir_all(&part);
+    if let Some((units, unpacked)) = filled {
+        lines.insert(0, format!("filled {} ({}, {units} units) in {:.1} s", target.display(), bytes(unpacked), start.elapsed().as_secs_f64()));
+        return Ok(Some(lines.join("; ")));
     }
-    out
+    if lines.is_empty() { Ok(None) } else { Err(lines.join("; ")) }
+}
+
+/// Unpacks `takes` in directory `part`: their units and bytes, None when
+/// stopped or none was of use. Each is unpacked and checked in a directory
+/// of its own first, so a damaged one leaves nothing beside the others.
+fn unpack_all(takes: &[Take], part: &Path, lines: &mut Vec<String>, stop: &dyn Fn() -> bool) -> io::Result<Option<(usize, u64)>> {
+    let mut sum = None;
+    for take in takes {
+        let own = tempfile::Builder::new().prefix(PARTIAL).tempdir_in(part)?;
+        match take.unpack(own.path(), stop) {
+            Ok(Some(units)) => {
+                for name in names(own.path()) {
+                    fs::rename(own.path().join(&name), part.join(&name))?;
+                }
+                let (n, unpacked) = sum.unwrap_or((0, 0));
+                sum = Some((n + units, unpacked + take.name.unpacked));
+            }
+            Ok(None) => return Ok(None),
+            Err(why) => lines.push(take.discard(&why)),
+        }
+        own.close()?;
+    }
+    Ok(sum)
 }
 
 fn absent_or_empty(target: &Path) -> bool {
@@ -313,18 +427,21 @@ fn absent_or_empty(target: &Path) -> bool {
 
 /// How many units unpacked build `part` holds, if it is archive `name` of
 /// `root` and has nothing its list does not name.
-fn holds(part: &Path, root: &str, name: &Name) -> Result<usize, String> {
-    let names =
-        |dir: &Path| -> BTreeSet<String> { fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect() };
-    let (from, units) = list_in(part).ok_or("it has no list")?;
+fn holds(part: &Path, root: &Root, name: &Name) -> Result<usize, String> {
+    let (from, units) = list_in(part, root).ok_or("it has no list")?;
     let mut held = BTreeSet::new();
-    let packages = part.join(root).join(UNITS);
+    let packages = part.join(root.name).join(UNITS);
     for package in names(&packages) {
         held.extend(names(&packages.join(&package)).into_iter().map(|hash| format!("{package}/{hash}")));
     }
-    let top = names(part).iter().all(|n| [LIST, TAG, root].contains(&n.as_str()));
-    let known = from == *name && top && names(&part.join(root)).iter().eq([UNITS]) && held == units;
+    let top = names(part).iter().all(|n| [&root.list(), TAG, root.name].contains(&n.as_str()));
+    let known = from == *name && top && names(&part.join(root.name)).iter().eq([UNITS]) && held == units;
     if known { Ok(units.len()) } else { Err("it is not this archive".into()) }
+}
+
+/// The names in directory `dir`.
+fn names(dir: &Path) -> BTreeSet<String> {
+    fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect()
 }
 
 #[cfg(all(test, unix))]

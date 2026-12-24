@@ -47,6 +47,24 @@ name = "near"
 version = "0.1.0"
 "#;
 
+/// `near` comes from outside here, and is the project's own in LOCK.
+const DESK: &str = r#"version = 4
+
+[[package]]
+name = "desk"
+version = "0.1.0"
+
+[[package]]
+name = "gui"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+
+[[package]]
+name = "near"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+"#;
+
 const ROOM: &dyn Fn() -> Option<u64> = &|| Some(1 << 40);
 const GO: &dyn Fn() -> bool = &|| false;
 
@@ -83,17 +101,34 @@ impl Bed {
     }
 
     fn store(&self, built: &str) -> Result<Option<String>, String> {
-        store(&self.at("archive"), &self.at("tree"), &self.at(built), "debug", GO)
+        store(&self.at("archive"), &self.at("tree"), &self.at(built), &DEBUG, GO)
     }
 
     fn fill(&self, target: &str) -> Result<Option<String>, String> {
-        fill(&self.at("archive"), &self.at("tree"), &self.at(target), "debug", ROOM, GO)
+        fill(&[(self.at("archive"), &DEBUG)], &self.at("tree"), &self.at(target), ROOM, GO)
     }
 
     fn archives(&self) -> Vec<String> {
-        let mut all: Vec<_> = fs::read_dir(self.at("archive")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
-        all.sort();
-        all
+        names(&self.at("archive")).into_iter().collect()
+    }
+
+    /// A second project below the first, with a lock file of its own, and
+    /// a release build of both.
+    fn nested(&self) {
+        put(&self.at("tree/desk/Cargo.lock"), DESK);
+        fs::create_dir(self.at("released")).unwrap();
+        for unit in ["app/a1", "desk/k1", "dep/d1", "gui/g1", "near/n1"] {
+            put(&self.at("built/release/build").join(unit).join("out/lib.rlib"), unit);
+        }
+    }
+
+    fn store_release(&self) -> Answer {
+        store(&self.at("released"), &self.at("tree"), &self.at("built"), &RELEASE, GO)
+    }
+
+    fn fill_both(&self, free: u64, stop: &dyn Fn() -> bool) -> Answer {
+        let kept = [(self.at("archive"), &DEBUG), (self.at("released"), &RELEASE)];
+        fill(&kept, &self.at("tree"), &self.at("target"), &|| Some(free), stop)
     }
 
     /// Neither `target` nor a part of a fill is there.
@@ -163,12 +198,83 @@ fn a_damaged_short_or_foreign_archive_goes_and_makes_no_target() {
 }
 
 #[test]
+fn an_archive_with_the_list_name_of_before_the_roots_goes_and_is_written_again() {
+    let bed = Bed::new();
+    bed.store("built").unwrap().unwrap();
+    let archive = bed.at("archive").join(&bed.archives()[0]);
+    fs::rename(bed.at("built").join(DEBUG.list()), bed.at("built/collab-archive")).unwrap();
+    let mut tar = Command::new("tar");
+    tar.args(["--zstd", "-cf"]).arg(&archive).arg("-C").arg(bed.at("built")).args(["collab-archive", "debug/build/dep/d1"]);
+    assert!(tar.status().unwrap().success());
+    assert!(bed.fill("target").unwrap_err().ends_with("it has no list"));
+    assert!(bed.untouched() && bed.archives().is_empty());
+    assert!(bed.store("built").unwrap().is_some());
+    assert!(bed.fill("target").unwrap().is_some());
+}
+
+#[test]
+fn the_release_archive_covers_the_lock_files_one_directory_below() {
+    let bed = Bed::new();
+    bed.nested();
+    bed.store("built").unwrap().unwrap();
+    assert!(bed.store_release().unwrap().unwrap().contains("2 units"));
+    assert!(bed.fill_both(1 << 40, GO).unwrap().unwrap().contains("3 units"));
+    let target = bed.at("target");
+    // a name that either project has as its own is in no archive
+    assert_eq!(names(&target.join("release/build")), BTreeSet::from(["dep".into(), "gui".into()]));
+    assert_eq!(names(&target.join("debug/build")), BTreeSet::from(["dep".into()]));
+    assert_eq!(names(&target), BTreeSet::from([DEBUG.list(), RELEASE.list(), "debug".into(), "release".into()]));
+    // a fill alone is no use of the root; cargo's own files are
+    assert!(!RELEASE.used(&target) && !RELEASE.used(&bed.at("none")));
+    put(&target.join("release/.cargo-lock"), "");
+    assert!(RELEASE.used(&target));
+}
+
+#[test]
+fn a_damaged_release_archive_or_no_room_for_it_leaves_the_debug_fill() {
+    let bed = Bed::new();
+    bed.nested();
+    bed.store("built").unwrap().unwrap();
+    bed.store_release().unwrap().unwrap();
+    let file = |dir: &str| names(&bed.at(dir)).pop_first().unwrap();
+    let unpacked = |dir: &str| Name::parse(&file(dir)).unwrap().unpacked;
+    let need = unpacked("archive") + unpacked("released") + CLEAN_BUILD;
+    for (free, release) in [(need - 1, false), (need, true)] {
+        assert!(bed.fill_both(free, GO).unwrap().is_some());
+        assert!(bed.at("target/debug/build/dep").is_dir());
+        assert_eq!(bed.at("target/release").exists(), release);
+        fs::remove_dir_all(bed.at("target")).unwrap();
+    }
+    fs::copy(bed.at("archive").join(file("archive")), bed.at("released").join(file("released"))).unwrap();
+    let line = bed.fill_both(need, GO).unwrap().unwrap();
+    assert!(line.starts_with("filled ") && line.contains("; removed "), "{line}");
+    assert_eq!(names(&bed.at("target")), BTreeSet::from([DEBUG.list(), "debug".into()]));
+    assert!(names(&bed.at("released")).is_empty() && !bed.at("target.fill").exists());
+}
+
+#[test]
+fn a_lock_file_below_that_cannot_be_read_stops_the_release_archive_alone() {
+    let bed = Bed::new();
+    bed.nested();
+    let lock = bed.at("tree/desk/Cargo.lock");
+    for bad in [&b""[..], b"[[package]]\nnam", b"[[package]]\nname = \"\xff\"\n"] {
+        fs::write(&lock, bad).unwrap();
+        assert!(bed.store_release().unwrap_err().ends_with("desk/Cargo.lock is not a lock file"));
+    }
+    fs::remove_file(&lock).unwrap();
+    fs::create_dir(&lock).unwrap();
+    assert!(bed.store_release().is_err());
+    assert!(names(&bed.at("released")).is_empty());
+    assert!(bed.store("built").unwrap().is_some());
+}
+
+#[test]
 fn an_archive_whose_name_says_more_than_the_limit_goes_before_it_is_opened() {
     let bed = Bed::new();
     bed.store("built").unwrap().unwrap();
     let good = bed.archives()[0].clone();
     let start = &good[..34];
-    for size in [u64::MAX, LIMIT + 1] {
+    for size in [u64::MAX, DEBUG.limit + 1] {
         fs::copy(bed.at("archive").join(&good), bed.at("archive").join(format!("{start}{size}{SUFFIX}"))).unwrap();
         fs::remove_file(bed.at("archive").join(&good)).unwrap();
         assert!(bed.fill("target").unwrap_err().contains("over the limit"), "{size}");
@@ -186,7 +292,7 @@ fn the_list_does_not_write_through_a_link() {
     for symbolic in [true, false] {
         let bed = Bed::new();
         put(&bed.at("mine"), "mine");
-        let list = bed.at("built").join(LIST);
+        let list = bed.at("built").join(DEBUG.list());
         if symbolic {
             std::os::unix::fs::symlink(bed.at("mine"), &list).unwrap();
         } else {
@@ -225,7 +331,7 @@ fn a_target_in_use_or_too_little_room_stops_a_fill() {
     assert_eq!(fs::read_to_string(bed.at("busy/debug/app")).unwrap(), "mine");
     assert!(!bed.at("busy.fill").exists());
     let need = Name::parse(&archives[0]).unwrap().unpacked + CLEAN_BUILD;
-    let room = |free: u64| fill(&bed.at("archive"), &bed.at("tree"), &bed.at("target"), "debug", &|| Some(free), GO);
+    let room = |free: u64| fill(&[(bed.at("archive"), &DEBUG)], &bed.at("tree"), &bed.at("target"), &|| Some(free), GO);
     assert_eq!(room(need - 1), Ok(None));
     assert!(bed.untouched());
     // another claim fills it now
@@ -240,10 +346,10 @@ fn a_target_in_use_or_too_little_room_stops_a_fill() {
 #[test]
 fn a_build_over_the_limit_leaves_no_archive_of_an_old_lock_file() {
     let bed = Bed::new();
-    let within = |limit| store_within(&bed.at("archive"), &bed.at("tree"), &bed.at("built"), "debug", limit, GO);
+    let within = |limit| store(&bed.at("archive"), &bed.at("tree"), &bed.at("built"), &Root { limit, ..DEBUG }, GO);
     assert!(within(1).unwrap_err().contains("over the limit"));
     assert!(bed.archives().is_empty());
-    within(LIMIT).unwrap().unwrap();
+    within(DEBUG.limit).unwrap().unwrap();
     put(&bed.at("tree/Cargo.lock"), &LOCK.replace("0123", "4567"));
     assert!(within(1).is_err());
     assert!(bed.archives().is_empty());
@@ -278,10 +384,13 @@ fn a_stop_at_any_point_leaves_no_part() {
         }
         unreachable!()
     };
-    let store = |stop: &dyn Fn() -> bool| store(&bed.at("archive"), &bed.at("tree"), &bed.at("built"), "debug", stop);
+    let store = |stop: &dyn Fn() -> bool| store(&bed.at("archive"), &bed.at("tree"), &bed.at("built"), &DEBUG, stop);
     assert!(calls(&store, &|| assert_eq!(bed.archives(), Vec::<String>::new())) > 3);
-    let fill = |stop: &dyn Fn() -> bool| fill(&bed.at("archive"), &bed.at("tree"), &bed.at("target"), "debug", ROOM, stop);
-    assert!(calls(&fill, &|| assert!(bed.untouched())) > 3);
+    // two roots: a stop in the second leaves nothing of the first
+    bed.nested();
+    bed.store_release().unwrap().unwrap();
+    let fill = |stop: &dyn Fn() -> bool| bed.fill_both(1 << 40, stop);
+    assert!(calls(&fill, &|| assert!(bed.untouched())) > 4);
     assert_eq!(bed.archives().len(), 1);
 }
 

@@ -98,19 +98,20 @@ fn private(dir: &Path) -> Result<(), String> {
 /// Where the group with data `data` keeps the archive of its compiled
 /// dependencies: on the disk, as it must outlive the memory disk that
 /// holds the builds. A COLLAB_HOME given (a test's) keeps it in that home.
-/// None on a system that has no archive.
+/// `folder` is the part under it, or empty. None on a system that has no
+/// archive.
 #[cfg(unix)]
-pub fn archive_dir(data: &Path) -> Option<Result<PathBuf, String>> {
-    Some(make_archive_dir(data))
+pub fn archive_dir(data: &Path, folder: &[&str]) -> Option<Result<PathBuf, String>> {
+    Some(make_archive_dir(data, folder))
 }
 
 #[cfg(not(unix))]
-pub fn archive_dir(_: &Path) -> Option<Result<PathBuf, String>> {
+pub fn archive_dir(_: &Path, _: &[&str]) -> Option<Result<PathBuf, String>> {
     None
 }
 
 #[cfg(unix)]
-fn make_archive_dir(data: &Path) -> Result<PathBuf, String> {
+fn make_archive_dir(data: &Path, folder: &[&str]) -> Result<PathBuf, String> {
     let name = |p: Option<&Path>| p.and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let group = format!("{}-{}", name(data.parent()), name(Some(data)));
     // a unit test's group keeps it in its own temporary directory
@@ -124,6 +125,8 @@ fn make_archive_dir(data: &Path) -> Result<PathBuf, String> {
         cache
     };
     let dir = make_in(&base, &["collab", "target-archive", &group]).map_err(|e| e.to_string())?;
+    private(&dir)?;
+    let dir = make_in(&dir, folder).map_err(|e| e.to_string())?;
     private(&dir)?;
     Ok(dir)
 }

@@ -61,8 +61,12 @@ impl Bed {
     }
 
     fn archives(&self) -> usize {
-        let Some(Ok(dir)) = archive_dir(&self.paths.data) else { panic!("no archive directory") };
-        fs::read_dir(dir).unwrap().count()
+        self.archives_in(&DEBUG)
+    }
+
+    fn archives_in(&self, root: &Root) -> usize {
+        let Some(Ok(dir)) = archive_dir(&self.paths.data, root.folder) else { panic!("no archive directory") };
+        fs::read_dir(dir).unwrap().flatten().filter(|e| e.path().is_file()).count()
     }
 }
 
@@ -113,6 +117,37 @@ fn a_merge_archives_the_target_and_the_next_claim_fills_it() {
     bed.merge();
     std::thread::sleep(Duration::from_millis(300));
     assert!(target.is_dir());
+}
+
+#[test]
+fn a_release_root_goes_only_to_a_member_that_built_in_it() {
+    let bed = Bed::new();
+    let target = bed.root().join("ann/target");
+    let release = target.join("release/build/dep/1");
+    let merge = || {
+        bed.merge();
+        until(|| !target.exists() && !target.with_extension("pack").exists());
+    };
+    let fill = || {
+        after_claim(&bed.hub, &bed.paths.data, "ann");
+        until(|| target.exists() && bed.hub.start_fill("ann").is_some());
+        bed.hub.end_fill("ann");
+    };
+    // cargo built both roots
+    build(&target);
+    fs::create_dir_all(&release).unwrap();
+    fs::write(release.join("lib"), "x").unwrap();
+    fs::write(target.join("release/.cargo-lock"), "").unwrap();
+    merge();
+    assert_eq!((bed.archives(), bed.archives_in(&RELEASE)), (1, 1));
+    fill();
+    assert!(target.join("debug/build/dep/1/lib").is_file() && release.join("lib").is_file());
+    // it did not build in the filled root: the next fill leaves it out,
+    // and the archive stays for others
+    merge();
+    fill();
+    assert!(target.join("debug/build/dep/1/lib").is_file() && !target.join("release").exists());
+    assert_eq!((bed.archives(), bed.archives_in(&RELEASE)), (1, 1));
 }
 
 #[test]
@@ -178,7 +213,7 @@ fn a_start_removes_what_a_crash_left() {
     for dir in ["ann/target", "ann/target.pack", "bob/target.fill"] {
         build(&root.join(dir));
     }
-    let Some(Ok(archive)) = archive_dir(&bed.paths.data) else { panic!("no archive directory") };
+    let Some(Ok(archive)) = archive_dir(&bed.paths.data, &[]) else { panic!("no archive directory") };
     fs::write(archive.join(".new-1"), "x").unwrap();
     fs::write(archive.join("kept"), "x").unwrap();
     remove_parts(bed.tmp.path(), &bed.paths.data);

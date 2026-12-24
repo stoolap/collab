@@ -1066,8 +1066,12 @@ builds there go. On Linux and macOS, collab first keeps the compiled
 crates from outside the repository in
 `~/.cache/collab/target-archive/<project>-<id>/`, one file of at most
 2 GB unpacked, and fills the member's empty `target` from it at its next
-claim. This needs a `Cargo.lock` and a `tar` that can write zstd. You can
-delete the file: the next merge writes it again.
+claim. If the member also made a release build, `release/` there keeps
+those crates in a second file of at most 3 GB unpacked, and only that
+member's next `target` gets them. The second file also covers the crates
+in each `Cargo.lock` one directory below the project's. This needs a
+`Cargo.lock` and a `tar` that can write zstd. You can delete the files:
+later merges write them again.
 Before a check, if the disk has too little room for it,
 the builds of members with no task and no running turn go, the oldest
 first; if that is still not enough, the check does not start and says

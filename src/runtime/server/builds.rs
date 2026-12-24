@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use super::deps_archive;
+use super::deps_archive::{self, DEBUG, RELEASE, Root};
 use crate::platform::scratch::{archive_dir, build_parts, build_root, free_bytes, member_builds};
 use crate::runtime::hub::Hub;
 use crate::runtime::worktree::{TARGET_VAR, build_size, built_at, idle_for, member_target, remove_build, vars_in};
@@ -20,10 +20,6 @@ pub(super) const CLEAN_BUILD: u64 = 2100 << 20;
 /// A build written to this recently is taken as in use, whatever the
 /// screen saw: `collab serve` has no screen to tell a running turn.
 const IN_USE: Duration = Duration::from_secs(10 * 60);
-
-/// The part of a target that the archive keeps: `cargo build`, `clippy`
-/// and `nextest` build there.
-const ROOT: &str = "debug";
 
 /// How long a merged member's builds wait for its turn to end.
 const TURN_END: Duration = Duration::from_secs(10 * 60);
@@ -54,21 +50,42 @@ fn idle_now(hub: &Hub, who: &str, stop: &dyn Fn() -> bool) -> bool {
 }
 
 /// Writes the dependencies in idle member `who`'s target `dir` to the
-/// archive, then removes the target. False when it did not take the target.
+/// archives, then removes the target. False when it did not take the target.
 fn archive_if_idle(hub: &Hub, data: &Path, who: &str, dir: &Path, stop: &dyn Fn() -> bool) -> bool {
     let tree = data.join("worktrees").join(who);
     if !tree.join("Cargo.lock").is_file() {
         return false;
     }
-    let Some(archive) = archive_dir(data) else { return false };
-    let Ok(archive) = archive.inspect_err(|why| crate::log!("collab: no dependency archive: {why}")) else { return false };
+    let release = RELEASE.used(dir);
+    let kept = archives(data, if release { &[&DEBUG, &RELEASE] } else { &[&DEBUG] });
     let pack = deps_archive::packing(dir);
-    if !idle_now(hub, who, stop) || std::fs::rename(dir, &pack).is_err() {
+    if kept.is_empty() || !idle_now(hub, who, stop) || std::fs::rename(dir, &pack).is_err() {
         return false;
     }
-    log_end(deps_archive::store(&archive, &tree, &pack, ROOT, stop));
+    // without it, or when it is lost, the next release build compiles all
+    let mark = release_mark(dir);
+    let _ = if release { std::fs::File::create_new(mark).map(drop) } else { std::fs::remove_file(mark) };
+    for (archive, root) in &kept {
+        log_end(deps_archive::store(archive, &tree, &pack, root, stop));
+    }
     remove_build(&pack, build_size(&pack, &|| false));
     true
+}
+
+/// The empty file beside a member's `target` that says its last merged
+/// work built in `release`: the next fill then takes that archive too, which
+/// is the larger one.
+fn release_mark(target: &Path) -> PathBuf {
+    target.with_extension("release")
+}
+
+/// The archive directory of each of `roots`, but one that cannot be used.
+fn archives<'a>(data: &Path, roots: &[&'a Root]) -> Vec<(PathBuf, &'a Root)> {
+    let usable = |root: &&'a Root| {
+        let dir = archive_dir(data, root.folder)?.inspect_err(|why| crate::log!("collab: no dependency archive: {why}"));
+        Some((dir.ok()?, *root))
+    };
+    roots.iter().filter_map(usable).collect()
 }
 
 fn log_end(end: Result<Option<String>, String>) {
@@ -93,11 +110,10 @@ pub(super) fn after_claim(hub: &Arc<Hub>, data: &Path, who: &str) {
     let (own, data, name) = (hub.clone(), data.to_owned(), who.to_owned());
     let started = crate::platform::log::spawn(std::thread::Builder::new().name("fill".into()), move || {
         // collab's end waits for this, so that no part stays
-        if let Some(_work) = own.admit()
-            && let Some(archive) = archive_dir(&data)
-        {
+        if let Some(_work) = own.admit() {
             let stopped = || stop.load(Ordering::Acquire) || own.is_stopping();
-            log_end(archive.and_then(|dir| deps_archive::fill(&dir, &tree, &target, ROOT, &|| free_bytes(&target), &stopped)));
+            let roots: &[&Root] = if release_mark(&target).is_file() { &[&DEBUG, &RELEASE] } else { &[&DEBUG] };
+            log_end(deps_archive::fill(&archives(&data, roots), &tree, &target, &|| free_bytes(&target), &stopped));
         }
         own.end_fill(&name);
     });
@@ -113,10 +129,10 @@ pub(super) fn remove_parts(root: &Path, data: &Path) {
     for dir in build_parts(&builds) {
         remove_build(&dir, build_size(&dir, &|| false));
     }
-    if root.join("Cargo.lock").is_file()
-        && let Some(Ok(dir)) = archive_dir(data)
-    {
-        deps_archive::remove_partials(&dir);
+    if root.join("Cargo.lock").is_file() {
+        for (dir, _) in archives(data, &[&DEBUG, &RELEASE]) {
+            deps_archive::remove_partials(&dir);
+        }
     }
 }
 
