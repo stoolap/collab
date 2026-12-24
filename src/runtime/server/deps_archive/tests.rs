@@ -257,15 +257,39 @@ fn a_lock_file_below_that_cannot_be_read_stops_the_release_archive_alone() {
     let bed = Bed::new();
     bed.nested();
     let lock = bed.at("tree/desk/Cargo.lock");
-    for bad in [&b""[..], b"[[package]]\nnam", b"[[package]]\nname = \"\xff\"\n"] {
-        fs::write(&lock, bad).unwrap();
-        assert!(bed.store_release().unwrap_err().ends_with("desk/Cargo.lock is not a lock file"));
+    let named = |lines: &str| format!("{DESK}\n[[package]]\n{lines}\nsource = \"registry+x\"\n").into_bytes();
+    // a name is a part of a path: each of these would reach another directory
+    let names_bad = ["", ".", "..", "../..", "/", "gui/g1", "a b", "a\\\\b"].map(|n| named(&format!("name = \"{n}\"")));
+    let bad =
+        [b"".to_vec(), b"[[package]]\nnam".to_vec(), b"[[package]]\nname = \"\xff\"\n".to_vec(), named("name = \"gui\"\nname = \"desk\""), named("name = gui")];
+    for bad in bad.into_iter().chain(names_bad) {
+        fs::write(&lock, &bad).unwrap();
+        let text = String::from_utf8_lossy(&bad);
+        assert!(bed.store_release().unwrap_err().ends_with("desk/Cargo.lock is not a lock file"), "{text}");
+        assert!(names(&bed.at("released")).is_empty(), "{text}");
     }
     fs::remove_file(&lock).unwrap();
     fs::create_dir(&lock).unwrap();
     assert!(bed.store_release().is_err());
     assert!(names(&bed.at("released")).is_empty());
     assert!(bed.store("built").unwrap().is_some());
+}
+
+#[test]
+fn a_damaged_top_lock_file_writes_no_archive() {
+    let bed = Bed::new();
+    for name in ["", ".."] {
+        put(&bed.at("tree/Cargo.lock"), &format!("{LOCK}\n[[package]]\nname = \"{name}\"\nsource = \"registry+x\"\n"));
+        assert!(bed.store("built").unwrap_err().ends_with("tree/Cargo.lock is not a lock file"));
+        assert!(bed.archives().is_empty());
+    }
+}
+
+#[test]
+fn a_table_after_the_last_package_does_not_change_it() {
+    let lock = format!("{LOCK}\n[[patch.unused]]\nname = \"other\"\nversion = \"0.1.0\"\nsource = \"registry+x\"\n");
+    assert!(whole(&lock));
+    assert_eq!(outside(&lock), BTreeSet::from(["dep"]));
 }
 
 #[test]

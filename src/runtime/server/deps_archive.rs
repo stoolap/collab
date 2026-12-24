@@ -145,10 +145,14 @@ fn compiler(tree: &Path, stop: &dyn Fn() -> bool) -> Option<String> {
 }
 
 /// The lock files whose packages the archive of `root` holds, as one text:
-/// None without one at the top of `tree`. One below it that cannot be read
-/// is an error: its own crates would not be known as the project's.
+/// None without one at the top of `tree`. A damaged one is an error: its own
+/// crates would not be known as the project's.
 fn lock_text(tree: &Path, root: &Root) -> Result<Option<String>, String> {
-    let Ok(mut text) = fs::read_to_string(tree.join("Cargo.lock")) else { return Ok(None) };
+    let top = tree.join("Cargo.lock");
+    let Ok(mut text) = fs::read_to_string(&top) else { return Ok(None) };
+    if !whole(&text) {
+        return Err(format!("{} is not a lock file", top.display()));
+    }
     if !root.nested {
         return Ok(Some(text));
     }
@@ -168,15 +172,26 @@ fn lock_text(tree: &Path, root: &Root) -> Result<Option<String>, String> {
     Ok(Some(text))
 }
 
-/// Whether `lock` lists packages and each has a name.
+/// Whether `lock` lists packages and each has one valid name.
 fn whole(lock: &str) -> bool {
-    let mut packages = lock.split("[[package]]").skip(1).peekable();
-    packages.peek().is_some() && packages.all(|p| value(p, "name").is_some())
+    let mut packages = packages(lock).peekable();
+    packages.peek().is_some() && packages.all(|p| p.is_some())
 }
 
-/// The text that `key` has in `package`, a part of a lock file.
-fn value<'a>(package: &'a str, key: &str) -> Option<&'a str> {
-    package.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix(" = \"")?.strip_suffix('"'))
+/// Each package of lock file `lock`: its name, and whether it has a source.
+/// None for one without exactly one name that cargo allows: the name becomes
+/// a part of a path, so an empty one or `..` must not pass.
+fn packages(lock: &str) -> impl Iterator<Item = Option<(&str, bool)>> {
+    lock.split("[[package]]").skip(1).map(|text| {
+        // another table can follow the last package: `[[patch.unused]]` has
+        // a name and a source too
+        let lines = || text.lines().take_while(|l| !l.starts_with('['));
+        let mut names = lines().filter_map(|l| l.strip_prefix("name = "));
+        let name = names.next()?.strip_prefix('"')?.strip_suffix('"')?;
+        let valid = !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_');
+        let source = lines().any(|l| l.strip_prefix("source = \"").is_some_and(|s| s.ends_with('"')));
+        (valid && names.next().is_none()).then_some((name, source))
+    })
 }
 
 /// The packages of lock file `lock` that come from outside the repository.
@@ -184,9 +199,8 @@ fn value<'a>(package: &'a str, key: &str) -> Option<&'a str> {
 /// both kinds use is left out.
 fn outside(lock: &str) -> BTreeSet<&str> {
     let (mut all, mut own) = (BTreeSet::new(), BTreeSet::new());
-    for package in lock.split("[[package]]").skip(1) {
-        let Some(name) = value(package, "name") else { continue };
-        if value(package, "source").is_some() { &mut all } else { &mut own }.insert(name);
+    for (name, source) in packages(lock).flatten() {
+        if source { &mut all } else { &mut own }.insert(name);
     }
     all.retain(|name| !own.contains(name));
     all
