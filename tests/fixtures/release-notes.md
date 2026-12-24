@@ -7,7 +7,7 @@
 | Windows (ARM64) | [Download](https://github.com/owner/repo/releases/download/v0.9.1/Collab_0.9.1_arm64-setup.exe) |
 | Linux (x64 Debian) | [Download](https://github.com/owner/repo/releases/download/v0.9.1/collab-desktop-x86_64-unknown-linux-gnu.deb) |
 
-See [Standalone CLI](https://github.com/owner/repo/blob/v0.9.1/README.md#standalone-cli) for CLI installation and [Assets](https://github.com/owner/repo/releases/tag/v0.9.1#release-assets) for all files.
+See [Standalone CLI](https://github.com/owner/repo/blob/v0.9.1/README.md#standalone-cli) for CLI installation. All files are in **Assets** below.
 
 ## Highlights
 

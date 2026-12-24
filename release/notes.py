@@ -33,8 +33,8 @@ def downloads(tag, repo, names):
     rows = "".join(f"| {system} | [Download]({base}/releases/download/{tag}/{file}) |\n"
                    for system, file in packages.items())
     return ("## Downloads\n\n| System | Package |\n| --- | --- |\n" + rows
-            + f"\nSee [Standalone CLI]({base}/blob/{tag}/README.md#standalone-cli) for CLI installation"
-              f" and [Assets]({base}/releases/tag/{tag}#release-assets) for all files.\n\n")
+            + f"\nSee [Standalone CLI]({base}/blob/{tag}/README.md#standalone-cli) for CLI installation."
+              " All files are in **Assets** below.\n\n")
 
 
 def git(*args):
