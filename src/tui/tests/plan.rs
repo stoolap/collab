@@ -498,6 +498,7 @@ fn a_cut_mcp_call_is_told_once_written() {
     app.agents[0].kill();
     thread::sleep(Duration::from_millis(100));
     assert!(matches!(state(&app), Some(crate::store::Call::Started(_))), "a failed write is not told");
+    app.agents[0].on_exit();
     // the next process's start finds it open again, and is told
     let out = tempfile::tempdir().unwrap();
     let file = out.path().join("stdin");

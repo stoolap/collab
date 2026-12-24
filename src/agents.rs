@@ -507,15 +507,15 @@ impl Agent {
         // a wake queued here is not written: `read`, dropped, leaves its
         // messages unread
         match self.status {
+            _ if self.ending => {
+                self.queue.push((about, text));
+                Ok(())
+            }
             Status::Working | Status::Asking => {
                 self.queue.push((about, text));
                 Ok(())
             }
             Status::Idle if self.joining.is_some() || self.limited => {
-                self.queue.push((about, text));
-                Ok(())
-            }
-            Status::NotStarted | Status::Exited if self.ending => {
                 self.queue.push((about, text));
                 Ok(())
             }
@@ -573,7 +573,7 @@ impl Agent {
     }
 
     pub(crate) fn flush_wakes(&mut self, seen: i64, read: impl FnOnce() -> Option<(String, ReadMark)>, hub: Option<&Arc<Hub>>) -> io::Result<()> {
-        if self.status != Status::Idle || self.joining.is_some() || self.limited {
+        if self.status != Status::Idle || self.ending || self.joining.is_some() || self.limited {
             return Ok(());
         }
         // the compaction first; what was queued goes after its turn
@@ -609,7 +609,7 @@ impl Agent {
     /// idle; else the end goes with its next request, or this runs again
     /// at its turn's end.
     pub fn wake_jobs(&mut self) -> io::Result<()> {
-        if !self.jobs_due || self.status != Status::Idle || self.joining.is_some() || self.limited {
+        if !self.jobs_due || self.status != Status::Idle || self.ending || self.joining.is_some() || self.limited {
             return Ok(());
         }
         let turn = harness::Turn { model: self.model.as_deref(), effort: self.effort.as_deref(), planning: self.planning, suggest: None };
@@ -1046,7 +1046,8 @@ impl Agent {
         }
         self.since = None;
         self.request_state = None;
-        if self.status != Status::Exited {
+        // a stopped process's last turn leaves no process to be idle
+        if self.status != Status::Exited && !self.ending {
             self.status = Status::Idle;
         }
         (self.doing, self.doing_since) = (None, None);
