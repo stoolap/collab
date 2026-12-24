@@ -192,7 +192,7 @@ user its progress from that output. ";
 /// server's mode: --managed, or --btw, which joins nothing. With it, what
 /// a resumed session keeps as it began: its settings, system prompt and
 /// tool list, not its model, effort or what is only shown.
-pub(crate) fn command(l: &Launch, server: &str) -> io::Result<(Command, String, Option<Blocked>)> {
+pub(crate) fn command(l: &Launch, server: &str) -> io::Result<(Command, String, Option<Blocked>, Option<String>)> {
     let exe = crate::platform::run::get().cli()?;
     let kept = l.session.and_then(|_| std::fs::read_to_string(prompt_file(l.paths, l.name)).ok()).unwrap_or_default();
     let set = tool_set(l, &kept);
@@ -250,7 +250,9 @@ pub(crate) fn command(l: &Launch, server: &str) -> io::Result<(Command, String, 
         settings["fastMode"] = json!(true);
     }
     let mut cmd = Command::new(crate::platform::paths::claude());
-    cmd.arg("--mcp-config").arg(mcp.to_string()).arg("--settings").arg(settings.to_string()).arg("--append-system-prompt").arg(system);
+    cmd.arg("--mcp-config").arg(mcp.to_string()).arg("--settings").arg(settings.to_string()).arg("--append-system-prompt").arg(&system);
+    // Claude Code keeps the outside session's system prompt until compaction.
+    let first_note_brief = (server == "--managed" && l.session.is_none() && l.origin.is_some()).then_some(system);
     if let Some(t) = tools {
         cmd.args(["--tools", t]);
     }
@@ -286,7 +288,7 @@ pub(crate) fn command(l: &Launch, server: &str) -> io::Result<(Command, String, 
         prompt.push_str(suffix);
     }
     place(&mut cmd, l);
-    Ok((cmd, prompt, blocked))
+    Ok((cmd, prompt, blocked, first_note_brief))
 }
 
 /// The same source selection for a member, the startup screen, and doctor.
@@ -397,10 +399,10 @@ fn ask_login(cmd: Command, name: &str, ix: usize, tx: &Sender<(usize, AgentEvent
 }
 
 /// The member's process as it starts, and what of it its session keeps.
-pub(crate) fn member(l: &Launch) -> io::Result<(Command, String, Option<Blocked>)> {
+pub(crate) fn member(l: &Launch) -> io::Result<(Command, String, Option<Blocked>, Option<String>)> {
     // a new session begins with this system prompt and tool list; one
     // it continues began with those kept in the data
-    let (mut cmd, prompt, blocked) = command(l, "--managed")?;
+    let (mut cmd, prompt, blocked, first_note_brief) = command(l, "--managed")?;
     cmd.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"])
         .arg("--include-partial-messages")
         .arg("--replay-user-messages")
@@ -421,7 +423,7 @@ pub(crate) fn member(l: &Launch) -> io::Result<(Command, String, Option<Blocked>
         cmd.arg("--name").arg(format!("{n} · {}", l.name));
     }
     cmd.args(["--permission-mode", l.mode]);
-    Ok((cmd, prompt, blocked))
+    Ok((cmd, prompt, blocked, first_note_brief))
 }
 
 /// Starts Claude Code for member `l`, stream-json both ways, its
@@ -434,7 +436,7 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
     {
         let _ = tx.send((ix, AgentEvent::Notice(session_env::large(l.name, dir, n))));
     }
-    let (cmd, prompt, blocked) = member(l)?;
+    let (cmd, prompt, blocked, first_note_brief) = member(l)?;
     let gone = Arc::<AtomicBool>::default();
     // before it can connect
     if let Some(hub) = l.hub {
@@ -460,7 +462,7 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
     proc.mcp = mcp.clone().map(|dir| McpNotice { dir, ix, tx: tx.clone() });
     proc.listen(stdout, ix, tx, events_for(moves, forward, name, mcp, env))?;
     proc.write(&json!({"type":"control_request", "request_id":SKILL_INVENTORY, "request":{"subtype":"initialize"}})).inspect_err(|_| proc.kill())?;
-    Ok(Started { proc: Box::new(proc), prompt: Some(prompt), resuming: l.session.is_some() })
+    Ok(Started { proc: Box::new(proc), prompt: Some(prompt), first_note_brief, resuming: l.session.is_some() })
 }
 
 // A child can close stdout immediately before its normal exit. Do not wait
@@ -714,7 +716,7 @@ fn btw(l: &Launch, side: super::SideQuestion) -> io::Result<super::SideRun> {
     let session = side.session;
     // its collab server answers as the member but joins nothing: the
     // member's slot, tasks and reviews stay as they are
-    let (mut cmd, _, _) = command(l, "--btw")?;
+    let (mut cmd, ..) = command(l, "--btw")?;
     cmd.args(["-p", "--output-format", "json", "--resume", session, "--fork-session", "--no-session-persistence", "--max-turns", "1"])
         .args(["--permission-mode", "dontAsk"])
         .arg(prompt);
@@ -1997,9 +1999,9 @@ mod tests {
             hub: None,
         };
         let args = |cmd: &Command| cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>();
-        let (plain, key, _) = member(&l).unwrap();
+        let (plain, key, ..) = member(&l).unwrap();
         l.speed = Some(crate::harness::Speed::Fast);
-        let (fast, fast_key, _) = member(&l).unwrap();
+        let (fast, fast_key, ..) = member(&l).unwrap();
         assert_eq!(fast_key, key);
         let (plain, mut fast) = (args(&plain), args(&fast));
         let at = plain.iter().position(|a| a == "--settings").unwrap() + 1;
@@ -2088,14 +2090,14 @@ mod tests {
             serde_json::from_str::<Value>(arg.to_str().unwrap()).unwrap()["mcpServers"]["collab"]["args"].clone()
         };
         let system = |cmd: &Command| cmd.get_args().skip_while(|a| *a != "--append-system-prompt").nth(1).unwrap().to_str().unwrap().to_owned();
-        let (fresh, prompt, _) = member(&l).unwrap();
+        let (fresh, prompt, ..) = member(&l).unwrap();
         assert_eq!(&mcp_args(&fresh).as_array().unwrap()[3..5], ["--managed", "--hold-reply"]);
         assert!(contains(&fresh, "--disallowedTools") && contains(&fresh, "AskUserQuestion") && contains(&fresh, "plan"));
         assert!(!fresh.get_args().any(|a| a.to_string_lossy().contains("collab tool set")));
         assert!(prompt.ends_with(TOOL_SETS[5].0));
         l.session = Some("old");
         l.mode = "auto";
-        let (old, _, _) = member(&l).unwrap();
+        let (old, ..) = member(&l).unwrap();
         let rule = crate::runtime::mcp::PERSONAL_COMMAND;
         assert!(system(&fresh).contains(rule));
         assert_eq!(system(&old), system(&fresh).replace(rule, ""));
@@ -2116,7 +2118,7 @@ mod tests {
         std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
         std::fs::write(kept, &prompt).unwrap();
         l.session = Some("new");
-        let (resumed, same, _) = member(&l).unwrap();
+        let (resumed, same, ..) = member(&l).unwrap();
         assert_eq!(mcp_args(&resumed)[4], "--hold-reply");
         assert_eq!(&mcp_args(&command(&l, "--btw").unwrap().0).as_array().unwrap()[3..5], ["--btw", "--hold-reply"]);
         assert!(contains(&resumed, "--resume") && contains(&resumed, "new") && contains(&resumed, "--disallowedTools"));
@@ -2135,7 +2137,7 @@ mod tests {
         for (set, flag) in TOOL_SETS[..5].iter().copied() {
             let before = prompt.replace(TOOL_SETS[5].0, set);
             std::fs::write(prompt_file(&paths, "alice"), &before).unwrap();
-            let (older, same, _) = member(&l).unwrap();
+            let (older, same, ..) = member(&l).unwrap();
             assert_eq!(mcp_args(&older)[4], flag);
             assert_eq!(&mcp_args(&command(&l, "--btw").unwrap().0).as_array().unwrap()[3..5], ["--btw", flag]);
             assert!(contains(&older, "--disallowedTools"));
@@ -2143,7 +2145,7 @@ mod tests {
         }
         let before = prompt.replace(rule, "");
         std::fs::write(prompt_file(&paths, "alice"), &before).unwrap();
-        let (resumed, same, _) = member(&l).unwrap();
+        let (resumed, same, ..) = member(&l).unwrap();
         assert_eq!(same, before);
         assert_eq!(system(&resumed), system(&old));
         assert_eq!(mcp_args(&resumed), mcp_args(&fresh));

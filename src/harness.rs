@@ -114,6 +114,9 @@ pub struct Started {
     /// What of its system prompt its session keeps, to compare when it
     /// resumes; none for a program that keeps nothing to compare.
     pub prompt: Option<String>,
+    /// The appended system prompt to send with the first turn if the
+    /// resumed session keeps a system prompt from outside collab.
+    pub first_note_brief: Option<String>,
     /// It goes on with its session.
     pub resuming: bool,
 }

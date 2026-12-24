@@ -509,7 +509,7 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         });
         let _ = tx.send((ix, AgentEvent::Exited));
     })?;
-    Ok(Started { proc: Box::new(Handle::new(cmds, answers, stop, hint, cut, live, thread)), prompt: None, resuming: false })
+    Ok(Started { proc: Box::new(Handle::new(cmds, answers, stop, hint, cut, live, thread)), prompt: None, first_note_brief: None, resuming: false })
 }
 
 /// What member `name`'s model is told before its conversation, now: its

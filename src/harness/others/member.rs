@@ -287,7 +287,7 @@ fn start_in(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>, home: PathB
         });
         let _ = tx.send((ix, AgentEvent::Exited));
     })?;
-    Ok(Started { proc: Box::new(Handle::new(cmds, answers, stop, hint, cut, live, thread)), prompt: None, resuming: false })
+    Ok(Started { proc: Box::new(Handle::new(cmds, answers, stop, hint, cut, live, thread)), prompt: None, first_note_brief: None, resuming: false })
 }
 
 /// The instructions and tools `session` keeps; a session that keeps none

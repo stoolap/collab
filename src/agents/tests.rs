@@ -14,7 +14,7 @@ impl Agent {
     /// /btw adds; `server` is its collab server's mode.
     fn claude(&self, paths: &Paths, opts: &Options, server: &str) -> io::Result<(Command, String)> {
         let place = self.place(paths, &opts.human);
-        claude::command(&self.launch(paths, opts, &place, None), server).map(|(cmd, prompt, _)| (cmd, prompt))
+        claude::command(&self.launch(paths, opts, &place, None), server).map(|(cmd, prompt, ..)| (cmd, prompt))
     }
 }
 
@@ -37,9 +37,9 @@ fn repository_trust_changes_project_settings_without_dropping_the_session() {
     let launch = ann.launch(&paths, &opts, "Place", None);
     let args = |c: &Command| c.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect::<Vec<_>>();
     let has = |args: &[String], needle: &[&str]| args.windows(needle.len()).any(|part| part == needle);
-    let (original, original_id, _) = claude::member(&launch).unwrap();
+    let (original, original_id, ..) = claude::member(&launch).unwrap();
     std::fs::write(&config, "{}").unwrap();
-    let (closed, closed_id, blocked) = claude::member(&launch).unwrap();
+    let (closed, closed_id, blocked, _) = claude::member(&launch).unwrap();
     assert_eq!(blocked, Some(Blocked::NotReviewed));
     assert_ne!(closed_id, original_id);
     assert!(has(&args(&closed), &["--setting-sources", "user"]));
@@ -49,17 +49,17 @@ fn repository_trust_changes_project_settings_without_dropping_the_session() {
     assert!(has(&args(&side), &["--resume", "session-a"]));
     let approve = || Records::approve(&paths, claude::trust_sources(&root, &tree, None).unwrap().into_iter().map(|s| s.key)).unwrap();
     approve();
-    let (open, open_id, blocked) = claude::member(&launch).unwrap();
+    let (open, open_id, blocked, _) = claude::member(&launch).unwrap();
     assert_eq!(blocked, None);
     assert_eq!(args(&open), args(&original));
     assert_ne!(open_id, original_id);
     std::fs::write(&config, "{ } ").unwrap();
-    let (_, stale_id, blocked) = claude::member(&launch).unwrap();
+    let (_, stale_id, blocked, _) = claude::member(&launch).unwrap();
     assert_eq!(blocked, Some(Blocked::Changed));
     assert_eq!(stale_id, closed_id);
     assert!(claude::member(&bob.launch(&paths, &opts, "Place", None)).unwrap().2.is_none());
     approve();
-    let (reopened, reopened_id, blocked) = claude::member(&launch).unwrap();
+    let (reopened, reopened_id, blocked, _) = claude::member(&launch).unwrap();
     assert_eq!(blocked, None);
     assert_ne!(reopened_id, open_id);
     assert_eq!(args(&reopened), args(&original));
@@ -68,7 +68,7 @@ fn repository_trust_changes_project_settings_without_dropping_the_session() {
     // decision for either directory is not permission for the other one.
     let imported = Agent::new("ann", root.clone(), Some("original".into()), None);
     std::fs::write(root.join(".mcp.json"), "[ ]").unwrap();
-    let (cmd, _, blocked) = claude::member(&imported.launch(&paths, &opts, "Place", None)).unwrap();
+    let (cmd, _, blocked, _) = claude::member(&imported.launch(&paths, &opts, "Place", None)).unwrap();
     assert!(args(&cmd).iter().any(|arg| arg == "--add-dir"));
     assert_eq!(blocked, Some(Blocked::Changed));
 }
@@ -309,9 +309,14 @@ fn a_renamed_member_s_branch_worktree_and_env_move_with_its_files() {
     assert_eq!(workdir(&paths, "bea"), to);
     // its conversation goes on, told its new name once
     let mut a = Agent::new("bea", to, None, Some("s-1".into()));
-    assert_eq!(a.first_note(), None);
+    assert_eq!(a.first_note(None), None);
     a.renamed_from = Some("ann".into());
-    assert!(a.first_note().is_some_and(|n| n.contains("you were @ann, from now on you are @bea")));
+    assert_eq!(
+        a.first_note(None).as_deref(),
+        Some(
+            "[collab] The user renamed you: you were @ann, from now on you are @bea. Your branch, worktree, tasks and reviews go with you under your new name; what you posted before stays as @ann."
+        )
+    );
 }
 
 #[test]
@@ -736,14 +741,39 @@ fn reads_a_background_subagents_progress_and_report() {
 fn a_new_member_is_told_to_understand_the_group_before_it_acts() {
     let tmp = tempfile::tempdir().unwrap();
     let new = Agent::new("carol", tmp.path().to_owned(), None, None);
-    assert_eq!(new.first_note().as_deref(), Some(NEWCOMER));
+    assert_eq!(new.first_note(None).as_deref(), Some(NEWCOMER));
     assert!(NEWCOMER.contains("`query` the group's history") && NEWCOMER.contains("decide only then"));
     // one that resumes its conversation knows the group already
     let back = Agent::new("carol", tmp.path().to_owned(), None, Some("s1".into()));
-    assert_eq!(back.first_note(), None);
+    assert_eq!(back.first_note(None), None);
     // one continuing an outside session is told it goes on in the group
     let joined = Agent::new("carol", tmp.path().to_owned(), Some("o1".into()), None);
-    assert!(joined.first_note().is_some_and(|n| n.contains("now goes on inside collab")));
+    assert!(joined.first_note(None).is_some_and(|n| n.contains("now goes on inside collab")));
+}
+
+#[test]
+fn an_outside_claude_session_gets_the_exact_appended_system_prompt_in_its_first_note() {
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = Paths::new(tmp.path().to_owned(), tmp.path().join("sock"));
+    let opts = Options { model: Some("opus".into()), permission_mode: None, human: "robin".into(), resume: Vec::new(), name: None, hub: None };
+    let agent = |origin: Option<&str>, session: Option<&str>| Agent::new("carol", paths.root.clone(), origin.map(str::to_owned), session.map(str::to_owned));
+    let outside = agent(Some("outside"), None);
+    let launch = outside.launch(&paths, &opts, "Work in the fixture.", None);
+    let (cmd, prompt_key, _, brief) = claude::member(&launch).unwrap();
+    let system = cmd.get_args().skip_while(|arg| *arg != "--append-system-prompt").nth(1).unwrap().to_str().unwrap();
+    let note = outside.first_note(brief.as_deref()).unwrap();
+    let (heading, body) = note.split_once("\n\n").unwrap();
+    assert_eq!(
+        heading,
+        "[collab] You are now @carol, a member of this collab group. Follow the group instructions below. Use your earlier conversation where it helps the group."
+    );
+    assert_eq!(body.as_bytes(), system.as_bytes());
+    assert!(prompt_key.contains("\"hooks\":"));
+    assert!(!note.contains("\"hooks\":"));
+    assert!(claude::command(&launch, "--btw").unwrap().3.is_none());
+    for kept in [agent(None, None), agent(None, Some("own")), agent(Some("outside"), Some("fork"))] {
+        assert!(claude::member(&kept.launch(&paths, &opts, "Work in the fixture.", None)).unwrap().3.is_none());
+    }
 }
 
 #[test]
@@ -752,7 +782,7 @@ fn only_a_resumed_antigravity_member_gets_the_plan_tool_note() {
         let mut a = Agent::new("gem", std::env::temp_dir(), None, Some("resumed-session".into()));
         a.harness = kind;
         let want = (kind == Kind::Antigravity).then_some(crate::harness::antigravity::PLAN_NOTE);
-        assert_eq!(a.first_note().as_deref(), want);
+        assert_eq!(a.first_note(None).as_deref(), want);
         if let Some(note) = want {
             assert!(note.contains("`plan_mode`") && note.contains("`post` kind `plan`") && !note.contains('\n'));
         }
@@ -772,10 +802,10 @@ fn a_clear_forgets_the_conversation_after_the_turn() {
     assert!(a.clear());
     // a new conversation: nothing of the old one's, nor a compaction of it
     assert!(!a.clear_due && !a.compact_due && a.session.is_none() && a.context == 0 && a.status == Status::Exited);
-    assert_eq!(a.first_note().as_deref(), Some(NEWCOMER));
+    assert_eq!(a.first_note(None).as_deref(), Some(NEWCOMER));
     // its plan still waits: the new conversation is told of it
     a.planning = true;
-    assert!(a.first_note().is_some_and(|n| n.starts_with(NEWCOMER) && n.contains("waits for its approval")));
+    assert!(a.first_note(None).is_some_and(|n| n.starts_with(NEWCOMER) && n.contains("waits for its approval")));
 }
 
 #[test]

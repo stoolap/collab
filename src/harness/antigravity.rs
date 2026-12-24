@@ -203,7 +203,7 @@ fn start_with(mut cmd: Command, l: &Launch, exe: &Path, old_dir: Option<PathBuf>
     } else if task_edits {
         prompt.push_str(TASK_EDITS);
     }
-    Ok(Started { proc: Box::new(client), prompt: Some(prompt), resuming: previous.is_some() })
+    Ok(Started { proc: Box::new(client), prompt: Some(prompt), first_note_brief: None, resuming: previous.is_some() })
 }
 
 /// Antigravity loaded launchers from its current and additional directories.

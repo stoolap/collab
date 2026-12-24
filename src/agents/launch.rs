@@ -83,15 +83,15 @@ impl Agent {
                 std::fs::write(file, "")?;
             }
         }
-        if let Some(note) = self.first_note() {
+        let place = self.place_for(paths, &opts.human, opts.hub.as_deref());
+        let started = self.harness.start(&self.launch(paths, opts, &place, self.rewind_at.as_deref()), ix, tx)?;
+        if let Some(note) = self.first_note(started.first_note_brief.as_deref()) {
             self.brief_note = note;
             self.brief_due = true;
         }
         if self.renamed_from.take().is_some() {
             let _ = std::fs::remove_file(renamed_file(paths, &self.name));
         }
-        let place = self.place_for(paths, &opts.human, opts.hub.as_deref());
-        let started = self.harness.start(&self.launch(paths, opts, &place, self.rewind_at.as_deref()), ix, tx)?;
         if self.harness.features().trust_blocks_start {
             self.project_blocked = None;
         }
@@ -123,10 +123,10 @@ impl Agent {
     }
 
     /// What a member starting a conversation is told with its first message:
-    /// one continuing an outside session, that it now goes on in the group,
-    /// whose brief its system prompt has now; a new one, to understand the
-    /// group before it acts. A resumed Antigravity session gets the new tool.
-    pub(super) fn first_note(&self) -> Option<String> {
+    /// one continuing an outside session joins the group and gets its brief
+    /// here if it cannot get it in its system prompt yet. A new one must
+    /// understand the group before it acts. A resumed Antigravity session gets the new tool.
+    pub(super) fn first_note(&self, brief: Option<&str>) -> Option<String> {
         let note = match (&self.session, &self.origin) {
             (Some(_), _) => self.renamed_from.as_ref().map(|old| {
                 format!(
@@ -136,6 +136,11 @@ impl Agent {
                     name = self.name
                 )
             }),
+            (None, Some(_)) if let Some(brief) = brief => Some(format!(
+                "[collab] You are now @{name}, a member of this collab group. Follow the group instructions below. \
+                 Use your earlier conversation where it helps the group.\n\n{brief}",
+                name = self.name
+            )),
             (None, Some(_)) => Some(format!(
                 "[collab] This conversation now goes on inside collab: from here on you are @{name}, a member of \
                  the group your system prompt describes, with collab's tools (read, post, task, claim, done). \
