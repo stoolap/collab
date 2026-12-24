@@ -91,6 +91,13 @@ export function wordAt(text: string, at: number): [number, number] {
 const knownKeys: Partial<Record<string, "back" | "delete" | "left" | "right" | "enter">> =
   { Backspace: "back", Delete: "delete", ArrowLeft: "left", ArrowRight: "right", Enter: "enter" };
 
+/**
+ * What the empty text area holds, selected, while it has the focus. An engine blinks the caret of an empty one
+ * though nobody sees it, which costs WebKit about 3 % of a core; a selection has no caret. Typed text replaces it.
+ * No keyboard types this character (INVISIBLE SEPARATOR). Text that brings its own keeps it.
+ */
+export const idle = "\u2063";
+
 export interface Keyboard { dispose(): void; focus(): void; focusUnlessSelected(): void }
 
 /** What a screen reader reads for the focused field. `text` is the id of its drawn text; a secret has none. */
@@ -201,7 +208,9 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
     if (root.contains(sel.anchorNode)) return !sel.isCollapsed && !!sel.toString();
     // WebKit reports the shadow host as the document selection's anchor.
     if (local || !(tree instanceof ShadowRoot)) return false;
-    if (sel.isCollapsed && !sel.toString()) return false;
+    const text = sel.toString();
+    // The text area's own selection is not text of the page.
+    if (text === idle || sel.isCollapsed && !text) return false;
     if (sel.getComposedRanges) {
       try {
         const range = sel.getComposedRanges({ shadowRoots: [tree] })[0];
@@ -221,6 +230,22 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
   };
   const secret = (node: Node) => node.kind === "input" && node.props.secret === true;
   const isBox = (target: EventTarget | null) => target === boxes.text || target === boxes.secret;
+  // A touch keyboard acts on the selection it finds and a phone can draw its handles: there the box stays empty.
+  const touch = root.ownerDocument.defaultView?.matchMedia?.("(pointer: coarse)");
+  /** The box has the `idle` that `empty` put there, not one of the user's text. */
+  let resting = false;
+  const empty = (box: HTMLTextAreaElement | HTMLInputElement) => {
+    resting = box === boxes.text && own().activeElement === box && !touch?.matches;
+    box.value = resting ? idle : "";
+    if (resting) box.select();
+  };
+  const entered = (e: Event) => {
+    if (composing) return;
+    const box = e.currentTarget as HTMLTextAreaElement | HTMLInputElement;
+    // macOS lets its caret marks show in a window that gets the keys back, until the selection changes.
+    box.setSelectionRange(0, 0);
+    empty(box);
+  };
   const keys = () => {
     const target = store.focus ? store.node(store.focus) : undefined;
     if (target?.props.role === "collab.view.inbox.matches") {
@@ -449,7 +474,10 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
 
   const beforeInput = (event: Event) => {
     const e = event as InputEvent;
-    if (e.currentTarget !== boxes.text || !e.cancelable || e.isComposing || composing || e.inputType !== "insertText") return;
+    const box = e.currentTarget as HTMLTextAreaElement | HTMLInputElement;
+    // The input replaces a selected character; beside a caret the character stays.
+    resting = box.value === idle && box.selectionStart === box.selectionEnd;
+    if (box !== boxes.text ||!e.cancelable || e.isComposing || composing || e.inputType !== "insertText") return;
     const node = focused();
     if (!local(node)) return;
     const prefix = str(node.props.shellPrefix);
@@ -464,8 +492,9 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
   const inputted = (e: Event) => {
     if ((e as InputEvent).isComposing || composing) return;
     const box = e.currentTarget as HTMLTextAreaElement | HTMLInputElement;
-    const value = box.value;
-    box.value = "";
+    let value = box.value;
+    if (resting) value = value.startsWith(idle) ? value.slice(idle.length) : value.endsWith(idle) ? value.slice(0, -idle.length) : value;
+    empty(box);
     typed(value);
   };
   let composing = false;
@@ -493,7 +522,7 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
     // Text of the box that another field left does not go to the field that has the keys now.
     const owned = (owner || !held) && box === (masked(focused()) ? boxes.secret : boxes.text);
     composing = false;
-    box.value = "";
+    empty(box);
     store.endComposition();
     // WebKitGTK can send an IME's text in a second end, with no start, after the empty end of its composition.
     store.composition = owner;
@@ -611,7 +640,7 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
   for (const [type, listener] of listeners) top.addEventListener(type, listener);
   const boxListeners: [string, EventListener][] = [
     ["beforeinput", beforeInput], ["input", inputted], ["compositionstart", start], ["compositionupdate", update as EventListener], ["compositionend", end as EventListener],
-    ["beforecopy", beforeCopy], ["beforecut", beforeCopy], ["keydown", composed], ["keyup", keyup],
+    ["beforecopy", beforeCopy], ["beforecut", beforeCopy], ["focus", entered], ["keydown", composed], ["keyup", keyup],
   ];
   for (const box of [boxes.text, boxes.secret]) for (const [type, listener] of boxListeners) box.addEventListener(type, listener);
   return {

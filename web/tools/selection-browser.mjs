@@ -27,7 +27,8 @@ const recording = working => Buffer.concat([
   ].map(child => ["add", child.id, "s1", null, child]).concat([["focus", "editor"]])),
 ]);
 
-const selected = reader => reader.evaluate(el => (el.getRootNode().getSelection?.() ?? window.getSelection()).toString());
+// WebKit also gives the character that the resting text area holds (`idle` in fields.ts).
+const selected = reader => reader.evaluate(el => (el.getRootNode().getSelection?.() ?? window.getSelection()).toString().replace("\u2063", ""));
 const point = (reader, selector, offset) => reader.locator(selector).evaluate((el, offset) => {
   const range = document.createRange();
   const start = document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode();
@@ -72,7 +73,73 @@ async function verifyIdleSelection(base, browser, api = "modern") {
   } finally { await appPage.close(); }
 }
 
+// The empty text area rests on one selected character, so that no engine blinks an unseen caret (task 3518).
+// Nobody sees it, copies it or sends it.
+async function verifyRestingBox(base, browser) {
+  const engine = browser.browserType().name();
+  const sent = [];
+  await withScene(browser, base, recording(false), async (page, reader) => {
+    const box = reader.locator("textarea.cb-ime");
+    await reader.locator("textarea.cb-ime:focus").waitFor({ state: "attached" });
+    const rests = async what => assert.deepEqual(await box.evaluate(el => [el.value.length, el.selectionStart, el.selectionEnd]), [1, 0, 1], `${engine}: the box rests ${what}`);
+    const bytes = async (what, act, expected) => {
+      sent.length = 0;
+      await act();
+      await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 60)));
+      assert.equal(sent.join(""), expected, `${engine}: ${what}`);
+      await rests(`after ${what}`);
+    };
+    await rests("at the start");
+    for (const colorScheme of ["light", "dark"]) {
+      await page.emulateMedia({ colorScheme });
+      await reader.and(page.locator(`[data-theme="${colorScheme}"]`)).waitFor();
+      const draw = () => reader.locator('[data-id="editor"]').screenshot({ animations: "disabled" });
+      await draw();
+      const resting = await draw();
+      // Not against a box with a caret: Chromium draws that caret in its own layer, which rounds other pixels.
+      await box.evaluate(el => el.blur());
+      const without = await draw();
+      await box.evaluate(el => el.focus());
+      assert.ok(resting.equals(without), `${engine}: the selection is not drawn in ${colorScheme}`);
+      await rests(`after the keys came back in ${colorScheme}`);
+    }
+    // No clipboard is written: the page reads what the events would put there.
+    await page.evaluate(() => {
+      window.clips = [];
+      for (const type of ["copy", "cut"]) window.addEventListener(type, e => window.clips.push([type, e.defaultPrevented, [...e.clipboardData.types]]));
+    });
+    await box.evaluate(el => {
+      for (const type of ["copy", "cut"]) el.dispatchEvent(new ClipboardEvent(type, { bubbles: true, cancelable: true, composed: true, clipboardData: new DataTransfer() }));
+    });
+    assert.deepEqual(await page.evaluate(() => window.clips), [["copy", true, []], ["cut", true, []]], `${engine}: Copy and Cut take nothing`);
+    await rests("after Copy and Cut");
+    await bytes("a letter", () => page.keyboard.press("a"), "a");
+    await bytes("Space", () => page.keyboard.press("Space"), " ");
+    await bytes("Backspace", () => page.keyboard.press("Backspace"), "\x7f");
+    await bytes("fast keys", () => page.keyboard.type("quick keys"), "quick keys");
+    await bytes("text without a key", () => page.keyboard.insertText("日本"), "日本");
+    for (const text of ["a\u2063b", "\u2063a", "\u2063"]) await bytes("text with the resting character", () => page.keyboard.insertText(text), text);
+    await bytes("a paste", () => box.evaluate(el => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", "x y");
+      el.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, composed: true, clipboardData }));
+    }), "\x1b[200~x y\x1b[201~");
+    if (engine === "chromium") {
+      const cdp = await page.context().newCDPSession(page);
+      const compose = text => cdp.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
+      await bytes("a composition", async () => {
+        await compose("に");
+        await compose("日本");
+        await cdp.send("Input.insertText", { text: "日本" });
+      }, "日本");
+      await bytes("a dead key", async () => { await compose("^"); await cdp.send("Input.insertText", { text: "â" }); }, "â");
+      await bytes("a composition that is canceled", async () => { await compose("に"); await compose(""); }, "");
+    }
+  }, "light", 1, { onInput: keys => sent.push(keys) });
+}
+
 export async function verifyTranscriptSelection(base, browser) {
+  await verifyRestingBox(base, browser);
   await verifyIdleSelection(base, browser);
   if (browser.browserType().name() === "webkit") {
     await verifyIdleSelection(base, browser, "missing");

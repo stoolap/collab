@@ -6,7 +6,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { parseRecording } from "../link/recording";
 import { mountTsp } from "../tsp";
 import { webReplayRoles } from "../tsp/role-names";
-import type { FieldFiles, FileTarget } from "../tsp/input/fields";
+import { idle, type FieldFiles, type FileTarget } from "../tsp/input/fields";
 import { encode, paste } from "../tsp/input/keys";
 import { isPaneReport } from "./tsp-fixture";
 
@@ -730,7 +730,7 @@ test.each([false, true])("macOS Edit menu reaches the drawn composer (undo suppo
     expect(view.events()).toEqual(expected);
     // An older program declares no `undo` and gets nothing.
     expect(view.keys()).toBe(undo ? "\x1b[122;6u" : "");
-    expect(view.ime().value).toBe("");
+    expect(view.ime().value).toBe(idle);
     view.frame([["set", "draft", { text: "" }]]);
     act(() => { menu("selectAll"); });
     expect(view.node("draft").querySelector(".cb-ed-sel")).toBeNull();
@@ -768,7 +768,7 @@ test.each(["copy", "cut"])("the Edit menu can %s a drawn selection without filli
     expect(view.events()).toEqual(command === "cut" ? [
       { ev: "edit", id: "draft", from: 1, to: 3, text: "", cursor: 1, len: 3, sf: "s" },
     ] : []);
-    expect(box.value).toBe("");
+    expect(box.value).toBe(idle);
   } finally {
     view.done();
   }
@@ -828,10 +828,69 @@ test.each(["c", "x"])("one Ctrl+%s writes the selection only once and cancels th
     expect(view.key(key, { ctrlKey: true })).toBe(true);
     expect(write.mock.calls).toEqual([["c"]]);
     expect(view.events()).toHaveLength(key === "x" ? 1 : 0);
-    expect(view.ime().value).toBe("");
+    expect(view.ime().value).toBe(idle);
   } finally {
     view.done();
     write.mockRestore();
+  }
+});
+
+test.each([false, true])("the empty text area rests on a selection that no text has (touch: %s)", coarse => {
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: coarse && query === "(pointer: coarse)", addEventListener() {}, removeEventListener() {} }));
+  const view = mount(["edit"], [{ id: "draft", k: "editor", p: { text: "" } }, { id: "token", k: "input", p: { text: "", secret: true } }]);
+  try {
+    view.frame([["focus", "draft"]]);
+    const box = view.ime();
+    // A touch keyboard gets the empty box.
+    const rests = () => expect([box.value, box.selectionStart, box.selectionEnd]).toEqual(coarse ? ["", 0, 0] : [idle, 0, 1]);
+    const input = (value: string) => act(() => { box.value = value; fireEvent.input(box); });
+    rests();
+    view.type("a ");
+    rests();
+    // An engine can put text beside the character, or delete it.
+    if (!coarse) box.setSelectionRange(1, 1);
+    fireEvent(box, new InputEvent("beforeinput", { data: "b", inputType: "insertText", bubbles: true }));
+    input(coarse ? "b" : `${idle}b`);
+    input("");
+    rests();
+    // Text that brings its own such character keeps it.
+    for (const text of [`c${idle}d`, `${idle}e`, idle]) {
+      fireEvent(box, new InputEvent("beforeinput", { data: text, inputType: "insertText", bubbles: true }));
+      input(text);
+      rests();
+    }
+    // An input that changed nothing sends nothing.
+    fireEvent.input(box);
+    rests();
+    act(() => fireEvent.compositionStart(box, { data: box.value }));
+    act(() => fireEvent.compositionEnd(box, { data: "か" }));
+    rests();
+    act(() => fireEvent.compositionStart(box, { data: box.value }));
+    act(() => { box.value = ""; fireEvent.compositionEnd(box, { data: "" }); });
+    rests();
+    expect(view.keys()).toBe(`a bc${idle}d${idle}e${idle}か`);
+    // The window gets the keys back: the same selection again is no change, so it goes away first.
+    const steps: string[] = [];
+    vi.spyOn(box, "setSelectionRange").mockImplementation((from, to) => { steps.push(`${from}-${to}`); });
+    const select = box.select.bind(box);
+    vi.spyOn(box, "select").mockImplementation(() => { steps.push("all"); vi.mocked(box.setSelectionRange).mockRestore(); select(); });
+    act(() => { fireEvent.focus(box); });
+    // jsdom's own `value` setter also moves the selection.
+    expect([steps[0], steps.at(-1)]).toEqual(["0-0", coarse ? "0-0" : "all"]);
+    vi.restoreAllMocks();
+    rests();
+    // The password box shows a dot for each character: it stays empty.
+    view.frame([["focus", "token"]]);
+    const secret = view.ime() as unknown as HTMLInputElement;
+    expect(secret).toMatchObject({ type: "password", value: "" });
+    act(() => { secret.value = `${idle}s`; fireEvent.input(secret); });
+    expect(secret.value).toBe("");
+    expect(view.keys().endsWith(`${idle}s`)).toBe(true);
+    view.frame([["focus", "draft"]]);
+    rests();
+  } finally {
+    view.done();
+    vi.unstubAllGlobals();
   }
 });
 
