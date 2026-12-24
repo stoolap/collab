@@ -50,13 +50,14 @@ mod platform {
     use super::*;
     use crate::platform::lock_job::Notice;
     use crate::platform::paths::{self, Paths};
-    use crate::platform::proc::{cloexec, exec, started_at};
+    use crate::platform::proc::{cloexec, exec, started_at, suspended};
     use serde::{Deserialize, Serialize};
     use std::fs::{self, File, OpenOptions};
     use std::io::{Read, Write};
     use std::os::fd::AsRawFd;
+    use std::path::PathBuf;
     use std::process::Command;
-    use std::time::{Duration, Instant};
+    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
     const DIR: &str = ".resource-locks";
 
@@ -71,9 +72,10 @@ mod platform {
     }
 
     impl Owner {
-        fn publish(dir: &Path, name: &str, project: &str, command: &OsString, args: &[OsString]) -> io::Result<()> {
+        /// This process, from now on. None if the system does not tell its start.
+        fn current(project: &str, command: &OsString, args: &[OsString]) -> Option<Self> {
             let pid = std::process::id();
-            let Some(process_start) = started_at(pid) else { return Ok(()) };
+            let process_start = started_at(pid)?;
             let member = std::env::var("COLLAB_MEMBER").ok().filter(|s| crate::runtime::hub::valid_name(s)).unwrap_or_else(|| "user".into());
             let argv = std::iter::once(command)
                 .chain(args)
@@ -85,14 +87,17 @@ mod platform {
                 .join(" ");
             let masked = crate::rules::refusals::mask(&argv);
             let preview = line(&masked).chars().take(60).collect();
-            let owner = Owner { pid, process_start, locked_at: chrono::Utc::now().timestamp(), member, project: project.into(), preview };
-            let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
-            serde_json::to_writer(&mut tmp, &owner)?;
-            paths::replace_kept(tmp, &dir.join(format!("{name}.owner")))
+            Some(Owner { pid, process_start, locked_at: chrono::Utc::now().timestamp(), member, project: project.into(), preview })
         }
 
-        fn read(dir: &Path, name: &str, pid: u32) -> Option<Self> {
-            let f = open(&dir.join(format!("{name}.owner")), false).ok()?;
+        fn write(&self, dir: &Path) -> io::Result<tempfile::NamedTempFile> {
+            let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+            serde_json::to_writer(&mut tmp, self)?;
+            Ok(tmp)
+        }
+
+        fn read(path: &Path, pid: u32) -> Option<Self> {
+            let f = open(path, false).ok()?;
             let owner: Self = serde_json::from_reader(f.take(8192)).ok()?;
             (owner.pid == pid && started_at(pid) == Some(owner.process_start)).then_some(owner)
         }
@@ -151,8 +156,87 @@ mod platform {
         Ok((l.l_type != libc::F_UNLCK as libc::c_short).then_some(l.l_pid as u32))
     }
 
-    fn holder_label(dir: &Path, name: &str, pid: u32, project: &str) -> String {
-        Owner::read(dir, name, pid).map_or_else(|| "unknown".into(), |owner| owner.label(project, true))
+    fn owner_path(dir: &Path, name: &str) -> PathBuf {
+        dir.join(format!("{name}.owner"))
+    }
+
+    fn label(record: &Path, pid: u32, project: &str) -> String {
+        Owner::read(record, pid).map_or_else(|| "unknown".into(), |owner| owner.label(project, true))
+    }
+
+    /// The lock file's inode names its queue. In a directory that ignores case,
+    /// two spellings of a lock name open one file, and so share one kernel lock.
+    fn queue(lock: &File) -> io::Result<u64> {
+        use std::os::unix::fs::MetadataExt;
+        Ok(lock.metadata()?.ino())
+    }
+
+    /// This process's place among the waiters for a lock: `QUEUE.ARRIVAL-PID.wait`.
+    /// The process holds a kernel lock on the file, so the place ends with the
+    /// process. A name is never used again, so a dead place is safe to remove.
+    struct Place {
+        turn: Turn,
+        path: PathBuf,
+        _file: File,
+    }
+
+    /// The arrival in nanoseconds since 1970 and the PID: the order of waiters.
+    type Turn = (u128, u32);
+
+    impl Place {
+        fn take(dir: &Path, queue: u64, owner: &Owner) -> io::Result<Self> {
+            let arrival = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+            let path = dir.join(format!("{queue}.{arrival}-{}.wait", owner.pid));
+            let tmp = owner.write(dir)?;
+            // Lock it before it has its name: a named place without a lock is dead.
+            fcntl_lock(tmp.as_file(), libc::F_SETLK)?;
+            let file = tmp.persist(&path).map_err(|e| e.error)?;
+            Ok(Self { turn: (arrival, owner.pid), path, _file: file })
+        }
+    }
+
+    /// The turn that a place's file name gives, if it is a place in `queue`.
+    fn turn(leaf: &str, queue: u64) -> Option<Turn> {
+        let (of, turn) = leaf.strip_suffix(".wait")?.split_once('.')?;
+        let (arrival, pid) = turn.split_once('-')?;
+        (of.parse() == Ok(queue)).then_some((arrival.parse().ok()?, pid.parse().ok()?))
+    }
+
+    impl Drop for Place {
+        fn drop(&mut self) {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+
+    /// The places in `queue` in the order of arrival, each with the process
+    /// that waits there, none if it is dead. It does not open `own`: closing a
+    /// second descriptor of a file drops this process's lock on it.
+    fn places(dir: &Path, queue: u64, own: Option<Turn>) -> io::Result<Vec<(Turn, PathBuf, Option<u32>)>> {
+        let mut found = Vec::new();
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            let Some(turn) = entry.file_name().to_str().and_then(|leaf| turn(leaf, queue)).filter(|turn| own != Some(*turn)) else { continue };
+            // A place can end between the listing and this look at it.
+            let Ok(file) = open(&entry.path(), false) else { continue };
+            found.push((turn, entry.path(), holder(&file)?));
+        }
+        found.sort_unstable();
+        Ok(found)
+    }
+
+    /// How many waiters go before this process. Removes the dead places.
+    fn ahead(dir: &Path, queue: u64, own: Option<Turn>) -> io::Result<usize> {
+        let mut before = 0;
+        for (turn, path, pid) in places(dir, queue, own)? {
+            match pid {
+                // A suspended waiter cannot take the lock. It keeps its place.
+                Some(pid) => before += usize::from(own.is_none_or(|own| turn < own) && !suspended(pid)),
+                None => {
+                    let _ = fs::remove_file(path);
+                }
+            }
+        }
+        Ok(before)
     }
 
     pub(super) fn held(name: &str, cwd: &Path) -> Option<String> {
@@ -160,7 +244,7 @@ mod platform {
         let file = open(&dir.join(format!("{name}.lock")), false).ok()?;
         let pid = holder(&file).ok()??;
         let project = Paths::near(cwd).ok();
-        if let Some(owner) = Owner::read(&dir, name, pid) {
+        if let Some(owner) = Owner::read(&owner_path(&dir, name), pid) {
             return Some(owner.label(project.as_ref().and_then(|p| p.root.to_str()).unwrap_or_default(), false));
         }
         Some(format!("PID {pid} (hold time unknown)"))
@@ -172,32 +256,48 @@ mod platform {
         paths::make_dir(&dir)?;
         let project = project()?;
         let f = open(&dir.join(format!("{name}.lock")), true)?;
+        let queue = queue(&f)?;
         let mut waiting = None;
+        let mut place: Option<Place> = None;
         let mut last = None;
         loop {
-            match fcntl_lock(&f, libc::F_SETLK) {
-                Ok(_) => break,
-                Err(e) if matches!(e.raw_os_error(), Some(libc::EACCES | libc::EAGAIN)) => {}
-                Err(e) => return Err(e),
+            let before = ahead(&dir, queue, place.as_ref().map(|p| p.turn))?;
+            // The place only says whose turn it is; the kernel lock decides.
+            if before == 0 {
+                match fcntl_lock(&f, libc::F_SETLK) {
+                    Ok(_) => break,
+                    Err(e) if matches!(e.raw_os_error(), Some(libc::EACCES | libc::EAGAIN)) => {}
+                    Err(e) => return Err(e),
+                }
             }
-            waiting.get_or_insert_with(|| {
+            if waiting.is_none() {
                 job.waiting();
-                Instant::now()
-            });
-            let Some(pid) = holder(&f)? else { continue };
-            if last != Some(pid) {
-                last = Some(pid);
-                let label = holder_label(&dir, name, pid, &project);
-                let _ = writeln!(io::stderr(), "Waits for lock {name}: held by {label}.");
+                waiting = Some(Instant::now());
+                place = Owner::current(&project, command, args).map(|owner| Place::take(&dir, queue, &owner)).transpose()?;
+            }
+            if let Some(pid) = holder(&f)?
+                && last != Some((pid, before))
+            {
+                last = Some((pid, before));
+                let label = label(&owner_path(&dir, name), pid, &project);
+                let others = match before {
+                    0 => String::new(),
+                    1 => " 1 command waits before this one.".into(),
+                    n => format!(" {n} commands wait before this one."),
+                };
+                let _ = writeln!(io::stderr(), "Waits for lock {name}: held by {label}.{others}");
             }
             std::thread::sleep(Duration::from_secs(1));
         }
+        drop(place);
         if let Some(start) = waiting {
             let _ = writeln!(io::stderr(), "Got lock {name} after {}.", age(start.elapsed().as_secs()));
         }
         // The record explains the kernel lock. A publication error cannot
         // invalidate the lock, and a record from a different holder is ignored.
-        let _ = Owner::publish(&dir, name, &project, command, args);
+        if let Some(owner) = Owner::current(&project, command, args) {
+            let _ = owner.write(&dir).and_then(|tmp| paths::replace_kept(tmp, &owner_path(&dir, name)));
+        }
         cloexec(f.as_raw_fd(), false)?;
         let mut cmd = Command::new(command);
         cmd.args(args);
@@ -220,8 +320,12 @@ mod platform {
             let Some(name) = leaf.to_str().and_then(|s| s.strip_suffix(".lock")).filter(|s| valid_name(s)) else { continue };
             let f = open(&entry.path(), false)?;
             if let Some(pid) = holder(&f)? {
-                let label = holder_label(&dir, name, pid, &project);
-                held.push(format!("{name}: held by {label}."));
+                let mut text = format!("{name}: held by {}.", label(&owner_path(&dir, name), pid, &project));
+                let live = places(&dir, queue(&f)?, None)?.into_iter().filter_map(|(_, path, pid)| Some((path, pid?)));
+                for (i, (path, pid)) in live.enumerate() {
+                    text += &format!("\n  {}. {}", i + 1, label(&path, pid, &project));
+                }
+                held.push(text);
             }
         }
         held.sort_unstable();

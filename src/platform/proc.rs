@@ -283,6 +283,15 @@ fn parent_of(pid: u32) -> Option<u32> {
     }
 }
 
+/// Whether a signal stopped `pid` for now, as Ctrl+Z does.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) fn suspended(pid: u32) -> bool {
+    #[cfg(target_os = "linux")]
+    return std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| s.rsplit_once(')').is_some_and(|(_, rest)| rest.trim_start().starts_with('T')));
+    #[cfg(target_os = "macos")]
+    return short_info(pid).is_some_and(|info| info.status == libc::SSTOP);
+}
+
 /// Hold a Windows job for the UI's lifetime. Windows puts new children in
 /// this job at creation, before a worker can put one in a command-specific job.
 pub fn own_ui_children() -> std::io::Result<()> {

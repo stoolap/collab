@@ -147,6 +147,151 @@ fn signals_stop_waiters_and_commands_without_leaving_a_live_holder() {
     }
 }
 
+/// Starts a waiter that writes its name to `turns` when it has the lock, and
+/// returns when it stands in the queue behind `before` others.
+fn queued(home: &Path, dir: &Path, who: &str, before: usize) -> (ChildGuard, tempfile::NamedTempFile) {
+    let report = tempfile::NamedTempFile::new().unwrap();
+    let mut c = cli(home, dir);
+    c.env("COLLAB_MEMBER", who).args(["lock", "cargo", "--", "sh", "-c", &format!("echo {who} >> turns")]).stderr(report.reopen().unwrap());
+    let child = ChildGuard(c.spawn().unwrap());
+    until(|| list(home, dir).contains(&format!("\n  {}. {who} for ", before + 1)).then_some(()));
+    (child, report)
+}
+
+/// The records of waiters under `home`.
+fn places(home: &Path) -> Vec<std::path::PathBuf> {
+    let entries = std::fs::read_dir(home.join(".resource-locks")).unwrap();
+    entries.map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "wait")).collect()
+}
+
+#[test]
+fn waiters_get_the_lock_in_the_order_of_arrival() {
+    let home = tempfile::tempdir().unwrap();
+    let first = home.path().join("first");
+    let second = home.path().join("second");
+    std::fs::create_dir(&first).unwrap();
+    std::fs::create_dir(&second).unwrap();
+    let (home, dir) = (home.path(), first.as_path());
+    let mut owner = long(home, dir, "ann");
+    until(|| list(home, dir).contains("held by ann").then_some(()));
+    assert_eq!(list(home, dir).lines().count(), 1);
+    let (mut bob, bob_report) = queued(home, dir, "bob", 0);
+    let (mut cat, cat_report) = queued(home, dir, "cat", 1);
+    let (mut dan, dan_report) = queued(home, dir, "dan", 2);
+    let own = list(home, dir);
+    let lines: Vec<_> = own.lines().collect();
+    assert_eq!(lines.len(), 4, "{own}");
+    assert!(lines[0].starts_with("cargo: held by ann for ") && lines[3].ends_with("(sh -c \"echo dan >> turns\")"), "{own}");
+    let other = list(home, &second);
+    assert!(other.contains("\n  1. first/bob for ") && !other.contains("turns"), "{other}");
+    let records = places(home);
+    assert_eq!(records.len(), 3);
+    assert!(records.iter().all(|path| path.metadata().unwrap().permissions().mode() & 0o777 == 0o600));
+
+    owner.signal(libc::SIGKILL);
+    owner.wait();
+    // A new command does not pass the ones that wait.
+    let mut late = ChildGuard(cli(home, dir).args(["lock", "cargo", "--", "sh", "-c", "echo late >> turns"]).stderr(Stdio::null()).spawn().unwrap());
+    for child in [&mut bob, &mut cat, &mut dan, &mut late] {
+        assert!(child.wait().success());
+    }
+    assert_eq!(std::fs::read_to_string(dir.join("turns")).unwrap(), "bob\ncat\ndan\nlate\n");
+    let read = |report: &tempfile::NamedTempFile| std::fs::read_to_string(report.path()).unwrap();
+    assert!(!read(&bob_report).contains("before this one"), "{}", read(&bob_report));
+    assert!(read(&cat_report).contains(". 1 command waits before this one.\n"), "{}", read(&cat_report));
+    assert!(read(&dan_report).contains(". 2 commands wait before this one.\n"), "{}", read(&dan_report));
+    assert_eq!(list(home, dir), "No locks held.\n");
+}
+
+/// In a directory that ignores case, `CARGO.lock` opens `cargo.lock`. Where case
+/// counts, the two are separate locks, and a second link to the file stands in.
+#[test]
+fn two_names_of_one_lock_file_share_one_queue() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (home, dir) = (home.path(), dir.path());
+    let mut owner = long(home, dir, "ann");
+    until(|| list(home, dir).contains("held by ann").then_some(()));
+    let upper = home.join(".resource-locks/CARGO.lock");
+    if !upper.exists() {
+        let mut free = ChildGuard(cli(home, dir).args(["lock", "CARGO", "--", "true"]).spawn().unwrap());
+        assert!(free.wait().success());
+        std::fs::remove_file(&upper).unwrap();
+        std::fs::hard_link(home.join(".resource-locks/cargo.lock"), &upper).unwrap();
+    }
+    let mut c = cli(home, dir);
+    c.env("COLLAB_MEMBER", "bob").args(["lock", "CARGO", "--", "sh", "-c", "echo bob >> turns"]).stderr(Stdio::null());
+    let mut bob = ChildGuard(c.spawn().unwrap());
+    let listed = until(|| Some(list(home, dir)).filter(|text| text.contains("\n  1. bob for ")));
+    let cargo = listed.split_once("cargo: held by ann").unwrap().1;
+    assert!(cargo.lines().nth(1).unwrap().starts_with("  1. bob for "), "{listed}");
+    let (mut cat, report) = queued(home, dir, "cat", 1);
+    owner.signal(libc::SIGKILL);
+    owner.wait();
+    assert!(bob.wait().success() && cat.wait().success());
+    assert_eq!(std::fs::read_to_string(dir.join("turns")).unwrap(), "bob\ncat\n");
+    let report = std::fs::read_to_string(report.path()).unwrap();
+    assert!(report.contains(". 1 command waits before this one.\n"), "{report}");
+}
+
+#[test]
+fn a_killed_waiter_leaves_a_record_that_blocks_nobody() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (home, dir) = (home.path(), dir.path());
+    let mut owner = long(home, dir, "ann");
+    until(|| list(home, dir).contains("held by ann").then_some(()));
+    let (mut bob, _) = queued(home, dir, "bob", 0);
+    let (mut cat, report) = queued(home, dir, "cat", 1);
+    // Stopped, `cat` cannot remove the record before the test sees it.
+    cat.signal(libc::SIGSTOP);
+    bob.signal(libc::SIGKILL);
+    bob.wait();
+    let listed = list(home, dir);
+    assert!(listed.contains("\n  1. cat for ") && !listed.contains("bob"), "{listed}");
+    assert_eq!(places(home).len(), 2, "the list removes nothing");
+    let odd = home.join(".resource-locks/cargo.odd.wait");
+    std::fs::write(&odd, "").unwrap();
+    cat.signal(libc::SIGCONT);
+    // A line reaches the file in parts: read it when its end is there.
+    let text = until(|| Some(std::fs::read_to_string(report.path()).unwrap()).filter(|text| text.matches('\n').count() == 2));
+    assert!(text.ends_with(").\n"), "{text}");
+    assert_eq!(places(home).len(), 2);
+    owner.signal(libc::SIGKILL);
+    owner.wait();
+    let released = Instant::now();
+    assert!(cat.wait().success());
+    assert!(released.elapsed() < Duration::from_secs(2), "{:?}", released.elapsed());
+    assert_eq!(places(home), [odd]);
+}
+
+#[test]
+fn a_suspended_waiter_lets_the_next_one_pass_and_keeps_its_place() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (home, dir) = (home.path(), dir.path());
+    let mut owner = long(home, dir, "ann");
+    until(|| list(home, dir).contains("held by ann").then_some(()));
+    let (mut bob, _) = queued(home, dir, "bob", 0);
+    let mut cat = ChildGuard(cli(home, dir).env("COLLAB_MEMBER", "cat").args(["lock", "cargo", "--", "sleep", "9"]).stderr(Stdio::null()).spawn().unwrap());
+    until(|| list(home, dir).contains("\n  2. cat for ").then_some(()));
+    bob.signal(libc::SIGSTOP);
+    owner.signal(libc::SIGKILL);
+    owner.wait();
+    let released = Instant::now();
+    let listed = until(|| Some(list(home, dir)).filter(|text| text.contains("held by cat")));
+    assert!(released.elapsed() < Duration::from_secs(5), "{:?}", released.elapsed());
+    // The holder is no longer a waiter.
+    assert!(listed.lines().count() == 2 && listed.contains("\n  1. bob for "), "{listed}");
+    bob.signal(libc::SIGCONT);
+    std::thread::sleep(Duration::from_millis(1200));
+    assert!(bob.0.try_wait().unwrap().is_none());
+    cat.signal(libc::SIGKILL);
+    cat.wait();
+    assert!(bob.wait().success());
+    assert_eq!(std::fs::read_to_string(dir.join("turns")).unwrap(), "bob\n");
+}
+
 #[test]
 fn an_unwritable_owner_record_does_not_prevent_locking() {
     let home = tempfile::tempdir().unwrap();

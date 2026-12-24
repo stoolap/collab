@@ -88,9 +88,10 @@ collab say @bob the build is green again
 collab read -n 50         # the latest messages, oldest first
 collab tasks              # the open and claimed tasks and polls
 collab lock build -- cargo build  # hold a named resource until the command ends
-collab locks              # list current holders under COLLAB_HOME (Linux/macOS)
+collab locks              # list current holders and waiters under COLLAB_HOME (Linux/macOS)
 ```
 
+Commands that wait for the same lock get it in the order of their arrival.
 Use a harness background job if lock wait plus work can exceed its foreground timeout.
 The lock ends when the executed command exits, even if it leaves children running.
 Commands that close or reuse the inherited lock descriptor can release the lock early and are not supported.
