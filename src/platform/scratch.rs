@@ -64,8 +64,6 @@ fn root_in(base: &Path, data: &Path) -> Result<PathBuf, String> {
 /// directory of this user's that no one else can open.
 #[cfg(unix)]
 fn own(base: &Path) -> Result<PathBuf, String> {
-    use std::os::unix::fs::MetadataExt;
-
     // SAFETY: getuid has no preconditions and cannot fail.
     let uid = unsafe { libc::getuid() };
     let top = base.join(format!("collab-{uid}"));
@@ -73,17 +71,55 @@ fn own(base: &Path) -> Result<PathBuf, String> {
         Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(format!("cannot make {}: {e}", top.display())),
         _ => {}
     }
-    let meta = fs::symlink_metadata(&top).map_err(|e| format!("cannot read {}: {e}", top.display()))?;
+    private(&top)?;
+    Ok(top)
+}
+
+/// Refuses `dir` unless it is a real directory of this user's that no one
+/// else can open.
+#[cfg(unix)]
+fn private(dir: &Path) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+
+    let meta = fs::symlink_metadata(dir).map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
     if !meta.is_dir() {
-        return Err(format!("{} is not a directory", top.display()));
+        return Err(format!("{} is not a directory", dir.display()));
     }
-    if meta.uid() != uid {
-        return Err(format!("{} belongs to another user", top.display()));
+    // SAFETY: getuid has no preconditions and cannot fail.
+    if meta.uid() != unsafe { libc::getuid() } {
+        return Err(format!("{} belongs to another user", dir.display()));
     }
     if meta.mode() & 0o077 != 0 {
-        return Err(format!("{} is open to other users", top.display()));
+        return Err(format!("{} is open to other users", dir.display()));
     }
-    Ok(top)
+    Ok(())
+}
+
+/// Where the group with data `data` keeps the archive of its compiled
+/// dependencies: on the disk, as it must outlive the memory disk that
+/// holds the builds. A COLLAB_HOME given (a test's) keeps it in that home.
+#[cfg(unix)]
+pub fn archive_dir(data: &Path) -> Result<PathBuf, String> {
+    let name = |p: Option<&Path>| p.and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let group = format!("{}-{}", name(data.parent()), name(Some(data)));
+    // a unit test's group keeps it in its own temporary directory
+    let base = if cfg!(test) {
+        data.to_owned()
+    } else if let Some(home) = std::env::var_os("COLLAB_HOME") {
+        PathBuf::from(home)
+    } else {
+        let cache = super::paths::account_home().ok_or("no home directory for ~/.cache")?.join(".cache");
+        super::paths::make_dir(&cache).map_err(|e| format!("cannot make {}: {e}", cache.display()))?;
+        cache
+    };
+    let dir = make_in(&base, &["collab", "target-archive", &group]).map_err(|e| e.to_string())?;
+    private(&dir)?;
+    Ok(dir)
+}
+
+#[cfg(not(unix))]
+pub fn archive_dir(_: &Path) -> Result<PathBuf, String> {
+    Err("not kept on this system".into())
 }
 
 #[cfg(not(unix))]

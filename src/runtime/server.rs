@@ -38,6 +38,8 @@ use crate::store::{self, Msg, NO_COMMIT_END, Refusal, SYSTEM, Session};
 
 mod builds;
 mod checks;
+#[allow(dead_code, reason = "a merge and a claim call it in the next commit")]
+mod deps_archive;
 mod merge;
 mod news;
 pub(crate) mod pr_flow;
