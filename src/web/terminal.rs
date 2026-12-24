@@ -10,6 +10,7 @@ use tern_sdk::Waker;
 use tern_sdk::term::Terminal;
 
 use super::wire::{self, BINARY, CLOSE, Frame};
+use crate::platform::socket;
 
 pub(super) const LIMIT: usize = 8 << 20;
 const MAX_ITEMS: usize = 1024;
@@ -47,31 +48,24 @@ pub(super) type Wake = Arc<dyn Fn() + Send + Sync>;
 /// out. The end comes after `STALL` with none, or soon after the peer closed.
 struct Progress<'a> {
     peer: &'a Peer,
-    stream: &'a mut TcpStream,
+    stream: &'a TcpStream,
     moved: Instant,
     end: Option<Instant>,
 }
 
 impl Write for Progress<'_> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        loop {
+        // The socket's write timeout is `IO_TICK`: a full socket asks this again.
+        let sent = socket::send(self.stream, bytes, || {
             let now = Instant::now();
             if self.end.is_none() {
                 let state = self.peer.lock();
                 self.end = state.closed.map(|_| state.drain_until.unwrap_or(now + REPLACED_WAIT));
             }
-            if now >= self.end.unwrap_or(self.moved + STALL) {
-                return Err(io::ErrorKind::TimedOut.into());
-            }
-            // The socket's write timeout is `IO_TICK`: a full socket returns here to look again.
-            match self.stream.write(bytes) {
-                Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {}
-                written => {
-                    self.moved = Instant::now();
-                    return written;
-                }
-            }
-        }
+            now < self.end.unwrap_or(self.moved + STALL)
+        });
+        self.moved = Instant::now();
+        sent
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -202,7 +196,7 @@ impl Peer {
     }
 
     /// Runs only on the network writer thread. The caller sets a socket write timeout.
-    pub fn write_to(&self, mut stream: TcpStream) {
+    pub fn write_to(&self, stream: TcpStream) {
         loop {
             let data = {
                 let state = self.lock();
@@ -212,14 +206,14 @@ impl Peer {
                     && (state.output.is_empty() || state.drain_until.is_none_or(|until| now >= until))
                 {
                     drop(state);
-                    let mut close = Progress { peer: self, stream: &mut stream, moved: now, end: Some(now + wire::IO_TICK) };
+                    let mut close = Progress { peer: self, stream: &stream, moved: now, end: Some(now + wire::IO_TICK) };
                     let _ = wire::write_frame(&mut close, CLOSE, &code.to_be_bytes());
                     break;
                 }
                 state.output.pop_front()
             };
             let Some(frame) = data else { continue };
-            let mut progress = Progress { peer: self, stream: &mut stream, moved: Instant::now(), end: None };
+            let mut progress = Progress { peer: self, stream: &stream, moved: Instant::now(), end: None };
             if wire::write_frame(&mut progress, frame.opcode, &frame.data).is_err() {
                 self.close(SLOW);
                 break;

@@ -31,6 +31,7 @@ pub mod scratch;
 pub mod search_path;
 #[cfg(unix)]
 pub mod shell_path;
+pub(crate) mod socket;
 pub(crate) mod standalone;
 #[cfg(unix)]
 pub mod terminal_command;
