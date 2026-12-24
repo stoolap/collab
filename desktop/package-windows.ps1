@@ -1,6 +1,13 @@
 # Build an unsigned local NSIS installer, not a release artifact.
 # Put @tauri-apps/cli 2.12.6 on PATH before running this script.
+param([string] $StageDirectory)
+
 $ErrorActionPreference = 'Stop'
+
+if ($StageDirectory) {
+    $StageDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($StageDirectory)
+    if (Test-Path -LiteralPath $StageDirectory) { throw 'The NSIS stage directory must not exist.' }
+}
 
 Push-Location -LiteralPath $PSScriptRoot
 $previousTarget = $env:CARGO_TARGET_DIR
@@ -13,6 +20,9 @@ try {
     $target = & rustc --print host-tuple
     if ($LASTEXITCODE -ne 0 -or $target -notlike '*-pc-windows-msvc') {
         throw 'Run this script with a native Windows MSVC Rust toolchain.'
+    }
+    if ($StageDirectory -and $target -notin 'x86_64-pc-windows-msvc', 'aarch64-pc-windows-msvc') {
+        throw 'The release stage supports only Windows x64 and ARM64.'
     }
     $env:CARGO_TARGET_DIR = Join-Path $PSScriptRoot 'target/windows'
     $messages = & cargo build --release --locked --target $target --bin collab-desktop --features packaged --message-format=json-render-diagnostics |
@@ -45,6 +55,7 @@ try {
         mainBinaryName = 'collab-desktop'
         bundle = @{
             active = $true
+            createUpdaterArtifacts = $false
             useLocalToolsDir = $true
             icon = @($icon)
             # The CLI's own folder goes on PATH. externalBin would put it beside the app.
@@ -58,6 +69,11 @@ try {
     [System.IO.File]::WriteAllText($config, $json)
     & tauri bundle --config $config --target $target --bundles nsis --ci --no-sign --no-binary-patching
     if ($LASTEXITCODE -ne 0) { throw 'Could not bundle the local NSIS installer.' }
+    if ($StageDirectory) {
+        $arch = if ($target -eq 'aarch64-pc-windows-msvc') { 'arm64' } else { 'x64' }
+        & "$PSScriptRoot/stage-windows-nsis.ps1" -Generated (Join-Path $release "nsis/$arch") `
+            -Desktop $app.executable -Cli $cli -Icon $icon -NoticeIcon $noticeIcon -Output $StageDirectory
+    }
 } finally {
     $env:CARGO_TARGET_DIR = $previousTarget
     $env:COLLAB_WEB_PACKAGE = $previousPage

@@ -16,6 +16,9 @@ sh tests/measure/check.sh
 cargo fmt --check
 cargo clippy -q --all-targets -- -D warnings
 node --test tests/window-theme.mjs tests/window-buttons.mjs tests/address-notice.mjs tests/page-requests.mjs tests/tab-tip.mjs tests/verify-update.mjs
+case $(uname -s) in
+    MINGW*|MSYS*) powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/windows-nsis-stage.ps1 ;;
+esac
 
 # The tests outside Windows start the CLI. Build it once here: tests that each run Cargo wait for each other past their limit.
 case $(uname -s) in
