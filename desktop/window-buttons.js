@@ -1,5 +1,5 @@
-// Minimize, Maximize and Close at the right end of the row. Only the Windows window has them: window-theme.js runs only there.
-if (window.collabWindowTheme) {
+// Minimize, Maximize and Close at the right end of the row. Only the Windows window has them: window-theme.js runs only there and sets this mark.
+if (window.collabWindowButtons) {
   const { invoke } = window.__TAURI_INTERNALS__;
   const root = document.documentElement;
   const maximize = /** @type {HTMLElement} */ (document.getElementById("maximize"));

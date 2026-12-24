@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 
-const script = readFileSync(new URL("../window-buttons.js", import.meta.url), "utf8");
+const read = name => readFileSync(new URL(`../${name}`, import.meta.url), "utf8");
 
 class Element extends EventTarget {
   dataset = {};
@@ -14,16 +14,17 @@ class Element extends EventTarget {
   closest() { return this.button ? this : null; }
 }
 
-function row({ windows = true } = {}) {
+/** The row page after the script that src/tabs.rs gives it on this system: none on Linux. */
+function row(system = "window-theme.js") {
   const calls = [];
   const root = new Element(), drag = new Element(), group = Object.assign(new Element(), { hidden: true });
   const [minimize, maximize, close] = [1, 2, 3].map(() => new Element(true));
   const parts = { "window-buttons": group, minimize, maximize, "close-window": close };
   const window = Object.assign(new EventTarget(), {
-    collabWindowTheme: windows,
     __TAURI_INTERNALS__: { invoke: async (command, args) => { calls.push(args ? `${command} ${args.button}` : command); } },
   });
-  runInNewContext(script, { window, console, Element, document: { documentElement: root, getElementById: id => parts[id] } });
+  const document = Object.assign(new EventTarget(), { documentElement: root, getElementById: id => parts[id] });
+  for (const name of [system, "window-buttons.js"]) if (name) runInNewContext(read(name), { window, console, Element, document });
   /** The pointer is over `target`, at this place on the screen. */
   const move = (target, screenX, screenY = 10) => {
     const event = Object.assign(new Event("pointermove"), { screenX, screenY });
@@ -36,7 +37,10 @@ function row({ windows = true } = {}) {
 const none = [false, false, false];
 
 test("only the Windows row has the buttons, and each asks for its own action", () => {
-  assert.equal(row({ windows: false }).group.hidden, true);
+  for (const system of ["macos-theme.js", null]) {
+    const { group, root, window } = row(system);
+    assert.deepEqual([group.hidden, root.dataset.windowControls, window.collabWindow], [true, undefined, undefined], system ?? "Linux");
+  }
   const { calls, root, group, minimize, maximize, close } = row();
   assert.deepEqual([group.hidden, root.dataset.windowControls], [false, "right"]);
   for (const button of [minimize, maximize, close]) {

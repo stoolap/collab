@@ -1,6 +1,8 @@
 // Windows draws the window's frame and its menu. They follow the page's theme choice, and `null` gives them back to the system.
 // theme-preference.js reads this mark: the page's color scheme query then reports the choice, not the system.
 window.collabWindowTheme = true;
+// window-buttons.js reads this one. The row draws the window's buttons only on Windows.
+window.collabWindowButtons = true;
 document.addEventListener("DOMContentLoaded", () => {
   const theme = window.collabTheme;
   if (!theme) return;

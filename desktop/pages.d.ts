@@ -109,6 +109,8 @@ interface Window {
   /** page-requests.js. `done` gets the app's answer. */
   __collabRequest(kind: PageRequestKind, address: string, done?: (open: boolean) => void): void;
   collabWindowTheme?: boolean;
+  /** window-theme.js, only in the Windows row. */
+  collabWindowButtons?: boolean;
   /** window-buttons.js on Windows. */
   collabWindow?(maximized: boolean, active: boolean): void;
   collabTheme?: { snapshot(): { choice: ThemeChoice }; subscribe(callback: () => void): void };
