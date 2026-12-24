@@ -17,9 +17,8 @@ const SHADOW: f64 = if cfg!(any(windows, target_os = "macos")) { 6.0 } else { 0.
 const ENABLED: bool = true;
 #[cfg(windows)]
 const ENABLED: bool = true;
-// Enable after the packaged focus, shadow and idle checks pass.
 #[cfg(target_os = "macos")]
-const ENABLED: bool = false;
+const ENABLED: bool = true;
 
 #[derive(Default)]
 pub(super) struct Shared {
