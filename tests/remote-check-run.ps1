@@ -1,11 +1,13 @@
 # Run by tests/remote-check.sh on Windows. Runs cargo fmt, clippy and nextest
-# in $Dir\src, each with its own wall-clock limit, under a home, temp and
-# cargo home inside $Dir. Writes $Dir\logs\STAGE.log and one line per stage
-# to $Dir\logs\stages: "STAGE EXIT SECONDS DEADLINE".
+# in $Dir\src, or desktop/check.sh with -Desktop, each with its own wall-clock
+# limit, under a home, temp and cargo home inside $Dir. Writes
+# $Dir\logs\STAGE.log and one line per stage to $Dir\logs\stages:
+# "STAGE EXIT SECONDS DEADLINE".
 param(
     [Parameter(Mandatory = $true)][string] $Dir,
     [Parameter(Mandatory = $true)][int] $FmtLimit,
-    [Parameter(Mandatory = $true)][int] $BuildLimit
+    [Parameter(Mandatory = $true)][int] $BuildLimit,
+    [switch] $Desktop
 )
 
 $ErrorActionPreference = 'Stop'
@@ -53,11 +55,11 @@ function Get-RunningTests {
 
 # On the limit, note the log length and the running tests, then stop the
 # whole process tree. What the stop makes nextest write goes after the mark.
-function Invoke-Stage([string] $Name, [int] $Limit, [string] $Arguments) {
+function Invoke-Stage([string] $Name, [int] $Limit, [string] $Arguments, [string] $Program = $cargo) {
     Write-Output ">>> $Name"
     $log = Join-Path $logs "$Name.log"
     $clock = [Diagnostics.Stopwatch]::StartNew()
-    $process = Start-Process -FilePath $cargo -ArgumentList $Arguments -WorkingDirectory $src -NoNewWindow -PassThru `
+    $process = Start-Process -FilePath $Program -ArgumentList $Arguments -WorkingDirectory $src -NoNewWindow -PassThru `
         -RedirectStandardOutput "$log.out" -RedirectStandardError "$log.err"
     $stagePid = Join-Path $Dir 'stage.pid'
     [IO.File]::WriteAllText($stagePid, "$($process.Id)")
@@ -98,7 +100,15 @@ function Invoke-Stage([string] $Name, [int] $Limit, [string] $Arguments) {
     }
 }
 
-Invoke-Stage 'fmt' $FmtLimit 'fmt --check'
-Invoke-Stage 'clippy' $BuildLimit 'clippy --locked -q --all-targets -- -D warnings'
-Invoke-Stage 'test' $BuildLimit "nextest run --config-file `"$nextestConfig`" --locked --no-fail-fast --color never --status-level pass --final-status-level none"
+if ($Desktop) {
+    # The Web dependencies come from npm. Their cache is in Git's /tmp, which is $env:TEMP: it goes with $Dir.
+    $env:COLLAB_WEB_DEPS_CACHED_ONLY = '0'
+    # bin\bash.exe adds Git's own tools to PATH, as the shell of a CI step does.
+    Invoke-Stage 'desktop' $BuildLimit 'desktop/check.sh --locked --no-fail-fast --color never --status-level pass --final-status-level none' `
+        'C:\Program Files\Git\bin\bash.exe'
+} else {
+    Invoke-Stage 'fmt' $FmtLimit 'fmt --check'
+    Invoke-Stage 'clippy' $BuildLimit 'clippy --locked -q --all-targets -- -D warnings'
+    Invoke-Stage 'test' $BuildLimit "nextest run --config-file `"$nextestConfig`" --locked --no-fail-fast --color never --status-level pass --final-status-level none"
+}
 Remove-Item -LiteralPath (Join-Path $Dir 'runner.pid')

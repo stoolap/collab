@@ -13,7 +13,7 @@ fi
 node tools/check-node.mjs
 
 # Keep this separate from older clients that prune under a single exclusive lock.
-cache=/tmp/collab-web-deps-$(id -u)
+cache=${COLLAB_WEB_DEPS_DIR:-/tmp/collab-web-deps-$(id -u)}
 if ! mkdir -m 700 "$cache" 2>/dev/null; then
     [ ! -L "$cache" ] && [ -d "$cache" ] && [ -O "$cache" ] || {
         echo "Cannot use web cache: $cache" >&2

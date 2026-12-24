@@ -194,7 +194,9 @@ To combine labeled PNGs for one review attachment, use FFmpeg with the
 tests/shots/compare.sh /tmp/review.png /tmp/before.png /tmp/after.png
 ```
 
-CI runs `cargo fmt`, nextest and clippy on Linux, macOS and Windows. It
+CI runs `cargo fmt`, nextest and clippy on Linux, macOS and Windows (job
+`check`), `desktop/check.sh` on the same three (job `desktop`) and
+`web/check.sh` on Linux (job `web`). It
 starts on each push to `main` and on each pull request; it has no manual
 start. A new push stops the older run of the same branch or pull request.
 
@@ -204,6 +206,8 @@ commit with vendored crates into a temporary directory, limits the time
 of each stage, brings the logs back and removes the directory. Its exit
 status is 0 when all passed, 1 when a stage failed and 2 when the check
 did not complete. It installs nothing and changes no settings there.
+With `--desktop` it runs `desktop/check.sh` instead; that needs Node.js
+on the machine and takes the locked Web packages from npm.
 
 `tests/remote-package.sh mac|win COMMIT OUT_DIR` builds a trial desktop
 package there and brings it back. It keeps one folder on the machine,

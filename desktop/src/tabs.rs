@@ -459,7 +459,7 @@ fn frame(page: &Webview, position: Position, size: Option<LogicalSize<f64>>) -> 
 }
 
 /// The frame that the page last got: GTK does not tell it.
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 pub(crate) fn framed(page: &Webview) -> (Position, LogicalSize<f64>) {
     page.state::<Tabs>().state().frames[page.label()]
 }

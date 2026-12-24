@@ -1,6 +1,6 @@
 # Collab Desktop
 
-Run `sh desktop/check.sh` from the repository root to check the desktop pages and Rust crate. If the locked Web dependencies are not cached, run `sh web/check.sh` first. The desktop check does not install them.
+Run `sh desktop/check.sh` from the repository root to check the desktop pages and Rust crate. If the locked Web dependencies are not cached, run `sh web/check.sh` first, or set `COLLAB_WEB_DEPS_CACHED_ONLY=0` so that the desktop check installs them. On Windows, run it in Git Bash.
 
 Page sources are in `desktop/pages/`. The build keeps their names at the root of the embedded Web package.
 
@@ -14,7 +14,7 @@ cargo nextest run --locked --manifest-path desktop/Cargo.toml
 sh desktop/package.sh /tmp/collab-desktop.deb
 ```
 
-The window tests need `Xvfb`. Each one starts its own display, so no window opens on your screen.
+The window tests need `Xvfb`. Each one starts its own display, so no window opens on your screen. The SSH tests need `/usr/sbin/sshd`; without it they pass and test nothing. On Ubuntu, `sudo apt install libgtk-3-dev libwebkit2gtk-4.1-dev openssh-server pkg-config xvfb` installs all of them.
 
 The unsigned local package adds **Collab** to your applications menu. It puts `collab-desktop` in `/usr/bin` and its private CLI in `/usr/lib/collab-desktop`. If `/usr/bin/collab` does not exist, the package links it to that CLI, so `collab` works in a new terminal.
 

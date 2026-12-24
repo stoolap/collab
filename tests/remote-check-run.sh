@@ -1,7 +1,7 @@
-# Run by tests/remote-check.sh on a Unix host, as `bash -s` with dir,
+# Run by tests/remote-check.sh on a Unix host, as `bash -s` with dir, desktop,
 # fmt_limit and build_limit set before this text. Runs cargo fmt, clippy and
-# nextest in $dir/src, each with its own wall-clock limit, under a home,
-# temp and cargo home inside $dir. Writes $dir/logs/STAGE.log and one line
+# nextest in $dir/src, or desktop/check.sh if $desktop is true, each with its
+# own wall-clock limit, under a home, temp and cargo home inside $dir. Writes $dir/logs/STAGE.log and one line
 # per stage to $dir/logs/stages: "STAGE EXIT SECONDS DEADLINE".
 # Keep it to bash 3.2: macOS runs this with /bin/bash.
 set -u
@@ -70,8 +70,15 @@ stage() {
     echo "$name $rc $((SECONDS - start)) $hit" >>"$dir/logs/stages"
 }
 
-stage fmt "$fmt_limit" cargo fmt --check
-stage clippy "$build_limit" cargo clippy --locked -q --all-targets -- -D warnings
-stage test "$build_limit" cargo nextest run --config-file "$dir/nextest.toml" --locked --no-fail-fast \
-    --color never --status-level pass --final-status-level none
+if "$desktop"; then
+    # The Web dependencies come from npm. The user's own cache of them stays as it is.
+    export COLLAB_WEB_DEPS_CACHED_ONLY=0 COLLAB_WEB_DEPS_DIR="$dir/web-deps"
+    stage desktop "$build_limit" sh desktop/check.sh --locked --no-fail-fast \
+        --color never --status-level pass --final-status-level none
+else
+    stage fmt "$fmt_limit" cargo fmt --check
+    stage clippy "$build_limit" cargo clippy --locked -q --all-targets -- -D warnings
+    stage test "$build_limit" cargo nextest run --config-file "$dir/nextest.toml" --locked --no-fail-fast \
+        --color never --status-level pass --final-status-level none
+fi
 rm -f "$dir/runner.pid"

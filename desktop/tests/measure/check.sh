@@ -8,6 +8,8 @@ find . -type f \( -name '*.mjs' -o -name '*.js' \) -exec sh -eu -c '
 find . -type f -name '*.sh' -exec sh -eu -c '
     for file do sh -n "$file"; done
 ' check-sh {} +
+# The Python scripts run only on Linux, and Windows often has no python3.
+case $(uname -s) in MINGW* | MSYS*) exit 0 ;; esac
 find . -type f -name '*.py' -exec python3 -c '
 import ast, sys, tokenize
 for path in sys.argv[1:]:

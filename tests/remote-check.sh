@@ -2,10 +2,12 @@
 # Check a commit on a Mac or Windows machine over SSH: cargo fmt, clippy and
 # nextest in one temporary directory there, each stage with a time limit.
 #
-#   tests/remote-check.sh mac|win SHA [--limit SECONDS]
+#   tests/remote-check.sh mac|win SHA [--desktop] [--limit SECONDS]
 #   tests/remote-check.sh --summarize DIR
 #
-# --limit bounds clippy and nextest each (default 1500 s); fmt has 120 s.
+# --desktop runs desktop/check.sh there instead, as the one stage "desktop".
+# --limit bounds clippy and nextest each (default 1500 s), or the desktop
+# stage; fmt has 120 s.
 # The first output line of the summary is "SHA · machine · stage · result ·
 # duration · cleanup". The exit status is 0 when every stage passed and the
 # remote directory is removed, 1 when a stage failed, 2 when the check did
@@ -17,6 +19,7 @@
 #
 # Limits: dependencies go vendored from the local cargo cache; no network,
 # install, sudo or settings change on the remote machine; debug builds only.
+# --desktop needs Node.js there and takes the locked Web packages from npm.
 # The remote directory is removed at the end, also after an error. A second
 # run on the same machine stops at once with the reason.
 set -euo pipefail
@@ -68,19 +71,20 @@ test_names() {
 # stage_results DIR: write DIR/details from DIR/logs and set $first (the
 # stage that names the summary) and $worst (the result of the whole run).
 stage_results() {
-    local d=$1 name line rc secs hit result
+    local d=$1 name line rc secs hit result stages='fmt clippy test'
     first=''
     worst=passed
     : >"$d/details"
-    for name in fmt clippy test; do
+    [ ! -e "$d/logs/desktop.log" ] || stages=desktop
+    for name in $stages; do
         line=$(grep "^$name " "$d/logs/stages" 2>/dev/null || true)
         if [ -z "$line" ]; then
             echo "$name: no result, see $d/run.log" >>"$d/details"
             result=incomplete
         else
             read -r _ rc secs hit <<<"$line"
-            if [ "$name" = test ] && [ "$rc" != 0 ]; then
-                test_names "$d/logs/test.log" "$hit" >"$d/tests"
+            if [[ $name = @(test|desktop) ]] && [ "$rc" != 0 ]; then
+                test_names "$d/logs/$name.log" "$hit" >"$d/tests"
                 if grep -q '^failed ' "$d/tests"; then result=failed
                 elif [ "$hit" = 1 ] || grep -q '^timed out ' "$d/tests"; then result='timed out'
                 else result=failed
@@ -90,7 +94,7 @@ stage_results() {
             else result=failed
             fi
             echo "$name: $result in ${secs}s" >>"$d/details"
-            if [ "$name" = test ] && [ -s "$d/tests" ]; then
+            if [[ $name = @(test|desktop) ]] && [ -s "$d/tests" ]; then
                 sed -e 's/^no result \(.*\)/  no result: \1 more tests/' -e 's/^timed out /  timed out: /' \
                     -e 's/^failed /  failed: /' "$d/tests" >>"$d/details"
             elif [ "$result" = failed ]; then
@@ -113,7 +117,7 @@ exit_status() {
 }
 
 usage() {
-    echo 'usage: tests/remote-check.sh mac|win SHA [--limit SECONDS]' >&2
+    echo 'usage: tests/remote-check.sh mac|win SHA [--desktop] [--limit SECONDS]' >&2
     echo '       tests/remote-check.sh --summarize DIR' >&2
     exit 2
 }
@@ -123,16 +127,23 @@ if [ "${1:-}" = --summarize ]; then
     cat "$2/details"
     exit "$(exit_status "$worst")"
 fi
-[ $# -eq 2 ] || [ $# -eq 4 ] || usage
+[ $# -ge 2 ] || usage
 host=$1
+commit=$2
+shift 2
 case $host in mac | win) ;; *) usage ;; esac
+desktop=false
+if [ "${1:-}" = --desktop ]; then
+    desktop=true
+    shift
+fi
 limit=1500
-if [ $# -eq 4 ]; then
-    [ "$3" = --limit ] && [[ $4 =~ ^[1-9][0-9]*$ ]] || usage
-    limit=$4
+if [ $# -ne 0 ]; then
+    [ $# -eq 2 ] && [ "$1" = --limit ] && [[ $2 =~ ^[1-9][0-9]*$ ]] || usage
+    limit=$2
 fi
 here=$(cd "$(dirname "$0")" && pwd)
-sha=$(git rev-parse --verify "$2^{commit}")
+sha=$(git rev-parse --verify "$commit^{commit}")
 short=${sha:0:8}
 base=${COLLAB_SCRATCH:-${TMPDIR:-/tmp}}
 mkdir -p "$base"
@@ -179,11 +190,12 @@ function Read-Pid(\$name, \$program) {
 }
 \$runner = Read-Pid 'runner.pid' 'powershell'
 if (\$runner) { Stop-Process -Id \$runner -Force -ErrorAction SilentlyContinue }
-\$stage = Read-Pid 'stage.pid' 'cargo'
+\$stage = Read-Pid 'stage.pid' '$("$desktop" && echo bash || echo cargo)'
 if (\$stage) { & \"\$env:SystemRoot\System32\taskkill.exe\" /PID \$stage /T /F *> \$null }
 & \$owned | ForEach-Object { Stop-Process -Id \$_.ProcessId -Force -ErrorAction SilentlyContinue }
 Start-Sleep -Seconds 1
-Remove-Item -LiteralPath \$dir -Recurse -Force -ErrorAction SilentlyContinue
+# Remove-Item stops at a path that is too long for it.
+cmd.exe /d /c rmdir /s /q \$dir
 \$left = (& \$owned).Count
 if (Test-Path -LiteralPath \$dir) { 'left: directory ' + \$dir }
 elseif (\$left) { 'left: ' + \$left + ' processes' }
@@ -237,7 +249,9 @@ report() {
 # Bundle the commit with vendored dependencies.
 mkdir "$stage_dir/src"
 git archive "$sha" | tar -xf - -C "$stage_dir/src"
-if ! (cd "$stage_dir/src" && CARGO_NET_OFFLINE=true cargo vendor --locked -q "$stage_dir/vendor" >/dev/null) \
+crate=$stage_dir/src
+if "$desktop"; then crate=$crate/desktop; fi
+if ! (cd "$crate" && CARGO_NET_OFFLINE=true cargo vendor --locked -q "$stage_dir/vendor" >/dev/null) \
     2>"$out/bundle.log"; then
     echo "bundle: cargo vendor failed, see $out/bundle.log" >"$out/details"
     report bundle incomplete
@@ -263,7 +277,8 @@ dir=${REMOTE_CHECK_TMP:-/tmp}/collab-check
 if ! mkdir -m 700 "$dir" 2>/dev/null; then
     echo "busy: $dir exists since $(ls -ld "$dir" | awk "{print \$6, \$7, \$8}"); another check runs, or a killed one left it"; exit
 fi
-echo "dir: $dir"') || lock='busy: ssh failed'
+# /tmp is a link on macOS, and Tauri refuses to restart a program behind one
+echo "dir: $(cd "$dir" && pwd -P)"') || lock='busy: ssh failed'
 fi
 lock=${lock##*$'\n'}
 case $lock in
@@ -282,9 +297,9 @@ fi
 
 if [ "$host" = win ]; then
     # The execution policy may refuse a script file: run its text instead.
-    on_host "& ([scriptblock]::Create([IO.File]::ReadAllText('$remote\\run.ps1'))) -Dir '$remote' -FmtLimit 120 -BuildLimit $limit" | tr -d '\r' | tee "$out/run.log" || true
+    on_host "& ([scriptblock]::Create([IO.File]::ReadAllText('$remote\\run.ps1'))) -Dir '$remote' -FmtLimit 120 -BuildLimit $limit$("$desktop" && echo ' -Desktop')" | tr -d '\r' | tee "$out/run.log" || true
 else
-    on_host "dir=$(printf '%q' "$remote") fmt_limit=120 build_limit=$limit
+    on_host "dir=$(printf '%q' "$remote") desktop=$desktop fmt_limit=120 build_limit=$limit
 $(cat "$stage_dir/run.sh")" | tee "$out/run.log" || true
 fi
 ssh "${ssh_opts[@]}" "$host" "tar -cf - -C \"$remote\" logs" | tar -xf - -C "$out" 2>/dev/null || true

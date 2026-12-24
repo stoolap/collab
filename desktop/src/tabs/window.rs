@@ -92,6 +92,7 @@ fn build(app: &AppHandle) -> tauri::Result<Window> {
         config.decorations = false;
     }
     let window = WindowBuilder::from_config(app, &config)?.build()?;
+    #[cfg_attr(target_os = "macos", expect(unused_variables, reason = "only Linux and Windows set up its keys here"))]
     let row = super::add_row(&window, &config)?;
     // Tauri gives a window without a title bar its top resize edge at this call, and not when a child page is added.
     #[cfg(windows)]
