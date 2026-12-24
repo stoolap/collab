@@ -1,0 +1,68 @@
+name: Windows signing rehearsal
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: powershell
+
+jobs:
+  discover:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Test the local signing inputs
+        run: |
+          ./release/windows/tests/totp.ps1
+          ./release/windows/tests/rehearsal.ps1
+      - name: Install the verified client
+        run: ./release/windows/install-simplysign.ps1
+      - name: Find the login controls without writing
+        run: ./release/windows/connect-simplysign.ps1 -Discover
+      - name: Close the client
+        if: always()
+        run: ./release/windows/disconnect-simplysign.ps1
+
+  sign:
+    needs: discover
+    runs-on: windows-2025
+    timeout-minutes: 15
+    environment: windows-signing
+    concurrency:
+      group: windows-signing
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Check the fixture and install the verified client
+        run: |
+          ./release/windows/rehearse-signing.ps1 -Operation Prepare
+          ./release/windows/install-simplysign.ps1
+      - name: Connect SimplySign
+        env:
+          CERTUM_ACCOUNT: ${{ secrets.CERTUM_ACCOUNT }}
+          CERTUM_TOTP_SEED: ${{ secrets.CERTUM_TOTP_SEED }}
+          WINDOWS_SIGNER_SHA256: ${{ vars.WINDOWS_SIGNER_SHA256 }}
+        run: ./release/windows/connect-simplysign.ps1
+      - name: Sign and verify the fixture
+        timeout-minutes: 2
+        env:
+          WINDOWS_SIGNER_SHA256: ${{ vars.WINDOWS_SIGNER_SHA256 }}
+        run: ./release/windows/rehearse-signing.ps1 -Operation Sign
+      - name: Confirm the signing session ended
+        if: always()
+        run: ./release/windows/disconnect-simplysign.ps1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: signed-windows-fixture
+          path: ${{ runner.temp }}/fixture.exe
+          if-no-files-found: error
+          retention-days: 1
