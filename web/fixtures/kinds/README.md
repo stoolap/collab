@@ -56,8 +56,7 @@ so two Left presses can enter the tray. Adjacent `k` entries can be grouped.
   Only an asking call in `scopes` look shows whole. The fixture splits the
   calls into runs with text lines, so each run folds on its own.
 - **`image`:** the blob arrives in a `b` message (its body is base64, not
-  JSON). The web replay does not take `b` yet, so the web test skips it
-  (task 1980).
+  JSON). The web replay does not take `b` yet, so the web test skips it.
 - **`el`:** an unknown tag gets an `error` event (`unknown el tag script`).
   The fixture sends `<script>` as text and forbidden attributes
   (`onclick`, `style` with `url()`) on an allowed tag. Its form holds a

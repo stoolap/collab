@@ -109,26 +109,26 @@ inspector. The command needs Node and `cargo nextest`. It serves on loopback,
 and does not start a live group. When it exits, it removes its work directory.
 After `SIGKILL`, the next web tool run removes the abandoned directory.
 
-**Collab screen comparison.** The Chromium corpus check (#2045) checks visible
+**Collab screen comparison.** The Chromium corpus check compares visible
 content and child order across 31 recordings, including open permission, plan,
 and question cards. It compares eight mouse and keyboard sequences with Tern.
-The final visual pass (#2064) uses the same recordings.
+The final visual pass uses the same recordings.
 
 Intentional differences:
 
 - Web panels use solid backgrounds for readability. The web theme supplies its
-  own colors, fonts, and surfaces; it does not copy Tern's glass effect (#26453).
+  own colors, fonts, and surfaces; it does not copy Tern's glass effect.
 - A non-modal side panel on a narrow web pane must leave the composer usable.
-  Tern can cover it with the panel. Modal panels still block the composer (#2066).
+  Tern can cover it with the panel. Modal panels still block the composer.
 
 Defects and reports from the recordings or live web view:
 
 | Scene | Difference and follow-up |
 | --- | --- |
-| Conversation | Reader width and dock layout were added in #2054; the system font scale is shared with the recording inspector (#2097). Uneven gaps and heavy borders around work and decision cards (#2057, #2061); long work labels and layout jumps around collapsed previews (#2072). Chromium tests cover keeping the last line visible as the dock grows, following with selected text, and returning to the end during a stream (#2051, #2074). Live message images load from `blob:` addresses under the live page's rule (#2080). |
-| Dock | Crowded status and permission rows, the task label alignment, and narrow queued text (#2057, #2062); composer growth and side-panel overlap (#2066). The task menu close path (#2065), missing Stop and Send buttons (#2070), and empty meter fills (#2071) were fixed. |
-| Panels | Panel, Help, and Tasks spacing and chart sizing (#2063). Notice overlap and the Spend member checkbox hitting the underlying Unread action were fixed in #2065. Spend chart values and order matched Tern after the animation settled. |
-| Both themes | Low-contrast text and inconsistent colors (#2081); web icons do not all match Tern's drawings (#2082). |
+| Conversation | Reader width and dock layout were added; the system font scale is shared with the recording inspector. Uneven gaps and heavy borders around work and decision cards; long work labels and layout jumps around collapsed previews. Chromium tests cover keeping the last line visible as the dock grows, following with selected text, and returning to the end during a stream. Live message images load from `blob:` addresses under the live page's rule. |
+| Dock | Crowded status and permission rows, the task label alignment, and narrow queued text; composer growth and side-panel overlap. The task menu close path, missing Stop and Send buttons, and empty meter fills were fixed. |
+| Panels | Panel, Help, and Tasks spacing and chart sizing. Notice overlap and the Spend member checkbox hitting the underlying Unread action were fixed. Spend chart values and order matched Tern after the animation settled. |
+| Both themes | Low-contrast text and inconsistent colors; web icons do not all match Tern's drawings. |
 
 Each family in `src/tsp/kinds/` gives its table of renderers, and the roles it
 draws or reads give theirs, from its own file: `layout.tsx` has `col`, `row`
@@ -360,8 +360,8 @@ Chromium.
 
 Not done yet, with the reason:
 - Zoom, pan, step to step, focus, fit, the overview strip, the span
-  categories and the Steps list (with a step's commands) come in task 2034:
-  the Tape shows only what works.
+  categories and the Steps list (with a step's commands): the Tape shows only
+  what works.
 - A file door opens nothing: the browser cannot open the pane's files.
 
 Renderers can call `useNodeValue(id, select)` at the top of their component to

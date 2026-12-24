@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Check a commit on Semih's Mac or Windows machine: cargo fmt, clippy and
+# Check a commit on a Mac or Windows machine over SSH: cargo fmt, clippy and
 # nextest in one temporary directory there, each stage with a time limit.
 #
 #   tests/remote-check.sh mac|win SHA [--limit SECONDS]

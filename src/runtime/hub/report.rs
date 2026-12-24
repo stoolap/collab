@@ -518,7 +518,7 @@ mod tests {
         assert_eq!(hub.dispatch_report(&wake, &agents, true).unwrap(), Some(0));
     }
 
-    /// A report turn that ends with no post (nothing new, #24032) spends the
+    /// A report turn that ends with no post (nothing new) spends the
     /// records: the same report is not asked again. A failed turn and a
     /// /stop-ped one keep them for the next report.
     #[test]

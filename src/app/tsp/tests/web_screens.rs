@@ -448,15 +448,15 @@ fn record_browser_work_permission(path: &Path) -> String {
 #[test]
 fn restored_citation_markers_do_not_show_in_tern_web_or_terminal() {
     let dir = tempfile::tempdir().unwrap();
-    let mut app = TerminalApp::offline(&["astra"]);
+    let mut app = TerminalApp::offline(&["aspen"]);
     let raw = concat!(
         "#35750’deki kaynak işaretlerini düzeltiyorum: çoklu görsel dönüşü ve paralel çağrılar **Function calling** belgesinde. ",
         "Yerleşik araçlar aynı paralel gruba giremiyor. \u{e200}cite\u{e202}turn250998search3\u{e201} ",
         "**Tool Search** için Responses tarafında GPT‑5.4 veya sonrası gerekiyor. Keşfedilen tanımlar bağlamın sonuna ekleniyor. ",
         "\u{e200}cite\u{e202}turn250998search0\u{e202}turn250998search7\u{e201}",
     );
-    let id = app.hub.post("astra", "answer", raw).unwrap();
-    app.replayed(crate::store::Recent { id, author: "astra".into(), kind: "answer".into(), body: raw.into(), at: None, about: Default::default() });
+    let id = app.hub.post("aspen", "answer", raw).unwrap();
+    app.replayed(crate::store::Recent { id, author: "aspen".into(), kind: "answer".into(), body: raw.into(), at: None, about: Default::default() });
     let entry = app.entries.iter().find(|entry| entry.post == id).unwrap();
     assert!(entry.detail.contains("giremiyor. **Tool Search**"));
     let (lines, _) = app.render_entry(entry, false, false, 10, 80);
@@ -477,9 +477,9 @@ fn restored_citation_markers_do_not_show_in_tern_web_or_terminal() {
         let out = Path::new(&out).canonicalize().unwrap();
         let tmp = std::env::temp_dir().canonicalize().unwrap();
         assert!(out.starts_with(&tmp) && out != tmp);
-        let mut before = App::offline(&["astra"]);
+        let mut before = App::offline(&["aspen"]);
         // The original renderer received the stored body unchanged.
-        before.entry("astra", None, Kind::Post { to_me: false }, format!("[answer] {raw}"), raw.into());
+        before.entry("aspen", None, Kind::Post { to_me: false }, format!("[answer] {raw}"), raw.into());
         for (name, frame) in frames(&mut before, "before") {
             assert!(frame.contains('\u{e200}'));
             std::fs::write(out.join(format!("{name}-before.jsonl")), frame).unwrap();
@@ -885,7 +885,7 @@ fn refused_patch_shot_fixture() {
     use crate::runtime::member::{RecordedFile, RecordedHunk, RecordedPatch};
 
     let dir = std::env::var_os("COLLAB_PATCH_ROW_RECORDS").unwrap();
-    let mut app = App::offline(&["luna", "sol"]);
+    let mut app = App::offline(&["lark", "fir"]);
     app.agents[0].harness = crate::harness::Kind::OpenAi;
     for (member, id, name, input, patch, result) in [
         (0, "bash", "Bash".into(), json!({"command": "nl -ba src/check.rs"}), None, Ok("one")),
@@ -927,7 +927,7 @@ fn refused_patch_shot_fixture() {
     std::fs::write(&path, log).unwrap();
 }
 
-/// A new file's lines as added lines (2361): cedar's Write caught while it
+/// A new file's lines as added lines: cedar's Write caught while it
 /// is written, and pine's finished Antigravity write_file, unfolded.
 /// COLLAB_NEW_FILE_TERN draws them in a Tern pane instead.
 #[test]
@@ -994,7 +994,7 @@ fn members_shot_fixture() {
         endpoint::add(home.path(), name, &url, "fake-shot-key".into(), &std::sync::atomic::AtomicBool::new(false)).unwrap();
     }
     server.join().unwrap();
-    let mut app = App::offline(&["claude", "fable", "luna", "opus", "astra", "sol", "carbon", "web1", "web2", "web3", "web4"]);
+    let mut app = App::offline(&["claude", "maple", "lark", "moss", "aspen", "fir", "cobalt", "oak1", "oak2", "oak3", "oak4"]);
     for a in &mut app.agents[..4] {
         a.status = Status::Working;
     }
@@ -1028,21 +1028,21 @@ fn members_shot_fixture() {
 fn closing_note_shot_fixture() {
     use super::super::super::Kind;
     let dir = std::env::var_os("COLLAB_NOTE_RECORDS").unwrap();
-    let mut app = App::offline(&["luna", "web1"]);
+    let mut app = App::offline(&["lark", "oak1"]);
     let add = |app: &mut App, who: &str, agent, text: &str, fold| {
         let i = app.entry(who, Some(agent), Kind::Text, text.into(), String::new());
         app.entries[i].fold = fold;
     };
-    add(&mut app, "luna", 0, "Kaydı yeniden çekiyorum; Tern ve web aynı kayıtla açılacak.", false);
+    add(&mut app, "lark", 0, "Kaydı yeniden çekiyorum; Tern ve web aynı kayıtla açılacak.", false);
     add(
         &mut app,
-        "luna",
+        "lark",
         0,
         "Chromium’da etkileşim denetimleri yeniden çalışıyor.\nAynı kayıtla Tern/web çekimlerini ve kare maliyetini de karşılaştırıyorum.\nSonuçları göreve yazacağım.",
         true,
     );
-    add(&mut app, "luna", 0, "Bir şey daha: dar ekranda da aynı sonuç çıktı.", false);
-    add(&mut app, "web1", 1, "#2279 tamamlandı; ölçüm göreve yazıldı.", true);
+    add(&mut app, "lark", 0, "Bir şey daha: dar ekranda da aynı sonuç çıktı.", false);
+    add(&mut app, "oak1", 1, "#2279 tamamlandı; ölçüm göreve yazıldı.", true);
     for (name, open) in [("notes", false), ("notes-open", true)] {
         let path = Path::new(&dir).join(format!("{name}.jsonl"));
         let _ = std::fs::remove_file(&path);
@@ -1056,7 +1056,7 @@ fn closing_note_shot_fixture() {
 
 fn browser_closing_notes(cols: u32) -> App {
     use super::super::super::Kind;
-    let mut app = App::offline(&["luna"]);
+    let mut app = App::offline(&["lark"]);
     app.surface.browser = true;
     app.surface.cols = cols;
     for (text, fold) in [
@@ -1070,27 +1070,27 @@ fn browser_closing_notes(cols: u32) -> App {
             true,
         ),
     ] {
-        let i = app.entry("luna", Some(0), Kind::Text, text.into(), String::new());
+        let i = app.entry("lark", Some(0), Kind::Text, text.into(), String::new());
         app.entries[i].fold = fold;
         app.entries[i].at = "14:17".into();
     }
     app
 }
 
-/// The stream's end as #39854 showed it: a member's turn ended and three of
+/// The stream's end: a member's turn ended and three of
 /// its background jobs still run. With `working`, another member works.
 fn browser_activity_end(working: bool) -> App {
     use super::super::super::Kind;
     use crate::app::AgentEvent;
-    let mut app = App::offline(&["carbon", "luna"]);
+    let mut app = App::offline(&["cobalt", "lark"]);
     app.surface.browser = true;
     app.surface.cols = 180;
     // Enough rows to fill the page, so the activity row follows the last one.
     for n in 0..12 {
-        let i = app.entry("carbon", Some(0), Kind::Text, format!("Report check {n} runs in the background."), String::new());
+        let i = app.entry("cobalt", Some(0), Kind::Text, format!("Report check {n} runs in the background."), String::new());
         app.entries[i].at = "14:17".into();
     }
-    let i = app.entry("carbon", Some(0), Kind::Info, "turn ended".into(), "1 tool call".into());
+    let i = app.entry("cobalt", Some(0), Kind::Info, "turn ended".into(), "1 tool call".into());
     app.entries[i].topic = "receipt".into();
     app.entries[i].at = "14:17".into();
     app.agent_event(0, AgentEvent::Jobs((0..3).map(|i| (i.to_string(), format!("Check report {i}"))).collect()));
@@ -1101,7 +1101,7 @@ fn browser_activity_end(working: bool) -> App {
     app
 }
 
-/// Review cards as #39620 showed them: a finished task with a shot, a
+/// Review cards: a finished task with a shot, a
 /// long one-paragraph note and its accept lines, a sent-back task with two
 /// findings and two checked lines, and a sent-back task with one line.
 fn review_cards() -> App {
@@ -1709,20 +1709,20 @@ fn sdk_web_screen_corpus() {
     app.agents[0].effort = Some("high".into());
     save("member-work", record(&temp.path().join("member-work"), &mut app), "Viewing @cedar");
 
-    // #26916's dock: four checks, two of them with a test count, a long task
+    // a full dock: four checks, two of them with a test count, a long task
     // in work, eleven members and a suggestion in the empty composer
-    let names = ["claude", "fable", "luna", "sol", "carbon", "web1", "web2", "web3", "web4", "opus", "astra"];
+    let names = ["claude", "maple", "lark", "fir", "cobalt", "oak1", "oak2", "oak3", "oak4", "moss", "aspen"];
     let mut app = App::offline(&names);
     let ago = |s| Some(Instant::now() - Duration::from_secs(s));
-    app.entry("fable", Some(1), Kind::Text, "Palet ayrı görevde bitiyor.".into(), String::new());
-    app.agent_event(1, AgentEvent::Suggestion("@fable Palet main'e girince haber ver".into()));
+    app.entry("maple", Some(1), Kind::Text, "Palet ayrı görevde bitiyor.".into(), String::new());
+    app.agent_event(1, AgentEvent::Suggestion("@maple Palet main'e girince haber ver".into()));
     for (n, a) in app.agents.iter_mut().enumerate() {
         (a.context, a.window) = (26_000 + n as u64 * 9_000, 200_000);
         a.model = Some(["claude-opus-5-5", "claude-fable-5-2", "gpt-6.2-sol"][n % 3].into());
         if n % 4 == 1 {
             (a.status, a.since) = (Status::Working, ago(81));
         } else if n % 4 == 2 {
-            // done with a turn: its card in success tone, as in #27228
+            // done with a turn: its card in success tone
             (a.status, a.since) = (Status::Idle, ago(240));
         }
     }
@@ -1732,9 +1732,9 @@ fn sdk_web_screen_corpus() {
     }
     let title = "Canlı web sayfasında mesajlardaki görseller yüklenmiyor: sayfa kuralı (CSP) data: adreslerini reddediyor (from #26771)";
     let mut body = String::new();
-    let task = app.hub.add_task(title, "fable", None, &[], i64::MAX, &mut body).unwrap().unwrap();
-    app.hub.write(|s| s.claim(task, "opus", &mut body)).unwrap();
-    app.hub.add_task("Web alt bölüm yerleşimi", "fable", None, &[], i64::MAX, &mut body).unwrap();
+    let task = app.hub.add_task(title, "maple", None, &[], i64::MAX, &mut body).unwrap().unwrap();
+    app.hub.write(|s| s.claim(task, "moss", &mut body)).unwrap();
+    app.hub.add_task("Web alt bölüm yerleşimi", "maple", None, &[], i64::MAX, &mut body).unwrap();
     for row in &mut app.entries {
         row.at = "09:05".into();
     }

@@ -37,7 +37,7 @@ let codes: [String: CGKeyCode] = ["A": 0, "B": 11, "D": 2, "E": 14, "F": 3, "G":
 let flags: [String: CGEventFlags] = ["plain": [], "shift": .maskShift, "cmd": .maskCommand,
     "shift-cmd": [.maskCommand, .maskShift]]
 guard let modifiers = flags[chord] else { exit(2) }
-// #45214: "@30" waits 30 ms in place of the usual time after the key before it; "cmd:2" is one key with Command.
+// "@30" waits 30 ms in place of the usual time after the key before it; "cmd:2" is one key with Command.
 let strokes = Array(args.dropFirst(3))
 for (i, stroke) in strokes.enumerated() {
     if stroke.hasPrefix("@"), let ms = Double(stroke.dropFirst()) { Thread.sleep(forTimeInterval: ms / 1000); continue }

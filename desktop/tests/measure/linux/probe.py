@@ -1,4 +1,4 @@
-"""Adapt #3391's Linux trial to the unchanged release packages via AT-SPI and X11."""
+"""Run the Linux trial on the unchanged release packages via AT-SPI and X11."""
 import os
 from pathlib import Path
 import re

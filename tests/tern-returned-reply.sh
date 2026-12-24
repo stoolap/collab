@@ -1,7 +1,7 @@
 #!/bin/sh
 # A question to the person comes while Tern shows another tab. Back on
 # collab's tab, the conversation is open and two typed letters land in its
-# reply, the main editor empty (#26518). Requires tern, cargo-nextest and jq.
+# reply, the main editor empty. Requires tern, cargo-nextest and jq.
 set -eu
 cd "$(dirname "$0")/.."
 bin=${1:-$(cargo nextest list --locked --lib --list-type binaries-only --message-format json | jq -er '."rust-binaries"[]."binary-path"')}

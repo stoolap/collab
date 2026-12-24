@@ -518,7 +518,7 @@ mod tests {
     }
 
     /// The web library's test page loads images under the live page's rule,
-    /// so a browser check there sees what this page refuses (#26771).
+    /// so a browser check there sees what this page refuses.
     #[test]
     fn the_test_page_loads_images_under_the_live_rule() {
         let mut head = Vec::new();

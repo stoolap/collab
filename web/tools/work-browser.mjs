@@ -770,12 +770,12 @@ export async function verifyWorkPermission({ evaluate, send, corpus, shots, capt
   console.log("Chromium: a recorded permission marks only its tool row, stays visible, and clears after allow or withdrawal");
 }
 
-// The task list as Tern draws it (#28765): a title on one line with its count at the end, the items under the
+// The task list as Tern draws it: a title on one line with its count at the end, the items under the
 // title, each mark centred on its text; no list scrolls sideways, in the Tasks panel or in the open pill.
 export async function verifyTaskList({ evaluate, send }) {
   const item = (id, status, text, note) => ({ id, status, text, ...(note ? { note } : {}) });
   const phases = [
-    { id: "a", title: "task 2183 · @sol · Two tests that fail under load stop the merge: `a_side_question_running_at_close_ends_with_its_processes`", collapsed: false, items: [
+    { id: "a", title: "task 2183 · @fir · Two tests that fail under load stop the merge: `a_side_question_running_at_close_ends_with_its_processes`", collapsed: false, items: [
       item("p", "pending", "2190 · Reproduce the timing race in the OpenAI same-turn notice test on its own (from #28458)"),
       item("r", "active", "2188 · Run the joint project check of both fixes and record the counts"),
       item("d", "done", "2186 · Order the notice test by end events, not times", "requests 63 · tokens_cached 7607042 · tokens_input 7711038")] },

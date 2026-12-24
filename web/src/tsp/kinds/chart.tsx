@@ -275,7 +275,7 @@ function Chart({ node: { props: p }, attrs }: NodeView) {
   </div>;
 }
 
-// Not done: `scatter` (no recorded screen sends one; its points, frontier, axes and labels wait for task 1984
+// Not done: `scatter` (no recorded screen sends one; its points, frontier, axes and labels wait
 // with the other unused kinds). A scatter chart draws only its summary, and its props stay unclaimed.
 export const chart = {
   chart: { View: Chart, props: ["kind", "size", "token", "summary", "series", "labels", "unit", "last", "min", "max", "marks", "total", "caption", "cells", "tips", "rows", "cols"] },

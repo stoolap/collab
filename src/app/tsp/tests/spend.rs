@@ -466,15 +466,15 @@ fn antigravity_spend_isolates_platforms_and_omits_empty_tokens() {
 #[test]
 #[ignore]
 fn spend_token_rows_shot() {
-    let mut app = TerminalApp::offline(&["carbon", "astra"]);
+    let mut app = TerminalApp::offline(&["cobalt", "aspen"]);
     app.tern = true;
-    let [carbon, astra] = &mut app.agents[..] else { unreachable!() };
-    carbon.harness = crate::harness::Kind::Antigravity;
-    carbon.tokens = [0, 8_500_000, 7_900_000, 49_000];
-    astra.harness = crate::harness::Kind::OpenAi;
-    astra.model = Some("openai/gpt-6.2-astra".into());
-    (astra.context, astra.window) = (132_900, 272_000);
-    astra.tokens = [41, 2_400_000, 2_100_000, 38_000];
+    let [cobalt, aspen] = &mut app.agents[..] else { unreachable!() };
+    cobalt.harness = crate::harness::Kind::Antigravity;
+    cobalt.tokens = [0, 8_500_000, 7_900_000, 49_000];
+    aspen.harness = crate::harness::Kind::OpenAi;
+    aspen.model = Some("openai/gpt-6.2-astra".into());
+    (aspen.context, aspen.window) = (132_900, 272_000);
+    aspen.tokens = [41, 2_400_000, 2_100_000, 38_000];
     app.panel = Some((Panel::Spend, 0));
     if let Some(i) = std::env::var("OPEN").ok().and_then(|n| n.parse().ok()) {
         app.on_msg(Msg::SpendDetail(i));
@@ -606,7 +606,7 @@ fn mixed_spend_frame() {
         responses::{ApiLimit, ApiLimits},
     };
     use std::sync::atomic::Ordering::Relaxed;
-    let mut app = App::offline(&["claude", "fable", "astra", "luna", "sol"]);
+    let mut app = App::offline(&["claude", "maple", "aspen", "lark", "pine"]);
     for a in &mut app.agents[2..] {
         a.harness = crate::harness::Kind::OpenAi;
         a.model = Some("openai/gpt-6.2-sol".into());
@@ -619,7 +619,7 @@ fn mixed_spend_frame() {
         requests: ApiLimit { limit: Some(5000), remaining: Some(4999), reset: Some(Duration::from_millis(12)) },
         ..ApiLimits::default()
     };
-    for name in ["astra", "luna", "sol"] {
+    for name in ["aspen", "lark", "pine"] {
         ledger.record(
             name,
             Total {
@@ -1195,7 +1195,7 @@ fn the_context_picker_says_a_member_in_a_turn_answers_after_it() {
     let picker = app.context_picker().to_json().to_string();
     assert!(picker.contains("? of 1m tokens; its table") && !picker.contains("\"0 of"), "{picker}");
     app.agents[0].context = 40_000;
-    // its close and count are Tern's own: its esc key, Done on phones (1692)
+    // its close and count are Tern's own: its esc key, Done on phones
     assert!(picker.contains(r#""role":"collab.context""#) && !SHEET.contains(".pk-esc::before") && !SHEET.contains("\n.pk-count {"), "{picker}");
     // a saved table shows at once, its messages at the count now
     let row = |c: &str, n: u64, s: f64| (c.to_owned(), n, s);

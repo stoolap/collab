@@ -21,8 +21,8 @@ description also covers that exact role.
 | --- | --- |
 | `omp` | `session` is surface metadata. `app.screen` uses the full overlay's `size` and `modal` attributes. `editor` uses the composer part and tray rules. `thinking` uses the thought part. `notice.info` and `recap` use their row alignment, gap, icon and text props. |
 | `omp.fleet.receipt` | The receipt, `head`, `acts`, `line` and `meta` have layout in `work.css`. `name` and `verb` are plain text within the wrapping head; they need no individual layout rule. `turn-receipt.jsonl` exercises this structure. |
-| `omp.hud` | `activity`, `progress`, `status` and `todo` belong to #2087. `jobs`, `job`, `job.dot`, `job.hook`, `job.more` and `job.time` have job list rules. `job.name` and `job.tail` use the node's grow, shrink and truncation props. |
-| `omp.working`, `omp.queue` | Both roles and `working.label`, `working.sep`, `queue.count` and `queue.item` belong to #2087. |
+| `omp.hud` | `activity`, `progress`, `status` and `todo` are rows of the dock. `jobs`, `job`, `job.dot`, `job.hook`, `job.more` and `job.time` have job list rules. `job.name` and `job.tail` use the node's grow, shrink and truncation props. |
+| `omp.working`, `omp.queue` | Both roles and `working.label`, `working.sep`, `queue.count` and `queue.item` are rows of the dock. |
 | `omp.shell.history` | A column keeps the person's tool card outside the work group. |
 | `omp.composer` | `agent` is a label used by the focus row and as a name source for the tray. `bar`, `exit`, `extras`, `focus`, `send` and `stop` have part or renderer hooks. `to`, `to.doing` and `to.name` have target chip rules. |
 | `omp.autocomplete`, `omp.select` | The suggestion sheet has a wider caret-anchored card. The inner list owns its selection, keys, and scrolling. |

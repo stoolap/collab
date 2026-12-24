@@ -279,7 +279,7 @@ test("family and connection CSS use theme measures", () => {
   ]);
 });
 
-// Semih #34140: one neutral line colour, the composer's border (--theme-line). A border, an outline,
+// One neutral line colour, the composer's border (--theme-line). A border, an outline,
 // a ring or separator drawn as a shadow, and a 1 px line drawn as a background take it or an ink with
 // a meaning (accent, state, member); never a neutral ink of their own.
 const neutralInk = /var\(--(?:theme-border|theme-text|theme-muted|theme-faint|t[1-4]|cb-t3|outline|l\d|cb-l1|cb-ring|border)\)|#[\da-f]{3,8}\b|\b(?:rgba?|hsla?)\(/i;

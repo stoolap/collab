@@ -1743,7 +1743,7 @@ fn spend_and_members_keep_api_estimates_and_limits_away_from_plan_usage() {
 
 #[test]
 fn spend_sorts_all_members_and_the_arrow_keys_open_their_counts() {
-    let mut app = App::offline(&["astra", "sol", "opus", "claude", "luna", "fable"]);
+    let mut app = App::offline(&["aspen", "pine", "moss", "claude", "lark", "maple"]);
     for (i, a) in app.agents.iter_mut().enumerate() {
         a.harness = if matches!(i, 0 | 1 | 4) { harness::Kind::OpenAi } else { harness::Kind::Claude };
     }
@@ -1756,7 +1756,7 @@ fn spend_sorts_all_members_and_the_arrow_keys_open_their_counts() {
     app.agents[0].tokens = [284, 23_700_000, 22_200_000, 26_000];
     app.agents[3].tokens = [2, 100, 50, 20];
     let names: Vec<_> = app.spend_members().iter().map(|(_, a)| a.name.as_str()).collect();
-    assert_eq!(names, ["claude", "fable", "opus", "astra", "luna", "sol"]);
+    assert_eq!(names, ["claude", "maple", "moss", "aspen", "lark", "pine"]);
     assert_eq!(spend_context(&app.agents[2]), "context unknown");
     assert_eq!(spend_context(&app.agents[4]), "compacted · 500k tokens");
     assert_eq!(app.spend_member_value(&app.agents[0]), "ChatGPT plan");

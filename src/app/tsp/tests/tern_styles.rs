@@ -122,14 +122,14 @@ fn tern_classes(sheet: &str) -> (usize, usize) {
     (fragile, stable)
 }
 
-/// Keep to Tern's stable hooks (1692). #34244 permits only the rule that
+/// Keep to Tern's stable hooks. One rule is exempt: it
 /// moves the small corner beside the avatar: Tern has no stable hook for it.
 #[test]
 fn collab_css_writes_no_new_rule_on_tern_s_inner_classes() {
     let avatar_corner =
         ".sf-message:not(.cb-message)[data-variant='bubble'][data-side='start'].has-av:not(.continued) > .sf-msg-body { border-radius: 6px 18px 18px; }";
-    assert!(SHEET.contains(avatar_corner), "only the avatar corner rule is exempt (#34244)");
-    assert_eq!(tern_classes(SHEET), (1, 13), "a rule on a Tern class came or went: lower the count when one goes (1692)");
+    assert!(SHEET.contains(avatar_corner), "only the avatar corner rule is exempt");
+    assert_eq!(tern_classes(SHEET), (1, 13), "a rule on a Tern class came or went: lower the count when one goes");
     // a rule on an inner part counts, as one on a stable hook alone does
     assert_eq!(tern_classes(".sf-tray-card[data-role='a.b'] { top: 0; }\n.sf-message[data-side='end'] { top: 0; }\n"), (1, 1));
     assert_eq!(tern_classes("@media (x) { .sf-tool .sf-tool-head { top: 0; } }\n[data-role='omp.tray.tail'] { top: 0; }\n"), (1, 0));

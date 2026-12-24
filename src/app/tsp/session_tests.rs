@@ -236,7 +236,7 @@ fn hidden_tern_session_skips_rendering_and_catches_up_when_shown() {
     assert!(output[1].contains("omp.tray.card"));
     assert!(output[1].contains(&format!(r#""id":"{EDITOR}","k":"editor""#)));
     // Ctrl+G is the person's key: only a shown window takes it, so it draws
-    // what came while hidden (#22748); the next `visible:false` hides again
+    // what came while hidden; the next `visible:false` hides again
     let frames: Vec<_> = output.iter().map(|writes| writes.contains("\x1b_tsp;f;")).collect();
     assert_eq!(frames[2..], [false, false, false, false, true, false, true, false]);
     assert!(output[6].contains("draft while hidden"));
@@ -269,7 +269,7 @@ fn hidden_question(id: i64, author: &str, body: &str) -> Ev {
 }
 
 /// Tern may bring a pane to the middle without reporting `visible:true`.
-/// Its first frame there must already show the conversation (#22969).
+/// Its first frame there must already show the conversation.
 #[test]
 fn a_hidden_message_is_drawn_before_the_pane_is_shown() {
     use serde_json::json;
@@ -293,7 +293,7 @@ fn a_hidden_message_is_drawn_before_the_pane_is_shown() {
         let message = app.entries.iter().rposition(|e| e.kind == (Kind::Post { to_me: true })).unwrap();
         assert!(output[2].contains("layer.inbox") && output[2].contains("which way?"), "{}", output[2]);
         assert!(output.iter().any(|writes| writes.contains("7501;state=blocked:kind=question")));
-        // The opened reply has the keys, once Tern has drawn it (#26518).
+        // The opened reply has the keys, once Tern has drawn it.
         let focus = format!(r#"["focus","{REPLY}"]"#);
         let all = output.concat();
         assert_eq!(all.matches(&focus).count(), usize::from(ack || visible), "{all}");
@@ -314,7 +314,7 @@ fn a_hidden_message_is_drawn_before_the_pane_is_shown() {
     }
 }
 
-/// A click in the project check's command asks Tern for the keys (#27492):
+/// A click in the project check's command asks Tern for the keys:
 /// collab gives them, and typing, a paste, Cmd+A and Esc go to the
 /// command, not to the group's draft; Esc closes the card only, and the
 /// main editor has the keys again.
@@ -394,7 +394,7 @@ fn a_click_in_a_reply_takes_the_keys_from_the_check_command() {
 
 /// Back on the pane, the keys Tern still sends to the main editor before
 /// it moves the caret go into the reply that opened itself, in order; the
-/// main editor's Enter sends nothing to the group (#26533).
+/// main editor's Enter sends nothing to the group.
 #[test]
 fn keys_to_the_main_editor_go_into_the_reply_that_opened_itself() {
     use serde_json::json;
@@ -533,7 +533,7 @@ fn undo_and_redo_from_a_page_and_from_tern() {
 }
 
 /// A question to the person comes 5 s in, while tests/tern-returned-reply.sh
-/// shows another tab; back on this one, its reply has the keys (#26518).
+/// shows another tab; back on this one, its reply has the keys.
 /// The project check card open on an empty command over a draft of the
 /// person's own, for tests/tern-check-field.sh.
 #[test]
@@ -700,7 +700,7 @@ fn a_recap_can_trim_the_stream_before_the_hidden_conversation_is_drawn() {
     assert_eq!(app.unread.iter().map(|&i| app.entries[i].post).collect::<Vec<_>>(), [1]);
 }
 
-/// Semih's freeze at 18:00:39 (#22748): Tern had said the surface was
+/// A freeze seen in use: Tern had said the surface was
 /// hidden and sent no `visible:true`, then a click came. Only a shown
 /// window takes a key or a click, so it is drawn, with what came while
 /// hidden; a later `visible:false` hides it again.

@@ -6,7 +6,7 @@ import { withScene } from "./today-browser.mjs";
 const frames = recording => Array.from(recording.toString().matchAll(/\x1b_tsp;f;([^\x1b]+)\x1b\\/g), match => JSON.parse(match[1]));
 const escapeKey = packet => packet === "\x1b" || packet === "\x1b[27u";
 
-// Where the keys go when a surface closes (task 2596): a pointer opener leaves them with the composer,
+// Where the keys go when a surface closes: a pointer opener leaves them with the composer,
 // a keyboard opener takes them back, and a surface opened from the composer gives them back to it.
 export async function verifyFocusReturn(base, browser, corpus, shots) {
   await mkdir(shots, { recursive: true });

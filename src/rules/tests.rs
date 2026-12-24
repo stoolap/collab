@@ -270,27 +270,27 @@ fn known_reads_pass_in_a_protected_directory() {
     assert!(why.contains("Command 2 (rm)") && !why.contains("%e s"), "{why}");
     // the recorded member loop: its label holds the variable inside a word
     for command in [
-        "for m in sol opus; do echo \"== $m\"; git -C $m log --oneline main..HEAD | head; git -C $m status --short | head -20; done",
-        "for m in sol opus; do echo \"== ${m} ==\"; cat ../$m/Cargo.toml; done",
+        "for m in fir moss; do echo \"== $m\"; git -C $m log --oneline main..HEAD | head; git -C $m status --short | head -20; done",
+        "for m in fir moss; do echo \"== ${m} ==\"; cat ../$m/Cargo.toml; done",
     ] {
         assert!(check(&format!("cd .. && {command}")).is_none(), "{command}");
     }
     for command in [
-        "for m in sol opus; do echo \"$m $(rm x)\"; done",
-        "for m in sol opus; do echo \"$m $HOME\"; done",
-        "for m in sol opus; do cat \"$mx\"; done",
-        "for m in sol opus; do echo \"== $m\"; rm $m/x; done",
-        "for m in sol opus; do echo \"== $m\" > $m.log; done",
-        "for m in sol opus; do cat $m/*.rs; done",
+        "for m in fir moss; do echo \"$m $(rm x)\"; done",
+        "for m in fir moss; do echo \"$m $HOME\"; done",
+        "for m in fir moss; do cat \"$mx\"; done",
+        "for m in fir moss; do echo \"== $m\"; rm $m/x; done",
+        "for m in fir moss; do echo \"== $m\" > $m.log; done",
+        "for m in fir moss; do cat $m/*.rs; done",
         // an item makes no option: -r would read past what recursive saw
         "for m in r n; do grep -$m key ..; done",
         "for m in recursive count; do grep --$m key ..; done",
         // an item in a program's text makes it write: checked as written
-        "for m in sol opus; do sed -n \"1p;w $m\" x; done",
+        "for m in fir moss; do sed -n \"1p;w $m\" x; done",
         "for m in p w; do sed -n \"1$m out\" x; done",
         "for m in p e; do sed -n \"1$m\" x; done",
         "for m in a.rs b.rs; do sed -i \"s/x/y/\" $m; done",
-        "for m in sol opus; do git -C x$m checkout main; done",
+        "for m in fir moss; do git -C x$m checkout main; done",
     ] {
         assert!(check(&format!("cd .. && {command}")).is_some(), "{command}");
     }
@@ -1482,7 +1482,7 @@ fn in_collab_s_data_or_another_s_tree_only_a_read_runs() {
     }
 }
 
-/// The reads the refusals audit of 2026-12-21 found refused (task 2996),
+/// The reads the refusals audit of 2026-12-21 found refused,
 /// as Claude Code's hook and a native member's permit see them.
 #[test]
 fn the_reads_the_refusals_audit_found_refused_run() {
@@ -1587,7 +1587,7 @@ fn the_reads_the_refusals_audit_found_refused_run() {
     }
 }
 
-/// The wrong refusals of the audit of 2026-12-22 (task 3198), in the form
+/// The wrong refusals of the audit of 2026-12-22, in the form
 /// of the recorded calls, as Claude Code's hook and a native member's
 /// permit see them. Git's are in `a_standalone_scratch_clone_moves_its_own_main`.
 #[cfg(unix)]

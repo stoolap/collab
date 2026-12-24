@@ -836,7 +836,7 @@ impl App {
         let mut said = Vec::new();
         let _ = self.hub.write(|s| s.prs(20, &mut said));
         // a pull request said twice is one row: its number is the row's id,
-        // and tern draws rows of one id over each other (1713)
+        // and tern draws rows of one id over each other
         let mut seen = std::collections::HashSet::new();
         self.review.prs = said
             .into_iter()
@@ -1058,7 +1058,7 @@ impl App {
             .size(ui::PickerSize::Screen)
             .preview(ui::PickerPreview::None)
             .title("History")
-            // no head row of its own: the panel's head has the close button (2305)
+            // no head row of its own: the panel's head has the close button
             .prop("search", "list")
             .prop("query", self.review.branch_query.clone())
             .prop("placeholder", "Search commit id")

@@ -507,7 +507,7 @@ impl Conn {
             }
             "task" => {
                 // in plan mode from its plan_mode call, or its plan not yet
-                // approved: its parts come after the approval (#24032)
+                // approved: its parts come after the approval
                 if crate::platform::paths::planning_file(&self.data, &self.name).is_file() || self.hub.read(|s| s.planning(&self.name)).map_err(db)? {
                     return Err(format!("`task` {IN_PLAN_MODE}"));
                 }

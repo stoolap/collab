@@ -1,4 +1,4 @@
-# ann's messages for the person (task 1825): the first while the pane shows,
+# ann's messages for the person: the first while the pane shows,
 # the second while another tab hides it, the third while another tab shows
 # and the window has no focus, the fourth while the window only lost focus.
 # Each waits for the scene's real-time sleeps.

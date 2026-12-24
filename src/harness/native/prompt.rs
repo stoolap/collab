@@ -264,7 +264,7 @@ pub const RETAINED: usize = 20_000 * 4;
 
 /// What a compaction asks the model for, after the conversation: a short
 /// handoff, with a length limit, as codex's summary ran to 14K tokens and
-/// five minutes on one model (task 1876).
+/// five minutes on one model.
 pub const SUMMARIZE: &str = "Write a handoff note for the model that continues the work. Write at most 1500 words. \
 Give each open task, its state, its branch or files, and the next step. \
 List the scratch directories and result or measurement files you created and still need. \

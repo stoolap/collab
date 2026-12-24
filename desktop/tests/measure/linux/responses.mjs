@@ -1,4 +1,4 @@
-// The 20-word/s fake Responses fixture from #3398; no credentials or requests off host.
+// A fake Responses service that answers 20 words/s; no credentials or requests off host.
 import {createServer} from 'node:http';
 import {setTimeout as delay} from 'node:timers/promises';
 

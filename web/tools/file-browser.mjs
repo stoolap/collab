@@ -26,10 +26,10 @@ export async function verifyProjectFiles({ evaluate, send, shots, capture }, { c
 Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.`,
   } }] }, { id: "file-tool", k: "tool", p: { name: "read", target: "build.rs:7-20,88-", targetKind: "path", status: "done", collapsible: true, collapsed: true },
     c: [{ id: "file-tool-output", k: "ansi", p: { text: "Build file contents" } }] });
-  const plainNames = ["önce/sonra", "and/or", "light/dark", "açık/koyu", "Web/Tern", "istek/girdi", "origin/main", "collab/fable",
+  const plainNames = ["önce/sonra", "and/or", "light/dark", "açık/koyu", "Web/Tern", "istek/girdi", "origin/main", "collab/maple",
     "v.s", "e.g", "i.e", "vb.dir", "Node.js", "chat.css"];
   scene[1].body.ops[0][4].c.push({ id: "slash-note", k: "message", p: { author: "Member" }, c: [{ id: "slash-prose", k: "md", p: {
-    text: `Compare ${plainNames.join(", ")}, or \`origin/main\` and \`collab/fable\` in code.\n\nOpen src/rules.rs, \`web/src/tsp/kinds/chat.css:124\`, AGENTS.md, or docs/examples.`,
+    text: `Compare ${plainNames.join(", ")}, or \`origin/main\` and \`collab/maple\` in code.\n\nOpen src/rules.rs, \`web/src/tsp/kinds/chat.css:124\`, AGENTS.md, or docs/examples.`,
   } }] });
   scene[1].body.ops[0][4].c.push({ id: "file-markdown", k: "md", p: { text: markdown } });
   const recordedDock = readJsonl(new URL("../fixtures/dock.jsonl", import.meta.url))
@@ -703,7 +703,7 @@ async function verifyFileNavigation({ evaluate, send, shots, capture }, { clickK
 }
 
 // Editing a project file: the text area, its keys, saving, the questions before unsaved changes are left, and a
-// file that changed on disk (task 2317).
+// file that changed on disk.
 async function verifyFileEditing({ evaluate, send, shots, capture }, { clickKind, harness, node, root, row, wait, draw, reduced }) {
   const area = node(".cb-file-editor textarea");
   const editButton = node('.cb-file-viewer button[aria-label="Edit"]');

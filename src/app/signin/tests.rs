@@ -470,8 +470,8 @@ fn only_a_return_address_s_start_shows_and_a_paste_in_parts_is_whole() {
 fn the_first_screen_says_who_waits_why_and_what_comes() {
     let mut w = Window::new(Provider::Codex, false);
     assert_eq!(
-        w.before(&["test2"]),
-        ["@test2 is waiting: the ChatGPT sign-in is missing.", "Your browser opens. After you sign in, collab continues the waiting message."]
+        w.before(&["oak2"]),
+        ["@oak2 is waiting: the ChatGPT sign-in is missing.", "Your browser opens. After you sign in, collab continues the waiting message."]
     );
     assert_eq!(w.before(&["ann", "bob", "cy"])[0], "@ann, @bob and @cy are waiting: the ChatGPT sign-in is missing.");
     assert!(w.before(&["ann", "bob"])[1].ends_with("the waiting messages."));

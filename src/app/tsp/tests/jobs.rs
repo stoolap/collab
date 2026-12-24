@@ -497,7 +497,7 @@ fn the_members_are_tern_tray_over_the_composer() {
     let text = format!("context 75% (150k of 200k tokens) · {calls} tool call{} · collab/alice 2 ahead", if calls == 1 { "" } else { "s" });
     // dim as a span: tern draws no text's tone there
     assert_eq!(facts["p"]["spans"], serde_json::json!([{ "t": text, "s": "dim" }]));
-    // the tray is Tern's, as omp's: the sheet sets none of it (1692)
+    // the tray is Tern's, as omp's: the sheet sets none of it
     assert!(!SHEET.contains("omp.tray") && !SHEET.contains(".sf-tray"));
     // Tern aligns the task pill over the tray, as it does for omp.
     assert!(!SHEET.contains("omp.hud.todo"));

@@ -1954,10 +1954,10 @@ fn a_done_missing_its_marked_shot_or_metric_goes_back_and_an_unmarked_one_goes_o
     store::init_schema(&db).unwrap();
     let hub = Hub::new(Session::new(db).unwrap()).unwrap();
     hub.write(|s| {
-        s.add_task(1, "x", "fable", None, Some("shot: the card in both front ends\nmetric: frame time before and after"))?;
+        s.add_task(1, "x", "maple", None, Some("shot: the card in both front ends\nmetric: frame time before and after"))?;
         s.claim(1, "ann", &mut String::new())?;
         // what reads as a shot or a measurement but has no marker
-        s.add_task(2, "y", "fable", None, Some("Done'da iki ön yüzün çekimi\nmeasure the frame time"))?;
+        s.add_task(2, "y", "maple", None, Some("Done'da iki ön yüzün çekimi\nmeasure the frame time"))?;
         s.claim(2, "ann", &mut String::new()).map(|_| ())
     })
     .unwrap();
@@ -2006,15 +2006,15 @@ fn a_parent_done_can_use_evidence_from_two_approved_parts() {
     store::init_schema(&db).unwrap();
     let hub = Arc::new(Hub::new(Session::new(db).unwrap()).unwrap());
     let mut carol = Local::join(hub.clone(), &paths, "carol").unwrap();
-    let _fable = Local::join(hub.clone(), &paths, "fable").unwrap();
+    let _maple = Local::join(hub.clone(), &paths, "maple").unwrap();
     let accept = "shot: before and after\nmetric: frame time";
     hub.write(|s| {
-        s.add_task(1, "parent", "fable", None, Some(accept))?;
+        s.add_task(1, "parent", "maple", None, Some(accept))?;
         assert!(s.claim(1, "carol", &mut String::new())?.is_none());
         for (id, title, owner) in [(2, "capture", "ann"), (3, "measure", "bob")] {
-            s.add_task(id, title, "fable", Some(1), None)?;
+            s.add_task(id, title, "maple", Some(1), None)?;
             assert!(s.claim(id, owner, &mut String::new())?.is_none());
-            assert!(s.done_as(id, owner, None, Some("fable"), true, None, &mut String::new())?.is_none());
+            assert!(s.done_as(id, owner, None, Some("maple"), true, None, &mut String::new())?.is_none());
             assert!(s.review(id, true, "checked")?);
         }
         s.add_metric(3, "ann", "frame_ms", 1.0, None, None, None).map(|_| ())
@@ -2037,7 +2037,7 @@ fn a_parent_done_can_use_evidence_from_two_approved_parts() {
     let (text, err) = carol.call("done", Some(&done), "done", &go);
     assert!(!err, "{text}");
     let post = posts.try_iter().find(|p| p.kind == "done" && p.about.task == Some(1)).unwrap();
-    assert_eq!(post.about.whom.as_deref(), Some("fable"));
+    assert_eq!(post.about.whom.as_deref(), Some("maple"));
     assert!(post.body.ends_with("\nEvidence: shot from task 2, metric from task 3."), "{}", post.body);
     assert!(!paths.data.join("shots").exists());
 }
@@ -2055,14 +2055,14 @@ fn a_subtask_added_during_done_keeps_its_parent_from_finishing() {
     store::init_schema(&db).unwrap();
     let hub = Arc::new(Hub::new(Session::new(db).unwrap()).unwrap());
     let mut carol = Local::join(hub.clone(), &paths, "carol").unwrap();
-    let _fable = Local::join(hub.clone(), &paths, "fable").unwrap();
+    let _maple = Local::join(hub.clone(), &paths, "maple").unwrap();
     hub.write(|s| {
-        s.add_task(1, "parent", "fable", None, None)?;
+        s.add_task(1, "parent", "maple", None, None)?;
         s.claim(1, "carol", &mut String::new()).map(|_| ())
     })
     .unwrap();
     let added = hub.clone();
-    super::tools::BEFORE_DONE_WRITE.with(|f| *f.borrow_mut() = Some(Box::new(move || added.write(|s| s.add_task(2, "part", "fable", Some(1), None)).unwrap())));
+    super::tools::BEFORE_DONE_WRITE.with(|f| *f.borrow_mut() = Some(Box::new(move || added.write(|s| s.add_task(2, "part", "maple", Some(1), None)).unwrap())));
     let done = RawValue::from_string(r#"{"id":1,"note":"n","no_commit":true}"#.into()).unwrap();
     let (text, err) = carol.call("done", Some(&done), "d", &AtomicBool::new(false));
     super::tools::BEFORE_DONE_WRITE.with(|f| f.borrow_mut().take());
@@ -2076,17 +2076,17 @@ fn only_approved_direct_parts_supply_evidence() {
     store::init_schema(&db).unwrap();
     let hub = Hub::new(Session::new(db).unwrap()).unwrap();
     hub.write(|s| {
-        s.add_task(1, "parent", "fable", None, None)?;
-        s.add_task(2, "other parent", "fable", None, None)?;
+        s.add_task(1, "parent", "maple", None, None)?;
+        s.add_task(2, "other parent", "maple", None, None)?;
         for (id, parent) in [(3, 1), (4, 2), (5, 3), (6, 1), (7, 1), (8, 1)] {
-            s.add_task(id, "part", "fable", Some(parent), None)?;
+            s.add_task(id, "part", "maple", Some(parent), None)?;
             assert!(s.claim(id, "ann", &mut String::new())?.is_none());
-            assert!(s.done(id, "ann", None, Some("fable"), &mut String::new())?.is_none());
+            assert!(s.done(id, "ann", None, Some("maple"), &mut String::new())?.is_none());
             assert!(s.review(id, id != 6 && id != 8, "checked")?);
             s.add_metric(id, "ann", "frame_ms", 1.0, None, None, None)?;
         }
         // Task 3 was approved once but now waits for another review.
-        assert!(s.done(3, "ann", None, Some("fable"), &mut String::new())?.is_none());
+        assert!(s.done(3, "ann", None, Some("maple"), &mut String::new())?.is_none());
         assert!(s.drop_task(8, "ann", "not needed", &mut String::new())?.is_none());
         Ok::<_, stoolap::Error>(())
     })
@@ -4329,7 +4329,7 @@ fn a_timed_out_check_kills_its_windows_job() {
     assert!(ended, "the job's child {pid} is alive");
 }
 
-/// A member in plan mode adds no task until its plan's approval (#24032):
+/// A member in plan mode adds no task until its plan's approval:
 /// after `plan_mode`, with its plan in review, sent back and after a
 /// restart. Approved, `task` works, and `from` names the plan with no
 /// `read` between.

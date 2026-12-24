@@ -1,4 +1,4 @@
-// #3398 part B: node cycles.mjs ROOT after [COUNT]. Two local tabs and one remote tab.
+// Part B of the Mac runs: node cycles.mjs ROOT after [COUNT]. Two local tabs and one remote tab.
 // The switch time, the frames of a switch, then COUNT cycles of `press a tab, type`: the text must reach the shown page and no other.
 import {existsSync, readFileSync, rmSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';

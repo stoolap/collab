@@ -181,7 +181,7 @@ test("startup focus on the not-yet-drawn editor does not suppress the first fram
   const view = client();
   await act(async () => {
     view.hello(); view.open();
-    // Before task 1870 the SDK sent this focus in a frame before the first draw.
+    // An older SDK sent this focus in a frame before the first draw.
     view.tsp.accept(frame(1, [["focus", "dock.line.ed"]]));
   });
   expect(view.sent.slice(-2)).toEqual([

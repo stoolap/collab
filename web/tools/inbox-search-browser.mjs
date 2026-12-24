@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { corpusScene, installRecordingPage } from "./recording-browser.mjs";
 
-function inboxGeometryScene(corpus, state, planAuthor = "sol") {
+function inboxGeometryScene(corpus, state, planAuthor = "fir") {
   const records = corpusScene(corpus, `browser-search-${state}`);
   const frame = records.findLast(record => record.verb === "f").body;
   const visit = node => {
     const row = node.c?.find(child => child.p?.inboxRow);
     if (!row) return node.c?.forEach(visit);
     node.c = ["answer", "approval", "review", null].map((decision, i) => {
-      const name = ["carbon2", planAuthor, "astra", "fable"][i];
+      const name = ["cobalt2", planAuthor, "aspen", "maple"][i];
       return { ...row, id: `${row.id}.${i}`, p: { ...row.p, key: i, mark: { ...row.p.mark, text: name, seed: name, palette: i },
         detail: ["Should we check the totals before sending the report?", "Review the new task list.", "The timing checks are ready to review.", "The export passed all checks."][i],
         inboxRow: { ...row.p.inboxRow, name, kind: ["question", "plan", "review", "finding"][i], state: decision, unread: i < 2, count: 2 } } };
@@ -83,7 +83,7 @@ async function verifyInboxGeometry({ corpus, shots, send, evaluate, capture }, r
         assert.ok(row.kind.right <= row.tag.left);
       }
       const answer = rest.rows[0];
-      assert.ok(answer.nameFits, "@carbon2 stays whole with an unread question");
+      assert.ok(answer.nameFits, "@cobalt2 stays whole with an unread question");
       close(answer.dot.width, 9, "the unread dot does not shrink");
       close(answer.time.left - answer.dot.right, 8, "dot to time");
       const name = `inbox-geometry-${width}-${dark ? "dark" : "light"}`;
@@ -154,7 +154,7 @@ async function verifyInboxRowEdges({ corpus, shots, send, evaluate, capture }, r
   };
   for (const state of ["empty", "results"]) {
     for (const width of [320, 340, 341, 388, 520]) {
-      const planAuthor = width <= 340 ? "carbon2" : "paper-kite";
+      const planAuthor = width <= 340 ? "cobalt2" : "paper-kite";
       const { records } = inboxGeometryScene(corpus, state, planAuthor);
       for (const dark of [false, true]) {
         await evaluate(`(async () => {

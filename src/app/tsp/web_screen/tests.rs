@@ -941,7 +941,7 @@ fn paper_kite_stream_activity_scenes() {
         let who = if i % 2 == 0 { "finch" } else { "pebble" };
         app.entry(who, None, Kind::Text, format!("Compare saved batch {} with the exported list of headers.", i + 1), String::new());
     }
-    // The footer sits under a `Worked for` receipt, as in Semih's #34146.
+    // The footer sits under a `Worked for` receipt, as in a real stream.
     app.entry(
         "pebble",
         Some(3),
@@ -1626,7 +1626,7 @@ fn browser_never_dispatches_input_from_a_connection_that_lost_its_slot() {
 
 /// One long insert from the browser is a key per character, more than the
 /// worker's queue to the loop holds. The worker waits for room: it does not
-/// drop the connection (#2146).
+/// drop the connection.
 #[test]
 fn a_long_typed_insert_waits_for_the_loop_and_keeps_the_connection() {
     let mut app = app();
@@ -2321,7 +2321,7 @@ fn web_status_cost() {
 
     let mut app = app();
     for (id, body) in [(7, "@robin the **lexer** is done"), (8, "@robin re #7 (\"the lexer\"): and `parse` too")] {
-        let i = app.entry("luna", None, crate::app::Kind::Post { to_me: true }, format!("[answer] {body}"), body.into());
+        let i = app.entry("lark", None, crate::app::Kind::Post { to_me: true }, format!("[answer] {body}"), body.into());
         app.entries[i].post = id;
         app.unread.push(i);
     }

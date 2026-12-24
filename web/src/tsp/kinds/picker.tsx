@@ -8,7 +8,7 @@ import { spans } from "./text";
 import { useCover } from "./overlay";
 import { faceStyle, Icon, initialsOf, pixelMark } from "./symbols";
 
-// Not drawn yet, as no recorded program sends them (task 1984 takes the rest of the kind): the props
+// Not drawn yet, as no recorded program sends them: the props
 // `anchor`, `density`, `scopeStyle`, `itemsAdd` and `itemsDel` (left unclaimed, so they warn), and
 // `search` but its `"list"` value; the `timeline`, `tree` and `tiles` layouts (drawn as `rows`); the `aside` preview (drawn
 // `side`); the running timer of an `elapsed` fact; a `text` column growing to its values; the

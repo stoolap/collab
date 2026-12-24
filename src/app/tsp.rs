@@ -149,7 +149,7 @@ pub(crate) struct ScreenState {
     hidden_from: Option<u64>,
     /// A message opened itself when the person came back. Until they type
     /// in its reply, the keys Tern still sends to the main editor go into
-    /// the reply, and that editor's Enter sends nothing (#26533).
+    /// the reply, and that editor's Enter sends nothing.
     returned: bool,
     /// The last input of the page that this screen's state holds.
     typed: web_screen::Typed,
@@ -160,12 +160,12 @@ pub(crate) struct ScreenState {
     kept_draft: Option<input::KeptDraft>,
     /// The serial of the conversation opened on an unread message. While it
     /// stays open, Tern is told collab still waits, so the window Tern
-    /// brought to the middle stays (#22912). None once the person replies
+    /// brought to the middle stays. None once the person replies
     /// or Tern hides the pane.
     pub(super) held: Option<u64>,
     /// The project check's command was the last field given this screen's
     /// keys. Tern sends raw keys whichever field has them, so they go to
-    /// the command, not to the composer (#27492).
+    /// the command, not to the composer.
     pub(super) check_keys: bool,
     /// The last copy and its sequence number, for the toast.
     pub(super) copied: Option<(usize, String)>,

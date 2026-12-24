@@ -1,4 +1,4 @@
-// #3398 part A: node cpu.mjs ROOT before|after. Three projects, the first in front.
+// Part A of the Mac runs: node cpu.mjs ROOT before|after. Three projects, the first in front.
 // Memory, then CPU for 60 s with 7 samples: all idle, and with a member's answer that streams in a background project.
 import {execFileSync} from 'node:child_process';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -6,7 +6,7 @@ import {NotMeasured, idle, inFront, mine, note, open, pid, post, run, seed, stre
 const kinds = ['app', 'page', 'GPU', 'network', 'project'];
 const sum = (rows, value) => kinds.map(kind => [kind, rows.filter(row => row.kind === kind).reduce((all, row) => all + value(row), 0)]);
 const table = (pairs, digits) => pairs.map(([kind, value]) => `${kind} ${value.toFixed(digits)}`).join(', ') + `, total ${pairs.reduce((all, [, value]) => all + value, 0).toFixed(digits)}`;
-// The 10 s before the first counted sample let the start of the state settle, as in #3288.
+// The 10 s before the first counted sample let the start of the state settle.
 async function cpu(name) {
   await delay(10000);
   const start = performance.now(), samples = [], words = stream.words; let away = 0;

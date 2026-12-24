@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build a trial desktop package of a commit on Semih's Mac or Windows machine.
+# Build a trial desktop package of a commit on a Mac or Windows machine over SSH.
 #
 #   collab lock mac -- sh tests/remote-package.sh mac COMMIT OUT_DIR
 #   collab lock win -- sh tests/remote-package.sh win COMMIT OUT_DIR

@@ -223,7 +223,7 @@ fn shutdown_counts_antigravity_separately_and_omits_absent_platforms() {
         }
     }
 
-    let mut app = App::offline(&["alice", "carbon"]);
+    let mut app = App::offline(&["alice", "cobalt"]);
     app.agents[1].harness = harness::Kind::Antigravity;
     let killed = Arc::new(AtomicBool::new(false));
     let (release, rx) = mpsc::channel();

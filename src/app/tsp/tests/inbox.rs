@@ -12,7 +12,7 @@ fn question_for_me(app: &mut App, id: i64, body: &str) -> usize {
     app.entries.len() - 1
 }
 
-/// The toast of a message has Open (#22802): its click opens My messages
+/// The toast of a message has Open: its click opens My messages
 /// on that message's conversation, found by its serial, so a newer
 /// message or a cut of the stream after the frame opens no other one.
 #[test]
@@ -67,7 +67,7 @@ fn a_messages_toast_opens_its_own_conversation() {
 }
 
 /// Open is drawn only where it can open: not over a reply or a review
-/// note half written, which it would send elsewhere or lose (#22821).
+/// note half written, which it would send elsewhere or lose.
 #[test]
 fn open_is_not_offered_over_a_reply_or_a_note_half_written() {
     let mut app = app();
@@ -140,8 +140,8 @@ fn tern_shows(app: &mut App, shown: bool, visible: &mut bool) {
 }
 
 /// A message that came while Tern hid the pane opens in the first frame
-/// after Tern shows it again, the newest of them; the others stay unread
-/// (#22802). Not one that came while shown, not twice, and not over a
+/// after Tern shows it again, the newest of them; the others stay
+/// unread. Not one that came while shown, not twice, and not over a
 /// draft, a panel or an ask.
 #[test]
 fn a_message_while_hidden_opens_when_the_pane_shows_again() {
@@ -226,7 +226,7 @@ fn a_clicked_system_notice_shows_what_the_status_told_of() {
 }
 
 /// Tern brings a waiting program to the middle of the tab the person is in
-/// and takes it back once it no longer waits (#22912). A message read
+/// and takes it back once it no longer waits. A message read
 /// there keeps collab's wait, with the same text, while its conversation
 /// shows: typing, scrolling or a click keep it; a reply, Back, ×, Esc,
 /// Another panel or the pane hidden ends it.
@@ -300,7 +300,7 @@ fn a_message_read_in_tern_waits_until_it_is_answered_or_left() {
     let (mut app, mut msg, _, _) = opened(false);
     assert!(status(&mut app, &mut msg).starts_with("\x1b]7501;state=idle:"));
 
-    // a plan for the person (#22919): it waits while open, as before;
+    // a plan for the person: it waits while open, as before;
     // its verdict is the answer and lets the window go, unless another
     // message still waits
     for other in [false, true] {

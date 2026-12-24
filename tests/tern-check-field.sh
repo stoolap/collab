@@ -1,7 +1,7 @@
 #!/bin/sh
 # The project check card is open over a draft of the person's own. A click in
 # its command gives the command the keys: what is typed goes there and the
-# draft stays. A click in the main editor takes the keys back (#27492).
+# draft stays. A click in the main editor takes the keys back.
 # Requires tern, cargo-nextest and jq.
 set -eu
 cd "$(dirname "$0")/.."

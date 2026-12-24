@@ -188,7 +188,7 @@ fn my_messages_opens_on_ctrl_p_and_a_conversation_is_read_and_answered_there() {
     assert_eq!(inbox.iter().filter(|f| f.contains("it reads well")).count(), 1, "{inbox:?}");
 }
 
-/// The person's own message has no kind (#29640): one that starts with an
+/// The person's own message has no kind: one that starts with an
 /// image's mark is body whole, live and after a restart, in the reply
 /// panel of both front ends and the `#` list. A member's
 /// post keeps its kind, its body starting with an image too.
@@ -1503,9 +1503,9 @@ fn tern_hears_what_collab_waits_on() {
     app.program_status(&mut out, &mut msg);
     assert_eq!(msg.text, "@alice working");
     assert!(out.starts_with("\x1b]7501;state=working:app=collab:msg="), "{out:?}");
-    let i = app.entry("luna", None, Kind::Post { to_me: true }, "[answer] @robin done".into(), "@robin done".into());
+    let i = app.entry("lark", None, Kind::Post { to_me: true }, "[answer] @robin done".into(), "@robin done".into());
     app.unread.push(i);
     app.program_status(&mut out, &mut msg);
-    assert_eq!(msg.text, "@luna: done");
+    assert_eq!(msg.text, "@lark: done");
     assert!(out.starts_with("\x1b]7501;state=blocked:kind=question:"), "{out:?}");
 }

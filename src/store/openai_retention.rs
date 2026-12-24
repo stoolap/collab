@@ -811,7 +811,7 @@ fn tasks_on_disk(dir: &std::path::Path) -> (Database, Session, impl Fn(i64, u32)
         (2, "claim", None, "ann", d(4, 11)),
         (3, "claim", None, "bob", d(5, 11)),
         (3, "done", None, "bob", d(6, 11)),
-        (3, "review", Some("review.back"), "astra", d(7, 11)),
+        (3, "review", Some("review.back"), "aspen", d(7, 11)),
         (3, "done", None, "bob", d(8, 11)),
     ];
     for (id, (task, kind, step, actor, at)) in events.into_iter().enumerate() {
@@ -934,7 +934,7 @@ fn only_an_unfinished_task_s_first_span_start_pins_the_cut() {
     // day 35: that does not renew its PIN_DAYS
     db.execute("UPDATE tasks SET status = 'done' WHERE id = 3", ()).unwrap();
     db.execute(
-        "INSERT INTO messages (id, author, kind, body, at, actor, task, step, whom) VALUES (10, 'collab', 'review', '', $1, 'astra', 1, 'review.back', 'ann')",
+        "INSERT INTO messages (id, author, kind, body, at, actor, task, step, whom) VALUES (10, 'collab', 'review', '', $1, 'aspen', 1, 'review.back', 'ann')",
         (d(35, 1),),
     )
     .unwrap();

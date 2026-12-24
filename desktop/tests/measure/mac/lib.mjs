@@ -1,4 +1,4 @@
-// #3398: shared parts of the Mac runs. ROOT holds Collab.app, drive.dylib and keys. The app is the product, unchanged.
+// Shared parts of the Mac runs. ROOT holds Collab.app, drive.dylib and keys. The app is the product, unchanged.
 // `tabs` is false for the package from before the tab window (dd2d0749f): one window per project.
 import {execFileSync, spawn, spawnSync} from 'node:child_process';
 import {appendFileSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, writeFileSync} from 'node:fs';
@@ -67,7 +67,7 @@ export const step = async (name, run) => { try { note(`${name}: ${await run()}`)
 export const median = list => [...list].sort((a, b) => a - b)[list.length >> 1];
 export const p95 = list => [...list].sort((a, b) => a - b)[Math.ceil(list.length * 0.95) - 1];
 
-// Keys go only to this app's process, and only while it is in front (#45024, #45039).
+// Keys go only to this app's process, and only while it is in front: the machine can be in use.
 const helper = (...args) => spawnSync(join(root, 'keys'), args.map(String), {encoding: 'utf8'});
 export const inFront = () => helper(pid(), 'front').status === 0;
 export const keys = (chord, ...strokes) => { checkActivity(true); const ran = helper(pid(), chord, ...strokes); if (ran.status === 3) throw new NotMeasured('user input or another app in front'); if (ran.status) throw Error(`keys ${ran.status}`); };

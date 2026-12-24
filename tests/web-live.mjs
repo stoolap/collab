@@ -137,7 +137,7 @@ async function enter(text) {
   await key("Enter", 13);
 }
 // /check opens the project check with the keys in its command; a click moves them between it and the composer,
-// and Esc closes the card only, the composer's draft kept (#27492).
+// and Esc closes the card only, the composer's draft kept.
 async function checkField() {
   const field = id => `${root}?.querySelector('[data-id="${id}"]')`;
   const command = field("dock.project-check.body.command"), composer = field("dock.line.ed");
@@ -1098,7 +1098,7 @@ async function manualUpdates(baseline, live) {
   const ready = await until("headless address before a failed restart", () => damaged.out.match(/Open (http:\/\/127\.0\.0\.1:\d+\/).*?Pairing code: (\d{3} ?\d{3})/s));
   await pair(ready[1], ready[2].replace(" ", ""));
   await until("headless conversation before a failed restart", () => has("Web smoke: worked without a tab."));
-  // A done card's picture loads under the page's own CSP (#26771).
+  // A done card's picture loads under the page's own CSP.
   execFileSync("sh", [join(fixtures, "mcp.sh"), "cam", "task", '{"title":"Delivery picture"}', "claim", '{"id":1}',
     "done", JSON.stringify({ id: 1, note: "The screen after the change", no_commit: true, shot: join(source, "assets", "screens", "tern-light.png") })],
   { cwd: repo, env: { ...env, COLLAB: collab }, timeout: 70000, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });

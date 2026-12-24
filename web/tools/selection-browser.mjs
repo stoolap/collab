@@ -73,7 +73,7 @@ async function verifyIdleSelection(base, browser, api = "modern") {
   } finally { await appPage.close(); }
 }
 
-// The empty text area rests on one selected character, so that no engine blinks an unseen caret (task 3518).
+// The empty text area rests on one selected character, so that no engine blinks an unseen caret.
 // Nobody sees it, copies it or sends it.
 async function verifyRestingBox(base, browser) {
   const engine = browser.browserType().name();

@@ -395,7 +395,7 @@ impl App {
 
     /// Whether the toast's Open can take the composer now: not from a
     /// reply or a review note half written, which would go to another
-    /// conversation or be lost (#22821). Without it the toast has no Open.
+    /// conversation or be lost. Without it the toast has no Open.
     pub(super) fn can_open(&self) -> bool {
         !self.task_verdict_open()
             && !self.parked_reply()
@@ -406,7 +406,7 @@ impl App {
     }
 
     /// The message opened unread, while its conversation still shows.
-    /// Back, ×, Esc or another panel ends it (#22912).
+    /// Back, ×, Esc or another panel ends it.
     pub(in crate::app) fn holding(&self) -> Option<usize> {
         self.surface.held.and_then(|s| self.reply_index().filter(|&r| self.entries[r].serial == s))
     }

@@ -28,7 +28,7 @@ test("prose keeps times, ratios, versions and decimals as text", () => {
 });
 
 test("word pairs and branch names are plain text in prose and inline code", () => {
-  const pairs = ["önce/sonra", "and/or", "light/dark", "açık/koyu", "Web/Tern", "istek/girdi", "origin/main", "collab/fable"];
+  const pairs = ["önce/sonra", "and/or", "light/dark", "açık/koyu", "Web/Tern", "istek/girdi", "origin/main", "collab/maple"];
   const project = { root, entries: new Set(["src", "web"]) };
   expect(fileReferences(pairs.join(" "), project)).toEqual([]);
   for (const pair of pairs) expect(looksLikeFile(pair, project), pair).toBe(false);

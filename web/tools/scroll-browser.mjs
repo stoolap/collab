@@ -337,7 +337,7 @@ async function verifyScrollJump({ evaluate, send, shots, capture }) {
     const dockBox = await rect(dock);
     assert.ok(gradient.overlap > 0 && Math.abs(gradient.overlap - (dockBox.bottom - dockBox.top)) < 1);
     assert.ok(Math.abs(gradient.height - 64 - gradient.overlap) < 1);
-    // A new dock height restyles the parts that take it, not each node of the transcript (task 2324).
+    // A new dock height restyles the parts that take it, not each node of the transcript.
     const reach = await evaluate(`[${view}, ${view}.querySelector('.cb-main > *')].map(el => getComputedStyle(el).getPropertyValue('--cb-dock-height'))`);
     assert.deepEqual([Math.abs(parseFloat(reach[0]) - gradient.overlap) < 1, reach[1]], [true, "0px"],
       `the dock height reaches the viewport and not the transcript inside it: ${reach}`);
@@ -719,8 +719,8 @@ async function verifyFoldReads(evaluate) {
   console.log("Chromium: folds above the viewport preserve the anchor and a settling fold preserves selection before selectionchange");
 }
 
-// Tern's steps for untitled thoughts (#29101): before the first title each paragraph is a step, named by the
-// thought's author; a list keeps the paragraph after it, a code block does not. Same records as Tern's shots in #2245.
+// Tern's steps for untitled thoughts: before the first title each paragraph is a step, named by the
+// thought's author; a list keeps the paragraph after it, a code block does not. The records are those of a Tern shot.
 async function verifyPlainThoughtSteps(evaluate) {
   const result = await evaluate(`(async () => {
     const { mountTsp } = await import('/src/tsp/index.tsx');
@@ -737,7 +737,7 @@ async function verifyPlainThoughtSteps(evaluate) {
       ] },
     ] });
     const scenes = {
-      duz: thought('duz', 'first plain paragraph\\n\\nsecond plain paragraph', '@opus'),
+      duz: thought('duz', 'first plain paragraph\\n\\nsecond plain paragraph', '@moss'),
       duzbaslik: thought('duzbaslik', '**One title**\\n\\nfirst under the title\\n\\nsecond under the title', '@cedar'),
       duzliste: thought('duzliste', 'before a list\\n\\n- item one\\n- item two\\n\\nafter the list\\n\\n\\x60\\x60\\x60\\ncode\\n\\x60\\x60\\x60\\n\\nafter code'),
     };
@@ -756,7 +756,7 @@ async function verifyPlainThoughtSteps(evaluate) {
     } finally { tsp.dispose(); host.remove(); }
   })()`);
   assert.deepEqual(result, {
-    duz: ["@opus · first plain paragraph", "@opus · second plain paragraph"],
+    duz: ["@moss · first plain paragraph", "@moss · second plain paragraph"],
     duzbaslik: ["@cedar · One title first under the title second under the title"],
     duzliste: ["before a list item one item two after the list text Copy code", "after code"],
   }, `untitled thoughts split into Tern's steps: ${JSON.stringify(result)}`);
@@ -786,7 +786,7 @@ export async function verifyThoughtScrolling({ evaluate }) {
       await draw();
       const root = host.querySelector('.tsp-surface').shadowRoot;
       const pane = root.querySelector('.cb-main-viewport');
-      // The whole thought: each new paragraph is its own step (#2245).
+      // The whole thought: each new paragraph is its own step.
       const height = () => root.querySelector('[data-id="thought"]').getBoundingClientRect().height;
       const first = height();
       const grow = (s, text) => frame(s, [['text', 'body', 'append', ('\\n\\n' + text).repeat(12)]]);
@@ -1353,14 +1353,14 @@ export async function verifyScrolling({ evaluate, send, shots, capture }) {
     const rows = Array.from({ length: 30 }, (_, i) => ({ id: `row${i}`, k: "text", p: { text: `History row ${i}` } }));
     const tool = (id, title, target) => ({ id, k: "tool", p: { role: "collab.view.tool.bash", name: "bash", frame: "inline", status: "done", title, at: 750, took: 1,
       target, targetKind: "command", access: "execute", collapsible: true, collapsed: true, preview: "children" } });
-    const command = `set -eu; d=/tmp/collab/web3/2065; ffmpeg -hide_banner -loglevel error -y -i "$d/tern/hud-open.png" -i "$d/deferred/task-hud-1000.png" ${"-i /tmp/x.png ".repeat(8)}`;
+    const command = `set -eu; d=/tmp/collab/oak3/2065; ffmpeg -hide_banner -loglevel error -y -i "$d/tern/hud-open.png" -i "$d/deferred/task-hud-1000.png" ${"-i /tmp/x.png ".repeat(8)}`;
     await evaluate(`window.drawKind(${JSON.stringify([
       out("o", { id: "edge", mode: "screen" }), out("f", { sf: "edge", s: 1, ops: [
         ["add", "main", "edge", null, { id: "main", k: "col", c: [...rows,
           { id: "note", k: "message", p: { author: "@cedar", chatPart: "reply", side: "start" }, c: [
             { id: "note.fold", k: "card", p: { head: "Closing note", collapsible: true, collapsed: true, preview: { lines: 2 } }, c: [
               { id: "note.fold.t", k: "md", p: { text: "A saved report is compared.\n\nThe generator keeps every header.\n\nThe result matches." } }] }] },
-          tool("w1", "@web3 · Bash", command), tool("w2", "@opus · Bash", "ls"), tool("w3", `@${"long-member-name-".repeat(6)} · Bash`, command),
+          tool("w1", "@oak3 · Bash", command), tool("w2", "@moss · Bash", "ls"), tool("w3", `@${"long-member-name-".repeat(6)} · Bash`, command),
           { id: "reply", k: "text", p: { text: "The last message." } }] }],
         ["add", "dock", "edge", null, { id: "dock", k: "col", c: [{ id: "draft", k: "editor", p: { text: "", variant: "field" } }] }],
       ] }),

@@ -152,7 +152,7 @@ impl harness::Harness for Answers {
 }
 
 /// Claude Code 2.1.346 asks of collab's own tools in plan mode, its
-/// --allowedTools aside (#21191): collab answers with no card and keeps
+/// --allowedTools aside: collab answers with no card and keeps
 /// no ask; `ready` and `restart` wait for the plan's approval.
 #[test]
 fn a_claude_member_in_plan_mode_calls_collab_s_own_tools_with_no_card() {
@@ -217,7 +217,7 @@ fn a_claude_member_in_plan_mode_calls_collab_s_own_tools_with_no_card() {
     assert_eq!(app.asks.len(), 5);
 }
 
-/// A Claude member adds no task before its plan's approval (#24032).
+/// A Claude member adds no task before its plan's approval.
 /// Collab does not see EnterPlanMode: in an auto session, Claude Code's
 /// plan-mode ask is the only sign. A session started in plan mode stays in
 /// it after the approval: there, only a plan that waits refuses `task`.

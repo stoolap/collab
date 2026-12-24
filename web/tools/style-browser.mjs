@@ -129,7 +129,7 @@ async function verifyThoughtTitles({ evaluate, shots, capture }, { clickKind }) 
     { dir: "out", verb: "f", body: { sf: "s1", s: 1, ops: [["add", "main", "s1", null, { id: "main", k: "col", c: [
       { id: "reply", k: "col", p: { chatPart: "reply" }, c: [
         { id: "thought", k: "section", p: { chatPart: "thought", collapsed: true, collapsible: true }, c: [
-          { id: "reason", k: "md", p: { text: "**@luna · Updating browser smoke flow**\n\nKeep **bold words** and `tern shot` in the body.\n\n**@luna · Extending visible-body check**" } },
+          { id: "reason", k: "md", p: { text: "**@lark · Updating browser smoke flow**\n\nKeep **bold words** and `tern shot` in the body.\n\n**@lark · Extending visible-body check**" } },
         ] },
       ] },
       { id: "answer", k: "md", p: { text: "## Normal message heading\n\n**Normal bold paragraph** with *italic text and `inline code`*." } },
@@ -169,7 +169,7 @@ async function verifyThoughtTitles({ evaluate, shots, capture }, { clickKind }) 
     })()`);
     assert.deepEqual(styles.expanded, ["true", "true"]);
     assert.deepEqual(styles.visible, [true, true]);
-    assert.deepEqual(styles.titleText, ["@luna · Updating browser smoke flow", "@luna · Extending visible-body check"]);
+    assert.deepEqual(styles.titleText, ["@lark · Updating browser smoke flow", "@lark · Extending visible-body check"]);
     assert.deepEqual(styles.bodyBold, ["bold words"]);
     // A2: an opened thought's step titles read as headings, in ink and semibold.
     assert.deepEqual(styles.titles, Array(2).fill({ color: styles.ink, fontSize: "14px", fontWeight: "600" }));

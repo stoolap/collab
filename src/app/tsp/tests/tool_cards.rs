@@ -1,7 +1,7 @@
 use super::*;
 
 /// A finished call that writes a new file shows its lines as added lines,
-/// numbered from 1, whichever harness made it (2361).
+/// numbered from 1, whichever harness made it.
 #[test]
 fn a_new_files_lines_are_added_lines_in_every_harness() {
     use serde_json::json;
@@ -319,7 +319,7 @@ fn refused_native_patches_keep_the_owner_not_the_proposed_count() {
     use crate::runtime::member::{RecordedFile, RecordedHunk, RecordedPatch};
 
     let dir = tempfile::tempdir().unwrap();
-    let mut app = App::offline(&["luna", "sol"]);
+    let mut app = App::offline(&["lark", "fir"]);
     app.agents[0].harness = crate::harness::Kind::OpenAi;
     app.paths.data = dir.path().to_path_buf();
     let why = "apply_patch refused: the file changed before the patch ran.";
@@ -369,7 +369,7 @@ fn refused_native_patches_keep_the_owner_not_the_proposed_count() {
     };
     cards(&app);
     app.keep().unwrap();
-    let mut reopened = App::offline(&["luna", "sol"]);
+    let mut reopened = App::offline(&["lark", "fir"]);
     reopened.agents[0].harness = crate::harness::Kind::OpenAi;
     reopened.paths.data = dir.path().to_path_buf();
     assert!(reopened.restore());
@@ -404,7 +404,7 @@ fn an_edit_is_a_numbered_diff_and_a_long_one_folds() {
     assert_eq!((&diff["p"]["path"], &diff["p"]["hunks"][0]["oldStart"]), (&serde_json::json!("src/lib.rs"), &serde_json::json!(3)));
     // the head names the line the change starts at
     assert_eq!(c["p"]["target"], "src/lib.rs:5");
-    // its head is laid out as Tern lays out a tool's (1692)
+    // its head is laid out as Tern lays out a tool's
     assert!(!SHEET.contains(".sf-tool-head"));
     // short or long, its head is one line: the person opens the diff
     for len in [1, 30] {
@@ -617,7 +617,7 @@ fn tern_read_groups_stop_at_a_members_work_boundaries() {
     assert_eq!(targets, ["a.rs", "git status", "b.rs", "c.rs", "d.rs", "e.rs"]);
 }
 
-/// Tern's work folds for 1944: ann reads and runs a command, bob replies,
+/// Tern's work folds around a reply: ann reads and runs a command, bob replies,
 /// then ann reads again and thinks, all while ann works.
 #[test]
 #[ignore = "run in a Tern pane"]
@@ -639,7 +639,7 @@ fn work_fold_fixture() {
     app.run_tsp(session, rx, &mut None, &mut false, None).unwrap();
 }
 
-/// Tern's work folds for 1947: ann reads and starts a thought, bob reads and
+/// Tern's work folds around a streaming thought: ann reads and starts a thought, bob reads and
 /// replies, then ann's thought streams on.
 #[test]
 #[ignore = "run in a Tern pane"]
@@ -662,7 +662,7 @@ fn streaming_thought_fixture() {
     app.run_tsp(session, rx, &mut None, &mut false, None).unwrap();
 }
 
-/// An Edit while ann writes it (1934): its new text's third line is
+/// An Edit while ann writes it: its new text's third line is
 /// half written. COLLAB_EDIT_DONE ends the call; COLLAB_EDIT_TERM draws
 /// the terminal instead of Tern.
 #[test]
@@ -694,7 +694,7 @@ fn live_edit_fixture() {
     show_edit(app);
 }
 
-/// Two finished edit cards that hide a fake key's body (1963): an Edit
+/// Two finished edit cards that hide a fake key's body: an Edit
 /// whose key keeps its BEGIN line, and a notebook cell with a key after
 /// its first line. COLLAB_EDIT_TERM draws the terminal instead of Tern.
 #[test]
@@ -736,7 +736,7 @@ fn show_edit(app: App) {
 }
 
 /// Another member's reply or post ends Tern's work fold: a read after it
-/// opens a group in the new fold, not one in the fold above (#24547).
+/// opens a group in the new fold, not one in the fold above.
 #[test]
 fn tern_read_groups_end_where_tern_s_work_fold_ends() {
     use serde_json::json;
@@ -771,7 +771,7 @@ fn tern_read_groups_end_where_tern_s_work_fold_ends() {
 }
 
 /// A thought that streams on after another member's reply ends Tern's work
-/// fold goes on at the end, not inside the closed "Worked" group (#24637).
+/// fold goes on at the end, not inside the closed "Worked" group.
 #[test]
 fn a_streaming_thought_moves_below_a_reply_that_ends_its_fold() {
     use crate::runtime::member::Preview;
@@ -877,7 +877,7 @@ fn a_retired_read_group_toggle_is_discarded_once_after_redraw() {
     }
 }
 
-/// Tern's work runs for the shot of 1596: ann's run of seven steps, then
+/// Tern's work runs for a shot: ann's run of seven steps, then
 /// a run of ann's and bob's steps mixed.
 #[test]
 #[ignore = "run in a Tern pane"]

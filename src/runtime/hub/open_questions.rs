@@ -78,9 +78,9 @@ mod tests {
     fn open_questions_use_the_body_mentions_before_the_reply_heading() {
         for (body, expected) in [
             ("@robin Can you check?", true),
-            ("@robin re #36272 (\"the request…\"): @fable Can you make the new drawing?", false),
-            ("@test1 re #34228 (\"fable found the limit…\"): @robin Do you approve the exception?", true),
-            ("@robin re #36272 (\"the request to @fable…\"): Can you check?", true),
+            ("@robin re #36272 (\"the request…\"): @maple Can you make the new drawing?", false),
+            ("@oak1 re #34228 (\"maple found the limit…\"): @robin Do you approve the exception?", true),
+            ("@robin re #36272 (\"the request to @maple…\"): Can you check?", true),
             ("Mentioned only in `@robin` and \"@robin\".", false),
             ("re://3 @robin Will this work?", true),
         ] {

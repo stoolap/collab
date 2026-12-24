@@ -92,17 +92,17 @@ export async function verifyTrayReturn({ evaluate, send, shots, capture }) {
   const member = structuredClone(records);
   const dock = member.find(record => record.verb === "f").body.ops.find(op => op[1] === "dock")[4];
   dock.c.find(node => node.id === "dock.line").c.unshift({ id: "dock.focus", k: "row", p: { role: "collab.view.composer.focus" }, c: [
-    { id: "dock.focus.agent", k: "text", p: { role: "collab.view.composer.agent", text: "luna" } },
+    { id: "dock.focus.agent", k: "text", p: { role: "collab.view.composer.agent", text: "lark" } },
     { id: "dock.focus.exit", k: "text", p: { role: "collab.view.composer.exit", text: "Back" } },
   ] });
   await start(member);
   const viewed = () => evaluate(`${root}.querySelector('.cb-tray-card.viewed')?.dataset.id`);
-  await waitFor(async () => await viewed() === "dock.tray.luna", "the member view opens");
+  await waitFor(async () => await viewed() === "dock.tray.lark", "the member view opens");
   await click(".cb-tray-chev.next");
   await waitFor(async () => await offset() > 1, "a real click on Next moves the strip");
   await move(outside);
   await left();
-  assert.equal(await viewed(), "dock.tray.luna", "the return preserves the viewed member's mark");
+  assert.equal(await viewed(), "dock.tray.lark", "the return preserves the viewed member's mark");
 
   await start();
   await wheel();
@@ -145,7 +145,7 @@ export async function verifyTrayReturn({ evaluate, send, shots, capture }) {
   await delay(1100);
   await resize(390);
   await evaluate(`window.recording.accept({ dir: 'out', verb: 'f', body: { sf: 's1', s: 2, ops: [
-    ['del', 'dock.tray.astra']
+    ['del', 'dock.tray.aspen']
   ] } })`);
   assert.ok(await offset() > 200, "a resize and member removal do not jump to the first card");
   await waitFor(async () => await offset() <= 1, "a resize and member removal do not restart the delay", 1800);

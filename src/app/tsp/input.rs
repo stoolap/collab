@@ -1353,7 +1353,7 @@ impl App {
             if let Some(kind) = kind {
                 watch.input(kind, Instant::now(), visible);
             }
-            // Tern said hidden and not shown again, yet the person pressed (#22748)
+            // Tern said hidden and not shown again, yet the person pressed
             let was_visible = visible;
             // A stale Stop can be the very input that makes Tern visible again.
             // Consume the guard on the first click. Do not delay a second click or a key.

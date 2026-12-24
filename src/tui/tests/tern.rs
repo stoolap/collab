@@ -107,23 +107,23 @@ fn program_status_tells_the_newest_unread_message_plain() {
         msg.text.clone()
     };
     // the names, the answer's head and the marks go; the first line stays
-    assert_eq!(post(&mut app, "luna", 7, "@robin re #5 (\"the lexer\"): the **lexer** and `parse` pass\nmore"), "@luna: the lexer and parse pass");
+    assert_eq!(post(&mut app, "lark", 7, "@robin re #5 (\"the lexer\"): the **lexer** and `parse` pass\nmore"), "@lark: the lexer and parse pass");
     // the newest, and how many more
-    assert_eq!(post(&mut app, "sol", 8, "\n@robin @luna re://7 ## Done"), "@sol: Done (+1 more)");
+    assert_eq!(post(&mut app, "fir", 8, "\n@robin @lark re://7 ## Done"), "@fir: Done (+1 more)");
     // a long line is cut on a character, not a byte
     let long = "ğ".repeat(130);
     assert_eq!(post(&mut app, "alex", 9, &long), format!("@alex: {}… (+2 more)", "ğ".repeat(120)));
     // read, the next newest is told again
     let newest = app.unread.pop().unwrap();
     app.program_status(&mut out, &mut msg);
-    assert_eq!(msg.text, "@sol: Done (+1 more)");
+    assert_eq!(msg.text, "@fir: Done (+1 more)");
     // another state writes its own message, and the unread one comes back
     app.asks.push_back(newest);
     app.program_status(&mut out, &mut msg);
     assert!(msg.text.starts_with("@alex asks: "), "{}", msg.text);
     app.asks.clear();
     app.program_status(&mut out, &mut msg);
-    assert_eq!(msg.text, "@sol: Done (+1 more)");
+    assert_eq!(msg.text, "@fir: Done (+1 more)");
 }
 
 #[test]
@@ -150,25 +150,25 @@ fn program_status_skips_a_replys_table_and_code() {
 fn program_status_tells_the_first_line_that_says_something() {
     let told = |body: &str| {
         let mut app = app();
-        let i = app.entry("sol", None, Kind::Post { to_me: true }, format!("[answer] {body}"), body.into());
+        let i = app.entry("fir", None, Kind::Post { to_me: true }, format!("[answer] {body}"), body.into());
         app.unread.push(i);
         let (mut out, mut msg) = (String::new(), StatusMsg::default());
         app.program_status(&mut out, &mut msg);
         msg.text
     };
     // a line of names or of a reply's head alone: the answer is the next
-    assert_eq!(told("@robin\n\nLexer'ı bitirdim."), "@sol: Lexer'ı bitirdim.");
-    assert_eq!(told("@robin re #5 (\"testler geçiyor mu\"):\nEvet, hepsi geçiyor."), "@sol: Evet, hepsi geçiyor.");
+    assert_eq!(told("@robin\n\nLexer'ı bitirdim."), "@fir: Lexer'ı bitirdim.");
+    assert_eq!(told("@robin re #5 (\"testler geçiyor mu\"):\nEvet, hepsi geçiyor."), "@fir: Evet, hepsi geçiyor.");
     // a heading's marks go, a task's number stays
-    assert_eq!(told("## Sonuç\nmore"), "@sol: Sonuç");
-    assert_eq!(told("#1216 tamamlandı"), "@sol: #1216 tamamlandı");
+    assert_eq!(told("## Sonuç\nmore"), "@fir: Sonuç");
+    assert_eq!(told("#1216 tamamlandı"), "@fir: #1216 tamamlandı");
 }
 
 #[test]
 fn an_unread_toast_keeps_the_task_number_without_markdown() {
     let mut app = app();
     let body = "## #2162 — **Başlık** ve `kod`\nThe next line";
-    let i = app.entry("sol", None, Kind::Post { to_me: true }, format!("[answer] {body}"), body.into());
+    let i = app.entry("fir", None, Kind::Post { to_me: true }, format!("[answer] {body}"), body.into());
     app.unread.push(i);
     let view = app.view();
     let dock = view.regions()[1].expect("the dock");
@@ -179,7 +179,7 @@ fn an_unread_toast_keeps_the_task_number_without_markdown() {
 
     let (mut out, mut msg) = (String::new(), StatusMsg::default());
     app.program_status(&mut out, &mut msg);
-    assert_eq!(msg.text, "@sol: #2162 — Başlık ve kod");
+    assert_eq!(msg.text, "@fir: #2162 — Başlık ve kod");
 }
 
 #[test]

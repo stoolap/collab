@@ -615,7 +615,7 @@ fn program_status_cost() {
     for (id, body) in
         [(7, "@robin the **lexer** is done"), (8, "@robin re #7 (\"the lexer\"): and `parse` too"), (9, "@robin **Done**: all 898 tests pass.\nMore.")]
     {
-        let i = app.entry("luna", None, Kind::Post { to_me: true }, format!("[answer] {body}"), body.into());
+        let i = app.entry("lark", None, Kind::Post { to_me: true }, format!("[answer] {body}"), body.into());
         app.entries[i].post = id;
         app.unread.push(i);
     }

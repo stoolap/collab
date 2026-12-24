@@ -612,7 +612,7 @@ mod tests {
             app.hub.post_about(SYSTEM, kind, "History", &About { sha: sha.map(str::to_owned), ..About::of(actor, Some(1), step) }).unwrap()
         };
         add("claim", "cedar", None, None);
-        add("review", "astra", Some("review.back"), Some("123456789abcdef"));
+        add("review", "aspen", Some("review.back"), Some("123456789abcdef"));
         add("merge", "cedar", Some("merge.ok"), Some("fedcba987654321"));
         add("task", "maple", Some("old.unrecognized"), None);
         app.on_msg(Msg::WebTask(Action::Detail(1)));
@@ -623,7 +623,7 @@ mod tests {
         assert!(history[0]["sentence"].is_null());
         assert_eq!(history[1]["sentence"], "collab merged it");
         assert_eq!(history[1]["ref"], "fedcba9");
-        assert_eq!(history[2]["sentence"], "astra sent it back");
+        assert_eq!(history[2]["sentence"], "aspen sent it back");
         assert_eq!(history[2]["ref"], "1234567");
         assert_eq!(history[3]["sentence"], "cedar claimed the task");
         assert_eq!(history[4]["ref"], format!("#{source}"));

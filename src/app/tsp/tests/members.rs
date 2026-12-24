@@ -103,7 +103,7 @@ fn a_restarted_openai_member_s_saved_share_renders_in_both_cards() {
 #[test]
 #[ignore]
 fn tray_model_names_shot() {
-    let mut app = TerminalApp::offline(&["astra", "claude", "openai"]);
+    let mut app = TerminalApp::offline(&["aspen", "claude", "openai"]);
     app.tern = true;
     // A pane with few reported columns can still have wide tray cards.
     app.surface.cols = 72;
@@ -120,7 +120,7 @@ fn tray_model_names_shot() {
     app.agent_event(0, crate::runtime::member::AgentEvent::Text("These cards use fixed sample values.".into()));
     if std::env::var_os("TERMINAL").is_some() {
         app.tern = false;
-        app.peek = Some("astra".into());
+        app.peek = Some("aspen".into());
         let backend = ratatui::backend::CrosstermBackend::new(std::io::stdout());
         let mut term = ratatui::Terminal::new(backend).unwrap();
         term.clear().unwrap();
@@ -152,7 +152,7 @@ fn tray_billing_shot() {
     let plan = std::env::var_os("PLAN").is_some();
     let narrow = std::env::var_os("NARROW").is_some();
     let waiting = std::env::var_os("API_WAIT").is_some();
-    let mut app = TerminalApp::offline(&["astra", "bob"]);
+    let mut app = TerminalApp::offline(&["aspen", "bob"]);
     app.tern = true;
     app.entry("robin", None, Kind::Mine, "Check the member card.".into(), String::new());
     let a = &mut app.agents[0];
@@ -168,7 +168,7 @@ fn tray_billing_shot() {
     }
     // Keep the tray open without changing the first member's idle state.
     app.agents[1].status = Status::Working;
-    app.hub.set_roles(vec![("astra".into(), crate::runtime::hub::Role::Reviewer)]);
+    app.hub.set_roles(vec![("aspen".into(), crate::runtime::hub::Role::Reviewer)]);
     app.hub.api_spend.select_api(std::env::var_os("API").is_some());
     if waiting {
         app.agents[0].status = Status::Working;
@@ -180,7 +180,7 @@ fn tray_billing_shot() {
     }
     if std::env::var_os("TERMINAL").is_some() {
         app.tern = false;
-        app.peek = Some("astra".into());
+        app.peek = Some("aspen".into());
         let backend = ratatui::backend::CrosstermBackend::new(std::io::stdout());
         let mut term = ratatui::Terminal::new(backend).unwrap();
         term.clear().unwrap();
@@ -205,7 +205,7 @@ fn tray_billing_shot() {
 #[test]
 #[ignore]
 fn tray_model_motion_shot() {
-    let names = ["astra", "claude", "sol", "fable", "luna", "terra"];
+    let names = ["aspen", "claude", "fir", "maple", "lark", "cedar"];
     let narrow = std::env::var_os("NARROW").is_some();
     let mut app = App::offline(&names[..if narrow { 6 } else { 3 }]);
     app.tern = true;

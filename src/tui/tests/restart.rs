@@ -1302,9 +1302,9 @@ fn the_user_s_message_to_no_one_wakes_the_advisors_first() {
 /// own. A message to no one wakes the advisor alone, and the tips say so.
 #[test]
 fn after_a_restart_the_user_s_message_to_no_one_wakes_the_advisor_alone() {
-    let mut app = App::offline(&["claude", "astra", "fable", "opus"]);
+    let mut app = App::offline(&["claude", "aspen", "maple", "moss"]);
     app.hub.set_roster(app.agents.iter().map(|a| a.name.clone()).collect());
-    app.paths.keep_roles([("claude", "writer"), ("astra", "reviewer"), ("fable", "advisor"), ("opus", "writer")].into_iter()).unwrap();
+    app.paths.keep_roles([("claude", "writer"), ("aspen", "reviewer"), ("maple", "advisor"), ("moss", "writer")].into_iter()).unwrap();
     assert_eq!(app.wakes(), "a message wakes everyone, @name only that member");
     load_roles(&app.paths, &app.hub);
     assert_eq!(app.wakes(), "a message wakes the advisor, who answers or plans it; @name only that member");
@@ -1320,7 +1320,7 @@ fn after_a_restart_the_user_s_message_to_no_one_wakes_the_advisor_alone() {
     let w: Vec<String> = app.held.drain(..).map(|(n, _, t)| format!("{n}: {t}")).collect();
     assert_eq!(w.len(), 1, "{w:?}");
     assert!(
-        w[0].starts_with(&format!("fable: [collab] #{id} @robin wrote to everyone, for you to handle:\nBu test mesajıdır herkese gitti mi?"))
+        w[0].starts_with(&format!("maple: [collab] #{id} @robin wrote to everyone, for you to handle:\nBu test mesajıdır herkese gitti mi?"))
             && w[0].contains(wake::ADVISOR_ACTION),
         "{w:?}"
     );
@@ -1329,7 +1329,7 @@ fn after_a_restart_the_user_s_message_to_no_one_wakes_the_advisor_alone() {
         app.hub.post("robin", "say", body).unwrap();
         app.posted(rx.try_recv().unwrap());
         let w: Vec<String> = app.held.drain(..).map(|(n, _, _)| n).collect();
-        assert_eq!(w, ["fable"], "{body}");
+        assert_eq!(w, ["maple"], "{body}");
     }
 }
 

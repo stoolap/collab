@@ -118,7 +118,7 @@ fn the_branch_seg_opens_the_commits_and_the_members_branches() {
     let bar = app.composer_bar(true, Vec::new(), None, None).to_json().to_string();
     assert!(bar.contains(r#""text":"main""#) && bar.contains("git-branch"), "{bar}");
     // a pull request a member opened says whose it is
-    // said twice, it is one row: tern draws rows of one id over each other (1713)
+    // said twice, it is one row: tern draws rows of one id over each other
     for _ in 0..2 {
         app.hub.notice_to("pr", "@alice opened PR #12: https://github.com/o/r/pull/12", None, Default::default()).unwrap();
     }
@@ -131,8 +131,8 @@ fn the_branch_seg_opens_the_commits_and_the_members_branches() {
     let s = sheet(&app);
     assert_eq!(s.matches(r##""label":"#12""##).count(), 1, "{s}");
     // tern's picker: the main checkout's name and state at its head
-    // tern's own sheet and preview: no rule on its inner parts (1703); the
-    // whole window, as omp's git app, in omp's full overlay (1723)
+    // tern's own sheet and preview: no rule on its inner parts; the
+    // whole window, as omp's git app, in omp's full overlay
     assert!(!SHEET.contains("collab.branch"));
     assert!(s.starts_with(r#"{"k":"overlay","p":{"key":"branch-screen","role":"omp.app.screen","size":"full","modal":true"#), "{s}");
     for want in [
@@ -166,7 +166,7 @@ fn the_branch_seg_opens_the_commits_and_the_members_branches() {
     ] {
         assert!(s.contains(want), "{want} missing: {s}");
     }
-    // one close button, at the panel's head as on the other panels; the list draws no head row with a second esc (2305)
+    // one close button, at the panel's head as on the other panels; the list draws no head row with a second esc
     let panel = app.branch_picker().to_json();
     let close = keyed(&panel, "end");
     assert!(close["k"] == "button" && close["p"]["text"] == "esc" && close["p"]["title"] == "Close", "{close}");

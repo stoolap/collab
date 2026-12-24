@@ -696,17 +696,17 @@ fn the_idle_terminal_redraws_when_its_suggestion_expires() {
 
 #[test]
 fn suggestions_keep_one_address_and_only_the_first_line() {
-    let mut app = App::offline(&["fable"]);
-    for text in ["@fable check", "@Fable, check", "@fable @fable check", "@Fable: @fable, check\r\nother text"] {
+    let mut app = App::offline(&["maple"]);
+    for text in ["@maple check", "@Maple, check", "@maple @maple check", "@Maple: @maple, check\r\nother text"] {
         app.agent_event(0, AgentEvent::Suggestion(text.into()));
-        assert_eq!(suggestion_texts(&app), ["@fable check"]);
+        assert_eq!(suggestion_texts(&app), ["@maple check"]);
     }
-    for text in ["\nsecond line", "@FABLE:", "@Fable, [collab] notice"] {
+    for text in ["\nsecond line", "@MAPLE:", "@Maple, [collab] notice"] {
         app.agent_event(0, AgentEvent::Suggestion(text.into()));
-        assert_eq!(suggestion_texts(&app), ["@fable check"]);
+        assert_eq!(suggestion_texts(&app), ["@maple check"]);
     }
-    app.agent_event(0, AgentEvent::Suggestion("@fable-bob check @fable: later".into()));
-    assert_eq!(suggestion_texts(&app), ["@fable @fable-bob check @fable: later"]);
+    app.agent_event(0, AgentEvent::Suggestion("@maple-bob check @maple: later".into()));
+    assert_eq!(suggestion_texts(&app), ["@maple @maple-bob check @maple: later"]);
 }
 
 #[test]

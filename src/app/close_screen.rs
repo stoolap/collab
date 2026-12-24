@@ -508,7 +508,7 @@ mod tests {
     fn close_usage_shortens_routes_includes_antigravity_and_splits_at_separators() {
         use harness::provider::{Estimate, Total};
 
-        let mut app = App::offline(&["alice", "bob", "carbon"]);
+        let mut app = App::offline(&["alice", "bob", "cobalt"]);
         app.agents[1].harness = harness::Kind::OpenAi;
         app.agents[1].status = Status::Working;
         app.agents[2].harness = harness::Kind::Antigravity;

@@ -5,7 +5,7 @@ does not compose a second view of a program's messages or answer forms.
 
 - A questionnaire passes through only the program's `input` keyed
   `<question>.other`. Hidden question slots retain their input. The input's
-  own renderer still owns editing, selection, focus and IME (task 1991).
+  own renderer still owns editing, selection, focus and IME.
 - A toast is local to its surface. It has no access to the terminal host's
   window-wide toast layer or to the history of a window attaching to an
   existing terminal pane. An ordinary notice cannot replace a showing

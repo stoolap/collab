@@ -469,7 +469,7 @@ fn plan_delegation_fixture() {
     app.run_tsp(session, rx, &mut None, &mut false, None).unwrap();
 }
 
-/// The board pill over the composer for the shot of 1640: every task done
+/// The board pill over the composer, for a shot: every task done
 /// draws none; BOARD_OPEN=1 adds an open task, which draws it.
 #[test]
 #[ignore = "run in a Tern pane"]

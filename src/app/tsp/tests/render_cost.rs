@@ -380,7 +380,7 @@ fn spend_panel_cost() {
 }
 
 /// What a Tern frame costs with Branch open, then with My messages open
-/// on its list (1703): the whole view, its layer included.
+/// on its list: the whole view, its layer included.
 #[test]
 #[ignore]
 fn branch_and_inbox_view_cost() {

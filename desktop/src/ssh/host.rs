@@ -51,7 +51,7 @@ fn split_port(host: &str) -> (&str, Option<&str>) {
 fn a_host_has_only_the_characters_of_a_host() {
     for host in [
         "ultra",
-        "ultra.4lev.com",
+        "ultra.example.com",
         "robin@ultra",
         "robin.b-1@10.0.0.7",
         "my_host",

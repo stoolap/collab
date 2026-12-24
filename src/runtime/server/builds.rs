@@ -14,7 +14,7 @@ use crate::runtime::worktree::{TARGET_VAR, build_size, built_at, idle_for, membe
 use crate::store::Held;
 
 /// What a build takes from nothing: a member's directory measured 2.1 GB
-/// on 15 December (#21856). Task 1790 shrinks it; this follows.
+/// on 15 December 2026. Measure again when the build's size changes.
 pub(super) const CLEAN_BUILD: u64 = 2100 << 20;
 
 /// A build written to this recently is taken as in use, whatever the

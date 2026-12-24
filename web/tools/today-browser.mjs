@@ -1614,7 +1614,7 @@ async function capturePanels(base, browser, corpus, shots) {
       }, sample);
       const checkNames = async width => {
         // At the minimum width an unread plan also has to fit its tag and the full time with seconds.
-        const samples = [[question, "@carbon2"], [plan, "@carbon2"]];
+        const samples = [[question, "@cobalt2"], [plan, "@cobalt2"]];
         if (width > 320) samples.push([plan, "@paper-kite"]);
         for (const [row, name] of samples) {
           const { content, visible } = await widths(row, name);

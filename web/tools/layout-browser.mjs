@@ -9,7 +9,7 @@ import { visibleContrast } from "./theme-browser.mjs";
 
 export async function verifyActivityEnd({ evaluate, send, corpus, shots, capture }) {
   const root = "document.querySelector('main .tsp-surface').shadowRoot";
-  // #39854: with no working mark, the jobs mark starts where the turn's end mark above starts.
+  // With no working mark, the jobs mark starts where the turn's end mark above starts.
   const rows = {};
   for (const width of [1440, 390]) for (const working of [false, true]) for (const dark of width === 1440 ? [false, true] : [true]) {
     const name = `activity-end-${width}-${working ? "working" : "idle"}-${dark ? "dark" : "light"}`;
@@ -220,10 +220,10 @@ export async function verifyClosingNotes({ evaluate, send, corpus, shots, captur
   for (const { name, width, four, fiveLines, wrapped, reply } of scenes) {
     for (const row of [four, fiveLines, wrapped]) {
       assert.deepEqual([row.author, row.time, row.avatar, row.variant, row.card],
-        ["@luna", "14:17 · closing note", true, width === 390 ? "auto" : "bubble", false], name);
+        ["@lark", "14:17 · closing note", true, width === 390 ? "auto" : "bubble", false], name);
     }
     assert.deepEqual([four.lines, four.more, fiveLines.lines, fiveLines.more, fiveLines.copy, reply.author, reply.avatar],
-      [4, "", 4, "1 more line", true, "@luna", true], name);
+      [4, "", 4, "1 more line", true, "@lark", true], name);
     assert.equal(wrapped.more, width === 390 ? "1 more line" : "", name);
   }
   await resize(1440);
@@ -267,7 +267,7 @@ export async function verifyClosingNotes({ evaluate, send, corpus, shots, captur
 }
 
 export async function verifyReviewHeader({ evaluate, send, shots, capture }, { clickKind }) {
-  const title = "@web2 finished task 2286; @astra reviews it once its check passes";
+  const title = "@oak2 finished task 2286; @aspen reviews it once its check passes";
   const summary = "web.rs +28 −16 · attachment.rs +40 −10 · preview.rs +218 −0 · tests.rs +155 −1 · wire.rs +11 −7";
   const labels = ["Diff", "Approve", "Send back"];
   const card = { id: "review", k: "card", p: { head: title, meta: summary, end: "actions", collapsible: true, collapsed: true }, c: [
@@ -400,9 +400,9 @@ export async function verifySpendLayout({ evaluate, send, shots, capture }, { cl
 async function verifyToastLayout({ evaluate, send, shots, capture }, { clickKind }) {
   const status = `2 working · ${Array.from({ length: 5 }, (_, i) => `@long-waiting-member-${i + 1}`).join(", ")} wait for you`;
   const preview = "#2162 — Web akışına otomatik ‘sona dön’ düğmesi. ".repeat(4).trimEnd();
-  const error = { tone: "error", text: "@astra sent back task 2301 by @carbon",
+  const error = { tone: "error", text: "@aspen sent back task 2301 by @cobalt",
     sub: "Web: dock arkasındaki eski solma geçişini aynen geri getir; Working, görev etiketi, denetim ve sıradaki mesaj satırları zeminsiz kalsın" };
-  const success = { tone: "success", text: "Merged collab/carbon into main",
+  const success = { tone: "success", text: "Merged collab/cobalt into main",
     sub: "Old dock fade restored; the labels remain transparent when the conversation scrolls behind them." };
   const warning = { tone: "warn", text: "Disk almost full", sub: "attachment-without-spaces-" + "x".repeat(180) + "\nThe full warning is in the tooltip." };
   const node = (id, k, p, c) => ({ id, k, p, c });
@@ -447,7 +447,7 @@ async function verifyToastLayout({ evaluate, send, shots, capture }, { clickKind
   for (const width of [360, 480, 1100]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
     for (const dark of shots ? [false, true] : [false]) {
-      await draw({ text: "@sol wrote to you", sub: preview, tone: "info", action: "open" }, dark);
+      await draw({ text: "@fir wrote to you", sub: preview, tone: "info", action: "open" }, dark);
       const notice = await layout();
       assert.ok(notice.stacked && notice.headLine && notice.lines === 2 && notice.action === "Open", `notice title and two preview lines at ${width}px`);
       assert.equal(notice.clamp, "2", `the detail wraps to two lines at ${width}px`);
@@ -1400,9 +1400,9 @@ function rhythmScenes() {
   const rule = label => id => n(id, "rule", { key: id, label, time: "09:05", chatPart: "notice" });
   const recap = text => id => n(id, "row", { key: id, role: "collab.view.recap", title: "Closing note", gap: "sm", align: "start", chatPart: "notice" },
     [n(`${id}.icon`, "icon", { name: "note", key: "icon" }), n(`${id}.t`, "md", { text, key: "t" })]);
-  const note = text => id => n(id, "message", { key: id, author: "@web4", time: "09:05:00", chatPart: "reply", continued: false, actions: [{ act: "copy" }],
+  const note = text => id => n(id, "message", { key: id, author: "@oak4", time: "09:05:00", chatPart: "reply", continued: false, actions: [{ act: "copy" }],
     side: "start", avatar: `${id}.avatar` }, [n(`${id}.fold`, "card", { key: "fold", head: "Closing note", collapsible: true, collapsed: true, preview: { lines: 2 } },
-    [n(`${id}.fold.t`, "md", { text, key: "t" })]), avatar(id, "web4")]);
+    [n(`${id}.fold.t`, "md", { text, key: "t" })]), avatar(id, "oak4")]);
   const picture = (who, caption, bounds) => id => {
     const message = msg(who, caption)(id);
     message.c.splice(1, 0, n(`${id}.img`, "image", { blob: png, alt: "screenshot", key: "img", ...bounds }));
@@ -1517,7 +1517,7 @@ async function verifyBubbleFills({ evaluate, send, shots, capture }) {
 // A message avatar's initials and status dot scale with its edge, as Tern's do: 0.39 and 0.3 of it, the initials at least
 // the small avatar's 9 px. The widest pair stays inside the face, and an avatar outside a message keeps its size.
 async function verifyMessageAvatars({ evaluate, send, shots, capture }) {
-  const who = ["wm", "fable", "astra", "web2", "web4", "luna", "opus"];
+  const who = ["wm", "maple", "aspen", "oak2", "oak4", "lark", "moss"];
   const message = (variant, name, i) => ({ id: `${variant}${i}`, k: "message", p: { author: `@${name}`, variant, side: "start", avatar: `${variant}${i}.av` }, c: [
     { id: `${variant}${i}.t`, k: "md", p: { text: `A ${variant} message.` } },
     { id: `${variant}${i}.av`, k: "avatar", p: { text: name, seed: name, size: "sm", status: i % 2 ? "success" : "warning",
@@ -1948,10 +1948,10 @@ async function verifyWorkDisclosure({ evaluate, send }) {
 async function verifyApprovalCard({ evaluate, send, shots, capture }) {
   const records = [{ dir: "out", verb: "o", body: { id: "plan", role: "demo.chat" } },
     { dir: "out", verb: "f", body: { sf: "plan", s: 1, ops: [["add", "main", "plan", null, { id: "main", k: "col", c: [
-      { id: "m", k: "message", p: { author: "@luna", time: "21:43", chatPart: "reply", side: "start" }, c: [
+      { id: "m", k: "message", p: { author: "@lark", time: "21:43", chatPart: "reply", side: "start" }, c: [
         { id: "m.t", k: "md", p: { text: "#2254: the fade goes under the stream." } },
         { id: "m.plan", k: "col", p: { key: "plan" }, c: [
-          { id: "ask", k: "tool", p: { name: "plan", title: "@luna's plan #29331", status: "ask", confirm: "card",
+          { id: "ask", k: "tool", p: { name: "plan", title: "@lark's plan #29331", status: "ask", confirm: "card",
             ask: { allow: "Approve", deny: "Send back", always: false } } },
           { id: "m.row", k: "row", p: { gap: "sm" }, c: [{ id: "review", k: "button", p: { text: "Review", size: "sm" } }] }] }] }] }]] } }];
   const root = "document.querySelector('main .tsp-surface').shadowRoot";
@@ -2434,9 +2434,9 @@ export async function verifyReaderLayout({ corpus, evaluate, send, shots, captur
         { dir: 'out', verb: 'o', body: { id: 'reader', role: 'demo.chat' } },
         { dir: 'out', verb: 'f', body: { sf: 'reader', s: 1, ops: [
           region('main', [text('prose', 'A message'), text('second', 'Another message'),
-            { id: 'reply', k: 'message', p: { author: '@fable', variant: 'bubble', side: 'start', avatar: 'reply.avatar' }, c: [
+            { id: 'reply', k: 'message', p: { author: '@maple', variant: 'bubble', side: 'start', avatar: 'reply.avatar' }, c: [
               { id: 'reply.body', k: 'md', p: { text: 'Palet ayrı görevde bitiyor.' } },
-              { id: 'reply.avatar', k: 'avatar', p: { text: 'fable' } },
+              { id: 'reply.avatar', k: 'avatar', p: { text: 'maple' } },
             ] },
             { id: 'source', k: 'code', p: { text: 'fn main() {}' } }]),
           region('dock', [
@@ -2527,7 +2527,7 @@ export async function verifyReaderLayout({ corpus, evaluate, send, shots, captur
   await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
   console.log("Chromium: Reader alignment, fixed composer, permission scrolling and typography passed at four widths");
 
-  // #26916's dock as collab draws it (fixtures/dock.jsonl): four checks, the status row with a long task, eleven
+  // A full dock as collab draws it (fixtures/dock.jsonl): four checks, the status row with a long task, eleven
   // members and a suggestion, with the tray at its start, scrolled into the middle and at its end. The checks
   // stand at 51.7s, 1m 20s, 10m 20s and 12h 05m. The composer views a member and goes back at the same width:
   // the Main column narrows the strip, and the cards fit it again.
@@ -2536,10 +2536,10 @@ export async function verifyReaderLayout({ corpus, evaluate, send, shots, captur
     if (!node || typeof node !== "object") return;
     const check = /^dock\.checks\.(c\d+)\.time$/.exec(node.id ?? "");
     if (check) node.p.stopped = ages[check[1]];
-    const member = /^dock\.tray\.(fable|web1|opus)\.head\.time$/.exec(node.id ?? "");
-    if (member) node.p.stopped = { fable: 59_900, web1: 85_000, opus: 3_723_000 }[member[1]];
-    if (node.id === "dock.tray.fable.meta.stats") Object.assign(node.p, { value: 1, label: "100%" });
-    if (node.id === "dock.tray.fable.meta.runs.0") node.p.text = "TyPQ gypq çığ";
+    const member = /^dock\.tray\.(maple|oak1|moss)\.head\.time$/.exec(node.id ?? "");
+    if (member) node.p.stopped = { maple: 59_900, oak1: 85_000, moss: 3_723_000 }[member[1]];
+    if (node.id === "dock.tray.maple.meta.stats") Object.assign(node.p, { value: 1, label: "100%" });
+    if (node.id === "dock.tray.maple.meta.runs.0") node.p.text = "TyPQ gypq çığ";
     Object.values(node).forEach(aged);
   };
   const dockRecords = readJsonl(new URL("../fixtures/dock.jsonl", import.meta.url))
@@ -2574,7 +2574,7 @@ export async function verifyReaderLayout({ corpus, evaluate, send, shots, captur
     { id: "dock.queue.item", k: "row", p: { role: "collab.view.queue.item", gap: "sm" }, c: [
       { id: "dock.queue.icon", k: "icon", p: { name: "corner-down-right" } },
       { id: "dock.queue.text", k: "text", p: { text: "A long queued message waiting on two busy members. ".repeat(10) } },
-      { id: "dock.queue.count", k: "text", p: { role: "collab.view.queue.count", text: "waits for @luna @opus" } },
+      { id: "dock.queue.count", k: "text", p: { role: "collab.view.queue.count", text: "waits for @lark @moss" } },
       { id: "dock.queue.steer", k: "button", p: { icon: "send", variant: "quiet", size: "sm", title: "Steer" } },
     ] },
   ] };
@@ -2586,7 +2586,7 @@ export async function verifyReaderLayout({ corpus, evaluate, send, shots, captur
   })()`;
   const viewing = (s, on) => JSON.stringify({ dir: "out", verb: "f", body: { sf: "s1", s, ops: [on
     ? ["add", "dock.focus", "dock.line", null, { id: "dock.focus", k: "row", p: { role: "collab.view.composer.focus" }, c: [
-      { id: "dock.focus.agent", k: "text", p: { role: "collab.view.composer.agent", text: "@luna" } },
+      { id: "dock.focus.agent", k: "text", p: { role: "collab.view.composer.agent", text: "@lark" } },
       { id: "dock.focus.exit", k: "text", p: { role: "collab.view.composer.exit", text: "Back" } }] }]
     : ["del", "dock.focus"]] } });
   for (const width of [360, 768, 1100, 1920]) {
@@ -2642,7 +2642,7 @@ export async function verifyReaderLayout({ corpus, evaluate, send, shots, captur
     const trayText = await evaluate(`(async () => {
       const host = document.querySelector('.tsp-surface');
       const root = host.shadowRoot;
-      const label = root.querySelector('[data-id="dock.tray.fable.meta.runs.0"]');
+      const label = root.querySelector('[data-id="dock.tray.maple.meta.runs.0"]');
       const card = label.closest('.cb-tray-card');
       const range = document.createRange();
       range.selectNodeContents(label);
@@ -2731,15 +2731,15 @@ export async function verifyReaderLayout({ corpus, evaluate, send, shots, captur
         ['set', extras + '.unread', { text: [{ t: 'messages · 1 new', s: 'warning' }], tone: 'warning' }],
         ['add', extras + '.restart', extras, null, { id: extras + '.restart', k: 'seg',
           p: { text: 'Code is newer', icon: 'repeat', tone: 'success', side: 'right' } }],
-        ['set', 'dock.tray.fable', { status: 'failed' }],
-        ['add', 'dock.tray.fable.why', 'dock.tray.fable', null, { id: 'dock.tray.fable.why', k: 'text',
+        ['set', 'dock.tray.maple', { status: 'failed' }],
+        ['add', 'dock.tray.maple.why', 'dock.tray.maple', null, { id: 'dock.tray.maple.why', k: 'text',
           p: { text: 'The check was interrupted', role: 'collab.view.tray.why', tone: 'danger' } }],
       ] } });
       await new Promise(r => requestAnimationFrame(r));
       const root = document.querySelector('.tsp-surface').shadowRoot;
       const color = (suffix, part) => getComputedStyle(root.querySelector('[data-id="' + extras + suffix + '"] ' + part)).color;
       const gray = color('.crew', '.cb-seg-t');
-      const failed = root.querySelector('[data-id="dock.tray.fable"]');
+      const failed = root.querySelector('[data-id="dock.tray.maple"]');
       const ink = selector => getComputedStyle(failed.querySelector(selector)).color;
       const mark = getComputedStyle(failed.querySelector('.cb-fg'));
       return { neutral: ['.cb-seg-t', '.cb-seg-ic'].every(part => color('.restart', part) === gray),
@@ -2767,7 +2767,7 @@ export async function verifyReaderLayout({ corpus, evaluate, send, shots, captur
       return { card: card?.dataset.id, fill: card && getComputedStyle(card).backgroundColor,
         meter: meter?.textContent, inset: meter && Math.round(card.getBoundingClientRect().right - meter.getBoundingClientRect().right) };
     })()`);
-    assert.equal(selected.card, "dock.tray.fable");
+    assert.equal(selected.card, "dock.tray.maple");
     assert.notEqual(selected.fill, "rgba(0, 0, 0, 0)");
     assert.deepEqual([selected.meter, selected.inset], ["100%", 12], "the whole label sits 12 px inside the separator");
     if (shots) await capture(`tray-selected-${dark ? "dark" : "light"}`);
@@ -3018,7 +3018,7 @@ export async function verifyReaderLayout({ corpus, evaluate, send, shots, captur
         return { edges, gaps: new Set(gaps).size === 1 && gaps[0] > 0, shown, cut: pill.querySelector('.t').title,
           inRow: [...activity.querySelectorAll('[data-role="collab.view.working"] > *, .cb-ck-pill, .cb-ck-pill > *')].every(el => box(el).width === 0 || inside(row, box(el))),
           bars: new Set(bars.map(b => Math.round(b.left) + ':' + Math.round(b.right))).size, whole: whole.length > 0, faded, padded,
-          times, memberTimes: ['fable', 'web1', 'opus'].map(time), wrongShade, tinted, task,
+          times, memberTimes: ['maple', 'oak1', 'moss'].map(time), wrongShade, tinted, task,
           // each check's time ends where the task label's count ends
           edge: checks.map(check => box(check.lastElementChild).right - box(count).right).filter(d => Math.abs(d) > 1),
           main: ${member} ? box(root.querySelector('.cb-tray-main')).width > 0 && lane.left > box(tray).left + 1

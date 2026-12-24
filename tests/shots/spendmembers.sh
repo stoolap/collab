@@ -19,15 +19,15 @@ wait "$server" || :
 trap - EXIT
 db=$(find "$COLLAB_HOME" -name db -print -quit)
 cat > "${db%/db}/models" <<'EOF'
-astra openai/gpt-6.2-astra -
-luna openai/gpt-6.2-sol -
-sol openai/gpt-6.2-sol -
+aspen openai/gpt-6.2-astra -
+lark openai/gpt-6.2-sol -
+pine openai/gpt-6.2-sol -
 EOF
 "$STOOLAP" --agent -d "file://$db" >/dev/null <<'EOF'
-INSERT INTO turns (name, cost, context) VALUES ('claude', 271.88, 39200), ('fable', 207.79, 90600), ('opus', 70.35, 0), ('astra', 90.29, 122300);
-INSERT INTO sessions (name, session) VALUES ('astra', 'fixture-astra'), ('luna', 'fixture-luna'), ('sol', 'fixture-sol');
+INSERT INTO turns (name, cost, context) VALUES ('claude', 271.88, 39200), ('maple', 207.79, 90600), ('moss', 70.35, 0), ('aspen', 90.29, 122300);
+INSERT INTO sessions (name, session) VALUES ('aspen', 'fixture-aspen'), ('lark', 'fixture-lark'), ('pine', 'fixture-pine');
 INSERT INTO openai_requests (name, session, turn, seq, kind, model, input, cached, output, reasoning, status, tries, ms) VALUES
-('astra', 'fixture-astra', 1, 1, 'turn', 'gpt-6.2-astra', 96300, 87500, 26000, 0, 200, 1, 12),
-('luna', 'fixture-luna', 1, 1, 'compact', 'gpt-6.2-sol', 85000, 84000, 1000, 0, 200, 1, 10),
-('sol', 'fixture-sol', 1, 1, 'turn', 'gpt-6.2-sol', 41800, 40000, 500, 0, 200, 1, 10);
+('aspen', 'fixture-aspen', 1, 1, 'turn', 'gpt-6.2-astra', 96300, 87500, 26000, 0, 200, 1, 12),
+('lark', 'fixture-lark', 1, 1, 'compact', 'gpt-6.2-sol', 85000, 84000, 1000, 0, 200, 1, 10),
+('pine', 'fixture-pine', 1, 1, 'turn', 'gpt-6.2-sol', 41800, 40000, 500, 0, 200, 1, 10);
 EOF

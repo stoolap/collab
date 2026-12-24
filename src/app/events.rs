@@ -697,7 +697,7 @@ impl App {
                 // `task` waits for the plan's approval. Collab does not see
                 // EnterPlanMode: a session not started in plan mode asks
                 // only from it. One started in it stays there after the
-                // approval: there a plan that waits refuses (#24032).
+                // approval: there a plan that waits refuses.
                 AgentEvent::Ask { request_id, tool, .. }
                     if tool == "mcp__collab__task"
                         && !self.agents[i].stopped

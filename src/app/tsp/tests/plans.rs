@@ -275,7 +275,7 @@ fn plan_cards_cost() {
     app.tern = true;
     let body = format!("@bob fix it first, then {}", "the lexer's spans `as byte offsets` and \"the parser\". ".repeat(40));
     for post in 1..=50 {
-        let i = app.entry(if post % 2 == 0 { "ann" } else { "fable" }, None, Kind::Post { to_me: false }, format!("[plan] {body}"), body.clone());
+        let i = app.entry(if post % 2 == 0 { "ann" } else { "maple" }, None, Kind::Post { to_me: false }, format!("[plan] {body}"), body.clone());
         app.entries[i].post = post;
     }
     let n: u64 = 500;
@@ -316,9 +316,9 @@ fn only_a_waiting_plan_offers_a_verdict_in_the_stream_and_inbox() {
     // one among members, one that names the person, one that answers
     // theirs, one from plan mode that waits for them
     let (team, named, answer, waits) =
-        (plan("fable", "@opus fix 921 first", 4), plan("fable", "@robin two kinds", 5), plan("fable", "re://3 two parts", 6), plan("bob", "1. the lexer", 7));
+        (plan("maple", "@moss fix 921 first", 4), plan("maple", "@robin two kinds", 5), plan("maple", "re://3 two parts", 6), plan("bob", "1. the lexer", 7));
     // the person's name as an example in code names no one
-    let example = plan("fable", "@opus use `@robin` in the test", 8);
+    let example = plan("maple", "@moss use `@robin` in the test", 8);
     app.review.formal_plans.insert(7, true);
     let card = |app: &App, i| app.node(i, false, false).to_json().to_string();
     app.tern = true;

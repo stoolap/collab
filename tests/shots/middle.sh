@@ -1,4 +1,4 @@
-# ann's question for the person comes while another tab shows (task 1831),
+# ann's question for the person comes while another tab shows,
 # then two posts for bob: the scene waits on them in real time, with
 # collab's window over that tab.
 post() { sh "$SHOTS/mcp.sh" ann post "{\"kind\":\"$1\",\"body\":\"$2\"}"; }

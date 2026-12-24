@@ -348,10 +348,10 @@ mod tests {
 
     #[test]
     fn reads_gh_lists_and_the_board() {
-        let json = br#"[{"author":{"login":"semihalev"},"number":1364,"state":"MERGED","title":"Read a correlated block's key row","updatedAt":"2026-12-04T15:00:00Z"},{"number":"x"}]"#;
+        let json = br#"[{"author":{"login":"robinfinch"},"number":1364,"state":"MERGED","title":"Read a correlated block's key row","updatedAt":"2026-12-04T15:00:00Z"},{"number":"x"}]"#;
         let prs = parse("PR", json);
         assert_eq!(prs.len(), 1);
-        assert_eq!((prs[0].number, prs[0].state.as_str(), prs[0].author.as_str()), (1364, "merged", "semihalev"));
+        assert_eq!((prs[0].number, prs[0].state.as_str(), prs[0].author.as_str()), (1364, "merged", "robinfinch"));
         assert!(parse("PR", b"not json").is_empty());
         let board = "task 279 (open) Publish\ntask 305 (@claude, in review by @alice) [part of 279] Release\npoll 4: which?\n";
         assert_eq!(

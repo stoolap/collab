@@ -87,7 +87,7 @@ export async function verifyAttachments({ url, root, dir, group, send, dom, key,
   await send("Input.insertText", { text: "@cam Main attachment message " });
   await until("draft before dropping images", async () => (await text(mainId)).includes("Main attachment message"));
   // A long draft raises the dock. One insert is a key per character, more than the program's
-  // queue holds at once: the whole draft arrives and the connection stays (#2146).
+  // queue holds at once: the whole draft arrives and the connection stays.
   const dockHeight = () => dom(`${root}.querySelector('.cb-dock').getBoundingClientRect().height`);
   const shortDock = await dockHeight();
   const long = "with a long draft that wraps over several lines on a narrow screen ";

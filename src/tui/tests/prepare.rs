@@ -70,7 +70,7 @@ fn live_write_code_appends_in_tern_and_shows_only_eight_wrapped_terminal_rows() 
     assert_eq!(first["p"]["lang"], "rs");
     assert_eq!(first["p"]["numbers"], true);
     // a new file's lines: the web draws code in the success tone as added
-    // lines, as the finished card's diff (2361)
+    // lines, as the finished card's diff
     assert_eq!(first["p"]["tone"], "success");
     assert_eq!(tern_tools(&app)[0]["preview"], json!({ "tail": 8 }));
     let before = Doc::from_view(app.view()).unwrap();
@@ -643,7 +643,7 @@ fn a_denied_call_says_denied_and_a_rule_refusal_its_reason() {
 
 /// One stream event of a Write 300 lines in: its next line, the view,
 /// the ops Tern and the web get, and their JSON. The wire bytes go to
-/// stderr (2361).
+/// stderr.
 #[test]
 #[ignore = "measure with tests/bench-compare.sh"]
 fn live_write_event_cost() {

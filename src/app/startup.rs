@@ -601,7 +601,7 @@ impl App {
             "blocked:kind=question"
         } else if let Some(r) = holding {
             // read, but still open where Tern brought it: the same wait,
-            // the same text, so no second notification (#22912); after an
+            // the same text, so no second notification; after an
             // ask or a failure took the text, its line again
             if kept.is_none() {
                 msg.text.clear();
@@ -658,7 +658,7 @@ impl StatusMsg {
 }
 
 /// Writes the newest of `n` unread messages, `e`, to `out` as a
-/// notification says it: `@luna: its first line (+2 more)`. The line is
+/// notification says it: `@lark: its first line (+2 more)`. The line is
 /// the first that says something, as plain text: no names or re://N
 /// before it, no table row or code, no ** or ` marks, cut at 120 characters.
 fn unread_line(e: &Entry, n: usize, out: &mut String) {
