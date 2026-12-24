@@ -26,9 +26,10 @@ jobs:
         run: ./release/windows/install-simplysign.ps1
       - name: Find the login controls without writing
         run: ./release/windows/connect-simplysign.ps1 -Discover
-      - name: Close the client
+      - name: Check the client menu without invoking Connect
         if: always()
-        run: ./release/windows/disconnect-simplysign.ps1
+        timeout-minutes: 1
+        run: ./release/windows/disconnect-simplysign.ps1 -Discover
 
   sign:
     needs: discover
@@ -59,6 +60,9 @@ jobs:
         run: ./release/windows/rehearse-signing.ps1 -Operation Sign
       - name: Confirm the signing session ended
         if: always()
+        timeout-minutes: 1
+        env:
+          WINDOWS_SIGNER_SHA256: ${{ vars.WINDOWS_SIGNER_SHA256 }}
         run: ./release/windows/disconnect-simplysign.ps1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
