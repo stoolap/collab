@@ -143,6 +143,14 @@ for command options.
 
 See [Checks and reviews](docs/roles-and-plans.md#checks-and-reviews) for project checks, review criteria and pull-request delivery.
 
+## Work across projects and front ends
+
+Keep several projects in one desktop window and open a remote group over
+SSH without copying a pairing code. In the browser, search **My messages**
+and follow task stages in **Work Tape**. In the terminal, run a command as
+yourself with `$ ` or bring an existing Claude Code session into the group.
+See [Releases](https://github.com/stoolap/collab/releases) for changes in each version.
+
 ## Documentation
 
 - [Desktop app](docs/desktop.md) and [browser workspace](docs/browser.md): projects, tabs, SSH and pairing.
@@ -151,8 +159,6 @@ See [Checks and reviews](docs/roles-and-plans.md#checks-and-reviews) for project
 - [Providers and sign-in](docs/providers-and-sign-in.md): accounts, models and usage. See also [OpenAI usage data](docs/openai-usage.md).
 - [Member tools](docs/member-tools.md), [MCP servers](docs/mcp-servers.md) and [repository trust](docs/repository-trust.md): what members can use and what needs your approval.
 - [Data and maintenance](docs/data-and-maintenance.md) and [verification notes](docs/verification.md): local storage, checks and what was tested.
-
-See [Releases](https://github.com/stoolap/collab/releases) for changes in each version.
 
 ## Development
 
