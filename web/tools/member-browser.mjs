@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { corpusScene } from "./recording-browser.mjs";
 import { visibleContrast } from "./theme-browser.mjs";
 
 async function panel({ id, stream, gap, size, task, font, recorded }) {
@@ -87,6 +88,35 @@ export async function verifyMemberHeader(evaluate) {
   const { boxes, ...actual } = await evaluate(`(${panel})(${JSON.stringify(args)})`);
   assert.deepEqual(actual, { width: 320, lines: 1, aligned: true, contained: true, truncated: true, title: recorded.task },
     `320px, complete agent fixture: ${JSON.stringify(boxes)}`);
+}
+
+// The recorded panel has collab's own sheet and every effort step, `auto` too. 1060 px is close to the
+// narrowest window that keeps the preview beside the list.
+export async function verifyMemberEfforts({ capture, corpus, evaluate, send, shots }) {
+  if (!corpus) return;
+  const records = corpusScene(corpus, "members");
+  for (const width of [1440, 1060]) for (const dark of [false, true]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+    await evaluate(`window.drawRecording(${JSON.stringify(records)}, null, ${dark}, true)`);
+    const got = await evaluate(`(() => {
+      const get = s => document.querySelector('main .tsp-surface').shadowRoot.querySelector(s);
+      const preview = get('.cb-picker-pv'), buttons = [...get('.cb-picker-pv [aria-label="Effort"]').children];
+      const range = document.createRange(), box = el => el.getBoundingClientRect();
+      const sides = buttons.flatMap(button => {
+        range.selectNodeContents(button);
+        return [box(range).left - box(button).left, box(button).right - box(range).right];
+      });
+      return { steps: buttons.map(button => button.textContent), side: Math.min(...sides),
+        room: box(get('.cb-picker-pv-slot')).right - box(buttons.at(-1)).right,
+        beside: box(preview).left >= box(get('.cb-picker-main')).right - 1, spill: preview.scrollWidth - preview.clientWidth,
+        cut: [...get('.cb-picker-rows').querySelectorAll('.cb-picker-label')].filter(el => el.scrollWidth > el.clientWidth).length };
+    })()`);
+    const where = `Members efforts ${width}px ${dark ? "dark" : "light"}: ${JSON.stringify(got)}`;
+    assert.deepEqual(got.steps, ["auto", "default", "low", "medium", "high", "xhigh", "max"], where);
+    assert.ok(got.beside && got.side >= 7.9 && got.room >= 16 && got.spill === 0 && got.cut === 0, where);
+    if (shots) await capture(`members-efforts-${width}-${dark ? "dark" : "light"}`);
+  }
+  await evaluate("window.recording.dispose()");
 }
 
 export async function verifyMembersPicker({ capture, evaluate, send, shots }, { clickKind, harness }) {
@@ -190,7 +220,7 @@ export async function verifyMembersPicker({ capture, evaluate, send, shots }, { 
     assert.equal(got.current, dark ? "rgb(0, 180, 255)" : "rgb(0, 113, 115)", where);
     assert.ok(got.selected && got.secondary && got.edge && got.ring && got.dot && got.effort && got.groups, where);
     assert.ok(got.contrast.checked >= 5 && !got.contrast.low.length, where);
-    if (width === 1440) assert.ok(got.preview === 340 && got.fit, where);
+    if (width === 1440) assert.ok(got.preview === 400 && got.fit, where);
     if (width === 1440) {
       // Focus stays in the wide rail after choosing a member, while the narrow menu closes.
       await clickKind('.cb-picker-scopes [data-v="w2"]');
