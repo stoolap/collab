@@ -18,6 +18,7 @@ const SIGNATURE: &str = concat!(
     "UUZKVG50VzU4Qlh3VWJXRHFlZGtLcUN3PT0K",
 );
 
+#[cfg_attr(not(target_os = "linux"), expect(dead_code, reason = "only the Linux window tests use every answer"))]
 #[derive(Clone)]
 pub enum Answer {
     Unavailable,
@@ -53,6 +54,7 @@ impl FakeRelease {
         Self { origin, shared }
     }
 
+    #[cfg_attr(not(target_os = "linux"), expect(dead_code, reason = "only the Linux window tests change the answer"))]
     pub fn set(&self, answer: Answer) {
         self.shared.state.lock().unwrap().0 = answer;
         self.shared.changed.notify_all();
