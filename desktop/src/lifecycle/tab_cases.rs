@@ -366,10 +366,15 @@ fn the_row_plays_each_visible_arrival_once() {
                         draw([alpha, beta, gamma]);
                         check(!document.querySelector('[data-arrival]'), 'first draw');
                         check(motion(element('alpha')) === 'none' && motion(element('gamma')) === 'none', 'still working marks in front and in back');
-                        const more = { ...beta, arrival: 2 };
+                        const pop = () => element('beta').querySelector('.tab-dot').getAnimations().find(animation => animation.animationName === 'tab-pop');
+                        draw([alpha, { ...beta, arrival: 2 }, gamma]);
+                        const oldPop = pop();
+                        oldPop.currentTime = 2000;
+                        const more = { ...beta, arrival: 3 };
                         draw([alpha, more, gamma]);
                         check(element('beta').dataset.arrival === 'waiting' && motion(element('beta')) === 'tab-pop', 'new wait');
-                        const firstPop = element('beta').querySelector('.tab-dot').getAnimations().find(animation => animation.animationName === 'tab-pop');
+                        const firstPop = pop();
+                        check(firstPop !== oldPop && firstPop.currentTime < 900, 'a new arrival starts the first run again');
                         const renamed = { ...more, name: 'renamed' };
                         draw([alpha, renamed, gamma]);
                         check(element('renamed').querySelector('.tab-dot').getAnimations().includes(firstPop), 'rename with the effect in progress');
@@ -471,6 +476,13 @@ fn a_new_worker_can_play_the_same_failure_serial_again() {
         let arriving = format!("{red} && {dot}.closest('.tab').dataset.arrival === 'failed'");
         life.worker_notice(&failed, 0, StatusEvent::Changed, failure());
         row_shows(app, "first-failure", &arriving);
+        // The wash, the dot and the ring run five times in step, and only the last end is the arrival's.
+        let motion = "document.getAnimations().filter(a => ['tab-pop','tab-ring','tab-wash'].includes(a.animationName))";
+        row(app).eval(format!("window.flash = {motion}; for (const a of flash) {{ a.pause(); a.currentTime = 4400; }}")).unwrap();
+        let fifth = "flash.length === 3 && flash.every(a => { const t = a.effect.getComputedTiming(); return t.duration === 900 && t.iterations === 5 && t.currentIteration === 4; })";
+        row_shows(app, "fifth-run", &format!("{fifth} && {arriving}"));
+        row(app).eval("for (const a of flash) { a.currentTime = 4499; a.play(); }").unwrap();
+        row_shows(app, "flash-over", &format!("{red} && !{dot}.closest('.tab').hasAttribute('data-arrival') && !{motion}.length"));
 
         let wait = Waiting { kind: WaitKind::Question, key: 1, member: "bea".into(), text: "Fixture".into() };
         tabs::local_status(&waiting, true, &[wait], &[]);
@@ -498,7 +510,7 @@ fn a_new_worker_can_play_the_same_failure_serial_again() {
         if std::env::var_os("COLLAB_DESKTOP_SHOTS").is_some() {
             let row = row(app);
             row.eval("window.redMotion = document.getAnimations().filter(a => ['tab-pop','tab-ring','tab-wash'].includes(a.animationName)); for (const a of redMotion) a.pause();").unwrap();
-            for (index, ms) in [0.0, 40.0, 120.0, 220.0, 380.0, 600.0, 899.99].into_iter().enumerate() {
+            for (index, ms) in [0.0, 40.0, 120.0, 220.0, 380.0, 600.0, 899.99, 3820.0].into_iter().enumerate() {
                 row.eval(format!("for (const a of redMotion) a.currentTime = {ms}")).unwrap();
                 for theme in ["light", "dark"] {
                     row.eval(format!("document.documentElement.dataset.liveTheme = '{theme}'")).unwrap();
@@ -509,6 +521,8 @@ fn a_new_worker_can_play_the_same_failure_serial_again() {
                     );
                 }
             }
+            row.eval("for (const a of redMotion) { a.currentTime = 4499; a.play(); }").unwrap();
+            screenshot(&row, "arrived", &format!("{red} && !document.querySelector('[data-arrival]')"));
         }
         for page in [&failed, &waiting, &finished, &working] {
             app.state::<Projects>().release(page);
