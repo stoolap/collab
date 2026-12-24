@@ -1064,14 +1064,14 @@ fn the_hook_refuses_as_claude_code_reads_it_and_else_says_nothing() {
     assert_eq!(out["hookSpecificOutput"]["permissionDecision"], "deny");
     // the group's own rule names Edit or Write: an OpenAI member reads its
     // apply_patch, a Claude Code member as written
-    // (perl: collab's own sed rule refuses a /tmp file on Windows)
-    std::fs::write(dir.path().join(FILE), "Bash | perl -pi | Change files with your Edit or Write tool, not perl.").unwrap();
-    let input = json!({ "command": "perl -pi -e s/a/b/ /tmp/x" });
+    // (a program collab has no rule for: its own rules answer first)
+    std::fs::write(dir.path().join(FILE), "Bash | codemod | Change files with your Edit or Write tool, not codemod.").unwrap();
+    let input = json!({ "command": "codemod a b src" });
     let openai = refusal(dir.path(), None, "Bash", &input, Path::new(""), true, false).unwrap();
-    assert!(openai.contains("Change files with your apply_patch tool, not perl."), "{openai}");
+    assert!(openai.contains("Change files with your apply_patch tool, not codemod."), "{openai}");
     let e = json!({ "tool_name": "Bash", "tool_input": input });
     let said = hook(dir.path(), None, &e.to_string()).unwrap();
-    assert!(said.contains("Change files with your Edit or Write tool, not perl."), "{said}");
+    assert!(said.contains("Change files with your Edit or Write tool, not codemod."), "{said}");
 }
 
 #[test]
@@ -1859,10 +1859,8 @@ fn a_command_array_with_a_word_that_is_no_string_is_refused() {
 
 #[test]
 fn a_scratch_file_in_tmp_and_a_read_of_another_s_tree_go_on() {
-    // refused, though nothing to review changed
-    assert_eq!(runs("perl -pi -e 's/a/b/' /tmp/x", 0), None);
-    // sed's files must be under the real /tmp; Windows has none, so it refuses them
-    for c in ["sed -i 's/a/b/' /tmp/x.txt", "sed -i -e s/a/b/ /tmp/a /tmp/b", "sed -n -i.bak 1p /tmp/x"] {
+    // the files must be under the real /tmp; Windows has none, so it refuses them
+    for c in ["perl -pi -e 's/a/b/' /tmp/x", "sed -i 's/a/b/' /tmp/x.txt", "sed -i -e s/a/b/ /tmp/a /tmp/b", "sed -n -i.bak 1p /tmp/x"] {
         assert_eq!(runs(c, 0).is_none(), cfg!(unix), "{c}");
     }
     // one file of the worktree among them, or a script taken for a file, is still a change
