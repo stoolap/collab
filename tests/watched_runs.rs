@@ -201,6 +201,17 @@ fn one_file_for_both_streams_holds_what_the_bare_command_leaves() {
         }
         assert!(collab.try_recv().is_err(), "{redirect}");
     }
+    // Two openings whose flags differ from the start, by one that the check changes.
+    use std::os::unix::fs::OpenOptionsExt;
+    let open = |flags| std::fs::File::options().write(true).custom_flags(flags).open(trial.at("work/f")).unwrap();
+    for (out, err) in [(0, libc::O_NONBLOCK), (libc::O_NONBLOCK, 0), (libc::O_NONBLOCK, libc::O_NONBLOCK)] {
+        for watched in [false, true] {
+            std::fs::write(trial.at("work/f"), "").unwrap();
+            assert!(trial.shell("cargo test", watched).stdout(open(out)).stderr(open(err)).status().unwrap().success());
+            assert_eq!(std::fs::read_to_string(trial.at("work/f")).unwrap(), "ZBCD", "{out} {err}, watched: {watched}");
+        }
+        assert!(collab.try_recv().is_err(), "{out} {err}");
+    }
 }
 
 #[test]

@@ -46,12 +46,16 @@ pub fn one_file_twice() -> bool {
     // SAFETY: fcntl with integers only.
     unsafe {
         let flags = libc::fcntl(libc::STDOUT_FILENO, libc::F_GETFL);
-        if flags < 0 || libc::fcntl(libc::STDOUT_FILENO, libc::F_SETFL, flags ^ libc::O_NONBLOCK) < 0 {
+        // One opening has one set of flags, before and after the change.
+        if flags < 0
+            || libc::fcntl(libc::STDERR_FILENO, libc::F_GETFL) != flags
+            || libc::fcntl(libc::STDOUT_FILENO, libc::F_SETFL, flags ^ libc::O_NONBLOCK) < 0
+        {
             return true;
         }
-        let same = (libc::fcntl(libc::STDERR_FILENO, libc::F_GETFL) ^ flags) & libc::O_NONBLOCK != 0;
+        let changed = libc::fcntl(libc::STDERR_FILENO, libc::F_GETFL);
         libc::fcntl(libc::STDOUT_FILENO, libc::F_SETFL, flags);
-        !same
+        changed != flags ^ libc::O_NONBLOCK
     }
 }
 
