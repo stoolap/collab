@@ -975,15 +975,17 @@ fn group_end_drains_the_final_view_and_refuses_a_pending_browser() {
         let code = server.pairing_code().unwrap();
 
         server.group_closing(restart);
+        // At once: the server closes a waiting connection at its next read tick, and Windows
+        // drops an unread close frame when a message comes after that.
+        waiting.message(json!({ "t": "answer", "mac": answer }));
+        pairing.message(json!({ "t": "code", "code": code }));
         terminal.write(b"final group view").unwrap();
         drop(previous);
         drop(terminal);
         assert_eq!(replaced.recv(CLOSE), REPLACED.to_be_bytes());
         assert_eq!(tab.recv(BINARY), b"final group view");
         assert_eq!(tab.recv(CLOSE), reason.to_be_bytes());
-        waiting.message(json!({ "t": "answer", "mac": answer }));
         assert_eq!(waiting.recv(CLOSE), reason.to_be_bytes());
-        pairing.message(json!({ "t": "code", "code": code }));
         assert_eq!(pairing.recv(CLOSE), reason.to_be_bytes());
         let mut newcomer = Client::connect(port);
         assert_eq!(newcomer.recv(CLOSE), reason.to_be_bytes());
