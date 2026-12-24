@@ -1,0 +1,112 @@
+name: Build Windows packages
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        required: true
+        type: string
+      target:
+        required: true
+        type: string
+    outputs:
+      stage-hashes:
+        value: ${{ jobs.build.outputs.stage-hashes }}
+      cli-hash:
+        value: ${{ jobs.build.outputs.cli-hash }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 60
+    outputs:
+      stage-hashes: ${{ steps.stage.outputs.hashes }}
+      cli-hash: ${{ steps.stage.outputs.cli }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check that release verification rejects bad Windows files
+        if: inputs.target == 'x86_64-pc-windows-msvc'
+        shell: powershell
+        run: ./release/windows/tests/verify-release.ps1
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ inputs.target }}
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v8
+        with:
+          name: web-page
+          path: release-web
+      - uses: actions/download-artifact@v8
+        with:
+          name: rust-licenses
+          path: rust-licenses
+      - name: Build the standalone CLI
+        shell: bash
+        env:
+          TARGET: ${{ inputs.target }}
+          COLLAB_WEB_PACKAGE: release-web
+        run: |
+          cargo build --profile dist --locked --target "$TARGET" --features embedded-web
+          mkdir windows-cli
+          cp "target/$TARGET/dist/collab.exe" windows-cli/
+          cp release-web/licenses.txt windows-cli/web-licenses.txt
+          cp "rust-licenses/$TARGET.txt" windows-cli/rust-licenses.txt
+          want="collab $(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
+          got=$(./windows-cli/collab.exe --version)
+          if [ "$got" != "$want" ]; then
+            echo "::error::$TARGET prints '$got', not '$want'"
+            exit 1
+          fi
+          tests/release-smoke.sh windows-cli/collab.exe release-web
+      - uses: taiki-e/install-action@v2
+        if: inputs.target == 'x86_64-pc-windows-msvc'
+        with:
+          tool: nextest
+      - name: Check Windows console pairing in Edge
+        if: inputs.target == 'x86_64-pc-windows-msvc'
+        timeout-minutes: 12
+        shell: pwsh
+        env:
+          COLLAB_WEB_PACKAGE: release-web
+          CARGO_PROFILE_DEV_DEBUG: '0'
+        run: |
+          $env:COLLAB_EDGE = Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe'
+          if (!(Test-Path -LiteralPath $env:COLLAB_EDGE)) { throw 'Microsoft Edge is not installed.' }
+          cargo nextest run --locked --features embedded-web --test web_windows --run-ignored only
+      - name: Stage the desktop installer
+        id: stage
+        shell: pwsh
+        env:
+          TARGET: ${{ inputs.target }}
+        run: |
+          if ((rustc --print host-tuple) -cne $env:TARGET) { throw 'Expected the native Windows Rust toolchain.' }
+          npm.cmd install --prefix "$env:RUNNER_TEMP/bundler" --no-save --package-lock=false @tauri-apps/cli@2.12.6
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:PATH = "$env:RUNNER_TEMP/bundler/node_modules/.bin;$env:PATH"
+          $env:TAURI_CONFIG = Get-Content -Raw -LiteralPath desktop/updater.conf.json
+          ./desktop/package-windows.ps1 -StageDirectory windows-nsis
+          $hashes = [ordered]@{}
+          Get-ChildItem -LiteralPath windows-nsis -File | ForEach-Object {
+            $hashes[$_.Name] = (Get-FileHash -LiteralPath $_.FullName).Hash
+          }
+          "hashes=$($hashes | ConvertTo-Json -Compress)" >> $env:GITHUB_OUTPUT
+          "cli=$((Get-FileHash -LiteralPath windows-cli/collab.exe).Hash)" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-nsis-${{ inputs.target }}
+          path: windows-nsis/
+          if-no-files-found: error
+          retention-days: 3
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-cli-${{ inputs.target }}
+          path: windows-cli/
+          if-no-files-found: error
+          retention-days: 3

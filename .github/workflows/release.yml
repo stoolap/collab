@@ -1,112 +1,74 @@
 name: Release
 
-# a v* tag builds collab for each platform and puts the archives in a draft.
-# The maintainer signs and publishes the draft outside CI. Started by hand, it is a
-# rehearsal: the same builds, checks and archives, kept as the run's
-# artifacts, with no tag and no release
 on:
   push:
     tags: ['v*']
-  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: release-${{ github.ref }}
+
 jobs:
-  release-key:
+  preflight:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - if: github.event_name == 'push'
-        uses: actions/checkout@v7
-      - if: github.event_name == 'push'
-        run: python3 release/publish.py check-keys
+      - uses: actions/checkout@v7
+      - name: Check the Windows signing configuration
+        shell: bash
+        env:
+          WINDOWS_SIGNER_SHA256: ${{ vars.WINDOWS_SIGNER_SHA256 }}
+        run: |
+          if [[ ! "$WINDOWS_SIGNER_SHA256" =~ ^[0-9a-fA-F]{64}$ ]]; then
+            echo '::error::Set WINDOWS_SIGNER_SHA256 to the approved certificate SHA-256 fingerprint (64 hexadecimal digits).'
+            exit 1
+          fi
+      - run: |
+          python3 release/publish.py check-keys
+          python3 release/publish.py check-desktop "$GITHUB_REF_NAME"
+          for step in install connect disconnect; do
+            test -f "release/windows/$step-simplysign.ps1" || {
+              echo '::error::The Windows signing entry points are not available at this tag.'
+              exit 1
+            }
+          done
 
-  web-page:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+  build:
+    needs: preflight
+    uses: ./.github/workflows/build-packages.yml
+
+  mac:
+    needs: build
+    runs-on: macos-latest
+    timeout-minutes: 45
+    environment: desktop-release
+    env:
+      TARGETS: aarch64-apple-darwin x86_64-apple-darwin
     steps:
       - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
-      - run: sh web/build.sh "$PWD/release-web"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: web-page
-          path: release-web/
-          if-no-files-found: error
-
-  # the licence notices of the crates each target's binary links, from the
-  # crates' own files: one Linux run for all targets, so no Python on Windows
-  rust-licenses:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - run: |
-          cargo fetch --locked
-          mkdir rust-licenses
-          for t in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu aarch64-apple-darwin x86_64-apple-darwin x86_64-pc-windows-msvc aarch64-pc-windows-msvc; do
-            python3 release/rust_licenses.py "$t" > "rust-licenses/$t.txt"
-          done
-      - uses: actions/upload-artifact@v7
-        with:
-          name: rust-licenses
-          path: rust-licenses/
-          if-no-files-found: error
-
-  build:
-    needs: [release-key, web-page, rust-licenses]
-    strategy:
-      # one rehearsal shows every platform; release still needs them all
-      fail-fast: false
-      matrix:
-        include:
-          # the oldest runners, so the binary needs no newer glibc than theirs
-          - os: ubuntu-22.04
-            target: x86_64-unknown-linux-gnu
-          - os: ubuntu-22.04-arm
-            target: aarch64-unknown-linux-gnu
-          # both Macs on one runner, the arm64 one building x86_64 too:
-          # GitHub's macOS arm64 runners are scarce, so a release waits
-          # for one only once
-          - os: macos-latest
-            target: aarch64-apple-darwin,x86_64-apple-darwin
-          # a zip with collab.exe, as Windows opens it; update.rs reads it
-          # with Windows' own tar
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-          # Windows on arm64, as in a VM on an Apple silicon Mac
-          - os: windows-11-arm
-            target: aarch64-pc-windows-msvc
-    runs-on: ${{ matrix.os }}
-    # 0.6.0's longest, both Macs on one runner, took 23 min
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
       - uses: actions/download-artifact@v8
         with:
-          name: web-page
-          path: release-web
+          name: unsigned-mac-cli
       - uses: actions/download-artifact@v8
         with:
-          name: rust-licenses
-          path: rust-licenses
-      - name: Build
+          name: unsigned-mac-desktop
+      - name: Restore the unsigned Mac binaries and install the bundler
         shell: bash
-        env:
-          COLLAB_WEB_PACKAGE: release-web
         run: |
-          for t in $(echo "${{ matrix.target }}" | tr , ' '); do
-            cargo build --profile dist --locked --target "$t" --features embedded-web
+          for t in $TARGETS; do
+            mkdir -p "target/$t/dist"
+            tar -xzf "unsigned-$t.tar.gz" -C "target/$t/dist"
           done
+          mkdir -p desktop/target/macos
+          tar -xzf unsigned-mac-desktop.tar.gz -C desktop/target/macos
+          npm install --prefix "$RUNNER_TEMP/bundler" --no-save --package-lock=false @tauri-apps/cli@2.12.6
       - name: Sign macOS binaries
-        if: runner.os == 'macOS'
         shell: bash
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
@@ -124,6 +86,7 @@ jobs:
           export LC_ALL=C
           work="$RUNNER_TEMP/collab-signing"
           mkdir "$work"
+          security list-keychains -d user > "$work/keychains"
           keychain="$work/signing.keychain-db"
           password=$(openssl rand -hex 32)
           printf '%s' "$APPLE_CERTIFICATE" | tr -d '\r\n' | base64 --decode >"$work/certificate.p12" || fail 'APPLE_CERTIFICATE is not valid base64.'
@@ -146,7 +109,7 @@ jobs:
             fail 'No imported signing identity matches APPLE_SIGNING_IDENTITY. Export the certificate with its private key.'
           fi
 
-          for t in $(echo "${{ matrix.target }}" | tr , ' '); do
+          for t in $TARGETS; do
             bin="target/$t/dist/collab"
             codesign --force --sign "$identity" --keychain "$keychain" --options runtime --timestamp --identifier com.stoolap.collab "$bin" || fail "Cannot sign $t."
             codesign --verify --strict "$bin" || fail "Invalid signature for $t."
@@ -155,7 +118,6 @@ jobs:
             grep -Eq '^CodeDirectory .* flags=0x[[:xdigit:]]+\(([^)]*,)?runtime(,|\))' <<< "$signature" || fail "$t signature lacks the hardened runtime."
           done
       - name: Notarize macOS binaries
-        if: runner.os == 'macOS'
         timeout-minutes: 17
         shell: bash
         env:
@@ -169,7 +131,7 @@ jobs:
           done
           work="$RUNNER_TEMP/collab-signing"
           bins=()
-          for t in $(echo "${{ matrix.target }}" | tr , ' '); do
+          for t in $TARGETS; do
             bins+=("target/$t/dist/collab")
           done
           zip -q "$work/submission.zip" "${bins[@]}"
@@ -196,127 +158,255 @@ jobs:
           fi
           fail "Apple notary submission $id was not confirmed as Accepted."
       - name: Remove macOS signing files
-        if: ${{ always() && runner.os == 'macOS' }}
+        if: always()
         shell: bash
         run: |
           work="$RUNNER_TEMP/collab-signing"
           keychain="$work/signing.keychain-db"
-          if [[ -f "$keychain" ]] && ! security delete-keychain "$keychain"; then
-            rm -rf "$work"
-            exit 1
+          status=0
+          if [[ -f "$keychain" ]]; then
+            security delete-keychain "$keychain" || status=1
+          fi
+          if [[ -s "$work/keychains" ]]; then
+            keychains=()
+            while IFS='"' read -r _ path _; do keychains+=("$path"); done < "$work/keychains"
+            security list-keychains -d user -s "${keychains[@]}" || status=1
           fi
           rm -rf "$work"
-      - uses: actions/setup-node@v6
-        if: matrix.target == 'x86_64-pc-windows-msvc'
-        with:
-          node-version: '24'
-      - uses: taiki-e/install-action@v2
-        if: matrix.target == 'x86_64-pc-windows-msvc'
-        with:
-          tool: nextest
-      - name: Check Windows console pairing in Edge
-        if: matrix.target == 'x86_64-pc-windows-msvc'
-        timeout-minutes: 12
-        shell: pwsh
-        env:
-          COLLAB_WEB_PACKAGE: release-web
-          CARGO_PROFILE_DEV_DEBUG: '0'
-        run: |
-          $env:COLLAB_EDGE = Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe'
-          if (!(Test-Path -LiteralPath $env:COLLAB_EDGE)) { throw 'Microsoft Edge is not installed.' }
-          cargo nextest run --locked --features embedded-web --test web_windows --run-ignored only
-      - name: Smoke test and archive
+          exit "$status"
+      - name: Archive the signed standalone CLI
         shell: bash
         run: |
-          # a pushed tag names the version; a rehearsal, on any branch or
-          # tag, checks Cargo.toml's
-          case $GITHUB_EVENT_NAME in
-            push) want="collab ${GITHUB_REF_NAME#v}" ;;
-            *) want="collab $(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)" ;;
-          esac
-          for t in $(echo "${{ matrix.target }}" | tr , ' '); do
-            dist="target/$t/dist"
-            bin="$dist/collab"
-            case $t in *windows*) bin="$bin.exe" ;; esac
-            if [ "$t" = x86_64-apple-darwin ] && ! arch -x86_64 /usr/bin/true 2>/dev/null; then
-              sudo softwareupdate --install-rosetta --agree-to-license
-            fi
-            got=$("./$bin" --version)
-            if [ "$got" != "$want" ]; then
-              echo "::error::$t prints '$got', not '$want'"
-              exit 1
-            fi
-            echo "$t: $got"
-            tests/release-smoke.sh "$bin" release-web
-            cp release-web/licenses.txt "$dist/web-licenses.txt"
-            cp "rust-licenses/$t.txt" "$dist/rust-licenses.txt"
-            case $t in
-              *windows*) (cd "$dist" && 7z a -tzip "$GITHUB_WORKSPACE/collab-$t.zip" collab.exe web-licenses.txt rust-licenses.txt) ;;
-              *) tar -czf "collab-$t.tar.gz" -C "$dist" collab web-licenses.txt rust-licenses.txt ;;
-            esac
+          for t in $TARGETS; do
+            tar -czf "collab-$t.tar.gz" -C "target/$t/dist" collab web-licenses.txt rust-licenses.txt
           done
       - uses: actions/upload-artifact@v7
         with:
-          name: collab-${{ matrix.os }}
-          path: |
-            collab-*.tar.gz
-            collab-*.zip
+          name: collab-mac
+          path: collab-*.tar.gz
+          if-no-files-found: error
+      - name: Sign and verify the staged Mac package
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          test "$(uname -m)" = arm64
+          export PATH="$RUNNER_TEMP/bundler/node_modules/.bin:$PATH"
+          sh desktop/package-macos.sh --bundle-release
+          sh desktop/verify-macos.sh "$GITHUB_REF_NAME" "$APPLE_TEAM_ID"
+          bundle=desktop/target/macos/release/bundle
+          mkdir out
+          cp "$bundle/macos/Collab.app.tar.gz" "$bundle/macos/Collab.app.tar.gz.sig" out/
+          cp "$bundle"/dmg/*.dmg "out/Collab_${GITHUB_REF_NAME#v}_aarch64.dmg"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: desktop-mac
+          path: out/*
+          if-no-files-found: error
 
-  release:
+  windows-sign:
     needs: build
+    runs-on: windows-2025
+    timeout-minutes: 35
+    environment: windows-signing
+    concurrency:
+      group: windows-signing
+      cancel-in-progress: false
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: windows-*
+          path: input
+      - name: Prepare pinned signing tools without credentials
+        run: |
+          ./desktop/prepare-windows-nsis.ps1 -Output "$env:RUNNER_TEMP/nsis"
+          ./release/windows/install-simplysign.ps1
+      - name: Open the signing session
+        run: ./release/windows/connect-simplysign.ps1
+        env:
+          CERTUM_ACCOUNT: ${{ secrets.CERTUM_ACCOUNT }}
+          CERTUM_TOTP_SEED: ${{ secrets.CERTUM_TOTP_SEED }}
+          WINDOWS_SIGNER_SHA256: ${{ vars.WINDOWS_SIGNER_SHA256 }}
+      - name: Sign the Windows release files
+        timeout-minutes: 15
+        env:
+          WINDOWS_SIGNER_SHA256: ${{ vars.WINDOWS_SIGNER_SHA256 }}
+          X64_STAGE: ${{ needs.build.outputs.windows-x64-stage }}
+          ARM64_STAGE: ${{ needs.build.outputs.windows-arm64-stage }}
+          X64_CLI: ${{ needs.build.outputs.windows-x64-cli }}
+          ARM64_CLI: ${{ needs.build.outputs.windows-arm64-cli }}
+        run: |
+          . ./desktop/windows-authenticode.ps1
+          $items = @(
+            @{ Arch = 'x64'; Target = 'x86_64-pc-windows-msvc'; Stage = $env:X64_STAGE; Cli = $env:X64_CLI }
+            @{ Arch = 'arm64'; Target = 'aarch64-pc-windows-msvc'; Stage = $env:ARM64_STAGE; Cli = $env:ARM64_CLI }
+          )
+          $stageOutput = (New-Item -ItemType Directory -Path signed).FullName
+          foreach ($item in $items) {
+            $stage = "input/windows-nsis-$($item.Target)"
+            $dist = "input/windows-cli-$($item.Target)"
+            $exe = (Get-Item -LiteralPath "$dist/collab.exe").FullName
+            if ($item.Cli -notmatch '^[A-Fa-f0-9]{64}$' -or (Get-FileHash -LiteralPath $exe).Hash -ne $item.Cli) {
+              throw 'The standalone CLI does not match the build output.'
+            }
+            ./desktop/sign-windows-nsis.ps1 -StageDirectory $stage -Hashes $item.Stage -NsisDirectory "$env:RUNNER_TEMP/nsis/nsis-3.13"
+            Sign-ReleaseFile $exe (Get-WindowsSigner)
+            Copy-Item -LiteralPath "$stage/nsis-output.exe" -Destination "$stageOutput/$($item.Arch)-setup.exe"
+            $distOutput = (New-Item -ItemType Directory -Path "$stageOutput/$($item.Target)").FullName
+            foreach ($name in 'collab.exe', 'web-licenses.txt', 'rust-licenses.txt') {
+              Copy-Item -LiteralPath "$dist/$name" -Destination $distOutput
+            }
+          }
+      - name: Close the signing session
+        if: always()
+        timeout-minutes: 3
+        run: ./release/windows/disconnect-simplysign.ps1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: signed-windows
+          path: signed/
+          if-no-files-found: error
+
+  windows-verify:
+    needs: windows-sign
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-2025
+          - arch: arm64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: signed-windows
+          path: signed
+      - name: Verify Authenticode on the installer, installed binaries and standalone CLI
+        shell: powershell
+        env:
+          WINDOWS_SIGNER_SHA256: ${{ vars.WINDOWS_SIGNER_SHA256 }}
+          PACKAGE_ARCH: ${{ matrix.arch }}
+        run: ./release/verify-windows.ps1 -InputDirectory signed -Version ($env:GITHUB_REF_NAME.Substring(1)) -Arch $env:PACKAGE_ARCH
+      - uses: actions/upload-artifact@v7
+        with:
+          name: collab-windows-${{ matrix.arch }}
+          path: collab-*.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: verified-installer-${{ matrix.arch }}
+          path: desktop-assets/*
+          if-no-files-found: error
+
+  windows-updater:
+    needs: windows-verify
+    runs-on: windows-2025
+    timeout-minutes: 15
+    environment: desktop-release
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: verified-installer-*
+          path: desktop-assets
+          merge-multiple: true
+      - shell: pwsh
+        run: |
+          npm.cmd install --prefix "$env:RUNNER_TEMP/bundler" --no-save --package-lock=false @tauri-apps/cli@2.12.6
+          exit $LASTEXITCODE
+      - name: Sign the final installer bytes for the updater
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          $tauri = "$env:RUNNER_TEMP/bundler/node_modules/@tauri-apps/cli/tauri.js"
+          foreach ($arch in 'x64', 'arm64') {
+            $file = "desktop-assets/Collab_${version}_${arch}-setup.exe"
+            node $tauri signer sign --app-version $version $file
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            node desktop/verify-update.mjs $file $version desktop/updater.conf.json
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: desktop-windows
+          path: desktop-assets/*
+          if-no-files-found: error
+
+  draft:
+    needs: [mac, windows-updater]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
     steps:
-      # the history and tags, for the notes
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
           pattern: collab-*
+          path: cli-assets
           merge-multiple: true
-      # the notes: each commit since the previous release, which collab
-      # shows on its first start after an update
-      # only a pushed tag makes a draft: a rehearsal started on a tag does not
-      - if: github.event_name == 'push'
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: desktop-*
+          path: desktop-assets
+          merge-multiple: true
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Verify and stage the draft files
+        run: python3 release/publish.py stage "$GITHUB_REF_NAME" cli-assets desktop-assets release-assets
+      - name: Prepare the release notes
         run: |
           prev=$(git describe --tags --abbrev=0 --match 'v*' "$GITHUB_REF_NAME^" 2>/dev/null || true)
-          if [ -n "$prev" ]; then
-            # Remove internal task and message references from release notes.
-            git log --reverse --format='- %s' "$prev..$GITHUB_REF_NAME" |
-              sed -E 's/^- [0-9]+: /- /; s/ \([^)]*(task [0-9]+|#[0-9]+)[^)]*\)//g' > notes.md
-          else
-            echo "The first release of collab: a working group of Claude Code agents and you on one repository." > notes.md
-          fi
-          # what the release brings, written by hand for it: over the
-          # changes, and what collab's What's New shows of the notes
           hl=".github/highlights/$GITHUB_REF_NAME.md"
-          if [ -f "$hl" ]; then
-            { printf '## Highlights\n\n'; cat "$hl"; printf '\n## All changes\n\n'; cat notes.md; } > body.md
-            mv body.md notes.md
-          fi
-      # the hashes `collab update` checks a download against: a download
-      # itself, which GitHub's API limit does not stop
-      # one archive per target; a missing one stops the release
-      - run: |
-          sha256sum collab-*.tar.gz collab-*.zip > SHA256SUMS
-          n=$(wc -l < SHA256SUMS)
-          if [ "$n" -ne 6 ]; then
-            echo "::error::$n archives, not 6"
+          {
+            if [ -f "$hl" ]; then
+              printf '## Highlights\n\n'
+              cat "$hl"
+              printf '\n## All changes\n\n'
+            fi
+            if [ -n "$prev" ]; then
+              git log --reverse --format='- %s' "$prev..$GITHUB_REF_NAME" |
+                sed -E 's/^- [0-9]+: /- /; s/ \([^)]*(task [0-9]+|#[0-9]+)[^)]*\)//g'
+            else
+              echo 'The first release of Collab.'
+            fi
+          } > notes.md
+      - name: Create one unpublished draft
+        run: |
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')
+          if grep -Fxq "$GITHUB_REF_NAME" <<< "$tags"; then
+            echo '::error::A draft or release already exists for this tag.'
             exit 1
           fi
-          cat SHA256SUMS
-      - if: github.event_name == 'workflow_dispatch'
-        uses: actions/upload-artifact@v7
-        with:
-          name: collab-rehearsal
-          path: |
-            collab-*.tar.gz
-            collab-*.zip
-            SHA256SUMS
-      - if: github.event_name == 'push'
-        run: gh release create "$GITHUB_REF_NAME" collab-*.tar.gz collab-*.zip SHA256SUMS --draft --verify-tag --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes-file notes.md
+          gh release create "$GITHUB_REF_NAME" release-assets/* --draft --verify-tag --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes-file notes.md
         env:
           GH_TOKEN: ${{ github.token }}

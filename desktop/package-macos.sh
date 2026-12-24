@@ -1,31 +1,41 @@
 #!/bin/sh
 # Build a local .app with an ad hoc signature, or with --release the signed app, its .dmg and its updater package.
 set -eu
-usage() { echo 'Usage: sh desktop/package-macos.sh [--release [UPDATER_CONFIG]]' >&2; exit 2; }
+usage() { echo 'Usage: sh desktop/package-macos.sh [--stage | --release [UPDATER_CONFIG] | --bundle-release]' >&2; exit 2; }
 fail() { echo "$1" >&2; exit 1; }
 release=false
+stage=false
+staged=false
 if [ "$#" -gt 0 ]; then
-    [ "$1" = --release ] && [ "$#" -le 2 ] || usage
-    release=true
+    case $1 in
+        --stage) [ "$#" -eq 1 ] || usage; stage=true ;;
+        --bundle-release) [ "$#" -eq 1 ] || usage; release=true; staged=true ;;
+        --release) [ "$#" -le 2 ] || usage; release=true ;;
+        *) usage ;;
+    esac
 fi
 [ "$(uname -s)" = Darwin ] || fail 'Run this command on macOS.'
 [ "$(tauri --version)" = 'tauri-cli 2.12.6' ] || fail 'Install @tauri-apps/cli 2.12.6 and put tauri on PATH.'
 here=$(cd "$(dirname "$0")" && pwd)
-if "$release"; then
+if "$release" || "$stage"; then
     config=${2:-$here/updater.conf.json}
     case $config in /*) ;; *) config=$PWD/$config ;; esac
-    node -e '
+    if "$release"; then
+        node -e '
 const {pubkey, endpoints} = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).plugins.updater;
 if (!pubkey || !endpoints.length) process.exit(1);' "$config" || fail "Add the update public key and address to $config."
+    fi
     TAURI_CONFIG=$(cat "$config")
     export TAURI_CONFIG
+fi
+if "$release"; then
     needed='TAURI_SIGNING_PRIVATE_KEY APPLE_SIGNING_IDENTITY'
     # The identity "-" makes an ad hoc trial package. verify-macos.sh rejects it for a release.
     [ "${APPLE_SIGNING_IDENTITY:-}" = - ] || needed="$needed APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID"
     for name in $needed; do
         eval "[ -n \"\${$name:-}\" ]" || fail "Set $name."
     done
-else
+elif ! "$stage"; then
     unset TAURI_CONFIG
 fi
 cd "$here"
@@ -36,6 +46,7 @@ build() {
         -u APPLE_ID -u APPLE_PASSWORD -u APPLE_API_ISSUER -u APPLE_API_KEY -u APPLE_API_KEY_PATH cargo build --release --locked "$@"
 }
 target=$(rustc --print host-tuple)
+if ! "$staged"; then
 mkdir -p "$CARGO_TARGET_DIR/sidecars"
 messages="$CARGO_TARGET_DIR/collab-desktop-build.json"
 build --bin collab-desktop --features packaged --message-format=json-render-diagnostics > "$messages"
@@ -54,6 +65,12 @@ install -m 755 "$CARGO_TARGET_DIR/release/collab" "$CARGO_TARGET_DIR/sidecars/co
 # The Dock and notifications show the bundle's icon.
 # icns keeps a 1024 px image only as 512 pt at 2x. The bundler reads the scale from the @2x name.
 install -m 644 "$out/icon-macos.png" "$CARGO_TARGET_DIR/icon@2x.png"
+# Exercise the staged CLI before transferring it to the release signer.
+if "$stage"; then
+    sh ../tests/release-smoke.sh "$CARGO_TARGET_DIR/sidecars/collab-$target" "$COLLAB_WEB_PACKAGE"
+    exit
+fi
+fi
 # An older build's packages must not pass for this one's.
 rm -rf "$CARGO_TARGET_DIR/release/bundle"
 if "$release"; then
@@ -63,4 +80,6 @@ else
     unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID APPLE_API_ISSUER APPLE_API_KEY APPLE_API_KEY_PATH
     tauri bundle --bundles app --ci --no-binary-patching
 fi
-sh ../tests/release-smoke.sh "$CARGO_TARGET_DIR/release/bundle/macos/Collab.app/Contents/MacOS/collab" "$COLLAB_WEB_PACKAGE"
+if ! "$staged"; then
+    sh ../tests/release-smoke.sh "$CARGO_TARGET_DIR/release/bundle/macos/Collab.app/Contents/MacOS/collab" "$COLLAB_WEB_PACKAGE"
+fi

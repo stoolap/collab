@@ -90,8 +90,9 @@ class RenderTest(unittest.TestCase):
         self.assertEqual(args[args.index("--features") + 1], "embedded-web")
         self.assertEqual(args[args.index("--filter-platform") + 1], "x86_64-pc-windows-msvc")
         self.assertIn("--locked", args)
-        workflow = (rust_licenses.ROOT / ".github/workflows/release.yml").read_text()
-        self.assertIn(f"--features {rust_licenses.FEATURES}\n", workflow)
+        for name in ("build-packages.yml", "build-windows.yml"):
+            workflow = (rust_licenses.ROOT / ".github/workflows" / name).read_text()
+            self.assertIn(f"--features {rust_licenses.FEATURES}\n", workflow)
 
 
 class RepositoryTest(unittest.TestCase):

@@ -1,0 +1,180 @@
+name: Build release packages
+
+on:
+  workflow_call:
+    outputs:
+      windows-x64-stage:
+        value: ${{ jobs.windows-x64.outputs.stage-hashes }}
+      windows-arm64-stage:
+        value: ${{ jobs.windows-arm64.outputs.stage-hashes }}
+      windows-x64-cli:
+        value: ${{ jobs.windows-x64.outputs.cli-hash }}
+      windows-arm64-cli:
+        value: ${{ jobs.windows-arm64.outputs.cli-hash }}
+
+permissions:
+  contents: read
+
+jobs:
+  windows-x64:
+    needs: [web-page, rust-licenses]
+    uses: ./.github/workflows/build-windows.yml
+    with:
+      runner: windows-latest
+      target: x86_64-pc-windows-msvc
+
+  windows-arm64:
+    needs: [web-page, rust-licenses]
+    uses: ./.github/workflows/build-windows.yml
+    with:
+      runner: windows-11-arm
+      target: aarch64-pc-windows-msvc
+
+  cli:
+    needs: [web-page, rust-licenses]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Use the older Linux runners for their glibc baseline.
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+          - os: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+          - os: macos-latest
+            target: aarch64-apple-darwin,x86_64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: web-page
+          path: release-web
+      - uses: actions/download-artifact@v8
+        with:
+          name: rust-licenses
+          path: rust-licenses
+      - name: Build and check the CLI
+        shell: bash
+        env:
+          COLLAB_WEB_PACKAGE: release-web
+          TARGETS: ${{ matrix.target }}
+        run: |
+          want="collab $(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
+          for t in ${TARGETS//,/ }; do
+            cargo build --profile dist --locked --target "$t" --features embedded-web
+            dist="target/$t/dist"
+            bin="$dist/collab"
+            if [ "$t" = x86_64-apple-darwin ] && ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+              sudo softwareupdate --install-rosetta --agree-to-license
+            fi
+            got=$("./$bin" --version)
+            if [ "$got" != "$want" ]; then
+              echo "::error::$t prints '$got', not '$want'"
+              exit 1
+            fi
+            tests/release-smoke.sh "$bin" release-web
+            cp release-web/licenses.txt "$dist/web-licenses.txt"
+            cp "rust-licenses/$t.txt" "$dist/rust-licenses.txt"
+            if [ "$RUNNER_OS" = macOS ]; then
+              tar -czf "unsigned-$t.tar.gz" -C "$dist" collab web-licenses.txt rust-licenses.txt
+            else
+              tar -czf "collab-$t.tar.gz" -C "$dist" collab web-licenses.txt rust-licenses.txt
+            fi
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ runner.os == 'macOS' && 'unsigned-mac-cli' || format('collab-{0}', matrix.target) }}
+          path: |
+            collab-*.tar.gz
+            unsigned-*.tar.gz
+          if-no-files-found: error
+          retention-days: 3
+
+  mac-desktop:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: |
+          test "$(uname -m)" = arm64
+          npm install --prefix "$RUNNER_TEMP/bundler" --no-save --package-lock=false @tauri-apps/cli@2.12.6
+          PATH="$RUNNER_TEMP/bundler/node_modules/.bin:$PATH" sh desktop/package-macos.sh --stage
+          tar -czf unsigned-mac-desktop.tar.gz -C desktop/target/macos release/collab-desktop sidecars icon@2x.png
+      - uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-mac-desktop
+          path: unsigned-mac-desktop.tar.gz
+          if-no-files-found: error
+          retention-days: 3
+
+  desktop-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev
+      - run: |
+          dest="$PWD/out/collab-desktop-x86_64-unknown-linux-gnu.deb"
+          mkdir out
+          sh desktop/package.sh --release "$dest"
+          dpkg-deb --contents "$dest" > contents.txt
+          grep -F './usr/share/applications/collab-desktop.desktop' contents.txt
+          grep -F './usr/share/icons/hicolor/192x192/apps/collab-desktop.png' contents.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: desktop-linux
+          path: out/*
+          if-no-files-found: error
+          retention-days: 3
+
+  web-page:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: sh web/build.sh "$PWD/release-web"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: web-page
+          path: release-web/
+          if-no-files-found: error
+          retention-days: 3
+
+  # the licence notices of the crates each target's binary links, from the
+  # crates' own files: one Linux run for all targets, so no Python on Windows
+  rust-licenses:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - run: |
+          cargo fetch --locked
+          mkdir rust-licenses
+          for t in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu aarch64-apple-darwin x86_64-apple-darwin x86_64-pc-windows-msvc aarch64-pc-windows-msvc; do
+            python3 release/rust_licenses.py "$t" > "rust-licenses/$t.txt"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rust-licenses
+          path: rust-licenses/
+          if-no-files-found: error
+          retention-days: 3

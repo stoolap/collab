@@ -96,6 +96,38 @@ The script places the NSIS installer under `desktop/target/windows/<host>/releas
 
 The release build passes `-StageDirectory` to collect the unsigned binaries and relocatable NSIS inputs in a new directory. It supplies the stage's file names and SHA-256 hashes to the signing job separately from the files. `prepare-windows-nsis.ps1` verifies the portable compiler and the Tauri plugin before the signing session. `sign-windows-nsis.ps1` also pins the relocated Tauri NSIS program and its generated includes; Collab's includes must match the release checkout. It signs the desktop executable and packaged CLI, signs the uninstaller as NSIS generates it, and signs `nsis-output.exe` last. It does not build the CLI or desktop, install a dependency, or sign an updater artifact. The separately distributed CLI is not the packaged CLI: it keeps its own updater. When Tauri changes the NSIS program, review the generated program before updating its pin, then run `tests/windows-nsis-signing.ps1` with an unsigned stage and the verified NSIS toolset.
 
+## Release draft
+
+From v0.9.0, a pushed `v*` tag starts one release workflow. It opens one draft
+after all six standalone CLI archives, the arm64 Mac `.dmg` and updater package,
+the x64 Linux `.deb`, and the x64 and ARM64 Windows installers are ready.
+The Linux package has its own checksum record; the CLI `SHA256SUMS` covers only
+the six archives.
+
+Before tagging, set the desktop public key in `desktop/updater.conf.json`.
+Keep `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` in the
+`desktop-release` GitHub environment. Limit that environment to release tags
+and require maintainer approval. The separate `windows-signing` environment
+holds `CERTUM_ACCOUNT` and `CERTUM_TOTP_SEED`. Limit it to release tags and
+require maintainer approval. Set `WINDOWS_SIGNER_SHA256` as a repository
+variable to the SHA-256 fingerprint of the approved Authenticode signing
+certificate. Do not override it in the environments.
+For the first signing check only, allow the default branch in `windows-signing`;
+remove that branch from the environment after the check. Never put these secrets
+in repository-wide variables or copy the update private key to a signing machine.
+
+The signing job signs both architectures in one session without access to the
+updater key. Separate jobs with no signing credentials verify the installer and
+standalone CLI signatures. Each job runs a silent installation on a disposable
+runner to check the installed binaries and uninstaller. The updater job signs
+the verified installer bytes for Tauri. If an expected file, signer, timestamp,
+version, or updater signature is wrong, the workflow stops without opening a draft.
+
+On the maintainer's machine, `release/publish.py publish` verifies the draft and
+signs the CLI and Linux checksum records with Minisign. After confirmation it
+uploads `latest.json` last and publishes. The command needs Node.js and `dpkg-deb`
+in addition to the CLI release tools. CI never publishes.
+
 The desktop build reuses generated Web files only if the inputs and generated files still match. After changing Node versions, run `cargo clean --manifest-path desktop/Cargo.toml` to make Cargo run the build script again.
 
 To compare build cost, use the same toolchain, pinned build CPUs and an empty `CARGO_TARGET_DIR` for each `time cargo build --release --locked` run. Repeat with `--manifest-path desktop/Cargo.toml` and a separate empty target for the desktop. Measure the warm CLI project check separately. Use `stat -c %s` for each release binary and the `.deb`.

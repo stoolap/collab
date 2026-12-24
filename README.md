@@ -216,12 +216,10 @@ compiled again. The folder has a size limit, and a new Rust version
 empties it. Release and signed builds do not use it. Run
 `sh tests/remote-package-test.sh` after a change to the script.
 
-The release workflow builds each target, runs each binary that its
-runner can run with `--version` and `tests/release-smoke.sh`, and makes a
-draft only on a pushed `v*` tag. Start it by hand for a rehearsal:
-the same builds and checks, with the archives kept as the run's
-artifacts. `tests/remote-check.sh` does not run the Linux ARM64 binary;
-the release workflow checks it on an ARM64 runner.
+Only a pushed `v*` tag starts the release workflow. It builds the six CLI
+archives and the desktop packages, signs the macOS and Windows files, and
+opens one unpublished draft. There is no manual release build. The separate
+Windows signing rehearsal signs only a disposable file to verify the Certum setup.
 
 The workflow signs and notarizes both macOS binaries; Apple does not support stapling a ticket to a standalone executable.
 
@@ -256,6 +254,13 @@ release. Enter the password only at Minisign's prompt. The command verifies and
 uploads the signature, then asks whether to publish. If you stop after upload,
 run the same command to continue. Do not change the draft in another terminal
 while signing or publishing it.
+
+From v0.9.0, see the [desktop release settings](desktop/README.md#release-draft).
+Set `WINDOWS_SIGNER_SHA256` as a repository variable, not in the
+`windows-signing` or `desktop-release` environment.
+The publish command also verifies the desktop assets, signs the separate Linux
+package checksum record, and adds `latest.json` after confirmation, immediately
+before publishing.
 
 Both `collab update` and the background updater verify the signature and the
 platform archive before replacing the binary. They refuse releases older than
