@@ -18,6 +18,7 @@ use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, PhysicalPosition, 
 use crate::projects::{ADDRESS, Projects};
 use crate::{notices::Notifications, remote, transport};
 
+pub(crate) mod buttons;
 pub(crate) mod fold;
 pub(crate) mod keys;
 mod marks;
@@ -38,6 +39,8 @@ pub(crate) struct Tabs {
     state: Mutex<State>,
     turns: OnceLock<Sender<Turn>>,
     window: window::Shared,
+    #[cfg(any(test, windows))]
+    buttons: Mutex<buttons::Drawn>,
 }
 
 type Turn = Box<dyn FnOnce(&AppHandle) + Send>;
@@ -194,7 +197,13 @@ pub(crate) fn add(app: &AppHandle, title: &str, builder: WebviewBuilder<Wry>, la
         Ok(view) => {
             put_away(&view);
             #[cfg(windows)]
-            set_keys(&view);
+            {
+                set_keys(&view);
+                // The new page is over a hidden row.
+                if fold::row_height(app) == 0.0 {
+                    buttons::raise(app);
+                }
+            }
             Ok(view)
         }
         Err(error) => {
@@ -480,9 +489,12 @@ fn resized(app: &AppHandle, window: &Window) -> tauri::Result<()> {
     }
     let _changed = fold::update(app, window);
     if let Some(row) = app.get_webview(ROW) {
+        #[cfg(windows)]
+        buttons::place(app, &row, window, _changed)?;
+        #[cfg(not(windows))]
         row.set_size(LogicalSize::new(area(window)?.width, HEIGHT))?;
         // A hidden row is above the window.
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(target_os = "macos")]
         row.set_position(LogicalPosition::new(0.0, fold::row_height(app) - HEIGHT))?;
         #[cfg(target_os = "linux")]
         if _changed {
@@ -663,6 +675,10 @@ fn row_page(app: &AppHandle) -> WebviewBuilder<Wry> {
             #[cfg(target_os = "macos")]
             if _payload.event() == tauri::webview::PageLoadEvent::Finished {
                 crate::caption::row_loaded(&_row);
+            }
+            #[cfg(windows)]
+            if _payload.event() == tauri::webview::PageLoadEvent::Finished {
+                buttons::loaded(_row.app_handle());
             }
         })
 }

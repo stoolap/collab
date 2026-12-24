@@ -55,9 +55,10 @@
   });
   // The app wants to hide the tab row: leave this room for the window's buttons and say when it is on the screen.
   // The second frame starts after the first one is drawn. A page behind draws no frame, and nobody sees it.
-  Object.defineProperty(window, "__collabHideTabs", { value: /** @param {number} room @param {number} turn */ (room, turn) => {
+  Object.defineProperty(window, "__collabHideTabs", { value: /** @param {number} room @param {number} turn @param {number} [right] */ (room, turn, right = 0) => {
     const root = document.documentElement;
     root.style.setProperty("--cb-window-controls", `${room}px`);
+    if (right) root.style.setProperty("--cb-window-controls-right", `${right}px`);
     root.toggleAttribute("data-tabs-hidden", true);
     const drawn = () => { if (!gone) send("room", `collab-caption://room/?turn=${turn}`); };
     if (document.hidden) drawn();

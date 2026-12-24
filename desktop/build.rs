@@ -23,6 +23,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=tabs.html");
     println!("cargo:rerun-if-changed=tabs.css");
     println!("cargo:rerun-if-changed=tabs.js");
+    println!("cargo:rerun-if-changed=window-buttons.js");
     for name in ["NODE_ENV", "NODE_OPTIONS", "BROWSERSLIST", "BROWSERSLIST_ENV", "BROWSERSLIST_CONFIG"] {
         println!("cargo:rerun-if-env-changed={name}");
     }
@@ -54,6 +55,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     write_changed(&web.join("projects.js"), include_bytes!("projects.js"))?;
     write_changed(&web.join("tabs.css"), include_bytes!("tabs.css"))?;
     write_changed(&web.join("tabs.js"), include_bytes!("tabs.js"))?;
+    write_changed(&web.join("window-buttons.js"), include_bytes!("window-buttons.js"))?;
 
     let mut config: serde_json::Value = serde_json::from_str(include_str!("tauri.conf.json"))?;
     config["build"] = serde_json::json!({"frontendDist": "web"});

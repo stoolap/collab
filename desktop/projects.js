@@ -558,7 +558,7 @@ const bar = /** @type {HTMLElement} */ (document.querySelector(".projects-bar"))
 /** Whether the press is on the bar and not on its button. The shade of an open dialog covers the bar.
  * @param {MouseEvent} event */
 const onBar = event => event.button === 0 && event.clientY < bar.getBoundingClientRect().bottom
-  // Only the macOS window has no title bar of its own.
+  // Only the macOS app moves the window for the page. On Windows the system does it, and the page gets no press.
   && parseFloat(document.documentElement.style.getPropertyValue("--cb-window-controls")) > 0
   && !(/** @type {Element} */ (event.target)).closest("button, form");
 /** The second press of a double click. @type {MouseEvent | undefined} */

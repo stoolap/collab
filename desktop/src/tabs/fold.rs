@@ -1,6 +1,6 @@
 //! The person can hide the tab row. The page in front then has the whole window, and it draws the button
-//! that shows the row again. On macOS it also leaves room for the window's buttons, so each page gets its
-//! values first and the row hides only after the page has them.
+//! that shows the row again. On macOS and Windows it also leaves room for the window's buttons, so each page
+//! gets its values first and the row hides only after the page has them.
 
 use tauri::{AppHandle, Manager, Webview, Window};
 
@@ -19,7 +19,7 @@ pub(super) struct Fold {
 /// What a page last got about the row.
 #[derive(Default)]
 pub(super) struct Told {
-    /// The room at its left for the window's buttons while the row is hidden.
+    /// The room for the window's buttons while the row is hidden, at its left on macOS and at its right on Windows.
     hidden: Option<u8>,
     /// The room that it surely leaves by now.
     has: Option<u8>,
@@ -67,10 +67,16 @@ impl State {
     }
 }
 
-/// The room for the window's buttons. The first button of the row is as far to the right as the button of the page.
+/// The room for the window's buttons. On macOS the first button of the row is as far to the right as the button of the page.
 fn room(app: &AppHandle, window: &Window) -> u8 {
     let buttons = || app.state::<Tabs>().state().fold.leaves_fullscreen || !window.is_fullscreen().unwrap_or(false);
-    if cfg!(target_os = "macos") && buttons() { 88 } else { 0 }
+    if cfg!(windows) {
+        super::buttons::WIDTH
+    } else if cfg!(target_os = "macos") && buttons() {
+        88
+    } else {
+        0
+    }
 }
 
 /// The height that the row takes.
@@ -91,12 +97,14 @@ pub(super) fn tell(app: &AppHandle, window: &Window) {
     for (label, hidden, turn) in pages {
         let Some(page) = super::page(app, &label) else { continue };
         let Some(room) = hidden else {
-            let _ = page
-                .eval("document.documentElement?.removeAttribute('data-tabs-hidden');document.documentElement?.style.removeProperty('--cb-window-controls')");
+            let _ = page.eval(
+                "document.documentElement?.removeAttribute('data-tabs-hidden');for (const room of ['--cb-window-controls', '--cb-window-controls-right']) document.documentElement?.style.removeProperty(room)",
+            );
             continue;
         };
         // The page answers with `drawn`. Without an answer the row stays.
-        let _ = page.eval(format!("window.__collabHideTabs?.({room},{turn})"));
+        let (left, right) = if cfg!(windows) { (0, room) } else { (room, 0) };
+        let _ = page.eval(format!("window.__collabHideTabs?.({left},{turn},{right})"));
     }
 }
 

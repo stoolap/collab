@@ -6,7 +6,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 $task = Split-Path -Leaf $root
-if ($task -notmatch '^collab-measure-[a-zA-Z0-9]{8}$') { throw 'Not a trial folder' }
+# Case-sensitive: in a Turkish Windows a match that ignores case does not find `I` in a-z.
+if ($task -cnotmatch '^collab-measure-[a-zA-Z0-9]{8}$') { throw 'Not a trial folder' }
 
 function Stop-Trial {
     Stop-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue

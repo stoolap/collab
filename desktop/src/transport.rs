@@ -318,20 +318,6 @@ fn macos_appearance(window: Webview, dark: Option<bool>) -> Result<(), String> {
     window.run_on_main_thread(move || crate::caption::appearance(&target, dark)).map_err(|error| error.to_string())
 }
 
-#[cfg(windows)]
-#[tauri::command]
-fn windows_caption(window: Webview, rgb: Option<[u8; 3]>) -> Result<(), String> {
-    tabs::authorize(&window)?;
-    let target = window.window();
-    window
-        .run_on_main_thread(move || {
-            if let Err(error) = crate::windows_caption::color(&target, rgb) {
-                eprintln!("Could not set the color of the Windows title bar: {error}");
-            }
-        })
-        .map_err(|error| error.to_string())
-}
-
 #[tauri::command]
 fn terminal_connect(window: Webview, channel: Channel, attachment_stopped: Channel<()>, generation: Option<&str>) -> Result<files::Connected, String> {
     let workspace = authorize(&window)?;
@@ -816,6 +802,10 @@ pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
             tabs::tab_move,
             tabs::tab_new,
             tabs::tab_fold,
+            #[cfg(any(test, windows))]
+            tabs::buttons::window_button,
+            #[cfg(any(test, windows))]
+            tabs::buttons::window_hover,
             startup_view,
             recent_watch,
             recent_list,
@@ -830,8 +820,6 @@ pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
             start_releases,
             #[cfg(target_os = "macos")]
             macos_appearance,
-            #[cfg(windows)]
-            windows_caption,
             #[cfg(any(test, not(target_os = "linux")))]
             desktop_update,
             quit_app

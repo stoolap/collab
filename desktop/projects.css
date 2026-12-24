@@ -21,13 +21,16 @@ body:has(.projects) {
   background: var(--theme-page);
   font-weight: var(--theme-semibold);
 }
-/* While the tab row is hidden, its button is here, and on macOS the window's buttons are at the left. */
+/* While the tab row is hidden, its button is here. The window's buttons are at the left on macOS and at the right on Windows,
+   where the bar is also the window's title bar: `app-region` works only there. */
 [data-tabs-hidden] .projects-bar {
   grid-template-columns: auto auto 1fr auto;
-  padding-inline-start: calc(var(--cb-window-controls, 0px) + var(--theme-space-12));
+  padding-inline: calc(var(--cb-window-controls, 0px) + var(--theme-space-12)) calc(var(--cb-window-controls-right, 0px) + var(--theme-space-20));
   user-select: none;
   -webkit-user-select: none;
+  app-region: drag;
 }
+[data-tabs-hidden] :is(#show-tabs, .start-dialog) { app-region: no-drag; }
 /* The size and the place of the row's own button. */
 #show-tabs {
   display: grid;

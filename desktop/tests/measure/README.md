@@ -52,6 +52,7 @@ It records private working set and seven samples over 60 seconds each for idle a
 These modes write `evidence/drafts.json` with whole drafts and input timing, not paint or page focus.
 
 Windows needs 180 seconds without input, an unlocked desktop and the display on. Do not close another app, change settings or force foreground.
+The desktop must be in front. If nothing is in front, no app may have a window on the screen.
 The launcher removes its trial; the account package lock stays. Read `evidence/session.txt` or `session-error.txt` for stops.
 
 ## Checks

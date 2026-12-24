@@ -1157,6 +1157,16 @@ fn the_button_hides_the_row_until_the_page_in_front_shows_it_again() {
         shows(&orders, "fold-bar-gone", false);
         asks(&orders, "bar", "bar/?on=1");
         shows(&orders, "fold-bar-back", true);
+        // The page that connects and the page of a lost connection have no bar. On Windows the row also moves the window there.
+        // The project is at shell.html already, so that one comes second: the marker of the old document would stop its load.
+        for name in ["lost", "shell"] {
+            orders.eval(format!("location.href = '/{name}.html'")).unwrap();
+            page_shows(&orders, &format!("fold-at-{name}"), &format!("location.pathname === '/{name}.html' && document.readyState === 'complete'"));
+            settled(app);
+            shows(&orders, &format!("fold-{name}"), false);
+        }
+        asks(&orders, "bar", "bar/?on=1");
+        shows(&orders, "fold-after-lost", true);
         // A lost page keeps its bar, and the row shows the way out.
         tabs::remote_lost(&orders);
         shows(&orders, "fold-lost", false);
@@ -1518,13 +1528,15 @@ fn a_page_of_the_app_or_of_a_group_gets_no_command_of_the_row() {
                 "tab_move",
                 "tab_new",
                 "tab_fold",
+                "window_button",
+                "window_hover",
                 "plugin:window|start_dragging",
                 "plugin:window|set_theme",
                 "plugin:window|close",
             ] {
                 let marker = format!("no-{}", command.replace([':', '|'], "-"));
                 page.eval(format!(
-                    "window.__TAURI_INTERNALS__.invoke('{command}', {{ label: '{}', to: 0, value: 'dark' }}).then(() => {{ window.answer = 'ran' }}, () => {{ window.answer = '{marker}' }})",
+                    "window.__TAURI_INTERNALS__.invoke('{command}', {{ label: '{}', to: 0, value: 'dark', button: 'close' }}).then(() => {{ window.answer = 'ran' }}, () => {{ window.answer = '{marker}' }})",
                     orders.label()
                 ))
                 .unwrap();

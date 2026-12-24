@@ -80,6 +80,7 @@ test("the page says that it left the room only after it drew it, and a page behi
   document.hidden = true;
   window.__collabHideTabs(0, 4);
   assert.deepEqual([root["--cb-window-controls"], sent[1]], ["0px", "collab-caption://room/?turn=4"]);
+  assert.equal("--cb-window-controls-right" in root, false, "only Windows has its buttons at the right");
   answer(false);
 
   document.hidden = false;
@@ -88,6 +89,9 @@ test("the page says that it left the room only after it drew it, and a page behi
   frame();
   frame();
   assert.equal(sent.length, 2, "a request must not stop the load of the next page");
+
+  window.__collabHideTabs(0, 6, 138);
+  assert.deepEqual(root, { "--cb-window-controls": "0px", "--cb-window-controls-right": "138px", "data-tabs-hidden": true });
 });
 
 test("a page that goes away does not say that its bar left", () => {

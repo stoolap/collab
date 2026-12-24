@@ -26,8 +26,6 @@ mod transport;
 mod unsaved;
 #[cfg(any(test, not(target_os = "linux")))]
 mod update;
-#[cfg(windows)]
-mod windows_caption;
 
 use std::io;
 use std::path::PathBuf;

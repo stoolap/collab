@@ -206,3 +206,35 @@
 }
 /* The first tab starts at the edge of the page's closed rail, so the tab and the page have one straight edge. On macOS it is after it already. */
 :root:not([data-window-controls="left"]) #hide-tabs { margin-inline-end: 12px; }
+
+/* The Windows window has no title bar. The system moves it at the empty part of the row, and opens its menu there. */
+:root[data-window-controls="right"] .tab-row { app-region: drag; }
+:root[data-window-controls="right"] .tab-row > :not(#drag, #tabs-end) { app-region: no-drag; }
+/* The window's buttons. src/tabs/buttons.rs has their width too. */
+#window-buttons { flex: none; display: flex; align-self: stretch; }
+#window-buttons[hidden] { display: none; }
+#window-buttons > button { display: grid; place-items: center; width: 46px; padding: 0; color: var(--theme-text); }
+[data-inactive] #window-buttons > button:not([data-hover]) { color: var(--theme-muted); opacity: .6; }
+#window-buttons > [data-hover] { background: var(--theme-hover-fill); }
+#window-buttons > #close-window[data-hover] { background: #c42b1c; color: #fff; }
+/* Lines draw the icons, as above. */
+#window-buttons > button::before { content: ""; grid-area: 1 / 1; box-sizing: border-box; width: 10px; border: solid; border-width: 1px 0 0; }
+#window-buttons > #maximize::before { height: 10px; border-width: 1px; border-radius: 1px; }
+#window-buttons > #maximize[data-restore]::before { width: 8px; height: 8px; margin: 2px 2px 0 0; }
+#maximize[data-restore]::after {
+  content: ""; grid-area: 1 / 1; box-sizing: border-box; width: 8px; height: 8px; margin: 0 0 2px 2px;
+  border: solid; border-width: 1px 1px 0 0; border-radius: 1px;
+}
+#window-buttons > #close-window::before { width: 14px; transform: rotate(45deg); }
+#close-window::after { content: ""; grid-area: 1 / 1; width: 14px; border-top: 1px solid; transform: rotate(-45deg); }
+@media (forced-colors: active) {
+  #window-buttons > button { forced-color-adjust: none; color: ButtonText; }
+  #window-buttons > button[data-hover][data-hover] { background: Highlight; color: HighlightText; }
+  [data-inactive] #window-buttons > button:not([data-hover]) { color: GrayText; opacity: 1; }
+}
+/* A hidden row is only as wide as these buttons and stands over the page's bar. The system rounds it to whole pixels of
+   the screen: at 125 % it is 138.4px wide. */
+@media (width < 139px) {
+  .tab-row { justify-content: flex-end; padding: 0; background: var(--theme-page); }
+  .tab-row > :not(#window-buttons) { display: none !important; }
+}

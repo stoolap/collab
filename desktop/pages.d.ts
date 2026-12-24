@@ -56,7 +56,6 @@ type NativeArgs = {
   terminal_command: { action: CliAction };
   desktop_update: { action: UpdateAction };
   macos_appearance: { dark: boolean | null };
-  windows_caption: { rgb: [number, number, number] | null };
   // src/address.rs
   address_open: { address: string; attempt: number };
   address_cancel: { attempt: number };
@@ -76,6 +75,9 @@ type NativeArgs = {
   tab_new: undefined;
   tab_fold: undefined;
   tab_menu: { left: number };
+  // src/tabs/buttons.rs
+  window_button: { button: "minimize" | "maximize" | "close" };
+  window_hover: undefined;
   // Tauri's window plugin.
   "plugin:window|set_theme": { value: Exclude<ThemeChoice, "system"> | null };
 };
@@ -98,5 +100,7 @@ interface Window {
   /** page-requests.js. `done` gets the app's answer. */
   __collabRequest(kind: PageRequestKind, address: string, done?: (open: boolean) => void): void;
   collabWindowTheme?: boolean;
+  /** window-buttons.js on Windows. */
+  collabWindow?(maximized: boolean, active: boolean): void;
   collabTheme?: { snapshot(): { choice: ThemeChoice }; subscribe(callback: () => void): void };
 }

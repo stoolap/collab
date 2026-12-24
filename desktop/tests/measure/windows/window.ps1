@@ -45,6 +45,18 @@ public static class TrialWindow {
         }, IntPtr.Zero);
         return windows.ToArray();
     }
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr w, int kind, out int value, int size);
+    // Windows keeps suspended apps with a cloaked window that is not on the screen.
+    public static uint[] OnScreen() {
+        var owners = new List<uint>();
+        EnumWindows((w, data) => {
+            int cloaked; Rectangle r;
+            if (IsWindowVisible(w) && !IsIconic(w) && GetClientRect(w, out r) && r.Width > 0 && r.Height > 0
+                && (DwmGetWindowAttribute(w, 14, out cloaked, 4) != 0 || cloaked == 0)) owners.Add(Owner(w));
+            return true;
+        }, IntPtr.Zero);
+        return owners.ToArray();
+    }
     public static Point At(IntPtr window, int x, int y) {
         var p = new Point(x, y);
         if (!ClientToScreen(window, ref p)) throw new InvalidOperationException("No fixture window point");

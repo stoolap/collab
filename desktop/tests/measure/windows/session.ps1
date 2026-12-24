@@ -16,7 +16,11 @@ try {
     $state = @(& "$root\probe.ps1")
     $state | Add-Content $log
     if ($state -notcontains 'session: unlocked' -or $state -notcontains 'console display: on') { throw 'No confirmed unlocked session with display on' }
-    if (!($state -match '^foreground: explorer\.exe / (Progman|WorkerW|Shell_TrayWnd)$')) { throw 'Another window is in front; no trial process was started' }
+    # A session nobody touched since sign-in has no front window. It may start only if no app shows a window.
+    $open = @([TrialWindow]::OnScreen() | ForEach-Object { (Get-Process -Id $_).ProcessName }) + @(Get-Process consent, LogonUI, CredentialUIBroker -ErrorAction SilentlyContinue | ForEach-Object ProcessName) | Sort-Object -Unique
+    "windows on the screen: $($open -join ', ')" | Add-Content $log
+    $untouched = $state -contains 'foreground: none' -and !@($open | Where-Object { $_ -ne 'explorer' })
+    if (!$untouched -and !($state -match '^foreground: explorer\.exe / (Progman|WorkerW|Shell_TrayWnd)$')) { throw 'Another window is in front; no trial process was started' }
     if (Get-Process collab-desktop -ErrorAction SilentlyContinue) { throw 'Another Collab desktop app is open' }
     $exists = Test-Path -LiteralPath $packageLock -PathType Leaf
     "Package lock exists before: $exists" | Add-Content $log

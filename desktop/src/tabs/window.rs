@@ -87,8 +87,15 @@ fn build(app: &AppHandle) -> tauri::Result<Window> {
         config.title_bar_style = tauri::TitleBarStyle::Overlay;
         config.hidden_title = true;
     }
+    #[cfg(windows)]
+    {
+        config.decorations = false;
+    }
     let window = WindowBuilder::from_config(app, &config)?.build()?;
     let row = super::add_row(&window, &config)?;
+    // Tauri gives a window without a title bar its top resize edge at this call, and not when a child page is added.
+    #[cfg(windows)]
+    window.set_decorations(false)?;
     #[cfg(target_os = "linux")]
     {
         pin_row(&row)?;
@@ -123,7 +130,13 @@ fn build(app: &AppHandle) -> tauri::Result<Window> {
     window.on_window_event(move |event| match event {
         WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
             super::lay_out(&app);
+            #[cfg(windows)]
+            super::buttons::moved(&app);
         }
+        #[cfg(windows)]
+        WindowEvent::Moved(_) => super::buttons::moved(&app),
+        #[cfg(windows)]
+        WindowEvent::Focused(_) => super::buttons::active(&app),
         WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
             if let Some(projects) = app.try_state::<Projects>() {

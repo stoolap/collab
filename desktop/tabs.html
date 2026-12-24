@@ -7,6 +7,7 @@
 <!-- live-styles -->
 <link rel="stylesheet" href="/tabs.css">
 <script defer src="/tabs.js"></script>
+<script defer src="/window-buttons.js"></script>
 <body class="tab-row">
 <button id="hide-tabs" type="button" aria-label="Hide tabs" data-tip="Hide tabs" disabled></button>
 <div id="tabs" role="tablist" aria-label="Open projects"></div>
@@ -14,5 +15,10 @@
 <button id="new-tab" type="button" aria-label="Open the Projects list"></button>
 <div id="drag" data-tauri-drag-region></div>
 <button id="all-tabs" type="button" aria-haspopup="menu" title="All projects" hidden></button>
+<div id="window-buttons" hidden>
+<button id="minimize" type="button" tabindex="-1" aria-label="Minimize" title="Minimize"></button>
+<button id="maximize" type="button" tabindex="-1" aria-label="Maximize" title="Maximize"></button>
+<button id="close-window" type="button" tabindex="-1" aria-label="Close" title="Close"></button>
+</div>
 </body>
 </html>

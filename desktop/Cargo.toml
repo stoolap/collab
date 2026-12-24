@@ -31,7 +31,7 @@ objc2-user-notifications = { version = "0.3.2", default-features = false, featur
 getrandom = { version = "0.4.3", features = ["std"] }
 # The version that Tauri gives its page controller in.
 webview2-com = "0.39.1"
-windows = { version = "0.62.2", features = ["Data_Xml_Dom", "UI_Notifications", "Win32_Graphics_Dwm", "Win32_System_SystemInformation", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell","Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62.2", features = ["Data_Xml_Dom", "UI_Notifications", "Win32_System_SystemInformation", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell","Win32_UI_WindowsAndMessaging"] }
 windows-registry = "0.6.1"
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]
