@@ -17,7 +17,7 @@
 :root[data-window-controls="left"] .tab-row { padding-inline-start: 96px; }
 @media (forced-colors: active) {
   .tab-row { --divider: CanvasText; }
-  .tab[data-front] { outline: 1px solid CanvasText; outline-offset: -1px; }
+  .tab[data-front]::before { outline: 1px solid CanvasText; outline-offset: -1px; }
 }
 
 .tab-row button { margin: 0; border: 0; background: none; color: inherit; font: inherit; cursor: inherit; }
@@ -34,7 +34,9 @@
 /* A border draws each line: forced colors remove a gradient. They also show a transparent border, so a hidden line has no box. */
 .tab::after, #tabs-end { height: 16px; border-inline-start: 1px solid var(--divider); }
 .tab {
+  --capsule-inset: 2px;
   position: relative;
+  isolation: isolate;
   display: flex;
   align-items: center;
   flex: 0 1 auto;
@@ -46,10 +48,19 @@
   border-radius: 8px;
   color: var(--theme-muted);
 }
+.tab::before {
+  content: "";
+  position: absolute;
+  inset: 0 var(--capsule-inset);
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+}
 .tab::after { content: ""; position: absolute; inset: calc((var(--capsule-height) - 16px) / 2) 0 auto auto; }
 /* The tab in front and the tab under the pointer have edges of their own. The last tab has the line before the plus. */
 .tab:is([data-front], :hover, :last-child, :has(+ :is([data-front], :hover)))::after { content: none; }
-#tabs:not([data-dragging]) .tab:not([data-front]):hover {
+#tabs:not([data-dragging]) .tab:not([data-front]):hover::before,
+#tabs[data-dragging] .tab:not([data-front]):has(> [role="tab"]:hover)::before {
   background-color: var(--theme-hover-fill);
 }
 /* The line before the plus is outside the row, so the row's fade does not reach it. It has the same room on both sides. */
@@ -57,16 +68,18 @@
 /* It goes for the last tab as the others do, but keeps its room, so the plus stays in its place. A tab that is dragged leaves
    that end, and in a row that is cut there the last tab is not beside the line. */
 #tabs:not([data-dragging], [data-more-right]):has(> .tab:last-child:is([data-front], :hover)) + #tabs-end { visibility: hidden; }
-#tabs[data-dragging] .tab:not([data-front]) > [role="tab"]:hover { background: var(--theme-hover-fill); }
 .tab[data-front] {
-  background: var(--theme-press-fill);
-  box-shadow: inset 0 0 0 1px var(--front-line);
   color: var(--theme-text);
   font-weight: var(--theme-semibold);
 }
+.tab[data-front]::before {
+  background: var(--theme-press-fill);
+  box-shadow: inset 0 0 0 1px var(--front-line);
+}
 /* The tab that the pointer holds lies over the others, and they make room for it. */
 .tab[data-dragged] { z-index: 1; }
-#tabs[data-dragging] .tab:not([data-dragged], [data-front])::after { content: ""; }
+/* The last unheld tab uses the line before the plus, including when the held tab was last. */
+#tabs[data-dragging] .tab:not([data-dragged], [data-front], :last-child, :has(+ [data-dragged]:last-child))::after { content: ""; }
 @media (prefers-reduced-motion: no-preference) {
   #tabs[data-dragging] .tab:not([data-dragged]) { transition: transform .15s ease-out; }
 }
@@ -94,7 +107,7 @@
     content: "";
     position: absolute;
     /* The close button is beside this one. The wash goes on under it, to the tab's edge. */
-    inset: 0 -32px 0 0;
+    inset: 0 calc(var(--capsule-inset) - 32px) 0 var(--capsule-inset);
     border-radius: inherit;
     pointer-events: none;
     background: linear-gradient(90deg, color-mix(in srgb, var(--mark) 34%, transparent), color-mix(in srgb, var(--mark) 14%, transparent) 60%, color-mix(in srgb, var(--mark) 6%, transparent));
@@ -135,6 +148,7 @@
 }
 #tabs .tab-close[hidden] { display: none; }
 #tabs[data-dragging] .tab-close { pointer-events: none; }
+:is(#new-tab, #hide-tabs) { align-self: center; }
 .tab-row :is(.tab-close, #new-tab, #hide-tabs:enabled):hover { background: var(--theme-hover-fill); color: var(--theme-text); }
 /* Two lines draw the icon, so it has the same size with each system's font. A border also shows in forced colors. */
 :is(.tab-close, #new-tab)::before, :is(.tab-close, #new-tab)::after {

@@ -485,9 +485,10 @@ fn the_row_shows_the_state_of_each_project_and_seven_tabs_fit() {
         row_shows(
             app,
             "button-room",
-            "(() => { const [tab, close, plus] = ['.tab[data-front]', '.tab[data-front] .tab-close', '#new-tab'].map(part => document.querySelector(part).getBoundingClientRect());
+            "(() => { const [tab, close, plus, hide] = ['.tab[data-front]', '.tab[data-front] .tab-close', '#new-tab', '#hide-tabs'].map(part => document.querySelector(part).getBoundingClientRect());
              return Math.abs(tab.right - close.right - 7) < 0.1 && close.top - tab.top === 5 && tab.bottom - close.bottom === 5 && close.width === 18
-                && Math.abs(plus.left - tab.right - 9) < 0.1 && innerHeight - plus.bottom === 4 && plus.width === 24; })()",
+                && Math.abs(plus.left - tab.right - 9) < 0.1 && plus.width === 24 && hide.width === 24
+                && plus.top + plus.bottom === tab.top + tab.bottom && hide.top + hide.bottom === tab.top + tab.bottom; })()",
         );
         row_shows(
             app,
@@ -556,7 +557,9 @@ fn the_row_shows_the_state_of_each_project_and_seven_tabs_fit() {
             app,
             "end-line-dragged",
             &format!(
-                "list.lastElementChild.hasAttribute('data-front') && getComputedStyle(document.getElementById('tabs-end')).visibility === 'visible' && {}",
+                "list.lastElementChild.matches('[data-front][data-dragged]')
+                 && getComputedStyle(list.lastElementChild.previousElementSibling, '::after').content === 'none'
+                 && getComputedStyle(document.getElementById('tabs-end')).visibility === 'visible' && {}",
                 fades(false, true)
             ),
         );
@@ -583,6 +586,16 @@ fn the_row_shows_the_state_of_each_project_and_seven_tabs_fit() {
             .unwrap();
         mouse(app, gtk::gdk::EventType::MotionNotify, 540.0 - 124.0);
         row_shows(app, "narrow-hover", "document.querySelector('.tab:not([data-front]):hover') && widths() === before");
+        row_shows(
+            app,
+            "separate-capsule-fills",
+            "(() => { const front = list.lastElementChild, hover = front.previousElementSibling;
+             return hover.matches(':hover') && [front, hover].every(tab => {
+               const fill = getComputedStyle(tab, '::before');
+               return fill.left === '2px' && fill.right === '2px' && fill.borderRadius === '8px'
+                  && fill.backgroundColor !== 'rgba(0, 0, 0, 0)'; }); })()",
+        );
+        screenshot(more.last().unwrap(), "tabs-separated", "true");
         press(app, &tab("a-longer-project-name-6", "[role=tab]"));
         row_shows(
             app,
@@ -725,6 +738,23 @@ fn a_drag_moves_a_tab_along_the_row_and_the_shortcuts_follow() {
         let order = || tabs::order(app).iter().map(|label| label.trim_start_matches("project-of-").to_owned()).collect::<Vec<_>>()[1..].join("|");
         let idle = "!document.querySelector('[data-dragging], [data-dragged]') && [...list.children].every(tab => !tab.style.transform)";
         screenshot(orders, "drag-before", "true");
+
+        // The tab that slides into the last slot has no divider of its own.
+        press(670.0);
+        to(470.0);
+        row_shows(
+            app,
+            "drag-end-divider",
+            "list.lastElementChild.matches('[data-dragged]') && !list.hasAttribute('data-more-right')
+             && list.children[2].style.transform === 'translateX(210px)'
+             && getComputedStyle(list.children[2], '::after').content === 'none'
+             && getComputedStyle(document.getElementById('tabs-end')).visibility === 'visible'",
+        );
+        screenshot(orders, "drag-end-divider", "true");
+        key(app, (keys::Escape, 9), ModifierType::empty(), true);
+        key(app, (keys::Escape, 9), ModifierType::empty(), false);
+        release(470.0);
+        row_shows(app, "drag-end-back", &format!("NAMES === 'Projects|orders|website|api' && {idle}"));
 
         // A press that moves a little selects the tab.
         press(268.0);
