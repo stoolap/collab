@@ -67,7 +67,9 @@ install -m 755 "$CARGO_TARGET_DIR/release/collab" "$CARGO_TARGET_DIR/sidecars/co
 install -m 644 "$out/icon-macos.png" "$CARGO_TARGET_DIR/icon@2x.png"
 # Exercise the staged CLI before transferring it to the release signer.
 if "$stage"; then
-    sh ../tests/release-smoke.sh "$CARGO_TARGET_DIR/sidecars/collab-$target" "$COLLAB_WEB_PACKAGE"
+    if [ "${COLLAB_PACKAGE_SMOKE:-1}" = 1 ]; then
+        sh ../tests/release-smoke.sh "$CARGO_TARGET_DIR/sidecars/collab-$target" "$COLLAB_WEB_PACKAGE"
+    fi
     exit
 fi
 fi

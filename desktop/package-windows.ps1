@@ -43,11 +43,13 @@ try {
     & cargo build --release --locked --target $target --manifest-path ../Cargo.toml --bin collab --features 'packaged-cli,embedded-web'
     if ($LASTEXITCODE -ne 0) { throw 'Could not build the Collab CLI.' }
     $cli = Join-Path $release 'collab.exe'
-    # Git for Windows brings the shell for this check. Its bash.exe is not on PATH.
-    $bash = Join-Path (& git --exec-path) '../../../bin/bash.exe'
-    if (-not (Test-Path -LiteralPath $bash)) { throw 'Install Git for Windows. The package check needs its Git Bash.' }
-    & $bash ../tests/release-smoke.sh $cli.Replace('\', '/') $env:COLLAB_WEB_PACKAGE.Replace('\', '/')
-    if ($LASTEXITCODE -ne 0) { throw 'The packaged CLI failed its check.' }
+    if ($env:COLLAB_PACKAGE_SMOKE -ne '0') {
+        # Git for Windows brings the shell for this check. Its bash.exe is not on PATH.
+        $bash = Join-Path (& git --exec-path) '../../../bin/bash.exe'
+        if (-not (Test-Path -LiteralPath $bash)) { throw 'Install Git for Windows. The package check needs its Git Bash.' }
+        & $bash ../tests/release-smoke.sh $cli.Replace('\', '/') $env:COLLAB_WEB_PACKAGE.Replace('\', '/')
+        if ($LASTEXITCODE -ne 0) { throw 'The packaged CLI failed its check.' }
+    }
 
     # Pass this only to the bundler. A plain Cargo build must not require the staged CLI.
     $config = Join-Path $env:CARGO_TARGET_DIR 'tauri-local-nsis.json'

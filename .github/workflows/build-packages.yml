@@ -2,6 +2,10 @@ name: Build release packages
 
 on:
   workflow_call:
+    inputs:
+      smoke:
+        type: boolean
+        default: false
     outputs:
       windows-x64-stage:
         value: ${{ jobs.windows-x64.outputs.stage-hashes }}
@@ -22,6 +26,7 @@ jobs:
     with:
       runner: windows-latest
       target: x86_64-pc-windows-msvc
+      smoke: ${{ inputs.smoke }}
 
   windows-arm64:
     needs: [web-page, rust-licenses]
@@ -29,6 +34,7 @@ jobs:
     with:
       runner: windows-11-arm
       target: aarch64-pc-windows-msvc
+      smoke: ${{ inputs.smoke }}
 
   cli:
     needs: [web-page, rust-licenses]
@@ -58,26 +64,29 @@ jobs:
         with:
           name: rust-licenses
           path: rust-licenses
-      - name: Build and check the CLI
+      - name: Build and archive the CLI
         shell: bash
         env:
           COLLAB_WEB_PACKAGE: release-web
           TARGETS: ${{ matrix.target }}
+          COLLAB_PACKAGE_SMOKE: ${{ inputs.smoke && '1' || '0' }}
         run: |
           want="collab $(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
           for t in ${TARGETS//,/ }; do
             cargo build --profile dist --locked --target "$t" --features embedded-web
             dist="target/$t/dist"
             bin="$dist/collab"
-            if [ "$t" = x86_64-apple-darwin ] && ! arch -x86_64 /usr/bin/true 2>/dev/null; then
-              sudo softwareupdate --install-rosetta --agree-to-license
+            if [ "$COLLAB_PACKAGE_SMOKE" = 1 ]; then
+              if [ "$t" = x86_64-apple-darwin ] && ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+                sudo softwareupdate --install-rosetta --agree-to-license
+              fi
+              got=$("./$bin" --version)
+              if [ "$got" != "$want" ]; then
+                echo "::error::$t prints '$got', not '$want'"
+                exit 1
+              fi
+              tests/release-smoke.sh "$bin" release-web
             fi
-            got=$("./$bin" --version)
-            if [ "$got" != "$want" ]; then
-              echo "::error::$t prints '$got', not '$want'"
-              exit 1
-            fi
-            tests/release-smoke.sh "$bin" release-web
             cp release-web/licenses.txt "$dist/web-licenses.txt"
             cp "rust-licenses/$t.txt" "$dist/rust-licenses.txt"
             if [ "$RUNNER_OS" = macOS ]; then
@@ -104,7 +113,9 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
-      - run: |
+      - env:
+          COLLAB_PACKAGE_SMOKE: ${{ inputs.smoke && '1' || '0' }}
+        run: |
           test "$(uname -m)" = arm64
           npm install --prefix "$RUNNER_TEMP/bundler" --no-save --package-lock=false @tauri-apps/cli@2.12.6
           PATH="$RUNNER_TEMP/bundler/node_modules/.bin:$PATH" sh desktop/package-macos.sh --stage
@@ -128,7 +139,9 @@ jobs:
       - run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev
-      - run: |
+      - env:
+          COLLAB_PACKAGE_SMOKE: ${{ inputs.smoke && '1' || '0' }}
+        run: |
           dest="$PWD/out/collab-desktop-x86_64-unknown-linux-gnu.deb"
           mkdir out
           sh desktop/package.sh --release "$dest"

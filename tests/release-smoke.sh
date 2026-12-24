@@ -1,5 +1,5 @@
 #!/bin/sh
-# The release's smoke test of one collab binary (release.yml), with no
+# CI's smoke test of one collab binary, with no
 # account, provider or network: in a new HOME and repository, `collab
 # doctor` answers, and `collab serve` starts, keeps what the person says,
 # and stops. For an embedded build, compare all files over loopback.

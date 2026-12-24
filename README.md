@@ -216,12 +216,33 @@ compiled again. The folder has a size limit, and a new Rust version
 empties it. Release and signed builds do not use it. Run
 `sh tests/remote-package-test.sh` after a change to the script.
 
-Only a pushed `v*` tag starts the release workflow. It builds the six CLI
-archives and the desktop packages, signs the macOS and Windows files, and
-opens one unpublished draft. There is no manual release build. The separate
-Windows signing rehearsal signs only a disposable file to verify the Certum setup.
+### Release
 
-The workflow signs and notarizes both macOS binaries; Apple does not support stapling a ticket to a standalone executable.
+1. Push the release commit to `main`. CI checks the project and builds and
+   tests the six CLI archives and the desktop packages without signing them.
+2. Wait for that push's CI run to pass. A newer push cancels an older run
+   that is still in progress. Tag only a commit whose CI run passed.
+3. Push a `vX.Y.Z` tag on that exact commit. Release stops before building if
+   the commit is not on `main` or its latest CI push did not pass.
+4. Approve the signing environments on GitHub. See the [desktop release
+   settings](desktop/README.md#release-draft). Set `WINDOWS_SIGNER_SHA256` as a
+   repository variable, not in the `windows-signing` or `desktop-release`
+   environment. The [Windows signing rehearsal](release/windows/README.md)
+   is the only manual workflow. It signs a disposable file to check Certum.
+   Release signs and notarizes both macOS CLI binaries; Apple does not
+   staple a ticket to a standalone executable.
+5. When the unpublished draft is ready, run this command from a trusted
+   checkout in your own terminal. Use Minisign, Python 3.9 or newer, Node.js,
+   `dpkg-deb` and an authenticated `gh`:
+
+   ```sh
+   python3 release/publish.py publish vX.Y.Z FULL_COMMIT_ID
+   ```
+
+   The command verifies the assets and signs the CLI and Linux checksum
+   records. Enter your password only at the Minisign prompt. After you
+   confirm, it uploads `latest.json` last and publishes. If you stop after an
+   upload, run the same command to continue. Do not edit the draft separately.
 
 ### Sign an update
 
@@ -240,27 +261,6 @@ umask 077
 mkdir -p ~/.minisign
 minisign -G -p ~/.minisign/minisign.pub -s ~/.minisign/minisign.key
 ```
-
-After the tag build makes its draft, run this from a trusted checkout in your
-own terminal, with Minisign, Python 3.9 or newer and an authenticated `gh`:
-
-```sh
-python3 release/publish.py publish vX.Y.Z FULL_COMMIT_ID
-```
-
-The command checks the remote tag and main branch, downloads and hashes all six
-archives, and signs `SHA256SUMS` with a comment that names this repository and
-release. Enter the password only at Minisign's prompt. The command verifies and
-uploads the signature, then asks whether to publish. If you stop after upload,
-run the same command to continue. Do not change the draft in another terminal
-while signing or publishing it.
-
-From v0.9.0, see the [desktop release settings](desktop/README.md#release-draft).
-Set `WINDOWS_SIGNER_SHA256` as a repository variable, not in the
-`windows-signing` or `desktop-release` environment.
-The publish command also verifies the desktop assets, signs the separate Linux
-package checksum record, and adds `latest.json` after confirmation, immediately
-before publishing.
 
 Both `collab update` and the background updater verify the signature and the
 platform archive before replacing the binary. They refuse releases older than

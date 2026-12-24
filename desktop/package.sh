@@ -43,7 +43,9 @@ version=$("$stage/usr/lib/collab-desktop/collab" --version)
 version=${version#collab }
 app=$(cargo pkgid --locked)
 [ "${app##*@}" = "$version" ] || { echo 'The packaged CLI and desktop versions differ.' >&2; exit 1; }
-sh ../tests/release-smoke.sh "$stage/usr/lib/collab-desktop/collab" "$out/web"
+if [ "${COLLAB_PACKAGE_SMOKE:-1}" = 1 ]; then
+    sh ../tests/release-smoke.sh "$stage/usr/lib/collab-desktop/collab" "$out/web"
+fi
 mkdir "$stage/DEBIAN"
 cat >"$stage/DEBIAN/control" <<EOF
 Package: collab-desktop

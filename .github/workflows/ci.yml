@@ -17,6 +17,52 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  packages:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/build-packages.yml
+    with:
+      smoke: true
+
+  release-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26'
+          cache: false
+      - run: go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.11
+      - run: |
+          "$(go env GOPATH)/bin/actionlint"
+      - run: python3 -m unittest discover -s tests -p 'test_release*.py'
+
+  windows-edge:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: nextest
+      - shell: bash
+        run: sh web/build.sh "$PWD/release-web"
+      - name: Check Windows console pairing in Edge
+        shell: pwsh
+        env:
+          COLLAB_WEB_PACKAGE: release-web
+          CARGO_PROFILE_DEV_DEBUG: '0'
+        run: |
+          $env:COLLAB_EDGE = Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe'
+          if (!(Test-Path -LiteralPath $env:COLLAB_EDGE)) { throw 'Microsoft Edge is not installed.' }
+          cargo nextest run --locked --features embedded-web --test web_windows --run-ignored only
+
   check:
     strategy:
       fail-fast: false
