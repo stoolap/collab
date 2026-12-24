@@ -2,9 +2,27 @@
 ; and Rust's Windows File::try_lock_shared. NSIS owns the handle, not a child.
 Var CollabPackageLock
 
-!macro CollabLockPackage
+!macro CollabAbortPackage MODE
+  !if "${MODE}" == "install"
+    !insertmacro CollabRestartOldApp
+  !endif
+  SetErrorLevel 2
+  Quit
+!macroend
+
+!macro CollabSkipLockPrompt MODE
+  !if "${MODE}" == "install"
+    ${If} $PassiveMode = 1
+    ${AndIf} $UpdateMode = 1
+      Goto collab_lock_refused
+    ${EndIf}
+  !endif
+!macroend
+
+!macro CollabLockPackage MODE
   Push $0
   Push $1
+  StrCpy $CollabPackageLock -1
   StrCmp "$PROFILE" "" collab_lock_error
   StrCpy $0 "$PROFILE\.collab\desktop-install"
   CreateDirectory "$0"
@@ -28,13 +46,18 @@ collab_lock_retry:
   Pop $0
   StrCmp $1 0 0 collab_lock_acquired
   StrCmp $0 33 0 collab_lock_error ; ERROR_LOCK_VIOLATION
+  !insertmacro CollabSkipLockPrompt ${MODE}
   MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Close Collab and its terminal sessions, then select Retry." /SD IDCANCEL IDRETRY collab_lock_retry
-  SetErrorLevel 2
-  Quit
+  Goto collab_lock_refused
 collab_lock_error:
+  !insertmacro CollabSkipLockPrompt ${MODE}
   MessageBox MB_OK|MB_ICONSTOP "Collab Setup could not open the package lock. Check your Collab profile directory and try again." /SD IDOK
-  SetErrorLevel 2
-  Quit
+collab_lock_refused:
+  ; The file can be open without a lock. Close only our handle.
+  StrCmp $CollabPackageLock -1 collab_lock_abort
+  System::Call 'kernel32::CloseHandle(p $CollabPackageLock)'
+collab_lock_abort:
+  !insertmacro CollabAbortPackage ${MODE}
 collab_lock_acquired:
   Pop $1
   Pop $0

@@ -11,8 +11,21 @@
 ; releases the lock so Collab can launch. Check both on Tauri updates.
 ; An older uninstaller without these hooks cannot lock its own removal.
 !macro NSIS_HOOK_PREINSTALL
-  !insertmacro CollabLockPackage
-  !insertmacro CollabWaitForCli
+  !insertmacro CollabLockPackage install
+  !insertmacro CollabWaitForCli install
+!macroend
+
+!macro CollabRestartOldApp
+  ; The updater already closed the app. Use Tauri's success restart path
+  ; and arguments, but start the executable that is still installed.
+  ${If} $PassiveMode = 1
+  ${AndIf} $UpdateMode = 1
+    ${GetOptions} $CMDLINE "/R" $R0
+    ${IfNot} ${Errors}
+      ${GetOptions} $CMDLINE "/ARGS" $R0
+      nsis_tauri_utils::RunAsUser "$INSTDIR\${MAINBINARYNAME}.exe" "$R0"
+    ${EndIf}
+  ${EndIf}
 !macroend
 
 ; Another program can hold the CLI open just after it ran, for example a virus
@@ -20,7 +33,7 @@
 ; Ignore or a silent install would leave the old CLI in a new package. Wait up
 ; to 30 seconds, then end before any change. Collab's own sessions hold the
 ; package lock, so they do not come this far.
-!macro CollabWaitForCli
+!macro CollabWaitForCli MODE
   Push $0
   Push $1
 collab_cli_retry:
@@ -36,8 +49,8 @@ collab_cli_retry:
       ${If} $PassiveMode <> 1
         MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Another program is using $INSTDIR\bin\collab.exe. Close it, then select Retry." /SD IDCANCEL IDRETRY collab_cli_retry
       ${EndIf}
-      SetErrorLevel 2
-      Quit
+      !insertmacro CollabUnlockPackage
+      !insertmacro CollabAbortPackage ${MODE}
     ${EndIf}
     Sleep 250
     IntOp $1 $1 + 1
@@ -59,8 +72,8 @@ Var CollabFinishText
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
-  !insertmacro CollabLockPackage
-  !insertmacro CollabWaitForCli
+  !insertmacro CollabLockPackage uninstall
+  !insertmacro CollabWaitForCli uninstall
   ${If} $UpdateMode <> 1
     !insertmacro CollabPackagePath remove
   ${EndIf}
