@@ -398,14 +398,17 @@ fn fills(element: &str) -> String {
 
 /// Sends `text` once a person could. A page that reconnects keeps its old
 /// screen, inert, until the new one is drawn; the child drops a message that
-/// comes before it.
+/// comes before it. A slow page can reconnect here at any time, and the app
+/// refuses a message with another connection's ID. The script cannot read the
+/// new ID, so after a refusal it tries the next ones in turn.
 fn submit(window: &Webview, text: &str) {
     let body = serde_json::json!({"ev":"send","sf":"s1","id":"dock.line.ed","text":text});
     let packet = serde_json::to_string(&format!("\x1b_tsp;e;{body}\x1b\\")).unwrap();
     window
         .eval(format!(
-            "{{ const send = () => {{ const dock = document.querySelector('.tsp-surface')?.shadowRoot?.querySelector('[data-id=\"dock.line.ed\"]');
-                if (dock && !document.getElementById('surface').inert) window.__TAURI_INTERNALS__.invoke('terminal_input', new TextEncoder().encode({packet}), {{ headers: {{ 'collab-terminal': '{id}' }} }});
+            "{{ let tries = 0; const send = () => {{ const dock = document.querySelector('.tsp-surface')?.shadowRoot?.querySelector('[data-id=\"dock.line.ed\"]');
+                if (dock && !document.getElementById('surface').inert) window.__TAURI_INTERNALS__.invoke('terminal_input', new TextEncoder().encode({packet}), {{ headers: {{ 'collab-terminal': String({id} + tries++ % 8) }} }})
+                    .catch(() => setTimeout(send, 50));
                 else setTimeout(send, 50); }}; send(); }}",
             id = crate::transport::workspace(window).unwrap().transport.lock().id.max(1),
         ))
