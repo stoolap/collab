@@ -1111,6 +1111,13 @@ of each stage, brings the logs back and removes the directory. Its exit
 status is 0 when all passed, 1 when a stage failed and 2 when the check
 did not complete. It installs nothing and changes no settings there.
 
+`tests/remote-package.sh mac|win COMMIT OUT_DIR` builds a trial desktop
+package there and brings it back. It keeps one folder on the machine,
+`~/collab-package-cache`, so that crates that did not change are not
+compiled again. The folder has a size limit, and a new Rust version
+empties it. Release and signed builds do not use it. Run
+`sh tests/remote-package-test.sh` after a change to the script.
+
 The release workflow builds each target, runs each binary that its
 runner can run with `--version` and `tests/release-smoke.sh`, and makes a
 draft only on a pushed `v*` tag. Start it by hand for a rehearsal:
