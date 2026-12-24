@@ -9,7 +9,8 @@ use std::mem::ManuallyDrop;
 use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 use std::os::unix::process::ExitStatusExt;
 use std::process::Command;
-use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::thread;
 
 const BUFFER: usize = 64 << 10;
@@ -29,6 +30,38 @@ pub fn target(fd: RawFd) -> Option<((u64, u64), bool)> {
     // The types differ between systems.
     #[allow(clippy::unnecessary_cast)]
     Some(((stat.st_dev as u64, stat.st_ino as u64), stat.st_mode & libc::S_IFMT == libc::S_IFREG))
+}
+
+/// Whether stdout and stderr are one file that was opened twice (`>f 2>f`).
+/// Each then writes at a place of its own, over what the other wrote, so only
+/// the program itself can write there in the right order. Pipes and devices
+/// have no such place.
+pub fn one_file_twice() -> bool {
+    let (out, err) = (target(libc::STDOUT_FILENO), target(libc::STDERR_FILENO));
+    if out != err || !out.is_some_and(|(_, file)| file) {
+        return false;
+    }
+    // The status flags belong to the opening, so `2>&1` shows a change made
+    // through the other. A regular file does not use this flag.
+    // SAFETY: fcntl with integers only.
+    unsafe {
+        let flags = libc::fcntl(libc::STDOUT_FILENO, libc::F_GETFL);
+        if flags < 0 || libc::fcntl(libc::STDOUT_FILENO, libc::F_SETFL, flags ^ libc::O_NONBLOCK) < 0 {
+            return true;
+        }
+        let same = (libc::fcntl(libc::STDERR_FILENO, libc::F_GETFL) ^ flags) & libc::O_NONBLOCK != 0;
+        libc::fcntl(libc::STDOUT_FILENO, libc::F_SETFL, flags);
+        !same
+    }
+}
+
+/// Lets go of the caller's `fd`, which stays open on nothing: no file opened
+/// later can take its number.
+fn release(fd: RawFd) {
+    if let Ok(null) = File::options().read(true).write(true).open("/dev/null") {
+        // SAFETY: both are open, and nothing here reads or writes `fd` after this.
+        unsafe { libc::dup2(null.as_raw_fd(), fd) };
+    }
 }
 
 /// Runs `cmd` to its end, and ends this process as `cmd` ended. `reader`
@@ -55,7 +88,8 @@ fn start(cmd: &mut Command, reader: impl Fn() -> Reader) -> io::Result<(std::pro
     let (out, out_write) = io::pipe()?;
     let mut streams = vec![(out, libc::STDOUT_FILENO)];
     // One pipe for one target keeps the order of the lines.
-    if target(libc::STDOUT_FILENO).map(|t| t.0) == target(libc::STDERR_FILENO).map(|t| t.0) {
+    let one = target(libc::STDOUT_FILENO) == target(libc::STDERR_FILENO);
+    if one {
         cmd.stderr(out_write.try_clone()?);
     } else {
         let (err, err_write) = io::pipe()?;
@@ -64,16 +98,35 @@ fn start(cmd: &mut Command, reader: impl Fn() -> Reader) -> io::Result<(std::pro
     }
     cmd.stdout(out_write);
     tie(cmd);
+    let started = Arc::new(AtomicBool::new(false));
     let copies = streams
         .into_iter()
         .map(|(from, to)| {
-            let (ended, reader) = (ended.try_clone()?, reader());
-            thread::Builder::new().spawn(move || copy(&from, to, Some(&ended), reader).then_some((from, to)))
+            let (ended, reader, started) = (ended.try_clone()?, reader(), started.clone());
+            thread::Builder::new().spawn(move || {
+                if copy(&from, to, Some(&ended), reader) {
+                    return Some((from, to));
+                }
+                // The caller sees the end of a stream when the program closes
+                // it, not when the program ends. A program that did not start
+                // still needs the streams.
+                if started.load(Ordering::SeqCst) {
+                    release(to);
+                    if one {
+                        release(libc::STDERR_FILENO);
+                    }
+                }
+                None
+            })
         })
         .collect::<io::Result<Vec<_>>>();
     let child = copies.and_then(|copies| {
         catch_signals();
-        Ok((cmd.spawn()?, copies))
+        let child = cmd.spawn()?;
+        started.store(true, Ordering::SeqCst);
+        // The program has its own: who writes there sees when it is closed.
+        release(libc::STDIN_FILENO);
+        Ok((child, copies))
     });
     // This process's own write ends: a stream ends with its last writer.
     cmd.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());

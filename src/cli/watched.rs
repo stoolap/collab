@@ -90,7 +90,7 @@ fn tell(tool: &str, args: &[OsString]) -> Option<(What, UnixStream)> {
         _ => gh(&args, var("GH_REPO"))?,
     };
     // A program on a terminal draws for it, and a pipe would change that.
-    if !report.run.is_ci() && (std::io::stdout().is_terminal() || std::io::stderr().is_terminal()) {
+    if !report.run.is_ci() && (std::io::stdout().is_terminal() || std::io::stderr().is_terminal() || relay::one_file_twice()) {
         return None;
     }
     report.member = member;

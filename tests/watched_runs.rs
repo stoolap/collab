@@ -158,6 +158,52 @@ fn a_reader_that_ends_early_ends_the_command_as_without_collab() {
 }
 
 #[test]
+fn a_stream_that_the_program_closes_ends_for_the_caller_while_it_runs() {
+    // Each line ends only when the caller sees that end: `go` lets the tool end.
+    for (script, line) in [
+        ("echo ok; exec 1>&-; hold", "cargo test 2>/dev/null | (cat; touch go)"),
+        ("echo ok >&2; exec 2>&-; hold", "cargo test 2>&1 >/dev/null | (cat; touch go)"),
+        ("echo ok; exec 1>&- 2>&-; hold", "cargo test 2>&1 | (cat; touch go)"),
+        ("echo ok; exec 0<&-; hold", "(trap '' PIPE; while echo typed; do sleep 0.02; done; touch go) 2>/dev/null | cargo test"),
+    ] {
+        for watched in [false, true] {
+            let trial = Trial::new(script);
+            let collab = trial.collab();
+            let child = trial.shell(line, watched).stdout(Stdio::piped()).spawn().unwrap();
+            until(&format!("{line}, watched: {watched}"), || trial.at("work/go").exists());
+            assert_eq!(child.wait_with_output().unwrap().stdout, b"ok\n", "{line}");
+            if watched {
+                assert_eq!(told(&collab).len(), 1);
+            }
+        }
+    }
+}
+
+#[test]
+fn one_file_for_both_streams_holds_what_the_bare_command_leaves() {
+    let trial = Trial::new("printf ABC; printf Z >&2; printf D");
+    let collab = trial.collab();
+    // One opening for both is watched; two write over each other and are not.
+    for (redirect, left, is_told) in [
+        ("> f 2>&1", "ABCZD", true),
+        (">> f 2>&1", "oldABCZD", true),
+        ("> f 2> f", "ZBCD", false),
+        (">> f 2>> f", "oldABCZD", false),
+        ("2> f > f", "ZBCD", false),
+    ] {
+        for watched in [false, true] {
+            std::fs::write(trial.at("work/f"), "old").unwrap();
+            assert!(trial.shell(&format!("cargo test {redirect}"), watched).status().unwrap().success());
+            assert_eq!(std::fs::read_to_string(trial.at("work/f")).unwrap(), left, "{redirect}, watched: {watched}");
+        }
+        if is_told {
+            assert_eq!(told(&collab).len(), 1, "{redirect}");
+        }
+        assert!(collab.try_recv().is_err(), "{redirect}");
+    }
+}
+
+#[test]
 fn collab_gets_a_nextest_run_s_counts_and_the_last_one_with_no_output_after_it() {
     let trial = Trial::new(&format!("{LINES}; hold"));
     let collab = trial.collab();
