@@ -10,13 +10,21 @@ function page({ remote = false } = {}) {
   const sent = [];
   const window = new EventTarget();
   window.location = { set href(address) { sent.push(address); } };
-  const root = {}, frames = [];
+  const root = {}, frames = [], timers = new Map();
+  const setTimeout = run => { timers.set(timers.size + 1, run); return timers.size; };
   const set = (name, value) => { root[name] = value; };
   const document = { hidden: false, documentElement: { style: { setProperty: set }, toggleAttribute: set } };
   runInNewContext(read("page-requests.js") + (remote ? read("address-notice.js") : ""),
-    { window, document, requestAnimationFrame: run => frames.push(run), URLSearchParams });
+    { window, document, requestAnimationFrame: run => frames.push(run), URLSearchParams, setTimeout, clearTimeout: id => timers.set(id, undefined) });
   const tell = (name, detail) => window.dispatchEvent(Object.assign(new Event(name), { detail }));
-  return { window, sent, tell, answer: window.__collabAnswer, document, root, frames };
+  const late = () => [...timers].forEach(([id, run]) => { timers.set(id, undefined); run?.(); });
+  /** Only the browser makes a trusted event. */
+  const press = (trusted = true) => {
+    const event = new Event("pointerdown");
+    if (trusted) Object.defineProperty(event, "isTrusted", { value: true });
+    window.dispatchEvent(event);
+  };
+  return { window, sent, tell, answer: window.__collabAnswer, document, root, frames, late, press };
 }
 
 test("the page's events go to the app as exact addresses, one at a time", () => {
@@ -104,4 +112,37 @@ test("a page that goes away does not say that its bar left", () => {
   tell("pageshow");
   tell("member-bar", true);
   assert.equal(sent.length, 2);
+});
+
+test("from the start of a load no request goes before the page is back", () => {
+  const { sent, tell, answer, late, press } = page();
+  tell("member-bar", true);
+  tell("beforeunload");
+  tell("member-bar", false);
+  answer(false);
+  press();
+  assert.equal(sent.length, 1, "a request must not take the place of the load");
+  tell("pagehide");
+  late();
+  assert.equal(sent.length, 1, "the page is gone");
+  tell("pageshow");
+  assert.deepEqual(sent.slice(1), ["collab-caption://bar/?on=0"]);
+});
+
+test("the requests go when the load did not come", () => {
+  const { window, sent, tell, answer, late, press } = page();
+  tell("beforeunload");
+  tell("member-bar", true);
+  assert.deepEqual(sent, []);
+  late();
+  assert.deepEqual(sent, ["collab-caption://bar/?on=1"], "the app refused the load");
+  answer(false);
+
+  window.addEventListener("beforeunload", event => event.preventDefault());
+  window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+  tell("window-drag");
+  press(false);
+  assert.equal(sent.length, 1, "a script of the page makes no press");
+  press();
+  assert.deepEqual(sent.slice(1), ["collab-caption://drag/"], "the person stays");
 });

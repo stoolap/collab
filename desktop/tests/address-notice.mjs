@@ -12,7 +12,7 @@ function page({ asks = false } = {}) {
   const window = new EventTarget();
   const leave = () => window.dispatchEvent(new Event("beforeunload"));
   window.location = { set href(address) { sent.push(address); if (asks) leave(); } };
-  runInNewContext(script, { window, URLSearchParams });
+  runInNewContext(script, { window, URLSearchParams, setTimeout: () => 0, clearTimeout() {} });
   // The page's own question about unsaved text.
   window.addEventListener("beforeunload", () => asked.push(true));
   return { window, sent, asked, leave, answer: window.__collabAnswer };
