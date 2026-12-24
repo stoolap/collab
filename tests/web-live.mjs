@@ -633,7 +633,7 @@ async function verifyProjectFolder() {
         fits: segments.every(node => node.getBoundingClientRect().right <= action.left + 1) };
     })()`);
     assert.equal(await dom(`${folder}?.textContent`), repo);
-    assert.equal(await dom(`${folder}?.title`), "Open project files");
+    assert.deepEqual(await dom(`[${folder}?.dataset.tip, ${folder}?.title]`), ["Open project files", ""], "The collab tooltip replaces the browser's");
     assert.deepEqual(layout.order, ["folder", "unread", "head", "crew", "spend", "tasks", "tape"], "The composer bar keeps its left-side segment order");
     assert(layout.inside && layout.fits, `Segments and the composer button fit at ${width}px: ${JSON.stringify(layout)}`);
     assert(layout.visible.includes("folder") && layout.clipped, `The long folder path uses an ellipsis at ${width}px`);

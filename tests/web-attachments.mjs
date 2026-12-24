@@ -156,7 +156,8 @@ export async function verifyAttachments({ url, root, dir, group, send, dom, key,
   }
   assert.equal(await text(mainId), kept);
   await drop(mainId, [thirdFile]);
-  await until("a new mark for the third image", async () => /\[image image\.png #3\] $/.test(await text(mainId)));
+  // The deleted mark took its image with it, so its number is free again.
+  await until("the third image takes the free mark", async () => (await text(mainId)) === draft);
   const before = new Set(posted());
   await key("Enter", 13);
   const names = await until("posted attachment paths", () => {
