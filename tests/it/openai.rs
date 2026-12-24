@@ -791,6 +791,7 @@ fn relogin(paths: &Paths, opts: &Options, fake: &Fake, home: &std::path::Path) {
     assert_eq!(fake.requests(), n);
     assert_eq!(store.requests_in(&session, 0).unwrap().1[0], 0);
     a.kill();
+    wait_for_exit(&mut a, &rx);
 
     let (tx, rx) = channel();
     let mut a = Agent::new("recover", paths.root.clone(), None, Some(session.clone()));
@@ -799,7 +800,7 @@ fn relogin(paths: &Paths, opts: &Options, fake: &Fake, home: &std::path::Path) {
     let reply = wait_login(&mut a, &rx);
     saved_once(&session, "Keep this through shutdown.");
     a.kill();
-    while !matches!(rx.recv_timeout(Duration::from_secs(3)).unwrap().1, AgentEvent::Exited) {}
+    wait_for_exit(&mut a, &rx);
     assert!(reply.send(()).is_err());
 
     // Restart uses the kept session, not a second copy or an automatic replay.

@@ -367,6 +367,39 @@ fn a_member_not_running_moved_to_another_company_leaves_its_session() {
     models::HOME.set(None);
 }
 
+/// A stopped process keeps its place in the group until its end is
+/// reported. A message that comes sooner waits for that end: a start before
+/// it is refused, or the old end is taken for the new process's.
+#[test]
+fn a_message_right_after_a_stop_waits_for_the_old_process_to_end() {
+    type Stop = fn(&mut App);
+    let stops: [(&str, Stop); 3] = [
+        ("a move to another endpoint", |app| app.set_model(0, "others/b/m")),
+        ("/kill and /spawn", |app| {
+            app.submit("/kill @alice");
+            app.submit("/spawn alice");
+        }),
+        ("/rename", |app| app.submit("/rename @alice ann")),
+    ];
+    for (what, stop) in stops {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::offline(&["alice"]);
+        app.paths = Paths::new(dir.path().to_owned(), dir.path().join("sock"));
+        app.paths.make_data().unwrap();
+        let a = &mut app.agents[0];
+        (a.model, a.harness, a.status) = (Some("others/a/m".into()), harness::Kind::Others, Status::Idle);
+        a.run_on(Box::new(Suggests(Default::default())));
+        stop(&mut app);
+        assert!(matches!(app.agents[0].status, Status::NotStarted | Status::Exited), "{what} did not stop it");
+        app.tell(0, 0, "Go on.".into());
+        assert_eq!(app.agents[0].queue, [(0, "Go on.".to_owned())], "{what}: it did not wait for the old process");
+        // the old one's end sends what waits
+        app.agent_event(0, AgentEvent::Exited);
+        assert!(app.agents[0].queue.is_empty(), "{what}");
+        assert!(app.entries.iter().any(|e| e.text.ends_with("process ended with messages waiting for it; it starts again")), "{what}");
+    }
+}
+
 /// Another of the user's endpoints is another server: a member moved to
 /// it starts a new conversation, as on another company's model; another
 /// model on the same endpoint goes on with its conversation.

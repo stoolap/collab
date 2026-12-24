@@ -734,7 +734,7 @@ impl App {
         self.member_jobs_exited(i);
         let a = &mut self.agents[i];
         a.kill();
-        a.on_exit();
+        a.forget_process();
         a.status = Status::NotStarted;
         let dir = match worktree::rename_tree(&self.paths, old, new) {
             Ok(dir) => dir,

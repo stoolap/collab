@@ -314,6 +314,10 @@ pub struct Agent {
     /// Its process ended with no stop from collab or the person (a crash,
     /// a kill from outside): an error, not a stop.
     pub crashed: bool,
+    /// collab stopped its process, and that one's `Exited` has not come:
+    /// it may still hold the member's place in the group. What comes waits
+    /// in `queue` for that end.
+    pub ending: bool,
     /// The person signed out of its provider: it does nothing until they
     /// sign in again, and what comes for it waits.
     pub signed_out: bool,
@@ -396,6 +400,7 @@ impl Agent {
             cancelled_plan_turn: None,
             plan_call: None,
             crashed: false,
+            ending: false,
             signed_out: false,
             harness: Kind::default(),
             renamed_from: None,
@@ -507,6 +512,10 @@ impl Agent {
                 Ok(())
             }
             Status::Idle if self.joining.is_some() || self.limited => {
+                self.queue.push((about, text));
+                Ok(())
+            }
+            Status::NotStarted | Status::Exited if self.ending => {
                 self.queue.push((about, text));
                 Ok(())
             }
@@ -1047,7 +1056,14 @@ impl Agent {
         reported
     }
 
+    /// Its process ended, as that process's last event says.
     pub fn on_exit(&mut self) {
+        self.ending = false;
+        self.forget_process();
+    }
+
+    /// Drops what it kept of its process, ended or stopped by collab.
+    pub(crate) fn forget_process(&mut self) {
         self.skills = None;
         self.steer_continues = false;
         self.steering.clear();
@@ -1156,6 +1172,8 @@ impl Agent {
         self.kill();
         self.removed = true;
         self.queue.clear();
+        // else its process's end queues it again for a later /spawn
+        self.first = None;
         self.status = Status::Exited;
         (self.doing, self.doing_since) = (None, None);
         self.since = None;
@@ -1164,6 +1182,7 @@ impl Agent {
     pub fn kill(&mut self) {
         if let Some(mut p) = self.proc.take() {
             p.kill();
+            self.ending = true;
         }
     }
 

@@ -790,9 +790,9 @@ impl App {
         }
         // one that ran, not one that failed to start, is started again
         // for what waits for it; the message a start was for waits
-        // with the rest
+        // with the rest. One collab stopped is started for what came since
         let a = &mut self.agents[i];
-        let ran = !launch_failed && !(a.stopped && a.harness.features().stop_ends_start) && !a.resuming && a.joining.is_none();
+        let ran = a.ending || (!launch_failed && !(a.stopped && a.harness.features().stop_ends_start) && !a.resuming && a.joining.is_none());
         a.resuming = false;
         if let Some(text) = a.first.take().filter(|_| !report) {
             a.queue.insert(0, (0, text));
