@@ -10,20 +10,6 @@ function Get-SimplySignPath {
     Join-Path $env:ProgramFiles 'Certum/SimplySign Desktop/SimplySignDesktop.exe'
 }
 
-function Build-SimplySignMenu {
-    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
-    $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-    if ($LASTEXITCODE -ne 0 -or !$vs) { throw 'MSVC is not available for the SimplySign menu check.' }
-    Import-Module (Join-Path $vs 'Common7/Tools/Microsoft.VisualStudio.DevShell.dll')
-    Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
-    Push-Location -LiteralPath $env:RUNNER_TEMP
-    try {
-        & cl.exe /nologo /EHsc /std:c++17 /W4 /WX /O2 /Fe:simplysign-menu.exe "$PSScriptRoot/simplysign-menu.cpp" `
-            Ole32.lib OleAut32.lib User32.lib Uiautomationcore.lib
-        if ($LASTEXITCODE -ne 0) { throw 'The SimplySign menu check did not build.' }
-    } finally { Pop-Location }
-}
-
 function Assert-SimplySignFile([string] $Path, [string] $Hash, [string] $Publisher) {
     $file = Get-Item -LiteralPath $Path
     if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
@@ -45,38 +31,24 @@ function Get-PrivateCodeSigningCertificates {
     Get-ChildItem Cert:/CurrentUser/My, Cert:/LocalMachine/My -CodeSigningCert | Where-Object HasPrivateKey
 }
 
-function Invoke-SimplySignMenu([string] $Mode, $Client) {
-    if ($Client.HasExited) { throw 'The verified SimplySign process ended before its menu check.' }
-    $tool = Join-Path $env:RUNNER_TEMP 'simplysign-menu.exe'
-    $check = Start-Process -FilePath $tool -ArgumentList $Mode, $Client.Id -NoNewWindow -PassThru
-    try {
-        if (!$check.WaitForExit(15000)) {
-            $check.Kill()
-            throw 'The SimplySign menu check timed out.'
-        }
-        switch ($check.ExitCode) {
-            0 { if (!$Client.HasExited) { return } }
-            2 { throw 'No unique SimplySign context menu owned by the verified client was found.' }
-            3 { throw 'The verified SimplySign menu did not show the expected action and invoke pattern.' }
-            4 { throw 'The verified SimplySign Disconnect action could not be invoked.' }
-        }
-        throw 'The SimplySign menu check could not complete.'
-    } finally { $check.Dispose() }
-}
-
 function Close-SimplySignClient([switch] $Discover) {
+    $stopped = @{}
     $path = Get-SimplySignPath
     $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
-    $clients = @(Get-Process -Name SimplySignDesktop -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $path -and $_.SessionId -eq $session })
-    try {
-        if ($clients.Count -ne 1) { throw 'The SimplySign menu check requires one client in this session.' }
-        Assert-SimplySignClient $path
-        $null = $clients[0].Handle
-        if (!$Discover) { Invoke-SimplySignMenu 'Disconnect' $clients[0] }
-        Invoke-SimplySignMenu 'Confirm' $clients[0]
-        if ($Discover) { 'The verified SimplySign Connect menu item supports Invoke. It was not invoked.' }
-        else { 'SimplySign confirmed the local disconnected state.' }
-    } finally {
-        $clients | Where-Object { !$_.HasExited } | Stop-Process -PassThru | Wait-Process -Timeout 10
+    for ($wait = 0; ; $wait++) {
+        # A client whose path cannot be read is not stopped, but it still counts as running.
+        $clients = @(Get-Process -Name SimplySignDesktop -ErrorAction SilentlyContinue |
+            Where-Object { $_.SessionId -eq $session -and (!$_.Path -or $_.Path -eq $path) })
+        if ($clients.Count -eq 0) { break }
+        if ($wait -eq 40) { throw 'The SimplySign client is still running after 10 seconds.' }
+        # A client can exit before this call. The next look decides, not this error.
+        $verified = @($clients | Where-Object Path)
+        $verified | ForEach-Object { $stopped[$_.Id] = $true }
+        $verified | Stop-Process -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Milliseconds 250
     }
+    # Discovery must prove the stop path before the signing job asks for approval.
+    if ($Discover -and $stopped.Count -eq 0) { throw 'Discovery found no verified SimplySign client to stop.' }
+    if ($stopped.Count -eq 0) { 'No local SimplySign client was running.' }
+    else { "Local SimplySign client processes stopped: $($stopped.Count)." }
 }

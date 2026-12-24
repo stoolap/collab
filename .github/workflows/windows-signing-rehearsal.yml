@@ -26,7 +26,7 @@ jobs:
         run: ./release/windows/install-simplysign.ps1
       - name: Find the login controls without writing
         run: ./release/windows/connect-simplysign.ps1 -Discover
-      - name: Check the client menu without invoking Connect
+      - name: Confirm the local client stopped
         if: always()
         timeout-minutes: 1
         run: ./release/windows/disconnect-simplysign.ps1 -Discover
@@ -58,7 +58,7 @@ jobs:
         env:
           WINDOWS_SIGNER_SHA256: ${{ vars.WINDOWS_SIGNER_SHA256 }}
         run: ./release/windows/rehearse-signing.ps1 -Operation Sign
-      - name: Confirm the signing session ended
+      - name: Confirm the local client stopped
         if: always()
         timeout-minutes: 1
         env:

@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/../../desktop/package/windows-authenticode.ps1"
 . "$PSScriptRoot/simplysign.ps1"
 Assert-SimplySignRunner
-if ($env:CERTUM_ACCOUNT -or $env:CERTUM_TOTP_SEED) { throw 'Do not give secrets to the SimplySign menu check.' }
+if ($env:CERTUM_ACCOUNT -or $env:CERTUM_TOTP_SEED) { throw 'Do not give secrets to the script that closes SimplySign.' }
 
 function Write-SimplySignKeyInventory {
     # Read the public provider name from the certificate context, without acquiring a key.
@@ -43,8 +43,6 @@ public static class SigningKeyMetadata {
 try {
     Close-SimplySignClient -Discover:$Discover
 } finally {
-    if (!$Discover) {
-        try { Write-SimplySignKeyInventory }
-        catch { Write-Warning 'Code-signing certificate metadata could not be read.' }
-    }
+    try { Write-SimplySignKeyInventory }
+    catch { Write-Warning 'Code-signing certificate metadata could not be read.' }
 }

@@ -7,7 +7,6 @@ Assert-SimplySignRunner
 if ($env:CERTUM_ACCOUNT -or $env:CERTUM_TOTP_SEED) { throw 'Do not give secrets to the installer.' }
 if (@(Get-PrivateCodeSigningCertificates).Count -ne 0) { throw 'The runner already has a code-signing key.' }
 Get-ReleaseSignTool | Out-Null
-Build-SimplySignMenu
 
 $client = Get-SimplySignPath
 if (Test-Path -LiteralPath $client) { throw 'Expected a runner without SimplySign Desktop.' }

@@ -287,7 +287,7 @@ jobs:
               Copy-Item -LiteralPath "$dist/$name" -Destination $distOutput
             }
           }
-      - name: Close the signing session
+      - name: Confirm the local client stopped
         if: always()
         timeout-minutes: 3
         env:

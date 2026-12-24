@@ -49,46 +49,49 @@ try {
 & {
     $env:RUNNER_TEMP = [IO.Path]::GetTempPath()
     if (!$env:ProgramFiles) { $env:ProgramFiles = $env:RUNNER_TEMP }
-    $case = @{ Actions = @(); ExitCodes = @(); StopCount = 0; TimeOut = $false; ToolKilled = $false; ClientEnds = $false }
+    $case = @{}
     $path = Get-SimplySignPath
-    $client = [pscustomobject] @{ Path = $path; Id = 10; HasExited = $false; Handle = 1; SessionId = [Diagnostics.Process]::GetCurrentProcess().SessionId }
-    function Get-Process { $client }
-    function Assert-SimplySignClient($Path) { if ($Path -cne $client.Path) { throw 'Wrong client path.' } }
+    $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
+    $client = [pscustomobject] @{ Id = 10; Path = $path; SessionId = $session }
+    $second = [pscustomobject] @{ Id = 11; Path = $path; SessionId = $session }
+    $otherPath = [pscustomobject] @{ Id = 12; Path = "$path.other"; SessionId = $session }
+    $otherSession = [pscustomobject] @{ Id = 13; Path = $path; SessionId = $session + 1 }
+    $noPath = [pscustomobject] @{ Id = 14; Path = $null; SessionId = $session }
+    function Get-Process { $case.Running }
     function Stop-Process {
-        param([Parameter(ValueFromPipeline)] $Process, [switch] $PassThru)
-        process { $case.StopCount++; $Process }
-    }
-    function Wait-Process { param([Parameter(ValueFromPipeline)] $Process, $Timeout) process { } }
-    function Start-Process($FilePath, $ArgumentList, [switch] $NoNewWindow, [switch] $PassThru) {
-        $case.Actions += $ArgumentList[0]
-        if ($ArgumentList[1] -ne $client.Id) { throw 'Wrong client PID.' }
-        $tool = [pscustomobject] @{ ExitCode = $case.ExitCodes[$case.Actions.Count - 1]; State = $case; Client = $client }
-        $tool | Add-Member ScriptMethod WaitForExit {
-            if ($this.State.ClientEnds) { $this.Client.HasExited = $true }
-            !$this.State.TimeOut
+        param([Parameter(ValueFromPipeline)] $Process, [switch] $Force)
+        process {
+            $case.Stopped += $Process.Id
+            if (!$case.Stays) { $case.Running = @($case.Running | Where-Object Id -ne $Process.Id) }
         }
-        $tool | Add-Member ScriptMethod Kill { $this.State.ToolKilled = $true }
-        $tool | Add-Member ScriptMethod Dispose { }
-        $tool
+    }
+    function Start-Sleep([int] $Milliseconds) { $case.Waited += $Milliseconds }
+    function Test-Close([object[]] $Running, [bool] $Stays, [string] $Result, [int[]] $Stopped, [int] $Waited, [switch] $Discover) {
+        $case.Running = $Running; $case.Stays = $Stays; $case.Stopped = @(); $case.Waited = 0
+        try { $said = Close-SimplySignClient -Discover:$Discover } catch { $said = $_.Exception.Message }
+        if ($said -cne $Result) { throw "Expected '$Result', got '$said'." }
+        if ((($case.Stopped | Select-Object -Unique) -join ',') -cne ($Stopped -join ',')) { throw "Stopped the wrong processes: $Result" }
+        if ($case.Waited -ne $Waited) { throw "Waited $($case.Waited) ms: $Result" }
     }
 
-    $case.ExitCodes = @(0)
-    Close-SimplySignClient -Discover
-    if ($case.Actions -join ',' -cne 'Confirm' -or $case.StopCount -ne 1) { throw 'Discovery did not stop after checking Connect.' }
-    $case.Actions = @(); $case.ExitCodes = @(0, 0)
-    Close-SimplySignClient
-    if ($case.Actions -join ',' -cne 'Disconnect,Confirm' -or $case.StopCount -ne 2) { throw 'Teardown did not confirm the local transition.' }
-    $case.Actions = @(); $case.ExitCodes = @(2)
-    Expect-Stop { Close-SimplySignClient } 'No unique SimplySign context menu owned by the verified client was found.'
-    if ($case.Actions -join ',' -cne 'Disconnect' -or $case.StopCount -ne 3) { throw 'An untrusted menu did not stop teardown.' }
-    $case.Actions = @(); $case.ExitCodes = @(0, 3)
-    Expect-Stop { Close-SimplySignClient } 'The verified SimplySign menu did not show the expected action and invoke pattern.'
-    if ($case.StopCount -ne 4) { throw 'An unconfirmed transition left the client running.' }
-    $case.Actions = @(); $case.ExitCodes = @(0); $case.TimeOut = $true
-    Expect-Stop { Close-SimplySignClient } 'The SimplySign menu check timed out.'
-    if (!$case.ToolKilled -or $case.StopCount -ne 5) { throw 'The timeout did not stop the menu check and the client.' }
-    $case.Actions = @(); $case.TimeOut = $false; $case.ClientEnds = $true
-    Expect-Stop { Close-SimplySignClient } 'The SimplySign menu check could not complete.'
-    if ($case.Actions -join ',' -cne 'Disconnect') { throw 'A dead client was treated as a positive disconnect.' }
+    $none = 'No local SimplySign client was running.'
+    $remains = 'The SimplySign client is still running after 10 seconds.'
+    $unproven = 'Discovery found no verified SimplySign client to stop.'
+    Test-Close @($client, $second) $false 'Local SimplySign client processes stopped: 2.' @(10, 11) 250
+    Test-Close @($client) $false 'Local SimplySign client processes stopped: 1.' @(10) 250 -Discover
+    Test-Close @() $false $unproven @() 0 -Discover
+    Test-Close @($otherPath) $false $unproven @() 0 -Discover
+    Test-Close @($client) $true $remains @(10) 10000
+    Test-Close @() $false $none @() 0
+    Test-Close @($otherPath, $otherSession) $false $none @() 0
+    Test-Close @($noPath) $false $remains @() 10000
+
+    # The mocks above also keep this call from a real client if the guard is lost.
+    $case.Running = @()
+    foreach ($name in 'CERTUM_ACCOUNT', 'CERTUM_TOTP_SEED') {
+        [Environment]::SetEnvironmentVariable($name, 'test')
+        try { Expect-Stop { & "$releaseWindows/disconnect-simplysign.ps1" } 'Do not give secrets to the script that closes SimplySign.' }
+        finally { [Environment]::SetEnvironmentVariable($name, $null) }
+    }
 }
 'Signing rehearsal guard, fixture, and teardown tests passed.'
