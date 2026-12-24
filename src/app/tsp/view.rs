@@ -861,6 +861,7 @@ impl App {
             Some((Panel::Branch, _)) => layer.push(self.branch_picker()),
             Some((Panel::Copy, _)) => layer.push(self.copy_picker()),
             Some((Panel::Rewind(i), _)) => layer.push(self.rewind_picker(i)),
+            Some((Panel::Sessions, at)) => layer.extend(self.sessions_picker(at)),
             Some((Panel::Plan, _)) => layer.extend(self.plan_panel()),
             Some((Panel::Model(i), _)) => layer.push(self.model_picker(i)),
             Some((Panel::Effort(i), _)) => layer.push(self.effort_picker(i)),

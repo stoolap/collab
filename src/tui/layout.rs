@@ -286,6 +286,9 @@ impl TerminalApp {
         if let Some((open @ (Panel::Model(_) | Panel::Effort(_) | Panel::Rewind(_)), at)) = self.panel.filter(|_| !self.tern) {
             return self.draw_pick(f, room, open, at as usize);
         }
+        if let Some((Panel::Sessions, at)) = self.panel.filter(|_| !self.tern) {
+            return self.draw_sessions(f, room, usize::from(at));
+        }
         if let Some((Panel::Copy, scroll)) = self.panel.filter(|_| !self.tern) {
             return self.draw_copy(f, room, scroll);
         }

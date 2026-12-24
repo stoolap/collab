@@ -452,8 +452,12 @@ impl App {
     /// Adds a member while the group runs, on its own model if given (an
     /// "openai/…" one runs codex); it starts on its first message.
     pub(super) fn spawn(&mut self, rest: &str) {
+        let typed: Vec<&str> = rest.split_whitespace().collect();
+        if let Some(at) = typed.iter().position(|w| *w == "--resume") {
+            return self.spawn_resume(&typed, at);
+        }
         self.sign_read();
-        let mut words = rest.split_whitespace();
+        let mut words = typed.into_iter();
         let name = words.next().unwrap_or_default().trim_start_matches('@');
         let model = words.next();
         if let Some(provider) = model.and_then(sign_in_choice) {
@@ -474,7 +478,11 @@ impl App {
                 SYSTEM,
                 None,
                 Kind::Info,
-                format!("/spawn name [MODEL]: a name of 1 to 32 of a-z 0-9 _ -, not yours; a model of {}", models_shown(false)),
+                format!(
+                    "/spawn name [MODEL] [--resume [SESSION]]: a name of 1 to 32 of a-z 0-9 _ -, not yours; a model of {}. \
+                     --resume goes on with a copy of a Claude Code session of this folder; with no SESSION it lists them.",
+                    models_shown(false)
+                ),
                 ids,
             );
             self.entries[ix].topic = "spawn models".into();
@@ -485,26 +493,36 @@ impl App {
             // its session goes on: /model switches what it runs on
             Some(_) if model.is_some() => return self.command_reply(format!("/spawn {name} brings it back on its own model; /model @{name} then switches it")),
             Some(i) => {
+                // /kill forgot the session it was to go on with
+                if let (None, Some(origin)) = (&self.agents[i].session, &self.agents[i].origin)
+                    && let Err(e) = self.hub.write(|s| s.save_origin(name, origin))
+                {
+                    return self.error(format!("could not keep @{name}'s session: {e}"));
+                }
                 self.agents[i].removed = false;
                 self.agents[i].status = Status::NotStarted;
             }
-            None => {
-                let dir = worktree::workdir_for(&self.paths, name, Some(&self.hub));
-                let mut a = Agent::new(name, dir, None, None);
-                a.model = model.map(typed);
-                a.harness = harness::Kind::of(a.model.as_deref().or(self.opts.model.as_deref()));
-                self.agents.push(a);
-                self.keep_picks();
-                self.turns.push((false, None));
-                self.runs.push(None);
-                self.live.push(None);
-                self.live_masks.push(Default::default());
-                self.thoughts.push(Default::default());
-            }
+            None => self.add_member(name, model, None),
         }
         self.sync_roster();
         self.command_reply(format!("@{name} is a member; it starts on its first message"));
         self.warn_api_window(model);
+    }
+
+    /// Member `name` is new, on `model` if given. With `origin`, it goes on
+    /// with a copy of that session, in the folder the session began in.
+    pub(super) fn add_member(&mut self, name: &str, model: Option<&str>, origin: Option<&str>) {
+        let dir = if origin.is_some() { self.paths.root.clone() } else { worktree::workdir_for(&self.paths, name, Some(&self.hub)) };
+        let mut a = Agent::new(name, dir, origin.map(str::to_owned), None);
+        a.model = model.map(typed);
+        a.harness = harness::Kind::of(a.model.as_deref().or(self.opts.model.as_deref()));
+        self.agents.push(a);
+        self.keep_picks();
+        self.turns.push((false, None));
+        self.runs.push(None);
+        self.live.push(None);
+        self.live_masks.push(Default::default());
+        self.thoughts.push(Default::default());
     }
 
     /// /btw @name QUESTION: a fork of the member's session answers it in
@@ -644,6 +662,13 @@ impl App {
         self.withdraw_asks(i);
         self.member_jobs_exited(i);
         self.agents[i].remove();
+        // the session it was to go on with, never started
+        if self.agents[i].session.is_none()
+            && self.agents[i].origin.is_some()
+            && let Err(e) = self.hub.write(|s| s.forget_session(name))
+        {
+            self.error(format!("could not forget @{name}'s session: {e}"));
+        }
         crate::runtime::forward::end_member(&self.hub.personal_mcp, name);
         self.held.retain(|(member, id, text)| member != name || !wake::is_question_reply(*id, text));
         if let Err(e) = self.hub.close_member_question(name, &self.opts.human) {

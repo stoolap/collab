@@ -119,6 +119,7 @@ impl App {
             days: Vec::new(),
             rewind_pick: String::new(),
             rewind_ask: None,
+            session_pick: None,
             steps: String::new(),
             watched: HashMap::new(),
             job_reader: None,

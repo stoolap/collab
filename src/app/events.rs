@@ -186,6 +186,7 @@ impl App {
             Ev::BranchPreview(id, got) => self.branch_preview_ready(id, got),
             Ev::InboxSearch(id, got) => self.inbox_search_ready(id, got),
             Ev::TaskWaitChanged(id, result) => self.task_wait_changed(id, result),
+            Ev::Sessions(stop, rows) => self.sessions_read(&stop, rows),
             Ev::Refs(read) => {
                 let mut c = self.gh_refs.borrow_mut();
                 (c.refs, c.read_at, c.reading) = (read, Some(std::time::Instant::now()), false);

@@ -1556,6 +1556,7 @@ fn sdk_web_screen_corpus() {
     let mut app = staged("group").unwrap();
     app.input.clear();
     app.diff = Some((Some(1), "Review fixture".into(), vec![("demo.txt".into(), "@@ -1 +1 @@\n-old\n+new\n".into(), "+1 −1".into())], 0));
+    app.session_pick = Some(crate::app::claude_sessions::tests::made_up());
     for (name, panel, marker) in [
         ("diff", Panel::Diff, "Review fixture"),
         ("branch", Panel::Branch, "layer.branch"),
@@ -1564,6 +1565,7 @@ fn sdk_web_screen_corpus() {
         ("context", Panel::Context, "layer.context"),
         ("copy", Panel::Copy, "layer.copy"),
         ("rewind", Panel::Rewind(0), "layer.rewind"),
+        ("sessions", Panel::Sessions, "layer.sessions"),
         ("steps", Panel::Steps, "layer.steps"),
         ("member", Panel::Member(0), "layer.member"),
     ] {

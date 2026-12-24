@@ -203,6 +203,7 @@ impl App {
         }
         self.member_sheet_key(k, ctrl)
             || self.model_picker_key(k)
+            || self.sessions_key(k)
             || self.copy_picker_key(k)
             || self.branch_panel_key(k, ctrl)
             || self.spend_panel_key(k)

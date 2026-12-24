@@ -82,7 +82,7 @@ impl TerminalApp {
             by if !self.tern
                 && match self.panel {
                     Some((Panel::Diff | Panel::Plan, _)) => self.noting.is_none(),
-                    Some((Panel::Members | Panel::Model(_) | Panel::Effort(_) | Panel::Rewind(_) | Panel::MemberCommand, _)) => true,
+                    Some((Panel::Members | Panel::Model(_) | Panel::Effort(_) | Panel::Rewind(_) | Panel::Sessions | Panel::MemberCommand, _)) => true,
                     Some((Panel::Inbox, _)) => self.reading.is_none(),
                     _ => false,
                 } =>

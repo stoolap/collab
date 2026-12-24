@@ -81,7 +81,14 @@ pub(super) fn kept_agent(paths: &Paths, hub: &Hub, opts: &Options, route: harnes
         (Some((_, r)), Some((s, Some(o)))) if *r == o => (Some(o), Some(s)),
         (Some((_, r)), _) => (Some(r.clone()), None),
         (None, Some((s, o))) => (o, Some(s)),
-        (None, None) => (None, None),
+        // one /spawn --resume added goes on with its copy once it starts
+        (None, None) => (
+            hub.read(|s| s.waiting_origin(n)).unwrap_or_else(|e| {
+                crate::log!("collab: the session @{n} goes on with: {e}");
+                None
+            }),
+            None,
+        ),
     };
     let mut a = Agent::new(n, paths.root.clone(), origin, session);
     kept_pick(&mut a, paths, opts.model.as_deref());

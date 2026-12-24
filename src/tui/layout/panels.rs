@@ -60,6 +60,7 @@ impl TerminalApp {
                 | Panel::Copy
                 | Panel::Context
                 | Panel::Steps
+                | Panel::Sessions
                 | Panel::Rewind(_) => {
                     for a in self.agents.iter().filter(|a| !a.removed) {
                         lines.extend(self.member_facts(a, &board, room.width.saturating_sub(2) as usize));

@@ -705,6 +705,7 @@ impl App {
                     return fx;
                 }
                 self.cancel_model_choice(None);
+                self.close_sessions();
                 self.stop_branch_read();
                 if matches!(self.panel, Some((Panel::Plan | Panel::Diff, _))) {
                     self.close_review_panel();
@@ -923,6 +924,8 @@ impl App {
                 self.pick_context(&name, ask);
             }
             Msg::ContextAsk(name) => self.pick_context(&name, true),
+            Msg::SessionPick(id) => self.select_session(&id),
+            Msg::Session(id) => self.take_session(&id),
             Msg::RewindPick(id) => {
                 self.rewind_pick = id;
                 self.rewind_ask = None;

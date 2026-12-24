@@ -41,6 +41,7 @@ use crate::store::Paid;
 use crate::trust::{self, Blocked, Snapshot};
 
 pub(crate) mod session_env;
+pub(crate) mod sessions;
 mod steer;
 mod tasks;
 

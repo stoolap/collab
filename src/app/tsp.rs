@@ -583,6 +583,10 @@ pub(crate) enum Msg {
     RewindAsk(String),
     /// A row of the /rewind picker taken: the member goes back to before it.
     Rewind(String),
+    /// A row picked in the /spawn --resume picker, by its session's id.
+    SessionPick(String),
+    /// A row of the /spawn --resume picker taken: its member joins.
+    Session(String),
     /// A model of the /model picker taken: its member switches to it.
     Model(String),
     /// A level of the /effort picker taken: its member thinks at it.
@@ -669,6 +673,7 @@ pub(crate) fn button(m: &Msg) -> Option<String> {
             | Msg::Model(_)
             | Msg::Effort(_)
             | Msg::Rewind(_)
+            | Msg::Session(_)
             | Msg::Copy(_)
             | Msg::CopyProjectPath
             | Msg::CopyCommit(_)

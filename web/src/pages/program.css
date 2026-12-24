@@ -143,7 +143,7 @@
   & [data-role="collab.effort-step"] { padding-inline: var(--theme-space-8) !important; }
 }
 
-.cb-picker[data-role="collab.branch"] .cb-picker-fact.c0 { font-family: var(--theme-mono); color: var(--theme-muted); }
+.cb-picker:is([data-role="collab.branch"], [data-role="collab.sessions"]) .cb-picker-fact.c0 { font-family: var(--theme-mono); color: var(--theme-muted); }
 .cb-overlay[data-id="layer.branch-screen"] button[data-id$=".commit.meta.sha"] { font-family: var(--theme-mono); }
 @media (max-width: 480px) {
   /* Keep commit metadata on narrow screens without changing the other History rows. */
@@ -153,6 +153,11 @@
     .cb-picker-fact:not(:empty) { display: block; width: auto !important; }
     .cb-picker-fact.c1 { flex-shrink: 1; min-width: 0; }
     .cb-picker-fact:empty { display: none; }
+  }
+  /* A session's id and time are what tells it from another of the same title. */
+  .cb-picker[data-role="collab.sessions"] {
+    .cb-picker-facts { gap: var(--theme-space-6); }
+    .cb-picker-fact:not(:empty) { display: block; width: auto !important; }
   }
 }
 

@@ -1180,6 +1180,39 @@ impl TerminalApp {
         }
     }
 
+    /// The /spawn --resume picker, as tern's: a session a row, when it last
+    /// changed, the start of its id and its title. `at` is the row picked.
+    pub(super) fn draw_sessions(&self, f: &mut Frame, area: Rect, at: usize) {
+        let Some(pick) = &self.session_pick else { return };
+        let dim = Style::default().fg(Color::DarkGray);
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .title(format!(" {} ", pick.title()))
+            .title_bottom(Line::styled(hint(" ↑↓ pick · Enter adds the member · Esc closes ", area.width), dim));
+        f.render_widget(Clear, area);
+        let inner = block.inner(area);
+        f.render_widget(block, area);
+        let [sub, _, list] = Layout::vertical([Constraint::Length(1), Constraint::Length(1), Constraint::Min(1)]).areas(inner);
+        self.paint_panel(f, sub, Line::styled(pick.subtitle(), dim), None, 0, false);
+        let rows = pick.rows.as_deref().unwrap_or_default();
+        let width = usize::from(list.width).saturating_sub(20);
+        let lines: Vec<Line> = rows
+            .iter()
+            .enumerate()
+            .map(|(n, s)| {
+                let line = Line::from(vec![
+                    Span::styled(format!("{:>8}  {}  ", claude_sessions::changed(s), claude_sessions::short(&s.id)), dim),
+                    Span::raw(cut(&s.title, width.saturating_sub(1))),
+                ]);
+                if n == at { line.patch_style(Modifier::REVERSED) } else { line }
+            })
+            .collect();
+        let top = at.saturating_sub(usize::from(list.height).saturating_sub(1));
+        self.paint_panel(f, list, lines, None, top.min(usize::from(u16::MAX)) as u16, false);
+        // a click picks a row, as ↑↓ do
+        self.hit_rows(list, top, 1, rows.iter().map(|s| Some(tsp::Msg::SessionPick(s.id.clone()))));
+    }
+
     /// The Copy picker, as tern's: the stream's latest messages and shell
     /// commands, each followed by the code blocks, links and shas in it;
     /// the picked one whole at the right, `scroll` lines down.

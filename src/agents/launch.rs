@@ -14,7 +14,7 @@ use crate::runtime::worktree::{prompt_file, workdir_for};
 impl Agent {
     /// What its program starts with; `place` is its place's text, as
     /// `place` gives it.
-    pub(super) fn launch<'a>(&'a self, paths: &'a Paths, opts: &'a Options, place: &'a str, rewind_at: Option<&'a str>) -> harness::Launch<'a> {
+    pub(crate) fn launch<'a>(&'a self, paths: &'a Paths, opts: &'a Options, place: &'a str, rewind_at: Option<&'a str>) -> harness::Launch<'a> {
         harness::Launch {
             name: &self.name,
             dir: &self.dir,

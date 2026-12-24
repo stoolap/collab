@@ -111,7 +111,14 @@ pub(super) const COMMAND_GROUPS: &[(&str, &str, &[Command])] = &[
             (31, "/clear", words("Drop tasks, clear contexts and stream", "Drops open, claimed and scheduled tasks. @ann: context only.")),
             (23, "/btw @name Q", words("Ask a member aside, even mid-turn", "The group does not see it.")),
             (4, "/stop @name", words("Stop a member's turn", "@all: everyone. $: your own running $ commands.")),
-            (24, "/spawn name", words("Add a member while the group runs", "A model after the name starts it on that model.")),
+            (
+                24,
+                "/spawn name",
+                words(
+                    "Add a member while the group runs",
+                    "A model after the name starts it on that model. --resume goes on with a copy of a Claude Code session.",
+                ),
+            ),
             (26, "/kill @name", words("Stop and remove a member", "Its claimed tasks reopen.")),
             (27, "/rename …", words("Rename a member or the session", "/rename - clears the session name.")),
             (3, "/login [platform]", words("Show sign-in help", "Antigravity, Claude Code or OpenAI.")),

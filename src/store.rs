@@ -1206,6 +1206,22 @@ impl Session {
 
     /// The session member `name` goes on with, and the one it was forked from.
     pub fn saved_session(&self, name: &str) -> Result<Option<(String, Option<String>)>> {
+        Ok(self.session_row(name)?.filter(|(session, _)| !session.is_empty()))
+    }
+
+    /// Keeps the outside session `origin` that member `name` goes on with a
+    /// copy of once it starts: its row has no session until then.
+    pub(crate) fn save_origin(&self, name: &str, origin: &str) -> Result<()> {
+        self.save_session(name, "", Some(origin))
+    }
+
+    /// The outside session that member `name`, not started yet, goes on
+    /// with a copy of.
+    pub(crate) fn waiting_origin(&self, name: &str) -> Result<Option<String>> {
+        Ok(self.session_row(name)?.filter(|(session, _)| session.is_empty()).and_then(|(_, origin)| origin))
+    }
+
+    fn session_row(&self, name: &str) -> Result<Option<(String, Option<String>)>> {
         let mut rows = self.session_get.query((name,))?;
         if !rows.advance() {
             return rows.error().map_or(Ok(None), Err);

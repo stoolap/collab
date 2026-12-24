@@ -54,7 +54,7 @@ pub(crate) fn dir(paths: &Paths, name: &str, cwd: &Path, session: &str) -> Optio
 /// Member `name`'s config directory, as its Claude Code in `cwd` finds
 /// it: CLAUDE_CONFIG_DIR from its own environment, else from collab's,
 /// else `~/.claude`. A relative path is from `cwd`.
-fn member_config(paths: &Paths, name: &str, cwd: &Path) -> Option<PathBuf> {
+pub(crate) fn member_config(paths: &Paths, name: &str, cwd: &Path) -> Option<PathBuf> {
     Some(cwd.join(own_config(paths, name).or_else(config)?))
 }
 

@@ -276,6 +276,7 @@ compact between turns to limit context growth.
 | `/fast @name`, `/ultrafast @name` | turn a member's fast or ultrafast mode on or off |
 | `/btw @name Q` | ask a member a private side question, also during its turn |
 | `/spawn name`, `/kill @name` | add or remove a member |
+| `/spawn name --resume` | list the Claude Code sessions you began in this folder; the one you pick goes on as the new member. With a session's id it needs no list |
 | `/rename @ann bea` | rename a member |
 | `/rename title`, `/rename -` | name the session or clear its title |
 | `/login [platform]` | show provider sign-in options |

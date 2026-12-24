@@ -45,6 +45,7 @@ mod asks;
 mod auto_effort;
 pub(crate) mod browser_link;
 pub(crate) mod ci;
+pub(crate) mod claude_sessions;
 pub(crate) mod close_screen;
 pub(crate) mod commands;
 pub(crate) mod context;
@@ -149,6 +150,9 @@ pub(crate) enum Panel {
     Model(usize),
     /// The effort levels a member can think at (tern only: /effort @name).
     Effort(usize),
+    /// The Claude Code sessions a new member can go on with (/spawn NAME
+    /// --resume); they are in `App::session_pick`.
+    Sessions,
     /// Terminal target for a command that needs a member.
     MemberCommand,
     /// A plan post line by line, to note and answer (tern only: Review on
@@ -191,6 +195,9 @@ pub(crate) enum Ev {
     TaskWaitChanged(i64, Result<Result<bool, String>, String>),
     /// The repository's pull requests and issues gh listed, for `#`.
     Refs(Vec<refs::GhRef>),
+    /// The Claude Code sessions of the project's folder, read for the picker
+    /// that has this stop flag.
+    Sessions(Arc<AtomicBool>, io::Result<Vec<crate::harness::claude::sessions::Saved>>),
     /// What gh read of the CI run a background shell waits on: the shell's
     /// ref, its gh arguments and the jobs, None when gh failed.
     Run(String, Vec<String>, Option<Vec<ci::Job>>),
@@ -919,6 +926,8 @@ pub(crate) struct App {
     /// goes back to before, and the member's message count it said
     /// would go. A rewind takes only that; a changed count asks again.
     pub(crate) rewind_ask: Option<(usize, usize)>,
+    /// What the Sessions picker shows.
+    pub(crate) session_pick: Option<claude_sessions::Pick>,
     /// The Agent call whose subagent's steps the Steps sheet shows.
     pub(crate) steps: String,
     /// The CI runs members' background shells wait on, by the shell's ref

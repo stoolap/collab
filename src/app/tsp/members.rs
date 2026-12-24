@@ -958,6 +958,47 @@ impl App {
             .into()
     }
 
+    /// The Claude Code sessions of the project's folder, newest first, the
+    /// one at `at` picked.
+    pub(super) fn sessions_picker(&self, at: u16) -> Option<Node<Msg>> {
+        use super::super::claude_sessions::{changed, short};
+        use ui::{PickerColumn, PickerItem};
+        let pick = self.session_pick.as_ref()?;
+        let rows = pick.rows.as_deref().unwrap_or_default();
+        let items: Vec<PickerItem> = rows
+            .iter()
+            .map(|s| {
+                let (label, id) = if s.title.is_empty() { (short(&s.id), "") } else { (s.title.as_str(), short(&s.id)) };
+                let mut item = PickerItem::new(s.id.clone(), label.to_owned());
+                item.facts = [("id".to_owned(), id.into()), ("changed".to_owned(), changed(s).into())].into();
+                item.icon = Some("history".into());
+                item
+            })
+            .collect();
+        // a long title is cut before these
+        let columns = vec![
+            PickerColumn { id: "id".into(), format: Some(ui::ColumnFormat::Dim), priority: Some(1.0), min: Some(8), ..Default::default() },
+            PickerColumn { id: "changed".into(), format: Some(ui::ColumnFormat::Dim), priority: Some(2.0), min: Some(7), ..Default::default() },
+        ];
+        let picker = ui::picker()
+            .key("sessions")
+            .role("collab.sessions")
+            .size(ui::PickerSize::Lg)
+            .preview(ui::PickerPreview::None)
+            .columns(columns)
+            .empty(if pick.rows.is_none() { "Reading…" } else { "No session has this text" })
+            .title(pick.title())
+            .subtitle(pick.subtitle().to_owned())
+            .icon("history")
+            .noun("sessions")
+            .items(items)
+            .selected(rows.get(usize::from(at)).map(|s| s.id.clone()).unwrap_or_default())
+            .on_select(|id| Msg::SessionPick(id.to_owned()))
+            .on_activate(|id| Msg::Session(id.to_owned()))
+            .on_action("close", Msg::ClosePanel);
+        Some(picker.into())
+    }
+
     pub(super) fn rewind_picker(&self, i: usize) -> Node<Msg> {
         use ui::PickerItem;
         let a = &self.agents[i];

@@ -97,7 +97,7 @@ fn parse(kind: &'static str, json: &[u8]) -> Vec<GhRef> {
 }
 
 /// How long ago `then` was, short: "5m", "3h", "2d".
-fn ago(then: i64, now: i64) -> String {
+pub(crate) fn ago(then: i64, now: i64) -> String {
     match (now - then).max(0) {
         s if s < 60 => "now".into(),
         s if s < 3600 => format!("{}m", s / 60),
