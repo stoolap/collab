@@ -155,6 +155,8 @@ fn queued(home: &Path, dir: &Path, who: &str, before: usize) -> (ChildGuard, tem
     c.env("COLLAB_MEMBER", who).args(["lock", "cargo", "--", "sh", "-c", &format!("echo {who} >> turns")]).stderr(report.reopen().unwrap());
     let child = ChildGuard(c.spawn().unwrap());
     until(|| list(home, dir).contains(&format!("\n  {}. {who} for ", before + 1)).then_some(()));
+    // The record is there before the line: a release between them changes the line.
+    until(|| std::fs::read_to_string(report.path()).unwrap().contains('\n').then_some(()));
     (child, report)
 }
 
