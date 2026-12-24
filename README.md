@@ -64,13 +64,15 @@ In other terminals, the same group shows one line for each event:
 
 ### Desktop app
 
-Look for the desktop package for your system on the [Releases page](https://github.com/stoolap/collab/releases). The app includes a `collab` command as well as the graphical interface.
+From version 0.9.0, the [Releases page](https://github.com/stoolap/collab/releases) has a desktop package for each system below. `VERSION` stands for the release number. The app includes a `collab` command as well as the graphical interface.
 
 | System | Install the app | Where the terminal command goes |
 | --- | --- | --- |
-| Linux | Install the Debian package with your package manager. Open **Collab** from the applications menu. | The CLI lives in `/usr/lib/collab-desktop`. The package links `/usr/bin/collab` if that path is free. |
-| macOS | Open the disk image and move **Collab** to `/Applications` or `~/Applications`. | The app can link `~/.local/bin/collab` to its bundled CLI. |
-| Windows | Run the Windows installer. The app needs the Microsoft Edge WebView2 Runtime. | The installer adds the app's `bin` folder, which holds `collab.exe`, to your user PATH. Open a new terminal to use it. |
+| Linux (x64) | Install `collab-desktop-x86_64-unknown-linux-gnu.deb` with your package manager. Open **Collab** from the applications menu. | The CLI lives in `/usr/lib/collab-desktop`. The package links `/usr/bin/collab` if that path is free. |
+| macOS (Apple silicon) | Open `Collab_VERSION_aarch64.dmg` and move **Collab** to `/Applications` or `~/Applications`. | The app can link `~/.local/bin/collab` to its bundled CLI. |
+| Windows (x64, ARM64) | Run `Collab_VERSION_x64-setup.exe` or `Collab_VERSION_arm64-setup.exe`. The app needs the Microsoft Edge WebView2 Runtime. | The installer adds the app's `bin` folder, which holds `collab.exe`, to your user PATH. Open a new terminal to use it. |
+
+The macOS and Windows packages are signed, and the macOS app is notarized by Apple. On these systems, select **Check for Updates…** on the start screen to find a new release. The app verifies the update and installs it only after you select **Restart to update**. On Linux, install the newer Debian package yourself. See [Packages and updates](docs/desktop.md#packages-and-updates).
 
 See [Terminal command](docs/desktop.md#terminal-command) for what happens if you already have a CLI and how to undo the app's terminal setup.
 
@@ -89,10 +91,12 @@ irm https://raw.githubusercontent.com/stoolap/collab/main/install.ps1 | iex
 ```
 
 Each script compares the download's SHA-256 with the digest from GitHub
-and installs nothing on a mismatch. Updates also check SHA-256. Neither
-path verifies an independent release signature. When the install
-directory is not on `PATH`, `install.sh` prints the line that adds it for
-the current shell and the file that keeps it. To build from source, use
+and installs nothing on a mismatch. The scripts do not verify a release
+signature. While it runs, an installed CLI checks for updates every hour;
+`collab update` updates at once. Both verify the signature of the release's
+checksum list, then the archive's SHA-256. When the install directory is
+not on `PATH`, `install.sh` prints the line that adds it for the current
+shell and the file that keeps it. To build from source, use
 `cargo install --git https://github.com/stoolap/collab`.
 
 ## First run

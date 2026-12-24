@@ -88,6 +88,29 @@ Closing the tab does not stop the group.
 
 If the group is on another host and you use [manual SSH forwarding](browser.md#forward-a-remote-port), keep that forward running. A paired tab has the [full authority of the group](browser.md#what-pairing-allows).
 
+## Packages and updates
+
+From version 0.9.0, the [Releases page](https://github.com/stoolap/collab/releases) has these desktop packages. `VERSION` stands for the release number.
+
+| System | Package | Signature |
+|---|---|---|
+| macOS on Apple silicon | `Collab_VERSION_aarch64.dmg` | The app and the disk image are signed with an Apple Developer ID. Apple notarizes the app. |
+| Windows on x64 | `Collab_VERSION_x64-setup.exe` | The installer, the app, the bundled CLI and the uninstaller have an Authenticode signature. |
+| Windows on ARM64 | `Collab_VERSION_arm64-setup.exe` | The same as on x64. |
+| Debian-based Linux on x64 | `collab-desktop-x86_64-unknown-linux-gnu.deb` | The package itself is not signed. Its checksum file, `collab-desktop-x86_64-unknown-linux-gnu.deb.sha256`, has a Minisign signature in the `.minisig` file next to it. |
+
+There is no desktop package for Intel Macs or for Linux on ARM64. Use the [standalone CLI](../README.md#standalone-cli) there.
+
+On macOS and Windows, the app updates itself when you ask:
+
+1. Select **Check for Updates…** on the start screen, or in the application menu on macOS. The app does not check by itself.
+2. If there is a newer release, the app downloads it and verifies its update signature and version. This signature is separate from the ones in the table. The app does not install a package that fails this check, or an older release. If the start screen is not in view, a system notification can tell you that the update is ready.
+3. Select **Restart to update** to install it and reopen Collab, or **Cancel update** to drop it. If projects still run, or a terminal session uses the bundled CLI, the app asks you to stop them first.
+
+On Linux, the app does not look for updates. Install the newer Debian package yourself.
+
+An update of the app includes its bundled `collab` command, so `collab update` refuses to run from that CLI. The standalone CLI is separate: while it runs, it checks for updates every hour, and `collab update` updates it at once. `COLLAB_NO_UPDATE=1` in the environment turns off the hourly check of the CLI and the update check of the app.
+
 ## Terminal command
 
 - **Linux:** The Debian package links `/usr/bin/collab` if the path is free. If an earlier `install.sh` CLI in `~/.local/bin` takes precedence, the app can link that path to the bundled CLI instead.
