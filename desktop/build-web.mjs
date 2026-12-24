@@ -14,7 +14,7 @@ const macos = process.env.CARGO_CFG_TARGET_OS === 'macos';
 const dest = join(out, 'web');
 const stamp = join(out, 'web-build-key');
 const desktopFiles = new Set(['shell.html', 'shell.css', 'shell.js', 'lost.html', 'lost.js', 'projects.html', 'projects.css', 'projects.js',
-  'tabs.html', 'tabs.css', 'tabs.js']);
+  'tabs.html', 'tabs.css', 'tabs.js', 'tab-state.js', 'tab-tip.html', 'tab-tip.css', 'tab-tip.js']);
 
 function webFiles() {
   return ['package.json', 'package-lock.json', 'tsconfig.json', 'vite.config.ts',

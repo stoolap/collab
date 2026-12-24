@@ -23,6 +23,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=tabs.html");
     println!("cargo:rerun-if-changed=tabs.css");
     println!("cargo:rerun-if-changed=tabs.js");
+    println!("cargo:rerun-if-changed=tab-state.js");
+    println!("cargo:rerun-if-changed=tab-tip.html");
+    println!("cargo:rerun-if-changed=tab-tip.css");
+    println!("cargo:rerun-if-changed=tab-tip.js");
     println!("cargo:rerun-if-changed=window-buttons.js");
     for name in ["NODE_ENV", "NODE_OPTIONS", "BROWSERSLIST", "BROWSERSLIST_ENV", "BROWSERSLIST_CONFIG"] {
         println!("cargo:rerun-if-env-changed={name}");
@@ -44,6 +48,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         ("lost.html", include_str!("lost.html")),
         ("projects.html", include_str!("projects.html")),
         ("tabs.html", include_str!("tabs.html")),
+        ("tab-tip.html", include_str!("tab-tip.html")),
     ] {
         let page = page.replace("<!-- live-styles -->", stylesheet).replace("<!-- collab-logo -->", include_str!("../src/app/logo.svg"));
         write_changed(&web.join(name), page.as_bytes())?;
@@ -55,6 +60,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     write_changed(&web.join("projects.js"), include_bytes!("projects.js"))?;
     write_changed(&web.join("tabs.css"), include_bytes!("tabs.css"))?;
     write_changed(&web.join("tabs.js"), include_bytes!("tabs.js"))?;
+    write_changed(&web.join("tab-state.js"), include_bytes!("tab-state.js"))?;
+    write_changed(&web.join("tab-tip.css"), include_bytes!("tab-tip.css"))?;
+    write_changed(&web.join("tab-tip.js"), include_bytes!("tab-tip.js"))?;
     write_changed(&web.join("window-buttons.js"), include_bytes!("window-buttons.js"))?;
 
     let mut config: serde_json::Value = serde_json::from_str(include_str!("tauri.conf.json"))?;

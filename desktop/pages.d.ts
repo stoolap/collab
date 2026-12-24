@@ -40,6 +40,8 @@ type TabRow = { label: string; name: string; arrival: number; front: boolean; cl
   { dot: "failed"; failed_members: string[] } | { dot: "waiting" | "finished" | "working" | "notice" | "lost" | null }
 );
 type TabSnapshot = { rows: TabRow[]; visible: boolean; fold: boolean };
+type TabState = { dot: TabRow["dot"]; failed_members?: string[] };
+type TabTip = TabState & { name: string; number: number | null; mac: boolean; dark: boolean; shadow: boolean };
 
 type NativeArgs = {
   // src/transport.rs
@@ -97,6 +99,8 @@ interface Window {
     transformCallback<T>(callback: (payload: ChannelMessage<T>) => void): number;
   };
   collabTabs(snapshot: TabSnapshot): void;
+  collabTabState(row: TabState): string | null;
+  collabTabTip(tip: TabTip): void;
   /** page-requests.js. `done` gets the app's answer. */
   __collabRequest(kind: PageRequestKind, address: string, done?: (open: boolean) => void): void;
   collabWindowTheme?: boolean;

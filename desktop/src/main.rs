@@ -109,6 +109,7 @@ fn main() -> tauri::Result<()> {
             }
         }
         RunEvent::ExitRequested { code, api, .. } => {
+            tabs::tip::dismiss(app);
             #[cfg(any(test, not(target_os = "linux")))]
             if app.state::<update::Updates>().installing() {
                 api.prevent_exit();

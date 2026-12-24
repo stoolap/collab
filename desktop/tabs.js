@@ -4,7 +4,6 @@ const all = /** @type {HTMLButtonElement} */ (document.getElementById("all-tabs"
 const hide = /** @type {HTMLButtonElement} */ (document.getElementById("hide-tabs"));
 /** @template {keyof NativeArgs} K @param {NativeCall<K>} call */
 const invoke = (...call) => window.__TAURI_INTERNALS__.invoke(...call).catch(console.error);
-const STATES = { waiting: "waiting for you", finished: "task finished", working: "working", notice: "new notification", lost: "disconnected" };
 /** The elements of each tab, by its label. A tab keeps them, so a redraw cannot end a press.
  * @type {Map<string, ReturnType<typeof makeTab>>}
  */
@@ -180,7 +179,7 @@ window.collabTabs = snapshot => {
     }
     tab.toggleAttribute("data-front", row.front);
     open.setAttribute("aria-selected", String(row.front));
-    const state = row.dot === "failed" ? `failed: ${row.failed_members.join(", ")}` : row.dot && STATES[row.dot];
+    const state = window.collabTabState(row);
     const label = state ? `${row.name}, ${state}` : row.name;
     open.setAttribute("aria-label", label);
     open.title = label;

@@ -22,6 +22,7 @@ pub(crate) mod buttons;
 pub(crate) mod fold;
 pub(crate) mod keys;
 mod marks;
+pub(crate) mod tip;
 pub(crate) mod window;
 use marks::{Dot, Marks};
 
@@ -856,7 +857,9 @@ mod tests {
         let window = concat!("Webview", "WindowBuilder");
         for path in files {
             let text = std::fs::read_to_string(&path).unwrap();
-            assert!(path == root.join("tabs.rs") || !text.contains(child), "{} makes a page", path.display());
+            // The tip's local page is the only child outside the main window.
+            let owns_pages = path == root.join("tabs.rs") || path == root.join("tabs/tip.rs");
+            assert!(owns_pages || !text.contains(child), "{} makes a page", path.display());
             assert!(!text.contains(window), "{} makes a second window", path.display());
         }
     }

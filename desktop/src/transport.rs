@@ -284,7 +284,7 @@ pub(crate) fn is_app(url: &Url, origin: &str) -> bool {
 }
 
 fn can_navigate(url: &Url, origin: &str, windows: bool) -> bool {
-    is_app(url, origin) && (!windows || matches!(url.path(), "/shell.html" | "/live.html" | "/projects.html"))
+    is_app(url, origin) && url.path() != tabs::tip::PATH && (!windows || matches!(url.path(), "/shell.html" | "/live.html" | "/projects.html"))
 }
 
 pub(crate) fn window_config(app: &impl Manager<Wry>) -> tauri::utils::config::WindowConfig {
@@ -948,6 +948,7 @@ mod tests {
     fn only_the_packaged_origin_is_local() {
         let unix = app_origin(false, false);
         assert!(is_app(&"tauri://localhost/live.html".parse().unwrap(), unix));
+        assert!(!can_navigate(&"tauri://localhost/tab-tip.html".parse().unwrap(), unix, false));
         for other in
             ["https://localhost/live.html", "tauri://localhost.outside.invalid/live.html", "tauri://localhost:2/live.html", "http://tauri.localhost/live.html"]
         {

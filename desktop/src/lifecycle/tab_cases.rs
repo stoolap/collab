@@ -79,6 +79,33 @@ pub(super) fn dark(page: &Webview) {
 }
 
 #[test]
+fn the_tab_tip_draws_text_without_joining_the_projects_or_taking_commands() {
+    run("lifecycle::tests::tab_cases::the_tab_tip_draws_text_without_joining_the_projects_or_taking_commands", 0, |app, start| {
+        let name = "\"\\</script>\u{2028}<b>Beta</b>";
+        let count = tabs::pages(app).len();
+        let tip = on_main(app, move |app| tabs::tip::show_for_test(app, name).unwrap());
+        let text = format!("document.getElementById('tip-name')?.textContent === {} && !document.querySelector('.tab-tip b')", serde_json::json!(name));
+        page_shows(&tip, "tip-text", &text);
+        tip.eval("window.__TAURI_INTERNALS__.invoke('tab_list').then(() => { location.hash = 'accepted'; }, () => { location.hash = 'denied'; });").unwrap();
+        until(|| tip.url().is_ok_and(|url| url.fragment() == Some("denied")));
+        assert_eq!(tabs::pages(app).len(), count);
+        assert_eq!(tabs::front(app).unwrap().label(), start.label());
+        row_shows(app, "tip-not-a-tab", "!NAMES.includes('Collab tab tip')");
+        screenshot(&tip, "tab-tip-isolated", &text);
+
+        on_main(app, tabs::window::hide);
+        until(|| app.get_window("tab-tip").is_none());
+        assert!(!window_open(app));
+        on_main(app, |app| {
+            tabs::window::raise(app);
+            tabs::tip::show_for_test(app, "Beta").unwrap();
+        });
+        close_window(app);
+        until(|| app.get_window("tab-tip").is_none());
+    });
+}
+
+#[test]
 fn a_press_on_a_tab_or_the_plus_button_changes_the_page_in_front() {
     run("lifecycle::tests::tab_cases::a_press_on_a_tab_or_the_plus_button_changes_the_page_in_front", 0, |app, start| {
         page_shows(start, "tabs-start", "!document.getElementById('project-empty').hidden");
