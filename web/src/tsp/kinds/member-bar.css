@@ -20,12 +20,12 @@
 .cb-member-bar::before {
   content: var(--cb-reader-window-trim, none); position: absolute; inset: 0 0 auto; border-top: var(--theme-panel-divider); pointer-events: none;
 }
-/* tab-row.tsx also turns this rule on in the macOS app while the tab row is hidden and the window's buttons are in the page. */
+/* tab-row.tsx also turns this rule on in the macOS and Windows apps while the tab row is hidden and the window's buttons are over the page. */
 @media (display-mode: window-controls-overlay) {
   .cb-reader[data-member-bar] {
     --cb-title-x: env(titlebar-area-x, var(--cb-window-controls, 0px));
     --cb-title-y: env(titlebar-area-y, 0px);
-    --cb-title-width: env(titlebar-area-width, calc(100vw - var(--cb-window-controls, 0px)));
+    --cb-title-width: env(titlebar-area-width, calc(100vw - var(--cb-window-controls, 0px) - var(--cb-window-controls-right, 0px)));
     --cb-member-bar-height: calc(var(--cb-title-y) + var(--theme-member-bar-height));
     --cb-reader-window-trim: none;
     /* The line spans the window, not just the safe area used by the bar. */
@@ -75,10 +75,19 @@
     -webkit-app-region: drag;
     app-region: drag;
   }
-  .cb-member-bar > :is(.cb-member-strip-wrap, .cb-member-task, .cb-checklist, .cb-member-detail) {
+  .cb-member-bar > :is(.cb-member-strip-wrap, .cb-member-task, .cb-checklist, .cb-member-detail, .cb-show-tabs) {
     -webkit-app-region: no-drag;
     app-region: no-drag;
   }
+  /* The columns above, but the tasks get the width of their words. That takes the empty column first, down to its smallest width,
+     and only then the members. */
+  .cb-member-bar[data-tabs-hidden] {
+    --cb-task-min: var(--theme-member-task-overlay-min);
+    grid-template-columns: minmax(0, min(70%, (100% - var(--cb-task-min)) * 7 / 8)) minmax(var(--theme-space-16), 1fr) minmax(max-content, max(20%, var(--cb-task-min)));
+  }
+  /* In the desktop app the empty room beside the members moves the window too. */
+  .cb-member-bar[data-tabs-hidden] > .cb-member-strip-wrap { app-region: drag; }
+  .cb-member-bar[data-tabs-hidden] :is(.cb-member-row > *, .cb-member-edge-mark) { app-region: no-drag; }
 }
 /* The button of the desktop app's hidden tab row is the first thing in the bar. It has the size of the row's own button. */
 .cb-member-bar[data-tabs-hidden] { padding-inline-start: calc(var(--theme-space-12) + var(--theme-space-24) + var(--theme-space-4)); }

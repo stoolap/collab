@@ -21,6 +21,7 @@ afterEach(() => {
   window.dispatchEvent(new MouseEvent("pointerdown"));
   root.removeAttribute("data-tabs-hidden");
   root.style.removeProperty("--cb-window-controls");
+  root.style.removeProperty("--cb-window-controls-right");
 });
 
 const id = "layer.member-bar";
@@ -111,5 +112,7 @@ test("an empty part of the bar moves the window only where its buttons are in th
   expect(told, "the pointer moved between").toEqual([]);
 
   await act(async () => { root.style.setProperty("--cb-window-controls", "0px"); });
-  expect(press(bar), "in fullscreen, and on Windows and Linux").toEqual([false]);
+  expect(press(bar), "in fullscreen, and on Linux").toEqual([false]);
+  await act(async () => { root.style.setProperty("--cb-window-controls-right", "138px"); });
+  expect(press(bar), "on Windows the page's drag regions move the window").toEqual([false]);
 });

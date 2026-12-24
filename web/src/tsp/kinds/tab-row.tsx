@@ -1,12 +1,15 @@
 import { useLayoutEffect, useSyncExternalStore, type RefObject } from "react";
 
 // A desktop window has a row of tabs above the page, and the person can hide it. The page then starts at the top of the
-// window, and its member bar has the button that shows the row. The app sets two values on the root: `data-tabs-hidden`, and
-// `--cb-window-controls`, the room for the macOS window's buttons. It reads the events of this file. A browser does neither.
+// window, and its member bar has the button that shows the row. The app sets these values on the root: `data-tabs-hidden`, and
+// the room for the window's buttons, `--cb-window-controls` at the left on macOS and `--cb-window-controls-right` on Windows.
+// It reads the events of this file. A browser does neither.
 const hiddenMark = "data-tabs-hidden";
 const isHidden = () => document.documentElement.hasAttribute(hiddenMark);
-/** Only the macOS window has its buttons in the page, and not in fullscreen. */
-const hasWindowButtons = () => parseFloat(document.documentElement.style.getPropertyValue("--cb-window-controls")) > 0;
+const hasRoom = (name: string) => parseFloat(document.documentElement.style.getPropertyValue(name)) > 0;
+/** The macOS window has its buttons in the page, but not in fullscreen. */
+const hasLeftButtons = () => hasRoom("--cb-window-controls");
+const hasWindowButtons = () => hasLeftButtons() || hasRoom("--cb-window-controls-right");
 const tell = (name: string, detail?: boolean) => window.dispatchEvent(new CustomEvent(name, { detail }));
 
 function watchRoot(notify: () => void) {
@@ -43,7 +46,7 @@ function onEmptyBar(event: MouseEvent, bar: HTMLElement) {
     el.matches("button, a[href], input, select, textarea, [contenteditable], [role='button'], .cb-member-detail, .cb-member-checklist"));
 }
 
-/** Move the window from an empty part of the bar, and zoom it with a double click. */
+/** Move the macOS window from an empty part of the bar, and zoom it with a double click. WebView2 does both for `app-region`. */
 function moveWindow(bar: HTMLElement) {
   let second: MouseEvent | undefined;
   const down = (event: MouseEvent) => {
@@ -71,6 +74,7 @@ function moveWindow(bar: HTMLElement) {
 /** Whether the bar must show the button for the hidden tab row. */
 export function useHiddenTabs(bar: RefObject<HTMLElement | null>) {
   const hidden = useSyncExternalStore(watchRoot, isHidden), title = useSyncExternalStore(watchRoot, hasWindowButtons) && hidden;
+  const moves = useSyncExternalStore(watchRoot, hasLeftButtons) && hidden;
   useLayoutEffect(() => {
     bars++;
     sayBar();
@@ -81,14 +85,15 @@ export function useHiddenTabs(bar: RefObject<HTMLElement | null>) {
   }, []);
   useLayoutEffect(() => {
     if (!title || !bar.current) return;
-    const media = titleRule(bar.current.getRootNode())?.media, before = media?.mediaText;
-    if (media) media.mediaText = "all";
-    const still = moveWindow(bar.current);
-    return () => {
-      still();
-      if (media && before !== undefined) media.mediaText = before;
-    };
+    const media = titleRule(bar.current.getRootNode())?.media;
+    if (!media) return;
+    const before = media.mediaText;
+    media.mediaText = "all";
+    return () => { media.mediaText = before; };
   }, [title]);
+  useLayoutEffect(() => {
+    if (moves && bar.current) return moveWindow(bar.current);
+  }, [moves]);
   return hidden;
 }
 

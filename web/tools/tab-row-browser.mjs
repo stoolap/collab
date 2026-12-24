@@ -7,11 +7,62 @@ const names = ["cedar", "maple", "birch", "aspen", "hazel", "rowan", "alder", "l
 const bar = node("layer.member-bar", "col", { role: "collab.member-bar" }, names.map((ref, i) =>
   node(`layer.member-bar.${ref}`, "col", { role: "collab.view.tray.card", ref, item: "agent", status: i % 3 ? "done" : "running" }, [
     node(`layer.member-bar.${ref}.avatar`, "avatar", { variant: "pixel", text: ref, seed: ref, palette: i % 4 })])));
-const records = [{ dir: "out", verb: "o", body: { id: "s1", role: "demo.chat" } }, { dir: "out", verb: "f", body: { sf: "s1", s: 1, ops: [
+const draw = bar => [{ dir: "out", verb: "o", body: { id: "s1", role: "demo.chat" } }, { dir: "out", verb: "f", body: { sf: "s1", s: 1, ops: [
   ["add", "main", "s1", null, node("main", "col", {}, Array.from({ length: 40 }, (_, i) => node(`main.${i}`, "md", { text: `Transcript line ${i + 1}` })))],
   ["add", "dock", "s1", null, node("dock", "col", {}, [node("dock.line", "col", { composerPart: "composer" },
     [node("dock.line.ed", "editor", { placeholder: "Message the group" })])])],
   ["add", "layer", "s1", null, node("layer", "col", {}, [bar])]] } }];
+const records = draw(bar);
+/** Tasks for the bar. Many of them are drawn as groups. */
+const withTasks = (done, active) => draw({ ...bar, c: [...bar.c, node("layer.member-bar.tasks", "checklist", { mode: "topbar", taskLinks: true,
+  phases: [{ id: "tasks", items: Array.from({ length: done + active }, (_, i) => ({ id: String(i + 1), text: `Task ${i + 1}`, status: i < active ? "active" : "done" })) }] })] });
+
+/** The Windows window with its tab row hidden: the app draws the window's three buttons over the last 138 px of the bar. */
+async function verifyRightButtons(page, engine, shots) {
+  const right = 138, region = (reader, part) => reader.evaluate((reader, part) =>
+    [...new Set([...reader.querySelectorAll(part)].map(el => getComputedStyle(el).getPropertyValue("app-region")))], part);
+  for (const dark of [false, true]) for (const width of [1100, 390]) for (const [kind, done, active] of [["empty", 0, 0], ["full", 4, 0], ["grouped", 298, 2]]) {
+    const label = `${engine}-right-${dark ? "dark" : "light"}-${width}-${kind}`;
+    await page.setViewportSize({ width, height: 720 });
+    await page.evaluate(({ records, dark }) => {
+      localStorage.setItem("fixture tab row", "closed");
+      return window.drawKind(records, dark, 300, { reader: true, height: 720, liveMemberBar: true,
+        rail: { extras: "extras", name: "paper-kite", logo: "/assets/favicon.svg", storageKey: "fixture tab row" } });
+    }, { records: withTasks(done, active), dark });
+    const reader = page.locator(".cb-reader"), task = reader.locator(".cb-member-task");
+    const bar = reader.locator(".cb-member-bar"), strip = reader.locator(".cb-member-strip");
+    const picture = () => page.screenshot({ clip: { x: 0, y: 0, width, height: 44 } });
+    const before = await picture();
+    await page.evaluate(() => window.setTabs(true, "0px", "138px"));
+    const edge = async part => { const { x, width } = await part.boundingBox(); return x + width; };
+    assert.equal(await edge(bar), width - right, `${label}: the bar ends before the window's buttons`);
+    assert.ok(await edge(task) <= width - right, `${label}: the task button ends before them`);
+    assert.ok(await edge(strip) <= (await task.boundingBox()).x, `${label}: the names end before the tasks`);
+    const inside = await task.evaluate(task => Math.max(...[...task.querySelectorAll("*")].map(part => part.getBoundingClientRect().right)));
+    assert.ok(inside <= width - right, `${label}: the count and the marks are not under them`);
+    if (engine !== "webkit") {
+      for (const part of [".cb-member-bar", ".cb-member-strip-wrap"]) assert.deepEqual(await region(reader, part), ["drag"], `${label}: ${part} moves the window`);
+      for (const part of [".cb-member-capsule", ".cb-show-tabs", ".cb-member-bar > .cb-checklist"]) {
+        assert.deepEqual(await region(reader, part), ["no-drag"], `${label}: ${part} takes the pointer`);
+      }
+    }
+    if (kind !== "empty") {
+      await task.click();
+      const list = reader.locator(".cb-member-checklist");
+      await list.waitFor();
+      const box = await list.boundingBox();
+      assert.ok(box.x >= 0 && box.x + box.width <= width - right && box.y >= 44, `${label}: the open list is in the window, below the bar`);
+    }
+    if (shots) await page.screenshot({ path: join(shots, `tab-row-${label}.png`), clip: { x: 0, y: 0, width, height: 200 } });
+    if (kind !== "empty") {
+      await page.keyboard.press("Escape");
+      await reader.locator(".cb-member-checklist").waitFor({ state: "detached" });
+    }
+    await page.mouse.move(width / 2, 400);
+    await page.evaluate(() => window.setTabs(false, "0px"));
+    assert.ok(before.equals(await picture()), `${label}: the bar goes back`);
+  }
+}
 
 /** The page of a desktop window whose tab row is hidden: `controls` is the room for the macOS window's buttons. */
 export async function verifyTabRow(base, engine, browser, shots) {
@@ -22,10 +73,11 @@ export async function verifyTabRow(base, engine, browser, shots) {
     await page.evaluate(() => {
       window.told = [];
       for (const name of ["show-tabs", "window-drag", "window-zoom"]) window.addEventListener(name, () => window.told.push(name));
-      window.setTabs = async (hidden, controls) => {
+      window.setTabs = async (hidden, controls, right = "0px") => {
         const root = document.documentElement;
         root.toggleAttribute("data-tabs-hidden", hidden);
         root.style.setProperty("--cb-window-controls", controls);
+        root.style.setProperty("--cb-window-controls-right", right);
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       };
     });
@@ -77,6 +129,19 @@ export async function verifyTabRow(base, engine, browser, shots) {
       await page.evaluate(() => window.setTabs(false, "0px"));
       assert.deepEqual(await layout(), before, `${label}: the bar goes back`);
       assert.ok(pixels.equals(await picture()), `${label}: the bar has the pixels that it had`);
+    }
+
+    // Beside the macOS window's buttons a narrow bar's names keep their share, `share`, until only the smallest gap is left before
+    // the tasks. Then they end at that gap.
+    for (const [width, done, active, share] of [[390, 0, 0, 294], [390, 4, 0, 294], [390, 298, 2, 294], [500, 0, 0, 383], [500, 298, 2, 383], [640, 298, 2, 481]]) {
+      const label = `${engine}-left-${width}-${done + active}`;
+      await page.setViewportSize({ width, height: 720 });
+      await page.evaluate(records => window.drawKind(records, false, 300, { reader: true, height: 720, liveMemberBar: true }), withTasks(done, active));
+      await page.evaluate(() => window.setTabs(true, "88px"));
+      if (shots) await page.screenshot({ path: join(shots, `tab-row-${label}.png`), clip: { x: 0, y: 0, width, height: 44 } });
+      const { strip, task } = await layout(), end = Math.min(share, task.left - 16);
+      assert.ok(Math.abs(strip.right - end) < 1, `${label}: the names end at ${strip.right}, not at ${end}`);
+      await page.evaluate(() => window.setTabs(false, "0px"));
     }
 
     await page.setViewportSize({ width: 1100, height: 720 });
@@ -134,6 +199,8 @@ export async function verifyTabRow(base, engine, browser, shots) {
     await page.keyboard.press("e");
     await page.waitForFunction(() => window.kindEvents.length > 0);
     assert.match(JSON.stringify(await page.evaluate(() => window.kindEvents)), /"k":"e"/, `${engine}: a letter reaches the message box`);
+    // The last check, because it moves the pointer.
+    await verifyRightButtons(page, engine, shots);
   } finally {
     await page.close();
   }
