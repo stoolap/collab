@@ -233,7 +233,10 @@ fn fast_mode_of_an_openai_member_follows_the_plan_s_list_and_the_api_s_prices() 
     let home = tempfile::tempdir().unwrap();
     harness::openai::oauth::sign_in_fake(home.path());
     models::HOME.set(Some(home.path().to_owned()));
-    let list = |tiers: Option<&[&str]>| {
+    // the kept list is read again only when its file time changes: each list
+    // gets its own, as two writes can fall in one step of the machine's clock
+    let mut at = std::time::SystemTime::now();
+    let mut list = |tiers: Option<&[&str]>| {
         let model = |slug: &str| Model {
             slug: slug.into(),
             display_name: slug.into(),
@@ -242,7 +245,10 @@ fn fast_mode_of_an_openai_member_follows_the_plan_s_list_and_the_api_s_prices() 
             tiers: tiers.map(|t| t.iter().map(|&t| t.to_owned()).collect()),
             effort_updates: Some(false),
         };
-        std::fs::write(home.path().join(models::FILE), serde_json::to_vec(&["gpt-6.2-sol", "gpt-fixture"].map(model)).unwrap()).unwrap();
+        let path = home.path().join(models::FILE);
+        std::fs::write(&path, serde_json::to_vec(&["gpt-6.2-sol", "gpt-fixture"].map(model)).unwrap()).unwrap();
+        at += std::time::Duration::from_secs(1);
+        std::fs::File::options().write(true).open(path).unwrap().set_modified(at).unwrap();
     };
     // a list an older collab kept says no tiers: not known, and no refusal
     // for good
