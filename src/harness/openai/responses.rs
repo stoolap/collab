@@ -363,6 +363,13 @@ pub(super) fn unspecified_capability(why: &str) -> bool {
     why.strip_prefix(UNSUPPORTED).and_then(|part| part.split_once(':')).is_some_and(|(part, _)| part == NO_PART)
 }
 
+/// `param` when it is a path in the request, as `input[3].type`: prose is
+/// never written to the log.
+fn param_path(param: &str) -> Option<&str> {
+    let plain = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_.[]".contains(&b);
+    (!param.is_empty() && param.len() <= 64 && param.bytes().all(plain)).then_some(param)
+}
+
 /// Whether a 400 that says `why` (its meaning) is for the web search
 /// tool: the plan's refusal names its place in the tools, or the text
 /// names it.
@@ -486,6 +493,11 @@ fn refusal(status: u16, error: Option<Failure>, headers: &[(&str, &str)], reques
     let error = error.unwrap_or_default();
     let known = plan_refusal(&error.code);
     let meaning = meaning(&error.code, error.param.as_deref().map(|p| refusal_part(p).unwrap_or("the requested capability")));
+    if error.code == UNSUPPORTED_CODE
+        && let Some(path) = error.param.as_deref().and_then(param_path)
+    {
+        crate::log!("openai: the ChatGPT plan does not support {path} of a request");
+    }
     // Some 400s use a generic code for a known image or web refusal.
     let legacy = match error.message.as_str() {
         BAD_IMAGE => Some(BAD_IMAGE),

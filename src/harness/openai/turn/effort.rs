@@ -16,8 +16,9 @@
 //! cached prefix, so on a model that takes `configuration_update` it stays
 //! as the context window's first request sent it (the pin), and a change is
 //! one item at the conversation's end, as codex sends it (codex-rs
-//! core/src/session/reasoning_effort.rs at 3d86e43b). Another model gets
-//! the member's effort in the request, and no update.
+//! core/src/session/reasoning_effort.rs at 3d86e43b). Another model, and
+//! each one on the ChatGPT plan, gets the member's effort in the request
+//! and no update: one kept in the store is left out.
 
 use super::*;
 use crate::harness::openai::models::{level, takes_effort_updates};
@@ -116,11 +117,17 @@ impl Member<'_> {
         self.live.effort(set.effort).and_then(|effort| level(&effort).or(set.effort))
     }
 
+    /// The member's effort for a request with no updates. On the billed API
+    /// a model that takes none keeps the turn's: a change reads the whole
+    /// context again at its price. On the plan the next request has it.
+    fn own_effort<'s>(&self, set: &Settings<'s>) -> Option<&'s str> {
+        let route = self.login.route();
+        if route == Route::Plan || takes_effort_updates(set.model, route) { self.live_effort(set) } else { set.effort }
+    }
+
     /// The effort of the turn's compaction of `items`.
     pub(super) fn held_effort<'s>(&self, set: &Settings<'s>, items: &[Box<RawValue>]) -> Sent<'s> {
-        let route = self.login.route();
-        let effort = if takes_effort_updates(set.model, route) { self.live_effort(set) } else { set.effort };
-        self.efforts.held(set.model, route, effort, items)
+        self.efforts.held(set.model, self.login.route(), self.own_effort(set), items)
     }
 
     /// The effort of the turn's next request, read now: a change since the
@@ -128,10 +135,10 @@ impl Member<'_> {
     /// it. None is added after another: an update that no answer followed
     /// stays the last until the conversation goes on.
     pub(super) fn next_effort<'s>(&mut self, set: &Settings<'s>, items: &mut Vec<Box<RawValue>>, kept: &mut usize) -> stoolap::Result<Sent<'s>> {
+        let effort = self.own_effort(set);
         if !takes_effort_updates(set.model, self.login.route()) {
-            return Ok(Sent::plain(set.effort));
+            return Ok(Sent::plain(effort));
         }
-        let effort = self.live_effort(set);
         let want = effort.and_then(level);
         if self.efforts.refused || want.is_none() != effort.is_none() {
             return Ok(Sent::plain(effort));

@@ -81,7 +81,7 @@ pub(crate) const FEATURES: Features = Features {
     efforts: None,
     default_effort: Some("default · OpenAI model default"),
     speed: Some(super::models::speed),
-    effort_keeps_cache: Some(|model, api| super::models::takes_effort_updates(model, if api { auth::Route::Api } else { auth::Route::Plan })),
+    auto_effort: Some(|model, api| !api || super::models::takes_effort_updates(model, auth::Route::Api)),
     catalog_ids: false,
 };
 

@@ -705,7 +705,8 @@ conversation.
 `/effort @name high` sets how hard a member thinks. With
 `/effort @name auto` the member works at the effort of its task, which an
 advisor or you set, and at the model's default when the task has none. `auto`
-needs a model that keeps its prompt cache when the effort changes.
+needs a model that keeps its prompt cache when the effort changes, or an
+OpenAI model on the ChatGPT plan.
 `/fast @name` runs a member on the same model at a higher speed and price,
 and the same command turns it off. `/ultrafast @name` is faster and costs
 more, for OpenAI members only. Both are off until you turn them on. Collab

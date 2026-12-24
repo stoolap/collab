@@ -464,62 +464,68 @@ fn a_tasks_screens_show_its_effort_and_who_set_it() {
     assert!(!list(&g).contains("effort"), "the board's lines did not change: {}", list(&g));
 }
 
+/// A member on the ChatGPT plan works at its task's effort whatever the
+/// plan's models list says; on the billed API the model decides.
 #[test]
-fn auto_effort_distinguishes_an_unknown_plan_model_capability_from_a_refusal() {
+fn auto_effort_is_on_offer_to_each_member_on_the_plan() {
     use harness::openai::models;
-    let mut g = Group::new();
     let home = tempfile::tempdir().unwrap();
-    models::HOME.set(Some(home.path().to_owned()));
-    g.app.agents[0].harness = harness::Kind::OpenAi;
-    g.app.agents[0].model = Some("openai/gpt-test".into());
-    let keep = |fixture, text| {
-        let path = home.path().join(fixture);
+    let lists = [
+        ("none", None),
+        ("other", Some(r#"[{"slug":"gpt-other","display_name":"Other","effort_updates":true}]"#)),
+        ("old", Some(r#"[{"slug":"gpt-test","display_name":"Test"}]"#)),
+        ("no", Some(r#"[{"slug":"gpt-test","display_name":"Test","effort_updates":false}]"#)),
+        ("yes", Some(r#"[{"slug":"gpt-test","display_name":"Test","effort_updates":true}]"#)),
+    ];
+    for (dir, list) in lists {
+        let path = home.path().join(dir);
         std::fs::create_dir(&path).unwrap();
-        std::fs::write(path.join(models::FILE), text).unwrap();
+        if let Some(list) = list {
+            std::fs::write(path.join(models::FILE), list).unwrap();
+        }
         models::HOME.set(Some(path));
-    };
-    let unknown = "@ann: effort auto does not go on. Collab does not know yet if the ChatGPT plan supports effort updates for gpt-test. Send the member a message first, then try again.";
-    assert_eq!(g.say("/effort @ann auto"), unknown, "no kept list");
-    keep("missing", r#"[{"slug":"gpt-other","display_name":"Other","effort_updates":true}]"#);
-    assert_eq!(g.say("/effort @ann auto"), unknown, "model not in the kept list");
-    keep("old", r#"[{"slug":"gpt-test","display_name":"Test"}]"#);
-    assert_eq!(g.say("/effort @ann auto"), unknown, "list kept before the capability was read");
-    assert!(!g.app.agents[0].auto_effort);
-    assert!(g.app.takes_auto_effort(0).is_err(), "do not offer auto in Members");
-    keep("no", r#"[{"slug":"gpt-test","display_name":"Test","effort_updates":false}]"#);
-    let said = g.say("/effort @ann auto");
-    assert!(said.contains("without the prompt cache"), "{said}");
-    assert!(!g.app.agents[0].auto_effort);
-    keep("yes", r#"[{"slug":"gpt-test","display_name":"Test","effort_updates":true}]"#);
-    assert!(g.say("/effort @ann auto").starts_with("@ann: effort auto is on."));
+        let mut g = Group::new();
+        let id = g.task(Some("high"));
+        g.call(0, "claim", json!({"id": id}));
+        (g.app.agents[0].harness, g.app.agents[0].model) = (harness::Kind::OpenAi, Some("openai/gpt-test".into()));
+        assert!(g.app.effort_steps(0).contains(&"auto"), "{dir}: Members has it");
+        assert!(g.say("/effort @ann auto").starts_with("@ann: effort auto is on."), "{dir}");
+        assert_eq!((g.effort(0), super::effort_said(&g.app.agents[0])), ("high", format!("auto · high · #{id}")), "{dir}");
+        // the task lists, on the Web and in Tern
+        g.app.surface.browser = true;
+        g.app.on_msg(tsp::Msg::WebTask(tsp::web_tasks::Action::Back));
+        let mut board = String::new();
+        g.app.hub.board(&mut board).unwrap();
+        let web = g.app.web_tasks_panel(&board).to_json()["c"][0]["p"]["rows"][0]["effort"].clone();
+        let list = g.app.checklist(&board, "full").unwrap().to_json().to_string();
+        assert!(web == "high" && list.contains("effort high"), "{dir}: {web} {list}");
+
+        g.say("/effort @ann low");
+        g.app.hub.api_spend.select_api(true);
+        let said = g.say("/effort @ann auto");
+        assert!(said.contains("does not go on") && said.contains("without the prompt cache"), "{dir}: {said}");
+        assert!(!g.app.effort_steps(0).contains(&"auto"), "{dir}");
+        g.app.agents[0].model = Some("openai/gpt-6.2-sol".into());
+        assert!(g.say("/effort @ann auto").starts_with("@ann: effort auto is on."), "{dir}");
+    }
     models::HOME.set(None);
 }
 
-/// A refresh of the plan's models takes `auto` away while the /effort picker
-/// is on it: Enter takes the last choice left, the one the picker marks.
+/// A switch from the plan to an API key takes `auto` away while the /effort
+/// picker is on it: Enter takes the last choice left, the one the picker marks.
 #[test]
 fn enter_in_the_effort_picker_after_auto_is_gone_takes_the_last_choice() {
-    use harness::openai::models;
     let mut g = Group::new();
-    let home = tempfile::tempdir().unwrap();
     g.app.agents[0].harness = harness::Kind::OpenAi;
     g.app.agents[0].model = Some("openai/gpt-test".into());
-    let keep = |dir: &str, updates: bool| {
-        let path = home.path().join(dir);
-        std::fs::create_dir(&path).unwrap();
-        std::fs::write(path.join(models::FILE), format!(r#"[{{"slug":"gpt-test","display_name":"Test","effort_updates":{updates}}}]"#)).unwrap();
-        models::HOME.set(Some(path));
-    };
-    keep("yes", true);
     g.app.submit("/effort @ann high");
     let at = g.app.efforts_of(0).iter().position(|&e| e == "auto").unwrap() as u16;
     g.app.panel = Some((Panel::Effort(0), at));
-    keep("no", false);
+    g.app.hub.api_spend.select_api(true);
     assert_eq!(g.app.efforts_of(0).last(), Some(&"default"));
     g.app.key(KeyEvent::from(KeyCode::Enter));
     assert!(!g.app.agents[0].auto_effort);
     assert_eq!(g.effort(0), "default");
-    models::HOME.set(None);
 }
 
 #[test]

@@ -55,8 +55,10 @@ pub struct Model {
     /// `service_tier` names them. None: a list kept before collab read them.
     #[serde(default)]
     pub tiers: Option<Vec<String>>,
-    /// It takes an effort change as an item of the conversation. None: a
-    /// list kept before collab read this field.
+    /// The list says it takes an effort change as an item of the
+    /// conversation. Kept as listed; no request goes by it
+    /// (`takes_effort_updates`). None: a list kept before collab read this
+    /// field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort_updates: Option<bool>,
 }
@@ -77,16 +79,12 @@ const API_EFFORT_UPDATES: [&str; 6] = ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-
 
 /// Whether model `slug` takes an effort change as an item of the
 /// conversation (`configuration_update`), which keeps the prompt cache.
+/// Never on the plan, whatever its list says: the list is that of codex's
+/// own endpoint, and the one collab uses refuses such a request with
+/// `subscription_sharing_unsupported_capability`
+/// (developers.openai.com/siwc/token-sharing-open-source/errors-and-recovery).
 pub(super) fn takes_effort_updates(slug: &str, route: Route) -> bool {
-    match route {
-        Route::Api => API_EFFORT_UPDATES.contains(&slug),
-        Route::Plan => plan_effort_updates(slug) == Some(true),
-    }
-}
-
-/// The plan's effort support, if the kept list says it for `slug`.
-pub(crate) fn plan_effort_updates(slug: &str) -> Option<bool> {
-    kept().iter().find(|m| m.slug == slug).and_then(|m| m.effort_updates)
+    route == Route::Api && API_EFFORT_UPDATES.contains(&slug)
 }
 
 /// A request's `service_tier` for `speed`, as codex sends it

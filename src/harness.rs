@@ -174,7 +174,7 @@ const WRAPPER: Features = Features {
     efforts: None,
     default_effort: None,
     speed: None,
-    effort_keeps_cache: None,
+    auto_effort: None,
     catalog_ids: false,
 };
 
@@ -392,10 +392,11 @@ pub struct Features {
     pub default_effort: Option<&'static str>,
     /// None: its program has no speed mode.
     pub speed: Option<TakesSpeed>,
-    /// Whether an effort change keeps the prompt cache on a model (without
-    /// `prefix`), paid by the API or not: `/effort @name auto` works there.
-    /// None: on no model.
-    pub effort_keeps_cache: Option<fn(model: &str, api: bool) -> bool>,
+    /// Whether `/effort @name auto` works on a model (without `prefix`),
+    /// paid by the API or not: where an effort change keeps the prompt
+    /// cache, and on the ChatGPT plan, where it sometimes does not. None: on
+    /// no model.
+    pub auto_effort: Option<fn(model: &str, api: bool) -> bool>,
     /// Its program lists its models as a picker opens: a typed id of its
     /// `prefix` is accepted as it is, and the usage line offers no
     /// `prefix…` to type.

@@ -1,7 +1,10 @@
-//! An effort change on a model that takes `configuration_update`: one item
-//! at the conversation's end, with the request's own effort unchanged.
+//! An effort change on the billed API and a model that takes
+//! `configuration_update`: one item at the conversation's end, with the
+//! request's own effort unchanged. On the ChatGPT plan: the request's own
+//! effort, and no item.
 
 use super::*;
+use crate::harness::openai::auth::Route;
 use crate::harness::openai::models;
 use crate::harness::openai::turn::{
     aside,
@@ -12,9 +15,18 @@ const SOL: &str = "gpt-6.2-sol";
 const ASTRA: &str = "gpt-6.3-astra";
 const LUNA: &str = "gpt-6-luna";
 
-/// A member whose plan lists SOL and ASTRA, which take updates, and LUNA,
-/// which does not; it starts again on what the store keeps.
+/// The login of a member on `route`.
+fn login(route: Route) -> Box<dyn Login> {
+    match route {
+        Route::Api => Box::new(crate::harness::openai::api_key::ApiKey::parse("sk-test".into()).unwrap()),
+        Route::Plan => Box::new(auth::Token("sk-test".into())),
+    }
+}
+
+/// A member on the billed API, or on a plan that lists SOL and ASTRA as
+/// taking updates, and LUNA as not; it starts again on what the store keeps.
 struct Fixture {
+    route: Route,
     own: Own,
     items: Vec<Box<RawValue>>,
     db: stoolap::Database,
@@ -30,6 +42,10 @@ impl Drop for Fixture {
 
 impl Fixture {
     fn new(answers: &[String]) -> Self {
+        Self::on(Route::Api, answers)
+    }
+
+    fn on(route: Route, answers: &[String]) -> Self {
         let home = tempfile::tempdir().unwrap();
         let list = [(SOL, true), (ASTRA, true), (LUNA, false)].map(|(slug, effort_updates)| models::Model {
             slug: slug.into(),
@@ -46,8 +62,8 @@ impl Fixture {
         let store = Session::new(db.clone()).unwrap();
         store.prompt_set("s1", "Work.", Some(tools(true, false).get())).unwrap();
         let (url, got) = server_on(answers.iter().cloned().map(Some).collect(), true);
-        let (own, items) = own_of(&url, None, db.clone(), Box::new(auth::Token("sk-test".into())), "s1", home.path(), &mpsc::channel().0);
-        Self { own, items, db, home, got }
+        let (own, items) = own_of(&url, None, db.clone(), login(route), "s1", home.path(), &mpsc::channel().0);
+        Self { route, own, items, db, home, got }
     }
 
     /// A turn on `text`, or a /compact; `on` sees each event, with how many
@@ -69,8 +85,7 @@ impl Fixture {
     }
 
     fn restart(&mut self) {
-        (self.own, self.items) =
-            own_of(&self.own.url, None, self.db.clone(), Box::new(auth::Token("sk-test".into())), "s1", self.home.path(), &mpsc::channel().0);
+        (self.own, self.items) = own_of(&self.own.url, None, self.db.clone(), login(self.route), "s1", self.home.path(), &mpsc::channel().0);
     }
 
     /// Each request so far: its own effort, and the levels of its updates.
@@ -244,7 +259,7 @@ fn a_rewind_reads_the_effort_from_the_items_left() {
         assert_eq!(f.sent(), ["low", "low high"]);
         let (session, items, gone) = fork(&f.own.store, "s1", &reply, || "s2".into()).unwrap();
         assert!(gone.is_none() && !items.iter().any(|i| store::effort_of(i).is_some()));
-        (f.own, f.items) = own_of(&f.own.url, None, f.db.clone(), Box::new(auth::Token("sk-test".into())), &session, f.home.path(), &mpsc::channel().0);
+        (f.own, f.items) = own_of(&f.own.url, None, f.db.clone(), login(f.route), &session, f.home.path(), &mpsc::channel().0);
         assert_eq!(f.items.len(), items.len());
         f.run(SOL, Some(effort), Some("again"));
         assert_eq!(f.sent()[2], sent);
@@ -315,7 +330,6 @@ fn the_billed_api_takes_an_effort_update_and_can_refuse_it() {
     let refusal = format!("HTTP/1.1 400 No\r\ncontent-length: {}\r\n\r\n{body}", body.len());
     let mut f = Fixture::new(&[answer("ok"), answer("ok"), refusal, answer("ok")]);
     models::HOME.set(None);
-    f.own.login.login = Ok(Box::new(crate::harness::openai::api_key::ApiKey::parse("sk-test".into()).unwrap()));
     f.run(SOL, Some("low"), Some("one"));
     f.run(SOL, Some("high"), Some("two"));
     f.run(SOL, Some("high"), Some("three"));
@@ -325,11 +339,15 @@ fn the_billed_api_takes_an_effort_update_and_can_refuse_it() {
 
 /// Asks a side question on the kept conversation; whether it was answered.
 fn side(f: &Fixture, effort: &str) -> bool {
+    side_of(f, SOL, effort)
+}
+
+fn side_of(f: &Fixture, model: &str, effort: &str) -> bool {
     let store = Session::new(f.db.clone()).unwrap();
     let ask = crate::harness::SideQuestion { session: "s1", active: false, last_reply: "", human: "robin", history: &[], question: "what now?" };
     let items = side_items(&store, &ask).unwrap();
-    let mut login = auth::Token("sk-test".into());
-    aside(&f.own.url, &mut login, &store, "ann", "btw", SOL, Some(effort), "Work.", &items, &f.own.specs, "s1", &|| false, Duration::from_secs(5)).is_ok()
+    aside(&f.own.url, &mut *login(f.route), &store, "ann", "btw", model, Some(effort), "Work.", &items, &f.own.specs, "s1", &|| false, Duration::from_secs(5))
+        .is_ok()
 }
 
 #[test]
@@ -343,15 +361,131 @@ fn a_side_question_keeps_the_conversations_effort_and_prefix() {
     assert!(f.prefix(2).starts_with(&f.prefix(1)));
 }
 
+/// The plan's 400 for a request with a part it does not take: a code, and
+/// the part's place in `param`.
+fn plan_refusal(param: &str) -> String {
+    let body = format!(r#"{{"error":{{"code":"subscription_sharing_unsupported_capability","message":"no","param":"{param}"}}}}"#);
+    format!("HTTP/1.1 400 No\r\ncontent-length: {}\r\n\r\n{body}", body.len())
+}
+
+/// The plan's list says SOL takes updates, and LUNA not: neither is sent
+/// one, between turns, during one, in a side question or in a compaction.
+#[test]
+fn on_the_plan_an_effort_change_goes_in_the_request_and_no_update() {
+    for model in [SOL, LUNA] {
+        let mut answers = vec![answer("ok"), calls("c1", "query", serde_json::json!({"sql": "SELECT 1"}))];
+        answers.extend(said(4));
+        let mut f = Fixture::on(Route::Plan, &answers);
+        f.run(model, Some("medium"), Some("one"));
+        let events = f.run_with(model, Some("high"), Some("two"), |live, sent| {
+            if sent == 2 {
+                live.set_effort(Some("low"));
+            }
+        });
+        assert!(matches!(events.last(), Some(AgentEvent::TurnEnd { is_error: false, .. })));
+        assert!(side_of(&f, model, "low"));
+        f.run(model, Some("low"), None);
+        f.run(model, Some("low"), Some("three"));
+        assert_eq!(f.sent(), ["medium", "high", "low", "low", "low", "low"], "{model}");
+        assert_eq!(f.rows(), ["medium", "high", "low", "low", "low", "low"], "{model}");
+        assert!(!f.items.iter().any(|i| store::effort_of(i).is_some()));
+        assert_eq!(f.own.store.effort_pin("s1").unwrap(), None);
+    }
+}
+
+/// A conversation that an older collab left with updates the plan refuses:
+/// its next turn is answered, after a restart too. The items beside them go
+/// as they are, in their order, and two messages that become neighbours
+/// stay two.
+#[test]
+fn on_the_plan_a_kept_update_is_left_out() {
+    let message = |text: &str| item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]}));
+    let raw = |text: &str| RawValue::from_string(text.to_owned()).unwrap();
+    // bytes that a second writer would not make again
+    let odd = raw(r#"{"role":"user", "type":"message","content":[ {"type":"input_text","text":"\u0062"}]}"#);
+    let kept = [message("a"), store::effort_item("high"), odd, store::effort_item("medium"), message("c")];
+    let mut f = Fixture::on(Route::Plan, &said(5));
+    f.own.store.effort_pin_set("s1", Some("gpt-6.3-astra medium -")).unwrap();
+    f.own.store.items_add("s1", &kept).unwrap();
+    f.restart();
+    assert_eq!(f.items.len(), 5);
+    f.run(ASTRA, Some("high"), Some("go"));
+    f.restart();
+    f.run(ASTRA, Some("medium"), Some("on"));
+    assert!(side_of(&f, ASTRA, "medium"));
+    f.run(ASTRA, Some("medium"), None);
+    f.run(ASTRA, Some("medium"), Some("after"));
+    assert_eq!(f.sent(), ["high", "medium", "medium", "medium", "medium"]);
+    let input = |n: usize| f.prefix(n).split_once(r#""input":["#).unwrap().1.to_owned();
+    let others: Vec<_> = kept.iter().filter(|i| store::effort_of(i).is_none()).map(|i| i.get()).collect();
+    assert!(input(0).contains(&format!(",{},", others.join(","))), "{}", input(0));
+    assert!(input(1).starts_with(&input(0)));
+    assert!(input(2).starts_with(&input(1)), "the side question");
+    assert!(input(3).starts_with(&input(1)), "the compaction");
+}
+
+/// A refusal that still comes ends the turn after one request. The log gets
+/// the refused part's path; prose never.
+#[test]
+fn a_plan_refusal_ends_the_turn_and_its_path_is_in_the_log() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("collab.log");
+    let long = "a".repeat(65);
+    for (param, logged) in [("input", true), ("input[3].type", true), ("the user's text", false), ("Input", false), ("", false), (&long, false)] {
+        let _ = std::fs::remove_file(&file);
+        let scope = crate::platform::log::Target::open(&file).unwrap();
+        let _scope = scope.enter();
+        let mut f = Fixture::on(Route::Plan, &[plan_refusal(param)]);
+        let list = std::fs::read(f.home.path().join(models::FILE)).unwrap();
+        let events = f.run_with(ASTRA, Some("medium"), Some("one"), |_, _| {});
+        assert!(matches!(events.last(), Some(AgentEvent::TurnEnd { is_error: true, .. })), "{param}");
+        assert_eq!(f.sent(), ["medium"], "{param}");
+        assert_eq!(std::fs::read(f.home.path().join(models::FILE)).unwrap(), list, "{param}");
+        let line = format!("openai: the ChatGPT plan does not support {param} of a request");
+        let log = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(log.lines().any(|l| l == line), logged, "{param}: {log}");
+        assert!(logged || param.is_empty() || !log.contains(param), "{param}: {log}");
+    }
+}
+
+/// The whole second request of a member whose effort did not change.
+#[test]
+fn an_unchanged_effort_leaves_the_request_as_it_was() {
+    for route in [Route::Plan, Route::Api] {
+        let mut f = Fixture::on(route, &said(2));
+        f.run(ASTRA, Some("medium"), Some("one"));
+        f.run(ASTRA, Some("medium"), Some("two"));
+        let body = f.got.lock().unwrap()[1]["_raw"].as_str().unwrap().to_owned();
+        let message = |role: &str, kind: &str, text: &str| format!(r#"{{"type":"message","role":"{role}","content":[{{"type":"{kind}","text":"{text}"}}]}}"#);
+        let input = [
+            message("developer", "input_text", "Work."),
+            message("user", "input_text", "one"),
+            message("assistant", "output_text", "answer 0"),
+            message("user", "input_text", "two"),
+        ];
+        let rest = r#""tool_choice":"auto","parallel_tool_calls":true,"reasoning":{"effort":"medium","summary":"auto"},"store":false,"stream":true,"include":["reasoning.encrypted_content"],"prompt_cache_key":"s1""#;
+        assert_eq!(body, format!(r#"{{"model":"gpt-6.3-astra","input":[{}],"tools":{},{rest}}}"#, input.join(","), f.own.specs.get()));
+    }
+}
+
 /// A member on `auto` claims a task and finishes it in one turn: the request
 /// after the claim's reply runs at the task's effort. Sent back, its next
 /// turn's first request does. No line is added to the conversation.
 #[test]
 fn a_claimed_tasks_effort_is_in_the_next_request_of_the_turn() {
+    claims_at(Route::Api, &["-", "- high", "- high"]);
+}
+
+#[test]
+fn on_the_plan_a_claimed_tasks_effort_is_in_the_next_request_of_the_turn() {
+    claims_at(Route::Plan, &["-", "high", "high"]);
+}
+
+fn claims_at(route: Route, sent: &[&str]) {
     use crate::platform::paths::Paths;
     use crate::runtime::{hub::Hub, server::Local};
     let claim = calls("c1", "claim", serde_json::json!({"id": 1}));
-    let mut f = Fixture::new(&[claim, answer("done"), answer("fixed")]);
+    let mut f = Fixture::on(route, &[claim, answer("done"), answer("fixed")]);
     let paths = Paths::new(f.home.path().to_owned(), f.home.path().join("sock"));
     paths.make_data().unwrap();
     let db = stoolap::Database::open(&paths.dsn).unwrap();
@@ -372,7 +506,7 @@ fn a_claimed_tasks_effort_is_in_the_next_request_of_the_turn() {
     f.run(SOL, None, Some("one"));
     app.join().unwrap();
     f.run(SOL, Some("high"), Some("two"));
-    assert_eq!(f.sent(), ["-", "- high", "- high"]);
+    assert_eq!(f.sent(), sent);
     let got = f.got.lock().unwrap();
     let texts = got[2]["input"].as_array().unwrap().iter().filter(|i| i["role"] == "user").count();
     assert_eq!(texts, 2, "the two turns' own messages alone");
