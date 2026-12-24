@@ -39,7 +39,7 @@ pub(crate) fn write(folder: &Path, n: u32, ago: u64, lines: &[Value]) {
 }
 
 fn titles(folder: &Path, root: &Path) -> Vec<String> {
-    list(folder, root, &[], &AtomicBool::new(false)).unwrap().into_iter().map(|s| s.title).collect()
+    list(folder, root, &[], &|| false).unwrap().into_iter().map(|s| s.title).collect()
 }
 
 #[test]
@@ -85,12 +85,64 @@ fn spawn_resume_titles_a_session_from_what_its_file_has() {
     write(folder, 7, 70, &[json!({"parentUuid": null, "kind": "ask", "body": 7})]);
     assert_eq!(titles(folder, root), ["Draw a kite with a tail", "Kite plans", "Mine", "Fold the paper", "Go on", "", ""]);
 
-    let rows = list(folder, root, &[id(1), id(2)], &AtomicBool::new(false)).unwrap();
+    let rows = list(folder, root, &[id(1), id(2)], &|| false).unwrap();
     assert_eq!((rows[0].id.as_str(), rows.len()), (id(3).as_str(), 5));
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
     assert!((28..=40).contains(&(now - rows[0].changed)));
-    assert!(list(folder, root, &[], &AtomicBool::new(true)).unwrap().is_empty());
-    assert!(list(&folder.join("none"), root, &[], &AtomicBool::new(false)).unwrap().is_empty());
+    assert!(list(&folder.join("none"), root, &[], &|| false).unwrap().is_empty());
+}
+
+#[test]
+fn spawn_resume_stops_a_read_at_each_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let (folder, root) = (dir.path(), Path::new("/work/demo"));
+    for n in 0..20 {
+        write(folder, n, u64::from(n), &[said("/work/demo", "cli", "Ask")]);
+    }
+    // stopped from the `after`th look on: how many looks it takes, and the end
+    let run = |after: usize, read: &dyn Fn(&dyn Fn() -> bool) -> io::Result<()>| {
+        let looks = std::cell::Cell::new(0);
+        let end = read(&|| {
+            looks.set(looks.get() + 1);
+            looks.get() > after
+        });
+        (looks.get(), end.map_err(|e| e.kind()))
+    };
+    let listed = |stopped: &dyn Fn() -> bool| list(folder, root, &[], stopped).map(drop);
+    let found = |stopped: &dyn Fn() -> bool| find(folder, root, &id(7), stopped).map(drop);
+    // before the folder is opened, in its scan, and between two files' texts
+    for after in [0, 5, 20, 30] {
+        assert_eq!(run(after, &listed), (after + 1, Err(io::ErrorKind::Interrupted)));
+    }
+    // the search looks once more, before it opens the one file
+    for after in [0, 5, 20, 21] {
+        assert_eq!(run(after, &found), (after + 1, Err(io::ErrorKind::Interrupted)));
+    }
+    assert_eq!((run(41, &listed), run(22, &found)), ((41, Ok(())), (22, Ok(()))));
+}
+
+#[cfg(unix)]
+#[test]
+fn spawn_resume_takes_only_a_regular_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let (folder, other, root) = (dir.path().join("here"), dir.path().join("other"), Path::new("/work/demo"));
+    write(&folder, 1, 10, &[said("/work/demo", "cli", "Mine")]);
+    write(&other, 2, 20, &[said("/work/else", "cli", "Not mine")]);
+    let at = |n: u32| folder.join(id(n) + ".jsonl");
+    std::os::unix::fs::symlink(other.join(id(2) + ".jsonl"), at(2)).unwrap();
+    fs::create_dir(at(3)).unwrap();
+    let pipe = std::ffi::CString::new(at(4).to_str().unwrap()).unwrap();
+    // SAFETY: the path is a C string that lives through the call.
+    assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
+    assert_eq!(titles(&folder, root), ["Mine"]);
+    for n in 2..=4 {
+        for typed in [id(n), id(n)[..8].to_owned()] {
+            assert_eq!(find(&folder, root, &typed, &|| false).unwrap(), None, "{typed}");
+        }
+        // one put there after the scan is not followed nor waited for
+        assert!(open(&at(n)).is_err(), "{n}");
+    }
+    assert_eq!(find(&folder, root, "00000001", &|| false).unwrap(), Some(id(1)));
 }
 
 #[test]
@@ -132,7 +184,7 @@ fn spawn_resume_leaves_out_what_a_person_did_not_begin_here() {
     assert_eq!(titles(folder, root), ["Ask", r#"Why "entrypoint":"sdk-cli"?"#]);
 
     // by its id, a program's too, but not another project's
-    let found = |typed: &str| find(folder, root, typed).unwrap();
+    let found = |typed: &str| find(folder, root, typed, &|| false).unwrap();
     assert_eq!(found(&id(1)), Some(id(1)));
     assert_eq!(found("00000002"), Some(id(2)));
     assert_eq!((found(&id(7)), found("0000000"), found("../../00000001"), found(&id(12))), (None, None, None, None));

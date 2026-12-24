@@ -195,9 +195,9 @@ pub(crate) enum Ev {
     TaskWaitChanged(i64, Result<Result<bool, String>, String>),
     /// The repository's pull requests and issues gh listed, for `#`.
     Refs(Vec<refs::GhRef>),
-    /// The Claude Code sessions of the project's folder, read for the picker
-    /// that has this stop flag.
-    Sessions(Arc<AtomicBool>, io::Result<Vec<crate::harness::claude::sessions::Saved>>),
+    /// The Claude Code sessions of the project's folder, read for the
+    /// `App::session_pick` that has this stop flag.
+    Sessions(Arc<AtomicBool>, io::Result<claude_sessions::Read>),
     /// What gh read of the CI run a background shell waits on: the shell's
     /// ref, its gh arguments and the jobs, None when gh failed.
     Run(String, Vec<String>, Option<Vec<ci::Job>>),

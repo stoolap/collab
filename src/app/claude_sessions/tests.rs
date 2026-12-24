@@ -39,7 +39,7 @@ pub(crate) fn made_up() -> Pick {
         (260_000, "Review the launch checklist"),
     ];
     let rows = (1..).zip(rows).map(|(n, (ago, title))| Saved { id: id(n), changed: now - ago, title: title.into() }).collect();
-    Pick { name: "bob".into(), model: None, rows: Some(rows), stop: Default::default() }
+    Pick { name: "bob".into(), model: None, typed: None, rows: Some(rows), stop: Default::default() }
 }
 
 /// Three sessions: a person's two and a program's.
@@ -212,6 +212,59 @@ fn spawn_resume_drops_rows_that_come_after_escape() {
     assert!(app.session_pick.as_ref().unwrap().rows.is_none());
     app.handle(new);
     assert_eq!(app.session_pick.as_ref().unwrap().rows.as_ref().unwrap().len(), 2);
+}
+
+#[test]
+fn spawn_resume_ends_the_search_for_a_typed_session() {
+    let mut app = group(&["bob", "cat"]);
+    sessions(&app);
+    let (tx, rx) = mpsc::channel();
+    app.tx = Some(tx);
+    let answer = || {
+        loop {
+            let ev = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+            if matches!(ev, Ev::Sessions(..)) {
+                return ev;
+            }
+        }
+    };
+    for end in ["esc", "stop", "close"] {
+        app.submit("/spawn bob --resume 00000001");
+        // no picker opens, and a second search does not end the first
+        assert!(app.finds_session() && app.panel.is_none(), "{end}");
+        app.submit("/spawn cat --resume 00000002");
+        assert!(reply(&app).starts_with("Still looking for @bob's session"), "{}", reply(&app));
+        let stop = app.session_pick.as_ref().unwrap().stop.clone();
+        match end {
+            "esc" => press(&mut app, KeyCode::Esc),
+            "stop" => app.submit("/stop @all"),
+            _ => drop(app.on_msg(Msg::ClosePanel)),
+        }
+        assert!(stop.load(Ordering::Relaxed) && app.session_pick.is_none(), "{end}");
+        // its answer may be on the way already
+        app.handle(Ev::Sessions(stop, Ok(Read::Found(Some(id(1))))));
+        app.handle(answer());
+        assert!(app.agents.len() == 1 && restarted(&app, "bob").origin.is_none(), "{end}");
+    }
+    // /stop ends the picker's read too, but leaves one that has its rows
+    app.submit("/spawn bob --resume");
+    app.submit("/stop @all");
+    assert!(app.panel.is_none() && app.session_pick.is_none());
+    app.handle(answer());
+    app.submit("/spawn bob --resume");
+    app.handle(answer());
+    app.submit("/stop @all");
+    assert!(app.panel == Some((Panel::Sessions, 0)) && app.agents.len() == 1);
+    press(&mut app, KeyCode::Esc);
+
+    // the name was taken while the search ran
+    app.submit("/spawn bob --resume 00000001");
+    app.submit("/spawn bob");
+    app.handle(answer());
+    assert_eq!(reply(&app), "@bob is already a member: choose another name");
+    app.submit("/spawn cat --resume 00000002");
+    app.handle(answer());
+    assert_eq!((app.agents.len(), app.agents[2].origin.clone()), (3, Some(id(2))));
 }
 
 #[test]

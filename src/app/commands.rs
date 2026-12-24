@@ -763,6 +763,7 @@ impl App {
             }
             self.surface.performance_stop = self.surface.performance_stop.wrapping_add(1);
             self.cancel_model_choice(None);
+            self.stop_session_read();
             for who in self.merges.as_ref().map(server::Merges::stop).unwrap_or_default() {
                 self.info(server::stopped(&who));
             }

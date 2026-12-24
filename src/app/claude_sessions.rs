@@ -25,13 +25,22 @@ const USAGE: &str = "/spawn name [MODEL] --resume [SESSION]: a name of 1 to 32 o
                      a Claude Code model; a session's id. With no SESSION it lists the sessions of this folder.";
 
 /// The sessions the picker shows, and the member the picked one becomes.
+/// With a session typed no picker opens: this waits for its id.
 pub(crate) struct Pick {
     pub(crate) name: String,
     model: Option<String>,
+    typed: Option<String>,
     /// None while they are read.
     pub(crate) rows: Option<Vec<Saved>>,
-    /// Stops the read; it also tells this picker's answer from an older one's.
+    /// Stops the read; it also tells this one's answer from an older one's.
     stop: Arc<AtomicBool>,
+}
+
+/// What a read of the sessions gives.
+pub(crate) enum Read {
+    Rows(Vec<Saved>),
+    /// The id of the session that was typed.
+    Found(Option<String>),
 }
 
 impl Drop for Pick {
@@ -76,20 +85,11 @@ impl App {
         if let Err(why) = self.may_resume(name, model) {
             return self.command_reply(why);
         }
-        match after.first() {
-            None => self.pick_session(name, model),
-            Some(typed) => {
-                let found = self.sessions_of(name).and_then(|dir| sessions::find(&dir, &self.paths.root, typed));
-                match found {
-                    Ok(Some(id)) => self.resume_session(name, model, &id),
-                    Ok(None) => {
-                        let root = self.paths.root.display();
-                        self.command_reply(format!("{root} has no Claude Code session {typed}. /spawn {} --resume lists its sessions.", words[..at].join(" ")));
-                    }
-                    Err(e) => self.error(format!("could not read the Claude Code sessions: {e}")),
-                }
-            }
+        if let Some(first) = self.session_pick.as_ref().filter(|p| p.typed.is_some()) {
+            let text = format!("Still looking for @{}'s session: type this again when it has joined. Esc or /stop @all ends the search.", first.name);
+            return self.command_reply(text);
         }
+        self.read_sessions(name, model, after.first().copied());
     }
 
     /// Why no member `name` can go on with a session on `model`, if so.
@@ -126,29 +126,38 @@ impl App {
         self.agents.iter().find(|a| a.session.as_deref() == Some(id)).map(|a| a.name.as_str())
     }
 
-    /// Opens the picker; its rows come from a thread.
-    fn pick_session(&mut self, name: &str, model: Option<&str>) {
+    /// Looks for the session `typed`, or opens the picker with none. A thread
+    /// reads the folder.
+    fn read_sessions(&mut self, name: &str, model: Option<&str>, typed: Option<&str>) {
         let folder = match self.sessions_of(name) {
             Ok(folder) => folder,
             Err(e) => return self.error(format!("could not read the Claude Code sessions: {e}")),
         };
         let stop = Arc::new(AtomicBool::new(false));
-        self.session_pick = Some(Pick { name: name.to_owned(), model: model.map(str::to_owned), rows: None, stop: stop.clone() });
-        self.panel = Some((Panel::Sessions, 0));
+        let typed = typed.map(str::to_owned);
+        self.session_pick = Some(Pick { name: name.to_owned(), model: model.map(str::to_owned), typed: typed.clone(), rows: None, stop: stop.clone() });
+        if typed.is_none() {
+            self.panel = Some((Panel::Sessions, 0));
+        }
         let root = self.paths.root.clone();
         let taken: Vec<String> = self.agents.iter().filter_map(|a| a.session.clone()).collect();
-        let read = move || {
-            let rows = sessions::list(&folder, &root, &taken, &stop);
-            (stop, rows)
+        // `ends` is set when collab ends, `stop` when this read is not wanted
+        let read = move |ends: &AtomicBool| {
+            let stopped = || stop.load(Ordering::Relaxed) || ends.load(Ordering::Relaxed);
+            let read = match &typed {
+                None => sessions::list(&folder, &root, &taken, &stopped).map(Read::Rows),
+                Some(typed) => sessions::find(&folder, &root, typed, &stopped).map(Read::Found),
+            };
+            (stop, read)
         };
         let Some(tx) = self.tx.clone() else {
             // a test has no thread to wait for
-            let (stop, rows) = read();
-            return self.sessions_read(&stop, rows);
+            let (stop, read) = read(&AtomicBool::new(false));
+            return self.sessions_read(&stop, read);
         };
-        let started = self.event_workers.spawn("sessions", move |_| {
-            let (stop, rows) = read();
-            let _ = tx.send(Ev::Sessions(stop, rows));
+        let started = self.event_workers.spawn("sessions", move |ends| {
+            let (stop, read) = read(&ends);
+            let _ = tx.send(Ev::Sessions(stop, read));
         });
         if let Err(e) = started {
             self.close_sessions();
@@ -156,16 +165,18 @@ impl App {
         }
     }
 
-    /// The rows are read. A picker closed since then takes none.
-    pub(super) fn sessions_read(&mut self, stop: &Arc<AtomicBool>, rows: io::Result<Vec<Saved>>) {
+    /// The sessions are read. A picker closed or a search ended since then
+    /// takes nothing.
+    pub(super) fn sessions_read(&mut self, stop: &Arc<AtomicBool>, read: io::Result<Read>) {
         let Some(pick) = self.session_pick.as_mut().filter(|p| Arc::ptr_eq(&p.stop, stop)) else { return };
-        if !matches!(self.panel, Some((Panel::Sessions, _))) {
+        if pick.typed.is_none() && !matches!(self.panel, Some((Panel::Sessions, _))) {
             self.session_pick = None;
             return;
         }
-        match rows {
-            Ok(rows) if !rows.is_empty() => pick.rows = Some(rows),
-            Ok(_) => {
+        match read {
+            Ok(Read::Found(id)) => self.session_found(id),
+            Ok(Read::Rows(rows)) if !rows.is_empty() => pick.rows = Some(rows),
+            Ok(Read::Rows(_)) => {
                 self.close_sessions();
                 let root = self.paths.root.display();
                 self.command_reply(format!(
@@ -179,10 +190,33 @@ impl App {
         }
     }
 
+    /// The search for a typed session ended with `id`.
+    fn session_found(&mut self, id: Option<String>) {
+        let Some(mut pick) = self.session_pick.take() else { return };
+        if let Some(id) = id {
+            return self.join_session(&pick, &id);
+        }
+        let (root, typed) = (self.paths.root.display(), pick.typed.take().unwrap_or_default());
+        let model = pick.model.as_ref().map(|m| format!(" {m}")).unwrap_or_default();
+        self.command_reply(format!("{root} has no Claude Code session {typed}. /spawn {}{model} --resume lists its sessions.", pick.name));
+    }
+
     pub(super) fn close_sessions(&mut self) {
         self.session_pick = None;
         if matches!(self.panel, Some((Panel::Sessions, _))) {
             self.panel = None;
+        }
+    }
+
+    /// Whether a typed session is looked for, with no picker on the screen.
+    pub(super) fn finds_session(&self) -> bool {
+        self.session_pick.as_ref().is_some_and(|p| p.typed.is_some())
+    }
+
+    /// Ends a read that still runs. A picker that has its rows stays.
+    pub(super) fn stop_session_read(&mut self) {
+        if self.session_pick.as_ref().is_some_and(|p| p.rows.is_none()) {
+            self.close_sessions();
         }
     }
 
@@ -202,7 +236,12 @@ impl App {
         }
         let Some(pick) = self.session_pick.take() else { return };
         self.close_sessions();
-        // the group may have changed under the picker
+        self.join_session(&pick, id);
+    }
+
+    /// `pick`'s member joins on session `id`, if the group still allows it:
+    /// it may have changed since the read began.
+    fn join_session(&mut self, pick: &Pick, id: &str) {
         match self.may_resume(&pick.name, pick.model.as_deref()) {
             Ok(()) => self.resume_session(&pick.name, pick.model.as_deref(), id),
             Err(why) => self.command_reply(why),

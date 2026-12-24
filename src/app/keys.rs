@@ -48,6 +48,9 @@ impl App {
         if canceled_check {
             self.cancel_model_choice(None);
         }
+        if k.code == KeyCode::Esc && self.finds_session() {
+            return self.stop_session_read();
+        }
         if let Some(window) = &mut self.other_endpoints {
             if window.key(k) {
                 self.other_endpoints = None;

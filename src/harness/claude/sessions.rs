@@ -22,10 +22,11 @@
 use std::fs::{self, File};
 use std::io::{self, Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::UNIX_EPOCH;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
+
+use crate::platform::files;
 
 /// The most of a session's file that is read, at its start and at its end.
 const PART: u64 = 64 << 10;
@@ -71,19 +72,40 @@ fn folder_name(path: &str) -> String {
     format!("{}-{}", &name[..NAME], digits.iter().rev().collect::<String>())
 }
 
-/// Each session file of `folder`: its id and its path. No folder, none.
-fn files(folder: &Path) -> io::Result<Vec<(String, PathBuf)>> {
+/// Each session file of `folder` whose id is `wanted`: when it changed, its
+/// id and its path. A link, a folder or a pipe with such a name is none. No
+/// folder, none.
+fn files(folder: &Path, wanted: impl Fn(&str) -> bool, stopped: &dyn Fn() -> bool) -> io::Result<Vec<(SystemTime, String, PathBuf)>> {
+    go_on(stopped)?;
     let read = match fs::read_dir(folder) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         read => read?,
     };
-    Ok(read
-        .filter_map(|e| {
-            let path = e.ok()?.path();
-            let id = path.file_name()?.to_str()?.strip_suffix(".jsonl")?;
-            is_id(id).then(|| (id.to_owned(), path.clone()))
-        })
-        .collect())
+    let mut found = Vec::new();
+    for entry in read {
+        go_on(stopped)?;
+        let Ok(entry) = entry else { continue };
+        let path = entry.path();
+        let Some(id) = path.file_name().and_then(|n| n.to_str()?.strip_suffix(".jsonl")).filter(|id| is_id(id) && wanted(id)) else { continue };
+        let meta = fs::symlink_metadata(&path).ok().filter(fs::Metadata::is_file);
+        if let Some(changed) = meta.and_then(|m| m.modified().ok()) {
+            found.push((changed, id.to_owned(), path));
+        }
+    }
+    Ok(found)
+}
+
+/// An error once the read is `stopped`.
+fn go_on(stopped: &dyn Fn() -> bool) -> io::Result<()> {
+    if stopped() { Err(io::Error::new(io::ErrorKind::Interrupted, "stopped")) } else { Ok(()) }
+}
+
+/// Opens a session's file. What `files` saw there may be a link or a pipe by
+/// now: neither is followed nor waited for.
+fn open(path: &Path) -> io::Result<File> {
+    let mut options = File::options();
+    let file = files::open_reparse_point(files::nonblocking_no_follow(options.read(true))).open(path)?;
+    if file.metadata()?.is_file() { Ok(file) } else { Err(io::ErrorKind::InvalidInput.into()) }
 }
 
 /// A session's id is a UUID.
@@ -93,22 +115,16 @@ fn is_id(id: &str) -> bool {
 
 /// The sessions of `folder` a person had in `root`, newest first, but not
 /// those in `taken`. As in Claude Code's own `/resume`, one that a program
-/// began (a member's too) is left out.
-pub(crate) fn list(folder: &Path, root: &Path, taken: &[String], stop: &AtomicBool) -> io::Result<Vec<Saved>> {
-    let mut found: Vec<_> = files(folder)?
-        .into_iter()
-        .filter(|(id, _)| !taken.contains(id))
-        .filter_map(|(id, path)| {
-            let meta = fs::symlink_metadata(&path).ok().filter(fs::Metadata::is_file)?;
-            Some((meta.modified().ok()?, id, path))
-        })
-        .collect();
+/// began (a member's too) is left out. An error once it is `stopped`.
+pub(crate) fn list(folder: &Path, root: &Path, taken: &[String], stopped: &dyn Fn() -> bool) -> io::Result<Vec<Saved>> {
+    let mut found = files(folder, |id| !taken.iter().any(|t| t == id), stopped)?;
     found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
     let mut rows = Vec::new();
     for (changed, id, path) in found {
-        if rows.len() == LISTED || stop.load(Ordering::Relaxed) {
+        if rows.len() == LISTED {
             break;
         }
+        go_on(stopped)?;
         // one that cannot be read cannot be resumed either
         if let Ok(Some(title)) = title(&path, root) {
             let changed = changed.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
@@ -119,15 +135,17 @@ pub(crate) fn list(folder: &Path, root: &Path, taken: &[String], stop: &AtomicBo
 }
 
 /// The session of `folder` that `typed` names: its id, or the start of it
-/// when no other session's id starts so. One that a program began too.
-pub(crate) fn find(folder: &Path, root: &Path, typed: &str) -> io::Result<Option<String>> {
+/// when no other session's id starts so. One that a program began too. An
+/// error once it is `stopped`.
+pub(crate) fn find(folder: &Path, root: &Path, typed: &str, stopped: &dyn Fn() -> bool) -> io::Result<Option<String>> {
     let typed = typed.to_ascii_lowercase();
     if typed.len() < 8 {
         return Ok(None);
     }
-    let mut fit = files(folder)?.into_iter().filter(|(id, _)| id.to_ascii_lowercase().starts_with(&typed));
-    let (Some((id, path)), None) = (fit.next(), fit.next()) else { return Ok(None) };
-    let (head, _) = head(&mut File::open(path)?)?;
+    let mut fit = files(folder, |id| id.to_ascii_lowercase().starts_with(&typed), stopped)?.into_iter();
+    let (Some((_, id, path)), None) = (fit.next(), fit.next()) else { return Ok(None) };
+    go_on(stopped)?;
+    let (head, _) = head(&mut open(&path)?)?;
     Ok((!elsewhere(&head, root)).then_some(id))
 }
 
@@ -141,7 +159,7 @@ fn head(file: &mut File) -> io::Result<(String, u64)> {
 /// The title of the session in `path`; None for one the list leaves out.
 /// The start of the file decides that, so such a file has one read.
 fn title(path: &Path, root: &Path) -> io::Result<Option<String>> {
-    let mut file = File::open(path)?;
+    let mut file = open(path)?;
     let (head, len) = head(&mut file)?;
     let by_program = |text: &str| {
         text_field(text, "entrypoint").is_some_and(|e| e.starts_with("sdk-")) || text_field(text, "sessionKind").is_some_and(|k| k.starts_with("daemon"))
