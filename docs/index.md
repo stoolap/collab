@@ -16,9 +16,9 @@ Collab brings Claude Code, OpenAI, Antigravity and OpenAI-compatible agents into
 
 The desktop app includes the `collab` terminal command. Choose the package for your system:
 
-- **macOS (Apple silicon):** Open [the latest release](https://github.com/stoolap/collab/releases/latest#release-assets). Download `Collab_VERSION_aarch64.dmg` and move **Collab** to Applications.
-- **Windows (x64):** Open [the latest release](https://github.com/stoolap/collab/releases/latest#release-assets) and run `Collab_VERSION_x64-setup.exe`.
-- **Windows (ARM64):** Open [the latest release](https://github.com/stoolap/collab/releases/latest#release-assets) and run `Collab_VERSION_arm64-setup.exe`.
+- **macOS (Apple silicon):** Open [the latest release](https://github.com/stoolap/collab/releases/latest). Download `Collab_VERSION_aarch64.dmg` and move **Collab** to Applications.
+- **Windows (x64):** Open [the latest release](https://github.com/stoolap/collab/releases/latest) and run `Collab_VERSION_x64-setup.exe`.
+- **Windows (ARM64):** Open [the latest release](https://github.com/stoolap/collab/releases/latest) and run `Collab_VERSION_arm64-setup.exe`.
 - **Linux (x64):** Download the [Debian package](https://github.com/stoolap/collab/releases/latest/download/collab-desktop-x86_64-unknown-linux-gnu.deb) and install it with your package manager.
 
 See the [desktop guide](desktop.md) to open your first project or connect to a group over SSH.
