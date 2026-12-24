@@ -4,8 +4,8 @@ import {test} from 'node:test';
 import {verifyUpdate} from '../package/verify-update.mjs';
 
 // The fixture that the Rust updater test verifies with the plugin itself.
-const rust = readFileSync(new URL('../src/update.rs', import.meta.url), 'utf8');
-const key = /const KEY: &str = "([^"]+)"/.exec(rust)[1];
+const rust = readFileSync(new URL('../src/update/fake_release.rs', import.meta.url), 'utf8');
+const key = /const KEY: &str =\s+"([^"]+)"/.exec(rust)[1];
 const signature = [.../const SIGNATURE: &str = concat!\(([^)]+)\)/.exec(rust)[1].matchAll(/"([^"]+)"/g)].map(m => m[1]).join('');
 const bytes = Buffer.from('collab update test package');
 

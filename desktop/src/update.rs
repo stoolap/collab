@@ -1,5 +1,6 @@
 //! Load a package through Tauri before making it available to the installer.
 
+use std::collections::HashSet;
 use std::fs::File;
 use std::io;
 use std::time::Duration;
@@ -11,6 +12,12 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 pub mod menu;
 mod service;
 pub use service::Updates;
+#[cfg(test)]
+pub mod fake_release;
+
+/// The first check of a run waits until the start page has drawn.
+pub const FIRST_CHECK: Duration = Duration::from_secs(3);
+pub const CHECK_EVERY: Duration = Duration::from_secs(4 * 60 * 60);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -52,11 +59,16 @@ struct Flow<P> {
     package: Option<P>,
     version: Option<String>,
     check: u64,
+    /// The timer's check runs. `status` does not tell it.
+    quiet: bool,
+    /// The versions that the person cancelled in this run. Only their own check offers one again.
+    declined: HashSet<String>,
 }
 
 impl<P> Flow<P> {
     fn new(enabled: bool) -> Self {
-        Self { status: if enabled { Status::Idle } else { Status::Disabled }, package: None, version: None, check: 0 }
+        let status = if enabled { Status::Idle } else { Status::Disabled };
+        Self { status, package: None, version: None, check: 0, quiet: false, declined: HashSet::new() }
     }
 
     fn actions(&self) -> &'static [Action] {
@@ -74,35 +86,56 @@ impl<P> Flow<P> {
         View { status: self.status, version: self.version.clone(), actions: self.actions() }
     }
 
-    fn start_check(&mut self) -> Option<u64> {
-        if !self.actions().contains(&Action::Check) {
+    /// The number of the check to run now, if one must start. A person who asks during a quiet check sees that check instead.
+    fn start_check(&mut self, quiet: bool) -> Option<u64> {
+        if !self.actions().contains(&Action::Check) || (quiet && self.quiet) {
             return None;
         }
-        self.status = Status::Checking;
-        self.version = None;
+        let running = std::mem::replace(&mut self.quiet, quiet);
+        if !quiet {
+            self.status = Status::Checking;
+            self.version = None;
+        }
+        if running {
+            return None;
+        }
         self.check = self.check.wrapping_add(1);
         Some(self.check)
     }
 
-    fn checked(&mut self, check: u64, result: Result<Option<(String, P)>, ()>) {
-        if self.status != Status::Checking || self.check != check {
-            return;
+    /// Whether to download `version`. A quiet check ends here if the person cancelled this version.
+    fn wants(&mut self, check: u64, version: &str) -> bool {
+        if self.quiet && self.check == check && self.declined.contains(version) {
+            self.quiet = false;
+            return false;
         }
+        true
+    }
+
+    /// Take the result of `check`. Return whether the view changed: a quiet check shows only an update.
+    fn checked(&mut self, check: u64, result: Result<Option<(String, P)>, ()>) -> bool {
+        if self.check != check || !(self.quiet || self.status == Status::Checking) {
+            return false;
+        }
+        let quiet = std::mem::take(&mut self.quiet);
         self.status = match result {
             Ok(Some((version, package))) => {
                 self.version = Some(version);
                 self.package = Some(package);
                 Status::Ready
             }
+            _ if quiet => return false,
             Ok(None) => Status::Current,
             Err(()) => Status::Failed,
         };
+        true
     }
 
     fn cancel(&mut self) -> bool {
         if !self.actions().contains(&Action::Cancel) {
             return false;
         }
+        self.declined.extend(self.version.clone());
         self.package = None;
         self.status = Status::Cancelled;
         true
@@ -160,7 +193,8 @@ fn trusted_configuration(config: &tauri_plugin_updater::Config) -> bool {
         && !config.allow_downgrades
 }
 
-async fn download<R: Runtime>(app: &AppHandle<R>) -> tauri_plugin_updater::Result<Option<Verified>> {
+/// Load the newer release that `wants` accepts by its version.
+async fn download<R: Runtime>(app: &AppHandle<R>, wants: impl FnOnce(&str) -> bool) -> tauri_plugin_updater::Result<Option<Verified>> {
     let builder = app.updater_builder().timeout(Duration::from_secs(120));
     #[cfg(not(test))]
     let builder = builder.configure_client(|client| client.https_only(true));
@@ -172,26 +206,17 @@ async fn download<R: Runtime>(app: &AppHandle<R>) -> tauri_plugin_updater::Resul
     let Some(update) = updater.check().await? else {
         return Ok(None);
     };
+    if !wants(&update.version) {
+        return Ok(None);
+    }
     let bytes = update.download(|_, _| {}, || {}).await?;
     Ok(Some(Verified { update, bytes }))
 }
 
 #[cfg(test)]
 mod tests {
-    use std::io::{BufRead, BufReader, Write};
-    use std::net::TcpListener;
-
+    use super::fake_release::{Answer, FakeRelease, KEY, PACKAGE, VERSION};
     use super::*;
-
-    const PACKAGE: &[u8] = b"collab update test package";
-    // Generated for this fixture with minisign. The private key was discarded.
-    const KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXkgQzI3MkU2QjUwRDdFQzZBNQpSV1NseG40TnRlWnl3azAvRXluZll6MURCVkxCdFZGRlJodE91bTFTa2JyUERpajhacUxzTUhMSQo=";
-    const SIGNATURE: &str = concat!(
-        "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIG1pbmlzaWduIHNlY3JldCBrZXkKUlVTbHhuNE50ZVp5d25XOUxNWWNGUlNIbm9SYVZPdjdN",
-        "c3RjSVJDa2o4c0RNRFlRQ2ZwSUFoL1FJaTZWaGVjYVhLTEltT3dhUkRkUEhJWWk4Mk5PR2FKK0RDc0VqSjNRdVFzPQp0cnVzdGVkIGNvbW1lbnQ6IGZp",
-        "bGU6cGFja2FnZQl2ZXJzaW9uOjEuMC4wClVmYXdObjVLamNTK2Q5S2UxVzhybURMOHdQV3VRbHBCVTNsTFVlMHFhTGY1VXJzRkRWcndpck82QWltaDJE",
-        "UUZKVG50VzU4Qlh3VWJXRHFlZGtLcUN3PT0K",
-    );
 
     #[test]
     fn no_checks_without_a_key_endpoint_and_signed_versions() {
@@ -209,12 +234,13 @@ mod tests {
     #[test]
     fn cancelled_checks_cannot_publish_their_result() {
         let mut disabled = Flow::<&str>::new(false);
-        assert!(disabled.start_check().is_none());
+        assert!(disabled.start_check(false).is_none());
+        assert!(disabled.start_check(true).is_none());
         assert_eq!(disabled.view().actions, &[]);
         let mut flow = Flow::new(true);
-        let stale = flow.start_check().unwrap();
+        let stale = flow.start_check(false).unwrap();
         assert!(flow.cancel());
-        let current = flow.start_check().unwrap();
+        let current = flow.start_check(false).unwrap();
         flow.checked(stale, Ok(Some(("1.0.0".into(), "stale"))));
         assert_eq!(flow.view().status, Status::Checking);
         flow.checked(current, Ok(Some(("2.0.0".into(), "verified"))));
@@ -225,10 +251,57 @@ mod tests {
     }
 
     #[test]
+    fn a_quiet_check_shows_only_an_update_that_the_person_did_not_cancel() {
+        let found = |version: &str| Ok(Some((version.to_owned(), "verified")));
+        let mut flow = Flow::new(true);
+        for nothing in [Ok(None), Err(())] {
+            let check = flow.start_check(true).unwrap();
+            assert!(flow.start_check(true).is_none(), "two quiet checks at once");
+            assert_eq!(flow.view().status, Status::Idle);
+            assert!(!flow.checked(check, nothing));
+            assert_eq!(flow.view().status, Status::Idle);
+        }
+        let check = flow.start_check(true).unwrap();
+        assert!(flow.wants(check, "1.0.0"));
+        assert!(flow.checked(check, found("1.0.0")));
+        assert_eq!(flow.view().status, Status::Ready);
+        assert!(flow.start_check(true).is_none(), "a check started over an update that is ready");
+        assert!(flow.cancel());
+
+        let check = flow.start_check(true).unwrap();
+        assert!(!flow.wants(check, "1.0.0"));
+        assert!(!flow.checked(check, Ok(None)));
+        assert_eq!(flow.view().status, Status::Cancelled);
+        let check = flow.start_check(true).unwrap();
+        assert!(flow.wants(check, "1.1.0"), "a newer version is a new offer");
+        assert!(flow.checked(check, found("1.1.0")));
+        assert!(flow.cancel());
+
+        // The second cancel does not bring the first version back.
+        for version in ["1.0.0", "1.1.0"] {
+            let check = flow.start_check(true).unwrap();
+            assert!(!flow.wants(check, version));
+        }
+        let check = flow.start_check(true).unwrap();
+
+        // The person asks during the quiet check: it goes on where they see it.
+        assert!(flow.start_check(false).is_none(), "a second download");
+        assert_eq!(flow.view().status, Status::Checking);
+        assert!(flow.wants(check, "1.0.0"));
+        assert!(flow.checked(check, Err(())));
+        assert_eq!(flow.view().status, Status::Failed);
+        let check = flow.start_check(true).unwrap();
+        assert!(flow.start_check(false).is_none());
+        assert!(flow.cancel());
+        assert!(!flow.checked(check, found("1.1.0")));
+        assert_eq!(flow.view().status, Status::Cancelled);
+    }
+
+    #[test]
     fn an_install_waits_for_projects_and_terminal_and_cannot_be_cancelled_after_handoff() {
         for success in [false, true] {
             let mut flow = Flow::new(true);
-            let check = flow.start_check().unwrap();
+            let check = flow.start_check(false).unwrap();
             flow.checked(check, Ok(Some(("1.0.0".into(), "verified"))));
             assert!(flow.take_install(true, || panic!("app tried to install with open projects")).is_none());
             assert_eq!(flow.view().status, Status::WaitingForProjects);
@@ -246,7 +319,8 @@ mod tests {
             assert_eq!(package, "verified");
             assert_eq!(flow.view().status, Status::Installing);
             assert!(!flow.cancel());
-            assert!(flow.start_check().is_none());
+            assert!(flow.start_check(false).is_none());
+            assert!(flow.start_check(true).is_none());
             let installed = install_under_lock(exclusive, || {
                 assert!(matches!(peer.try_lock_shared(), Err(std::fs::TryLockError::WouldBlock)));
                 success.then_some(()).ok_or("fake installer failed")
@@ -263,46 +337,12 @@ mod tests {
 
     #[test]
     fn only_the_verified_package_for_the_announced_version_is_ready() {
-        for (version, bytes, valid) in [("1.0.0", PACKAGE, true), ("1.0.0", &b"damaged"[..], false), ("2.0.0", PACKAGE, false)] {
-            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-            let origin = format!("http://{}", listener.local_addr().unwrap());
-            // A release's latest.json names one package for each platform.
-            let os = if cfg!(target_os = "macos") { "darwin" } else { std::env::consts::OS };
-            let manifest = serde_json::json!({ "version": version, "platforms": {
-                format!("{os}-{}", std::env::consts::ARCH): { "url": format!("{origin}/package"), "signature": SIGNATURE },
-                "other-platform": { "url": format!("{origin}/other"), "signature": "" },
-            } })
-            .to_string();
-            let server = std::thread::spawn(move || {
-                for (path, body) in [("/update", manifest.as_bytes()), ("/package", bytes)] {
-                    let (mut socket, _) = listener.accept().unwrap();
-                    socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-                    let mut reader = BufReader::new(&mut socket);
-                    let mut line = String::new();
-                    reader.read_line(&mut line).unwrap();
-                    assert!(line.starts_with(&format!("GET {path} ")), "{line}");
-                    loop {
-                        line.clear();
-                        if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
-                            break;
-                        }
-                    }
-                    write!(socket, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).unwrap();
-                    socket.write_all(body).unwrap();
-                }
-            });
+        for (version, bytes, valid) in [(VERSION, PACKAGE, true), (VERSION, &b"damaged"[..], false), ("2.0.0", PACKAGE, false)] {
+            let server = FakeRelease::start(Answer::Release(version, bytes));
             let mut context = tauri::test::mock_context(tauri::test::noop_assets());
-            context.config_mut().plugins.0.insert(
-                "updater".into(),
-                serde_json::json!({
-                    "pubkey": KEY,
-                    "endpoints": [format!("{origin}/update")],
-                    "requireSignedVersion": true,
-                    "dangerousInsecureTransportProtocol": true,
-                }),
-            );
+            server.configure(context.config_mut());
             let app = tauri::test::mock_builder().plugin(tauri_plugin_updater::Builder::new().build()).build(context).unwrap();
-            let result = tauri::async_runtime::block_on(download(app.handle()));
+            let result = tauri::async_runtime::block_on(download(app.handle(), |_| true));
             if valid {
                 let verified = result.unwrap().unwrap();
                 assert_eq!(verified.update.version, version);
@@ -310,7 +350,7 @@ mod tests {
             } else {
                 assert!(matches!(result, Err(tauri_plugin_updater::Error::Minisign(_)) | Err(tauri_plugin_updater::Error::SignedVersionMismatch { .. })));
             }
-            server.join().unwrap();
+            assert_eq!(server.requests(), ["/update", "/package"]);
         }
     }
 }

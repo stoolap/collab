@@ -72,7 +72,7 @@ From version 0.9.0, the [Releases page](https://github.com/stoolap/collab/releas
 | macOS (Apple silicon) | Open `Collab_VERSION_aarch64.dmg` and move **Collab** to `/Applications` or `~/Applications`. | The app can link `~/.local/bin/collab` to its bundled CLI. |
 | Windows (x64, ARM64) | Run `Collab_VERSION_x64-setup.exe` or `Collab_VERSION_arm64-setup.exe`. The app needs the Microsoft Edge WebView2 Runtime. | The installer adds the app's `bin` folder, which holds `collab.exe`, to your user PATH. Open a new terminal to use it. |
 
-The macOS and Windows packages are signed, and the macOS app is notarized by Apple. On these systems, select **Check for Updates…** on the start screen to find a new release. The app verifies the update and installs it only after you select **Restart to update**. On Linux, install the newer Debian package yourself. See [Packages and updates](docs/desktop.md#packages-and-updates).
+The macOS and Windows packages are signed, and the macOS app is notarized by Apple. On these systems, the app asks GitHub for a new release after it starts and every 4 hours while it runs. It downloads and verifies the update, and installs it only after you select **Restart to update**. Set `COLLAB_NO_UPDATE=1` to turn this off. On Linux, install the newer Debian package yourself. See [Packages and updates](docs/desktop.md#packages-and-updates).
 
 See [Terminal command](docs/desktop.md#terminal-command) for what happens if you already have a CLI and how to undo the app's terminal setup.
 

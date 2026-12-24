@@ -1,6 +1,9 @@
 use std::fs::File;
 use std::io;
+use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::time::Duration;
 
 use collab::platform::package::Package;
 use tauri::async_runtime::{self, JoinHandle};
@@ -17,6 +20,8 @@ struct State {
     running: Option<File>,
     installed: Option<File>,
     check: Option<JoinHandle<()>>,
+    /// Its end stops the timer's thread.
+    timer: Option<Sender<()>>,
 }
 
 impl Updates {
@@ -32,7 +37,7 @@ impl Updates {
                 .and_then(|value| serde_json::from_value::<tauri_plugin_updater::Config>(value.clone()).ok())
                 .is_some_and(|config| super::trusted_configuration(&config));
         let (package, running) = package.unzip();
-        Self(Mutex::new(State { flow: Flow::new(enabled), package, running, installed: None, check: None }))
+        Self(Mutex::new(State { flow: Flow::new(enabled), package, running, installed: None, check: None, timer: None }))
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -47,6 +52,12 @@ impl Updates {
     pub fn ready_for(&self, version: &str) -> bool {
         let state = self.state();
         state.flow.status == Status::Ready && state.flow.version.as_deref() == Some(version)
+    }
+
+    /// Turn on the flow that a test build turns off.
+    #[cfg(all(test, target_os = "linux"))]
+    pub fn enable(&self) {
+        self.state().flow = Flow::new(true);
     }
 
     #[cfg(all(test, target_os = "linux"))]
@@ -69,8 +80,32 @@ impl Updates {
         self.state().flow.status == Status::Installing
     }
 
+    /// Check without a click after `first`, then after each `every`, until `stop`.
+    pub fn start(app: &AppHandle, first: Duration, every: Duration) {
+        let updates = app.state::<Self>();
+        let mut state = updates.state();
+        if state.flow.status == Status::Disabled {
+            return;
+        }
+        let (timer, stopped) = channel();
+        state.timer = Some(timer);
+        let app = app.clone();
+        thread::spawn(move || {
+            let mut wait = first;
+            while stopped.recv_timeout(wait) == Err(RecvTimeoutError::Timeout) {
+                let handle = app.clone();
+                if app.run_on_main_thread(move || Self::check(&handle, true)).is_err() {
+                    return;
+                }
+                wait = every;
+            }
+        });
+    }
+
     pub fn stop(&self) {
-        if let Some(check) = self.state().check.take() {
+        let mut state = self.state();
+        state.timer = None;
+        if let Some(check) = state.check.take() {
             check.abort();
         }
     }
@@ -86,44 +121,9 @@ impl Updates {
         }
         match action {
             Action::Check => {
-                if let Err(error) = state.restore_running() {
-                    eprintln!("Could not resume using the Collab package: {error}");
-                    return;
-                }
-                if let Some(check) = state.flow.start_check() {
-                    let app = app.clone();
-                    state.check = Some(async_runtime::spawn(async move {
-                        let result = match download(&app).await {
-                            Ok(update) => Ok(update.map(|update| (update.update.version.clone(), update))),
-                            Err(error) => {
-                                eprintln!("Could not check the Collab update: {error}");
-                                Err(())
-                            }
-                        };
-                        let handle = app.clone();
-                        let _ = app.run_on_main_thread(move || {
-                            let view = {
-                                let updates = handle.state::<Self>();
-                                let mut state = updates.state();
-                                if state.flow.check != check || state.flow.status != Status::Checking {
-                                    return;
-                                }
-                                state.check = None;
-                                state.flow.checked(check, result);
-                                state.flow.view()
-                            };
-                            #[cfg(not(target_os = "linux"))]
-                            if view.status == Status::Ready
-                                && let Some(version) = view.version.as_deref()
-                            {
-                                crate::notices::Notifications::update_ready(&handle, version);
-                            }
-                            #[cfg(target_os = "linux")]
-                            let _ = view;
-                            refresh(&handle);
-                        });
-                    }));
-                }
+                drop(state);
+                Self::check(app, false);
+                return;
             }
             Action::Cancel => {
                 if state.flow.cancel()
@@ -150,6 +150,55 @@ impl Updates {
         }
         drop(state);
         refresh(app);
+    }
+
+    /// Look for an update on the app thread. A `quiet` check shows nothing until an update is ready.
+    fn check(app: &AppHandle, quiet: bool) {
+        let updates = app.state::<Self>();
+        let mut state = updates.state();
+        // The timer may have sent this check just before `stop`.
+        let stopped = quiet && state.timer.is_none();
+        if stopped || app.state::<Projects>().quitting() || !state.flow.actions().contains(&Action::Check) {
+            return;
+        }
+        if let Err(error) = state.restore_running() {
+            eprintln!("Could not resume using the Collab package: {error}");
+            return;
+        }
+        if let Some(check) = state.flow.start_check(quiet) {
+            let app = app.clone();
+            state.check = Some(async_runtime::spawn(async move {
+                let wants = |version: &str| app.state::<Self>().state().flow.wants(check, version);
+                let result = match download(&app, wants).await {
+                    Ok(update) => Ok(update.map(|update| (update.update.version.clone(), update))),
+                    Err(error) => {
+                        eprintln!("Could not check the Collab update: {error}");
+                        Err(())
+                    }
+                };
+                let handle = app.clone();
+                let _ = app.run_on_main_thread(move || {
+                    let view = {
+                        let updates = handle.state::<Self>();
+                        let mut state = updates.state();
+                        if !state.flow.checked(check, result) {
+                            return;
+                        }
+                        state.flow.view()
+                    };
+                    if view.status == Status::Ready
+                        && let Some(version) = view.version.as_deref()
+                    {
+                        crate::notices::Notifications::update_ready(&handle, version);
+                    }
+                    refresh(&handle);
+                });
+            }));
+        }
+        drop(state);
+        if !quiet {
+            refresh(app);
+        }
     }
 
     fn install(app: &AppHandle, verified: Verified, exclusive: File) {

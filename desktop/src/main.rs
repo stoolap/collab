@@ -107,6 +107,8 @@ fn main() -> tauri::Result<()> {
             {
                 show_project(app, project);
             }
+            #[cfg(any(test, not(target_os = "linux")))]
+            update::Updates::start(app, update::FIRST_CHECK, update::CHECK_EVERY);
         }
         RunEvent::ExitRequested { code, api, .. } => {
             tabs::tip::dismiss(app);

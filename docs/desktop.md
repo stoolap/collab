@@ -101,15 +101,15 @@ From version 0.9.0, the [Releases page](https://github.com/stoolap/collab/releas
 
 There is no desktop package for Intel Macs or for Linux on ARM64. Use the [standalone CLI](../README.md#standalone-cli) there.
 
-On macOS and Windows, the app updates itself when you ask:
+On macOS and Windows, the app finds updates and installs them when you agree:
 
-1. Select **Check for Updates…** on the start screen, or in the application menu on macOS. The app does not check by itself.
-2. If there is a newer release, the app downloads it and verifies its update signature and version. This signature is separate from the ones in the table. The app does not install a package that fails this check, or an older release. If the start screen is not in view, a system notification can tell you that the update is ready.
-3. Select **Restart to update** to install it and reopen Collab, or **Cancel update** to drop it. If projects still run, or a terminal session uses the bundled CLI, the app asks you to stop them first.
+1. The app asks GitHub for a new release a few seconds after it starts and every 4 hours while it runs. This check shows nothing unless there is an update. To check at once and see the result, select **Check for Updates…** on the start screen, or in the application menu on macOS.
+2. If there is a newer release, the app downloads it and verifies its update signature and version. This signature is separate from the ones in the table. The app does not install a package that fails this check, or an older release. The start screen then shows that the update is ready. If it is not in view, a system notification can tell you.
+3. Select **Restart to update** to install it and reopen Collab, or **Cancel update** to drop it. If projects still run, or a terminal session uses the bundled CLI, the app asks you to stop them first. After **Cancel update**, the app does not offer that version by itself again until you restart Collab.
 
 On Linux, the app does not look for updates. Install the newer Debian package yourself.
 
-An update of the app includes its bundled `collab` command, so `collab update` refuses to run from that CLI. The standalone CLI is separate: while it runs, it checks for updates every hour, and `collab update` updates it at once. `COLLAB_NO_UPDATE=1` in the environment turns off the hourly check of the CLI and the update check of the app.
+An update of the app includes its bundled `collab` command, so `collab update` refuses to run from that CLI. The standalone CLI is separate: while it runs, it checks for updates every hour and installs a new release by itself, and `collab update` updates it at once. `COLLAB_NO_UPDATE=1` in the environment turns off the hourly check of the CLI and all update checks of the app, also **Check for Updates…**.
 
 ## Terminal command
 

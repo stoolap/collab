@@ -610,7 +610,7 @@ fn show_row(app: &AppHandle, visible: bool) {
 }
 
 /// Whether the person can see the page, unless another window covers it.
-#[cfg(not(target_os = "linux"))]
+#[cfg(any(test, not(target_os = "linux")))]
 pub(crate) fn visible(page: &Webview) -> bool {
     let front = page.state::<Tabs>().state().front.as_deref() == Some(page.label());
     let window = page.window();

@@ -1,5 +1,7 @@
 use super::*;
-use crate::update::{Status, Updates};
+use crate::notices::Notifications;
+use crate::update::fake_release::{Answer, FakeRelease, PACKAGE, VERSION};
+use crate::update::{Action, Status, Updates};
 
 #[test]
 fn the_start_window_shows_update_status_and_sends_cancel() {
@@ -48,6 +50,117 @@ fn the_start_window_shows_update_status_and_sends_cancel() {
     let dir = Path::new(&dir);
     fs::write(dir.join("webkit-children"), children.iter().map(u32::to_string).collect::<Vec<_>>().join("\n")).unwrap();
     fs::write(dir.join("returned"), []).unwrap();
+}
+
+#[test]
+fn the_app_looks_for_an_update_without_a_click() {
+    const TEST: &str = "lifecycle::tests::update_cases::the_app_looks_for_an_update_without_a_click";
+    let Ok(dir) = std::env::var("COLLAB_DESKTOP_TEST_DIR") else {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        fs::create_dir(&home).unwrap();
+        run_window_test(TEST, dir.path(), &home, dir.path(), None);
+        return;
+    };
+    let server = FakeRelease::start(Answer::Unavailable);
+    let mut context: tauri::Context<tauri::Wry> = tauri::tauri_build_context!();
+    server.configure(context.config_mut());
+    context.package_info_mut().version = "0.1.0".parse().unwrap();
+    let app = transport::builder(tauri::Builder::default().any_thread().plugin(tauri_plugin_updater::Builder::new().build()))
+        .manage(Projects::default())
+        .manage(Notifications::default())
+        .setup(|app| {
+            app.manage(Updates::new(None, app.config()));
+            Ok(())
+        })
+        .build(context)
+        .unwrap();
+    let (send, result) = channel();
+    let mut server = Some(server);
+    app.run_return(move |app, event| {
+        if !matches!(event, tauri::RunEvent::Ready) {
+            return;
+        }
+        let (app, send, server) = (app.clone(), send.clone(), server.take().unwrap());
+        thread::spawn(move || {
+            send.send(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check_without_a_click(&app, &server)))).unwrap();
+            app.exit(0);
+        });
+    });
+    if let Err(panic) = result.try_recv().unwrap() {
+        std::panic::resume_unwind(panic);
+    }
+    fs::write(Path::new(&dir).join("returned"), []).unwrap();
+}
+
+fn check_without_a_click(app: &tauri::AppHandle, server: &FakeRelease) {
+    const EVERY: Duration = Duration::from_millis(40);
+    let status = || serde_json::to_value(app.state::<Updates>().view()).unwrap()["status"].as_str().unwrap().to_owned();
+    let act = |action| {
+        let handle = app.clone();
+        app.run_on_main_thread(move || Updates::act(&handle, action)).unwrap();
+    };
+    let asked = |path: &str| server.requests().iter().filter(|request| *request == path).count();
+    let more_checks = || {
+        let before = asked("/update");
+        until(|| asked("/update") >= before + 3);
+    };
+
+    // This build turns the updates off, as `COLLAB_NO_UPDATE` does.
+    Updates::start(app, EVERY, EVERY);
+    thread::sleep(EVERY * 5);
+    assert_eq!(server.requests(), [""; 0]);
+
+    // The first answers fail, then name an older version.
+    app.state::<Updates>().enable();
+    Updates::start(app, EVERY, EVERY);
+    more_checks();
+    assert_eq!(status(), "idle");
+    server.set(Answer::Release("0.0.1", PACKAGE));
+    more_checks();
+    assert_eq!(status(), "idle");
+    assert_eq!(asked("/package"), 0);
+
+    // The timer alone gets to `ready` and sends the notice.
+    assert_eq!(Notifications::update_notice(app), None);
+    server.set(Answer::Release(VERSION, PACKAGE));
+    until(|| status() == "ready");
+    until(|| Notifications::update_notice(app) == Some(1));
+    let checks = asked("/update");
+    thread::sleep(EVERY * 5);
+    assert_eq!((asked("/update"), asked("/package")), (checks, 1), "a check ran over an update that is ready");
+
+    // The timer does not offer or load the version that the person cancelled. Their own check does.
+    act(Action::Cancel);
+    until(|| status() == "cancelled");
+    more_checks();
+    assert_eq!((status().as_str(), asked("/package")), ("cancelled", 1));
+    act(Action::Check);
+    until(|| status() == "ready");
+    assert_eq!((asked("/package"), Notifications::update_notice(app)), (2, Some(1)));
+
+    // A click during a quiet download shows it and starts no second one.
+    server.set(Answer::HeldPackage(VERSION));
+    app.state::<Updates>().enable();
+    until(|| asked("/package") == 3);
+    assert_eq!(status(), "idle");
+    let checks = asked("/update");
+    act(Action::Check);
+    until(|| status() == "checking");
+    thread::sleep(EVERY * 5);
+    assert_eq!((asked("/update"), asked("/package")), (checks, 3));
+    server.set(Answer::Release(VERSION, PACKAGE));
+    until(|| status() == "ready");
+    thread::sleep(EVERY * 5);
+    assert_eq!((asked("/package"), Notifications::update_notice(app)), (3, Some(1)), "a second notice for one version");
+
+    act(Action::Cancel);
+    more_checks();
+    app.state::<Updates>().stop();
+    thread::sleep(EVERY * 3);
+    let checks = asked("/update");
+    thread::sleep(EVERY * 5);
+    assert_eq!(asked("/update"), checks, "the timer outlived the app");
 }
 
 fn exercise(app: &tauri::AppHandle, window: &Webview) {

@@ -129,8 +129,10 @@ impl Notifications {
         notices.projects.get(window.label()).map_or_else(Vec::new, |project| project.waiting.iter().map(|(key, _)| *key).collect())
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(any(test, not(target_os = "linux")))]
     pub fn update_ready(app: &AppHandle, version: &str) {
+        #[cfg(target_os = "linux")]
+        Self::show_update(app, version);
         #[cfg(target_os = "macos")]
         macos::update_ready(app, version);
         #[cfg(windows)]
@@ -139,7 +141,13 @@ impl Notifications {
         }
     }
 
-    #[cfg(not(target_os = "linux"))]
+    /// The number of the open update notice. Notices are numbered from 1.
+    #[cfg(all(test, target_os = "linux"))]
+    pub fn update_notice(app: &AppHandle) -> Option<u64> {
+        app.state::<Self>().notices.lock().unwrap_or_else(PoisonError::into_inner).update
+    }
+
+    #[cfg(any(test, not(target_os = "linux")))]
     fn show_update(app: &AppHandle, version: &str) {
         let projects = app.state::<Projects>();
         if projects.quitting() {
