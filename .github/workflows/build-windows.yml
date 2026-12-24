@@ -86,7 +86,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:PATH = "$env:RUNNER_TEMP/bundler/node_modules/.bin;$env:PATH"
           $env:TAURI_CONFIG = Get-Content -Raw -LiteralPath desktop/updater.conf.json
-          ./desktop/package-windows.ps1 -StageDirectory windows-nsis
+          ./desktop/package/package-windows.ps1 -StageDirectory windows-nsis
           $hashes = [ordered]@{}
           Get-ChildItem -LiteralPath windows-nsis -File | ForEach-Object {
             $hashes[$_.Name] = (Get-FileHash -LiteralPath $_.FullName).Hash

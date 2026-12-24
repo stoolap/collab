@@ -30,10 +30,10 @@ build() {
     export CARGO_HOME="$cache/cargo" npm_config_cache="$cache/npm"
     # package-macos.sh builds in desktop/target.
     ln -s "$cache/target" desktop/target
-    tauri=$(sed -n "s/.*= 'tauri-cli \([0-9.]*\)' .*/\1/p" desktop/package-macos.sh)
+    tauri=$(sed -n "s/.*= 'tauri-cli \([0-9.]*\)' .*/\1/p" desktop/package/package-macos.sh)
     [ "$(tauri --version 2>/dev/null)" = "tauri-cli $tauri" ] ||
         npm install --prefix "$cache/bundler" --no-audit --no-fund --save-exact "@tauri-apps/cli@$tauri"
-    sh desktop/package-macos.sh
+    sh desktop/package/package-macos.sh
     app=desktop/target/macos/release/bundle/macos
     codesign --verify --deep --strict "$app/Collab.app"
     mkdir "$trial/package"

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Build a local .app with an ad hoc signature, or with --release the signed app, its .dmg and its updater package.
 set -eu
-usage() { echo 'Usage: sh desktop/package-macos.sh [--stage | --release [UPDATER_CONFIG] | --bundle-release]' >&2; exit 2; }
+usage() { echo 'Usage: sh desktop/package/package-macos.sh [--stage | --release [UPDATER_CONFIG] | --bundle-release]' >&2; exit 2; }
 fail() { echo "$1" >&2; exit 1; }
 release=false
 stage=false
@@ -16,7 +16,7 @@ if [ "$#" -gt 0 ]; then
 fi
 [ "$(uname -s)" = Darwin ] || fail 'Run this command on macOS.'
 [ "$(tauri --version)" = 'tauri-cli 2.12.6' ] || fail 'Install @tauri-apps/cli 2.12.6 and put tauri on PATH.'
-here=$(cd "$(dirname "$0")" && pwd)
+here=$(cd "$(dirname "$0")/.." && pwd)
 if "$release" || "$stage"; then
     config=${2:-$here/updater.conf.json}
     case $config in /*) ;; *) config=$PWD/$config ;; esac

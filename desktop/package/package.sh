@@ -6,7 +6,7 @@ if [ "${1:-}" = --release ]; then
     release=true
     shift
 fi
-[ "$#" -eq 1 ] || { echo 'Usage: sh desktop/package.sh [--release] OUTPUT.deb' >&2; exit 2; }
+[ "$#" -eq 1 ] || { echo 'Usage: sh desktop/package/package.sh [--release] OUTPUT.deb' >&2; exit 2; }
 case $1 in /*) dest=$1 ;; *) dest=$PWD/$1 ;; esac
 arch=$(dpkg --print-architecture)
 if "$release"; then
@@ -16,7 +16,7 @@ if "$release"; then
         exit 2
     }
 fi
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/.."
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$PWD/target}
 CARGO_TARGET_DIR=$(realpath -m "$CARGO_TARGET_DIR")
 
@@ -37,7 +37,7 @@ rm "$stage/build.json"
 COLLAB_WEB_PACKAGE="$out/web" cargo build --release --locked --manifest-path ../Cargo.toml --bin collab --features packaged-cli,embedded-web
 install -Dm755 "$CARGO_TARGET_DIR/release/collab" "$stage/usr/lib/collab-desktop/collab"
 install -Dm755 "$CARGO_TARGET_DIR/release/collab-desktop" "$stage/usr/bin/collab-desktop"
-install -Dm644 collab-desktop.desktop "$stage/usr/share/applications/collab-desktop.desktop"
+install -Dm644 package/collab-desktop.desktop "$stage/usr/share/applications/collab-desktop.desktop"
 install -Dm644 "$out/web/assets/icon-192.png" "$stage/usr/share/icons/hicolor/192x192/apps/collab-desktop.png"
 version=$("$stage/usr/lib/collab-desktop/collab" --version)
 version=${version#collab }

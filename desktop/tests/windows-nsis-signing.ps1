@@ -5,12 +5,12 @@ param(
     [Parameter(Mandatory)] [string] $NsisDirectory
 )
 $ErrorActionPreference = 'Stop'
-$desktop = Split-Path -Parent $PSScriptRoot
+$package = Join-Path (Split-Path -Parent $PSScriptRoot) 'package'
 $trial = Join-Path ([IO.Path]::GetTempPath()) ('collab-nsis-signing-' + [guid]::NewGuid())
 $null = New-Item -ItemType Directory -Path $trial
 try {
     foreach ($name in 'sign-windows-nsis.ps1', 'sign-uninstaller.nsh', 'notices.nsh', 'package-lock.nsh') {
-        Copy-Item -LiteralPath (Join-Path $desktop $name) -Destination $trial
+        Copy-Item -LiteralPath (Join-Path $package $name) -Destination $trial
     }
     $env:COLLAB_TEST_SIGNLOG = Join-Path $trial 'sign.log'
     $env:COLLAB_TEST_SIGNER = Join-Path $trial 'fake signer.exe'

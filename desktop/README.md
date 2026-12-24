@@ -11,7 +11,7 @@ This crate builds separately from the CLI. Install the WebKitGTK 4.1 and GTK 3 d
 ```sh
 cargo run --locked --manifest-path desktop/Cargo.toml
 cargo nextest run --locked --manifest-path desktop/Cargo.toml
-sh desktop/package.sh /tmp/collab-desktop.deb
+sh desktop/package/package.sh /tmp/collab-desktop.deb
 ```
 
 The window tests need `Xvfb`. Each one starts its own display, so no window opens on your screen. The SSH tests need `/usr/sbin/sshd`; without it they pass and test nothing. On Ubuntu, `sudo apt install libgtk-3-dev libwebkit2gtk-4.1-dev openssh-server pkg-config xvfb` installs all of them.
@@ -40,7 +40,7 @@ On x86-64, build the package and its separate checksum record. Sign the record f
 
 ```sh
 deb=collab-desktop-x86_64-unknown-linux-gnu.deb
-sh desktop/package.sh --release "$deb" &&
+sh desktop/package/package.sh --release "$deb" &&
 minisign -S -s "$RELEASE_SIGNING_KEY" -m "$deb.sha256"
 ```
 
@@ -58,7 +58,7 @@ Use the native Rust toolchain, Apple command-line tools, Node.js, npm and Perl. 
 
 ```sh
 npm install --prefix "$PWD/desktop/target/bundler" --save-exact @tauri-apps/cli@2.12.6
-PATH="$PWD/desktop/target/bundler/node_modules/.bin:$PATH" sh desktop/package-macos.sh
+PATH="$PWD/desktop/target/bundler/node_modules/.bin:$PATH" sh desktop/package/package-macos.sh
 ```
 
 The result is `desktop/target/macos/release/bundle/macos/Collab.app`. It has an ad hoc signature for local use, not a distribution signature or notarization ticket. The bundle contains `Contents/MacOS/collab-desktop` and its private `Contents/MacOS/collab` CLI. Its icon, `Contents/Resources/Collab.icns`, is drawn from the Collab logo on Apple's 1024 px grid: an 824 px tile with a clear margin. The script takes it from the build script output of the same `cargo build`. To open a specific project and see startup errors, run `Collab.app/Contents/MacOS/collab-desktop PROJECT` from the bundle's parent directory.
@@ -68,8 +68,8 @@ The result is `desktop/target/macos/release/bundle/macos/Collab.app`. It has an 
 `--release` builds `Collab.app` with the updater turned on, a `.dmg` for the first installation, and `Collab.app.tar.gz` with its `.sig` for updates. The update address and public key are in `desktop/updater.conf.json`. The script stops before the build while the key is empty. It takes the Developer ID identity, the Apple notary account and the update key from Tauri's environment variables: `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID`, `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Set `APPLE_CERTIFICATE` and `APPLE_CERTIFICATE_PASSWORD` when the certificate is not in the keychain.
 
 ```sh
-sh desktop/package-macos.sh --release &&
-sh desktop/verify-macos.sh VERSION "$APPLE_TEAM_ID"
+sh desktop/package/package-macos.sh --release &&
+sh desktop/package/verify-macos.sh VERSION "$APPLE_TEAM_ID"
 ```
 
 `verify-macos.sh` checks that the app, its CLI, the `.dmg` and the updater package hold the same version, that the update signature matches the public key and that version, and that both binaries have the team's Developer ID signature, the hardened runtime and a notarization ticket.
@@ -89,7 +89,7 @@ For an unsigned local installer, run these commands in PowerShell from the repos
 ```powershell
 npm.cmd install --prefix desktop/target/bundler --no-save --package-lock=false @tauri-apps/cli@2.12.6
 $env:PATH = "$PWD\desktop\target\bundler\node_modules\.bin;$env:PATH"
-.\desktop\package-windows.ps1
+.\desktop\package\package-windows.ps1
 ```
 
 The script places the NSIS installer under `desktop/target/windows/<host>/release/bundle/nsis/`. It packages the CLI as `bin\collab.exe`, uses the Collab icon, and leaves WebView2 installation to the user. The installer puts only that `bin` folder on the user's PATH, so a new terminal finds `collab`. If `%LOCALAPPDATA%\Programs\collab` from `install.ps1` is on PATH, `bin` takes its place unless that CLI is newer; its file stays. The uninstaller takes the entry back and restores the earlier one if nobody changed it since. It does not run the installer, sign it, or build an updater.

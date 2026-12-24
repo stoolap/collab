@@ -6,7 +6,7 @@
   },
   "bundle": {
     "windows": {
-      "nsis": { "installMode": "currentUser", "installerHooks": "notices.nsh" }
+      "nsis": { "installMode": "currentUser", "installerHooks": "package/notices.nsh" }
     }
   }
 }

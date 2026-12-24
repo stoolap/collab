@@ -1,6 +1,6 @@
 // Check an updater package as the installed app will: its .sig must match the
 // public key in the updater configuration and carry this exact version.
-// Usage: node desktop/verify-update.mjs PACKAGE VERSION [CONFIG]
+// Usage: node desktop/package/verify-update.mjs PACKAGE VERSION [CONFIG]
 import {createHash, createPublicKey, verify} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
@@ -24,7 +24,7 @@ export function verifyUpdate(bytes, signature, pubkey, version) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const [file, version, config = fileURLToPath(new URL('updater.conf.json', import.meta.url))] = process.argv.slice(2);
+  const [file, version, config = fileURLToPath(new URL('../updater.conf.json', import.meta.url))] = process.argv.slice(2);
   try {
     const {pubkey} = JSON.parse(readFileSync(config, 'utf8')).plugins.updater;
     verifyUpdate(readFileSync(file), readFileSync(`${file}.sig`, 'utf8'), pubkey, version);

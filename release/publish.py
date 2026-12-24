@@ -169,7 +169,7 @@ def verify_linux(work, tag, hashes):
 def manifest(work, tag, config):
     platforms = {}
     for target, name in update_targets(tag).items():
-        run("node", ROOT / "desktop/verify-update.mjs", work / name, version(tag), config)
+        run("node", ROOT / "desktop/package/verify-update.mjs", work / name, version(tag), config)
         platforms[target] = {
             "url": f"https://github.com/{REPO}/releases/download/{tag}/{name}",
             "signature": (work / f"{name}.sig").read_text().strip(),

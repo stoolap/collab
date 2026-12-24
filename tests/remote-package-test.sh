@@ -39,9 +39,10 @@ export PATH="$tmp/bin:$PATH"
 
 # Stands for cargo: a crate from outside compiles only into an empty target,
 # the repository's own crate only when its source is newer than the last build.
-cat >"$tmp/repo/desktop/package-macos.sh" <<'EOF'
+mkdir -p "$tmp/repo/desktop/package"
+cat >"$tmp/repo/desktop/package/package-macos.sh" <<'EOF'
 [ "$(tauri --version)" = 'tauri-cli 2.0.0' ] || exit 1
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/.."
 case $CARGO_HOME in */collab-package-cache/cargo) ;; *) exit 1 ;; esac
 app=target/macos/release/bundle/macos/Collab.app
 [ -e target/dep ] || { echo '   Compiling dep v1.0.0'; touch target/dep; }

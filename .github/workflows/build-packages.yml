@@ -118,7 +118,7 @@ jobs:
         run: |
           test "$(uname -m)" = arm64
           npm install --prefix "$RUNNER_TEMP/bundler" --no-save --package-lock=false @tauri-apps/cli@2.12.6
-          PATH="$RUNNER_TEMP/bundler/node_modules/.bin:$PATH" sh desktop/package-macos.sh --stage
+          PATH="$RUNNER_TEMP/bundler/node_modules/.bin:$PATH" sh desktop/package/package-macos.sh --stage
           tar -czf unsigned-mac-desktop.tar.gz -C desktop/target/macos release/collab-desktop sidecars icon@2x.png
       - uses: actions/upload-artifact@v7
         with:
@@ -144,7 +144,7 @@ jobs:
         run: |
           dest="$PWD/out/collab-desktop-x86_64-unknown-linux-gnu.deb"
           mkdir out
-          sh desktop/package.sh --release "$dest"
+          sh desktop/package/package.sh --release "$dest"
           dpkg-deb --contents "$dest" > contents.txt
           grep -F './usr/share/applications/collab-desktop.desktop' contents.txt
           grep -F './usr/share/icons/hicolor/192x192/apps/collab-desktop.png' contents.txt

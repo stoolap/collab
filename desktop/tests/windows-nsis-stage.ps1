@@ -1,6 +1,6 @@
 # Run with PowerShell on Windows. No signing tools, certificate store or network needed.
 $ErrorActionPreference = 'Stop'
-$desktop = Split-Path -Parent $PSScriptRoot
+$package = Join-Path (Split-Path -Parent $PSScriptRoot) 'package'
 $trial = Join-Path ([IO.Path]::GetTempPath()) ('collab-nsis-' + [guid]::NewGuid())
 $generated = Join-Path $trial 'generated with spaces'
 $stage = Join-Path $trial 'stage elsewhere'
@@ -16,7 +16,7 @@ try {
     }
     $nsi = Join-Path $generated 'installer.nsi'
     $original = @"
-!include "\\?\$desktop\notices.nsh"
+!include "\\?\$package\notices.nsh"
 !include "$generated\English.nsh"
 !define ADDITIONALPLUGINSPATH "$generated\plugins"
 !define MAINBINARYSRCPATH "$($inputs[0])"
@@ -29,7 +29,7 @@ File /a "/oname=notice-icon.png" "$($inputs[3])"
         Generated = $generated; Desktop = $inputs[0]; Cli = $inputs[1]
         Icon = $inputs[2]; NoticeIcon = $inputs[3]; Output = $stage
     }
-    & "$desktop/stage-windows-nsis.ps1" @parameters
+    & "$package/stage-windows-nsis.ps1" @parameters
     $relocated = Get-Content -Raw -LiteralPath (Join-Path $stage 'installer.nsi')
     foreach ($line in '!include "sign-uninstaller.nsh"', '!include "notices.nsh"', '!include "English.nsh"',
         '!define MAINBINARYSRCPATH "collab-desktop.exe"', '!define INSTALLERICON "icon.ico"',
@@ -47,7 +47,7 @@ File /a "/oname=notice-icon.png" "$($inputs[3])"
     $extra = Join-Path $stage 'extra.exe'
     [IO.File]::WriteAllText($extra, '')
     try {
-        & "$desktop/sign-windows-nsis.ps1" -StageDirectory $stage -Hashes $hashes -NsisDirectory $trial
+        & "$package/sign-windows-nsis.ps1" -StageDirectory $stage -Hashes $hashes -NsisDirectory $trial
         throw 'The signer accepted an extra file.'
     } catch {
         if ($_.Exception.Message -ne 'Unexpected files or hashes in the NSIS stage.') { throw }
@@ -55,7 +55,7 @@ File /a "/oname=notice-icon.png" "$($inputs[3])"
     Remove-Item -LiteralPath $extra
     [IO.File]::AppendAllText((Join-Path $stage 'installer.nsi'), '; changed')
     try {
-        & "$desktop/sign-windows-nsis.ps1" -StageDirectory $stage -Hashes $hashes -NsisDirectory $trial
+        & "$package/sign-windows-nsis.ps1" -StageDirectory $stage -Hashes $hashes -NsisDirectory $trial
         throw 'The signer accepted the changed stage.'
     } catch {
         if ($_.Exception.Message -ne 'Unexpected NSIS stage entry: installer.nsi.') { throw }
@@ -66,7 +66,7 @@ File /a "/oname=notice-icon.png" "$($inputs[3])"
         [IO.File]::WriteAllText($stagedNsi, "$relocated`n$line")
         $manifest['installer.nsi'] = (Get-FileHash -LiteralPath $stagedNsi).Hash
         try {
-            & "$desktop/sign-windows-nsis.ps1" -StageDirectory $stage -Hashes (ConvertTo-Json -Compress $manifest) -NsisDirectory $trial
+            & "$package/sign-windows-nsis.ps1" -StageDirectory $stage -Hashes (ConvertTo-Json -Compress $manifest) -NsisDirectory $trial
             throw 'The signer accepted an unexpected NSIS path.'
         } catch {
             if ($_.Exception.Message -ne 'The NSIS program does not match the pinned Tauri template.') { throw }
@@ -76,7 +76,7 @@ File /a "/oname=notice-icon.png" "$($inputs[3])"
     [IO.File]::WriteAllText($nsi, "$original`nFile `"$generated\surprise.dll`"")
     $parameters.Output = Join-Path $trial 'rejected stage'
     try {
-        & "$desktop/stage-windows-nsis.ps1" @parameters
+        & "$package/stage-windows-nsis.ps1" @parameters
         throw 'The stage accepted an unexpected absolute path.'
     } catch {
         if ($_.Exception.Message -ne 'The NSIS stage still contains a path on the build machine.') { throw }

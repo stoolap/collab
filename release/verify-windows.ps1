@@ -5,7 +5,7 @@ param(
     [Parameter(Mandatory)][ValidateSet('x64', 'arm64')][string]$Arch
 )
 $ErrorActionPreference = 'Stop'
-. "$PSScriptRoot/../desktop/windows-authenticode.ps1"
+. "$PSScriptRoot/../desktop/package/windows-authenticode.ps1"
 . "$PSScriptRoot/windows/updater-config.ps1"
 $fingerprint = $env:WINDOWS_SIGNER_SHA256
 if ($fingerprint -notmatch '^[0-9A-Fa-f]{64}$') {

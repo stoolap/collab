@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
-import {verifyUpdate} from '../verify-update.mjs';
+import {verifyUpdate} from '../package/verify-update.mjs';
 
 // The fixture that the Rust updater test verifies with the plugin itself.
 const rust = readFileSync(new URL('../src/update.rs', import.meta.url), 'utf8');

@@ -9,7 +9,8 @@ if ($StageDirectory) {
     if (Test-Path -LiteralPath $StageDirectory) { throw 'The NSIS stage directory must not exist.' }
 }
 
-Push-Location -LiteralPath $PSScriptRoot
+$desktop = Split-Path -Parent $PSScriptRoot
+Push-Location -LiteralPath $desktop
 $previousTarget = $env:CARGO_TARGET_DIR
 $previousPage = $env:COLLAB_WEB_PACKAGE
 try {
@@ -24,7 +25,7 @@ try {
     if ($StageDirectory -and $target -notin 'x86_64-pc-windows-msvc', 'aarch64-pc-windows-msvc') {
         throw 'The release stage supports only Windows x64 and ARM64.'
     }
-    $env:CARGO_TARGET_DIR = Join-Path $PSScriptRoot 'target/windows'
+    $env:CARGO_TARGET_DIR = Join-Path $desktop 'target/windows'
     $messages = & cargo build --release --locked --target $target --bin collab-desktop --features packaged --message-format=json-render-diagnostics |
         ConvertFrom-Json
     if ($LASTEXITCODE -ne 0) { throw 'Could not build the Collab desktop app.' }

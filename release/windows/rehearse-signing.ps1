@@ -1,7 +1,7 @@
 param([Parameter(Mandatory)] [ValidateSet('Prepare', 'Sign')] [string] $Operation)
 
 $ErrorActionPreference = 'Stop'
-. "$PSScriptRoot/../../desktop/windows-authenticode.ps1"
+. "$PSScriptRoot/../../desktop/package/windows-authenticode.ps1"
 . "$PSScriptRoot/simplysign.ps1"
 Assert-SimplySignRunner
 if ($env:GITHUB_REF -cne 'refs/heads/main' -or $env:GITHUB_EVENT_NAME -cne 'workflow_dispatch') {

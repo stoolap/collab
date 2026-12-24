@@ -1,12 +1,12 @@
 #!/bin/sh
 # Check the packages of `package-macos.sh --release` before they enter a release.
 set -eu
-[ "$#" -eq 2 ] || [ "$#" -eq 3 ] || { echo 'Usage: sh desktop/verify-macos.sh VERSION TEAM_ID [UPDATER_CONFIG]' >&2; exit 2; }
+[ "$#" -eq 2 ] || [ "$#" -eq 3 ] || { echo 'Usage: sh desktop/package/verify-macos.sh VERSION TEAM_ID [UPDATER_CONFIG]' >&2; exit 2; }
 fail() { echo "$1" >&2; exit 1; }
 version=${1#v} team=$2
 here=$(cd "$(dirname "$0")" && pwd)
-config=${3:-$here/updater.conf.json}
-bundle="$here/target/macos/release/bundle"
+config=${3:-$here/../updater.conf.json}
+bundle="$here/../target/macos/release/bundle"
 app="$bundle/macos/Collab.app"
 bin="$app/Contents/MacOS"
 work=$(mktemp -d)

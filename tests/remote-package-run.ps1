@@ -44,7 +44,7 @@ try {
     Set-Location (Join-Path $Trial 'src')
     # package-windows.ps1 builds in desktop\target. A junction needs no extra right.
     New-Item -ItemType Junction -Path desktop\target -Target $target | Out-Null
-    $script = [IO.File]::ReadAllText((Join-Path $Trial 'src\desktop\package-windows.ps1'))
+    $script = [IO.File]::ReadAllText((Join-Path $Trial 'src\desktop\package\package-windows.ps1'))
     $tauri = [regex]::Match($script, "-ne 'tauri-cli ([0-9.]+)'").Groups[1].Value
     $found = if (Get-Command tauri -ErrorAction SilentlyContinue) { & tauri --version }
     if ($found -ne "tauri-cli $tauri") {
@@ -54,7 +54,7 @@ try {
     # An older version's installer must not pass for this one's.
     $bundle = 'desktop\target\windows\' + (& rustc --print host-tuple) + '\release\bundle'
     if (Test-Path -LiteralPath $bundle) { Remove-Item -LiteralPath $bundle -Recurse -Force }
-    powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File desktop\package-windows.ps1
+    powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File desktop\package\package-windows.ps1
     if ($LASTEXITCODE) { throw 'Build the package' }
     New-Item -ItemType Directory -Path (Join-Path $Trial 'package') | Out-Null
     Copy-Item -Path "$bundle\nsis\*-setup.exe" -Destination (Join-Path $Trial 'package\Collab-setup.exe')

@@ -1,7 +1,7 @@
 param([switch] $Discover)
 
 $ErrorActionPreference = 'Stop'
-. "$PSScriptRoot/../../desktop/windows-authenticode.ps1"
+. "$PSScriptRoot/../../desktop/package/windows-authenticode.ps1"
 . "$PSScriptRoot/simplysign.ps1"
 . "$PSScriptRoot/totp.ps1"
 Assert-SimplySignRunner

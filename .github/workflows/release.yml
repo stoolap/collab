@@ -216,8 +216,8 @@ jobs:
         run: |
           test "$(uname -m)" = arm64
           export PATH="$RUNNER_TEMP/bundler/node_modules/.bin:$PATH"
-          sh desktop/package-macos.sh --bundle-release
-          sh desktop/verify-macos.sh "$GITHUB_REF_NAME" "$APPLE_TEAM_ID"
+          sh desktop/package/package-macos.sh --bundle-release
+          sh desktop/package/verify-macos.sh "$GITHUB_REF_NAME" "$APPLE_TEAM_ID"
           bundle=desktop/target/macos/release/bundle
           mkdir out
           cp "$bundle/macos/Collab.app.tar.gz" "$bundle/macos/Collab.app.tar.gz.sig" out/
@@ -249,7 +249,7 @@ jobs:
           path: input
       - name: Prepare pinned signing tools without credentials
         run: |
-          ./desktop/prepare-windows-nsis.ps1 -Output "$env:RUNNER_TEMP/nsis"
+          ./desktop/package/prepare-windows-nsis.ps1 -Output "$env:RUNNER_TEMP/nsis"
           ./release/windows/install-simplysign.ps1
       - name: Open the signing session
         run: ./release/windows/connect-simplysign.ps1
@@ -266,7 +266,7 @@ jobs:
           X64_CLI: ${{ needs.build.outputs.windows-x64-cli }}
           ARM64_CLI: ${{ needs.build.outputs.windows-arm64-cli }}
         run: |
-          . ./desktop/windows-authenticode.ps1
+          . ./desktop/package/windows-authenticode.ps1
           $items = @(
             @{ Arch = 'x64'; Target = 'x86_64-pc-windows-msvc'; Stage = $env:X64_STAGE; Cli = $env:X64_CLI }
             @{ Arch = 'arm64'; Target = 'aarch64-pc-windows-msvc'; Stage = $env:ARM64_STAGE; Cli = $env:ARM64_CLI }
@@ -279,7 +279,7 @@ jobs:
             if ($item.Cli -notmatch '^[A-Fa-f0-9]{64}$' -or (Get-FileHash -LiteralPath $exe).Hash -ne $item.Cli) {
               throw 'The standalone CLI does not match the build output.'
             }
-            ./desktop/sign-windows-nsis.ps1 -StageDirectory $stage -Hashes $item.Stage -NsisDirectory "$env:RUNNER_TEMP/nsis/nsis-3.13"
+            ./desktop/package/sign-windows-nsis.ps1 -StageDirectory $stage -Hashes $item.Stage -NsisDirectory "$env:RUNNER_TEMP/nsis/nsis-3.13"
             Sign-ReleaseFile $exe (Get-WindowsSigner)
             Copy-Item -LiteralPath "$stage/nsis-output.exe" -Destination "$stageOutput/$($item.Arch)-setup.exe"
             $distOutput = (New-Item -ItemType Directory -Path "$stageOutput/$($item.Target)").FullName
@@ -365,7 +365,7 @@ jobs:
             $file = "desktop-assets/Collab_${version}_${arch}-setup.exe"
             node $tauri signer sign --app-version $version $file
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            node desktop/verify-update.mjs $file $version desktop/updater.conf.json
+            node desktop/package/verify-update.mjs $file $version desktop/updater.conf.json
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
       - uses: actions/upload-artifact@v7
