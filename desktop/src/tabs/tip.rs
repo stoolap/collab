@@ -12,7 +12,7 @@ use crate::transport::{APP_ORIGIN, is_app};
 
 const LABEL: &str = "tab-tip";
 pub(crate) const PATH: &str = "/tab-tip.html";
-const SHADOW: f64 = if cfg!(windows) { 6.0 } else { 0.0 };
+const SHADOW: f64 = if cfg!(any(windows, target_os = "macos")) { 6.0 } else { 0.0 };
 #[cfg(target_os = "linux")]
 const ENABLED: bool = true;
 #[cfg(windows)]
@@ -145,7 +145,7 @@ fn open(app: &AppHandle, target: &Target) -> tauri::Result<()> {
         number,
         dark: target.dark,
         mac: cfg!(target_os = "macos"),
-        shadow: cfg!(windows),
+        shadow: SHADOW > 0.0,
     };
     show(&parent, target.left, target.width, target.height, &tip)
 }
@@ -204,14 +204,14 @@ fn show(parent: &Window, left: f64, width: f64, height: f64, tip: &Tip<'_>) -> t
         .inner_size(size.width, size.height)
         .min_inner_size(1.0, 1.0)
         .decorations(false)
-        .shadow(cfg!(target_os = "macos"))
+        .shadow(false)
         .resizable(cfg!(target_os = "linux"))
         .skip_taskbar(true)
         .focusable(false)
         .focused(false)
         // On Windows a later show can activate an initially hidden window.
         .visible(cfg!(windows));
-    #[cfg(windows)]
+    #[cfg(not(target_os = "linux"))]
     let builder = builder.transparent(true);
     let window = builder.build()?;
     let builder = WebviewBuilder::new(LABEL, WebviewUrl::App(PATH.trim_start_matches('/').into()))
@@ -225,11 +225,18 @@ fn show(parent: &Window, left: f64, width: f64, height: f64, tip: &Tip<'_>) -> t
                 let _ = page.eval(paint);
             }
         });
-    #[cfg(windows)]
+    #[cfg(not(target_os = "linux"))]
     let builder = builder.transparent(true);
     let result = (|| {
         #[cfg(not(target_os = "linux"))]
         window.set_ignore_cursor_events(true)?;
+        #[cfg(target_os = "linux")]
+        {
+            use gtk::prelude::WidgetExt;
+            window.gtk_window()?.connect_size_allocate(|native, bounds| {
+                native.shape_combine_region(Some(&rounded_region(bounds.width(), bounds.height())));
+            });
+        }
         let page = window.add_child(builder, LogicalPosition::new(0., 0.), size)?;
         page.set_auto_resize(true)?;
         #[cfg(not(windows))]
@@ -243,6 +250,29 @@ fn show(parent: &Window, left: f64, width: f64, height: f64, tip: &Tip<'_>) -> t
         dismiss(app);
     }
     result
+}
+
+/// X11 without a compositor cannot show transparent corners. Clip the window
+/// to the same 8 logical px radius as the CSS, without changing its input shape.
+#[cfg(target_os = "linux")]
+fn rounded_region(width: i32, height: i32) -> gtk::cairo::Region {
+    use gtk::cairo::{RectangleInt, Region};
+
+    let radius = 8.min(width / 2).min(height / 2);
+    let mut strips = Vec::with_capacity((2 * radius + 1) as usize);
+    for y in 0..radius {
+        let dy = 2 * (radius - y) - 1;
+        let inset = (0..radius)
+            .find(|x| {
+                let dx = 2 * (radius - x) - 1;
+                dx * dx + dy * dy <= 4 * radius * radius
+            })
+            .unwrap_or(radius);
+        strips.push(RectangleInt::new(inset, y, width - 2 * inset, 1));
+        strips.push(RectangleInt::new(inset, height - y - 1, width - 2 * inset, 1));
+    }
+    strips.push(RectangleInt::new(0, radius, width, height - 2 * radius));
+    Region::create_rectangles(&strips)
 }
 
 pub(crate) fn dismiss(app: &AppHandle) {
@@ -264,6 +294,22 @@ pub(crate) fn show_for_test(app: &AppHandle, name: &str, (width, height): (f64, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn tab_tip_clips_all_four_corners_at_each_size() {
+        for (width, height) in [(102, 34), (360, 70)] {
+            let region = rounded_region(width, height);
+            for x in [0, width - 1] {
+                assert!(region.contains_point(x, height / 2));
+                for y in [0, height - 1] {
+                    assert!(!region.contains_point(x, y));
+                    assert!(region.contains_point(width / 2, y));
+                }
+            }
+        }
+        assert!(rounded_region(1, 1).contains_point(0, 0));
+    }
 
     #[test]
     fn tab_tip_drops_stale_requests_and_accepts_a_fresh_row() {

@@ -90,6 +90,11 @@ fn the_tab_tip_draws_text_without_joining_the_projects_or_taking_commands() {
         });
         let text = format!("document.getElementById('tip-name')?.textContent === {} && !document.querySelector('.tab-tip b')", serde_json::json!(name));
         page_shows(&tip, "tip-text", &text);
+        assert!(on_main(app, |app| {
+            use gtk::prelude::WidgetExt;
+            app.get_window("tab-tip").unwrap().gtk_window().unwrap().window().unwrap().is_shaped()
+        }));
+        page_shows(&tip, "tip-rounded", "getComputedStyle(document.querySelector('.tab-tip')).borderTopLeftRadius === '8px'");
         tip.eval("Promise.allSettled([window.__TAURI_INTERNALS__.invoke('tab_list'), window.__TAURI_INTERNALS__.invoke('tab_tip', { sequence: 1, target: null })]).then(results => { location.hash = results.every(result => result.status === 'rejected') ? 'denied' : 'accepted'; });").unwrap();
         until(|| tip.url().is_ok_and(|url| url.fragment() == Some("denied")));
         assert_eq!(tabs::pages(app).len(), count);

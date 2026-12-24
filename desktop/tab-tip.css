@@ -3,14 +3,13 @@
 .tab-tip {
   box-sizing: border-box;
   padding: 7px 9px;
-  border: 1px solid var(--theme-line);
+  border: var(--theme-panel-divider);
   border-radius: 8px;
   background: var(--theme-panel);
   color: var(--theme-text);
   font: 12px / 18px var(--theme-sans);
   overflow-wrap: anywhere;
 }
-.tip-window:not([data-shadow]) .tab-tip { border-radius: 0; }
 .tip-window[data-shadow] .tab-tip { box-shadow: var(--theme-elevation-raised); }
 #tabs-tip-probe { position: fixed; inset: 0 auto auto 0; visibility: hidden; pointer-events: none; width: max-content; max-width: min(360px, calc(100vw - 16px)); }
 .tip-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; font-weight: var(--theme-semibold); }
