@@ -95,7 +95,11 @@ export function BackgroundJobs({ node, attrs, children, canAct, emit }: NodeView
       const frame = surface.getBoundingClientRect(), target = anchor.getBoundingClientRect();
       const view = viewport?.getBoundingClientRect() ?? frame;
       const bottom = Math.min(view.bottom, dock?.getBoundingClientRect().top ?? view.bottom);
-      if (target.bottom <= view.top || target.top >= bottom) { change(null); return; }
+      if (target.bottom <= view.top || target.top >= bottom) {
+        // The stream can grow between the scroll event and the resize observer that follows its end.
+        if (!viewport?.hasAttribute("data-following")) change(null);
+        return;
+      }
       const inset = 8;
       card.style.width = `min(var(--theme-background-list-width), ${Math.max(0, frame.width - 2 * inset)}px)`;
       const width = card.getBoundingClientRect().width;

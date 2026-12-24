@@ -208,6 +208,8 @@ async function todayChecks({ base, corpus, shots, kinds, chromium }) {
     return verifyMemberDay(base, browser, corpus, shots);
   }
   if (kinds[0] === "--activity") {
+    const { verifyActivityStream } = await import("./activity-stream-browser.mjs");
+    await verifyActivityStream(base, browser, corpus, shots);
     const { verifyActivity } = await import("./activity-browser.mjs");
     return verifyActivity(base, browser, corpus, shots);
   }
