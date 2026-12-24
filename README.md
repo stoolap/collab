@@ -9,8 +9,7 @@
     <a href="#install">Install</a> •
     <a href="#first-run">First run</a> •
     <a href="#a-task-from-start-to-end">A task from start to end</a> •
-    <a href="#providers-and-sign-in">Providers</a> •
-    <a href="#commands-and-keys">Commands</a> •
+    <a href="#documentation">Documentation</a> •
     <a href="https://github.com/stoolap/collab/releases">Releases</a>
   </p>
 
@@ -54,7 +53,7 @@ In other terminals, the same group shows one line for each event:
 - For Claude Code members: [Claude Code](https://docs.anthropic.com/en/docs/claude-code),
   signed in with `claude auth login`, or `ANTHROPIC_API_KEY` set.
 - For OpenAI members: a ChatGPT sign-in or an OpenAI API key (see
-  [Providers and sign-in](#providers-and-sign-in)).
+  [Providers and sign-in](docs/providers-and-sign-in.md)).
 - For Antigravity members: the [Antigravity CLI (`agy`)](https://antigravity.google/docs/getting-started/?tab=cli#download-and-install)
   on `PATH`, signed in with `agy login`.
 - For Others members: a Chat Completions endpoint with streaming and
@@ -63,7 +62,21 @@ In other terminals, the same group shows one line for each event:
 
 ## Install
 
-Install the latest release into `~/.local/bin`:
+### Desktop app
+
+Look for the desktop package for your system on the [Releases page](https://github.com/stoolap/collab/releases). The app includes a `collab` command as well as the graphical interface.
+
+| System | Install the app | Where the terminal command goes |
+| --- | --- | --- |
+| Linux | Install the Debian package with your package manager. Open **Collab** from the applications menu. | The CLI lives in `/usr/lib/collab-desktop`. The package links `/usr/bin/collab` if that path is free. |
+| macOS | Open the disk image and move **Collab** to `/Applications` or `~/Applications`. | The app can link `~/.local/bin/collab` to its bundled CLI. |
+| Windows | Run the Windows installer. The app needs the Microsoft Edge WebView2 Runtime. | The installer adds the app's `bin` folder, which holds `collab.exe`, to your user PATH. Open a new terminal to use it. |
+
+See [Terminal command](docs/desktop.md#terminal-command) for what happens if you already have a CLI and how to undo the app's terminal setup.
+
+### Standalone CLI
+
+On Linux or macOS, install into `~/.local/bin`:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/stoolap/collab/main/install.sh | sh
@@ -84,15 +97,19 @@ the current shell and the file that keeps it. To build from source, use
 
 ## First run
 
-Start collab in the repository that the group works on:
+**In the desktop app**, choose **Open Folder…** on the start screen and select your project. Later, use **+** to open another local project or [connect to a running group over SSH](docs/desktop.md#connect-over-ssh).
+
+**In a terminal**, start in your project directory:
 
 ```sh
 collab
 ```
 
+In either front end:
+
 1. Choose Claude Code, OpenAI, Antigravity or **Others** (an
    OpenAI-compatible endpoint) in setup.
-2. Follow the [provider's sign-in instructions](#providers-and-sign-in)
+2. Follow the [provider's sign-in instructions](docs/providers-and-sign-in.md)
    if it needs credentials.
 3. Setup makes the first member of the default group the advisor.
    Write your first message to start the advisor. Use `@name` to go
@@ -103,7 +120,8 @@ collab starts in any directory. In a git repository with at least one
 commit, each member gets its own git worktree and its own branch,
 `collab/<name>`. In a directory without git or without a commit, collab
 asks first. Enter creates the repository if it is missing and an empty
-first commit; your files stay out of it. S works in the shared
+first commit; your files stay out of it. If Git needs a name and email
+for that commit, setup asks for them. S works in the shared
 directory: members edit the same files and commit without review. collab
 keeps that choice and does not ask again. Esc exits. When git cannot add
 a member's worktree, that member works in the directory itself.
@@ -116,12 +134,25 @@ for command options.
 
 ## A task from start to end
 
-1. Tell the group what to fix, or add a task yourself with `/task title`.
+1. Tell the group what to fix, for example, “Make an empty search show a hint, and test it.” You can also add a task with `/task title`.
 2. A member claims the task and works on its own branch.
 3. If a tool needs your permission, read its card before you allow or deny it.
 4. Once the checks pass, another member reviews the change, or you review it in **My messages**.
 5. Collab merges the approved change into the local main branch. It does not
    push automatically. You decide when to push.
+
+See [Checks and reviews](docs/roles-and-plans.md#checks-and-reviews) for project checks, review criteria and pull-request delivery.
+
+## Documentation
+
+- [Desktop app](docs/desktop.md) and [browser workspace](docs/browser.md): projects, tabs, SSH and pairing.
+- [Commands and keys](docs/commands-and-keys.md) and [screens and shells](docs/screens-and-shells.md): shortcuts, Tern, other terminals and personal commands.
+- [Roles and plans](docs/roles-and-plans.md): task assignment, reviews and merges.
+- [Providers and sign-in](docs/providers-and-sign-in.md): accounts, models and usage. See also [OpenAI usage data](docs/openai-usage.md).
+- [Member tools](docs/member-tools.md), [MCP servers](docs/mcp-servers.md) and [repository trust](docs/repository-trust.md): what members can use and what needs your approval.
+- [Data and maintenance](docs/data-and-maintenance.md) and [verification notes](docs/verification.md): local storage, checks and what was tested.
+
+See [Releases](https://github.com/stoolap/collab/releases) for changes in each version.
 
 ## Development
 

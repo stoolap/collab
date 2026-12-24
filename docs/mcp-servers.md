@@ -1,4 +1,4 @@
-### MCP servers
+# MCP servers
 
 Add a server for all members from your terminal, outside collab:
 
@@ -117,4 +117,3 @@ settings. Collab does not change those servers or show a card for them.
 Collab checks repository launch files before it starts either kind of
 member. This check does not apply to the servers added here or replace
 approval for personal MCP tools.
-

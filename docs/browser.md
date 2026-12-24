@@ -1,3 +1,42 @@
+# Browser workspace
+
+## Open a group in a browser
+
+In Tern, type `/web` and enter the code shown in the local window. Tern
+and the browser show the same group. One tab can connect at a time. A
+connected tab normally reconnects without a code after a reload or
+`/restart`. Close the tab without stopping the group.
+
+Without Tern, stop the terminal session with `/quit`, then run
+`collab web serve [DIR]`. The conversation continues there. Open the
+address printed in the terminal and enter its code. Press Enter for a
+new code or Ctrl+C to stop the group. The group runs even without a tab.
+You can also start the server without a terminal. If a setup choice needs
+your input, Collab says what you must do before you start it again.
+
+You can also install the group as a desktop web app. Use **Install** in
+Chrome or Edge, or **File → Add to Dock** in Safari on macOS Sonoma or later. The
+app still needs a running group at the same address. A group keeps its port
+across starts. To choose it, add `--port N` to `collab web serve`, or to
+`collab` in Tern, where `/web` opens the page: Collab listens on
+127.0.0.1:N, or stops with an error if the port is in use. Later starts
+keep N. In a terminal without Tern, use `collab web serve --port N`. A new app window may
+ask for a pairing code. If both a tab and the app connect, the last window
+to complete authentication stays connected.
+
+## Work in the browser
+
+- Use the tool rail to open a panel. Pin the rail to keep it open, drag a panel edge to resize it, or choose a light, dark or system theme. Focus outlines and tooltips identify controls when you use the keyboard.
+- The member bar shows who is working, waiting or compacting. Open a member's details from the bar. Double-click a member to open its conversation.
+- Open **Tasks** to see work grouped by state. Select a task to read its criteria, history, plan and review. From that view you can edit, drop or reopen the task. Use the branch history to inspect commits and copy a commit ID, or open changes to read the diff.
+- Open **My messages** to read or search your conversations and pending decisions. Return to the composer without losing the draft. Plans, questions, permissions and polls have distinct cards. Press Ctrl+X to deny a permission; in a text field it still cuts selected text.
+- The composer grows as you type, offers suggestions and lets you undo and redo edits. The stream does not jump to the newest message while you are reading older work. Open supported local images from Markdown links and copy code from code blocks.
+- Open **Work Tape** to follow task stages and member steps. Load details for a time range or return to the live edge. The stream also shows commands, file changes, decision waits and turn receipts. Open a background job to see its owner, status and output. For costs and team activity, see [Usage](providers-and-sign-in.md#usage).
+
+When the page reconnects, it can return to the previous view and reading position. Text typed while the page is disconnected is not sent.
+
+## What pairing allows
+
 The paired browser has the full authority of the group, including the power
 to read and write project files and to approve tools. The server listens only on loopback and checks the origin.
 The code works once and expires in two minutes. It is not in the address,
@@ -6,6 +45,8 @@ browser key to member commands, their environment, or logs. The local
 endpoint keeps unrelated websites, remote machines and other local users
 out; it does **not** protect against a program running as you that
 deliberately targets Collab or the browser.
+
+## Browser package
 
 Release binaries include the browser page on Linux, macOS, and Windows.
 They do not need Node.js or read the page from disk. The release archives
@@ -25,7 +66,7 @@ Collab keeps serving the last working page. Rust test source changes also
 count as Rust input changes. After a pull outside Collab, run `/web` again
 for a compatible update, or rebuild and restart for an incompatible one.
 
-#### Use an HTTPS reverse proxy
+## Use an HTTPS reverse proxy
 
 Collab accepts only local browser requests by default. To allow one HTTPS
 origin, start with `collab web serve [DIR] --allow-origin https://collab.example:8443`.
@@ -55,6 +96,8 @@ location / {
 }
 ```
 
+## Forward a remote port
+
 Without the app, or for an older Collab on the host, forward the printed
 port to **127.0.0.1 only** on your own computer. For example, if the port is
 48123:
@@ -68,27 +111,3 @@ restore the forward, and request a new code before reconnecting. Do not
 expose the port on a public or shared interface. The handshake does not
 protect against a program that takes over the forwarded port and relays
 live traffic.
-
-### Open a group in a browser
-
-In Tern, type `/web` and enter the code shown in the local window. Tern
-and the browser show the same group. One tab can connect at a time. A
-connected tab normally reconnects without a code after a reload or
-`/restart`. Close the tab without stopping the group. Double-click a member
-in the top bar to show only that member; do it again to show the group.
-
-Without Tern, stop the terminal session with `/quit`, then run
-`collab web serve [DIR]`. The conversation continues there. Open the
-address printed in the terminal and enter its code. Press Enter for a
-new code or Ctrl+C to stop the group. The group runs even without a tab.
-
-You can also install the group as a desktop web app. Use **Install** in
-Chrome or Edge, or **File → Add to Dock** in Safari on macOS Sonoma or later. The
-app still needs a running group at the same address. A group keeps its port
-across starts. To choose it, add `--port N` to `collab web serve`, or to
-`collab` in Tern, where `/web` opens the page: Collab listens on
-127.0.0.1:N, or stops with an error if the port is in use. Later starts
-keep N. In a terminal without Tern, use `collab web serve --port N`. A new app window may
-ask for a pairing code. If both a tab and the app connect, the last window
-to complete authentication stays connected.
-

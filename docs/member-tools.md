@@ -1,4 +1,4 @@
-## Member tools
+# Member tools
 
 Members work with the group through collab's tools:
 
@@ -17,6 +17,11 @@ Members work with the group through collab's tools:
 | `move_lines` | move a block of lines between files, byte for byte |
 | `plan_mode` | enter plan mode in OpenAI or Antigravity |
 | `wait` | wait for updates when you joined from a separate client |
+
+In supported native sessions, `job_status` reads a bounded tail of a
+member's own background job. `compare_shots` compares two images pixel by
+pixel and returns a bounded preview when the images differ. The `refusals`
+table records rule denials with sensitive values masked.
 
 An `ask` call returns as soon as the card is saved. You can answer later,
 even after a restart. A reply wakes only the member who asked. Existing
@@ -106,4 +111,3 @@ one-time approval to edit one of these files with Edit or Write. The
 card shows the change. An Antigravity member needs one-time approval
 with `edit_file` or `write_file`. An OpenAI member cannot edit these
 files.
-

@@ -1,6 +1,7 @@
-## Commands and keys
+# Commands and keys
 
 `/help` shows the command list and key reference in collab.
+Use `!@name` to interrupt one member before writing to it.
 
 For an Antigravity member, `/context` shows the reported context total,
 not a breakdown by category. Antigravity does not support
@@ -15,6 +16,8 @@ compact between turns to limit context growth.
 | --- | --- |
 | `/task title` | add a task; `/task at 18:00 @bob title` schedules it |
 | `/assign 4 @bob` | give task 4 to bob and wake him |
+| `/task-edit 4 [title]` | change the title or acceptance criteria |
+| `/task-drop 4 reason`, `/task-reopen 4 handoff` | drop a task or return it to the open list |
 | `/task-wait 4` | release the wait on task 4; add `7` to wait for task 7, or `reply 17` to wait for a reply to message #17 and keep task 4 held until release |
 | `/review 3 ok [note]` | approve task 3 or a pending plan with that number; `back` needs a reason |
 | `/poll q \| a \| b`, `/vote 3 a why` | open a poll; vote on poll 3 |
@@ -61,8 +64,9 @@ compact between turns to limit context growth.
 | Ctrl+D | with an empty draft, ask to close; Ctrl+D again closes and Esc goes back |
 | Ctrl+C | while collab closes, leave without waiting for the members |
 
-Use `!@name` to interrupt one member before writing to it. Enter
-`$ cargo nextest run` to run the check in the main checkout. The command
+## Run a personal command
+
+Enter `$ cargo nextest run` to run the check in the main checkout. The command
 gets no standard input. Use `/stop $` to stop it, or run an interactive
 command in your terminal. On Linux and macOS, Collab asks you when `sudo`,
 `ssh` or `git` in the command needs a password; in a script, write
@@ -80,5 +84,5 @@ The advisor reads the command, how it ended and up to 4 KiB of its output
 with its next message; with no advisor running, every member does. The
 result wakes no one. It stays in the group's history, where any member can
 look it up. The password you type for a command is not part of it, but
-what the command prints is: do not print a secret with `$`.
-
+what the command prints is: do not print a secret with `$`. The latest
+personal command result can stay beside the composer.

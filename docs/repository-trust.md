@@ -1,4 +1,4 @@
-### Repository trust
+# Repository trust
 
 At startup, Collab asks whether to trust unreviewed launch files it finds
 in the repository, existing member worktrees, or relevant directories
@@ -42,7 +42,10 @@ This check is not a sandbox. It does not pin scripts called by launch files
 or prevent changes between Collab's check and the provider's read. A new
 prompt after a change is a warning, not a guarantee about what will run.
 
+Separately, member shell rules distinguish read-only operations from writes
+more precisely. Repository trust does not grant permission for a member's
+shell command.
+
 Older collab releases did not check these launch files. The recorded
 tests verified process startup, not permission to call an individual
 MCP tool.
-

@@ -1,4 +1,4 @@
-## Screens and shells
+# Screens and shells
 
 Type `/skill-name` to use a member's skill.
 
@@ -99,10 +99,10 @@ For several steps under one lock, use `collab lock build -- sh -c 'cargo fmt --c
 `collab serve` runs the group without a screen and starts no members;
 each MCP client joins with `collab mcp --as NAME`.
 
-### Follow a turn
+## Follow a turn
 
 - The turn receipt shows elapsed time and, when known, tokens and cost.
-  The [Usage section](#providers-and-sign-in) explains what the cost covers.
+  [Usage](providers-and-sign-in.md#usage) explains what the cost covers.
 - After 20 seconds without progress, the member line shows what collab
   knows. An OpenAI retry can show the reason and a countdown. Other
   providers can show a general wait message. Work may still be running.
@@ -112,4 +112,3 @@ each MCP client joins with `collab mcp --as NAME`.
   if the label is shorter. A member's suggestion disappears when you
   write to that member or it starts a new turn. In Tern, the × button on
   a suggestion removes it and leaves the draft as it is.
-

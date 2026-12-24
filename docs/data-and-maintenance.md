@@ -1,4 +1,4 @@
-## Data and maintenance
+# Data and maintenance
 
 collab keeps each project's data in `~/.collab/<project>/<id>/`
 (`%USERPROFILE%\.collab` on Windows). A [Stoolap](https://github.com/stoolap/stoolap)
@@ -20,7 +20,7 @@ tasks. When a Claude Code member resumes, collab removes duplicate
 launch settings from the session environment files it manages. If a
 shell launch still fails with `E2BIG`, collab shows a notice.
 `collab retention` shows old OpenAI data that it can remove from a
-stopped group; only `--apply` removes it ([docs](docs/openai-usage.md)).
+stopped group; only `--apply` removes it ([OpenAI usage data](openai-usage.md)).
 
 Each member gets a scratch directory for each task it claims, for files
 it can make again (builds, logs):
@@ -64,7 +64,9 @@ or one over 10 GB. If `build-dir` cannot be used, builds stay in the
 data directory and `collab doctor` says why; it also lists the old
 builds in the data directory, which collab does not delete for you.
 
-An installed collab updates itself every hour and offers a restart.
+## Standalone CLI updates and diagnostics
+
+An installed standalone CLI checks for updates every hour and offers a restart.
 `collab update` updates at once, and `COLLAB_NO_UPDATE=1` stops the
 automatic update. `collab doctor` checks what collab needs in a
 directory and gives the fix for each missing item. In a saved group it
@@ -72,4 +74,3 @@ gives a line for each member: `ready`, `cannot start` or `cannot tell`.
 `ready` reads local state only; it does not check the key, the quota or
 the endpoint over the network. Its last line names the members that
 cannot start, or counts the warnings above it.
-

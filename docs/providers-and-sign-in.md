@@ -1,4 +1,4 @@
-## Providers and sign-in
+# Providers and sign-in
 
 Choose Claude Code, OpenAI, Antigravity or your own Chat Completions endpoint. collab does not recommend a
 provider. One group can mix providers. Setup starts three members on the
@@ -10,6 +10,8 @@ default model or the first listed model if there is no default. Later,
 `/spawn name MODEL` adds a member on that model.
 
 **Claude Code.** collab starts Claude Code (`claude -p`) for each member.
+Local setup can offer to install Claude Code when it is missing. Local
+Claude Code and Antigravity setup show sign-in instructions when needed.
 Claude Code uses its own sign-in: a Claude subscription, a Console
 account or `ANTHROPIC_API_KEY`. collab finds which one it uses and shows
 it in Usage.
@@ -71,7 +73,7 @@ Antigravity can allow some writes in its own worktree and temporary
 directories without asking. The hook is not a sandbox. With a broken
 hook, file edits and MCP calls have not been verified.
 Live Antigravity model switching was not verified. See the
-[verification notes](docs/verification.md) for the scope of the tests.
+[verification notes](verification.md) for the scope of the tests.
 
 **Others.** Use `/login others` to add a Chat Completions endpoint. Collab
 uses streaming and tool calls. Model quality depends on the model you
@@ -102,7 +104,9 @@ refuses a mode that the member's model does not have, and it never changes
 the model for one. On a Claude plan, fast turns use usage credits, not the
 plan.
 
-**Usage.** `/usage` separates USD reported by active providers from
+## Usage
+
+`/usage` separates USD reported by active providers from
 recorded tokens for members without a dollar report. Reported USD is an
 API-equivalent estimate, not a bill, and the USD total covers only the
 members that report it. Historical dollar charts are also partial. Each
@@ -121,8 +125,11 @@ The total excludes older turns with no provider and turns on another
 provider. Usage does not estimate dollars for Antigravity. For Others
 members, Usage shows tokens, not a cost. The context
 chart shows members from all providers on one axis.
-[docs/openai-usage.md](docs/openai-usage.md) explains the OpenAI request data.
+[OpenAI usage data](openai-usage.md) explains the OpenAI request data.
 
 The **Activity** calendar shows recorded member turns by local day.
 It shows as many recent weeks as fit in the panel.
 
+In the browser workspace, open **Performance** in Usage to see team work
+and usage over a selected period. Use the context chart controls to filter
+members and read the values at a point in the chart.

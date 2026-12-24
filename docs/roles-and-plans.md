@@ -1,4 +1,4 @@
-## Roles and plans
+# Roles and plans
 
 A member can have a role. Set it with `/role @name writer`, or with `r`
 in the Members window:
@@ -34,7 +34,7 @@ a member changes a wire format, stored data or a prompt.
 `/keep 12` keeps message 12 as a standing decision. Each member reads it
 from its next start.
 
-### Checks and reviews
+## Checks and reviews
 
 1. **Task.** You or a member adds a task to the board (`/task title`, or
    the `task` tool). A task can have accept criteria. An accept line
@@ -48,7 +48,7 @@ from its next start.
 3. **Work.** The member edits its worktree and commits on its branch.
    Before it hands in the task, it rebases its branch on the main branch.
 4. **Done.** The member calls `done` with a note. collab runs the
-   [project check](#data-and-maintenance) and the task's `$ command` lines
+   [project check](data-and-maintenance.md) and the task's `$ command` lines
    on that commit in a separate worktree. If a
    check fails, the task goes back to the owner with the output. A new
    project has no check: put the project's check command in the `check`
@@ -111,4 +111,3 @@ When a task finishes, its card shows what it cost. collab compares a
 held task only with finished tasks paid the same way (plan or API). When
 at least five such tasks have a cost and the task costs more than three
 times their median, collab tells its owner to start nothing new on it.
-

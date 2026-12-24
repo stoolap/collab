@@ -1,20 +1,12 @@
-The desktop app also opens such an address in a tab. On the start screen,
-select **Open Address…** and enter `http://127.0.0.1:48123` or the group's
-HTTPS address. Then enter the code from the terminal of the group. The
-address stays under **Saved addresses**. **Remove** deletes only that entry.
-Closing the tab does not stop the group.
+# Desktop app
 
-- For an address, the app does not start the SSH forward. Keep `ssh` running.
-- Each opened tab needs a new code. The app saves the address, but not
-  the code or the key.
-- An HTTPS address that redirects to a sign-in page on another site does not
-  open. Use a browser for it.
-- To get system notifications from the group, turn on the bell of its page.
-  The app shows them while the tab is not in front, with the address as
-  their title. If none come, allow Collab in the notification settings of
-  your system: the page cannot tell that they are off there.
-- If a file in the tab has unsaved changes, the app asks before the tab
-  closes and before it quits.
+## Open a project
+
+On the **Your projects** screen, choose a recent project or select **Open Folder…**. If the folder is new to Collab, set up the group in its project tab. Use **Help** for the README or **What's New** for the release notes.
+
+Each local project runs separately. You can stop or restart one project without quitting the app. Collab saves the window's position and size, not the open tabs or their order. On macOS, use the application menu or menu bar to reach the app. On Linux, **Quit Collab** is available on the projects screen.
+
+## Tabs
 
 The desktop app has one window with a tab for each open project and remote
 group. **+** opens the start screen in its own tab. When you close the tab
@@ -25,7 +17,7 @@ move it along the row. If the tabs do not fit, the button at the end of the
 row opens a list of all projects. The arrow at the start of the row hides the
 tabs, and the same arrow in the page shows them again. Address and SSH tabs
 show the working dot, and can hide the row, only if the remote group runs
-Collab 0.9.0 or later.
+Collab 0.9.0 or later. A hover tip identifies the tab and can show its shortcut or state. Wayland uses a web tooltip rather than a native one.
 
 | Tab shortcut | macOS | Windows and Linux |
 |---|---|---|
@@ -38,6 +30,10 @@ Collab 0.9.0 or later.
 
 The app keeps these keys: in the desktop app, Ctrl+W does not delete a word
 as it does in a terminal.
+
+Drop files into the composer on macOS or Windows. On Linux, paste them instead. The Linux editor supports dead keys and input methods. On macOS and X11, right-click selected text for the native selection menu.
+
+## Connect over SSH
 
 The desktop app connects to a group on a remote host by itself. The host
 needs Collab 0.9.0 or later and a running group, for example from
@@ -70,3 +66,39 @@ the list of the start screen. **Remove** deletes only that entry.
   `DisableForwarding yes`, a `PermitOpen` limit, and `restrict` or
   `no-port-forwarding` on your key.
 
+## Open a group by address
+
+The desktop app can also open a running group's address in a tab. On the start screen,
+select **Open Address…** and enter `http://127.0.0.1:48123` or the group's
+HTTPS address. Then enter the code from the terminal of the group. The
+address stays under **Saved addresses**. **Remove** deletes only that entry.
+Closing the tab does not stop the group.
+
+- For an address, the app does not start the SSH forward. Keep `ssh` running.
+- Each opened tab needs a new code. The app saves the address, but not
+  the code or the key.
+- An HTTPS address that redirects to a sign-in page on another site does not
+  open. Use a browser for it.
+- To get system notifications from the group, turn on the bell of its page.
+  The app shows them while the tab is not in front, with the address as
+  their title. If none come, allow Collab in the notification settings of
+  your system: the page cannot tell that they are off there.
+- If a file in the tab has unsaved changes, the app asks before the tab
+  closes and before it quits.
+
+If the group is on another host and you use [manual SSH forwarding](browser.md#forward-a-remote-port), keep that forward running. A paired tab has the [full authority of the group](browser.md#what-pairing-allows).
+
+## Terminal command
+
+- **Linux:** The Debian package links `/usr/bin/collab` if the path is free. If an earlier `install.sh` CLI in `~/.local/bin` takes precedence, the app can link that path to the bundled CLI instead.
+- **macOS:** Run the app from `/Applications` or `~/Applications` to set up `~/.local/bin/collab`. If needed, the app adds a marked PATH line to your zsh, bash or fish settings. An app outside those folders asks you to move it and makes no changes.
+- **Windows:** The installer adds the bundled `bin` directory to the user's PATH. The app itself does not change your terminal command.
+
+On Linux and macOS, a replaced Collab CLI stays next to the link as `collab.before-desktop`. The app leaves a newer CLI, an unrelated file or a custom link alone. Open **Terminal command…** from the start screen to see what was set up. Choose **Undo** before removing an app that changed your terminal command. The packaged CLI does not run the standalone CLI updater.
+
+## Project data
+
+Opening a project in the app or with `collab` uses the same saved group.
+Stop the project in one front end before opening it in the other. The data
+stays in `~/.collab` on Linux and macOS and `%USERPROFILE%\.collab` on Windows.
+See [Data and maintenance](data-and-maintenance.md) for the storage layout.
