@@ -23,7 +23,13 @@ while [ $i -le 1203 ]; do
   printf '        PASS [   0.%03ds] (%d/1971) collab tests::case_%d\\n' $((i % 1000)) $i $i
   i=$((i + 1))
 done
-sleep 600
+# The shot runner removes this temporary directory when the scene closes.
+# Keep the original time limit in case the runner cannot clean up.
+i=0
+while [ -d "${0%/*}" ] && [ "$i" -lt 600 ]; do
+  sleep 1
+  i=$((i + 1))
+done
 """
     )
 os.chmod(os.path.join(BIN, "cargo"), 0o755)
