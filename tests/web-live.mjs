@@ -1100,7 +1100,7 @@ async function manualUpdates(baseline, live) {
   await until("headless conversation before a failed restart", () => has("Web smoke: worked without a tab."));
   // A done card's picture loads under the page's own CSP.
   execFileSync("sh", [join(fixtures, "mcp.sh"), "cam", "task", '{"title":"Delivery picture"}', "claim", '{"id":1}',
-    "done", JSON.stringify({ id: 1, note: "The screen after the change", no_commit: true, shot: join(source, "assets", "screens", "tern-light.png") })],
+    "done", JSON.stringify({ id: 1, note: "The screen after the change", no_commit: true, shot: join(source, "assets", "screens", "terminal-light.png") })],
   { cwd: repo, env: { ...env, COLLAB: collab }, timeout: 70000, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   const picture = `${root}?.querySelector('[data-role="collab.shot"] img')`;
   await until("the delivery picture loads", () => dom(`(() => { const img = ${picture}; img?.scrollIntoView({ block: "center" });

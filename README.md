@@ -32,13 +32,16 @@ collab is for developers who want several agents on one project, with
 review and a record of each decision. One group can mix Claude Code,
 OpenAI, Antigravity and models from OpenAI-compatible endpoints.
 
-In the [Tern](https://github.com/stencil-hq/tern-sdk) terminal, the stream is a chat:
+The [desktop app](docs/desktop.md) shows the conversation, members and
+permission requests, with a tab for each project you open:
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/screens/tern-dark.png">
-  <img alt="Tern shows a file-read group, a permission card and the My messages panel" src="assets/screens/tern-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screens/desktop-dark.png">
+  <img alt="Collab desktop with two project tabs, a user message, a member reading a file and a tool permission request" src="assets/screens/desktop-light.png">
 </picture>
 
+The conversation is also available in a [browser tab](docs/screens-and-shells.md)
+and in the [Tern](https://github.com/stencil-hq/tern-sdk) terminal.
 In other terminals, the same group shows one line for each event:
 
 <picture>
