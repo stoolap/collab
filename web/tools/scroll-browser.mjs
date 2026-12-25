@@ -1235,17 +1235,28 @@ export async function verifyScrolling({ evaluate, send, shots, capture }) {
     await wheel(-400);
     await preserves("wheel");
     if (shots) await capture("following-while-reading");
-    // A frame can commit between the native arrival at the bottom and the scroll handler.
-    await evaluate(`followView.addEventListener('scroll', function atBottom(e) {
-      if (!e.isTrusted || followView.scrollHeight - followView.clientHeight - followView.scrollTop > 2) return;
-      followView.removeEventListener('scroll', atBottom, true);
-      window.kind.accept({dir:'out',verb:'f',body:{sf:'follow',s:++window.followSeq,ops:${JSON.stringify([
-        ["text", "row99", "append", "\nResumed by wheel".repeat(8)], ["focus", "draft"],
-      ])}}});
-    }, true)`);
-    await evaluate(`window.followStream = setInterval(() => window.kind.accept({dir:'out',verb:'f',body:{sf:'follow',s:++window.followSeq,ops:[['text','row99','append','\\nLive line']]}}), 30); window.followSeq = ${s};`);
+    // Grow the frame after Chromium reaches the old end, but before the reader handles the arrival.
+    await evaluate(`(() => {
+      window.followSeq = ${s};
+      const view = followView;
+      const root = view.getRootNode();
+      const listeners = new AbortController();
+      const grow = e => {
+        if (!e.isTrusted || !e.composedPath().includes(view) || e.type === 'scroll' && e.target !== view ||
+          view.scrollHeight - view.clientHeight - view.scrollTop > 2) return;
+        listeners.abort();
+        window.kind.accept({dir:'out',verb:'f',body:{sf:'follow',s:++window.followSeq,ops:${JSON.stringify([
+          ["text", "row99", "append", "\nResumed by wheel".repeat(8)], ["focus", "draft"],
+        ])}}}, true);
+        window.followStream = setInterval(() => window.kind.accept({dir:'out',verb:'f',body:{sf:'follow',
+          s:++window.followSeq,ops:[['text','row99','append','\\nLive line']]}}), 30);
+      };
+      for (const type of ['wheel', 'scroll']) root.addEventListener(type, grow, {capture:true, signal:listeners.signal});
+    })()`);
     await wheel(10000);
-    s = await evaluate("clearInterval(window.followStream); window.followSeq");
+    const afterGrowth = await evaluate("clearInterval(window.followStream); window.followSeq");
+    assert.ok(afterGrowth > s + 1, "the arrival must race a frame and the stream must grow again");
+    s = afterGrowth;
     const arrivalGap = await gap();
     assert.ok(selectionGap <= 2 && arrivalGap <= 2,
       `selection and first wheel arrival at 30 ms must follow: ${selectionGap}, ${arrivalGap} px from the end`);

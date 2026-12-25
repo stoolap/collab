@@ -272,6 +272,7 @@ export function SurfaceView({ store, scope, app, version, dark, fold, reveal, re
     describe(el);
   }, [store]);
   const lastTop = useRef(0);
+  const lastEnd = useRef(0);
   const motion = useRef<ScrollMotion>(null);
   const updateJump = useCallback((view: HTMLElement, gap: number, resized = false) => {
     const button = jump.current;
@@ -302,7 +303,7 @@ export function SurfaceView({ store, scope, app, version, dark, fold, reveal, re
     motion.current?.cancel(false);
     view.toggleAttribute("data-following", true);
     view.scrollTop = view.scrollHeight;
-    lastTop.current = view.scrollTop;
+    lastTop.current = lastEnd.current = view.scrollTop;
     updateJump(view, 0);
   }, [updateJump]);
   const wheelFollow = useCallback((view: HTMLElement, towardEnd: boolean) => {
@@ -322,11 +323,12 @@ export function SurfaceView({ store, scope, app, version, dark, fold, reveal, re
     if ((view.getRootNode() as ShadowRoot).activeElement === button) view.focus({ preventScroll: true });
     startScrollJump(view, motion, end => {
       view.setAttribute("data-following", "");
-      lastTop.current = end;
+      lastTop.current = lastEnd.current = end;
       updateJump(view, 0);
     }, () => {
       lastTop.current = view.scrollTop;
-      updateJump(view, view.scrollHeight - view.clientHeight - lastTop.current);
+      lastEnd.current = Math.max(0, view.scrollHeight - view.clientHeight);
+      updateJump(view, lastEnd.current - lastTop.current);
     });
   };
   const reading = reader && mode === "inline";
@@ -368,7 +370,10 @@ export function SurfaceView({ store, scope, app, version, dark, fold, reveal, re
       }
       if (motion.current) motion.current.height = view.clientHeight;
       else if (view.hasAttribute("data-following")) followEnd();
-      else updateJump(view, view.scrollHeight - view.clientHeight - view.scrollTop, true);
+      else {
+        lastEnd.current = Math.max(0, view.scrollHeight - view.clientHeight);
+        updateJump(view, lastEnd.current - view.scrollTop, true);
+      }
     });
     observer.observe(content, { box: "border-box" });
     observer.observe(view);
@@ -428,7 +433,8 @@ export function SurfaceView({ store, scope, app, version, dark, fold, reveal, re
     const top = view.scrollTop;
     const following = view.hasAttribute("data-following");
     if (e.nativeEvent.isTrusted && following && top === lastTop.current) return;
-    const end = Math.max(0, view.scrollHeight - view.clientHeight);
+    const previousEnd = lastEnd.current;
+    const end = lastEnd.current = Math.max(0, view.scrollHeight - view.clientHeight);
     if (!e.nativeEvent.isTrusted) {
       // Explicit scroll, reveal and position restoration report the position immediately.
       lastTop.current = top;
@@ -444,8 +450,8 @@ export function SurfaceView({ store, scope, app, version, dark, fold, reveal, re
       if (up <= followSlop) return;
       lastTop.current = top;
       view.removeAttribute("data-following");
-    } else if (top > lastTop.current && end - top <= 2 && userScroll.current?.(e.nativeEvent, true)) {
-      // Check the current end before another scroll handler can add content.
+    } else if (top > lastTop.current && Math.min(previousEnd, end) - top <= 2 && userScroll.current?.(e.nativeEvent, true)) {
+      // Content can grow after a native scroll reaches the last observed end.
       followEnd();
       return;
     } else {
