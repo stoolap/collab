@@ -139,7 +139,8 @@ export async function verifyPickerPreviews({ capture, corpus, evaluate, send, sh
     const preview = get('.cb-picker-pv'), pv = preview && box(preview), bar = get('.cb-picker-bar');
     const button = bar?.checkVisibility() ? bar.querySelector('.cb-picker-btn') : undefined;
     const notice = get('.cb-picker-notice');
-    return { sheet: [sheet.left, sheet.top, sheet.right, sheet.bottom], sub: get('.cb-picker-title .sub')?.textContent,
+    return { sheet: [sheet.left, sheet.top, sheet.right, sheet.bottom], head: box(get('.cb-picker-head')).top,
+      bar: bar?.checkVisibility() ? box(bar).bottom : undefined, sub: get('.cb-picker-title .sub')?.textContent,
       count: get('.cb-picker-count')?.checkVisibility() ? get('.cb-picker-count').textContent : undefined,
       titleCut:[...root.querySelectorAll('.cb-picker-title > *')].some(el => el.scrollWidth > el.clientWidth),
       rows: [...root.querySelectorAll('.cb-picker-row')].filter(el => box(el).top >= list.top - 1 && box(el).bottom <= list.bottom + 1).length,
@@ -168,6 +169,20 @@ export async function verifyPickerPreviews({ capture, corpus, evaluate, send, sh
     const wide = await read();
     assert.ok(!wide.button && !wide.titleCut, `${scene} at 1100 px: ${JSON.stringify(wide)}`);
   }
+  // Each picker opens at the same height, and its head and action bar stay in a small window.
+  for (const [width, height] of [[1000, 700], [1000, 600], [390, 844], [390, 700]])
+    for (const scene of ["members", "context", "copy", "rewind", "sessions", "model", "effort", "assign"]) {
+      await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+      const small = ["model", "effort", "assign"].includes(scene);
+      for (const dark of small && shots && height !== 600 ? [true, false] : [false]) {
+        await draw(scene, dark);
+        if (small && shots) await capture(`picker-${scene}-${width}x${height}-${dark ? "dark" : "light"}`);
+      }
+      const got = await read(), where = `${scene} at ${width}x${height}: ${JSON.stringify(got)}`;
+      assert.ok(got.sheet[1] === 28 && got.head >= 28 && got.sheet[3] <= height - 28 && got.rows >= 1, where);
+      assert.ok(got.bar === undefined || got.bar <= got.sheet[3], where);
+      if (small) assert.ok(got.sheet[3] - got.sheet[1] <= 540, where);
+    }
   for (const [scene, sentence] of [["copy-empty", "Nothing to copy yet"], ["sessions-empty", "No sessions yet"]]) {
     await draw(scene);
     const got = await read(), where = `${scene}: ${JSON.stringify(got)}`;

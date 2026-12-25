@@ -1281,9 +1281,13 @@ fn tool_row_cost() {
 }
 
 /// The web page's own surface is inline (`web_screen.rs`): its Reader draws only that.
-/// The pickers whose preview, notice or empty state the browser checks, each
-/// with a text of its recording.
-const PICKERS: [(&str, &str); 8] = [
+/// The pickers whose place, preview, notice or empty state the browser checks,
+/// each with a text of its recording.
+const PICKERS: [(&str, &str); 12] = [
+    ("model", "Model · @cedar"),
+    ("effort", "Effort · @cedar"),
+    ("assign", "Assign task"),
+    ("sessions", "layer.sessions"),
     ("members", "collab.effort-step"),
     ("context", "Memory files"),
     ("rewind", "Keep the saved report"),
@@ -1299,6 +1303,19 @@ fn picker_scene(name: &str) -> App {
     let mut app = App::offline(&["cedar", "finch", "moss", "birch", "alder"]);
     app.surface.browser = true;
     let panel = match name.trim_start_matches("browser-picker-") {
+        "model" => Panel::Model(0),
+        "effort" => Panel::Effort(0),
+        "assign" => {
+            use super::super::web_tasks::Action;
+            app.submit("/task Read the summary");
+            app.on_msg(Msg::WebTask(Action::Detail(1)));
+            app.on_msg(Msg::WebTask(Action::Assign(1)));
+            Panel::Tasks
+        }
+        "sessions" => {
+            app.session_pick = Some(crate::app::claude_sessions::tests::made_up());
+            Panel::Sessions
+        }
         "members" => Panel::Members,
         "context" => {
             app.agents[0].status = Status::Idle;

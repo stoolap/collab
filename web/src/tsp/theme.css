@@ -90,7 +90,6 @@
   --theme-radius-round: 999px;
   --theme-overlay-start: 40px;
   --theme-picker-top: 28px;
-  --theme-picker-dialog-top: 72px;
   --theme-picker-scope-menu-top: 48px;
   --theme-picker-caret-width: 1.5px;
   --theme-picker-search-height: calc(var(--theme-ui-line) + 2 * var(--theme-space-12));
