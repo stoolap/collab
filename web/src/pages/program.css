@@ -213,10 +213,14 @@
 .cb-st-row .cb-connection-slot { height: 28px; }
 .cb-connection-slot > button {
   width: 100%; height: 100%; display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--theme-radius-small);
+}
+.cb-rail .cb-connection-row { font: inherit; }
+.cb-connection-slot > button, .cb-rail .cb-rail-item.cb-connection-row {
   color: var(--theme-warning); background: color-mix(in srgb, currentColor 10%, transparent); cursor: pointer;
 }
-.cb-connection-slot:is([data-level="very-slow"], [data-level="lost"]) > button { color: var(--theme-error); }
-.cb-connection-slot > button:hover { background: color-mix(in srgb, currentColor 16%, transparent); }
+.cb-connection-slot:is([data-level="very-slow"], [data-level="lost"]) > button,
+.cb-rail .cb-rail-item.cb-connection-row:is([data-level="very-slow"], [data-level="lost"]) { color: var(--theme-error); }
+.cb-connection-slot > button:hover, .cb-rail .cb-rail-item.cb-connection-row:hover { background: color-mix(in srgb, currentColor 16%, transparent); }
 .cb-connection-slot > button:focus-visible { outline-offset: -2px; }
 
 .cb-overlay.sz-full:is([data-role^="collab.view.review."], [data-role="collab.view.overlay.tape"], [data-id="layer.diff"], [data-id="layer.branch-screen"]) > .cb-ov-card {

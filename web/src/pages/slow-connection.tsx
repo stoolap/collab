@@ -5,14 +5,16 @@ import { placeFlowCard } from "./flow-card";
 import type { LinkQuality } from "./link-quality";
 
 export function connectionSwitch(quality: LinkQuality, activate: () => void) {
-  return function ConnectionSwitch() {
+  return function ConnectionSwitch({ compact = false }: { compact?: boolean }) {
     const { level, ms } = useSyncExternalStore(quality.subscribe, quality.snapshot);
     const label = level === "lost" ? "Connection lost" : `${level === "very-slow" ? "Very slow" : "Slow"} connection · ${ms} ms`;
-    return <span className="cb-connection-slot" data-level={level}>
-      {level !== "good" && <button type="button" title={label} aria-label={label} {...localButton(activate)} onMouseDown={event => event.preventDefault()}>
+    const button = level !== "good" &&
+      <button type="button" title={label} aria-label={label} className={compact ? undefined : "cb-rail-item cb-connection-row"}
+        data-level={level} {...localButton(activate)} onMouseDown={event => event.preventDefault()}>
         <Icon name={level === "lost" ? "wifi-off" : "wifi"} />
-      </button>}
-    </span>;
+        {!compact && <span className="cb-rail-label" aria-hidden="true">{label}</span>}
+      </button>;
+    return compact ? <span className="cb-connection-slot" data-level={level}>{button}</span> : button;
   };
 }
 
@@ -24,7 +26,7 @@ export function slowConnection(card: HTMLElement, quality: LinkQuality, blocked:
   card.addEventListener("mousedown", event => event.preventDefault());
 
   function closeOutsideIcon(event: MouseEvent) {
-    if (!event.composedPath().some(node => node instanceof Element && node.classList.contains("cb-connection-slot"))) close();
+    if (!event.composedPath().some(node => node instanceof Element && node.matches(".cb-connection-slot, .cb-connection-row"))) close();
   }
   function close() {
     clearTimeout(closeTimer);

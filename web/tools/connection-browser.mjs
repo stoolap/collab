@@ -240,15 +240,21 @@ async function verifySlowConnection(base, browser, recording, shots) {
       await page.clock.runFor(100);
       await composer.click();
       const reader = page.locator(".cb-reader");
+      const rail = reader.locator(".cb-rail");
+      const wide = width === 1000;
       const slot = reader.locator(".cb-connection-slot");
       const card = page.locator("#slow-connection");
+      const connection = name => reader.getByRole("button", { name, exact: true });
+      const restart = "dock.line.bar.extras.restart";
+      const frame = (s, op) => peer.send(Buffer.from(`\x1b_tsp;f;${JSON.stringify({ sf: "s1", s, ops: [op] })}\x1b\\`));
+      const toggleRail = name => rail.getByRole("button", { name }).click();
+      const layout = () => Promise.all([composer.boundingBox(), reader.locator(".cb-main-viewport").boundingBox(),
+        rail.locator(".cb-rail-bottom").boundingBox()]);
       const neighbors = () => slot.evaluate(element => {
         const group = element.parentElement;
         const at = item => { const { x, y, width, height } = item.getBoundingClientRect(); return [x, y, width, height]; };
-        const rail = element.closest(".cb-rail");
-        const help = rail?.querySelector('[data-id$=".keys"]') ?? element.nextElementSibling;
-        const controls = rail ? [...rail.querySelectorAll("button")].filter(button => !element.contains(button)) : [...group.children].filter(child => child !== element);
-        return { slot: at(element), help: at(help), controls: controls.map(at) };
+        const controls = [...group.children].filter(child => child !== element);
+        return { slot: at(element), help: at(element.nextElementSibling), controls: controls.map(at) };
       });
       const reply = async ms => {
         for (let n = 0; n < 30 && !probes.length; n++) await new Promise(resolve => setTimeout(resolve, 10));
@@ -257,17 +263,45 @@ async function verifySlowConnection(base, browser, recording, shots) {
         peer.send(probes.shift());
         await page.clock.runFor(1);
       };
-      // The first low sample keeps the slot empty. Use the clock, not a live server, for the remaining readings.
+      // Use the clock, not a live server, for the link readings.
       await reply(1);
-      await slot.waitFor();
-      const idle = await neighbors();
-      assert.equal(idle.slot[2], 36);
-      assert.ok(idle.help[2] > 0, "Help stays visible beside the slot");
-      assert.equal(await slot.locator("button").count(), 0);
+      let idle;
+      if (wide) {
+        frame(2, ["add", restart, "dock.line.bar.extras", null, { id: restart, k: "seg",
+          p: { icon: "repeat", tone: "success", text: "New build: /restart" } }]);
+        const row = rail.locator(`[data-id="${restart}"]`);
+        await row.waitFor();
+        const checkGap = () => row.evaluate(element => {
+          const divider = element.closest(".cb-rail").querySelector(".cb-rail-bottom");
+          const gap = () => divider.getBoundingClientRect().top - element.getBoundingClientRect().bottom;
+          const actual = gap();
+          // Take the connection switch out of layout for the reference measurement.
+          const slot = element.parentElement.querySelector(".cb-connection-slot, .cb-connection-row");
+          if (slot) slot.style.display = "none";
+          const withoutSwitch = gap();
+          slot?.style.removeProperty("display");
+          return { actual, withoutSwitch };
+        });
+        const verifyGap = async state => {
+          const { actual, withoutSwitch } = await checkGap();
+          assert.equal(actual, withoutSwitch, `good link: no extra gap in the ${state} rail`);
+        };
+        await verifyGap("collapsed");
+        await toggleRail("Expand toolbar");
+        await verifyGap("expanded");
+        await composer.click();
+        idle = await layout();
+        await page.screenshot({ path: join(shots, `good-rail-${colorScheme}.png`) });
+      } else {
+        await slot.waitFor();
+        idle = await neighbors();
+        assert.equal(idle.slot[2], 36);
+        assert.ok(idle.help[2] > 0, "Help stays visible beside the slot");
+        assert.equal(await slot.locator("button").count(), 0);
+      }
       assert.equal(await card.isVisible(), false);
       const imageWorkers = () => page.evaluate(() => window.imageWorkers);
       assert.equal(await imageWorkers(), 0, "a good link does not start the image worker");
-      if (width === 1000 && colorScheme === "light") await page.screenshot({ path: join(shots, "good-1000-light.png") });
       await page.clock.fastForward(30_000);
       await reply(latency);
       await page.clock.fastForward(2000);
@@ -275,22 +309,22 @@ async function verifySlowConnection(base, browser, recording, shots) {
       assert.equal(await imageWorkers(), 0, "two high samples are not a measured slow link");
       if (width === 1000 && colorScheme === "dark") {
         const id = "test.centered";
-        const frame = (s, op) => peer.send(Buffer.from(`\x1b_tsp;f;${JSON.stringify({ sf: "s1", s, ops: [op] })}\x1b\\`));
         const centered = reader.locator(`[data-id="${id}"]`);
-        frame(2, ["add", id, "main", null, { id, k: "col", p: { role: "collab.setup.dialog" },
+        frame(3, ["add", id, "main", null, { id, k: "col", p: { role: "collab.setup.dialog" },
           c: [{ id: `${id}.label`, k: "text", p: { text: "Another card" } }] }]);
         await centered.waitFor();
         await page.clock.fastForward(2000);
         await reply(latency);
-        await slot.getByRole("button", { name: "Slow connection · 640 ms" }).waitFor();
+        await connection("Slow connection · 640 ms").waitFor();
         assert.equal(await card.isVisible(), false, "a centered card takes precedence");
-        frame(3, ["del", id]);
+        frame(4, ["del", id]);
         await centered.waitFor({ state: "detached" });
         for (let n = 0; n < 6; n++) {
           await page.clock.fastForward(2000);
           await reply(1);
         }
-        await slot.locator("button").waitFor({ state: "detached" });
+        await connection("Slow connection · 640 ms").waitFor({ state: "detached" });
+        assert.deepEqual(await layout(), idle, "recovery leaves the conversation, composer and divider fixed");
         await page.clock.fastForward(30_000);
         await reply(latency);
         await page.clock.fastForward(2000);
@@ -302,10 +336,15 @@ async function verifySlowConnection(base, browser, recording, shots) {
       assert.equal(await imageWorkers(), 1, "a measured slow link starts one image worker");
       const level = latency > 1000 ? "very-slow" : "slow";
       const label = `${level === "slow" ? "Slow" : "Very slow"} connection · ${latency} ms`;
-      const icon = slot.getByRole("button", { name: label });
+      const icon = connection(label);
       await icon.waitFor();
       assert.equal(await icon.getAttribute("title"), label);
-      assert.deepEqual(await neighbors(), idle, `the connection slot keeps adjacent controls fixed at ${width}px`);
+      if (wide) {
+        assert.equal(await icon.locator(".cb-rail-label").innerText(), label);
+        assert.deepEqual(await layout(), idle, "adding a status row leaves the conversation, composer and divider fixed");
+      } else {
+        assert.deepEqual(await neighbors(), idle, `the connection slot keeps adjacent controls fixed at ${width}px`);
+      }
       const [{ y, height }, permission, flow, dock] = await Promise.all([card.boundingBox(), reader.locator(".cb-decision-card").boundingBox(),
         reader.locator(".cb-main-viewport").boundingBox(), reader.locator(".cb-dock").boundingBox()]);
       assert.ok(y + height <= permission.y, `the card clears the permission at ${width}px`);
@@ -349,16 +388,24 @@ async function verifySlowConnection(base, browser, recording, shots) {
         assert.equal(await card.isVisible(), false, "the upload card takes precedence over the slow notice");
         await icon.click();
         assert.equal(await card.isVisible(), false, "the icon cannot open the slow notice over the upload card");
+      }
+      if (wide) {
+        await toggleRail("Collapse toolbar");
+        assert.equal(await icon.locator(".cb-rail-label").isVisible(), false);
+        await page.screenshot({ path: join(shots, `slow-rail-collapsed-${colorScheme}.png`) });
+        await toggleRail("Expand toolbar");
         await peer.close({ code: 4002 });
         await page.locator("#reconnect").waitFor();
-        await upload.waitFor({ state: "hidden" });
+        await page.locator("#upload-card").waitFor({ state: "hidden" });
         await card.waitFor({ state: "hidden" });
-        await slot.locator('button[aria-label="Connection lost"]').waitFor();
-        await page.screenshot({ path: join(shots, "lost-1000-light.png"), animations: "disabled" });
+        const lost = connection("Connection lost");
+        await lost.waitFor();
+        assert.equal(await lost.locator(".cb-rail-label").innerText(), "Connection lost");
+        await page.screenshot({ path: join(shots, `lost-rail-${colorScheme}.png`), animations: "disabled" });
       }
     } finally { await page.close(); }
   }
-  console.log("Chromium: slow connection keeps the composer focused and the rail and phone controls fixed");
+  console.log("Chromium: a good link leaves no rail gap; link changes keep the conversation, composer and phone controls fixed");
 }
 
 export async function verifyPairedTitle(base, browser) {
@@ -542,7 +589,7 @@ async function verifyKeepsClosing(base, browser, recording, shots, colorScheme, 
     await page.screenshot({ path: join(shots, `connection-lost-${width}-${colorScheme}.png`) });
     await notice.waitFor();
     assert.equal(opened, 2, "the first connection and two retries were short");
-    if (checkLost) await page.locator('.cb-connection-slot > button[aria-label="Connection lost"]').waitFor();
+    if (checkLost) await page.getByRole("button", { name: "Connection lost", exact: true }).waitFor();
     assert.equal(await notice.locator("b").innerText(), "The connection keeps closing.");
     assert.equal(await notice.locator("span").innerText(), "The group answers, but the connection closes again after a few seconds. A slow or unstable network can cause this.");
     const { left, right, clipped } = await reconnect.evaluate(el => {
