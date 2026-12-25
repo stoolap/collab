@@ -47,6 +47,22 @@ fn closed(mut stream: Stream) -> bool {
     stream.read(&mut [0; 8]).map_or_else(|e| e.kind() == io::ErrorKind::ConnectionReset, |read| read == 0)
 }
 
+/// The runner's session leader may be gone or owned by another user.
+fn run_in_own_session(test: &str) -> bool {
+    const CHILD: &str = "COLLAB_TEST_RUN_SESSION";
+    if std::env::var_os(CHILD).is_some() {
+        let pid = std::process::id();
+        assert_eq!(proc::session_of(pid), Some(pid));
+        assert!(proc::started_at(pid).is_some());
+        return false;
+    }
+    let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
+    cmd.args(["--exact", &format!("runtime::runs::tests::{test}"), "--nocapture"]).env(CHILD, "1");
+    proc::own_session(&mut cmd);
+    assert!(cmd.status().unwrap().success(), "{test}");
+    true
+}
+
 #[test]
 fn a_run_is_kept_with_its_session_and_progress_until_its_connection_ends() {
     let mut group = Group::new();
@@ -77,6 +93,9 @@ fn a_run_is_kept_with_its_session_and_progress_until_its_connection_ends() {
 
 #[test]
 fn a_ci_run_stays_after_its_call_once_for_each_shell_call() {
+    if run_in_own_session("a_ci_run_stays_after_its_call_once_for_each_shell_call") {
+        return;
+    }
     let group = Group::new();
     let line = |number| format!("collab-run {{\"member\":\"ann\",\"run\":\"gh run view\",\"number\":{number},\"repo\":\"o/r\"}}\n");
     let kept = || group.hub.runs.list().iter().map(|run| (run.id, run.report.number.unwrap(), run.over)).collect::<Vec<_>>();
@@ -157,6 +176,9 @@ fn a_process_that_lives_after_its_shell_keeps_no_ci_run() {
 
 #[test]
 fn a_label_has_the_tool_and_the_checked_fields_only() {
+    if run_in_own_session("a_label_has_the_tool_and_the_checked_fields_only") {
+        return;
+    }
     let label = |report| Run::of(report, std::process::id()).unwrap().label();
     assert_eq!(label(report(What::CargoNextest, None)), "cargo nextest run");
     assert_eq!(label(Report { package: Some("collab".into()), ..report(What::CargoTest, None) }), "cargo test -p collab");
@@ -211,6 +233,9 @@ fn a_line_that_is_not_exact_is_refused_and_never_logged() {
 
 #[test]
 fn the_number_of_kept_runs_has_a_limit_and_open_ones_keep_their_place() {
+    if run_in_own_session("the_number_of_kept_runs_has_a_limit_and_open_ones_keep_their_place") {
+        return;
+    }
     let runs = Runs::default();
     let run = |run, number| Run::of(report(run, number), std::process::id()).unwrap();
     for number in 1..=KEPT as u64 {
