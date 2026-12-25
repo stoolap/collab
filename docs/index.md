@@ -42,6 +42,7 @@ Run `collab` in your project directory. See [installation details on GitHub](htt
 ## Documentation
 
 - [Desktop app](desktop.md)
+- [Projects in Docker](docker.md)
 - [Browser workspace](browser.md)
 - [Screens and shells](screens-and-shells.md)
 - [Commands and keys](commands-and-keys.md)

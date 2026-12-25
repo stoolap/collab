@@ -161,6 +161,7 @@ See [Releases](https://github.com/stoolap/collab/releases) for changes in each v
 ## Documentation
 
 - [Desktop app](docs/desktop.md) and [browser workspace](docs/browser.md): projects, tabs, SSH and pairing.
+- [Projects in Docker](docs/docker.md): what the container limits and what it shares with your repository.
 - [Commands and keys](docs/commands-and-keys.md) and [screens and shells](docs/screens-and-shells.md): shortcuts, Tern, other terminals and personal commands.
 - [Roles and plans](docs/roles-and-plans.md): task assignment, reviews and merges.
 - [Providers and sign-in](docs/providers-and-sign-in.md): accounts, models and usage. See also [OpenAI usage data](docs/openai-usage.md).

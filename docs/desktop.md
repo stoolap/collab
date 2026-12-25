@@ -36,6 +36,14 @@ as it does in a terminal.
 
 Drop files into the composer on macOS or Windows. On Linux, paste them instead. The Linux editor supports dead keys and input methods. On macOS and X11, right-click selected text for the native selection menu.
 
+## Start in Docker
+
+On Linux and macOS, **Start in Docker…** runs the group of a folder in a
+container on your computer. The agents see no other folder of yours, but
+the files they write are on your computer. See
+[Projects in Docker](docker.md) for what the container limits, what it
+shares with your repository, and what **Remove** deletes.
+
 ## Connect over SSH
 
 The desktop app connects to a group on a remote host by itself. The host
