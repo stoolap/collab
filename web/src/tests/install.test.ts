@@ -78,8 +78,8 @@ test("the Windows app icon is the bare logo in six sizes and fills a clear canva
     expect((bottom - top + 1) / size).toBeGreaterThanOrEqual(.92);
     // The canvas cuts no dot: an edge pixel is never full.
     for (let i = 0; i < size; i++) expect(Math.max(alpha(i, 0), alpha(i, size - 1), alpha(0, i), alpha(size - 1, i))).toBeLessThan(255);
-    // Between the dots of the logo's middle.
-    if (size === 256) expect(alpha(128, 128)).toBe(0);
+    // The logo's middle lies between its dots.
+    expect(alpha(size / 2, size / 2)).toBe(0);
   }
   expect(offset).toBe(icon.length);
 });
