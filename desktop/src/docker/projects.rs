@@ -14,9 +14,9 @@ use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, Url, Webview};
 
-use super::container::{self, Found, Part};
+use super::container::{self, Found};
 use super::engine::{self, Engine};
-use super::folder::Folder;
+use super::folder::{Folder, Part};
 use super::{Reason, Trouble, image, profile, saved};
 use crate::address::saved::readable;
 use crate::lifecycle::{self, DialogChoice};
@@ -265,7 +265,7 @@ fn open(app: &AppHandle, target: &Target, number: Option<u64>, restart: bool, wo
         _ => false,
     });
     let folder = picked.or_else(|| Folder::saved(&row.as_ref()?.folder)).ok_or_else(|| Reason::Folder.with("This project is no longer in the list."))?;
-    let port = row.as_ref().and_then(|row| row.port);
+    let (port, made) = row.as_ref().map_or((None, None), |row| (row.port, row.made.clone()));
     let (project, fresh) = match row {
         Some(row) if container::is_here(&engine, &row.project, &stopped)? => (row.project, false),
         Some(_) => return Err(Reason::OtherEngine.into()),
@@ -283,7 +283,7 @@ fn open(app: &AppHandle, target: &Target, number: Option<u64>, restart: bool, wo
         }
     };
     let _turn = lock(&turn);
-    let mut run = Run { app, engine, project, folder, port, fresh, used: None };
+    let mut run = Run { app, engine, project, folder, port, made, fresh, used: None };
     run.start(number, restart, work, say).map_err(|trouble| run.settle(work, trouble))
 }
 
@@ -331,6 +331,8 @@ struct Run<'a> {
     project: String,
     folder: Folder,
     port: Option<u16>,
+    /// The file that Collab made in the repository.
+    made: Option<Part>,
     /// It has no volume yet.
     fresh: bool,
     /// Whether the container that it connects to is one that it made. None before there is one.
@@ -405,6 +407,7 @@ impl Run<'_> {
             return Ok(found);
         }
         // Before anything is built or stopped.
+        self.folder.check()?;
         Folder::picked(Path::new(self.folder.path()))?;
         image::ready(&self.engine, docker.fetch(), &|line| say(Step::Building { line }), stopped)?;
         say(Step::Starting);
@@ -412,6 +415,10 @@ impl Run<'_> {
             container::begin(&self.engine, &self.project, &self.folder, stopped)?;
         }
         self.save(self.port)?;
+        if let Some(made) = self.folder.prepare()? {
+            self.made = Some(made);
+            self.save(self.port)?;
+        }
         container::run(&self.engine, &self.project, &self.folder, self.port, stopped)?;
         self.used = Some(true);
         let made = container::find(&self.engine, &self.project, stopped)?.ok_or_else(|| Reason::Run.with("run · the container is gone"))?;
@@ -420,7 +427,8 @@ impl Run<'_> {
     }
 
     fn save(&self, port: Option<u16>) -> Result<(), Trouble> {
-        collab_home().and_then(|home| saved::opened(&home, &self.project, &self.folder, port)).map_err(|error| Reason::Folder.with(error.to_string()))
+        let saved = collab_home().and_then(|home| saved::opened(&home, &self.project, &self.folder, port, self.made.clone()));
+        saved.map_err(|error| Reason::Folder.with(error.to_string()))
     }
 
     /// Leaves the project as it is after a failed start, and says why it failed.
@@ -444,7 +452,7 @@ impl Run<'_> {
         }
         if cancelled && self.fresh {
             report(container::delete_volume(&self.engine, &self.project, &never));
-            self.folder.forget();
+            self.made.iter().for_each(|made| self.folder.forget(made));
             report(collab_home().and_then(|home| saved::remove(&home, &self.project)).map_err(|error| Reason::Folder.with(error.to_string())));
         }
         rest(self.app, &self.project, found.filter(|found| found.running), Some(work));
@@ -877,7 +885,7 @@ pub(super) fn remove(app: &AppHandle, project: &str, volume: bool) -> Result<Vec
     let failed = |error: std::io::Error| Reason::Folder.with(error.to_string());
     let home = collab_home().map_err(failed)?;
     let row = saved::list(&home).map_err(failed)?.into_iter().find(|row| row.project == project);
-    let Some(folder) = row.and_then(|row| Folder::saved(&row.folder)) else { return Ok(Vec::new()) };
+    let Some((folder, made)) = row.and_then(|row| Some((Folder::saved(&row.folder)?, row.made))) else { return Ok(Vec::new()) };
     if docker.lock().held.contains_key(project) {
         return Err(Reason::Stop.with("The project still runs."));
     }
@@ -893,7 +901,7 @@ pub(super) fn remove(app: &AppHandle, project: &str, volume: bool) -> Result<Vec
                 left = folder.drop_worktrees(engine.path()).map_err(failed)?;
                 container::delete_volume(&engine, project, &never)?;
             }
-            folder.forget();
+            made.iter().for_each(|made| folder.forget(made));
         }
         // Another engine has it, and nothing here is touched.
         Err(trouble) if trouble.reason == Reason::OtherEngine && !volume => {}

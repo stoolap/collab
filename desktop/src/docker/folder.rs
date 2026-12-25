@@ -4,13 +4,15 @@
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, Write};
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::process::Command;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use collab::platform::paths::{self, Paths};
 use collab::platform::proc;
 use collab::runtime::worktree::LOCKED;
+use serde::{Deserialize, Serialize};
 
 use super::{Reason, Trouble, engine};
 
@@ -39,12 +41,51 @@ pub(super) struct Mount {
     pub(super) read_only: bool,
 }
 
+/// One file or folder of the repository as it was at one moment. A program can
+/// put another one in its place.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub(super) struct Part {
+    path: String,
+    device: u64,
+    inode: u64,
+    /// A new file can get the number of the old one.
+    born: Option<u64>,
+}
+
+impl Part {
+    pub(super) fn of(folder: &Folder, path: &str) -> Option<Self> {
+        let found = Path::new(folder.path()).join(path).symlink_metadata().ok()?;
+        let born = found.created().ok().and_then(|time| time.duration_since(UNIX_EPOCH).ok()).and_then(|time| u64::try_from(time.as_nanos()).ok());
+        Some(Self { path: path.to_owned(), device: found.dev(), inode: found.ino(), born })
+    }
+
+    pub(super) fn path(&self) -> &str {
+        &self.path
+    }
+
+    /// Whether no later file can look like this one. Not each file system says when a file was made.
+    fn is_known(&self) -> bool {
+        self.born.is_some()
+    }
+
+    pub(super) fn is_in(&self, folder: &Folder) -> bool {
+        Self::of(folder, &self.path).as_ref() == Some(self)
+    }
+}
+
 impl Folder {
     /// The one that the person picked, before anything is made for it.
     pub(super) fn picked(path: &Path) -> Result<Self, Trouble> {
         let folder = Self::at(path)?;
         let running = Paths::for_dir(path).ok().and_then(Paths::running);
         if running.is_some() { Err(Reason::RunsHere.into()) } else { Ok(folder) }
+    }
+
+    /// Refuses a path that leads to another folder now: a link can take the
+    /// place of any part of it. The project's volume is not for that folder.
+    pub(super) fn check(&self) -> Result<(), Trouble> {
+        let now = Self::at(Path::new(&self.path))?;
+        if now == *self { Ok(()) } else { Err(Reason::Folder.with(format!("{} leads to {} now", self.path, now.path))) }
     }
 
     fn at(path: &Path) -> Result<Self, Trouble> {
@@ -98,14 +139,43 @@ impl Folder {
         format!("/work/{}", self.name)
     }
 
-    /// The folder and each part of its repository that the container must not
-    /// replace. It makes the parts that git does not always have, so that the
-    /// container cannot.
+    fn has_repository(&self) -> bool {
+        Path::new(&self.path).join(".git").symlink_metadata().is_ok()
+    }
+
+    /// Makes the parts of the repository that git does not always have, so that
+    /// the container cannot. Returns the file that git itself never makes here,
+    /// when it is a new one: `forget` takes it back.
+    pub(super) fn prepare(&self) -> Result<Option<Part>, Trouble> {
+        self.check()?;
+        if !self.has_repository() {
+            return Ok(None);
+        }
+        let made = |result: io::Result<()>| match result {
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+            result => result.map(|()| true),
+        };
+        let folder = Path::new(&self.path);
+        let write = |part: &str, text: &str| {
+            let file = folder.join(part);
+            // Half a file would mean something else to git.
+            made(fs::File::create_new(&file).and_then(|mut new| new.write_all(text.as_bytes()).inspect_err(|_| _ = fs::remove_file(&file))))
+        };
+        let make = || {
+            made(fs::create_dir(folder.join(".git/hooks")))?;
+            write(".git/config", "")?;
+            write(COMMONDIR, ITSELF)
+        };
+        let new = make().map_err(|error| Reason::Folder.with(error.to_string()))?;
+        Ok(if new { Part::of(self, COMMONDIR).filter(Part::is_known) } else { None })
+    }
+
+    /// The folder and each part of its repository that the container must not replace.
     pub(super) fn mounts(&self) -> Result<Vec<Mount>, Trouble> {
+        // A container or a program can have changed it since `picked`.
+        self.check()?;
         let mut mounts = vec![Mount { part: String::new(), read_only: false }];
-        if Path::new(&self.path).join(".git").symlink_metadata().is_ok() {
-            // A container or a program can have changed it since `picked`.
-            self.look()?;
+        if self.has_repository() {
             mounts.extend(self.parts().map_err(|error| Reason::Folder.with(error.to_string()))?);
         }
         if mounts.iter().any(|mount| mount.part.contains([',', '"', '\n', '\r'])) {
@@ -134,9 +204,12 @@ impl Folder {
         if let Some(link) = worktrees.into_iter().find(|part| is_link(part)) {
             return Err(Reason::Link.with(link));
         }
-        match fs::read_to_string(folder.join(COMMONDIR)) {
-            Ok(other) if other.trim_end() != "." => Err(Reason::OtherFolder.into()),
-            _ => Ok(()),
+        match fs::read(folder.join(COMMONDIR)) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(Reason::Folder.with(format!("{COMMONDIR} · {error}"))),
+            // Git drops line ends only: a space is part of the name.
+            Ok(text) if String::from_utf8_lossy(&text).trim_end_matches(['\n', '\r']) == "." => Ok(()),
+            Ok(_) => Err(Reason::OtherFolder.into()),
         }
     }
 
@@ -155,19 +228,10 @@ impl Folder {
     }
 
     fn parts(&self) -> io::Result<Vec<Mount>> {
-        let folder = Path::new(&self.path);
-        let made = |result: io::Result<()>| match result {
-            Err(error) if error.kind() != io::ErrorKind::AlreadyExists => Err(error),
-            _ => Ok(()),
-        };
-        let write = |part: &str, text: &str| made(fs::File::create_new(folder.join(part)).and_then(|mut file| file.write_all(text.as_bytes())));
-        made(fs::create_dir(folder.join(".git/hooks")))?;
-        write(".git/config", "")?;
-        write(COMMONDIR, ITSELF)?;
         let part = |path: &str, read_only| Mount { part: path.to_owned(), read_only };
         // A folder above a read-only part is one too: moved away, it would take the part with it.
         let mut parts = vec![part(".git", false), part(".git/config", true), part(".git/hooks", true), part(COMMONDIR, true)];
-        if folder.join(".git/config.worktree").exists() {
+        if Path::new(&self.path).join(".git/config.worktree").try_exists()? {
             parts.push(part(".git/config.worktree", true));
         }
         let worktrees = self.worktrees()?;
@@ -187,9 +251,12 @@ impl Folder {
     }
 
     /// Removes the records of the group's own worktrees, whose files were in the volume. Their branches stay.
-    /// Returns the ones that are still there, because no `git` is on `path`.
+    /// Returns the ones that are still there, because no `git` is on `path`. Another repository in its place is not touched.
     pub(super) fn drop_worktrees(&self, path: &OsStr) -> io::Result<Vec<String>> {
         let mut left = Vec::new();
+        if self.check().is_err() {
+            return Ok(left);
+        }
         for record in self.worktrees()? {
             let read = |file: &str| fs::read_to_string(Path::new(&self.path).join(&record).join(file)).unwrap_or_default();
             let (reason, place) = (read("locked"), read("gitdir"));
@@ -213,10 +280,12 @@ impl Folder {
         Ok(left)
     }
 
-    /// Takes back what `mounts` wrote into the repository.
-    pub(super) fn forget(&self) {
+    /// Takes back the file that `prepare` made, when it is still that one and has its text.
+    pub(super) fn forget(&self, made: &Part) {
         let file = Path::new(&self.path).join(COMMONDIR);
-        let own = file.symlink_metadata().is_ok_and(|found| found.is_file()) && fs::read_to_string(&file).is_ok_and(|text| text == ITSELF);
+        // The record can hold anything: it never says which file goes.
+        let known = made.path == COMMONDIR && made.is_known();
+        let own = known && self.check().is_ok() && made.is_in(self) && fs::read(&file).is_ok_and(|text| text == ITSELF.as_bytes());
         if own && let Err(error) = fs::remove_file(&file) {
             eprintln!("Could not remove {}: {error}", file.display());
         }
@@ -292,6 +361,7 @@ mod tests {
             let (folder, target) = (self.path(""), "/work/a kite:1");
             let folder = folder.to_str().unwrap().trim_end_matches('/');
             let checked = self.check().unwrap();
+            checked.prepare().unwrap();
             let mounts = checked.mounts().unwrap();
             mounts
                 .iter()
@@ -324,16 +394,76 @@ mod tests {
         // The second time everything is there, and an own file of the same meaning stays.
         fs::write(trial.path(COMMONDIR), ".").unwrap();
         assert_eq!(trial.mounts(), always);
-        trial.check().unwrap().forget();
         assert_eq!(fs::read_to_string(trial.path(COMMONDIR)).unwrap(), ".");
-        fs::write(trial.path(COMMONDIR), ITSELF).unwrap();
-        trial.check().unwrap().forget();
-        assert!(!trial.path(COMMONDIR).exists());
 
         fs::write(trial.path(".git/config.worktree"), "").unwrap();
         fs::remove_file(trial.path(".git/config")).unwrap();
         assert_eq!(trial.mounts(), [&always[..], &["=/.git/config.worktree"]].concat());
         assert_eq!(fs::read_to_string(trial.path(".git/config")).unwrap(), "");
+    }
+
+    #[test]
+    fn only_the_file_that_collab_made_goes_and_only_from_its_place() {
+        let trial = Trial::new();
+        let folder = trial.git().check().unwrap();
+        let file = trial.path(COMMONDIR);
+        fs::write(&file, ITSELF).unwrap();
+        assert_eq!(folder.prepare(), Ok(None), "a file that was there is not Collab's");
+        fs::remove_file(&file).unwrap();
+        let made = folder.prepare().unwrap().unwrap();
+        assert_eq!(folder.prepare(), Ok(None));
+        // A record that names another file, or does not know when the file was made.
+        fs::write(trial.path(".git/other"), ITSELF).unwrap();
+        folder.forget(&Part::of(&folder, ".git/other").unwrap());
+        folder.forget(&Part { path: ".git/other".into(), ..made.clone() });
+        folder.forget(&Part { born: None, ..made.clone() });
+        assert!(file.exists() && trial.path(".git/other").exists());
+        folder.forget(&made);
+        assert!(!file.exists());
+
+        // Another file with the same text.
+        let made = folder.prepare().unwrap().unwrap();
+        fs::write(trial.path("new"), ITSELF).unwrap();
+        fs::rename(trial.path("new"), &file).unwrap();
+        folder.forget(&made);
+        assert!(file.exists());
+        fs::remove_file(&file).unwrap();
+
+        // The same file, which another text or a link above it makes someone else's.
+        let made = folder.prepare().unwrap().unwrap();
+        fs::write(&file, ".").unwrap();
+        folder.forget(&made);
+        assert!(file.exists());
+        fs::write(&file, ITSELF).unwrap();
+        let (top, away) = (Path::new(folder.path()), trial.0.path().join("away"));
+        for part in [top.join(".git"), top.to_owned()] {
+            fs::rename(&part, &away).unwrap();
+            symlink(&away, &part).unwrap();
+            folder.forget(&made);
+            assert!(file.exists() && made.is_in(&folder), "{}", part.display());
+            assert!(folder.check().is_err() && folder.prepare().is_err() && folder.mounts().is_err());
+            fs::remove_file(&part).unwrap();
+            fs::rename(&away, &part).unwrap();
+        }
+        folder.forget(&made);
+        assert!(!file.exists());
+    }
+
+    #[test]
+    fn a_common_folder_that_cannot_be_read_is_refused() {
+        let trial = Trial::new();
+        let file = trial.git().path(COMMONDIR);
+        for (text, good) in [(&b"."[..], true), (b".\n", true), (b".\r\n", true), (b"", false), (b". \n", false), (b"\n.", false), (b".\xff\n", false)] {
+            fs::write(&file, text).unwrap();
+            let expected = if good { Ok(()) } else { Err(Reason::OtherFolder.into()) };
+            assert_eq!(trial.check().map(|_| ()), expected, "{text:?}");
+        }
+        fs::remove_file(&file).unwrap();
+        let folder = trial.check().unwrap();
+        fs::create_dir(&file).unwrap();
+        let refused = folder.prepare().unwrap_err();
+        assert!(refused.reason == Reason::Folder && refused.detail.starts_with(".git/commondir · "), "{refused:?}");
+        assert!(!trial.path(".git/hooks").exists(), "a refused folder was changed");
     }
 
     #[test]

@@ -287,8 +287,16 @@ fn a_start_that_fails_says_why_and_a_cancelled_one_leaves_nothing() {
         shows(list, "answer?.ok?.length === 0");
         fs::remove_file(trial.path("state/image").join(&trial.has("image")[0])).unwrap();
 
-        // During the build, and while the container starts.
-        for (waits, step) in [("build-waits", "building"), ("wait-run", "starting")] {
+        // During the build, and while the container starts. A file that was there stays.
+        let common = trial.path("kite/.git/commondir");
+        fs::create_dir(trial.path("kite/.git")).unwrap();
+        for (waits, step, own) in [("build-waits", "building", true), ("wait-run", "starting", true), ("wait-run", "starting", false)] {
+            if own {
+                fs::write(&common, ".\n").unwrap();
+            } else {
+                fs::remove_file(&common).unwrap();
+            }
+            trial.log();
             trial.says(waits, "");
             start(list, &folder(trial));
             shows(list, &format!("steps.at(-1)?.step === '{step}'"));
@@ -296,6 +304,7 @@ fn a_start_that_fails_says_why_and_a_cancelled_one_leaves_nothing() {
                 until(|| trial.path("state/build").exists());
             } else {
                 until(|| trial.log().iter().any(|line| line.starts_with("run")));
+                assert!(common.exists());
             }
             invoke(list, "docker_cancel", &json!({ "attempt": 1 }));
             shows(list, "answer && 'ok' in answer");
@@ -303,6 +312,7 @@ fn a_start_that_fails_says_why_and_a_cancelled_one_leaves_nothing() {
             until(|| !app.state::<Projects>().has_projects());
             trial.quiet(waits);
             assert!(rows(app).is_empty() && is_gone(trial) && trial.has("volume").is_empty(), "{step}");
+            assert_eq!(common.exists(), own, "{step}");
             shows(list, &format!("steps.at(-1).step === '{step}'"));
         }
         assert!(addresses(app).is_empty());
@@ -407,6 +417,18 @@ fn a_removed_project_keeps_its_folder_and_only_its_own_engine_deletes() {
         let list = &new_list(app, "docker-remove-all");
         invoke(list, "docker_stop", &project);
         until(|| addresses(app).is_empty() && row(app)["state"].is_null());
+
+        // Its path leads to another folder, which must not get its volume.
+        let (kite, away, other) = (trial.path("kite"), trial.path("kite-away"), trial.path("other"));
+        fs::create_dir(&other).unwrap();
+        fs::rename(&kite, &away).unwrap();
+        std::os::unix::fs::symlink(&other, &kite).unwrap();
+        trial.log();
+        start(list, &project);
+        failed(list, "folder", "other now");
+        assert_eq!(trial.changes(), Vec::<String>::new());
+        fs::remove_file(&kite).unwrap();
+        fs::rename(&away, &kite).unwrap();
 
         // Another engine has no volume of it, and nothing there is touched.
         fs::rename(trial.path("state/volume"), trial.path("state/away")).unwrap();

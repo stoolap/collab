@@ -3,13 +3,9 @@
 
 use std::collections::HashMap;
 use std::net::{Ipv4Addr, TcpListener};
-use std::os::unix::fs::MetadataExt;
-use std::path::Path;
-
-use serde::{Deserialize, Serialize};
 
 use super::engine::Engine;
-use super::folder::{Folder, Mount};
+use super::folder::{Folder, Mount, Part};
 use super::profile::Profile;
 use super::saved::is_project;
 use super::{Reason, Trouble, image};
@@ -34,28 +30,10 @@ pub(super) struct Found {
     pub(super) parts: Vec<Part>,
 }
 
-/// One read-only part of the repository. A program that puts another file in
-/// its place takes the mount away in a running container, without a word.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-pub(super) struct Part {
-    path: String,
-    device: u64,
-    inode: u64,
-    /// A new file can get the number of the old one.
-    born: Option<u128>,
-}
-
-impl Part {
-    fn of(folder: &Folder, path: &str) -> Option<Self> {
-        let found = Path::new(folder.path()).join(path).symlink_metadata().ok()?;
-        let born = found.created().ok().and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok()).map(|time| time.as_nanos());
-        Some(Self { path: path.to_owned(), device: found.dev(), inode: found.ino(), born })
-    }
-}
-
-/// The first part that is not the one that the container got.
+/// The first read-only part that is not the one that the container got. A new
+/// one in its place takes the mount away in a running container, without a word.
 pub(super) fn replaced(folder: &Folder, parts: &[Part]) -> Option<String> {
-    parts.iter().find(|part| Part::of(folder, &part.path).as_ref() != Some(*part)).map(|part| part.path.clone())
+    parts.iter().find(|part| !part.is_in(folder)).map(|part| part.path().to_owned())
 }
 
 fn label(project: &str) -> String {
@@ -71,21 +49,34 @@ pub(super) fn is_here(engine: &Engine, project: &str, stopped: Stopped) -> Resul
     Ok(!engine.ask(Reason::NotRunning, &["volume", "ls", "--quiet", "--filter", &filter(project)], stopped)?.is_empty())
 }
 
+/// The project of the volume with this folder's name. A volume that Collab did
+/// not make has none, and no container gets it.
+fn owner(engine: &Engine, folder: &Folder, stopped: Stopped) -> Result<String, Trouble> {
+    let name = folder.docker_name();
+    let format = format!("{{{{index .Labels \"{LABEL}\"}}}}");
+    let project = engine.ask(Reason::Run, &["volume", "inspect", "--format", &format, &name], stopped)?;
+    if is_project(&project) { Ok(project) } else { Err(foreign(&name)) }
+}
+
+fn foreign(volume: &str) -> Trouble {
+    Reason::Run.with(format!("volume · {volume} is not this project’s"))
+}
+
+fn owned(engine: &Engine, project: &str, folder: &Folder, stopped: Stopped) -> Result<(), Trouble> {
+    if owner(engine, folder, stopped)? == project { Ok(()) } else { Err(foreign(&folder.docker_name())) }
+}
+
 /// The project of a volume that was kept for this folder.
 pub(super) fn kept(engine: &Engine, folder: &Folder, stopped: Stopped) -> Result<Option<String>, Trouble> {
     let name = folder.docker_name();
-    let volumes = engine.ask(Reason::NotRunning, &["volume", "ls", "--quiet", "--filter", &format!("label={LABEL}")], stopped)?;
-    if !volumes.lines().any(|volume| volume.trim() == name) {
-        return Ok(None);
-    }
-    let format = format!("{{{{index .Labels \"{LABEL}\"}}}}");
-    let project = engine.ask(Reason::NotRunning, &["volume", "inspect", "--format", &format, &name], stopped)?;
-    Ok(Some(project).filter(|project| is_project(project)))
+    let volumes = engine.ask(Reason::NotRunning, &["volume", "ls", "--quiet"], stopped)?;
+    if volumes.lines().any(|volume| volume.trim() == name) { owner(engine, folder, stopped).map(Some) } else { Ok(None) }
 }
 
-/// Makes the volume of a new project.
+/// Makes the volume of a new project. The engine also says yes when one of that name is there.
 pub(super) fn begin(engine: &Engine, project: &str, folder: &Folder, stopped: Stopped) -> Result<(), Trouble> {
-    engine.ask(Reason::Run, &["volume", "create", "--label", &label(project), &folder.docker_name()], stopped).map(|_| ())
+    engine.ask(Reason::Run, &["volume", "create", "--label", &label(project), &folder.docker_name()], stopped)?;
+    owned(engine, project, folder, stopped)
 }
 
 /// The projects that have a container here, and whether it runs.
@@ -142,6 +133,7 @@ fn arguments(engine: &Engine, project: &str, folder: &Folder, (mounts, parts): (
 /// itself. A failure leaves neither a container nor a network.
 pub(super) fn run(engine: &Engine, project: &str, folder: &Folder, port: Option<u16>, stopped: Stopped) -> Result<(), Trouble> {
     let profile = Profile::of(engine, stopped)?;
+    owned(engine, project, folder, stopped)?;
     stop(engine, project, stopped)?;
     let (name, label) = (folder.docker_name(), label(project));
     let mounts = folder.mounts()?;

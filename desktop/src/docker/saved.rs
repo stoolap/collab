@@ -6,9 +6,9 @@ use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 
 use collab::platform::paths::write_secret;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
-use super::folder::Folder;
+use super::folder::{Folder, Part};
 use crate::address::saved::{now, port, rows};
 
 const FILE: &str = "desktop-docker.json";
@@ -25,6 +25,14 @@ pub(super) struct Row {
     /// The computer's port of its page, which keeps its settings by it.
     #[serde(default, deserialize_with = "port", skip_serializing_if = "Option::is_none")]
     pub(super) port: Option<u16>,
+    /// The file that Collab made in the repository. Only that one goes with the project.
+    #[serde(default, deserialize_with = "part", skip_serializing_if = "Option::is_none")]
+    pub(super) made: Option<Part>,
+}
+
+/// Another value than a part leaves the row without one, and the file stays.
+fn part<'de, D: Deserializer<'de>>(value: D) -> Result<Option<Part>, D::Error> {
+    Ok(serde_json::from_value(serde_json::Value::deserialize(value)?).ok())
 }
 
 /// Whether `text` has the form of a project's id. It goes into arguments of Docker.
@@ -42,8 +50,8 @@ pub(super) fn list(home: &Path) -> io::Result<Vec<Row>> {
     Ok(all)
 }
 
-pub(super) fn opened(home: &Path, project: &str, folder: &Folder, port: Option<u16>) -> io::Result<()> {
-    update(home, project, Some(Row { project: project.to_owned(), folder: folder.path().to_owned(), last_opened: now(), port }))
+pub(super) fn opened(home: &Path, project: &str, folder: &Folder, port: Option<u16>, made: Option<Part>) -> io::Result<()> {
+    update(home, project, Some(Row { project: project.to_owned(), folder: folder.path().to_owned(), last_opened: now(), port, made }))
 }
 
 pub(super) fn remove(home: &Path, project: &str) -> io::Result<()> {
@@ -75,17 +83,25 @@ mod tests {
         let (first, second) = ("a".repeat(32), "b".repeat(32));
         let folder = |path: &str| Folder::saved(path).unwrap();
         assert_eq!(list(home).unwrap(), []);
-        opened(home, &first, &folder("/work/Masaüstü"), None).unwrap();
-        opened(home, &second, &folder("/work/moss"), Some(40001)).unwrap();
-        opened(home, &first, &folder("/work/Masaüstü"), Some(40002)).unwrap();
+        fs::write(home.join("commondir"), ".\n").unwrap();
+        let made = Part::of(&folder(home.to_str().unwrap()), "commondir");
+        assert!(made.is_some());
+        opened(home, &first, &folder("/work/Masaüstü"), None, None).unwrap();
+        opened(home, &second, &folder("/work/moss"), Some(40001), made.clone()).unwrap();
+        opened(home, &first, &folder("/work/Masaüstü"), Some(40002), made.clone()).unwrap();
+        assert!(list(home).unwrap().iter().all(|row| row.made == made));
         let rows = list(home).unwrap();
         assert_eq!(rows.iter().map(|row| (row.project.as_str(), row.port)).collect::<Vec<_>>(), [(first.as_str(), Some(40002)), (&second, Some(40001))]);
         let saved: Vec<serde_json::Map<String, serde_json::Value>> = serde_json::from_slice(&fs::read(home.join(FILE)).unwrap()).unwrap();
-        assert!(saved.iter().all(|row| row.keys().collect::<HashSet<_>>() == ["project", "folder", "last_opened", "port"].map(String::from).iter().collect()));
+        assert!(
+            saved
+                .iter()
+                .all(|row| row.keys().collect::<HashSet<_>>() == ["project", "folder", "last_opened", "port", "made"].map(String::from).iter().collect())
+        );
 
         // The folder's volume was made again under another id.
         let third = "c".repeat(32);
-        opened(home, &third, &folder("/work/moss"), None).unwrap();
+        opened(home, &third, &folder("/work/moss"), None, None).unwrap();
         assert_eq!(list(home).unwrap().iter().map(|row| row.project.clone()).collect::<Vec<_>>(), [third.clone(), first.clone()]);
         remove(home, &first).unwrap();
         remove(home, &first).unwrap();
@@ -102,7 +118,9 @@ mod tests {
         rows.extend(["work", "/a,b", "/", "/a\nb"].map(|folder| row(&good, folder, json!(40001))));
         fs::write(home.join(FILE), serde_json::to_vec(&rows).unwrap()).unwrap();
         assert_eq!(list(home).unwrap(), []);
-        fs::write(home.join(FILE), serde_json::to_vec(&[row(&good, "/work/a", json!(80))]).unwrap()).unwrap();
-        assert_eq!(list(home).unwrap()[0].port, None);
+        let mut other = row(&good, "/work/a", json!(80));
+        other["made"] = json!({ "path": 7 });
+        fs::write(home.join(FILE), serde_json::to_vec(&[other]).unwrap()).unwrap();
+        assert_eq!((list(home).unwrap()[0].port, &list(home).unwrap()[0].made), (None, &None));
     }
 }

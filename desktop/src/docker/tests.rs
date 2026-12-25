@@ -31,7 +31,7 @@ say() { [ -f "$D/say/$1" ]; }
 [ -f "$D/say/warn-$1" ] && cat "$D/say/warn-$1" >&2
 podman() { [ -f "$D/say/podman" ]; }
 option() { want=$1; shift; while [ $# -gt 0 ]; do [ "$1" = "$want" ] && { echo "$2"; return; }; shift; done; }
-labelled() { for f in "$D/$1"/*; do [ -f "$f" ] || continue; case $2 in label=collab.project) ;; *) [ "label=collab.project=$(head -1 "$f")" = "$2" ] || continue;; esac; basename "$f"; done; }
+labelled() { for f in "$D/$1"/*; do [ -f "$f" ] || continue; case $2 in "") ;; label=collab.project) [ -s "$f" ] || continue;; *) [ "label=collab.project=$(head -1 "$f")" = "$2" ] || continue;; esac; basename "$f"; done; }
 cut_off() { [ -f "$D/exec" ] && kill -9 "-$(cat "$D/exec")" 2>/dev/null; rm -f "$D/exec"; }
 case $1 in
 --version) podman && echo "podman version 5.7.0" || echo "Docker version 28.0.1, build 1";;
@@ -52,7 +52,7 @@ build) for last; do :; done
   touch "$D/image/$tag";;
 volume) case $2 in
   ls) labelled volume "$(option --filter "$@")";;
-  create) option --label "$@" | cut -d= -f2 > "$D/volume/$5"; echo "$5";;
+  create) [ -e "$D/volume/$5" ] || option --label "$@" | cut -d= -f2 > "$D/volume/$5"; echo "$5";;
   inspect) head -1 "$D/volume/$5";;
   rm) rm "$D/volume/$3";;
   esac;;
@@ -134,7 +134,7 @@ impl Trial {
     pub(crate) fn left(&self) {
         self.runs();
         let home = collab::platform::paths::collab_home().unwrap();
-        super::saved::opened(&home, PROJECT, &self.folder(), None).unwrap();
+        super::saved::opened(&home, PROJECT, &self.folder(), None, None).unwrap();
     }
 
     pub(crate) fn changes(&self) -> Vec<String> {
@@ -388,6 +388,28 @@ fn a_container_starts_with_its_network_and_leaves_both_at_its_stop() {
     assert_eq!(container::is_here(&engine, PROJECT, &never), Ok(false));
 }
 
+/// `volume create` says yes to a name that is there, and changes nothing.
+#[test]
+fn no_container_gets_a_volume_that_is_not_the_projects() {
+    let trial = Trial::new();
+    let (engine, folder) = (trial.engine(), trial.folder());
+    let name = folder.docker_name();
+    let refused = Reason::Run.with(format!("volume · {name} is not this project’s"));
+    let other = format!("{}\n", "f".repeat(32));
+    for label in ["", "another tool\n", &other] {
+        fs::create_dir_all(trial.path("state/volume")).unwrap();
+        fs::write(trial.path("state/volume").join(&name), label).unwrap();
+        trial.log();
+        assert_eq!(container::begin(&engine, PROJECT, &folder, &never), Err(refused.clone()));
+        assert_eq!(container::run(&engine, PROJECT, &folder, None, &never), Err(refused.clone()));
+        let kept = if label == other { Ok(Some("f".repeat(32))) } else { Err(refused.clone()) };
+        assert_eq!(container::kept(&engine, &folder, &never), kept);
+        container::delete_volume(&engine, PROJECT, &never).unwrap();
+        assert_eq!(changes(&trial.log()), ["volume create"]);
+        assert_eq!(fs::read_to_string(trial.path("state/volume").join(&name)).unwrap(), label);
+    }
+}
+
 /// In a new namespace a program takes the repository's protection away.
 #[test]
 fn no_container_starts_without_a_profile_that_closes_namespaces() {
@@ -455,6 +477,7 @@ fn what_a_stop_leaves_shows_with_its_reason() {
 fn a_failed_start_leaves_no_container_and_no_network() {
     let trial = Trial::new();
     let (engine, folder) = (trial.engine(), trial.folder());
+    container::begin(&engine, PROJECT, &folder, &never).unwrap();
     trial.says("fail-network-create", "Error: no address is free\n");
     let refused = container::run(&engine, PROJECT, &folder, None, &never);
     assert_eq!(refused, Err(Reason::Run.with("network · exit 125 · Error: no address is free")));
@@ -469,6 +492,7 @@ fn a_failed_start_leaves_no_container_and_no_network() {
 fn a_saved_port_that_another_program_has_gives_way() {
     let trial = Trial::new();
     let (engine, folder) = (trial.engine(), trial.folder());
+    container::begin(&engine, PROJECT, &folder, &never).unwrap();
     let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = taken.local_addr().unwrap().port();
     let published = |trial: &Trial| {
