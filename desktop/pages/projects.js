@@ -5,6 +5,10 @@ const element = id => /** @type {HTMLElement} */ (document.getElementById(id));
 const rows = element("project-rows");
 const empty = element("project-empty");
 const count = element("projects-count");
+const projectsToggle = element("projects-toggle");
+/** @type {RecentProject[]} */
+let recentProjects = [];
+let showAllProjects = false;
 const error = element("projects-error");
 const open = /** @type {HTMLButtonElement} */ (document.querySelector(".open-folder"));
 const icon = /** @type {HTMLTemplateElement} */ (element("folder-icon")).content;
@@ -240,19 +244,29 @@ function renderCli() {
   if (!cli.detail) cliDetail.hidden = true;
 }
 
+function renderProjects() {
+  const folded = recentProjects.filter(({ state }, i) => i < 5 || (state !== "stopped" && state !== "missing"));
+  const total = recentProjects.length;
+  rows.replaceChildren(...(showAllProjects ? recentProjects : folded).map(item));
+  rows.hidden = total === 0;
+  empty.hidden = !rows.hidden;
+  count.hidden = rows.hidden;
+  count.textContent = `${total} ${total === 1 ? "project" : "projects"}`;
+  projectsToggle.hidden = folded.length === total;
+  projectsToggle.textContent = showAllProjects ? "Show fewer" : `Show all ${total} projects`;
+  projectsToggle.setAttribute("aria-expanded", String(showAllProjects));
+}
+
 async function refresh() {
   const { projects, addresses, address_waiting, ssh: hosts, version, show_quit, show_help, terminal_cli, update } = await invoke("recent_list");
   renderUpdate(update);
   cli = terminal_cli;
   renderCli();
-  rows.replaceChildren(...projects.map(item));
+  recentProjects = projects;
+  renderProjects();
   element("app-version").textContent = `v${version}`;
   quit.hidden = !show_quit;
   help.hidden = !show_help;
-  rows.hidden = projects.length === 0;
-  empty.hidden = !rows.hidden;
-  count.hidden = rows.hidden;
-  count.textContent = `${projects.length} ${projects.length === 1 ? "project" : "projects"}`;
   element("address-rows").replaceChildren(...addresses.map(address => addressItem(address, address_waiting?.[address])));
   element("saved-addresses").hidden = addresses.length === 0;
   element("open-ssh").hidden = !hosts;
@@ -308,6 +322,10 @@ async function act(...call) {
 open.prepend(icon.cloneNode(true));
 (/** @type {HTMLElement} */ (empty.querySelector(".project-tile"))).append(icon.cloneNode(true));
 open.addEventListener("click", () => act("recent_pick"));
+projectsToggle.addEventListener("click", () => {
+  showAllProjects = !showAllProjects;
+  renderProjects();
+});
 quit.addEventListener("click", () => act("quit_app"));
 element("open-help").addEventListener("click", () => act("start_help"));
 element("open-releases").addEventListener("click", () => act("start_releases"));

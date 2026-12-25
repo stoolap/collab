@@ -33,26 +33,31 @@
       <button type="button" data-update="relaunch" hidden>Reopen Collab</button>
     </div>
   </section>
-  <section aria-labelledby="recent-title">
-    <div class="projects-section-head">
-      <h2 id="recent-title">Recent projects</h2>
-      <span id="projects-count" hidden></span>
+  <div class="project-lists">
+    <section aria-labelledby="recent-title">
+      <div class="projects-section-head">
+        <h2 id="recent-title">Recent projects</h2>
+        <span id="projects-count" hidden></span>
+      </div>
+      <ul id="project-rows" class="start-rows" hidden></ul>
+      <button id="projects-toggle" type="button" aria-controls="project-rows" aria-expanded="false" hidden></button>
+      <div id="project-empty" hidden>
+        <div class="project-tile"></div>
+        <h3>No recent projects</h3>
+        <p>Folders you open in Collab will appear here.</p>
+      </div>
+    </section>
+    <div class="remote-lists">
+      <section id="saved-hosts" aria-labelledby="hosts-title" hidden>
+        <h2 id="hosts-title">Groups over SSH</h2>
+        <ul id="host-rows" class="start-rows"></ul>
+      </section>
+      <section id="saved-addresses" aria-labelledby="saved-title" hidden>
+        <h2 id="saved-title">Saved addresses</h2>
+        <ul id="address-rows" class="start-rows"></ul>
+      </section>
     </div>
-    <ul id="project-rows" class="start-rows" hidden></ul>
-    <div id="project-empty" hidden>
-      <div class="project-tile"></div>
-      <h3>No recent projects</h3>
-      <p>Folders you open in Collab will appear here.</p>
-    </div>
-  </section>
-  <section id="saved-hosts" aria-labelledby="hosts-title" hidden>
-    <h2 id="hosts-title">Groups over SSH</h2>
-    <ul id="host-rows" class="start-rows"></ul>
-  </section>
-  <section id="saved-addresses"aria-labelledby="saved-title" hidden>
-    <h2 id="saved-title">Saved addresses</h2>
-    <ul id="address-rows" class="start-rows"></ul>
-  </section>
+  </div>
   <section id="terminal-cli" aria-labelledby="terminal-cli-title" hidden>
     <h2 id="terminal-cli-title"></h2>
     <div id="terminal-cli-lines" role="status"></div>

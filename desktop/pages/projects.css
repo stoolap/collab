@@ -88,6 +88,15 @@ body:has(.projects) {
 .projects .project-row:focus-visible { outline-offset: -2px; }
 .projects-section-head { display: flex; align-items: baseline; justify-content: space-between; }
 #projects-count { color: var(--theme-muted); font-size: var(--theme-detail-size); }
+#projects-toggle {
+  margin-top: var(--theme-space-8);
+  padding: var(--theme-space-3) var(--theme-space-8);
+  border: 0;
+  border-radius: var(--theme-radius-small);
+  color: var(--theme-text);
+  background-color: var(--theme-inline-code-fill);
+  font-size: var(--theme-detail-size);
+}
 .project-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--theme-space-8); }
 /* In a narrow window the last button, Open Folder…, goes to the top line. */
 .projects-intro .project-actions { flex-wrap: wrap-reverse; }
@@ -258,7 +267,17 @@ body:has(.projects) {
   background: var(--theme-panel);
   overflow-wrap: anywhere;
 }
-#terminal-cli, #saved-hosts, #saved-addresses { margin-top: var(--theme-space-20); }
+#terminal-cli, .remote-lists > section { margin-top: var(--theme-space-20); }
+@media (min-width: 900px) {
+  .project-lists:has(.remote-lists > section:not([hidden])) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--theme-space-24);
+  }
+  .remote-lists > :first-child, .remote-lists > [hidden] + section { margin-top: 0; }
+  .project-lists .project-row { min-width: 0; }
+  .project-lists li > :is(.stop-project, .remove-project) { flex: none; }
+}
 #desktop-update { margin-bottom: var(--theme-space-20); }
 :is(#terminal-cli, #desktop-update) :is(p, .project-actions) { margin-top: var(--theme-space-8); }
 #desktop-update .project-actions:not(:has(button:not([hidden]))) { display: none; }
