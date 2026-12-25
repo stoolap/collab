@@ -3,6 +3,7 @@ import { object } from "../../engine";
 import { localButton, number, text, type NodeView, type Roles } from "../common";
 import { useNow } from "./motion";
 import { Icon, pixelMark } from "./symbols";
+import { WindowClose, WindowHead } from "./window-head";
 import { ProseLink } from "./text";
 
 type Row = Record<string, unknown>;
@@ -190,9 +191,10 @@ function TasksPanel({ node, attrs, emit, canAct, children }: NodeView) {
   const planChildren = children.filter((_child, i) => node.children[i]?.includes(".plan-") === true);
   const settings = children.filter((_child, i) => node.children[i]?.includes(".plan-") !== true);
   return <section {...attrs} className="cb-tasks" onKeyDown={move}>
-    <header className="cb-tasks-head">
-      {selected === undefined ? <><span className="cb-task-crumb"><Icon name="list-checks" /><strong>Tasks</strong><span>{active.length} open</span></span>
-        <button type="button" {...localButton(() => go("new"))}><Icon name="plus" />New task</button></> : <>
+    <WindowHead className="cb-tasks-head">
+      {selected === undefined ? <><span className="cb-task-crumb"><Icon name="list-checks" /><strong>Tasks</strong></span>
+        <button type="button" {...localButton(() => go("new"))}><Icon name="plus" />New task</button>
+        <span className="cb-task-count">{active.length} open {active.length === 1 ? "task" : "tasks"}</span></> : <>
         <span className="cb-task-crumb"><button ref={back} type="button" aria-label="Back to Tasks" {...localButton(() => go("back"))}><Icon name="chevron-left" />Tasks</button>
           {number(row.parent) !== undefined && <><span>/</span><button type="button" {...localButton(() => open(Number(row.parent)))}>#{number(row.parent)}</button></>}
           <span>/</span><strong>#{selected}</strong></span>
@@ -206,8 +208,8 @@ function TasksPanel({ node, attrs, emit, canAct, children }: NodeView) {
             {has("drop") && <button type="button" {...localButton(() => start("drop"))}>Drop</button>}
             {has("reopen") && <button type="button" {...localButton(() => start("reopen"))}>Reopen</button>}</span>}</span>
       </>}
-      <button type="button" ref={close} aria-label="Close" {...localButton(() => go("close"))}><Icon name="x" /></button>
-    </header>
+      <WindowClose ref={close} escape={!form} {...localButton(() => go("close"))} />
+    </WindowHead>
     {selected === undefined && active.length > 0 && <nav className="cb-task-filters" aria-label="Filter tasks">{filters.map(([label, match], i) => {
       const n = active.filter(match).length;
       return n > 0 && <button key={label} type="button" aria-pressed={chosen === i} {...localButton(() => setFilter(i))}>{label} {n}</button>;

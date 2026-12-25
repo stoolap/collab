@@ -42,7 +42,7 @@ export async function verifyBranchSplit({ evaluate, send }, { harness, makeGestu
     `list and diff share the available width: ${JSON.stringify(wide)}`);
   // One close X, at the right end of the panel's head; one line under the head, one between the panes, no frame around them.
   const edges = () => inspect(`
-    const head = box('.cb-ov-head'), esc = [...root.querySelectorAll('.cb-ov-card button[aria-label="Close (Esc)"]')];
+    const head = box('.cb-ov-head'), esc = [...root.querySelectorAll('.cb-ov-card button[aria-label="Close"]')];
     const edge = getComputedStyle(get('.cb-split-box'));
     const x = esc[0].getBoundingClientRect();
     return { escs: esc.length, inHead: !!esc[0]?.closest('.cb-ov-head'), gap: Math.round(head.right - x.right), size: [Math.round(x.width), Math.round(x.height)],

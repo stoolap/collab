@@ -15,9 +15,9 @@
 .cb-task-tape button { font: inherit; color: inherit; cursor: pointer; }
 .cb-task-tape button:focus-visible { z-index: 2; }
 .cb-task-tape-head { flex: none; display: flex; gap: var(--theme-space-12); align-items: center; padding: var(--theme-space-10) var(--theme-space-14); border-bottom: 1px solid var(--tape-line); }
-.cb-task-tape-head h1 { display: flex; align-items: center; gap: var(--theme-space-8); font: var(--theme-semibold) var(--theme-subtitle-size)/var(--theme-subtitle-line) var(--cb-sans); margin: 0; white-space: nowrap; }
+.cb-task-tape-head h1 { display: flex; align-items: center; gap: var(--theme-space-8); margin: 0; white-space: nowrap; }
 .cb-task-tape-head .ico { width: 16px; height: 16px; }
-.cb-task-tape-count { color: var(--theme-muted); flex: 1; }
+.cb-task-tape-count { color: var(--theme-muted); flex: 1; font-size: var(--theme-detail-size); }
 .cb-task-tape-ranges { display: flex; margin-left: auto; border: 1px solid var(--tape-line); border-radius: var(--theme-radius-small); }
 .cb-task-tape-ranges button, .cb-task-tape-live, .cb-task-tape-close { display: grid; place-items: center; min-height: 24px; background: transparent; border: 0; border-radius: var(--theme-radius-small); padding: 0 var(--theme-space-8); white-space: nowrap; }
 .cb-task-tape-live { box-sizing: content-box; align-content: center; border: 1px solid var(--tape-line); }
@@ -180,7 +180,7 @@
 
 .cb-tape .cb-tape-head { flex: none; display: flex; flex-direction: column; gap: var(--theme-space-6); padding: var(--theme-space-16) var(--theme-space-22) var(--theme-space-10); }
 .cb-tape .cb-tape-top { display: flex; align-items: center; gap: var(--theme-space-10); }
-.cb-tape .cb-tape-title { display: flex; align-items: center; gap: var(--theme-space-10); margin: 0; font: var(--theme-semibold) var(--theme-subtitle-size)/var(--theme-subtitle-line) var(--tape-sans); letter-spacing: var(--theme-tracking-heading); color: var(--t1); }
+.cb-tape .cb-tape-title { display: flex; align-items: center; gap: var(--theme-space-10); margin: 0; color: var(--t1); }
 .cb-tape .cb-tape-title > .ico { flex: none; width: 16px; height: 16px; color: var(--t3); }
 .cb-tape .cb-tape-live {
   display: none; align-items: center; gap: var(--theme-space-4); height: 18px; padding: 0 var(--theme-space-7); border-radius: var(--theme-radius-round);

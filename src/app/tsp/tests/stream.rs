@@ -603,13 +603,13 @@ fn a_message_for_the_person_stands_out() {
     assert!(app.panel.is_none());
     app.tern_key(ctrl_p);
     assert!(matches!(app.panel, Some((Panel::Inbox, _))));
-    // Tern hides key hints in phone mode. The close button needs visible text.
+    // The icon stays visible in phone mode, even when Tern hides key hints.
     let close = keyed(keyed(&sheet, "end"), "x");
     assert_eq!(close["k"], "button");
-    assert_eq!(close["p"]["text"], "esc");
-    assert_eq!(close["p"]["title"], "Close");
+    assert_eq!(close["p"]["icon"], "x");
+    assert_eq!(close["p"]["title"], "Close  Esc");
     assert_eq!(close["p"]["aria"], "Close");
-    assert!(close["p"]["keys"].is_null() && close["p"]["icon"].is_null(), "{close}");
+    assert!(close["p"]["keys"].is_null(), "{close}");
     let event = concat!("\x1b_tsp;e;", r#"{"ev":"action","sf":"s1","id":"layer.inbox.end.x","act":"click"}"#, "\x1b\\");
     let fake = Fake(Default::default(), [event.as_bytes().to_vec()].into());
     let mut session = Session::with_terminal(fake, Options::new().app("collab").record(None)).unwrap().unwrap();

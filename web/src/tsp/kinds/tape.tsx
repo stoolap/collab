@@ -6,6 +6,7 @@ import { linkKind } from "../content/markdown-tokens";
 import type { ViewStore } from "../store";
 import { railPanelIcon } from "./rail";
 import { Icon } from "./symbols";
+import { WindowClose, WindowHead } from "./window-head";
 import { useStore } from "../view";
 import { TaskTape } from "./task-tape";
 import {
@@ -341,13 +342,12 @@ function Tape({ node, attrs, emit }: NodeView) {
   const tool = step && text(step.node.props.tool);
   return <div {...attrs} className={classes(attrs.className, "cb-tape cb-tape-palette", following && "follow", zoomed && "zoomed", !lanes.length && "empty")}>
     <div className="cb-tape-head">
-      <div className="cb-tape-top">
+      <WindowHead className="cb-tape-top">
         <h1 className="cb-tape-title"><Icon name={railPanelIcon("layer.tape")} />Work Tape</h1>
         <span className="cb-tape-live"><i className="cb-fg cb-tape-glyph" data-g="running" />LIVE</span>
         <span className="cb-tape-gap" />
-        <button type="button" className="cb-button only-ic cb-tape-back" data-variant="quiet" data-size="md"
-          aria-label="Close" data-tip="Close" onClick={back}><span className="cb-btn-ic"><Icon name="x" /></span></button>
-      </div>
+        <WindowClose className="cb-button only-ic cb-tape-back" data-variant="quiet" data-size="md" onClick={back} />
+      </WindowHead>
       <div className="cb-tape-sub">
         <span className="cb-tape-n">{lanes.length} {lanes.length === 1 ? "lane" : "lanes"}</span>
         <span className="cb-tape-el">{duration(span)} elapsed</span>

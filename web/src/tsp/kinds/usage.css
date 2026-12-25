@@ -1,7 +1,6 @@
-.cb-overlay > .cb-ov-card.cb-usage-window { width: 1000px; }
+.cb-overlay > .cb-ov-card.cb-usage-window { width: 960px; }
 .cb-usage { display: flex; flex-direction: column; min-height: 0; overflow: hidden; border-radius: inherit; }
 .cb-usage .cb-usage-head { min-height: 58px; padding: var(--theme-space-8) var(--theme-space-18); }
-.cb-usage-head .cb-ov-title { font-size: var(--theme-prose-size); }
 .cb-usage-plan { display: flex; flex-wrap: wrap; align-items: center; gap: var(--theme-space-2) var(--theme-space-12); margin-inline-start: auto; font-weight: var(--theme-regular); }
 .cb-usage-head .cb-ov-end { margin-inline-start: var(--theme-space-2); }
 .cb-usage-tabs {

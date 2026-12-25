@@ -625,9 +625,9 @@ export async function installRecordingPage(evaluate) {
         if (!element.checkVisibility(visibility)) errors.push({ id, kind, hidden: true, label });
         else {
           const rendered = drawnText(element);
-          // The page draws Tern's "esc" close cap as an X and names it "Close (Esc)".
+          // The page draws Tern's old "esc" close cap as a Close button.
           const closeX = kind === 'button' && tidy(label) === 'esc' && !!element.querySelector('svg')
-            && element.getAttribute('aria-label') === 'Close (Esc)';
+            && element.getAttribute('aria-label') === 'Close';
           if (!closeX && !rendered.includes(tidy(label))) errors.push({ id, kind, label, rendered });
           if (kind === 'button' && !element.matches('button, [role="button"]')) errors.push({ id, kind, notAButton: true });
         }

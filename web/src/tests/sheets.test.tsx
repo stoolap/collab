@@ -73,7 +73,7 @@ test("an overlay draws Tern's DOM and a modal one covers main and the dock until
   expect(card.className).toBe("cb-ov-card foot");
   expect(card.getAttribute("aria-modal")).toBe("true");
   expect(card.getAttribute("aria-label")).toBe("Delete the branch?");
-  expect([...card.children].map(el => el.className)).toEqual(["cb-ov-head", "cb-ov-body", "cb-ov-foot"]);
+  expect([...card.children].map(el => el.className)).toEqual(["cb-window-head cb-ov-head", "cb-ov-body", "cb-ov-foot"]);
   expect([...card.querySelector(".cb-ov-head")!.children].map(el => el.className)).toEqual(["cb-ov-ic", "cb-ov-title", "cb-ov-meta", "cb-ov-end"]);
   expect(card.querySelector(".cb-ov-end > [data-id]")!.getAttribute("data-id")).toBe("layer.dialog.close");
   expect(card.querySelector(".cb-ov-body")!.children.length).toBe(1);
@@ -391,7 +391,7 @@ test("a picker draws Tern's rows, groups, facts and marks", () => {
   expect(rows[5].querySelector(".cb-picker-lead")!.className).toBe("cb-picker-lead none");
   expect(view.$(".cb-picker-pv-empty").textContent).toBe("Nothing to preview");
   // The head esc gives way to a bar action bound to Escape.
-  expect([view.$(".cb-picker-esc").textContent, view.$(".cb-picker-esc").dataset.tip, !!view.$(".cb-picker-esc svg.ico")]).toEqual(["", "Close (Esc)", true]);
+  expect([view.$(".cb-picker-esc").textContent, view.$(".cb-picker-esc").dataset.tip, !!view.$(".cb-picker-esc svg.ico")]).toEqual(["", "Close  Esc", true]);
   expect([...picker.querySelectorAll(".cb-picker-bar > *")].map(el => el.className)).toEqual(["cb-picker-bar-fill", "cb-picker-btn cb-act primary"]);
   expect(view.$(".cb-picker-btn.primary").dataset.tip).toBe("Use  enter");
   expect(view.shadow().querySelector(".cb-region.cb-main")!.classList.contains("cb-covered")).toBe(true);

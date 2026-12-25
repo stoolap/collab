@@ -89,7 +89,7 @@ export async function verifyPathPreview({ evaluate, send, harness, capture }) {
   try {
     await draw(false, false, false);
     assert.equal(await evaluate(`${root}.querySelectorAll('.cb-path-image').length`), 0);
-    for (const [width, dark] of [[1100, false], [360, true], ...(capture ? [[360, false], [1100, true]] : [])]) {
+    for (const [width, dark] of [[1100, false], [360, true], ...(capture ? [[1000, false], [1000, true], [390, false], [390, true]] : [])]) {
       await send("Emulation.setDeviceMetricsOverride", { width, height: 715, deviceScaleFactor: 1, mobile: false });
       const stem = `image-path-${width}-${dark ? "dark" : "light"}`;
       const requests = await requestCount();
@@ -115,6 +115,10 @@ export async function verifyPathPreview({ evaluate, send, harness, capture }) {
       await send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
       assert.equal(await requestCount(), requests + 1, `click requests the image at ${width}px`);
       await imagesReady(evaluate, "dialog[open] img", 1);
+      assert.deepEqual(await evaluate(`(() => {
+        const preview = ${query(".cb-img-preview")};
+        return [Math.round(preview.getBoundingClientRect().width), preview.querySelector('button[aria-label="Close"]')?.dataset.tip];
+      })()`), [Math.min(width, 960), "Close  Esc"]);
       assert.deepEqual(await evaluate("window.pathRequests.at(-1)"), { url: "/image-preview", method: "POST", token: "a".repeat(64), path: worktreePath, aborted: false });
       if (capture) await capture(`${stem}-open`);
       await harness("key", "Escape");
@@ -335,11 +339,11 @@ export async function verifyPreview({ evaluate, send, click, harness, capture })
   for (const opener of ["Enter", " "]) {
     await key(opener);
     await openImage("conversation-image");
-    assert.equal(await focusedLabel(), "Close image");
+    assert.equal(await focusedLabel(), "Close");
     await key("Tab");
     assert.equal(await focusedLabel(), "Zoom out");
     await key("Shift+Tab");
-    assert.equal(await focusedLabel(), "Close image");
+    assert.equal(await focusedLabel(), "Close");
     await harness("type", "x");
     await evaluate(`(${query("dialog[open]")}).addEventListener('paste', event => { window.previewPasted = event.clipboardData.getData('text'); }, { once: true })`);
     await key("Meta+v");
@@ -356,7 +360,7 @@ export async function verifyPreview({ evaluate, send, click, harness, capture })
   const beforeMouse = await readerState();
   await click(photo);
   await openImage("conversation-image");
-  await click(control("Close image"));
+  await click(control("Close"));
   await closed();
   assert.equal(await evaluate("document.querySelector('.tsp-surface').shadowRoot.activeElement === window.draftFocus"), true);
   assert.deepEqual(await readerState(), beforeMouse);
@@ -423,7 +427,7 @@ export async function verifyPreview({ evaluate, send, click, harness, capture })
     const fitted = await width();
     await click(control("Zoom in"));
     assert.ok(await width() > fitted);
-    await click(control("Close image"));
+    await click(control("Close"));
     await closed();
     assert.equal(await evaluate(`${query(".cb-ov-title")}.textContent`), "Messages");
     assert.deepEqual(await events(), [], `preview does not dismiss Messages at ${viewport}px`);

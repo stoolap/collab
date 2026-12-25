@@ -50,11 +50,13 @@ fn web_task_diff_uses_the_open_review_and_marks_its_noted_file() {
     let web = web.to_string();
     assert_eq!(web.matches(r#""icon":"pen""#).count(), 2, "the file and its note have a pen");
     assert!(web.contains(r#""reviewTarget":"src/preview.ts:4""#) && web.contains(".lines.l5"));
+    assert!(web.contains(r#""title":"Close""#) && !web.contains("Close  Esc"));
     app.reviews[0].reviewer = Some(app.opts.human.clone());
     assert_eq!(panel(&app)["p"]["reviewState"], "yours");
     app.reviews.clear();
     assert!(panel(&app)["p"].get("reviewState").is_none());
     app.drop_note();
+    assert!(panel(&app).to_string().contains(r#""title":"Close  Esc""#));
     app.diff.as_mut().unwrap().0 = None;
     let commit = panel(&app).to_string();
     assert!(!commit.contains("reviewTitle") && !commit.contains("Approve") && commit.contains(r#""k":"diff""#));

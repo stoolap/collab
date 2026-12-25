@@ -301,7 +301,7 @@ test("buttons draw their documented parts and states, and a group's size wins", 
   // Tern's "esc" close cap draws an X here; the tip keeps the key.
   const esc = view.node("esc");
   expect([esc.textContent, esc.className, esc.dataset.variant, esc.dataset.size]).toEqual(["", "cb cb-button cb-act only-ic", "quiet", "md"]);
-  expect([esc.dataset.tip, esc.getAttribute("aria-label"), !!esc.querySelector(".cb-btn-ic svg.ico")]).toEqual(["Close (Esc)", "Close (Esc)", true]);
+  expect([esc.dataset.tip, esc.getAttribute("aria-label"), !!esc.querySelector(".cb-btn-ic svg.ico")]).toEqual(["Close  Esc", "Close", true]);
   expect(esc.hasAttribute("aria-describedby")).toBe(false);
   // A labeled button draws no esc key cap either; its tip still names the key.
   expect([view.node("back").querySelector(".cb-btn-label")?.textContent, view.node("back").querySelector(".kbds"), view.node("back").dataset.tip]).toEqual(["Back", null, "Back  esc"]);

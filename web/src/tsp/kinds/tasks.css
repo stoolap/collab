@@ -3,6 +3,7 @@
 .cb-tasks { display:flex; flex:1; flex-direction:column; min-block-size:0; min-inline-size:0; }
 .cb-tasks-head, .cb-task-filters { display:flex; align-items:center; flex-wrap:wrap; gap:var(--theme-space-6); padding:var(--theme-space-10) var(--theme-space-14); }
 .cb-tasks-head { position:relative; background:linear-gradient(var(--theme-line),var(--theme-line)) center bottom / calc(100% - 2 * var(--theme-space-14)) 1px no-repeat; }
+.cb-task-count { font-size:var(--theme-detail-size); color:var(--theme-muted); }
 .cb-task-crumb { display:flex; flex:1; align-items:center; gap:var(--theme-space-6); min-inline-size:max-content; }
 .cb-task-crumb > .ico { width:var(--theme-space-16); height:var(--theme-space-16); }
 .cb-task-crumb > span, .cb-tasks small { color:var(--theme-muted); }

@@ -147,12 +147,15 @@ pub(in crate::app) fn choice_footer() -> ui::Row<Msg> {
     buttons_row("foot").prop("justify", "end").prop("wrap", true)
 }
 
-/// The close button at a sheet's head end. Show `esc` where Escape closes
-/// the sheet and × where Escape goes back or drops a note.
+/// The close button at a sheet's head end. Name Escape only when it closes the sheet.
 pub(super) fn close_x(esc: bool) -> ui::Button<Msg> {
-    // Tern hides key hints on phones. Use visible text for the label.
-    let x = ui::button(if esc { "esc" } else { "" }).size(ui::ButtonSize::Sm).prop("title", "Close").prop("aria", "Close").on_click(Msg::ClosePanel);
-    if esc { x } else { x.variant(ui::ButtonVariant::Quiet).icon("x") }
+    ui::button("")
+        .size(ui::ButtonSize::Sm)
+        .variant(ui::ButtonVariant::Quiet)
+        .icon("x")
+        .prop("title", if esc { "Close  Esc" } else { "Close" })
+        .prop("aria", "Close")
+        .on_click(Msg::ClosePanel)
 }
 
 /// The color of a notice of collab's that moves the work: a review's

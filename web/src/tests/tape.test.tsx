@@ -286,7 +286,7 @@ test("the web announces the tray, so collab sends it the tray and the Tape", () 
 
 test("the Tape's icon-only Close button and Escape send the same action", async () => {
   const view = mount();
-  const close = view.$('button[aria-label="Close"][data-tip="Close"]')!;
+  const close = view.$('button[aria-label="Close"][data-tip="Close  Esc"]')!;
   expect(close.querySelector(".ico")).not.toBeNull();
   expect(close.textContent).toBe("");
   expect(view.text(".cb-tape-keys")).toContain("Escclose");

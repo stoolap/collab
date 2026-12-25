@@ -53,7 +53,7 @@ export async function verifyNarrowTape({ evaluate, send, shots, capture }, { cli
       assert.deepEqual(await layout(), expected, "the playhead is fully visible at the start");
       await clickKind(".cb-tape-follow");
       assert.equal(await cursor(), "Time cursor · 20:00");
-      await clickKind('.cb-tape-head button[aria-label="Close"][data-tip="Close"]');
+      await clickKind('.cb-tape-head button[aria-label="Close"][data-tip="Close  Esc"]');
       const exits = () => evaluate("window.kindEvents.filter(e => e.ev === 'action' && e.act === 'fleet.tape' && e.value === 'off').length");
       assert.equal(await exits(), 1);
       await harness("key", "Escape");

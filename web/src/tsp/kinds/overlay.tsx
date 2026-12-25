@@ -10,6 +10,7 @@ import { SheetMotion } from "./sheet-motion";
 import { spans } from "./text";
 import { Icon } from "./symbols";
 import { Usage } from "./usage";
+import { WindowHead } from "./window-head";
 
 /** While `active`, mark the surface's `main` and `dock` as covered by a sheet (`.cb-covered`). */
 export function useCover(ref: RefObject<HTMLElement | null>, active: boolean) {
@@ -193,18 +194,17 @@ function Overlay({ node, attrs, child, useNodeValue, press, emit }: NodeView) {
       aria-label={text(p.aria) ?? (plain(head) || undefined)} style={fraction ? { "--ov-size": `${Math.round(fraction * 10000) / 100}%` } as CSSProperties : undefined}>
       {usage ? <Usage node={node} child={child} useNodeValue={useNodeValue} title={title} close={end}
         onClose={() => emit({ ev: "action", act: "close" })} /> : <>
-      {reviewTitle ? <div className="cb-ov-head cb-review-head">
+      {reviewTitle ? <WindowHead className="cb-ov-head cb-review-head">
         <ReviewHead actor={p.actor} title={reviewTitle} state={text(p.reviewState)} reviewer={text(p.reviewer)} plan={p.role === "collab.view.review.plan"} close={end}
-          details={<>{subject && <span className="cb-review-subject">{subject}</span>}
-            {reviewMeta && <span className="cb-review-counts"><DiffCounts value={reviewMeta} /></span>}</>} />
-      </div> : headed && <div className="cb-ov-head">
+          details={reviewMeta && <span className="cb-review-counts"><DiffCounts value={reviewMeta} /></span>} />
+      </WindowHead> : headed && <WindowHead className="cb-ov-head">
         {startId && <div className="cb-ov-start">{child(startId)}</div>}
         {title}
         <span className="cb-ov-meta">{spans(p.meta)}</span>
         {help && Notifications && <Notifications compact />}
         {help && Theme && <Theme compact />}
         {end}
-      </div>}
+      </WindowHead>}
       <div className="cb-ov-body">
         {subject && <strong className="cb-review-subject-body">{subject}</strong>}
         <TaskReviewLayout.Provider value={p.role === "collab.view.review.task"}>

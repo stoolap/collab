@@ -19,7 +19,7 @@
 .av-face > img { width: 100%; height: 100%; object-fit: cover; }
 
 .cb-img-preview {
-  position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none;
+  position: fixed; inset: 0; width: min(100%, 960px); height: 100%; max-width: none; max-height: none;
   box-sizing: border-box; border: 0; padding: var(--img-preview-gap); background: transparent;
   color: var(--theme-text); font: inherit; font-family: var(--cb-sans); overflow: hidden;
 }

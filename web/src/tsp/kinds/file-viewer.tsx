@@ -16,6 +16,7 @@ import { MarkdownImage, markdownBlocks } from "./markdown";
 import { Modal } from "./modal";
 import { isRasterFile, projectName, type ProjectEntries, type ProjectPath } from "./project-paths";
 import { Icon } from "./symbols";
+import { WindowClose, WindowHead } from "./window-head";
 import { ProseLink } from "./text";
 
 // Resolve a Markdown image relative to the document, without ever making it a browser URL.
@@ -293,7 +294,7 @@ export function FileViewer({ path, line, returnFocus, provider, store, close, gu
       e.preventDefault();
       saveNow();
     }}>
-    <header className="cb-changes-bar cb-file-header">
+    <WindowHead className="cb-changes-bar cb-file-header">
       <div className="cb-file-location">
         <div className="cb-file-history" role="group" aria-label="File history">
           <button type="button" aria-label="Previous file" data-tip="Previous file" disabled={!back} onClick={back}><Icon name="chevron-left" /></button>
@@ -310,9 +311,9 @@ export function FileViewer({ path, line, returnFocus, provider, store, close, gu
           : <button type="button" aria-label="Edit" data-tip="Edit" {...localButton(() => { setRaw(true); setEditing(true); })}><Icon name="pen" /></button>)}
         {editing && <button type="button" aria-keyshortcuts="Control+S Meta+S" data-tip="Save (Ctrl+S)" disabled={!dirty || saving || !!reconnect}
           {...localButton(saveNow)}>{saving ? "Saving…" : "Save"}</button>}
-        <button type="button" aria-label="Close file" aria-keyshortcuts="Escape" data-tip="Close (Esc)" data-autofocus {...localButton(close)}><Icon name="x" /></button>
+        <WindowClose escape={!dirty} data-autofocus {...localButton(close)} />
       </div>
-    </header>
+    </WindowHead>
     <div className={editing ? "cb-file-content editing" : "cb-file-content"} tabIndex={editing ? undefined : 0} aria-label="File content">
       {!result ? <p role="status">Opening file…</p> : "error" in result ? <p role="alert">{result.error}</p>
         : editing ? <>{bar}<FileEditor key={generation} initial={draft.current ?? shown} path={path} label={`Edit ${name}`} indent={indent} syntax={syntax}

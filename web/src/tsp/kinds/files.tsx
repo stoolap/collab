@@ -12,6 +12,7 @@ import { projectName } from "./project-paths";
 import { watchRecordedPaths } from "./recorded-paths";
 import { SheetMotion } from "./sheet-motion";
 import { Icon } from "./symbols";
+import { WindowClose, WindowHead } from "./window-head";
 
 type Preference = { shown: boolean; expanded: string[] };
 type FileEntry = { name: string; dir?: boolean; size?: number };
@@ -181,18 +182,18 @@ function FileTree({ id, panel, root, provider, folders, onExpanded, showing, onS
     if (e.key !== "Escape" || e.defaultPrevented) return;
     e.preventDefault(); e.stopPropagation(); close();
   }}>
-    <button type="button" tabIndex={-1} aria-label="Close project files" className="cb-ov-dim cb-file-away" {...localButton(close)} />
+    <button type="button" tabIndex={-1} aria-label="Close" className="cb-ov-dim cb-file-away" {...localButton(close)} />
     <aside ref={card} id={id} className="cb-ov-card cb-file-card" aria-label="Project files" tabIndex={-1}>
-      <header className="cb-ov-head">
+      <WindowHead className="cb-ov-head">
         <span className="cb-ov-ic"><Icon name="folder-open" /></span><span className="cb-ov-title" title={root}>{rootName}</span>
         <span className="cb-ov-end">
           <button type="button" aria-label={copyStatus ?? "Copy project path"} data-tip={copyStatus ?? "Copy project path"} {...localButton(() => write(root))}>
             <Icon name={copyStatus === "Copied" ? "check" : "copy"} />
           </button>
           <button type="button" aria-label="Refresh folders" data-tip="Refresh folders" {...localButton(reload)}><Icon name="repeat" /></button>
-          <button type="button" aria-label="Close project files" aria-keyshortcuts="Escape" data-tip="Close project files (Esc)" {...localButton(close)}><Icon name="x" /></button>
+          <WindowClose {...localButton(close)} />
         </span>
-      </header>
+      </WindowHead>
       <div className="cb-ov-body cb-file-rows" role="tree" aria-label={rootName}>
         {rows.map(row => {
           const style = { "--cb-file-depth": row.depth - 1 } as CSSProperties;
@@ -275,7 +276,7 @@ function ProjectFolder({ view, root, provider, storageKey }: { view: NodeView; r
     save({ ...pref, shown: true });
     if (view.rail) showFolder(rootPath);
   }
-  const action = pref.shown ? "Close project files" : "Open project files";
+  const action = pref.shown ? "Close" : "Open project files";
   const attrs = { ...view.attrs, ...localButton(toggle),
     className: classes(view.attrs.className, "cb-act"), title: view.rail ? action : undefined, "data-tip": view.rail ? undefined : action,
     role: "button", tabIndex: 0, "aria-label": "Project files", "aria-expanded": pref.shown, "aria-controls": pref.shown ? id : undefined,

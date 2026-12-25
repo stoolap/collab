@@ -154,9 +154,11 @@ fn web_plan_panel_labels_the_existing_note_and_shows_only_a_known_verdict() {
     let web = panel(&app);
     assert_eq!(web["p"]["reviewTitle"], "Plan #7");
     assert_eq!(web["p"]["reviewState"], "yours");
+    assert!(web.to_string().contains(r#""title":"Close  Esc""#));
     app.note_at(6);
     let web = panel(&app).to_string();
     assert!(web.contains(r#""reviewTarget":"Line 7""#) && web.contains(".lines.l6"));
+    assert!(web.contains(r#""title":"Close""#) && !web.contains("Close  Esc"));
     app.drop_note();
     app.read_plan_verdict(7);
     assert!(panel(&app)["p"].get("reviewState").is_none());

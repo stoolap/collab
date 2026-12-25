@@ -202,7 +202,7 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
       const rows = p.querySelector('.cb-file-rows');
       return { left: box.left, width: box.width, spill: rows.scrollWidth - rows.clientWidth, notes: p.querySelector('.cb-file-note').textContent };
     })()`);
-    assert.ok(Math.abs(dims.left) <= 1 && dims.width === 300 && dims.spill <= 1, JSON.stringify(dims));
+    assert.ok(Math.abs(dims.left) <= 1 && dims.width === (width >= 1000 ? 400 : 300) && dims.spill <= 1, JSON.stringify(dims));
     assert.equal(dims.notes, "6 more");
     if (shots) await capture(`project-files-${name}`);
     const pathCopy = node('.cb-file-card button[aria-label="Copy project path"], .cb-file-card button[aria-label="Copied"]');
@@ -314,7 +314,7 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
     await clickKind(row("slow"));
     await wait("projectCalls.includes('list:slow')");
     assert.equal(await folderIcon("slow"), openFolder, "an expanded folder shows the open icon while loading");
-    await clickKind('.cb-file-card [aria-label="Close project files"]');
+    await clickKind('.cb-file-card [aria-label="Close"]');
     await wait("projectCalls.includes('cancel:slow')");
     assert.equal(await evaluate(`!!${node(".cb-file-card")}`), false);
     if (width === 360) {
@@ -326,6 +326,28 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
     }
     assert.deepEqual(await evaluate("kindEvents.filter(event => event.ev === 'action' || event.k !== undefined)"), []);
     if (shots) await capture(`project-markdown-stream-${name}`);
+  }
+  for (const width of [1000, 390]) for (const dark of [false, true]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+    await evaluate(`localStorage.removeItem(${JSON.stringify(key)})`);
+    await draw(dark);
+    const theme = dark ? "dark" : "light";
+    const readHead = selector => evaluate(`(() => {
+      const head = ${node(selector)}, close = head.querySelector('button[aria-label="Close"]');
+      return { width: Math.round(head.parentElement.getBoundingClientRect().width), tip: close?.dataset.tip,
+        size: getComputedStyle(head.querySelector('.cb-ov-title, h2')).fontSize };
+    })()`);
+    await clickKind("folder");
+    await wait(node(row("docs")));
+    assert.deepEqual(await readHead(".cb-file-card .cb-window-head"), { width: width === 1000 ? 400 : 300, tip: "Close  Esc", size: "14px" });
+    if (shots) await capture(`window-head-project-files-${width}-${theme}`);
+    await clickKind(row("docs"));
+    await wait(node(row("README.md")));
+    await clickKind(row("README.md"));
+    await wait(`${node(".cb-file-viewer h1")}?.textContent === 'Paper Kite'`);
+    assert.deepEqual(await readHead(".cb-file-viewer .cb-window-head"), { width: width === 1000 ? 960 : 390, tip: "Close  Esc", size: "14px" });
+    if (shots) await capture(`window-head-file-viewer-${width}-${theme}`);
+    await harness("key", "Escape");
   }
   await verifyFileEditing({ evaluate, send, shots, capture }, { clickKind, harness, node, root, row, wait, draw, reduced });
   const size = width => send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
@@ -492,7 +514,7 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
     })()`), 180);
     await verifyTopLine("tree and Messages while reading back");
     if (shots) await capture(`project-junction-scrolled-${dark ? "dark" : "light"}`);
-    await clickKind('.cb-file-card [aria-label="Close project files"]');
+    await clickKind('.cb-file-card [aria-label="Close"]');
     await wait(`!${node(".cb-file-card")}`);
     for (const width of [1100, 360, 1470]) {
       await size(width);
@@ -517,9 +539,9 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
     await emulateInstalled();
     await verifyTopLine("no panel");
     await clickKind("folder");
-    await wait(`${node(".cb-reader")}?.style.getPropertyValue('--cb-reader-left') === '300px'`);
+    await wait(`${node(".cb-reader")}?.style.getPropertyValue('--cb-reader-left') === '400px'`);
     await verifyTopLine("tree only");
-    await clickKind('.cb-file-card [aria-label="Close project files"]');
+    await clickKind('.cb-file-card [aria-label="Close"]');
     await send("Emulation.setEmulatedMedia", { features: [] });
     await wait(`!${node('.cb-file-sheet .cb-file-card')}`);
     const middle = async (selector, state) => {
@@ -537,7 +559,7 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
     };
     await clickKind("folder");
     await middle('.cb-file-sheet:not(.cb-sheet-exit) .cb-file-card', "entrance");
-    await clickKind('.cb-file-card [aria-label="Close project files"]');
+    await clickKind('.cb-file-card [aria-label="Close"]');
     await middle('.cb-file-sheet.cb-sheet-exit .cb-file-card', "exit");
     await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
   }

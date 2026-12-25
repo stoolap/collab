@@ -106,7 +106,7 @@ test("the count is its own button: it opens the recorded diffs and leaves the st
   // The finished edit is now the working run's recorded change.
   await user.click(shadow.querySelectorAll<HTMLButtonElement>(".cb-changes-stat")[2]);
   expect([...shadow.querySelectorAll(".cb-changes-file")].map(file => file.textContent)).toEqual(["CHANGELOG.md+3"]);
-  await user.click(shadow.querySelector<HTMLButtonElement>("[aria-label='Close recorded changes']")!);
+  await user.click(shadow.querySelector<HTMLButtonElement>(".cb-changes [aria-label='Close']")!);
   expect(node("main.15")).not.toBeNull();
 });
 

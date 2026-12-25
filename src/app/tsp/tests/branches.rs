@@ -169,7 +169,7 @@ fn the_branch_seg_opens_the_commits_and_the_members_branches() {
     // one close button, at the panel's head as on the other panels; the list draws no head row with a second esc
     let panel = app.branch_picker().to_json();
     let close = keyed(&panel, "end");
-    assert!(close["k"] == "button" && close["p"]["text"] == "esc" && close["p"]["title"] == "Close", "{close}");
+    assert!(close["k"] == "button" && close["p"]["icon"] == "x" && close["p"]["title"] == "Close  Esc", "{close}");
     assert_eq!(keyed(keyed(&panel, "branch-split"), "branch")["p"]["search"], "list", "{panel}");
     // the first member picked: what its worktree changed, its new notes.md too
     assert_eq!(app.branch_pick, "m:alice");

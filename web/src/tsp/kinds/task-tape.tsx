@@ -6,6 +6,7 @@ import { FileLink } from "./file-link";
 import { railPanelIcon } from "./rail";
 import { useSecondClock } from "./second-clock";
 import { Icon } from "./symbols";
+import { WindowClose, WindowHead } from "./window-head";
 
 const hour = 3_600_000;
 const ranges = ["1 h", "4 h", "Today"] as const;
@@ -328,15 +329,15 @@ export function TaskTape({ source, nodes }: { source: NodeView; nodes: readonly 
     </div>
   </section>;
   return <div {...attrs} ref={frame} className={classes(attrs.className, "cb-task-tape")}>
-    <header className="cb-task-tape-head">
-      <h1><Icon name={railPanelIcon("layer.tape")} />Work Tape</h1>
+    <WindowHead className="cb-task-tape-head">
+      <h1 className="cb-tape-title"><Icon name={railPanelIcon("layer.tape")} />Work Tape</h1>
       <span className="cb-task-tape-count">{roster.length} members · {visible.length} tasks</span>
       <div className="cb-task-tape-ranges" aria-label="Time range">
         {ranges.map(option => <button key={option} type="button" aria-pressed={range === option} onClick={() => { setRange(option); setRight(undefined); }}>{option}</button>)}
       </div>
       {(!narrow || !live) && <button type="button" className="cb-task-tape-live" aria-pressed={live} onClick={() => setRight(undefined)}>Live</button>}
-      <button type="button" className="cb-task-tape-close" onClick={closeTape} aria-label="Close" data-tip="Close"><Icon name="x" /></button>
-    </header>
+      <WindowClose escape={!story && !selectedActivity} className="cb-task-tape-close" onClick={closeTape} />
+    </WindowHead>
     {!narrow && nowPanel}
     {narrow ? <div className="cb-task-tape-narrow">{nowPanel}
       {recent.length === 0 ? <p className="cb-task-tape-empty">No task moved in this range</p>

@@ -26,7 +26,7 @@
 /* The window: the diff on the left, the files on the right; the files over the diff when narrow. */
 .cb-changes {
   position: fixed; inset: 0; box-sizing: border-box; margin: auto; padding: 0; overflow: hidden;
-  width: min(var(--theme-changes-width), calc(100vw - 2 * var(--theme-changes-margin)));
+  width: min(var(--theme-changes-width), calc(100vw - 2 * var(--theme-space-20)));
   height: calc(100dvh - 2 * var(--theme-changes-margin)); max-width: none; max-height: none;
   border: 0; border-radius: var(--theme-radius-card);
   background: var(--theme-page); box-shadow: var(--theme-raised-surface-shadow); color: var(--theme-text);

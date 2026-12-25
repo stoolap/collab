@@ -7,6 +7,7 @@ import { mountSvg } from "../content/svg";
 import type { ViewStore } from "../store";
 import { Modal } from "./modal";
 import { Icon } from "./symbols";
+import { WindowClose, WindowHead } from "./window-head";
 
 function SvgPicture({ source, alt, w, h }: { source: Element; alt: string; w: number; h: number }) {
   const id = useId();
@@ -168,14 +169,14 @@ export function ImagePreview({ store, children }: { store: ViewStore; children: 
       onKey={e => {
         if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); step(e.key === "ArrowRight" ? 1 : -1); }
       }}>
-        <header className="cb-img-toolbar">
+        <WindowHead className="cb-img-toolbar">
           <span className="cb-img-title" id={titleId} title={title}>{title}</span>
           {multi && <span className="cb-img-count">{index + 1} / {gallery.length}</span>}
           {blob && <><button type="button" aria-label="Zoom out" data-tip="Zoom out" onClick={() => setZoom(-1)}><Icon name="minus" /></button>
           <button type="button" aria-label="Zoom in" data-tip="Zoom in" onClick={() => setZoom(1)}><Icon name="plus" /></button>
           <button type="button" aria-label={scale === undefined ? "Actual size" : "Fit to window"} onClick={toggleSize}>{scale === undefined ? "1:1" : "Fit"}</button></>}
-          <button type="button" data-autofocus aria-label="Close image" aria-keyshortcuts="Escape" data-tip="Close image (Esc)" onClick={close}><Icon name="x" /></button>
-        </header>
+          <WindowClose data-autofocus onClick={close} />
+        </WindowHead>
         {!blob && local && <p className="cb-img-status" role={local.error ? "alert" : "status"}>{local.error ?? "Opening image…"}</p>}
         {blob && <div ref={stage} className="cb-img-stage" data-scale={scale === undefined ? "fit" : "zoom"}
           onPointerDown={e => {

@@ -238,7 +238,7 @@ export async function captureToday(base, browser, corpus, shots, mode) {
     await checkRailEdge(rail, 12);
     await page.setViewportSize(desktop);
 
-    await files.locator(".cb-file-card").getByRole("button", { name: "Close project files" }).click();
+    await files.locator(".cb-file-card").getByRole("button", { name: "Close", exact: true }).click();
     await reader.locator(".cb-file-sheet").waitFor({ state: "hidden" });
     assert.equal(await folderIcon(), folderClosed, "closing the tree restores the closed icon");
     assert.deepEqual(await checkRailEdge(rail, 0), closedDoor, "closing the tree leaves the door in place");

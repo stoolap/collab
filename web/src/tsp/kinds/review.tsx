@@ -21,8 +21,7 @@ export function ReviewHead({ actor, title, state, reviewer, plan, details, close
   return <>
     {mark && <>{pixelMark(mark, "cb-review-face")}<strong className="cb-review-author">{text(mark.text)}</strong></>}
     <span className="cb-review-title">{title}</span>
-    {details}
-    <div className="cb-review-head-end"><ReviewCapsule state={state} reviewer={reviewer} plan={plan} />{close}</div>
+    <div className="cb-review-head-end">{details}<ReviewCapsule state={state} reviewer={reviewer} plan={plan} />{close}</div>
   </>;
 }
 

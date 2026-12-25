@@ -285,7 +285,7 @@
   /* Recorded changes: a run head's count as a button, its file list on hover and the window of diffs. */
   --theme-changes-backdrop: var(--theme-dim);
   --theme-changes-margin: clamp(0px, 3vw, 40px);
-  --theme-changes-width: 1280px;
+  --theme-changes-width: 960px;
   --theme-changes-files: 280px;
   --theme-changes-control: 28px;
   --theme-changes-tip-width: min(320px, 80vw);

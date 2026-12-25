@@ -11,6 +11,9 @@
 
 [data-role="collab.view.autocomplete"].at-caret > .cb-ov-card { width: var(--omp-completion-width); }
 [data-role="collab.view.overlay.hotkeys"].sz-lg > .cb-ov-card { width: var(--omp-help-width); height: 778px; }
+@media (min-width: 1000px) {
+  .cb-overlay[data-role="collab.view.overlay.hotkeys"] { padding-inline: var(--theme-space-8); }
+}
 [data-role="collab.view.overlay.hotkeys"] .cb-ov-body { padding: var(--theme-space-14); overflow: hidden; }
 [data-role="collab.view.help.sections"] { scrollbar-width: thin; }
 /* The narrow list scrolls and its buttons touch the edge. The padding holds the focus ring and the margin keeps the place. */

@@ -8,6 +8,7 @@ import { Performance } from "./performance";
 import type { PerformancePeriod } from "./performance-period";
 import { Icon, pixelMark } from "./symbols";
 import { ProseLink, spans } from "./text";
+import { WindowHead } from "./window-head";
 
 const usageTabs = ["Overview", "Members", "Activity"] as const;
 const performanceTabs = ["Overview", "Members", "Performance", "Activity"] as const;
@@ -147,7 +148,7 @@ export function Usage({ node, child, useNodeValue, title, close, onClose }: Pick
   };
 
   return <div className="cb-usage" ref={root} onKeyDown={onKey}>
-    <div className="cb-ov-head cb-usage-head">
+    <WindowHead className="cb-ov-head cb-usage-head">
       {title}
       <div role="tablist" aria-label="Usage sections" className="cb-usage-tabs" onKeyDown={event => {
         const { key } = event;
@@ -164,7 +165,7 @@ export function Usage({ node, child, useNodeValue, title, close, onClose }: Pick
         {draw("manage-usage")}
         <ProseLink href="https://claude.ai/settings/usage">Manage Claude usage</ProseLink>
       </div>{close}
-    </div>
+    </WindowHead>
     {limits.length > 0 && <div className="cb-usage-limits" role="group" aria-label="Provider limits">
       {limits.map(({ row, limit }) => <Limit key={row.id} row={row} limit={limit} child={child} useNodeValue={useNodeValue} />)}
     </div>}

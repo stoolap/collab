@@ -54,7 +54,9 @@
 .cb-ov-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .cb-ov-start { flex: none; display: flex; align-items: center; }
 /* A head with an avatar names a person: the name is larger than the panel's text. */
-.cb-ov-card:has(> .cb-ov-head > .cb-ov-start .cb-avatar) > .cb-ov-head .cb-ov-title { font-size: var(--theme-prose-size); }
+.cb-window-head :is(.cb-ov-title, .cb-tape-title, .cb-img-title, .cb-file-location, .cb-task-crumb strong, .cb-review-title) {
+  font: var(--theme-semibold) var(--theme-ui-size) / var(--theme-ui-line) var(--cb-sans);
+}
 .cb-ov-meta { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font: var(--theme-detail-size) / var(--theme-detail-line) var(--cb-sans); color: var(--cb-t3); }
 .cb-ov-end { flex: none; display: flex; align-items: center; gap: var(--theme-space-6); margin-left: auto; }
 /* Leave room for the title in a side sheet with a footer and several compact header actions. */

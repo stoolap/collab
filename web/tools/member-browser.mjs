@@ -226,7 +226,7 @@ export async function verifyMembersPicker({ capture, evaluate, send, shots }, { 
     }
     const got = await evaluate(measure);
     const where = `Members ${width}px ${dark ? "dark" : "light"}: ${JSON.stringify(got)}`;
-    assert.deepEqual([got.title, got.label, got.spill, got.mark, got.esc, got.other], ["", "Members", false, "11px", [28, 28, true, "Close (Esc)"], "wrap"], where);
+    assert.deepEqual([got.title, got.label, got.spill, got.mark, got.esc, got.other], ["", "Members", false, "11px", [28, 28, true, "Close  Esc"], "wrap"], where);
     assert.equal(got.current, dark ? "rgb(0, 180, 255)" : "rgb(0, 113, 115)", where);
     assert.ok(got.selected && got.secondary && got.edge && got.ring && got.dot && got.effort && got.groups, where);
     assert.ok(got.contrast.checked >= 5 && !got.contrast.low.length, where);

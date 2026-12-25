@@ -1,5 +1,8 @@
 /* Keep the shared sheet surface and inset separator, without its outer shadow. */
 .cb-overlay.at-side.cb-file-sheet { --ov-size: var(--theme-file-tree-width); --cb-ov-elevation: 0 0 transparent; }
+@media (min-width: 1000px) {
+  .cb-layer:not(:has(> .cb-overlay.side-right)) > .cb-overlay.at-side.cb-file-sheet { --ov-size: 400px; }
+}
 .cb-file-away { display: none; }
 .cb-file-card button, .cb-changes .cb-file-image {
   appearance: none; border: 0; border-radius: var(--theme-radius-small);

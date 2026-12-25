@@ -149,7 +149,7 @@ export async function verifyRecordedChanges({ evaluate, send, capture, shots }, 
   await settle();
   let now = await state();
   assert.deepEqual([now.open, now.focus, now.file, now.count, now.expanded, now.lines],
-    [true, "Close recorded changes", "demo/preview.ts", "1/1", "false", closed.lines], "a click opens the window and leaves the steps alone");
+    [true, "Close", "demo/preview.ts", "1/1", "false", closed.lines], "a click opens the window and leaves the steps alone");
   await evaluate(`${root}.querySelectorAll('.cb-changes-file')[2].focus()`);
   await key("Enter");
   await settle();

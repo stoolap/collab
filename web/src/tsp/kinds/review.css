@@ -5,8 +5,7 @@
 .cb-review-face.av-pixel-mark { flex: none; width: 23px; height: 23px; }
 .cb-review-author { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .cb-review-title { flex: none; color: var(--theme-muted); font-weight: var(--theme-medium); }
-.cb-review-subject { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.cb-review-subject-body { display: none; }
+.cb-review-subject-body { padding: var(--theme-space-8) var(--theme-space-14); overflow-wrap: anywhere; }
 .cb-review-counts { flex: none; color: var(--theme-muted); font: var(--theme-detail-size) / var(--theme-detail-line) var(--cb-sans); }
 .cb-review-head-end { flex: none; display: flex; align-items: center; gap: var(--theme-space-8); margin-inline-start: auto; }
 .cb-review-state, .cb-review-target {
@@ -163,8 +162,7 @@
 
 @media (max-width: 600px) {
   .cb-review-head { gap: var(--theme-space-6); padding-inline: var(--theme-space-8); }
-  .cb-review-head .cb-review-subject, .cb-review-head .cb-review-counts { display: none; }
-  .cb-review-subject-body { display: block; padding: var(--theme-space-8) var(--theme-space-14); overflow-wrap: anywhere; }
+  .cb-review-head .cb-review-counts { display: none; }
   /* A recording can still carry the wide split. Stack it without a column resize handle. */
   .cb-split[data-dir="row"] > .cb-split-box:has(> .cb-split-pane > .cb-split-body > .cb-review-files) {
     flex-direction: column;

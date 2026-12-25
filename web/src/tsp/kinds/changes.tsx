@@ -8,6 +8,7 @@ import { isTool, type Step } from "./fold-model";
 import { Modal } from "./modal";
 import { projectPath } from "./project-paths";
 import { Icon } from "./symbols";
+import { WindowClose, WindowHead } from "./window-head";
 import { ChangeCounts } from "./work-meta";
 
 type Lookup = (id: string) => Node | undefined;
@@ -139,10 +140,10 @@ function ChangesDialog({ store, steps, added, removed, close }: {
     if (pane.current) pane.current.scrollTop = 0;
   };
   return <Modal store={store} className="cb-changes" labelledBy={titleId} close={close}>
-    <header className="cb-changes-bar">
+    <WindowHead className="cb-changes-bar">
       <Icon name="diff" /><h2 id={titleId}>Recorded changes</h2>
-      <button type="button" className="cb-changes-close" data-autofocus aria-label="Close recorded changes" aria-keyshortcuts="Escape" data-tip="Close (Esc)" onClick={close}><Icon name="x" /></button>
-    </header>
+      <WindowClose className="cb-changes-close" data-autofocus onClick={close} />
+    </WindowHead>
     {file && props ? <div className="cb-changes-main">
       <section className="cb-changes-view" aria-label={file.path}>
         <div className="cb-changes-filebar">

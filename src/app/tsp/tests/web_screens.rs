@@ -728,6 +728,21 @@ fn inbox_head_fixture() {
 }
 
 #[test]
+#[ignore = "export Web and Tern window header scenes"]
+fn window_head_recordings() {
+    let dir = Path::new(&std::env::var_os("COLLAB_WINDOW_HEAD_FRAMES").unwrap()).canonicalize().unwrap();
+    let temp = std::env::temp_dir().canonicalize().unwrap();
+    assert!(dir.starts_with(&temp) && dir != temp);
+    for scene in ["members", "messages", "tasks", "tape", "spend"] {
+        let mut app = staged(scene).unwrap();
+        for (profile, options) in [("web", SurfaceOptions::inline()), ("tern", SurfaceOptions::screen())] {
+            app.surface.browser = profile == "web";
+            record_as(&dir.join(format!("{scene}-{profile}.jsonl")), &mut app, options);
+        }
+    }
+}
+
+#[test]
 #[ignore = "measure the browser conversation on a quiet core"]
 fn inbox_head_frame_cost() {
     use std::sync::atomic::Ordering::Relaxed;

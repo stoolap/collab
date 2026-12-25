@@ -4,8 +4,9 @@ use super::*;
 fn a_sheet_s_close_button_has_a_name_and_a_tip_in_both_forms() {
     for esc in [true, false] {
         let node = Node::from(super::super::cards::close_x(esc)).to_json();
-        assert_eq!((&node["p"]["aria"], &node["p"]["title"]), (&"Close".into(), &"Close".into()), "{node}");
-        assert_eq!(node["p"]["icon"] == "x", !esc, "{node}");
+        assert_eq!(node["p"]["aria"], "Close", "{node}");
+        assert_eq!(node["p"]["title"], if esc { "Close  Esc" } else { "Close" }, "{node}");
+        assert_eq!(node["p"]["icon"], "x", "{node}");
     }
 }
 

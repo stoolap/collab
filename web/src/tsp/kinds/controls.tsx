@@ -37,8 +37,8 @@ function Button({ node, attrs, useNodeValue, canAct, press, emit }: NodeView) {
   const keys = Array.isArray(p.keys) ? p.keys.map(text).filter(Boolean) : [];
   // The dialog's way out names Esc in the action row, not just in its title.
   const caps = p.role === "collab.view.dialog.exit" ? keys : keys.filter(key => !/^esc(ape)?$/i.test(key!));
-  const name = close ? "Close (Esc)" : attrs["aria-label"] ?? (!label && icon ? attrs.title : undefined);
-  const tip = reason ?? (close ? "Close (Esc)" : attrs.title) ?? ((label || name) && keys.length ? `${label || name}  ${keys.join(" ")}` : name);
+  const name = close ? "Close" : attrs["aria-label"] ?? (!label && icon ? attrs.title : undefined);
+  const tip = reason ?? (close ? "Close  Esc" : attrs.title) ?? ((label || name) && keys.length ? `${label || name}  ${keys.join(" ")}` : name);
   const help = reason ?? (!close ? attrs.title : undefined);
   const description = help && help !== (name ?? label) ? help : keys.length > caps.length ? "Esc" : undefined;
   const descriptionId = useId();

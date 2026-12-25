@@ -198,3 +198,8 @@
 .cb-picker.pv-hide[data-role="collab.rewind"] .cb-picker-row:has(> .cb-picker-confirm) > :not(.cb-picker-confirm) { display: none; }
 .cb-picker.pv-hide[data-role="collab.rewind"] .cb-picker-confirm { position: relative; flex: 1; min-width: 0; min-height: 36px; padding-block: var(--theme-space-4); }
 .cb-picker.pv-hide[data-role="collab.rewind"] .cb-picker-ct { white-space: normal; overflow-wrap: anywhere; }
+
+.cb-overlay.sz-full:is([data-role^="collab.view.review."], [data-role="collab.view.overlay.tape"], [data-id="layer.diff"], [data-id="layer.branch-screen"]) > .cb-ov-card {
+  align-self: center;
+  width: min(100%, 960px);
+}

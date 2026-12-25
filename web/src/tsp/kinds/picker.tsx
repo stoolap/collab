@@ -7,6 +7,7 @@ import { useNoticeCover } from "./notices";
 import { spans } from "./text";
 import { useCover } from "./overlay";
 import { faceStyle, Icon, initialsOf, pixelMark } from "./symbols";
+import { WindowClose, WindowHead } from "./window-head";
 
 // Not drawn yet, as no recorded program sends them: the props
 // `anchor`, `density`, `scopeStyle`, `itemsAdd` and `itemsDel` (left unclaimed, so they warn), and
@@ -131,14 +132,17 @@ function Picker({ node, attrs, child, emit, canAct }: NodeView) {
   // Width states, from the sheet's width; fact columns hide lowest priority first.
   const [width, setWidth] = useState(0);
   const [rowsWidth, setRowsWidth] = useState(0);
+  const [sideRoom, setSideRoom] = useState(false);
   useLayoutEffect(() => {
-    const el = sheet.current!, rows = scroller.current!;
-    const read = () => { setWidth(el.clientWidth); setRowsWidth(rows.clientWidth - 16); };
+    const el = sheet.current!, rows = scroller.current!, layer = root.current!;
+    // Keep the original breakpoint: 980 px of room inside the two 24 px margins.
+    const read = () => { setWidth(el.clientWidth); setRowsWidth(rows.clientWidth - 16); setSideRoom(layer.clientWidth >= 1028); };
     read();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(read);
     observer.observe(el);
     observer.observe(rows);
+    observer.observe(layer);
     return () => observer.disconnect();
   }, []);
   const hidden = new Set<number>();
@@ -153,7 +157,7 @@ function Picker({ node, attrs, child, emit, canAct }: NodeView) {
       room += factWidth(i);
     }
   }
-  const narrow = width > 0 && width < 760, below = preview === "side" && width > 0 && width < 980, hide = width > 0 && width < 640;
+  const narrow = width > 0 && width < 760, below = preview === "side" && width > 0 && !sideRoom, hide = width > 0 && width < 640;
 
   // Rows: group headers and items. A `window` row is the item at its index, or a pending row.
   const entryAt = (i: number): Entry => {
@@ -359,7 +363,7 @@ function Picker({ node, attrs, child, emit, canAct }: NodeView) {
     {size !== "screen" && <div className="cb-picker-dim" aria-hidden="true" onClick={e => { e.stopPropagation(); action(escape); }} />}
     <div ref={sheet} className={`cb-picker-sheet f-${pick(p.focus, ["list", "scopes", "tabs", "strip", "preview"]) ?? "list"}`} role="dialog" aria-modal="true"
       aria-label={plain(p.title) || text(p.placeholder) || noun}>
-      {!headless && <div className="cb-picker-head">
+      {!headless && <WindowHead className="cb-picker-head">
         <span className="cb-picker-ic"><Icon name={text(p.icon) ?? "list"} /></span>
         {title && <div className="cb-picker-title"><span className="t">{spans(p.title)}</span>{p.subtitle != null && <span className="sub">{spans(p.subtitle)}</span>}</div>}
         {scopes.length > 0 && <button type="button" className="cb-picker-scopebtn has cb-act" data-pk="menu" aria-expanded={menu}
@@ -368,10 +372,10 @@ function Picker({ node, attrs, child, emit, canAct }: NodeView) {
         <span className="cb-picker-count">{state === "loading" ? "…" :
           `${total !== undefined && total !== shown ? `${thousands(shown)} of ${thousands(total)}` : thousands(shown)} ${(total ?? shown) === 1 ? singular(noun) : noun}`}</span>
         {headActions.length > 0 && <span className="cb-picker-hacts">{headActions.map(a => actionButton(a, "cb-picker-hact"))}</span>}
-        {!actions.some(escapes) && <button type="button" className="cb-picker-esc cb-act" data-pk="act" data-v={escape} data-tip="Close (Esc)"
+        {!actions.some(escapes) && <WindowClose escape={!confirm && !query} className="cb-picker-esc cb-act" data-pk="act" data-v={escape}
           data-picker-tab-close={query === undefined && !tabAction && !headActions.length && !scopes.length ? "" : undefined}
-          aria-label="Close (Esc)" onClick={e => { e.stopPropagation(); action(escape); }}><Icon name="x" /></button>}
-      </div>}
+          onClick={e => { e.stopPropagation(); action(escape); }} />}
+      </WindowHead>}
       {narrow && menu && <div className="cb-picker-scopemenu" role="menu">{scopeList("menu")}</div>}
       <div className="cb-picker-body">
         {scopes.length > 0 && <div className="cb-picker-scopes" role="tablist">{scopeList("bar")}</div>}
