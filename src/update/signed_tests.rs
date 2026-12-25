@@ -204,6 +204,7 @@ fn the_image_has_what_the_desktop_relies_on() {
     let run = lines.iter().find(|line| line.starts_with("RUN ")).unwrap();
     for step in [
         "git config --system gc.worktreePruneExpire never",
+        "git config --system safe.directory '/work/*'",
         "groupadd -o -g \"$GID\" collab",
         "useradd -o -u \"$UID\" -g collab -m -d /home/collab -s /bin/bash collab",
     ] {
@@ -218,9 +219,10 @@ fn the_image_has_what_the_desktop_relies_on() {
             "ARG GID=1000",
             "COPY collab /usr/local/bin/collab",
             "ENV COLLAB_CONTAINER=1 LANG=C.UTF-8",
+            "ENV PATH=$PATH:/home/collab/.local/bin:/home/collab/.cargo/bin",
             "USER collab",
             "WORKDIR /work",
-            "CMD [\"collab\", \"web\", \"serve\"]",
+            "CMD [\"/usr/local/bin/collab\", \"web\", \"serve\"]",
         ]
     );
 }
