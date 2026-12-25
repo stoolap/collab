@@ -174,7 +174,11 @@ impl App {
             && self.noting.is_none()
             && let (Some((Panel::Plan, row)), Some((i, _))) = (self.panel, &self.plan)
         {
-            let last = tsp::plan_rows(&self.entries[*i].detail).len().saturating_sub(1) as u16;
+            let i = *i;
+            if self.early_back(k, now) {
+                return true;
+            }
+            let last = tsp::plan_rows(&self.entries[i].detail).len().saturating_sub(1) as u16;
             match k.code {
                 KeyCode::Up => self.panel = Some((Panel::Plan, row.saturating_sub(1))),
                 KeyCode::Down => self.panel = Some((Panel::Plan, (row + 1).min(last))),
@@ -182,7 +186,7 @@ impl App {
                 KeyCode::PageDown => self.panel = Some((Panel::Plan, row.saturating_add(20).min(last))),
                 KeyCode::Enter => self.note_at(row as usize),
                 KeyCode::Char(c @ ('a' | 'b')) if !ctrl => self.plan_key(c == 'a', now),
-                KeyCode::Char('c') if !ctrl => self.plan_cancel_action(self.entries[*i].post, None),
+                KeyCode::Char('c') if !ctrl => self.plan_cancel_action(self.entries[i].post, None),
                 KeyCode::Char('s') if !ctrl => self.send_plan_notes(),
                 KeyCode::Char('q') => self.close_review_panel(),
                 _ => {}

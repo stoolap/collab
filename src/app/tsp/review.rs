@@ -76,6 +76,9 @@ pub(crate) struct State {
     pub(in crate::app) closed_plans: HashMap<i64, crate::store::PlanStep>,
     pub(crate) cancellable_plans: HashSet<i64>,
     pub(crate) cancel_plan: Option<i64>,
+    /// A plan's `b` came before its keys work: when the last key after it
+    /// came. See `App::early_back`.
+    pub(in crate::app) early_back: Option<(crate::app::decision::Decision, Instant)>,
     inbox_return: Option<InboxReturn>,
 }
 

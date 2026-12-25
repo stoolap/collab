@@ -36,6 +36,23 @@ impl App {
         }
     }
 
+    /// A `b` too early opens no field, so the reason typed after it would
+    /// approve the plan with its `a` or cancel it with its `c`. Its letters
+    /// and Enter do nothing until the typing stops for a second; a `b` in
+    /// time opens the field.
+    fn early_back(&mut self, k: KeyEvent, now: Instant) -> bool {
+        const PAUSE: Duration = Duration::from_secs(1);
+        let Some(decision) = self.plan_decision() else { return false };
+        let typing = self.review.early_back.is_some_and(|(plan, last)| plan == decision && now.duration_since(last) < PAUSE);
+        let held = match k.code {
+            KeyCode::Char('b') if !k.modifiers.contains(KeyModifiers::CONTROL) => !self.decision_is_ready(decision, now),
+            KeyCode::Char(_) | KeyCode::Enter => typing,
+            _ => false,
+        };
+        self.review.early_back = held.then_some((decision, now));
+        held
+    }
+
     pub(super) fn key_at(&mut self, k: KeyEvent, now: Instant) {
         self.terminal_hint = None;
         self.handle_key(k, now);

@@ -800,6 +800,55 @@ fn a_replaced_poll_or_plan_does_not_take_the_previous_cards_keys() {
 }
 
 #[test]
+fn a_reason_typed_after_a_too_early_b_answers_nothing() {
+    // the app with plan 7 open, and when it was drawn
+    let open = || {
+        let mut app = app();
+        let i = app.entry("bob", None, Kind::Post { to_me: true }, "[plan] @robin a change".into(), "a change".into());
+        app.entries[i].post = 7;
+        app.review.formal_plans.insert(7, true);
+        app.review.cancellable_plans.insert(7);
+        app.open_plan(i);
+        let now = Instant::now();
+        ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap().draw(|f| app.draw_at(f, now)).unwrap();
+        (app, now)
+    };
+    let press = |app: &mut App, code, at| app.key_at(KeyEvent::from(code), at);
+    let waits = |app: &App| app.plan.is_some() && app.plan_decision().is_some() && app.review.cancel_plan.is_none() && app.noting.is_none();
+    let ms = Duration::from_millis;
+
+    // slow typing too: each key half a second after the one before
+    for step in [40, 500] {
+        for reason in ["change", "a plan", "quick c", "send c"] {
+            let (mut app, now) = open();
+            let mut at = now + ms(100);
+            press(&mut app, KeyCode::Char('b'), at);
+            for code in reason.chars().map(KeyCode::Char).chain([KeyCode::Enter]) {
+                at += ms(step);
+                press(&mut app, code, at);
+                assert!(waits(&app), "{reason}: {code:?}");
+            }
+            // a second without a key: the keys work again
+            press(&mut app, KeyCode::Char('c'), at + ms(1000));
+            assert_eq!(app.review.cancel_plan, Some(7));
+        }
+    }
+    // b in time opens the field, and the rest of the reason goes in it
+    let (mut app, now) = open();
+    for (code, at) in [('b', 100), ('c', 200), ('b', 300), ('c', 340)] {
+        press(&mut app, KeyCode::Char(code), now + ms(at));
+    }
+    assert!(app.noting.is_some() && app.review.cancel_plan.is_none());
+    assert_eq!(app.input.text(), "c");
+    // a too early holds no key back
+    let (mut app, now) = open();
+    press(&mut app, KeyCode::Char('a'), now + ms(299));
+    assert!(waits(&app));
+    press(&mut app, KeyCode::Char('a'), now + ms(300));
+    assert!(app.plan_decision().is_none());
+}
+
+#[test]
 fn a_poll_with_long_options_has_each_written_whole() {
     let mut app = app();
     let long = "the top line counts only the members, ".repeat(4);
