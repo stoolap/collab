@@ -29,6 +29,7 @@
 .cb-img-title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .cb-img-count { white-space: nowrap; color: var(--theme-muted); }
 .cb-img-status { place-self: center; margin: 0; padding: var(--theme-space-10); color: var(--theme-text); background: var(--theme-floating); border-radius: var(--theme-radius-small); }
+.cb-img-preview > .cb-file-notice { place-self: center; }
 .cb-img-preview button {
   flex: none; display: grid; place-items: center; min-width: var(--img-preview-control); height: var(--img-preview-control);
   padding-inline: var(--img-preview-control-gap); color: var(--theme-text); background: var(--theme-floating);

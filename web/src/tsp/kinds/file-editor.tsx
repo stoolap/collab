@@ -5,6 +5,7 @@ import { sourceLanguage, type SourceColors } from "../content/source-colors";
 import { coloredLine, useSourceColors, type SourceSyntax } from "../content/source-syntax";
 import type { ViewStore } from "../store";
 import { Modal } from "./modal";
+import { Keys } from "./symbols";
 
 /** How a file ends its lines. A text area keeps only `\n`, so a CRLF file gets its `\r` back when it is saved;
  * a file with both, or a lone `\r`, cannot be given back byte for byte and is not edited. */
@@ -152,13 +153,20 @@ export function FileEditor({ initial, path, label, indent, syntax, onText, onLea
 export type Choice = { label: string; act(): void; primary?: boolean; focus?: boolean };
 
 /** A question over the file window; Esc or a press outside it is its last choice, Cancel. */
-export function FileQuestion({ store, title, body, choices }: { store: ViewStore; title: string; body: string; choices: Choice[] }) {
+export function FileQuestion({ store, title, path, body, choices }: { store: ViewStore; title: string; path: string; body: string; choices: Choice[] }) {
   const id = useId();
-  return <Modal store={store} labelledBy={id} className="cb-changes cb-file-question" close={() => choices.at(-1)?.act()}>
+  const cancel = choices.at(-1);
+  return <Modal store={store} labelledBy={id} className="cb-changes cb-file-question" close={() => cancel?.act()}>
     <h2 id={id}>{title}</h2>
+    <div className="cb-file-question-path">{path}</div>
     <p>{body}</p>
-    <div className="cb-file-choices">{choices.map(choice =>
-      <button key={choice.label} type="button" data-variant={choice.primary ? "primary" : undefined} data-autofocus={choice.focus || undefined}
-        {...localButton(choice.act)}>{choice.label}</button>)}</div>
+    <div className="cb-file-choices">{choices.map(choice => {
+      const keys = choice === cancel ? "Esc" : choice.primary ? "Enter" : undefined;
+      return <button key={choice.label} type="button" className="cb-button" data-autofocus={choice.focus || undefined}
+        data-variant={choice === cancel ? "quiet" : choice.primary ? "primary" : "default"} {...localButton(choice.act)}>
+        <span className="cb-btn-label">{choice.label}</span>
+        {keys && <Keys keys={keys} attrs={{ className: "cb-kbd", "aria-hidden": "true" }} />}
+      </button>;
+    })}</div>
   </Modal>;
 }

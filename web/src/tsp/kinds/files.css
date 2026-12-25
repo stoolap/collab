@@ -48,15 +48,23 @@
 .cb-file-content .cb-code-head { display: none; }
 /* The editor fills the window: the text area scrolls, the line numbers follow it. */
 .cb-file-content.editing { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
-/* A file changed on disk, as Tern 0.9.60 tells it: a bar above the text; its buttons wrap under it when narrow. */
-.cb-file-conflict {
-  display: flex; flex-wrap: wrap; align-items: center; gap: var(--theme-space-6) var(--theme-space-8);
-  padding: var(--theme-space-6) var(--theme-space-8) var(--theme-space-6) var(--theme-space-12);
-  border-bottom: 1px solid var(--theme-line); background: color-mix(in srgb, var(--theme-warning) 10%, var(--theme-page));
+/* What happened and what to do, in the colors of the dialogs' notice. Its buttons wrap under the text when narrow. */
+.cb-file-notice {
+  --file-notice-tone: var(--theme-error);
+  flex: none; display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--theme-space-8) var(--theme-space-10);
+  padding: var(--theme-space-10) var(--theme-space-12); border-radius: var(--theme-inbox-row-radius);
+  border: 1px solid color-mix(in srgb, var(--file-notice-tone) 30%, var(--theme-card-fill));
+  background: color-mix(in srgb, var(--file-notice-tone) 7%, var(--theme-card-fill));
+  color: var(--theme-text); overflow-wrap: anywhere;
 }
-.cb-file-conflict > .ico { color: var(--theme-warning-on-tint); }
-.cb-file-conflict > span:first-of-type { flex: 1 1 auto; min-width: 0; }
-.cb-file-conflict-acts { display: flex; flex-wrap: wrap; gap: var(--theme-space-4); margin-inline-start: auto; }
+.cb-file-notice.warning { --file-notice-tone: var(--theme-warning); }
+.cb-file-notice > .ico { flex: none; width: var(--theme-changes-icon); height: 1lh; color: var(--file-notice-tone); }
+.cb-file-notice-text { flex: 1 1 0; min-width: min(24ch, 80%); display: grid; }
+.cb-file-notice-text b { font-weight: var(--theme-semibold); }
+.cb-file-notice-text small { margin-block-start: var(--theme-space-4); color: var(--theme-muted); font: var(--theme-badge-size)/var(--theme-badge-line) var(--theme-mono); }
+.cb-file-notice-acts { display: flex; flex-wrap: wrap; align-self: center; gap: var(--theme-space-8); margin-inline-start: auto; }
+/* Above the text that it is about. */
+.cb-file-content.editing > .cb-file-notice { margin: var(--theme-space-8) var(--theme-space-12); }
 /* The numbers' column is as wide as the last number, and holds only the numbers in view (file-editor.tsx). */
 .cb-file-editor {
   position: relative; flex: 1; display: grid; grid-template-columns: calc(var(--cb-file-digits) * 1ch + var(--theme-space-18)) minmax(0, 1fr); min-height: 0;
@@ -88,16 +96,20 @@
 }
 .cb-file-dirty { color: var(--theme-muted); font-size: var(--theme-detail-size); }
 .cb-file-save-note { color: var(--theme-muted); }
-.cb-file-save-note[role="alert"] { color: var(--theme-error); }
+/* The dialogs' card: the main action at the left, the way out at the right. */
 .cb-changes.cb-file-question[open] {
-  width: min(420px, calc(100vw - 2 * var(--theme-changes-margin))); height: fit-content; border-radius: var(--theme-radius-card);
-  padding: var(--theme-space-20); gap: var(--theme-space-8); grid-template-rows: none; align-content: start;
+  width: min(var(--theme-start-card-width), calc(100vw - var(--theme-space-24))); height: fit-content; max-height: calc(100dvh - var(--theme-space-24));
+  border-radius: var(--theme-radius-card); padding: var(--theme-space-24); overflow: auto; overflow-wrap: anywhere;
+  border: 1px solid var(--theme-line); background: var(--theme-card-fill); grid-template-rows: none; align-content: start;
 }
-.cb-file-question h2 { margin: 0; font-size: inherit; font-weight: var(--theme-semibold); }
-.cb-file-question p { margin: 0; color: var(--theme-muted); }
-.cb-file-choices { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--theme-space-6); margin-top: var(--theme-space-8); }
-.cb-changes .cb-file-choices button[data-variant="primary"] { background: var(--cb-c-accent-fill); color: var(--theme-on-accent); }
-.cb-file-pages { display: flex; align-items: center; justify-content: space-between; gap: var(--theme-space-6); }
+.cb-file-question h2 { margin: 0; font-size: var(--theme-start-title-size); line-height: var(--theme-space-24); font-weight: var(--theme-semibold); }
+.cb-file-question-path { margin-block-start: var(--theme-space-2); color: var(--theme-muted); font: var(--theme-detail-size)/var(--theme-detail-line) var(--theme-mono); }
+.cb-file-question p { margin: var(--theme-space-12) 0 0; }
+.cb-file-choices { display: flex; flex-wrap: wrap; gap: var(--theme-space-8); margin-block-start: var(--theme-space-20); }
+.cb-file-choices > :last-child { margin-inline-start: auto; color: var(--theme-muted); }
+.cb-file-choices > :last-child .cb-kbd { text-transform: capitalize; }
+/* Enter saves only while Save has the focus; its key keeps its room, so the buttons do not move. */
+.cb-file-choices > [data-variant="primary"]:not(:focus) .cb-kbd { visibility: hidden; }.cb-file-pages { display: flex; align-items: center; justify-content: space-between; gap: var(--theme-space-6); }
 .cb-changes .cb-file-pages button { display: inline-flex; align-items: center; gap: var(--theme-space-4); }
 .cb-changes .cb-file-image { display: inline-flex; align-items: center; gap: var(--theme-space-4); color: var(--cb-c-accent); }
 @media (min-width: 768px) {

@@ -2,7 +2,19 @@ import assert from "node:assert/strict";
 import { readJsonl } from "./kind-browser.mjs";
 import { scrollFrame, scrollScene } from "./scroll-scene.mjs";
 
+/** With a shot folder: the screen as it is at a desktop's and a phone's width, then back at `width`. */
+const shotSizes = ({ send, shots, capture }) => async (scene, width, dark) => {
+  if (!shots) return;
+  const resize = width => send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+  for (const size of [1000, 390]) {
+    await resize(size);
+    await capture(`${scene}-${size}-${dark ? "dark" : "light"}`);
+  }
+  await resize(width);
+};
+
 export async function verifyProjectFiles({ evaluate, send, shots, capture }, { clickKind, harness }) {
+  const bothSizes = shotSizes({ send, shots, capture });
   const root = "document.querySelector('.tsp-surface').shadowRoot";
   const node = selector => `${root}.querySelector(${JSON.stringify(selector)})`;
   const row = name => `.cb-file-row[title=${JSON.stringify(name)}]`;
@@ -43,13 +55,14 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
   scene[1].body.ops.at(-1)[1] = "dock.line.ed";
   const trigger = node('[data-id="folder"]');
   const draw = (dark, active = true) => evaluate(`drawKind(${JSON.stringify(scene)}, ${dark}, 0, {
-    reader: true, imagePath: window.existingImage, roles: ${active ? "projectRoles" : "undefined"}, fileView: ${active ? "projectView" : "undefined"}
+    reader: true, programStyle: true, imagePath: window.existingImage, roles:${active ? "projectRoles" : "undefined"}, fileView: ${active ? "projectView" : "undefined"}
   })`);
   await evaluate(String.raw`(async () => {
     const { projectFolder } = await import('/src/tsp/kinds/files.tsx');
     const provider = {
       list(path, signal) {
         projectCalls.push('list:' + path);
+        if (path === 'slow' && readError) return Promise.reject(readError);
         if (path === 'slow') return new Promise((_, reject) => signal.addEventListener('abort', () => {
           projectCalls.push('cancel:' + path); reject(signal.reason);
         }, { once: true }));
@@ -65,19 +78,20 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
       },
       async save(path, base, text) {
         projectSaves.push({ path, base, text });
-        if (path === 'locked.txt') throw new Error('This file is read-only.');
+        if (saveError) throw saveError;
+        if (path === 'locked.txt' && !projectOpen) throw Object.assign(new Error('This file was not saved'), { next: 'It is read-only. Copy your changes, or allow writing to it.' });
         const now = projectVersions[path] ?? 'v0';
         if (base !== now) throw Object.assign(new Error('This file changed on disk.'), { version: now });
         // A held save answers when the test opens the gate; a cut one writes and then loses its reply.
         if (saveGate) await saveGate.promise;
         projectDisk[path] = text;
         projectVersions[path] = 'v' + projectSaves.length;
-        if (cutSave) { cutSave = false; throw new TypeError('network error'); }
+        if (cutSave) { cutSave = false; throw Object.assign(new Error('Incomplete reply.'), { incomplete: true }); }
         return projectVersions[path];
       },
       async read(path) {
         projectCalls.push('read:' + path);
-        if (path === 'missing.txt') throw new Error('Not found or not readable.');
+        if (path === 'missing.txt') throw readError ?? Object.assign(new Error('Not found or not readable'), { next: 'Check that it exists and that you may read it, then open it again.' });
         if (path === 'empty.txt') return '';
         if (path.endsWith('.md')) return ${JSON.stringify(markdown)} + '\n\n![Local](../art/logo.png)\n\n![Absolute](/outside.png)\n\n![Remote](https://example.invalid/tsp-test-load.png)\n\n![Outside](../../outside.png)';
         return '// Build the sample project.\n' + 'fn render() { println!("paper kite"); }\n'.repeat(1024 * 1024 / 39);
@@ -90,6 +104,9 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
     window.projectSaves = [];
     window.projectLoads = [];
     window.saveGate = undefined;
+    window.saveError = undefined;
+    window.readError = undefined;
+    window.projectOpen = false; // locked.txt can be written
     window.cutSave = false;
     window.existingImage = async path => { projectCalls.push('existing-image:' + path); throw new Error('Fixture image'); };
     window.projectRoles = { 'fixture.project-folder': projectFolder(provider, 'project-files-test') };
@@ -168,7 +185,8 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
     await wait(`${node(".cb-file-viewer h1")}?.textContent === 'Paper Kite'`);
     await harness("key", "Escape");
     await clickKind('.cb-file-link[title="missing.txt"]');
-    await wait(`${node(".cb-file-content [role=alert]")}?.textContent === 'Not found or not readable.'`);
+    const missing = "Not found or not readableCheck that it exists and that you may read it, then open it again.";
+    await wait(`${node(".cb-file-content [role=alert]")}?.textContent === '${missing}'`);
     await harness("key", "Escape");
     await evaluate(`${node('.cb-path-image[title="/tmp/preview.png"]')}.focus()`);
     await harness("key", "Enter");
@@ -300,8 +318,24 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
     await wait(`${node(".cb-file-content")}?.textContent.includes('Empty file.')`);
     await harness("key", "Escape");
     await clickKind(row("missing.txt"));
-    await wait(`${node(".cb-file-content [role=alert]")}?.textContent === 'Not found or not readable.'`);
+    await wait(`${node(".cb-file-content [role=alert]")}?.textContent === '${missing}'`);
+    await bothSizes("project-file-read-failed", width, dark);
     await harness("key", "Escape");
+    // A refused fetch shows Collab's own words, in the window and in the tree.
+    await evaluate("readError = new TypeError('Failed to fetch')");
+    await clickKind(row("missing.txt"));
+    await wait(`${node(".cb-file-content [role=alert]")}?.textContent === 'Could not read this fileCheck the connection, then open it again.file read · no reply'`);
+    await harness("key", "Escape");
+    await wait(`!${node(".cb-file-viewer")}`);
+    await clickKind(row("slow"));
+    const folderAlert = node(".cb-file-rows [role=alert]");
+    await wait(`${folderAlert}?.textContent === 'Could not read this folderCheck the connection, then open it again.folder read · no reply'`);
+    assert.ok(await evaluate(`(() => { const rows = ${node(".cb-file-rows")}, b = ${folderAlert}.getBoundingClientRect(), r = rows.getBoundingClientRect();
+      return rows.scrollWidth <= rows.clientWidth && b.left >= r.left && b.right <= r.right; })()`), "the folder's notice fits the tree");
+    await bothSizes("project-folder-read-failed", width, dark);
+    await evaluate("readError = undefined; projectCalls = projectCalls.filter(call => call !== 'list:slow')");
+    await clickKind(row("slow"));
+    await wait(`!${folderAlert}`);
     await draw(dark); // Restore the panel and nested folder from storage, as on reload.
     await wait(node(row("README.md")));
     assert.equal(await folderIcon("docs"), openFolder, "restoring the open folder restores its icon");
@@ -712,12 +746,12 @@ async function verifyFileNavigation({ evaluate, send, shots, capture }, { clickK
     await click(previous);
     const question = node(".cb-file-question");
     await wait(question);
-    const answer = label => evaluate(`[...${question}.querySelectorAll('button')].find(b => b.textContent === ${JSON.stringify(label)}).click()`);
+    const answer = label => evaluate(`[...${question}.querySelectorAll('.cb-btn-label')].find(b => b.textContent === ${JSON.stringify(label)}).click()`);
     await answer("Cancel");
     await wait(`!${question} && ${node(".cb-file-viewer h2")}.textContent === 'manual.md' && ${node(next)}.disabled`);
     await click(previous);
     await wait(question);
-    await answer("Don't Save");
+    await answer("Don't save");
     await wait(`${node(".cb-file-viewer h2")}?.textContent === 'README.md'`);
     await harness("key", "Escape");
   }
@@ -727,9 +761,17 @@ async function verifyFileNavigation({ evaluate, send, shots, capture }, { clickK
 // Editing a project file: the text area, its keys, saving, the questions before unsaved changes are left, and a
 // file that changed on disk.
 async function verifyFileEditing({ evaluate, send, shots, capture }, { clickKind, harness, node, root, row, wait, draw, reduced }) {
+  const bothSizes = shotSizes({ send, shots, capture });
   const area = node(".cb-file-editor textarea");
   const editButton = node('.cb-file-viewer button[aria-label="Edit"]');
   const question = node(".cb-file-question");
+  const answer = label => evaluate(`[...${question}.querySelectorAll('.cb-btn-label')].find(b => b.textContent === ${JSON.stringify(label)}).click()`);
+  // Each choice's name, then the name of the one with the focus; ⏎ shows only on Save while it has the focus.
+  const choices = () => evaluate(`(() => {
+    const name = b => b.querySelector('.cb-btn-label').textContent, all = [...${question}.querySelectorAll('button')];
+    const enter = all.filter(b => { const key = b.querySelector('.cb-kbd'); return key?.textContent === '⏎' && getComputedStyle(key).visibility === 'visible'; });
+    return [all.map(name), name(${focused}), enter.map(name)];
+  })()`);
   const focused = `${root}.activeElement`;
   const lastSave = () => evaluate("projectSaves.at(-1)");
   const typeAtEnd = async text => {
@@ -787,38 +829,55 @@ async function verifyFileEditing({ evaluate, send, shots, capture }, { clickKind
       "the tab asks before it closes with unsaved changes");
     await harness("key", "Escape");
     await wait(`${question}?.querySelector('h2')?.textContent === 'Save changes?'`);
-    assert.deepEqual(await evaluate(`[${question}.querySelector('p').textContent, [...${question}.querySelectorAll('button')].map(b => b.textContent), ${focused}.textContent]`),
-      ["notes.txt has unsaved changes.", ["Save", "Don't Save", "Cancel"], "Save"]);
-    if (shots) await capture(`project-file-save-question-${name}`);
+    assert.deepEqual(await evaluate(`[...${question}.children].slice(1, 3).map(el => el.textContent)`), ["notes.txt", "The file has changes that are not saved."]);
+    assert.deepEqual(await choices(), [["Save", "Don't save", "Cancel"], "Save", ["Save"]]);
+    const boxes = () => evaluate(`[${question}, ...${question}.querySelectorAll('button')].map(el => { const r = el.getBoundingClientRect(); return [r.left, r.right, r.top]; })`);
+    const before = await boxes();
+    assert.equal(before[0][1] - before[0][0], 480, "the dialogs' card width");
+    assert.ok(Math.abs(before[0][1] - before[3][1] - 24) <= 1.5 && before[1][2] === before[3][2], `Cancel is at the right of one row: ${JSON.stringify(before)}`);
+    await bothSizes("project-file-save-question", 1100, dark);
+    await harness("key", "Tab");
+    assert.deepEqual((await choices()).slice(1), ["Don't save", []]);
+    assert.deepEqual(await boxes(), before, "the buttons keep their places when the focus moves");
+    // On a phone a long path wraps, so the file's name stays in view.
+    await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 700, deviceScaleFactor: 1, mobile: false });
+    assert.ok(await evaluate(`(async () => {
+      const card = ${question}, path = card.querySelector('.cb-file-question-path'), short = path.textContent;
+      path.textContent = 'packages/workshop/reports/2026/december/weekly-summary/templates/preview-heading.ts';
+      await new Promise(r => requestAnimationFrame(r));
+      const box = card.getBoundingClientRect(), fits = path.scrollWidth <= path.clientWidth && card.scrollHeight <= card.clientHeight + 1 && box.left >= 0 && box.right <= 390;
+      path.textContent = short;
+      return fits;
+    })()`), "a long path fits the card at 390 px");
+    const heights = () => evaluate(`[...${question}.querySelectorAll('button')].map(b => b.getBoundingClientRect().height)`);
+    assert.deepEqual(await heights(), [36, 36, 36], "a phone's buttons are easy to touch");
+    await send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false });
     await harness("key", "Escape"); // Cancel: the viewer and the edits stay.
     await wait(`!${question} && !!${node(".cb-file-viewer")} && !!${node(".cb-file-dirty")}`);
 
     // A member wrote the file: a bar above the text says so, as Tern does, and the focus stays in the text.
-    const bar = node(".cb-file-conflict");
+    const bar = node(".cb-file-notice");
     const click = label => evaluate(`[...${bar}.querySelectorAll('button')].find(b => b.textContent === ${JSON.stringify(label)}).click()`);
     await evaluate(`projectDisk['notes.txt'] = 'member\\n'; projectVersions['notes.txt'] = 'v9'; ${area}.focus()`);
     await harness("key", "Meta+s");
-    await wait(`${bar}?.textContent.includes('Changed on disk since you edited it.')`);
+    await wait(`${bar}?.textContent.startsWith('This file changed on diskKeep your text, or load the version on disk.')`);
     assert.deepEqual(await evaluate(`[${bar}.getAttribute('role'), !!${bar}.querySelector('svg'), [...${bar}.querySelectorAll('button')].map(b => b.textContent), ${focused} === ${area}, !!${question}]`),
       ["alert", true, ["Keep mine", "Use disk version"], true, false]);
     await harness("key", "Meta+s");
     await wait("projectSaves.length === 3");
-    assert.equal(await evaluate(`${root}.querySelectorAll('.cb-file-conflict').length`), 1, "a second save keeps the one bar");
-    if (shots) {
-      await capture(`project-file-conflict-${name}`);
-      await send("Emulation.setDeviceMetricsOverride", { width: 360, height: 700, deviceScaleFactor: 1, mobile: false });
-      await wait(`${bar}.scrollWidth <= ${bar}.clientWidth`);
-      await capture(`project-file-conflict-360-${dark ? "dark" : "light"}`);
-      await send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false });
-    }
+    assert.equal(await evaluate(`${root}.querySelectorAll('.cb-file-notice').length`), 1,"a second save keeps the one bar");
+    await bothSizes("project-file-conflict", 1100, dark);
+    await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 700, deviceScaleFactor: 1, mobile: false });
+    await wait(`${bar}.scrollWidth <= ${bar}.clientWidth && [...${bar}.querySelectorAll('button')].every(b => b.getBoundingClientRect().right <= 390)`);
+    await send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false });
     // Closing asks; a save there that finds the file changed again keeps the viewer and the bar.
     await harness("key", "Escape");
     await harness("key", "Escape");
     await wait(question);
-    await evaluate(`[...${question}.querySelectorAll('button')].find(b => b.textContent === 'Save').click()`);
+    await answer("Save");
     await wait(`projectSaves.length === 4 && !${question}`);
     await wait(`![...${node(".cb-file-viewer .cb-changes-bar")}.querySelectorAll('button')].some(b => b.textContent === 'Saving…')`);
-    assert.deepEqual(await evaluate(`[!!${node(".cb-file-viewer")}, ${root}.querySelectorAll('.cb-file-conflict').length]`), [true, 1]);
+    assert.deepEqual(await evaluate(`[!!${node(".cb-file-viewer")}, ${root}.querySelectorAll('.cb-file-notice').length]`), [true, 1]);
     await click("Keep mine");
     await wait("projectSaves.length === 5");
     assert.deepEqual(await lastSave(), { path: "notes.txt", base: "v9", text: "one\r\ntwo\r\nthree    x!" }, "Keep mine names the version on disk");
@@ -842,7 +901,7 @@ async function verifyFileEditing({ evaluate, send, shots, capture }, { clickKind
     await harness("key", "Escape");
     await harness("key", "Escape");
     await wait(question);
-    await evaluate(`[...${question}.querySelectorAll('button')].find(b => b.textContent === 'Save').click()`);
+    await answer("Save");
     await wait(`!${question}`);
     await typeAtEnd(" more");
     await evaluate("saveGate.resolve(); saveGate = undefined");
@@ -859,15 +918,15 @@ async function verifyFileEditing({ evaluate, send, shots, capture }, { clickKind
     await evaluate("cutSave = true");
     await harness("key", "Meta+s");
     await wait(`!${node(".cb-file-dirty")} && !${saving}`);
-    assert.deepEqual(await evaluate(`[projectSaves.length, projectLoads.length, projectDisk['notes.txt'], !!${bar}, !!${node(".cb-file-save-note")}]`),
-      [saves + 1, loads + 1, "theirs\nheld morecut", false, false]);
+    assert.deepEqual(await evaluate(`[projectSaves.length, projectLoads.length, projectDisk['notes.txt'], !!${bar}]`),
+      [saves + 1, loads + 1, "theirs\nheld morecut", false]);
 
-    // Don't Save closes without writing.
+    // Don't save closes without writing.
     await typeAtEnd("dropped");
     await harness("key", "Escape");
     await harness("key", "Escape");
     await wait(question);
-    await evaluate(`[...${question}.querySelectorAll('button')].find(b => b.textContent === "Don't Save").click()`);
+    await answer("Don't save");
     await wait(`!${node(".cb-file-viewer")}`);
     assert.equal(await evaluate("projectDisk['notes.txt']"), "theirs\nheld morecut");
     assert.equal(await evaluate(`(() => { const e = new Event('beforeunload', { cancelable: true }); dispatchEvent(e); return e.defaultPrevented; })()`), false);
@@ -877,38 +936,42 @@ async function verifyFileEditing({ evaluate, send, shots, capture }, { clickKind
     await edit();
     await typeAtEnd("more");
     await harness("key", "Meta+s");
-    await wait(`${node(".cb-file-save-note[role=alert]")}?.textContent === 'This file is read-only.'`);
-    assert.equal(await evaluate(`!!${node(".cb-file-dirty")}`), true);
+    await wait(`${bar}?.textContent === 'This file was not savedIt is read-only. Copy your changes, or allow writing to it.'`);
+    assert.deepEqual(await evaluate(`[!!${node(".cb-file-dirty")}, ${bar}.getAttribute('role'), ${focused} === ${area}, !!${node(".cb-file-actions .cb-file-save-note")}]`), [true, "alert", true, false]);
+    await bothSizes("project-file-save-failed", 1100, dark);
+    // An unknown failure shows Collab's own words; a change on disk found by the next save takes the strip's place.
+    await evaluate("saveError = new TypeError('Failed to fetch'); projectVersions['locked.txt'] = undefined");
+    await harness("key", "Meta+s");
+    await wait(`${bar}?.textContent === 'This file was not savedCheck the connection, then save again.file save · no reply'`);
+    await evaluate("saveError = undefined; projectVersions['locked.txt'] = 'v7'; projectOpen = true");
+    await harness("key", "Meta+s");
+    await wait(`${bar}?.textContent.startsWith('This file changed on disk')`);
+    assert.equal(await evaluate(`${root}.querySelectorAll('.cb-file-notice').length`), 1);
+    await evaluate("projectOpen = false; delete projectVersions['locked.txt']");
     await harness("key", "Escape");
     await harness("key", "Escape");
     await wait(question);
-    await evaluate(`[...${question}.querySelectorAll('button')].find(b => b.textContent === "Don't Save").click()`);
+    await answer("Don't save");
     await wait(`!${node(".cb-file-viewer")}`);
     // The connection ended for good: the text stays to copy, nothing is saved, and leaving the file leaves the page.
     await openFile("notes.txt");
     await edit();
     await typeAtEnd("kept");
     await evaluate("projectEnding.end()");
-    await wait(`${bar}?.textContent.includes('Connection ended. Copy your changes.')`);
+    await wait(`${bar}?.textContent.startsWith('Connection endedCopy your changes, then reconnect.')`);
     saves = await evaluate("projectSaves.length");
     await harness("key", "Meta+s");
     await harness("key", "Meta+a");
     assert.deepEqual(await evaluate(`[projectSaves.length, ${focused} === ${area}, ${area}.value.slice(${area}.selectionStart, ${area}.selectionEnd).endsWith('kept'),
       [...${node(".cb-file-viewer .cb-changes-bar")}.querySelectorAll('button')].find(b => b.textContent === 'Save').disabled]`), [saves, true, true, true]);
-    if (shots) {
-      await capture(`project-file-ended-${name}`);
-      await send("Emulation.setDeviceMetricsOverride", { width: 360, height: 700, deviceScaleFactor: 1, mobile: false });
-      await wait(`${bar}.scrollWidth <= ${bar}.clientWidth`);
-      await capture(`project-file-ended-360-${dark ? "dark" : "light"}`);
-      await send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false });
-    }
+    await bothSizes("project-file-ended", 1100, dark);
     await click("Reconnect");
     await harness("key", "Escape");
     await harness("key", "Escape");
     await wait(question);
-    assert.deepEqual(await evaluate(`[[...${question}.querySelectorAll('button')].map(b => b.textContent), ${focused}.textContent, projectEnding.calls]`),
-      [["Don't Save", "Cancel"], "Cancel", ["reconnect"]]);
-    await evaluate(`[...${question}.querySelectorAll('button')].find(b => b.textContent === "Don't Save").click()`);
+    assert.deepEqual([...await choices(), await evaluate("projectEnding.calls")], [["Don't save", "Cancel"], "Cancel", [], ["reconnect"]]);
+    await bothSizes("project-file-ended-question", 1100, dark);
+    await answer("Don't save");
     await wait(`!${node(".cb-file-viewer")} && projectEnding.calls.length === 2`);
     assert.deepEqual(await evaluate("[projectEnding.calls, projectSaves.length]"), [["reconnect", "leave"], saves]);
     await evaluate("projectEnding.reset()");
@@ -1032,7 +1095,7 @@ async function verifyFileEditing({ evaluate, send, shots, capture }, { clickKind
   await harness("key", "Escape");
   await harness("key", "Escape");
   await wait(question);
-  await evaluate(`[...${question}.querySelectorAll('button')].find(b => b.textContent === "Don't Save").click()`);
+  await answer("Don't save");
   await wait(`!${node(".cb-file-viewer")}`);
   console.log("Chromium: a project file is edited and saved; unsaved changes and a changed file ask first");
 }

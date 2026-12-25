@@ -8,6 +8,7 @@ import { useStore } from "../view";
 import { Segment } from "./chrome";
 import { useClipboard } from "./clipboard";
 import { FileLinks, FileTreeNavigation } from "./file-link";
+import { FileNotice, readProblem, type Problem } from "./file-notice";
 import { projectName } from "./project-paths";
 import { watchRecordedPaths } from "./recorded-paths";
 import { SheetMotion } from "./sheet-motion";
@@ -17,9 +18,9 @@ import { WindowClose, WindowHead } from "./window-head";
 type Preference = { shown: boolean; expanded: string[] };
 type FileEntry = { name: string; dir?: boolean; size?: number };
 type FileListing = { entries: FileEntry[]; more: number };
-type Listing = FileListing | { error: string };
+type Listing = FileListing | { error: Problem };
 type Row = { path: string; depth: number; parent: string } &
-  ({ entry: FileEntry; icon: string } | { entry?: undefined; note: string; error?: boolean });
+  ({ entry: FileEntry; icon: string } | { entry?: undefined; note: string | Problem });
 
 export interface ProjectFiles {
   list(path: string, signal: AbortSignal): Promise<FileListing>;
@@ -49,9 +50,9 @@ function visibleRows(listings: ReadonlyMap<string, Listing>, expanded: ReadonlyS
   const result: Row[] = [];
   const append = (parent: string, depth: number) => {
     const page = listings.get(parent);
-    const note = (text: string, error = false) => result.push({ path: parent, depth, parent, note: text, error });
+    const note = (note: string | Problem) => result.push({ path: parent, depth, parent, note });
     if (!page) { note("Loading folder…"); return; }
-    if ("error" in page) { note(page.error, true); return; }
+    if ("error" in page) { note(page.error); return; }
     for (const entry of page.entries) {
       const path = join(parent, entry.name);
       result.push({ path, entry, depth, parent, icon: entry.dir ? "folder" : fileIconName(entry.name) });
@@ -105,7 +106,7 @@ function FileTree({ id, panel, root, provider, folders, onExpanded, showing, onS
       let listing = cache.current.get(path);
       if (!listing) {
         try { listing = await provider.list(path, stop.signal); }
-        catch (error) { listing = { error: error instanceof Error ? error.message : "Could not list this folder." }; }
+        catch (error) { listing = { error: readProblem(error, "folder") }; }
         if (stop.signal.aborted) return;
         cache.current.set(path, listing);
         setListings(new Map(cache.current));
@@ -197,7 +198,9 @@ function FileTree({ id, panel, root, provider, folders, onExpanded, showing, onS
       <div className="cb-ov-body cb-file-rows" role="tree" aria-label={rootName}>
         {rows.map(row => {
           const style = { "--cb-file-depth": row.depth - 1 } as CSSProperties;
-          if (!row.entry) return <div key={`note:${row.path}`} className="cb-file-note" role={row.error ? "alert" : "status"} style={style}>{row.note}</div>;
+          if (!row.entry) return typeof row.note === "string"
+            ? <div key={`note:${row.path}`} className="cb-file-note" role="status" style={style}>{row.note}</div>
+            : <div key={`problem:${row.path}`} className="cb-file-note" style={style}><FileNotice {...row.note} /></div>;
           const at = index++;
           const isOpen = row.entry.dir ? expanded.has(row.path) : undefined;
           const recorded = !row.entry.dir && changed?.has(row.path);

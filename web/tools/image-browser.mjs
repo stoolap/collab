@@ -74,7 +74,7 @@ export async function verifyPathPreview({ evaluate, send, harness, capture }) {
       const { path } = JSON.parse(init.body);
       const call = { url, method: init.method, token: init.headers['X-Collab-Image-Preview'], path, aborted: false };
       window.pathRequests.push(call);
-      if (path === ${JSON.stringify(missingPath)}) return Promise.resolve(new Response(null, { status: 404 }));
+      if (path === ${JSON.stringify(missingPath)}) return Promise.resolve(Response.json({ error: 'unavailable' }, { status: 404 }));
       if (path === ${JSON.stringify(waitPath)}) return new Promise((resolve, reject) => {
         init.signal.addEventListener('abort', () => { call.aborted = true; reject(init.signal.reason); }, { once: true });
       });
@@ -148,12 +148,16 @@ export async function verifyPathPreview({ evaluate, send, harness, capture }) {
       assert.equal(await evaluate(`${root}.activeElement?.textContent`), "A ve C");
       assert.deepEqual(await evaluate("window.kindEvents"), [], "the image link sends nothing to the program");
     }
-    await evaluate(`${query(`[title=${JSON.stringify(missingPath)}]`)}.focus()`);
-    await harness("key", "Enter");
-    await imagesReady(evaluate, 'dialog[open] [role="alert"]', 1);
-    assert.equal(await evaluate(`${query(".cb-img-status")}.textContent`), "Image not found or not readable.");
-    await harness("key", "Escape");
-    await imagesReady(evaluate, "dialog[open]", 0);
+    for (const dark of [false, true]) {
+      await draw(true, dark);
+      await evaluate(`${query(`[title=${JSON.stringify(missingPath)}]`)}.focus()`);
+      await harness("key", "Enter");
+      await imagesReady(evaluate, 'dialog[open] [role="alert"]', 1);
+      assert.equal(await evaluate(`${query('dialog[open] [role="alert"]')}.textContent`), "Not found or not readableCheck that it exists and that you may read it, then open it again.");
+      await capture?.(`image-read-failed-${dark ? "dark" : "light"}`);
+      await harness("key", "Escape");
+      await imagesReady(evaluate, "dialog[open]", 0);
+    }
     await evaluate(`${query(`[title=${JSON.stringify(waitPath)}]`)}.focus()`);
     await harness("key", "Enter");
     await imagesReady(evaluate, "dialog[open] .cb-img-status", 1);

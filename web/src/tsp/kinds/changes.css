@@ -39,13 +39,14 @@
   padding: var(--theme-space-6) var(--theme-space-8) var(--theme-space-6) var(--theme-space-12); border-bottom: 1px solid var(--theme-line);
 }
 .cb-changes-bar h2 { flex: 1; margin: 0; font-size: inherit; font-weight: var(--theme-semibold); }
-.cb-changes button {
+/* A dialog's or a notice's own button keeps the look of the button kind. */
+.cb-changes button:where(:not(.cb-button)) {
   appearance: none; display: inline-grid; place-items: center; min-width: var(--theme-changes-control); height: var(--theme-changes-control);
   padding: 0 var(--theme-space-6); border: 0; border-radius: var(--theme-radius-small);
   background: none; color: inherit; font: inherit; cursor: pointer;
 }
-.cb-changes button:hover { background: var(--theme-hover-fill); }
-.cb-changes :is(button:active, button[aria-pressed="true"], .cb-changes-file[aria-current]) { background: var(--theme-press-fill); }
+.cb-changes button:where(:not(.cb-button)):hover { background: var(--theme-hover-fill); }
+.cb-changes :is(button:where(:not(.cb-button)):active,button[aria-pressed="true"], .cb-changes-file[aria-current]) { background: var(--theme-press-fill); }
 .cb-changes button:disabled { background: none; opacity: .4; cursor: default; }
 :is(.cb-changes-open-file, .cb-changes-diff):focus-visible { outline-offset: -2px; } /* The path clips its text; the diff touches the window's edge. */
 .cb-changes-main { display: grid; grid-template-columns: minmax(0, 1fr) var(--theme-changes-files); min-height: 0; }

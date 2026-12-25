@@ -123,7 +123,7 @@
 /* Center the shared dialog and apply the browser palette. */
 .cb-host .cb-main-content:has(> .cb-main > :is([data-role="collab.setup.dialog"], [data-role="collab.setup.dialog.wide"])) { height: 100%; }
 .cb-host .cb-main:has(> :is([data-role="collab.setup.dialog"], [data-role="collab.setup.dialog.wide"])) { min-height: 0; }
-.cb-host :is([data-role="collab.setup.dialog"], [data-role="collab.setup.dialog.wide"], [data-role="collab.close"], .cb-picker-notice > [data-role="collab.setup.notice"]) {
+.cb-host :is([data-role="collab.setup.dialog"], [data-role="collab.setup.dialog.wide"], [data-role="collab.close"], .cb-file-question, .cb-picker-notice > [data-role="collab.setup.notice"]) {
   --collab-start-inset: calc(var(--theme-space-24) - 2 * var(--cb-pane-inset));
   --collab-start-edge: var(--theme-line);
   --collab-start-fill: var(--theme-card-fill);

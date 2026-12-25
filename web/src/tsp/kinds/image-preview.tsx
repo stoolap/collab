@@ -5,6 +5,7 @@ import { text } from "../common";
 import { BlobContext, decodeRaster, ImagePathLoader, useBlob, type Asset, type LoadImagePath } from "../content/blobs";
 import { mountSvg } from "../content/svg";
 import type { ViewStore } from "../store";
+import { FileNotice, readProblem, type Problem } from "./file-notice";
 import { Modal } from "./modal";
 import { Icon } from "./symbols";
 import { WindowClose, WindowHead } from "./window-head";
@@ -82,7 +83,7 @@ function useGallery(store: ViewStore, children?: readonly string[]) {
 export function ImagePreview({ store, children }: { store: ViewStore; children: ReactNode }) {
   const [id, setActive] = useState<string>();
   const load = useContext(ImagePathLoader);
-  const [local, setLocal] = useState<{ title: string; image?: Asset; error?: string }>();
+  const [local, setLocal] = useState<{ title: string; image?: Asset; error?: Problem }>();
   const loading = useRef<{ stop: AbortController; src?: string } | undefined>(undefined);
   // Undefined fits the window. 1 shows one decoded pixel per CSS pixel.
   const [scale, setScale] = useState<number>();
@@ -132,11 +133,11 @@ export function ImagePreview({ store, children }: { store: ViewStore; children: 
           if (image) URL.revokeObjectURL(image.src);
           return;
         }
-        if (!image) throw new Error("This file is not a supported image.");
+        if (!image) return setLocal({ title, error: { title: "This file is not a supported image", next: "Open it in another program." } });
         request.src = image.src;
         setLocal({ title, image });
       } catch (error) {
-        if (!request.stop.signal.aborted) setLocal({ title, error: error instanceof Error ? error.message : "Could not open this image." });
+        if (!request.stop.signal.aborted) setLocal({ title, error: readProblem(error, "image") });
       }
     })();
   }, [cancel, load]);
@@ -177,7 +178,7 @@ export function ImagePreview({ store, children }: { store: ViewStore; children: 
           <button type="button" aria-label={scale === undefined ? "Actual size" : "Fit to window"} onClick={toggleSize}>{scale === undefined ? "1:1" : "Fit"}</button></>}
           <WindowClose data-autofocus onClick={close} />
         </WindowHead>
-        {!blob && local && <p className="cb-img-status" role={local.error ? "alert" : "status"}>{local.error ?? "Opening image…"}</p>}
+        {!blob && local && (local.error ? <FileNotice {...local.error} /> : <p className="cb-img-status" role="status">Opening image…</p>)}
         {blob && <div ref={stage} className="cb-img-stage" data-scale={scale === undefined ? "fit" : "zoom"}
           onPointerDown={e => {
             const el = e.currentTarget;

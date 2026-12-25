@@ -1,27 +1,19 @@
 import type { AttachmentAccess } from "./live";
 import { filePost } from "./local-post";
+import { IncompleteReply, object, readRefusals, readReply, Refusal, replyDetail, whole } from "./refusal";
 
 export const projectFolderRole = "collab.project-folder";
 export const projectFolderNode = "dock.line.bar.extras.folder";
-const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
-
-const messages: Record<string, string> = {
-  path: "This project path is not valid.",
-  outside: "This path points outside the project.",
-  unavailable: "Not found or not readable.",
-  binary: "This file is not UTF-8 text.",
-  type: "This file is not a supported image.",
-  size: "This file is too large to preview.",
-  forbidden: "This tab no longer has access to project files.",
-};
 
 // A save's refusals; `changed` is not an error but a question (SaveConflict).
-const saveMessages: Record<string, string> = {
-  readonly: "This file is read-only.",
-  size: "This file is too large to save.",
-  unavailable: "This file was moved or deleted.",
-  outside: messages.outside,
-  forbidden: messages.forbidden,
+const saveRefusals: Record<string, string> = {
+  readonly: "It is read-only. Copy your changes, or allow writing to it.",
+  size: "It is too large to save. Make it smaller, or copy your changes.",
+  unavailable: "It was moved or deleted. Copy your changes.",
+  outside: "It is outside the project. Copy your changes.",
+  forbidden: "This tab no longer has access to project files. Copy your changes, then reload the page.",
+  binary: "It holds a NUL character. Remove it, then save again.",
+  write: "Writing to the disk failed. Check its free space, then save again.",
 };
 
 /** The file on disk is not the version the tab edited: `version` is the one on disk now. */
@@ -36,30 +28,17 @@ export function projectFiles(access: AttachmentAccess) {
     return filePost(access, endpoint, { cache: "no-store", signal,
       headers: { "Content-Type": "application/json", "X-Collab-Files": access.token }, body: JSON.stringify(body) });
   }
-  // A body cut off by the connection throws (a TypeError); only a body that is not JSON reads as no detail.
-  const reply = async (result: Response) => {
-    const body = await result.text();
-    let detail: unknown;
-    try { detail = JSON.parse(body); } catch { detail = undefined; }
-    return object(detail) ? detail : {};
-  };
-  async function request(endpoint: string, path: string, signal: AbortSignal) {
-    const result = await post(endpoint, { path }, signal);
-    if (!result.ok) {
-      const code = (await reply(result)).error;
-      throw new Error(typeof code === "string" && Object.hasOwn(messages, code) ? messages[code] : "Could not read from the project.");
-    }
-    return result;
-  }
+  const request = async (endpoint: string, path: string, signal: AbortSignal) => readReply(await post(endpoint, { path }, signal));
   async function file(path: string, signal: AbortSignal) {
     const result = await request("/file", path, signal);
     const version = result.headers.get("X-Collab-Version");
     const bytes = await bounded(result, access.max_bytes);
-    return { text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes), version };
+    try { return { text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes), version }; }
+    catch { throw new Refusal(...readRefusals.binary); }
   }
   return {
     async list(path: string, signal: AbortSignal) {
-      return listing(await (await request("/files", path, signal)).json());
+      return listing(await replyDetail(await request("/files", path, signal)));
     },
     async read(path: string, signal: AbortSignal) {
       return (await file(path, signal)).text;
@@ -73,13 +52,14 @@ export function projectFiles(access: AttachmentAccess) {
     /** Writes `text` over the file when it is still at `base`; the new version. */
     async save(path: string, base: string, text: string) {
       const result = await post("/file-save", { path, base, text });
-      const detail = await reply(result);
+      const detail = await replyDetail(result);
       if (result.ok && typeof detail.version === "string" && versionPattern.test(detail.version)) return detail.version;
       if (result.status === 409 && detail.error === "changed" && typeof detail.version === "string" && versionPattern.test(detail.version)) {
         throw new SaveConflict(detail.version);
       }
       const code = detail.error;
-      throw new Error(typeof code === "string" && Object.hasOwn(saveMessages, code) ? saveMessages[code] : "Could not save the file.");
+      if (typeof code === "string" && Object.hasOwn(saveRefusals, code)) throw new Refusal("This file was not saved", saveRefusals[code]);
+      throw new Error("Could not save the file.");
     },
     async image(path: string, signal: AbortSignal) {
       return bounded(await request("/image-preview", path, signal), 2 << 20);
@@ -91,8 +71,8 @@ async function bounded(result: Response, limit: number) {
   const header = result.headers.get("Content-Length");
   const size = header === null ? NaN : Number(header);
   if (!Number.isSafeInteger(size) || size < 0 || size > limit) throw new Error("Invalid file size.");
-  const bytes = new Uint8Array(await result.arrayBuffer());
-  if (bytes.byteLength !== size) throw new Error("Could not read the complete file.");
+  const bytes = new Uint8Array(await whole(result.arrayBuffer()));
+  if (bytes.byteLength !== size) throw new IncompleteReply("Could not read the complete file.");
   return bytes;
 }
 

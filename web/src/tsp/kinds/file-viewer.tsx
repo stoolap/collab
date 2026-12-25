@@ -9,6 +9,7 @@ import type { ViewStore } from "../store";
 import { CodeView, sourceLines } from "./code";
 import { FileEditor, FileQuestion, diskText, editorText, indentUnit, lineEnds } from "./file-editor";
 import { FileLinks, FileTreeNavigation, type FileRequest } from "./file-link";
+import { brokenReply, FileNotice, readProblem, saveProblem, type Problem } from "./file-notice";
 import type { ProjectFiles } from "./files";
 import { OpenLoadedImage, OpenPathPreview, Picture } from "./image-preview";
 import type { renderHtml } from "./markdown-html";
@@ -150,7 +151,6 @@ function Source({ source, lines, path, line, syntax }: { source: string; lines: 
 
 type Loaded = { source: string; version?: string };
 type Asking = { answer(ok: boolean): void };
-const errorText = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback;
 const conflictVersion = (error: unknown) =>
   error instanceof Error && "version" in error && typeof error.version === "string" ? error.version : undefined;
 
@@ -183,7 +183,7 @@ export function FileViewer({ path, line, returnFocus, provider, store, close, gu
   const name = path.split("/").at(-1) ?? path;
   const markdown = /\.md$/i.test(path);
   const [raw, setRaw] = useState(line !== undefined);
-  const [result, setResult] = useState<Loaded | { error: string }>();
+  const [result, setResult] = useState<Loaded | { error: Problem }>();
   // A reload reads the file again and starts a new editor over it.
   const [generation, setGeneration] = useState(0);
   const [editing, setEditing] = useState(false);
@@ -191,7 +191,7 @@ export function FileViewer({ path, line, returnFocus, provider, store, close, gu
   const [saving, setSaving] = useState(false);
   const syntax = useMemo(() => new SourceSyntax(), []);
   useEffect(() => () => syntax.close(), [syntax]);
-  const [note, setNote] = useState<string>();
+  const [unsaved, setUnsaved] = useState<Problem>();
   const [asking, setAsking] = useState<Asking>();
   // The version on disk when a save found the file changed: the bar above the text offers it (as Tern 0.9.60).
   const [conflict, setConflict] = useState<string>();
@@ -207,7 +207,7 @@ export function FileViewer({ path, line, returnFocus, provider, store, close, gu
       setDirty(false);
       setConflict(undefined);
     }, (error: unknown) => {
-      if (!stop.signal.aborted) setResult({ error: errorText(error, "Could not read this file.") });
+      if (!stop.signal.aborted) setResult({ error: readProblem(error, "file") });
     });
     return () => stop.abort();
   }, [path, provider, generation]);
@@ -228,7 +228,7 @@ export function FileViewer({ path, line, returnFocus, provider, store, close, gu
     if (!provider.save || draft.current === undefined) return true;
     const text = diskText(draft.current, ends);
     setSaving(true);
-    setNote(undefined);
+    setUnsaved(undefined);
     const sent = draft.current;
     // What was typed while the save ran stays unsaved.
     const saved = (version: string) => {
@@ -242,7 +242,7 @@ export function FileViewer({ path, line, returnFocus, provider, store, close, gu
     } catch (error) {
       let version = conflictVersion(error);
       // The connection broke: the save may have reached the disk. Read the file before writing again.
-      if (version === undefined && error instanceof TypeError && provider.load) {
+      if (version === undefined && brokenReply(error) && provider.load) {
         const now = await provider.load(path, new AbortController().signal).catch(() => undefined);
         if (now?.version && now.text === text) return saved(now.version);
         version = now?.version;
@@ -251,7 +251,8 @@ export function FileViewer({ path, line, returnFocus, provider, store, close, gu
         setConflict(version);
         return false;
       }
-      setNote(errorText(error, "Could not save the file."));
+      setConflict(undefined);
+      setUnsaved(saveProblem(error));
       return false;
     } finally {
       setSaving(false);
@@ -271,22 +272,18 @@ export function FileViewer({ path, line, returnFocus, provider, store, close, gu
   }, [dirty]);
 
   // A save that finds the file changed closes the question and keeps the viewer: the bar then says why.
-  const questions = asking && <FileQuestion store={store} title="Save changes?" body={`${name} has unsaved changes.`} choices={[
+  const questions = asking && <FileQuestion store={store} title="Save changes?" path={path} body="The file has changes that are not saved." choices={[
     ...(reconnect ? [] : [{ label: "Save", primary: true, focus: true, act: () => { const pending = asking; setAsking(undefined); void (loaded?.version ? save(loaded.version) : Promise.resolve(false)).then(pending.answer); } }]),
-    { label: "Don't Save", act: () => answer(true) },
+    { label: "Don't save", act: () => answer(true) },
     { label: "Cancel", focus: !!reconnect, act: () => answer(false) },
   ]} />;
   // The bar never takes the focus: the text stays where the user types, and Tab reaches its buttons.
-  const bar = reconnect ? <div className="cb-file-conflict" role="alert">
-    <Icon name="warning" /><span>Connection ended. Copy your changes.</span>
-    <span className="cb-file-conflict-acts"><button type="button" {...localButton(reconnect)}>Reconnect</button></span>
-  </div> : conflict && <div className="cb-file-conflict" role="alert">
-    <Icon name="warning" /><span>Changed on disk since you edited it.</span>
-    <span className="cb-file-conflict-acts">
-      <button type="button" {...localButton(() => { if (!saving) void save(conflict); })}>Keep mine</button>
-      <button type="button" {...localButton(() => { setResult(undefined); setGeneration(n => n + 1); })}>Use disk version</button>
-    </span>
-  </div>;
+  const bar = reconnect ? <FileNotice key="ended" warning title="Connection ended" next="Copy your changes, then reconnect.">
+    <button type="button" className="cb-button" {...localButton(reconnect)}>Reconnect</button>
+  </FileNotice> : conflict ? <FileNotice key="conflict" warning title="This file changed on disk" next="Keep your text, or load the version on disk.">
+    <button type="button" className="cb-button" {...localButton(() => { if (!saving) void save(conflict); })}>Keep mine</button>
+    <button type="button" className="cb-button" {...localButton(() => { setResult(undefined); setGeneration(n => n + 1); })}>Use disk version</button>
+  </FileNotice> : unsaved && <FileNotice key="unsaved" {...unsaved} />;
 
   return <Modal store={store} labelledBy={heading} className="cb-changes cb-file-viewer" close={close} returnTo={returnFocus}
     onKey={e => {
@@ -305,7 +302,6 @@ export function FileViewer({ path, line, returnFocus, provider, store, close, gu
       <div className="cb-file-actions">
         {dirty && <span className="cb-file-dirty" role="img" aria-label="Unsaved changes" data-tip="Unsaved changes" tabIndex={0}>●</span>}
         {loaded && <span className="cb-file-details">{lines.length} {lines.length === 1 ? "line" : "lines"} · UTF-8</span>}
-        {note && <span className="cb-file-save-note" role="alert">{note}</span>}
         {markdown && loaded && !editing && <button type="button" className="cb-file-mode" onClick={() => setRaw(!raw)}>{raw ? "Preview" : "Source"}</button>}
         {editable && !editing && (ends === "mixed" ? <span className="cb-file-save-note">Mixed line endings: editing is off for this file.</span>
           : <button type="button" aria-label="Edit" data-tip="Edit" {...localButton(() => { setRaw(true); setEditing(true); })}><Icon name="pen" /></button>)}
@@ -315,7 +311,7 @@ export function FileViewer({ path, line, returnFocus, provider, store, close, gu
       </div>
     </WindowHead>
     <div className={editing ? "cb-file-content editing" : "cb-file-content"} tabIndex={editing ? undefined : 0} aria-label="File content">
-      {!result ? <p role="status">Opening file…</p> : "error" in result ? <p role="alert">{result.error}</p>
+      {!result ? <p role="status">Opening file…</p> : "error" in result ? <FileNotice {...result.error} />
         : editing ? <>{bar}<FileEditor key={generation} initial={draft.current ?? shown} path={path} label={`Edit ${name}`} indent={indent} syntax={syntax}
           onText={text => { draft.current = text; setDirty(text !== shown); }} onLeave={() => headingRef.current?.focus()} /></>
           : !result.source ? <p>Empty file.</p> : markdown && !raw ? <FileMarkdown source={result.source} path={path} provider={provider} />
