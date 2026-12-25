@@ -465,12 +465,16 @@ impl Prepared {
     pub(crate) fn start_terminal<'a>(
         self,
         resume: Option<&'a ResumeToken>,
-        BrowserOptions { headless, attended, expected_restart, allowed, port }: BrowserOptions,
+        browser: BrowserOptions,
         terminal: &'static TerminalDriver,
     ) -> io::Result<Instance<'a>> {
         let Self { paths, names, opts, setup, control } = self;
+        let no_terminal = browser.no_terminal();
+        let BrowserOptions { headless, attended: _, expected_restart, allowed, port } = browser;
         let screen = super::Screen::Browser { headless, expected_restart, allowed, port };
-        let input = if headless && !attended {
+        let input = if no_terminal {
+            // `docker stop` and a service manager send it.
+            crate::platform::proc::catch_terminate()?;
             decisions::Input::Page { inbox: &control.0.inbox, stop: &control.0.stop, pending: None }
         } else {
             decisions::Input::Screen(terminal)
@@ -478,6 +482,32 @@ impl Prepared {
         let started = begin(paths, names, opts, setup, screen, input, &control)?;
         Ok(Instance { started, resume, control })
     }
+
+    /// Start the group and wait for its end. A start that SIGTERM stopped has
+    /// not failed, and no restart or new container follows SIGTERM.
+    pub(crate) fn run_terminal(self, resume: Option<&ResumeToken>, browser: BrowserOptions, terminal: &'static TerminalDriver) -> io::Result<Outcome> {
+        let catches = browser.no_terminal();
+        let result = self.start_terminal(resume, browser, terminal).and_then(Instance::wait);
+        // In a terminal the signal's action is as the caller set it.
+        after(result, catches && crate::platform::proc::end_terminate())
+    }
+}
+
+fn after(result: io::Result<Outcome>, terminated: bool) -> io::Result<Outcome> {
+    match result {
+        Err(error) if error.kind() != io::ErrorKind::Interrupted => Err(error),
+        _ if terminated => Ok(Outcome { restart: false, web: None, reopen: false }),
+        result => result,
+    }
+}
+
+#[test]
+fn sigterm_ends_a_restart_and_a_start_but_hides_no_failure() {
+    let again = |terminated| after(Ok(Outcome { restart: true, web: None, reopen: true }), terminated).map(|outcome| (outcome.restart, outcome.reopen));
+    let failed = |kind: io::ErrorKind| Err(io::Error::from(kind));
+    assert_eq!((again(false).unwrap(), again(true).unwrap()), ((true, true), (false, false)));
+    assert!(after(failed(io::ErrorKind::Interrupted), false).is_err() && after(failed(io::ErrorKind::Interrupted), true).is_ok());
+    assert!(after(failed(io::ErrorKind::Other), true).is_err());
 }
 
 #[cfg(test)]

@@ -38,6 +38,8 @@ use crate::runtime::wake::{COMPACTING, READ_FIRST, is_question_reply, woken};
 
 mod launch;
 
+#[cfg(all(test, unix))]
+pub(crate) use launch::FAKE_OPENAI;
 #[cfg(test)]
 pub(crate) use launch::STARTS;
 pub use launch::{keep_renamed, kept_renamed};

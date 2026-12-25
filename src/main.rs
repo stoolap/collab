@@ -802,7 +802,7 @@ fn up(args: &[String], resume: Option<&app::ResumeToken>, browser_only: bool, _s
     collab::platform::proc::own_ui_children()?;
     collab::platform::proc::raise_file_limit();
     let browser = app::BrowserOptions { headless: browser_only, attended, expected_restart: expected, allowed, port };
-    let app::Outcome { restart, web, reopen } = tui::start(app::Instance::prepare(paths, names, opts, setup), resume, browser)?.wait()?;
+    let app::Outcome { restart, web, reopen } = tui::run(app::Instance::prepare(paths, names, opts, setup), resume, browser)?;
     if reopen {
         eprintln!("collab: The repository is ready. Collab Desktop opens the project again in a new container.");
         std::process::exit(app::Outcome::REOPEN);

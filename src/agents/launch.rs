@@ -66,7 +66,8 @@ impl Agent {
         self.remember_antigravity_plan(paths);
         // a unit test starts no real member: each was a paid Opus session
         // in /tmp, thousands a day
-        if cfg!(test) {
+        #[cfg(test)]
+        if self.harness != Kind::OpenAi || FAKE_OPENAI.get().is_none() {
             return Err(test_start(self.harness, &self.launch(paths, opts, "", self.rewind_at.as_deref())));
         }
         // a new session counts from nothing: its spend so far is left behind
@@ -312,7 +313,7 @@ fn test_start(kind: Kind, l: &harness::Launch) -> io::Error {
     io::Error::other(format!("a unit test starts no {kind:?} member"))
 }
 
-#[cfg(not(test))]
-fn test_start(_: Kind, _: &harness::Launch) -> io::Error {
-    unreachable!("only a unit test refuses a start")
-}
+/// Set by a test whose OpenAI members ask a fake provider on this machine:
+/// only they start.
+#[cfg(test)]
+pub(crate) static FAKE_OPENAI: std::sync::OnceLock<()> = std::sync::OnceLock::new();

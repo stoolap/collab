@@ -77,9 +77,80 @@ unsafe extern "system" fn console_interrupt(event: u32) -> i32 {
     1
 }
 
+static TERMINATED: AtomicBool = AtomicBool::new(false);
+
+/// Windows has no SIGTERM.
+#[cfg(not(unix))]
+pub(crate) fn catch_terminate() -> io::Result<()> {
+    Ok(())
+}
+
+/// The next SIGTERM sets `terminated` instead of ending collab. The one after
+/// it ends collab.
+#[cfg(unix)]
+pub(crate) fn catch_terminate() -> io::Result<()> {
+    extern "C" fn terminate(_: libc::c_int) {
+        TERMINATED.store(true, Ordering::Relaxed);
+    }
+    TERMINATED.store(false, Ordering::Relaxed);
+    // SAFETY: zero is a valid initial value, and the handler only stores to
+    // an atomic.
+    let failed = unsafe {
+        let mut action: libc::sigaction = std::mem::zeroed();
+        action.sa_sigaction = terminate as extern "C" fn(libc::c_int) as libc::sighandler_t;
+        action.sa_flags = libc::SA_RESTART | libc::SA_RESETHAND;
+        libc::sigaction(libc::SIGTERM, &action, std::ptr::null_mut())
+    } != 0;
+    if failed { Err(io::Error::last_os_error()) } else { Ok(()) }
+}
+
+pub(crate) fn terminated() -> bool {
+    TERMINATED.load(Ordering::Relaxed)
+}
+
+/// Whether SIGTERM came. From now on it ends collab at once.
+pub(crate) fn end_terminate() -> bool {
+    #[cfg(unix)]
+    // SAFETY: restores the default action.
+    unsafe {
+        libc::signal(libc::SIGTERM, libc::SIG_DFL);
+    }
+    terminated()
+}
+
 #[cfg(all(test, any(unix, windows)))]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn the_first_sigterm_is_seen_and_the_second_ends_the_process() {
+        use std::os::unix::process::ExitStatusExt as _;
+
+        const CHILD: &str = "COLLAB_TEST_TERMINATE_CHILD";
+        if let Some(end) = std::env::var_os(CHILD) {
+            catch_terminate().unwrap();
+            assert!(!terminated());
+            // SAFETY: the process handles the first one, and the test expects the end by the next.
+            assert_eq!(unsafe { libc::raise(libc::SIGTERM) }, 0);
+            assert!(terminated());
+            if end == "after the catch" {
+                catch_terminate().unwrap();
+                assert!(!end_terminate());
+            }
+            unsafe { libc::raise(libc::SIGTERM) };
+            unreachable!("SIGTERM ends this process");
+        }
+        for end in ["at the second", "after the catch"] {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "platform::proc::interrupt::tests::the_first_sigterm_is_seen_and_the_second_ends_the_process"])
+                .env(CHILD, end)
+                .stdout(std::process::Stdio::null())
+                .status()
+                .unwrap();
+            assert_eq!(status.signal(), Some(libc::SIGTERM), "{end}: {status}");
+        }
+    }
 
     #[test]
     fn a_second_registration_leaves_the_first_handler_in_place() {

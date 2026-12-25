@@ -38,7 +38,8 @@ fail() {
 }
 stop_serve() {
   kill_serve || fail "cannot stop $1"
-  wait "$serve" 2>/dev/null || true
+  ended=0
+  wait "$serve" 2>/dev/null || ended=$?
   serve=
   # allow up to 10 s for the group to stop answering
   tries=0
@@ -146,5 +147,10 @@ if [ -n "$package" ]; then
     cmp -s "$package/$asset" "$work/asset" || fail "wrong bytes for $asset"
   done <"$package/SHA256SUMS"
   stop_serve 'web serve'
+  # On Windows it is ended by force.
+  case $(uname -s) in
+    MINGW* | MSYS* | CYGWIN*) ;;
+    *) [ "$ended" -eq 0 ] || fail "SIGTERM ended web serve with $ended" ;;
+  esac
 fi
 echo "release smoke: $(collab --version) passed"

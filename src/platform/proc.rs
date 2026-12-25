@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 mod group;
 mod interrupt;
 pub use interrupt::Interrupt;
+pub(crate) use interrupt::{catch_terminate, end_terminate, terminated};
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod project;

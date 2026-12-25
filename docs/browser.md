@@ -16,6 +16,7 @@ address printed in the terminal and enter its code. Press Enter for a
 new code or Ctrl+C to stop the group. The group runs even without a tab.
 You can also start the server without a terminal. If a setup choice needs
 your input, Collab says what you must do before you start it again.
+There, SIGTERM stops the group as `/quit` does, on Linux and macOS.
 
 You can also install the group as a desktop web app. Use **Install** in
 Chrome or Edge, or **File → Add to Dock** in Safari on macOS Sonoma or later. The

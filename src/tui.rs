@@ -78,8 +78,8 @@ pub(crate) fn context_span(tokens: u64, window: u64) -> Option<(String, Style)> 
     Some((share, Style::default().fg(color)))
 }
 /// Run the CLI session. Use the terminal when Tern or headless Web is not active.
-pub fn start(prepared: Prepared, resume: Option<&ResumeToken>, browser: BrowserOptions) -> io::Result<Instance<'_>> {
-    prepared.start_terminal(resume, browser, &terminal_session::DRIVER)
+pub fn run(prepared: Prepared, resume: Option<&ResumeToken>, browser: BrowserOptions) -> io::Result<Outcome> {
+    prepared.run_terminal(resume, browser, &terminal_session::DRIVER)
 }
 
 /// The terminal for a start question. `collab > FILE` has none: the start

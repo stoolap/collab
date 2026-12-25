@@ -8,6 +8,9 @@ use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::PathBuf;
 use std::process::Command;
 
+mod terminate;
+use terminate::terminate;
+
 use super::*;
 use crate::platform::ipc::{self, Stream};
 use crate::web::tests::Tab;
@@ -142,9 +145,7 @@ impl Kite {
         let (send, ended) = mpsc::channel();
         // As large as a main thread's: a debug build's screens need it.
         let thread = thread::Builder::new().stack_size(8 << 20);
-        thread
-            .spawn(move || send.send(prepared.start_terminal(None, options(true, false), &NO_TERMINAL).and_then(Instance::wait).map(|outcome| outcome.reopen)))
-            .unwrap();
+        thread.spawn(move || send.send(prepared.run_terminal(None, options(true, false), &NO_TERMINAL).map(|outcome| outcome.reopen))).unwrap();
         Served { control, ended }
     }
 
@@ -190,6 +191,11 @@ impl Kite {
 
     pub(crate) fn runs(&self) -> bool {
         self.ask("status").starts_with("collab runs for ")
+    }
+
+    /// The socket's file is there before the group listens on it.
+    fn wait_for_the_group(&self) {
+        until("the group runs", || ipc::has_listener(&self.paths.sock).unwrap_or(false) && self.runs());
     }
 
     /// Nothing of a start that ended in the stage is left.
@@ -325,6 +331,13 @@ fn a_start_that_ends_in_the_stage_leaves_nothing() {
     // SAFETY: the stage handles SIGINT by now, as the step runs after its start.
     assert_eq!(unsafe { libc::raise(libc::SIGINT) }, 0);
     assert_eq!(served.end().unwrap_err().kind(), io::ErrorKind::Interrupted);
+    kite.assert_ended(false);
+
+    // SIGTERM, which is no failure
+    kite.close("git-asked");
+    let served = kite.serve_to_the_step();
+    terminate();
+    served.end().unwrap();
     kite.assert_ended(false);
 
     // the page's error, while a step waits for the person on it
@@ -810,11 +823,46 @@ fn a_start_in_a_terminal_or_in_tern_has_no_stage() {
     for (headless, attended) in [(true, true), (true, true), (false, true), (false, true), (false, false)] {
         let instance = kite.prepared().start_terminal(None, options(headless, attended), &TERMINAL).unwrap();
         assert!(kite.paths.data.join("db").exists());
+        assert_eq!(terminate_action(), libc::SIG_DFL, "SIGTERM ends a group in a terminal at once");
         if headless {
             instance.stop().unwrap()
         } else {
             instance.wait().unwrap()
         };
+        fs::remove_file(kite.paths.root.join("asked")).expect("the terminal's step ran");
+    }
+}
+
+fn terminate_action() -> libc::sighandler_t {
+    // SAFETY: zero is a valid initial value, and the call only reads the action.
+    unsafe {
+        let mut action: libc::sigaction = std::mem::zeroed();
+        assert_eq!(libc::sigaction(libc::SIGTERM, std::ptr::null(), &mut action), 0);
+        action.sa_sigaction
+    }
+}
+
+/// The program that starts collab can ignore SIGTERM for it.
+#[test]
+fn a_group_in_a_terminal_leaves_an_ignored_sigterm_ignored() {
+    let kite = Kite::new();
+    kite.open(GIT);
+    kite.open(PAGE);
+    // SAFETY: no thread of this process waits for the signal.
+    unsafe { libc::signal(libc::SIGTERM, libc::SIG_IGN) };
+    for (headless, attended) in [(true, true), (false, true), (false, false)] {
+        let prepared = kite.prepared();
+        let control = prepared.control();
+        thread::scope(|scope| {
+            if headless {
+                scope.spawn(|| {
+                    kite.wait_for_the_group();
+                    control.stop();
+                });
+            }
+            prepared.run_terminal(None, options(headless, attended), &TERMINAL).unwrap();
+        });
+        assert_eq!(terminate_action(), libc::SIG_IGN, "headless {headless}, attended {attended}");
         fs::remove_file(kite.paths.root.join("asked")).expect("the terminal's step ran");
     }
 }

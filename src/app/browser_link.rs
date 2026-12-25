@@ -178,8 +178,9 @@ impl Link {
         self.interrupt.is_some() || matches!(self.window, Some(Window::Invite { .. }))
     }
 
+    /// Ctrl+C, or SIGTERM with no terminal.
     pub(super) fn interrupted(&self) -> bool {
-        self.interrupt.as_ref().is_some_and(|interrupt| interrupt.flag().load(Ordering::Relaxed))
+        self.interrupt.as_ref().is_some_and(|interrupt| interrupt.flag().load(Ordering::Relaxed)) || crate::platform::proc::terminated()
     }
 
     pub(super) fn listening(&self) -> bool {

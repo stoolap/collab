@@ -16,6 +16,13 @@ pub struct BrowserOptions {
     pub port: Option<u16>,
 }
 
+impl BrowserOptions {
+    /// `collab web serve` that a program started.
+    fn no_terminal(&self) -> bool {
+        self.headless && !self.attended
+    }
+}
+
 type RunTerminal = fn(App, Receiver<Ev>, &mut Option<server::Server>, &mut bool) -> (App, io::Result<()>);
 
 pub(crate) struct TerminalDriver {

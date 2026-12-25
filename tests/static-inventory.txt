@@ -16,6 +16,7 @@ app src/platform/proc.rs:OWNER_JOB
 app src/platform/proc.rs:UI_LAUNCH
 app src/platform/proc/interrupt.rs:HELD
 app src/platform/proc/interrupt.rs:INTERRUPTED
+app src/platform/proc/interrupt.rs:TERMINATED
 app src/platform/relay.rs:EARLY
 app src/platform/relay.rs:PROGRAM
 app src/platform/run.rs:RUN
@@ -59,6 +60,7 @@ test src/harness/openai/turn/request.rs:TODAY
 test src/lib.rs:ALLOC_BYTES
 test src/lib.rs:ALLOCS
 test src/lib.rs:GLOBAL
+test src/agents/launch.rs:FAKE_OPENAI
 test src/agents/launch.rs:STARTS
 test src/platform/run.rs:IN_CONTAINER
 test src/runtime/server/checks.rs:MOVING
