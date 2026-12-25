@@ -9,14 +9,16 @@ export class Attachments {
   #watchers = new Set<() => void>();
   #worker?: Worker;
 
-  constructor(private readonly grant: AttachmentAccess | undefined, private readonly notice: (text: string) => void) {}
+  constructor(private readonly grant: AttachmentAccess | undefined, private readonly notice: (text: string) => void,
+    private readonly uploadChanged?: (upload?: FileUpload, complete?: boolean) => void) {}
 
   subscribe = (notify: () => void) => { this.#watchers.add(notify); return () => { this.#watchers.delete(notify); }; };
   uploading = () => this.#upload;
 
-  #show(upload?: FileUpload) {
+  #show(upload?: FileUpload, complete = false) {
     this.#upload = upload;
     for (const notify of this.#watchers) notify();
+    this.uploadChanged?.(upload, complete);
   }
 
   pending(field: string) { return this.#batch?.field === field; }
@@ -88,6 +90,7 @@ export class Attachments {
       this.notice("Image attachment canceled because the editor changed.");
       return false;
     };
+    let placedCount = 0;
     try {
       for (const [i, file] of files.entries()) {
         if (!valid()) break;
@@ -115,15 +118,17 @@ export class Attachments {
             await new Promise(resolve => setTimeout(resolve, 50));
           }
           if (!placed) break;
+          placedCount++;
         } catch (error) {
           if (signal.aborted) break;
+          this.uploadChanged?.();
           this.notice(`${name}: ${error instanceof Error ? error.message : "Could not attach the image."}`);
         }
       }
     } finally {
       if (this.#batch === batch) {
         this.#batch = undefined;
-        this.#show();
+        this.#show(undefined, placedCount === files.length);
       }
     }
   }

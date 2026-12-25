@@ -59,7 +59,7 @@
   </div>
   <p>This page shows the session again when it reconnects.</p>
 </dialog>
-<section id="slow-connection" class="connection-status-card" role="status" hidden>
+<section id="slow-connection" class="connection-status-card flow-status-card" role="status" hidden>
   <h2 class="connection-card-title">Slow connection</h2>
   <div class="reconnect-row">
     <div class="connection-logo" aria-hidden="true"></div>
@@ -67,6 +67,16 @@
     <span class="connection-card-value"></span>
   </div>
   <p>You are still connected. Your actions may take longer to show.</p>
+</section>
+<section id="upload-card" class="connection-status-card flow-status-card" aria-labelledby="upload-card-title" hidden>
+  <span class="upload-card-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 10V2m-3 3 3-3 3 3M2 9v4a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V9"/></svg></span>
+  <div class="upload-card-file" role="status">
+    <h2 id="upload-card-title" class="connection-card-title">Uploading image</h2>
+    <bdi></bdi>
+  </div>
+  <button class="upload-close" type="button" aria-label="Close">×</button>
+  <div class="upload-progress" role="progressbar" aria-label="Image upload"></div>
+  <button class="upload-cancel" type="button">Cancel upload</button>
 </section>
 <p id="notice" role="status" hidden></p>
 <section id="offer" aria-label="Notifications" hidden>

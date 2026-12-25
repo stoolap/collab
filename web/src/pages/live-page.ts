@@ -16,6 +16,8 @@ import { ThemeSwitch } from "./theme-switch";
 import { connectionLogo, connectionPanel, withoutAsking } from "./connection";
 import { LinkQuality } from "./link-quality";
 import { connectionSwitch, slowConnection } from "./slow-connection";
+import { placeFlowCard } from "./flow-card";
+import { uploadCard } from "./upload-card";
 import { workingMark } from "./working-mark";
 import programCss from "./program.css?inline";
 
@@ -57,14 +59,21 @@ const quality = new LinkQuality(sample => view?.term.listening() === true && lin
   () => document.hidden, () => view?.term.confirmedInput());
 const slowCard = document.querySelector<HTMLElement>("#slow-connection")!;
 slowCard.querySelector(".connection-logo")!.append(connectionSvg.cloneNode(true));
-const toggleSlowNotice = slowConnection(slowCard, quality, () =>
+const displayedRoot = () => displayed?.host.querySelector(".tsp-surface")?.shadowRoot;
+const centeredCardOpen = () =>
   !!document.querySelector("dialog[open], .connection-status-card:not(dialog, #slow-connection, [hidden])") ||
   Array.from(displayed?.host.querySelectorAll(".tsp-surface") ?? []).some(host => !!host.shadowRoot?.querySelector(`
     dialog[open], .cb-overlay.at-center:not(.cb-hidden, .cb-sheet-exit),
     .cb-main :is([data-role="collab.setup.dialog"], [data-role="collab.setup.dialog.wide"]):not(.cb-hidden, [hidden]),
-    .cb-picker-sheet[aria-modal="true"]`)),
-  () => displayed?.host.querySelector(".tsp-surface")?.shadowRoot);
-const ConnectionSwitch = connectionSwitch(quality, toggleSlowNotice);
+    .cb-picker-sheet[aria-modal="true"]`));
+const slowNotice = slowConnection(slowCard, quality, centeredCardOpen, displayedRoot);
+const ConnectionSwitch = connectionSwitch(quality, slowNotice.toggle);
+const uploadElement = document.querySelector<HTMLElement>("#upload-card")!;
+const uploadNotice = uploadCard(uploadElement, () => {
+  if (centeredCardOpen()) return;
+  slowNotice.close();
+  return placeFlowCard(uploadElement, displayedRoot());
+}, () => attachments?.cancel());
 const theme = window.collabTheme;
 theme.subscribe(() => {
   const { dark } = theme.snapshot();
@@ -206,6 +215,7 @@ function updateWaiting(next: number | undefined) {
 function stopTransport() {
   stopImageWarmup?.();
   stopImageWarmup = undefined;
+  uploadNotice.close();
   const interrupted = attachments?.close();
   attachments = undefined;
   wire = undefined;
@@ -222,6 +232,7 @@ function stopTransport() {
 
 function lockSurface() {
   if (reconnect.open) return;
+  uploadNotice.close();
   quality.stop(displayed?.measures);
   surface.inert = offer.inert = true;
   coverMemberBar(true);
@@ -329,7 +340,7 @@ const link = liveLink(endpoint, saved, {
     surface.append(host);
     let forward = link.send.bind(link);
     let hellos = 0;
-    const images = attachments = new Attachments(access, showNotice);
+    const images = attachments = new Attachments(access, showNotice, uploadNotice.update);
     if (access && measures) stopImageWarmup = quality.subscribe(() => {
       const { level } = quality.snapshot();
       if (level !== "slow" && level !== "very-slow") return;

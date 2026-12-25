@@ -51,10 +51,43 @@ body { margin: 0; background-color: var(--page); }
   box-shadow: var(--theme-raised-surface-shadow);
 }
 #reconnect { outline: none; } /* The modal holds focus while it reports status. It has no actions. */
-#slow-connection {
+.flow-status-card {
   position: fixed; inset: var(--flow-top, 0px) auto auto var(--flow-center, 50%); translate: -50% 0; z-index: 10;
   max-width: min(calc(100% - 40px), var(--flow-width, 100%));
 }
+#upload-card { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--theme-space-10) var(--theme-space-6); }
+.upload-card-icon {
+  display: grid; place-items: center; grid-row: 1 / span 3;
+  width: var(--theme-space-24); height: var(--theme-space-24);
+  color: var(--theme-brand); background: var(--theme-hover-fill); border-radius: var(--theme-radius-small);
+}
+.upload-card-file bdi {
+  display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--muted); font-size: var(--theme-detail-size); line-height: var(--theme-detail-line);
+}
+#upload-card button {
+  color: var(--ink); background: transparent; border: var(--theme-panel-divider); border-radius: var(--theme-radius-small);
+  font: inherit; cursor: pointer;
+}
+#upload-card button:hover { background: var(--theme-hover-fill); }
+#upload-card .upload-close {
+  width: var(--theme-button-height); height: var(--theme-button-height); padding: 0;
+  border-color: transparent; color: var(--muted); font-size: var(--theme-start-title-size);
+}
+.upload-cancel { grid-column: 2 / -1; justify-self: start; padding: var(--theme-space-4) var(--theme-space-10); }
+.upload-progress {
+  grid-column: 2 / -1; height: var(--theme-space-4); overflow: hidden;
+  background: var(--theme-line); border-radius: var(--theme-meter-radius);
+}
+.upload-progress::before {
+  content: ""; display: block; width: 34%; height: 100%;
+  background: var(--theme-brand); border-radius: inherit; transform: translateX(95%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .upload-progress::before { animation: upload-sweep var(--theme-motion-indeterminate) ease-in-out infinite alternate; }
+}
+@keyframes upload-sweep { from { transform: translateX(0); } to { transform: translateX(194%); } }
+#upload-card[data-complete] .upload-progress::before { width: 100%; transform: none; animation: none; }
 #slow-connection[data-level="very-slow"] { --notice-ink: var(--theme-error); }
 #slow-connection :is(.connection-card-value, .connection-logo circle) { color: var(--notice-ink); }
 #slow-connection .connection-logo circle { fill: currentColor; }

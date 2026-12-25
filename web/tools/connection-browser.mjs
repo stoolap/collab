@@ -306,8 +306,24 @@ async function verifySlowConnection(base, browser, recording, shots) {
         assert.equal(await reader.locator("textarea.cb-ime:focus").count(), 1, "the card does not take pointer focus");
         await icon.click();
         await card.waitFor();
+        await page.route("**/attachment", () => {});
+        await composer.evaluate(async element => {
+          const canvas = document.createElement("canvas");
+          canvas.width = canvas.height = 1;
+          const image = await new Promise(resolve => canvas.toBlob(resolve));
+          const dataTransfer = new DataTransfer();
+          dataTransfer.items.add(new File([image], "Fixture.png", { type: "image/png" }));
+          element.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer }));
+        });
+        await page.clock.runFor(270);
+        const upload = page.locator("#upload-card");
+        await upload.waitFor();
+        assert.equal(await card.isVisible(), false, "the upload card takes precedence over the slow notice");
+        await icon.click();
+        assert.equal(await card.isVisible(), false, "the icon cannot open the slow notice over the upload card");
         await peer.close({ code: 4002 });
         await page.locator("#reconnect").waitFor();
+        await upload.waitFor({ state: "hidden" });
         await card.waitFor({ state: "hidden" });
         await slot.locator('button[aria-label="Connection lost"]').waitFor();
         await page.screenshot({ path: join(shots, "lost-1000-light.png"), animations: "disabled" });

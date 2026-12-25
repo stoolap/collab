@@ -28,7 +28,9 @@ export function uploadFixture() {
 
 async function pair(page, base, recorded) {
   let s = 0, text = draft, images = 0;
+  let peer;
   await page.routeWebSocket("**/live", socket => {
+    peer ??= socket;
     const json = value => socket.send(JSON.stringify(value));
     const frame = ops => socket.send(apc("f", { sf: "trial", s: ++s, ops }));
     socket.onMessage(value => {
@@ -51,13 +53,15 @@ async function pair(page, base, recorded) {
           ["focus", field],
         ]);
       } else {
-        const events = Array.from(value.toString().matchAll(/\x1b_tsp;e;(.*?)\x1b\\/g), m => JSON.parse(m[1]));
-        const edit = events.find(e => e.ev === "edit"), typed = events.find(e => e.ev === "typed");
+        const input = value.toString();
+        const events = Array.from(input.matchAll(/\x1b_tsp;e;(.*?)\x1b\\/g), m => JSON.parse(m[1]));
+        const typed = events.find(e => e.ev === "typed");
+        const edit = events.find(e => e.ev === "edit") ?? (input.replace(/\x1b_tsp;.*?\x1b\\/g, "") === "Z"
+          ? { from: text.length, to: text.length, text: "Z" } : undefined);
         if (edit && typed) {
-          assert.equal(edit.text, path);
-          const mark = `[image fixture.png${++images === 1 ? "" : ` #${images}`}] `;
-          text = text.slice(0, edit.from) + mark + text.slice(edit.to);
-          frame([["set", field, { text, cursor: edit.from + mark.length }], ["set", "dock", { typed: typed.n }]]);
+          const inserted = edit.text === path ? `[image fixture.png${++images === 1 ? "" : ` #${images}`}] ` : edit.text;
+          text = text.slice(0, edit.from) + inserted + text.slice(edit.to);
+          frame([["set", field, { text, cursor: edit.from + inserted.length }], ["set", "dock", { typed: typed.n }]]);
         }
       }
     });
@@ -66,6 +70,7 @@ async function pair(page, base, recorded) {
   await page.goto(`${base}/live.html`);
   await page.locator("#code").fill("123456");
   await page.locator(`[data-id="${field}"].focused`).waitFor();
+  return peer;
 }
 
 export async function verifyUploads(base, browser, fixture, corpus, shots, signal) {
@@ -82,8 +87,9 @@ export async function verifyUploads(base, browser, fixture, corpus, shots, signa
   for (const width of [1000, 390]) for (const colorScheme of ["light", "dark"]) {
     const page = await browser.newPage({ viewport: { width, height: 700 }, colorScheme });
     try {
-      await pair(page, base, recorded);
+      const peer = await pair(page, base, recorded);
       const editor = page.locator(`[data-id="${field}"]`), row = editor.locator(".cb-ed-upload");
+      const card = page.locator("#upload-card");
       const editorText = () => editor.locator(".cb-ed-text").textContent();
       const capture = scene => shots && page.screenshot({ path: join(shots, `${scene}-${width}-${colorScheme}.png`), animations: "disabled" });
       const checkBounds = async () => {
@@ -122,12 +128,34 @@ export async function verifyUploads(base, browser, fixture, corpus, shots, signa
       assert.match(await row.getByRole("status").textContent(), /Uploading….*fixture-with/);
       await checkBounds();
       await capture("uploading");
+      const caret = () => editor.locator(".cb-caret").boundingBox();
+      const before = await caret();
+      await card.getByRole("heading", { name: "Uploading image", exact: true }).waitFor();
+      assert.deepEqual(await caret(), before, "the card opens without moving the caret");
+      const [noticeBox, rowBox] = await Promise.all([card.boundingBox(), row.boundingBox()]);
+      assert.ok(noticeBox.y + noticeBox.height <= rowBox.y, "the card stays above the composer");
+      assert.equal(await card.getByRole("status").count(), 1, "the progress status is announced politely");
+      assert.equal(await card.getByRole("alert").count(), 0);
+      assert.ok(await card.getByRole("button", { name: "Close", exact: true }).isVisible());
+      const motion = () => card.getByRole("progressbar").evaluate(element => getComputedStyle(element, "::before").animationName);
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      assert.equal(await motion(), "none", "the upload line stays still with reduced motion");
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      await page.mouse.move(2, 2);
+      await capture("upload-card-single");
+      await page.keyboard.type("Z");
+      await editor.locator(".cb-ed-text").filter({ hasText: draft + "Z" }).waitFor();
       await delay(5000, undefined, { signal });
       assert.ok(await row.isVisible(), "the row remains while the HTTP response is held");
-      assert.equal(await editorText(), draft);
+      assert.equal(await editorText(), draft + "Z");
+      await card.getByRole("button", { name: "Close", exact: true }).click();
+      await card.waitFor({ state: "hidden" });
+      assert.ok(await row.isVisible(), "Close leaves the upload running and the row visible");
+      await capture("upload-card-closed");
       request.reply(201);
-      await editor.locator(".cb-ed-text").filter({ hasText: draft + "[image fixture.png]" }).waitFor();
+      await editor.locator(".cb-ed-text").filter({ hasText: draft + "Z[image fixture.png]" }).waitFor();
       await row.waitFor({ state: "hidden" });
+      assert.equal(await card.isVisible(), false);
 
       const first = await drop("first.png", longName, "third.png");
       first.request.reply(201);
@@ -136,15 +164,26 @@ export async function verifyUploads(base, browser, fixture, corpus, shots, signa
       assert.equal(await row.locator("bdi").textContent(), longName);
       await checkBounds();
       await capture("uploading-2-of-3");
+      const title = card.getByRole("heading", { name: "Uploading image 2 of 3" });
+      await title.waitFor();
+      assert.ok(await title.evaluate(element => element.clientHeight <= parseFloat(getComputedStyle(element).lineHeight)), "the batch title fits on one line at 390px");
+      assert.equal(await card.locator("bdi").textContent(), longName);
+      assert.equal(await card.getByRole("progressbar").getAttribute("aria-valuenow"), null);
+      await page.mouse.move(2, 2);
+      await capture("upload-card");
       const was = await editorText();
       const aborted = page.waitForEvent("requestfailed", req => req.url() === `${base}/attachment`);
-      await row.getByRole("button", { name: "Cancel", exact: true }).click();
+      await card.getByRole("button", { name: "Cancel upload" }).click();
       await aborted;
       await row.waitFor({ state: "hidden" });
       assert.equal(await editorText(), was, "Cancel does not insert the pending image");
+      assert.equal(await editor.locator(".cb-caret").count(), 1, "Cancel does not take the composer focus");
 
-      (await drop("failed.png")).request.reply(500);
+      const failing = await drop("failed.png");
+      await card.waitFor();
+      failing.request.reply(500);
       await page.getByText("failed.png: Could not upload the image.", { exact: true }).waitFor();
+      assert.equal(await card.isVisible(), false, "an upload failure closes the card immediately");
       await row.waitFor({ state: "hidden" });
       assert.equal(await editorText(), was);
       await capture("upload-failed");
@@ -159,7 +198,17 @@ export async function verifyUploads(base, browser, fixture, corpus, shots, signa
       await page.getByText("Image upload canceled when you left the tab.", { exact: true }).waitFor();
       await row.waitFor({ state: "hidden" });
       assert.equal(await editorText(), was);
-      console.log(`Chromium ${width}px ${colorScheme}: upload row in ${ms.toFixed(1)} ms, visible through the 5 s hold; success, failure and both cancellations pass`);
+      await page.evaluate(() => {
+        Object.defineProperty(document, "hidden", { value: false, configurable: true });
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+
+      await drop("disconnect.png");
+      await card.waitFor();
+      await peer.close({ code: 4002 });
+      await page.locator("#reconnect[open]").waitFor();
+      assert.equal(await card.isVisible(), false, "Connection lost closes the upload card");
+      console.log(`Chromium ${width}px ${colorScheme}: upload row in ${ms.toFixed(1)} ms; card preserves the caret, and Close, Cancel upload and disconnect differ`);
     } finally { await page.close(); }
   }
 }
