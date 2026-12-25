@@ -1,6 +1,7 @@
 //! The browser's return when it runs on another computer than collab.
 //! Collab Desktop listens there on the port that the sign-in link names, and
-//! passes the return through the group's Web port that SSH already forwards.
+//! passes the return through the group's Web port that SSH already forwards,
+//! or that a container publishes.
 //!
 //! The host's side: the connection of `GET /auth/wait?state=…` is held while
 //! Desktop listens, and only a second request on it, `GET /auth/callback?…`,
@@ -172,15 +173,16 @@ impl DesktopReturn {
     }
 
     /// Listen for the return of `link` when it is a sign-in link and the group
-    /// at the forwarded Web port `web` waits for it. Without a listener the
-    /// person pastes the address. Call off the UI thread, before the browser
-    /// opens: it can wait for the group's answer.
-    pub fn listen(&self, link: &str, web: u16) -> bool {
-        self.listen_at(Ipv4Addr::LOCALHOST, link, web)
+    /// at the Web port `web` waits for it. The port closes once `open` is false:
+    /// a container's group and its port can outlive their tab. Without a
+    /// listener the person pastes the address. Call off the UI thread, before
+    /// the browser opens: it can wait for the group's answer.
+    pub fn listen(&self, link: &str, web: u16, open: impl Fn() -> bool + Send + 'static) -> bool {
+        self.listen_at(Ipv4Addr::LOCALHOST, link, web, open)
     }
 
     /// `at` is another loopback address in a test, whose host is this computer too.
-    pub(crate) fn listen_at(&self, at: Ipv4Addr, link: &str, web: u16) -> bool {
+    pub(crate) fn listen_at(&self, at: Ipv4Addr, link: &str, web: u16, open: impl Fn() -> bool + Send + 'static) -> bool {
         let Some((port, state)) = sign_in_link(link) else { return false };
         let mut slot = lock(&self.0);
         if slot.as_ref().is_some_and(|old| old.state == state && old.web == web && old.thread.as_ref().is_some_and(|thread| !thread.is_finished())) {
@@ -195,7 +197,8 @@ impl DesktopReturn {
         let Some(wait) = ask(web, &state) else { return false };
         let stop = Arc::new(AtomicBool::new(false));
         let (stopped, expected) = (Arc::clone(&stop), state.clone());
-        let thread = std::thread::Builder::new().name("sign-in return".into()).spawn(move || serve(listener, wait, &expected, web, &stopped));
+        let go_on = move || !stopped.load(Ordering::Acquire) && open();
+        let thread = std::thread::Builder::new().name("sign-in return".into()).spawn(move || serve(listener, wait, &expected, web, &go_on));
         *slot = thread.ok().map(|thread| Running { state, web, stop, thread: Some(thread) });
         slot.is_some()
     }
@@ -206,18 +209,18 @@ fn ask(web: u16, state: &str) -> Option<TcpStream> {
     let until = Instant::now() + ASK;
     let mut wait = connect(web)?;
     request(&mut wait, web, WAIT, &format!("state={state}")).ok()?;
-    accepted(&mut wait, until, &AtomicBool::new(false)).then_some(())?;
+    accepted(&mut wait, until, &|| true).then_some(())?;
     wait.set_nonblocking(true).ok()?;
     Some(wait)
 }
 
 /// Whether the response is a 200. The rest of it is the host's data and goes nowhere.
-fn accepted(from: &mut TcpStream, until: Instant, stop: &AtomicBool) -> bool {
+fn accepted(from: &mut TcpStream, until: Instant, go_on: &impl Fn() -> bool) -> bool {
     if from.set_read_timeout(Some(TICK)).is_err() {
         return false;
     }
     let (mut head, mut byte) = (Vec::new(), [0]);
-    while head.len() < HEAD_MAX && Instant::now() < until && !stop.load(Ordering::Acquire) {
+    while head.len() < HEAD_MAX && Instant::now() < until && go_on() {
         match from.read(&mut byte) {
             Ok(0) => return false,
             Ok(_) => head.push(byte[0]),
@@ -235,20 +238,20 @@ fn waits(e: &io::Error) -> bool {
     matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted)
 }
 
-fn serve(listener: TcpListener, mut wait: TcpStream, state: &str, web: u16, stop: &AtomicBool) {
+fn serve(listener: TcpListener, mut wait: TcpStream, state: &str, web: u16, go_on: &impl Fn() -> bool) {
     let until = Instant::now() + LISTEN;
-    while !stop.load(Ordering::Acquire) && Instant::now() < until {
+    while Instant::now() < until && go_on() {
         match wait.read(&mut [0; 64]) {
             Ok(0) => return,
             Err(e) if !waits(&e) => return,
             _ => {}
         }
         if let Ok((mut browser, _)) = listener.accept()
-            && let Some(line) = first_line(&mut browser, until, stop)
+            && let Some(line) = first_line(&mut browser, until, go_on)
         {
             if let Some(query) = callback_query(&line).filter(|query| state_matches(query, state)) {
                 drop(listener);
-                let _ = browser.write_all(pass_on(query, wait, web, stop).as_bytes());
+                let _ = browser.write_all(pass_on(query, wait, web, go_on).as_bytes());
                 return;
             }
             let reply = page("404 Not Found", "This is not the return of the sign-in that Collab waits for.", "Return to collab to start or retry sign-in.");
@@ -260,10 +263,11 @@ fn serve(listener: TcpListener, mut wait: TcpStream, state: &str, web: u16, stop
 
 /// Only the return's query goes to the host: the browser's headers can hold
 /// cookies of other programs on this computer. The page is Desktop's own, as
-/// the host must not write to an address of this computer.
-fn pass_on(query: &str, mut wait: TcpStream, web: u16, stop: &AtomicBool) -> String {
+/// the host must not write to an address of this computer. The tab can close
+/// while the browser sends its line, so `go_on` is asked again before the query goes.
+fn pass_on(query: &str, mut wait: TcpStream, web: u16, go_on: &impl Fn() -> bool) -> String {
     let until = Instant::now() + PASS_ON;
-    if wait.set_nonblocking(false).is_ok() && request(&mut wait, web, CALLBACK, query).is_ok() && accepted(&mut wait, until, stop) {
+    if wait.set_nonblocking(false).is_ok() && go_on() && request(&mut wait, web, CALLBACK, query).is_ok() && accepted(&mut wait, until, go_on) {
         page("200 OK", "Sign-in response received.", "Return to collab to see the result.")
     } else {
         page("502 Bad Gateway", "Sign-in response not delivered.", "Copy this page’s address from the address bar and paste it into Collab.")

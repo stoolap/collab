@@ -461,7 +461,8 @@ fn hold_sign_in(input: &mut BufReader<TcpStream>, shared: &Shared, id: u64, list
         match input.fill_buf() {
             Ok([]) => break,
             Ok(_) => {
-                let request = wire::read_request(input, shared.allowed.as_ref())?;
+                // Only a loopback address, as for the first request.
+                let request = wire::read_request(input, None)?;
                 if let Some((sign_in::CALLBACK, query)) = request.path.split_once('?')
                     && let Some(response) = listening.deliver(query)
                 {

@@ -1518,7 +1518,7 @@ fn the_sign_in_routes_answer_one_desktop_and_only_while_the_sign_in_waits() {
     }
     assert!(!remote.end.is_finished(), "the paste still works");
     // on the person's own computer the sign-in itself has the port
-    assert!(!sign_in::DesktopReturn::default().listen(&remote.link, port));
+    assert!(!sign_in::DesktopReturn::default().listen(&remote.link, port, || true));
 
     // Cancel and /stop end the connection
     let (mut second, head) = sign_in_wait(port, &local, &remote.state);
@@ -1569,13 +1569,13 @@ fn a_browser_on_another_computer_signs_in_through_desktop_with_no_paste() {
 
     // a canceled sign-in, then a new one on the same port
     let canceled = Remote::start(listener.try_clone().unwrap());
-    assert!(desktop.listen_at(DESKTOP, &canceled.link, web));
+    assert!(desktop.listen_at(DESKTOP, &canceled.link, web, || true));
     assert_eq!(canceled.desktop.recv_timeout(5 * SECOND), Ok(true));
     canceled.stop.store(true, std::sync::atomic::Ordering::Release);
     canceled.end.join().unwrap().unwrap_err();
 
     let remote = Remote::start(listener);
-    assert!(desktop.listen_at(DESKTOP, &remote.link, web));
+    assert!(desktop.listen_at(DESKTOP, &remote.link, web, || true));
     assert_eq!(remote.desktop.recv_timeout(5 * SECOND), Ok(true));
     assert!(browse(port, &canceled.target).starts_with("HTTP/1.1 404 "));
     let page = browse(port, &remote.target);

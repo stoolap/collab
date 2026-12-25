@@ -85,7 +85,7 @@ fn open(start: &Webview, address: &str, attempt: u64) -> Loaded {
         return Err(format!("Nothing answers at {origin}. Start the SSH forward or the group, then try again."));
     }
     let name = url.as_str().trim_start_matches("https://").trim_start_matches("http://").trim_end_matches('/').to_owned();
-    let page = load(app, Site { home: url.clone(), name, title: None, forwarded: false, rule: |_, _, _| None })?;
+    let page = load(app, Site { home: url.clone(), name, title: None, rule: |_, _, _| None })?;
     if cancelled() {
         tabs::close(&page);
         return Ok(());
@@ -106,8 +106,6 @@ pub(crate) struct Site {
     pub name: String,
     /// Its first title and the later ones, when they do not end with the address.
     pub title: Option<(String, Titled)>,
-    /// `home` is this tab's own forward and ends with it.
-    pub forwarded: bool,
     /// Whether the tab may go to a page, or None when only the page's site decides.
     pub rule: fn(&AppHandle, &str, &Url) -> Option<bool>,
 }
@@ -180,26 +178,28 @@ fn not_opened(url: &Url, error: &str) -> String {
     format!("Could not open a link from a Collab address: {error}")
 }
 
-/// Open a page's link in the person's browser. `forward` is the port of an SSH
-/// tab's group: its ChatGPT sign-in returns to this computer, so the app first
-/// listens for that.
-fn open_link(app: &AppHandle, forward: Option<u16>, url: Url) {
+/// Open a link of the page `label` in the person's browser. When the app itself
+/// connected the tab, over SSH or to a container, the group's ChatGPT sign-in
+/// returns to this computer, so the app first listens for that. It stops when
+/// the connection ends or the tab closes: a container goes on without its tab.
+fn open_link(app: &AppHandle, label: &str, port: Option<u16>, url: Url) {
     let browse = move |url: &Url| {
         if let Err(error) = files::browse(url.as_str()) {
             eprintln!("{}", not_opened(url, &error));
         }
     };
-    let Some(port) = forward.filter(|_| DesktopReturn::takes(url.as_str())) else { return browse(&url) };
-    let app = app.clone();
+    let connected = |app: &AppHandle, label: &str| app.try_state::<Hosts>().is_some_and(|hosts| hosts.holds(label)) && tabs::has_tab(app, label);
+    let Some(port) = port.filter(|_| DesktopReturn::takes(url.as_str()) && connected(app, label)) else { return browse(&url) };
+    let (app, ui, label) = (app.clone(), app.clone(), label.to_owned());
     // The group's answer can take a moment, and the app must not wait for it.
     thread::spawn(move || {
-        app.state::<Hosts>().sign_in_return.listen(url.as_str(), port);
+        app.state::<Hosts>().sign_in_return.listen(url.as_str(), port, move || connected(&ui, &label));
         let _ = app.run_on_main_thread(move || browse(&url));
     });
 }
 
 pub(crate) fn page(app: &AppHandle, label: &str, site: Site, load: Sender<Loaded>) -> tauri::Result<Webview> {
-    let Site { home, name, title, forwarded, rule } = site;
+    let Site { home, name, title, rule } = site;
     let host = match (home.host_str(), home.port_or_known_default()) {
         (Some(host), Some(port)) => format!("{host}:{port}"),
         _ => name.clone(),
@@ -208,7 +208,7 @@ pub(crate) fn page(app: &AppHandle, label: &str, site: Site, load: Sender<Loaded
     config.label = label.to_owned();
     config.url = WebviewUrl::External(home.clone());
     let (first_title, titled) = title.map_or_else(|| (host.clone(), None), |(first, titled)| (first, Some(titled)));
-    let (opener, forward) = (app.clone(), home.port().filter(|_| forwarded));
+    let (opener, opened, port) = (app.clone(), label.to_owned(), home.port());
     let title_home = home.clone();
     let (denied, origin, page) = (load.clone(), home.clone(), home);
     let (ui, own) = (app.clone(), label.to_owned());
@@ -246,7 +246,7 @@ pub(crate) fn page(app: &AppHandle, label: &str, site: Site, load: Sender<Loaded
             stays
         })
         .on_new_window(move |url, _| {
-            open_link(&opener, forward, url);
+            open_link(&opener, &opened, port, url);
             NewWindowResponse::Deny
         })
         .on_download(|_, _| false)

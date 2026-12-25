@@ -296,6 +296,11 @@ impl Hosts {
         });
     }
 
+    /// Whether this window has a connection now.
+    pub(crate) fn holds(&self, window: &str) -> bool {
+        lock(&self.windows).contains_key(window)
+    }
+
     pub fn closed(&self, window: &str) {
         // The end of ssh is waited for without the lock.
         let connection = lock(&self.windows).remove(window);

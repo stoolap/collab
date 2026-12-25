@@ -2,6 +2,8 @@
 //! `docker`. Its `exec` runs the real `collab web remote` for a group that
 //! answers on its socket.
 
+use std::io::{Read, Write};
+
 use collab::platform::paths::project_id;
 use serde_json::{Value, json};
 
@@ -248,6 +250,69 @@ fn the_projects_page_starts_stops_and_removes_its_docker_group() {
         click(list, "#docker-next");
         until(|| rows(app).is_empty());
         assert!(trial.path("kite").is_dir() && trial.has("volume").len() == 1);
+        app.exit(0);
+    });
+}
+
+/// The return of a sign-in in the container reaches it through its published
+/// port. The return port ends with the tab, also when the container goes on.
+#[test]
+fn a_sign_in_in_the_container_returns_through_the_tab() {
+    if let Some(dir) = std::env::var_os("COLLAB_DESKTOP_TEST_DIR") {
+        let dir = PathBuf::from(dir);
+        file_cases::fake_browser(&dir, &dir.join("home"));
+    }
+    run_docker("lifecycle::tests::docker_cases::a_sign_in_in_the_container_returns_through_the_tab", 0, |app, list, trial| {
+        let browser = PathBuf::from(std::env::var_os("COLLAB_DESKTOP_TEST_DIR").unwrap()).join("opened-url");
+        let free = || std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let port = std::iter::repeat_with(free).find(|&port| port >= 32768).unwrap();
+        let connect = || std::net::TcpStream::connect(("127.0.0.1", port));
+        // The browser opens only after the port does.
+        let waits = |page: &Webview, state: &str| {
+            let link =
+                json!(format!("https://auth.openai.com/api/accounts/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A{port}%2Fauth%2Fcallback&state={state}"));
+            page.eval(format!(
+                "{{ const a = document.createElement('a'); a.href = {link}; a.target = '_blank'; document.body.append(a); a.click(); a.remove(); }}"
+            ))
+            .unwrap();
+            until(|| fs::read_to_string(&browser).is_ok_and(|opened| json!(opened.trim_end()) == link));
+            connect().unwrap()
+        };
+        let closes = || until(|| connect().is_err());
+
+        let page = first(app, list, trial);
+        let mut returned = waits(&page, "one");
+        returned.write_all(b"GET /auth/callback?code=SECRET&state=one HTTP/1.1\r\n\r\n").unwrap();
+        let mut answer = String::new();
+        returned.read_to_string(&mut answer).unwrap();
+        assert!(answer.contains("Sign-in response received."), "{answer}");
+        closes();
+
+        let list = &new_list(app, "docker-sign-in");
+        waits(&page, "two");
+        invoke(list, "docker_restart", &project(app));
+        closes();
+        let page = again(app, &page);
+
+        waits(&page, "three");
+        trial.ends(76, "");
+        closes();
+        let page = again(app, &page);
+
+        waits(&page, "four");
+        trial.log();
+        close_tab(&page);
+        until(|| warning_dialog(app, KEEP));
+        closes();
+        assert_eq!((row(app)["state"].as_str(), trial.changes()), (Some("running"), Vec::new()));
+
+        start(list, &project(app));
+        until(|| page.is_front());
+        waits(&page, "five");
+        let list = &new_list(app, "docker-sign-in-stop");
+        invoke(list, "docker_stop", &project(app));
+        closes();
+        until(|| addresses(app).is_empty());
         app.exit(0);
     });
 }

@@ -778,7 +778,7 @@ fn open(app: &AppHandle, number: u64, mut connection: Connection, id: &str, plac
         Box::new(move |app: &AppHandle, label: &str, name: Option<&str>| named(app, label, &place, name))
     };
     let name = format!("{} · {}", place.host, place.folder_name());
-    let site = address::Site { home: home.clone(), name, title: Some((place.title(None), titled)), forwarded: true, rule: goes };
+    let site = address::Site { home: home.clone(), name, title: Some((place.title(None), titled)), rule: goes };
     let window = address::load(app, site).map_err(detail)?;
     // The code goes to no page that the person does not want any more.
     let Some(dialog) = remote.finish(number) else {

@@ -232,6 +232,11 @@ pub(crate) fn page(app: &AppHandle, label: &str) -> Option<Webview> {
     if known { app.get_webview(label) } else { None }
 }
 
+/// Whether the page has a tab. A project that keeps running can have its page without one.
+pub(crate) fn has_tab(app: &AppHandle, label: &str) -> bool {
+    app.state::<Tabs>().state().row.iter().any(|tab| tab == label)
+}
+
 pub(crate) fn pages(app: &AppHandle) -> Vec<Webview> {
     let labels: Vec<_> = app.state::<Tabs>().state().pages.keys().cloned().collect();
     labels.iter().filter_map(|label| app.get_webview(label)).collect()

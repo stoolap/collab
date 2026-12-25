@@ -131,8 +131,8 @@ fn only_the_link_that_collab_makes_names_a_port() {
 #[test]
 fn only_this_sign_ins_query_reaches_the_host_and_then_the_port_closes() {
     let (host, port, desktop) = (Host::start("200 OK"), free_port(), DesktopReturn::default());
-    assert!(desktop.listen(&link(port, "mine"), host.port));
-    assert!(desktop.listen(&link(port, "mine"), host.port), "a second click keeps the listener");
+    assert!(desktop.listen(&link(port, "mine"), host.port, || true));
+    assert!(desktop.listen(&link(port, "mine"), host.port, || true), "a second click keeps the listener");
     let asked = format!("GET /auth/wait?state=mine HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n", host.port);
     assert_eq!(host.requests(), [asked.as_str()]);
 
@@ -155,19 +155,57 @@ fn only_this_sign_ins_query_reaches_the_host_and_then_the_port_closes() {
 #[test]
 fn the_port_closes_when_the_host_ends_and_a_new_sign_in_takes_it_at_once() {
     let (host, port, desktop) = (Host::start("200 OK"), free_port(), DesktopReturn::default());
-    assert!(desktop.listen(&link(port, "one"), host.port));
+    assert!(desktop.listen(&link(port, "one"), host.port, || true));
     host.end();
     assert!(closed(port));
 
-    assert!(desktop.listen(&link(port, "two"), host.port));
+    assert!(desktop.listen(&link(port, "two"), host.port, || true));
     // the earlier attempt has not ended yet
-    assert!(desktop.listen(&link(port, "three"), host.port));
+    assert!(desktop.listen(&link(port, "three"), host.port, || true));
     assert!(browse(port, "/auth/callback?code=c&state=two").starts_with("HTTP/1.1 404 "));
     assert!(browse(port, "/auth/callback?code=c&state=three").starts_with("HTTP/1.1 200 "));
 
-    assert!(desktop.listen(&link(port, "four"), host.port));
+    assert!(desktop.listen(&link(port, "four"), host.port, || true));
     drop(desktop);
     assert!(closed(port));
+}
+
+/// The group in a container goes on after its tab closed.
+#[test]
+fn the_port_closes_with_the_tab_while_the_host_still_waits() {
+    let (host, port, desktop) = (Host::start("200 OK"), free_port(), DesktopReturn::default());
+    let tab = Arc::new(AtomicBool::new(true));
+    let open = Arc::clone(&tab);
+    assert!(desktop.listen(&link(port, "s"), host.port, move || open.load(Ordering::Acquire)));
+    assert!(browse(port, "/").starts_with("HTTP/1.1 404 "));
+    tab.store(false, Ordering::Release);
+    assert!(closed(port));
+    assert_eq!(host.requests().len(), 1);
+}
+
+/// The tab closes after Desktop took the browser's connection, before the
+/// request is whole. The rest comes at once, or never.
+#[test]
+fn a_return_that_is_half_sent_when_the_tab_closes_does_not_reach_the_host() {
+    for rest in ["RET&state=s HTTP/1.1\r\n\r\n", ""] {
+        let (host, port, desktop) = (Host::start("200 OK"), free_port(), DesktopReturn::default());
+        let tab = Arc::new(AtomicBool::new(true));
+        let open = Arc::clone(&tab);
+        assert!(desktop.listen(&link(port, "s"), host.port, move || open.load(Ordering::Acquire)));
+        let mut browser = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        browser.write_all(b"GET /auth/callback?code=SEC").unwrap();
+        std::thread::sleep(5 * TICK);
+        let start = Instant::now();
+        tab.store(false, Ordering::Release);
+        let _ = browser.write_all(rest.as_bytes());
+        let mut page = String::new();
+        let _ = browser.read_to_string(&mut page);
+        // Not timed with `closed`: Windows takes 2 s to refuse a connection.
+        assert!(start.elapsed() < Duration::from_secs(1), "a silent browser does not keep the port");
+        assert!(closed(port));
+        assert!(!page.contains("Sign-in response received."), "{page}");
+        assert_eq!(host.requests().len(), 1, "only the wait: {rest:?}");
+    }
 }
 
 #[test]
@@ -176,15 +214,15 @@ fn a_port_in_use_an_older_host_and_no_host_leave_the_paste() {
     let used = free_listener().unwrap();
     assert!(FREE_PORTS.contains(&used.local_addr().unwrap().port()), "also where the system gives lower ports");
     let desktop = DesktopReturn::default();
-    assert!(!desktop.listen(&link(used.local_addr().unwrap().port(), "s"), host.port));
+    assert!(!desktop.listen(&link(used.local_addr().unwrap().port(), "s"), host.port, || true));
     assert!(host.requests().is_empty(), "the host is asked only once the port is open");
 
     let port = free_port();
-    assert!(!desktop.listen(&link(port, "s"), Host::start("404 Not Found").port));
+    assert!(!desktop.listen(&link(port, "s"), Host::start("404 Not Found").port, || true));
     assert!(closed(port));
-    assert!(!desktop.listen(&link(port, "s"), free_port()));
+    assert!(!desktop.listen(&link(port, "s"), free_port(), || true));
     assert!(closed(port));
-    assert!(!desktop.listen("https://example.test/", host.port));
+    assert!(!desktop.listen("https://example.test/", host.port, || true));
     assert!(host.requests().is_empty());
 }
 
@@ -193,7 +231,7 @@ fn a_port_in_use_an_older_host_and_no_host_leave_the_paste() {
 fn a_silent_host_does_not_keep_the_browser() {
     let silent = TcpListener::bind("127.0.0.1:0").unwrap();
     let start = Instant::now();
-    assert!(!DesktopReturn::default().listen(&link(free_port(), "s"), silent.local_addr().unwrap().port()));
+    assert!(!DesktopReturn::default().listen(&link(free_port(), "s"), silent.local_addr().unwrap().port(), || true));
     assert!(start.elapsed() < ASK + Duration::from_secs(1));
 }
 
@@ -210,7 +248,7 @@ fn a_program_that_takes_the_forwarded_port_gets_nothing() {
         stream
     });
     let (port, desktop) = (free_port(), DesktopReturn::default());
-    assert!(desktop.listen(&link(port, "s"), web));
+    assert!(desktop.listen(&link(port, "s"), web, || true));
     let mut held = ssh.join().unwrap();
     let mut browser = TcpStream::connect(("127.0.0.1", port)).unwrap();
     browser.write_all(b"GET /auth/callback?code=SEC").unwrap();
@@ -238,7 +276,7 @@ fn a_return_that_the_host_does_not_take_says_to_paste_it() {
         let (mut host, _) = listener.accept().unwrap();
         host.write_all(answer.as_bytes()).unwrap();
         let start = Instant::now();
-        let page = pass_on("code=SECRET&state=s", wait, web, &AtomicBool::new(false));
+        let page = pass_on("code=SECRET&state=s", wait, web, &|| true);
         assert!(page.starts_with("HTTP/1.1 502 ") && page.contains("Sign-in response not delivered.") && !page.contains("SECRET"), "{page}");
         assert!(page.contains("Copy this page’s address") && page.contains("no-store") && page.contains("no-referrer"), "{page}");
         assert!(start.elapsed() < PASS_ON + Duration::from_secs(1));

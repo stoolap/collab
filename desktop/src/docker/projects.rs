@@ -378,7 +378,7 @@ impl Run<'_> {
             let folder = name.clone();
             Box::new(move |app: &AppHandle, label: &str, name: Option<&str>| named(app, label, name.unwrap_or(&folder)))
         };
-        let site = address::Site { home: home.clone(), name: format!("Docker · {name}"), title: Some((title(&name), titled)), forwarded: false, rule: goes };
+        let site = address::Site { home: home.clone(), name: format!("Docker · {name}"), title: Some((title(&name), titled)), rule: goes };
         let window = address::load(self.app, site).map_err(|error| Reason::Run.with(plain(&error, engine::DETAIL)))?;
         let label = window.label().to_owned();
         let dialog = {

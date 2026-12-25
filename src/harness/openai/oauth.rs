@@ -614,9 +614,9 @@ p { margin: 0; }
 "#
 );
 
-/// Read only the first line. A slow browser cannot block cancellation or
-/// hold the listener beyond the attempt's deadline.
-fn first_line(s: &mut TcpStream, until: Instant, stop: &AtomicBool) -> Option<String> {
+/// Read only the first line. A slow browser cannot block cancellation, which
+/// makes `go_on` false, or hold the listener beyond the attempt's deadline.
+fn first_line(s: &mut TcpStream, until: Instant, go_on: &impl Fn() -> bool) -> Option<String> {
     s.set_nonblocking(false).ok()?;
     s.set_read_timeout(Some(TICK)).ok()?;
     s.set_write_timeout(Some(TICK)).ok()?;
@@ -624,7 +624,7 @@ fn first_line(s: &mut TcpStream, until: Instant, stop: &AtomicBool) -> Option<St
     let mut used = 0;
     let until = until.min(Instant::now() + Duration::from_secs(2));
     loop {
-        if used == bytes.len() || stop.load(Ordering::Relaxed) || Instant::now() >= until {
+        if used == bytes.len() || !go_on() || Instant::now() >= until {
             return None;
         }
         match s.read(&mut bytes[used..]) {
@@ -647,7 +647,7 @@ fn callback_query(line: &str) -> Option<&str> {
 }
 
 fn answer(mut s: TcpStream, until: Instant, stop: &AtomicBool, state: &str) -> Option<Result<String, ()>> {
-    let line = first_line(&mut s, until, stop)?;
+    let line = first_line(&mut s, until, &|| !stop.load(Ordering::Relaxed))?;
     let query = callback_query(&line).map(|q| if state_matches(q, state) { Ok(q.to_owned()) } else { Err(()) });
     let (status, message, next) = match &query {
         Some(Ok(_)) => ("200 OK", "Sign-in response received.", "Return to collab to see the result."),
