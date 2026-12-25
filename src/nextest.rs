@@ -40,26 +40,18 @@ fn run_starts(line: &str) -> bool {
         && matches!(words.next(), Some("binary" | "binaries"))
 }
 
+/// The lines of an output that comes in parts, without the over-long ones.
 #[derive(Debug, Default)]
-pub struct Nextest {
+pub(crate) struct Lines {
     /// The bytes after the last line end.
     partial: Vec<u8>,
     /// Over-long: the rest of this line is skipped.
     skipping: bool,
-    /// Ignore places after a summary or missing bytes, until a new run starts.
-    ended: bool,
-    now: Option<Progress>,
 }
 
-impl Nextest {
-    /// Wait for a new run. Its previous failure count cannot be recovered.
-    pub(crate) fn after_gap() -> Self {
-        Self { ended: true, ..Self::default() }
-    }
-
-    /// Reads `bytes` of output; true when the progress changed.
-    pub fn feed(&mut self, bytes: &[u8]) -> bool {
-        let before = self.now;
+impl Lines {
+    /// Gives `read` each line that `bytes` end.
+    pub(crate) fn feed(&mut self, bytes: &[u8], mut read: impl FnMut(&[u8])) {
         let mut rest = bytes;
         while let Some(end) = rest.iter().position(|&b| b == b'\n') {
             let (line, after) = rest.split_at(end);
@@ -69,13 +61,11 @@ impl Nextest {
             } else if self.partial.len() + line.len() > LINE_MAX {
                 self.partial.clear();
             } else if self.partial.is_empty() {
-                self.line(line);
+                read(line);
             } else {
-                let mut whole = std::mem::take(&mut self.partial);
-                whole.extend_from_slice(line);
-                self.line(&whole);
-                whole.clear();
-                self.partial = whole;
+                self.partial.extend_from_slice(line);
+                read(&self.partial);
+                self.partial.clear();
             }
         }
         if !self.skipping {
@@ -86,15 +76,43 @@ impl Nextest {
                 self.partial.extend_from_slice(rest);
             }
         }
-        self.now != before
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct Nextest {
+    lines: Lines,
+    run: Run,
+}
+
+#[derive(Debug, Default)]
+struct Run {
+    /// Ignore places after a summary or missing bytes, until a new run starts.
+    ended: bool,
+    now: Option<Progress>,
+}
+
+impl Nextest {
+    /// Wait for a new run. Its previous failure count cannot be recovered.
+    pub(crate) fn after_gap() -> Self {
+        Self { run: Run { ended: true, now: None }, ..Self::default() }
+    }
+
+    /// Reads `bytes` of output; true when the progress changed.
+    pub fn feed(&mut self, bytes: &[u8]) -> bool {
+        let before = self.run.now;
+        self.lines.feed(bytes, |line| self.run.line(line));
+        self.run.now != before
     }
 
     /// The run's progress, while one runs: none before its first finished
     /// test and none after its summary.
     pub fn progress(&self) -> Option<Progress> {
-        self.now
+        self.run.now
     }
+}
 
+impl Run {
     fn line(&mut self, line: &[u8]) {
         let Ok(line) = std::str::from_utf8(line) else { return };
         let line = line.trim_start();
@@ -186,7 +204,7 @@ mod tests {
         let build = "   Compiling collab v0.7.0\nwarning: unused (1/2)\nerror[E0425]: cannot find value `x` (3/4)\n    Finished `test` profile\n";
         assert!(!n.feed(build.as_bytes()));
         assert!(!n.feed(&vec![b'x'; LINE_MAX * 3]));
-        assert!(n.partial.len() <= LINE_MAX);
+        assert!(n.lines.partial.len() <= LINE_MAX);
         // the over-long line is skipped to its end, the next one counts
         assert!(!n.feed(b" (1/2)\n"));
         assert!(n.feed(b"    PASS [ 0.1s] (1/2) c a\n"));

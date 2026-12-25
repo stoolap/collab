@@ -90,7 +90,7 @@ fn a_full_connection_neither_blocks_nor_breaks_a_line() {
     drop(full);
     let (tx, rx) = mpsc::channel();
     let sender = thread::spawn(move || send(stream, &rx));
-    let at = |done| Progress::Testing { done, total: 9, failed: 0 };
+    let at = |done| Progress::Testing { done, total: Some(9), failed: 0 };
     (1..=5).for_each(|done| tx.send(at(done)).unwrap());
     thread::sleep(EVERY * 2);
     assert!(!sender.is_finished());
@@ -113,7 +113,7 @@ fn the_end_of_a_run_does_not_wait_for_a_collab_that_reads_nothing() {
     stream.set_nonblocking(true).unwrap();
     while (&stream).write(b"0123456\n").is_ok() {}
     let (tx, rx) = mpsc::channel();
-    tx.send(Progress::Testing { done: 1, total: 1, failed: 0 }).unwrap();
+    tx.send(Progress::Testing { done: 1, total: Some(1), failed: 0 }).unwrap();
     drop(tx);
     let start = Instant::now();
     send(stream, &rx);

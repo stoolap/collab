@@ -9,13 +9,17 @@ use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, ExitCode};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::nextest::Nextest;
 use crate::platform::{ipc, proc, relay, search_path};
 use crate::runtime::runs::{DIR, HELLO, INSIDE, Progress, Report, SOCKET, TOOLS, WATCH, What, valid_package, valid_repo};
+
+mod readers;
+
+use readers::{CargoTest, Counter, GoPackages, GoTests};
 
 /// The least time between two progress lines.
 const EVERY: Duration = Duration::from_millis(100);
@@ -45,34 +49,44 @@ pub fn run(tool: &'static str) -> ExitCode {
         && !run.is_ci()
     {
         // Returns only when the program could not start this way.
-        watch(command().env(INSIDE, "1"), run, stream);
+        watch(command().env(INSIDE, "1"), counter(run, &args), stream);
     }
     let error = proc::exec(&mut command());
     eprintln!("{tool}: {error}");
     ExitCode::from(126)
 }
 
-fn watch(cmd: &mut Command, run: What, stream: UnixStream) {
+/// Makes what counts the lines of one stream of a run.
+type NewCounter = fn() -> Box<dyn Counter>;
+
+/// None: `run` has no count.
+fn counter(run: What, args: &[OsString]) -> Option<NewCounter> {
+    match run {
+        What::CargoNextest => Some(|| Box::new(Nextest::default())),
+        What::CargoTest => Some(|| Box::new(CargoTest::default())),
+        What::GoTest if go_writes_json(args) => Some(|| Box::new(GoTests::default())),
+        What::GoTest => Some(|| Box::new(GoPackages::default())),
+        _ => None,
+    }
+}
+
+/// The arguments after `-args` are the tests' own.
+fn go_writes_json(args: &[OsString]) -> bool {
+    let args = args.iter().filter_map(|arg| arg.to_str()).map(|arg| arg.strip_prefix("--").or_else(|| arg.strip_prefix('-')).unwrap_or(""));
+    args.take_while(|flag| *flag != "args").any(|flag| matches!(flag, "json" | "json=true"))
+}
+
+fn watch(cmd: &mut Command, counter: Option<NewCounter>, stream: UnixStream) {
     let (tx, rx) = mpsc::channel();
     let Ok(sender) = thread::Builder::new().spawn(move || send(stream, &rx)) else { return };
-    let reader = move || match run {
-        What::CargoNextest => counter(tx.clone()),
-        _ => Box::new(|_: &[u8]| ()),
+    let reader = move || -> relay::Reader {
+        let Some(counter) = counter else { return Box::new(|_| ()) };
+        let (mut counter, tx) = (counter(), tx.clone());
+        Box::new(move |bytes| _ = counter.feed(bytes).map(|now| tx.send(now)))
     };
     // The readers have ended by then, so the sender ends too: the connection
     // must not stay open for a program that `cmd` left behind.
     relay::run(cmd, reader, || _ = sender.join());
-}
-
-fn counter(tx: Sender<Progress>) -> relay::Reader {
-    let mut nextest = Nextest::default();
-    Box::new(move |bytes| {
-        if nextest.feed(bytes)
-            && let Some(now) = nextest.progress()
-        {
-            let _ = tx.send(Progress::Testing { done: now.done, total: now.total, failed: now.failed });
-        }
-    })
 }
 
 /// Tells collab of the run that `args` start; none when it is not a run to

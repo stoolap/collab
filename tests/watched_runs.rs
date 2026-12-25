@@ -346,6 +346,60 @@ fn a_run_goes_on_when_collab_ends_refuses_or_does_not_read() {
     }
 }
 
+/// The recorded output of each test tool, its first line of progress and its last.
+const RECORDED: [(&str, &str, &str, &str); 4] = [
+    ("cargo test", "cargo-test-1.101.0.txt", r#""state":"testing","#, r#"{"state":"testing","done":7,"total":7,"failed":1}"#),
+    ("cargo test -- -q", "cargo-test-quiet-1.101.0.txt", r#""state":"testing","#, r#"{"state":"testing","done":7,"total":7,"failed":1}"#),
+    ("go test ./...", "go-test-1.27.4.txt", r#""state":"packages","#, r#"{"state":"packages","done":3,"failed":2}"#),
+    ("go test -json ./...", "go-test-1.27.4.jsonl", r#""state":"testing","#, r#"{"state":"testing","done":5,"failed":1}"#),
+];
+
+fn recorded(file: &str) -> Trial {
+    Trial::new(&format!("cat '{}/tests/fixtures/{file}'; echo 'build error' >&2; exit 101", env!("CARGO_MANIFEST_DIR")))
+}
+
+#[test]
+fn collab_gets_the_counts_of_cargo_test_and_go_test() {
+    for (line, file, first, last) in RECORDED {
+        let trial = recorded(file);
+        let collab = trial.collab();
+        let bare = trial.shell(line, false).output().unwrap();
+        let watched = trial.output(line);
+        assert_eq!((watched.status.code(), &watched.stdout, &watched.stderr), (Some(101), &bare.stdout, &bare.stderr), "{line}");
+        let told = told(&collab);
+        assert!(told[1].contains(first), "{line}: {told:?}");
+        assert_eq!(told.last().unwrap(), last, "{line}");
+        // A filter after the run takes nothing from the counts.
+        trial.output(&format!("{line} 2>&1 | tail -n 1"));
+        assert_eq!(self::told(&collab).last().unwrap(), last, "{line}");
+    }
+    // What follows `-args` is for the tests.
+    let trial = recorded("go-test-1.27.4.txt");
+    let collab = trial.collab();
+    trial.output("go test ./... -args -json");
+    assert_eq!(told(&collab).last().unwrap(), r#"{"state":"packages","done":3,"failed":2}"#);
+}
+
+/// A collab from before these counts ends the connection at their first line.
+#[test]
+fn a_collab_that_refuses_the_counts_changes_nothing_for_the_command() {
+    for (line, file, ..) in RECORDED {
+        let trial = recorded(file);
+        let bare = trial.shell(line, false).output().unwrap();
+        let listener = UnixListener::bind(trial.at("sock")).unwrap();
+        let old = std::thread::spawn(move || {
+            let mut lines = BufReader::new(listener.accept().unwrap().0).lines();
+            lines.next().unwrap().unwrap();
+            lines.next().unwrap().unwrap()
+        });
+        let start = Instant::now();
+        let watched = trial.output(line);
+        assert!(start.elapsed() < WAIT / 2, "{line}");
+        assert_eq!((watched.status.code(), &watched.stdout, &watched.stderr), (Some(101), &bare.stdout, &bare.stderr), "{line}");
+        assert!(old.join().unwrap().contains("state"), "{line}");
+    }
+}
+
 #[test]
 fn a_signal_to_the_command_alone_reaches_the_program() {
     for (sent, name) in [(libc::SIGTERM, "TERM"), (libc::SIGINT, "INT"), (libc::SIGUSR1, "USR1")] {
@@ -467,7 +521,8 @@ fn no_secret_leaves_an_argument_or_the_output_and_no_file_is_written() {
     // It looks like a crate's name, a test's name and a repository's.
     const SECRET: &str = "ghp_FAKEfake0123456789abcdefABCDEF012345";
     let trial = Trial::new(&format!(
-        "echo {SECRET}; echo 'TOKEN={SECRET}' >&2; echo '    PASS [ 0.1s] (1/2) {SECRET} {SECRET}'; echo '    {SECRET} [ 0.1s] (2/2) c a'"
+        "echo {SECRET}; echo 'TOKEN={SECRET}' >&2; echo '    PASS [ 0.1s] (1/2) {SECRET} {SECRET}'; echo '    {SECRET} [ 0.1s] (2/2) c a'
+        printf 'running 1 test\ntest {SECRET} ... FAILED\nok  \t{SECRET}\t0.1s\n'"
     ));
     let collab = trial.collab();
     let files = || {
@@ -501,7 +556,9 @@ fn no_secret_leaves_an_argument_or_the_output_and_no_file_is_written() {
             r#"collab-run {"member":"ann","run":"cargo nextest run"}"#,
             r#"{"state":"testing","done":1,"total":2,"failed":0}"#,
             r#"collab-run {"member":"ann","run":"cargo test"}"#,
+            r#"{"state":"testing","done":1,"total":1,"failed":1}"#,
             r#"collab-run {"member":"ann","run":"go test"}"#,
+            r#"{"state":"packages","done":1,"failed":0}"#,
             r#"collab-run {"member":"ann","run":"gh run view","number":5,"repo":"o/r"}"#,
         ]
     );

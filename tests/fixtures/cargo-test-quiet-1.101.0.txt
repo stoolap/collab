@@ -1,0 +1,33 @@
+
+running 4 tests
+i. 2/4
+tests::b --- FAILED
+.
+failures:
+
+---- tests::b stdout ----
+running 7 tests
+test x ... ok
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+thread 'tests::b' (387191) panicked at src/lib.rs:8:161:
+no
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    tests::b
+
+test result: FAILED. 2 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+..
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+all doctests ran in 0.07s; merged doctests compilation took 0.07s

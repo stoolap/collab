@@ -74,12 +74,30 @@ fn a_run_of_a_member_s_own_call_is_a_live_row_and_no_background_job() {
     let rows = dock(&app);
     assert!(rows.len() == 1 && rows[0].contains("cargo nextest run -p collab @alice") && !rows[0].contains("0/0"), "{rows:?}");
 
-    runs.progress(id, Progress::Testing { done: 3, total: 9, failed: 1 });
+    runs.progress(id, Progress::Testing { done: 3, total: Some(9), failed: 1 });
     assert!(app.handle_drawn(Ev::Runs(false)));
     assert!(!app.handle_drawn(Ev::Runs(false)), "the same counts draw no frame");
     let rows = dock(&app);
     assert!(rows[0].contains("3/9") && rows[0].contains(" · 1 failed"), "{rows:?}");
     assert!(rx.try_recv().is_err(), "an open run needs no timer");
+
+    // A tool that tells no total: the row names what it counts.
+    for (progress, place, failures) in [
+        (Progress::Testing { done: 1, total: None, failed: 0 }, "1 test", ""),
+        (Progress::Testing { done: 12, total: None, failed: 1 }, "12 tests", " · 1 failed"),
+        (Progress::Packages { done: 1, failed: 1 }, "1 package", " · 1 failed"),
+        (Progress::Packages { done: 3, failed: 0 }, "3 packages", ""),
+    ] {
+        runs.progress(id, progress);
+        assert!(app.handle_drawn(Ev::Runs(false)));
+        let row = &dock(&app)[0];
+        assert!(row.contains(&format!("\"t\":\"{place}\"")) && row.contains(failures), "{row}");
+        assert_eq!(row.contains("failed"), !failures.is_empty(), "{row}");
+        let text = drawn(&app);
+        assert!(text.contains(&format!("@alice {place}{failures} ")), "{text}");
+    }
+    runs.progress(id, Progress::Testing { done: 3, total: Some(9), failed: 1 });
+    app.handle_drawn(Ev::Runs(false));
 
     // No count of background work has it.
     assert!(app.agents[0].jobs.is_empty());
@@ -258,7 +276,7 @@ fn a_run_of_a_background_job_shows_on_the_job_s_row_only() {
     let out = dir.path().join("b1.output");
     let call = Call::new(&out);
     let id = runs.keep(call.run(What::CargoNextest, None, 4)).unwrap();
-    runs.progress(id, Progress::Testing { done: 2, total: 8, failed: 0 });
+    runs.progress(id, Progress::Testing { done: 2, total: Some(8), failed: 0 });
     app.handle_drawn(Ev::Runs(false));
     assert!(dock(&app)[0].contains("cargo nextest run @alice"));
     app.agent_event(0, list(&["b1"]));
@@ -488,7 +506,7 @@ fn a_run_shows_and_keeps_nothing_of_its_arguments_and_output() {
     let entries = app.entries.len();
     // What `cli::watched` leaves of `cargo nextest run SECRET -- -p SECRET`.
     let id = app.hub.runs.keep(call.run(What::CargoNextest, None, 4)).unwrap();
-    app.hub.runs.progress(id, Progress::Testing { done: 1, total: 2, failed: 0 });
+    app.hub.runs.progress(id, Progress::Testing { done: 1, total: Some(2), failed: 0 });
     app.handle_drawn(Ev::Runs(false));
     app.peek = Some(format!("alice/run-{id}"));
     app.surface.background.open = true;
@@ -519,7 +537,7 @@ fn frame_cost_with_a_live_run() {
     app.entry("robin", None, Kind::Mine, "hi".into(), String::new());
     if std::env::var_os("COLLAB_BENCH_NO_RUN").is_none() {
         let id = app.hub.runs.keep(call.run(What::CargoNextest, None, 4)).unwrap();
-        app.hub.runs.progress(id, Progress::Testing { done: 3, total: 9, failed: 0 });
+        app.hub.runs.progress(id, Progress::Testing { done: 3, total: Some(9), failed: 0 });
         app.handle_drawn(Ev::Runs(false));
         assert_eq!(dock(&app).len(), 1);
     }

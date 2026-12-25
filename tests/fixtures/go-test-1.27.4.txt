@@ -1,0 +1,9 @@
+ok  	fixture/a	0.002s
+{"Action":"pass","Test":"X"}
+--- FAIL: TestB (0.00s)
+    b_test.go:3: no
+FAIL
+FAIL	fixture/b	0.001s
+FAIL	fixture/c [build failed]
+?   	fixture/n	[no test files]
+FAIL

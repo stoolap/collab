@@ -9,6 +9,7 @@ use super::{App, Ev, ci};
 use crate::nextest::{Nextest, Progress};
 use crate::rules::{Word, shell_words};
 use crate::runtime::member::{Job, JobOutcome, JobResult, JobSource, NativeJob};
+use crate::runtime::runs;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Runner {
@@ -88,6 +89,40 @@ impl Readout {
         match self {
             Self::Tail(lines) | Self::Tests(_, lines) => web_log(&lines.join("\n")),
             Self::Ci(_) => String::new(),
+        }
+    }
+}
+
+/// How far a job or run is, as each screen writes it.
+pub(crate) struct Place {
+    /// `3/9`, or `3 tests` when no total is known.
+    pub(crate) text: String,
+    failed: u32,
+}
+
+impl Place {
+    fn counted(done: u32, what: &str, failed: u32) -> Self {
+        Self { text: format!("{done} {what}{}", if done == 1 { "" } else { "s" }), failed }
+    }
+
+    /// ` · 1 failed`, the part in red.
+    pub(crate) fn failures(&self) -> Option<String> {
+        (self.failed > 0).then(|| format!(" · {} failed", self.failed))
+    }
+}
+
+impl From<Progress> for Place {
+    fn from(Progress { done, total, failed }: Progress) -> Self {
+        Self { text: format!("{done}/{total}"), failed }
+    }
+}
+
+impl From<runs::Progress> for Place {
+    fn from(progress: runs::Progress) -> Self {
+        match progress {
+            runs::Progress::Testing { done, total: Some(total), failed } => Progress { done, total, failed }.into(),
+            runs::Progress::Testing { done, total: None, failed } => Self::counted(done, "test", failed),
+            runs::Progress::Packages { done, failed } => Self::counted(done, "package", failed),
         }
     }
 }
@@ -418,10 +453,10 @@ impl App {
         })
     }
 
-    pub(super) fn job_tests(&self, key: &str) -> Option<Progress> {
+    pub(super) fn job_tests(&self, key: &str) -> Option<Place> {
         match self.job_readouts.get(key).and_then(Option::as_ref) {
-            Some(Readout::Tests(tests, _)) => Some(*tests),
-            _ => self.run_tests(key),
+            Some(Readout::Tests(tests, _)) => Some((*tests).into()),
+            _ => self.run_place(key),
         }
     }
 
@@ -432,8 +467,8 @@ impl App {
         }
     }
 
-    pub(super) fn job_progress(&self, key: &str) -> Option<Progress> {
-        self.job_ci(key).and_then(ci_progress).or_else(|| self.job_tests(key))
+    pub(super) fn job_progress(&self, key: &str) -> Option<Place> {
+        self.job_ci(key).and_then(ci_progress).map(Place::from).or_else(|| self.job_tests(key))
     }
 
     /// Oldest first, with ties ordered by job reference. The dock keeps
@@ -465,7 +500,7 @@ pub(crate) struct ProgressJob<'a> {
     pub(crate) key: String,
     pub(crate) job: &'a Job,
     pub(super) member: &'a str,
-    pub(crate) progress: Option<Progress>,
+    pub(crate) progress: Option<Place>,
 }
 
 impl ProgressJob<'_> {

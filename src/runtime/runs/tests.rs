@@ -55,8 +55,12 @@ fn a_run_is_kept_with_its_session_and_progress_until_its_connection_ends() {
     assert_eq!((runs[0].report.package.as_deref(), runs[0].report.out, runs[0].progress), (Some("collab"), Some((1, 2)), None));
     assert_eq!(Some(runs[0].session), proc::session_of(std::process::id()));
     (&stream).write_all(b"{\"state\":\"testing\",\"done\":3,\"total\":9,\"failed\":1}\n").unwrap();
-    let at = Progress::Testing { done: 3, total: 9, failed: 1 };
+    let at = Progress::Testing { done: 3, total: Some(9), failed: 1 };
     group.until("the progress is kept", |runs| runs[0].progress == Some(at));
+    (&stream).write_all(b"{\"state\":\"testing\",\"done\":3,\"failed\":1}\n").unwrap();
+    group.until("tests without a total", |runs| runs[0].progress == Some(Progress::Testing { done: 3, total: None, failed: 1 }));
+    (&stream).write_all(b"{\"state\":\"packages\",\"done\":2,\"failed\":0}\n").unwrap();
+    group.until("packages", |runs| runs[0].progress == Some(Progress::Packages { done: 2, failed: 0 }));
     drop(stream);
     group.until("its end is known", <[Run]>::is_empty);
 

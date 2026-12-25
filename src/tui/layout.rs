@@ -675,12 +675,8 @@ impl TerminalApp {
         let mut clicks = Vec::with_capacity(rows);
         for (n, entry) in jobs.into_iter().skip(more).enumerate() {
             let hook = if n + 1 == rows { " └─ " } else { " ├─ " };
-            let (place, failed) = entry.progress.map_or_else(
-                || (String::new(), String::new()),
-                |crate::nextest::Progress { done, total, failed }| {
-                    (format!(" {done}/{total}"), if failed == 0 { String::new() } else { format!(" · {failed} failed") })
-                },
-            );
+            let failed = entry.progress.as_ref().and_then(job_output::Place::failures).unwrap_or_default();
+            let place = entry.progress.as_ref().map_or_else(String::new, |place| format!(" {}", place.text));
             let time = format!(" {}", elapsed(entry.job.since.elapsed()));
             let room = width.saturating_sub(hook.width() + place.len() + failed.width() + time.width());
             let label = entry.label();

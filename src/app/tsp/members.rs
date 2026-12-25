@@ -16,7 +16,7 @@
 //! the model, effort, members and rewind pickers.
 
 use super::*;
-use crate::app::job_output::{Completed, Readout};
+use crate::app::job_output::{Completed, Place, Readout};
 use crate::runtime::{member::JobOutcome, wake::COMPACTING};
 
 #[derive(Default)]
@@ -36,6 +36,11 @@ impl Background {
 }
 
 const BACKGROUND_ROWS: usize = 10;
+
+fn place_spans(place: Place) -> Vec<ui::Span> {
+    let failures = place.failures().map(|text| ui::span(text).style(ui::Token::Error));
+    std::iter::once(ui::span(place.text).style(ui::Token::Dim)).chain(failures).collect()
+}
 
 struct BackgroundRow<'a> {
     key: String,
@@ -164,7 +169,7 @@ impl App {
                         None if row.completed.is_none() => self.job_ci(&row.key),
                         _ => None,
                     };
-                    return Some(node.child(web_job_detail(row.owner, job, run, self.run_tests(&row.key), row.completed)));
+                    return Some(node.child(web_job_detail(row.owner, job, run, self.run_place(&row.key), row.completed)));
                 }
             }
             rows.sort_unstable_by(|a, b| (a.priority(), &a.key).cmp(&(b.priority(), &b.key)));
@@ -184,17 +189,11 @@ impl App {
             None => elapsed.prop("age", row.since.elapsed().as_millis() as u64),
         };
         let progress = match row.completed {
-            Some(completed) => completed.3.as_ref().and_then(Readout::progress),
+            Some(completed) => completed.3.as_ref().and_then(Readout::progress).map(Place::from),
             None if row.shell => self.job_progress(&row.key),
             None => None,
         };
-        let counts = progress.map(|p| {
-            let mut spans = vec![ui::span(format!("{}/{}", p.done, p.total)).style(ui::Token::Dim)];
-            if p.failed > 0 {
-                spans.push(ui::span(format!(" · {} failed", p.failed)).style(ui::Token::Error));
-            }
-            ui::text(spans).key("progress").prop("wrap", "none")
-        });
+        let counts = progress.map(|place| ui::text(place_spans(place)).key("progress").prop("wrap", "none"));
         let state = row.state();
         let label = format!("{} · @{} · {state}", row.name, row.owner.name);
         ui::row()
@@ -221,14 +220,8 @@ impl App {
         let hook = || ui::text("").key("hook").role("omp.hud.job.hook");
         let hidden = (more > 0).then(|| jobs[0].key.clone());
         for entry in jobs.into_iter().skip(more) {
-            let mut tail = Vec::new();
-            if let Some(crate::nextest::Progress { done, total, failed }) = entry.progress {
-                tail.push(ui::span(format!("{done}/{total}")).style(ui::Token::Dim));
-                if failed > 0 {
-                    tail.push(ui::span(format!(" · {failed} failed")).style(ui::Token::Error));
-                }
-            }
             let label = entry.label();
+            let tail = entry.progress.map(place_spans).unwrap_or_default();
             let mut row = ui::row()
                 .key(entry.key.clone())
                 .role("omp.hud.job")
@@ -305,7 +298,7 @@ impl App {
         let value = |a: &tern_sdk::wire::Action| a.value.as_ref().and_then(|v| v.as_str()).unwrap_or_default().to_owned();
         let peek = self.peek.as_deref().and_then(|n| match members.iter().find(|(_, a, _)| a.name == n) {
             Some((_, a, failure)) => Some(self.peek_at(a, board, *failure)),
-            None => jobs.iter().find(|(a, j)| job_ref(a, j) == n).map(|&(a, j)| job_peek(a, j, self.job_ci(n), self.run_tests(n), self.job_tail(n))),
+            None => jobs.iter().find(|(a, j)| job_ref(a, j) == n).map(|&(a, j)| job_peek(a, j, self.job_ci(n), self.run_place(n), self.job_tail(n))),
         });
         let mut tray = ui::col()
             .key("tray")

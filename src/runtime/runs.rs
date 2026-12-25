@@ -105,13 +105,23 @@ impl Report {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Progress {
-    Testing { done: u32, total: u32, failed: u32 },
+    /// Tests. `total` is only there when the tool tells it.
+    Testing {
+        done: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        total: Option<u32>,
+        failed: u32,
+    },
+    /// Packages of tests.
+    Packages { done: u32, failed: u32 },
 }
 
 impl Progress {
     fn valid(self) -> bool {
-        let Progress::Testing { done, total, failed } = self;
-        failed <= done && done <= total
+        match self {
+            Progress::Testing { done, total, failed } => failed <= done && total.is_none_or(|total| done <= total),
+            Progress::Packages { done, failed } => failed <= done,
+        }
     }
 }
 

@@ -19,6 +19,7 @@
 use super::*;
 use crate::app::gitdiff::FileDiff;
 use crate::app::help::{COMMAND_GROUPS, KEYS};
+use crate::app::job_output::Place;
 use crate::app::matches::Matches;
 use crate::app::{Entry, ci, context_share, diags, live_runs};
 use crate::runtime::hub::Role;
@@ -548,7 +549,7 @@ pub(crate) fn job_owner(a: &Agent, j: &Job) -> String {
 /// A shell a member runs in the background as tern's `job` card: what it
 /// does, whose it is, how long it has run, and the last line it wrote, or
 /// the counts of the CI run it waits on.
-pub(super) fn job_card(a: &Agent, j: &Job, r: String, run: Option<&[ci::Job]>, tests: Option<crate::nextest::Progress>, tail: &[String]) -> Node<Msg> {
+pub(super) fn job_card(a: &Agent, j: &Job, r: String, run: Option<&[ci::Job]>, tests: Option<Place>, tail: &[String]) -> Node<Msg> {
     let head = ui::row()
         .key("head")
         .role("omp.tray.head")
@@ -558,7 +559,7 @@ pub(super) fn job_card(a: &Agent, j: &Job, r: String, run: Option<&[ci::Job]>, t
         .child(ui::node("elapsed").key("time").role("omp.tray.time").prop("age", j.since.elapsed().as_millis() as u64));
     let last = match run {
         Some(jobs) => ci::summary(jobs),
-        None if let Some(tests) = tests => format!("{}/{}", tests.done, tests.total),
+        None if let Some(tests) = tests => tests.text,
         None => tail.last().cloned().unwrap_or_default(),
     };
     ui::col()
@@ -575,7 +576,7 @@ pub(super) fn job_card(a: &Agent, j: &Job, r: String, run: Option<&[ci::Job]>, t
 
 /// The closer look at a background shell: its head, then the CI run it
 /// waits on, each job and its state, or else the last cached lines it wrote.
-pub(super) fn job_peek(a: &Agent, j: &Job, run: Option<&[ci::Job]>, tests: Option<crate::nextest::Progress>, tail: &[String]) -> Node<Msg> {
+pub(super) fn job_peek(a: &Agent, j: &Job, run: Option<&[ci::Job]>, tests: Option<Place>, tail: &[String]) -> Node<Msg> {
     let head = ui::row()
         .key("head")
         .role("omp.tray.peek.head")
@@ -603,7 +604,7 @@ pub(super) fn web_job_detail(
     a: &Agent,
     j: &Job,
     run: Option<&[ci::Job]>,
-    tests: Option<crate::nextest::Progress>,
+    tests: Option<Place>,
     completed: Option<&crate::app::job_output::Completed>,
 ) -> Node<Msg> {
     let status = match completed.map(|c| c.0) {

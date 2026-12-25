@@ -806,7 +806,7 @@ impl TerminalApp {
                         ]));
                     }
                 }
-                None if j.run => lines.extend(live_runs::no_output(self.run_tests(r)).lines().map(|l| Line::styled(l.to_owned(), dim))),
+                None if j.run => lines.extend(live_runs::no_output(self.run_place(r)).lines().map(|l| Line::styled(l.to_owned(), dim))),
                 None => {
                     let out = self.job_tail(r);
                     if out.is_empty() {
