@@ -67,7 +67,7 @@ pub(super) mod web_tasks;
 use cards::*;
 pub(super) use cards::{buttons_row, choice_card, choice_footer};
 pub use web_screen::WebScreenInbox;
-pub(super) use web_screen::{Head, StartDialog, StartInput, StartScreen};
+pub(super) use web_screen::{Head, StartDialog, StartInput, StartNotice, StartScreen};
 // the terminal's done card says it too
 pub(crate) use review::IN_ROOT;
 pub(crate) use review::State as Review;
@@ -345,7 +345,7 @@ pub(super) fn logo_blob(session: &mut Session<Msg>) -> Option<String> {
     session.blob(LOGO_SVG.as_bytes().to_vec(), Some("image/svg+xml")).ok()
 }
 
-pub(super) fn brand(body: ui::Col<Msg>, logo: Option<&String>) -> ui::Col<Msg> {
+pub(super) fn brand<M>(body: ui::Col<M>, logo: Option<&String>) -> ui::Col<M> {
     let mut body = body.gap(ui::Gap::Sm).prop("align", "center");
     if let Some(blob) = logo {
         body = body.child(ui::image().blob(blob.clone()).alt("collab").w(126.0).h(119.0).key("logo").role("collab.logo"));

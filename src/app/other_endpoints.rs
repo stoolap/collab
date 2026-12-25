@@ -16,6 +16,7 @@ pub(crate) const KEY_FIELD: usize = 2;
 /// The Tern ids of the form's fields and of the context window's, which
 /// get the keys (the layer's overlay, its body, the field, the input).
 const FIELD_IDS: [&str; 3] = ["layer.endpoints.body.field0.input", "layer.endpoints.body.field1.input", "layer.endpoints.body.field2.input"];
+const START_FIELD_IDS: [&str; 3] = ["main.setup.step.body.field0.input", "main.setup.step.body.field1.input", "main.setup.step.body.field2.input"];
 pub(crate) const WINDOW_LABEL: &str = "Context window (tokens)";
 pub(crate) const WINDOW_HINT: &str = "Leave empty to use 32k.";
 const WINDOW_ERROR: &str = "Enter a positive number of tokens.";
@@ -430,10 +431,18 @@ impl Window {
 
     /// The Tern id of the field that has the keys, while one shows.
     pub(super) fn focus(&self) -> Option<&'static str> {
+        self.field_focus(&FIELD_IDS)
+    }
+
+    pub(super) fn start_focus(&self) -> Option<&'static str> {
+        self.field_focus(&START_FIELD_IDS)
+    }
+
+    fn field_focus(&self, ids: &[&'static str; 3]) -> Option<&'static str> {
         match self.page {
             _ if self.busy() => None,
-            Page::Add { .. } => FIELD_IDS.get(self.pick).copied(),
-            Page::Window { .. } => Some(FIELD_IDS[0]),
+            Page::Add { .. } => ids.get(self.pick).copied(),
+            Page::Window { .. } => Some(ids[0]),
             _ => None,
         }
     }
@@ -533,7 +542,7 @@ impl Window {
         if self.check.is_some() { "Checking tool calls…" } else { "Checking the model list…" }
     }
 
-    pub(super) fn tern(&self) -> tern_sdk::ui::Node<tsp::Msg> {
+    fn body(&self, start: bool) -> tern_sdk::ui::Col<tsp::Msg> {
         use tern_sdk::ui;
         let act = tsp::Msg::EndpointAction;
         let mut body = ui::col().key("body").gap(ui::Gap::Sm);
@@ -588,28 +597,65 @@ impl Window {
                     body = body.child(button);
                 }
             }
-            if let Some(label) = self.save_button() {
-                body = body.child(ui::button(label).key("save").keys(["enter"]).on_click(act(Action::Save)));
-            }
+        }
+        if !start {
+            body = body.children(self.save_action());
         }
         if let Some(note) = self.message() {
             body = body.child(ui::text(note.to_owned()).key("note"));
         }
-        let close = if matches!(self.page, Page::Remove(_)) || self.busy() {
+        body
+    }
+
+    fn save_action(&self) -> Option<tern_sdk::ui::Button<tsp::Msg>> {
+        (!self.busy())
+            .then(|| self.save_button())
+            .flatten()
+            .map(|label| tern_sdk::ui::button(label).key("save").keys(["enter"]).on_click(tsp::Msg::EndpointAction(Action::Save)))
+    }
+
+    pub(crate) fn close_label(&self) -> &'static str {
+        if matches!(self.page, Page::Remove(_)) || self.busy() {
             "Cancel"
         } else if matches!(self.page, Page::List) {
             "Close"
         } else {
             "Back"
-        };
+        }
+    }
+
+    pub(super) fn start(&self, head: &tsp::Head) -> tern_sdk::ui::View<tsp::Msg> {
+        use tern_sdk::ui;
+        tsp::StartScreen::dialog(
+            Some(head),
+            tsp::StartDialog {
+                title: TITLE,
+                context: head.project(),
+                notice: None,
+                content: vec![self.body(true).into()],
+                main: self.save_action(),
+                secondary: Vec::new(),
+                exit: ui::button(if self.close_label() == "Close" { "Back" } else { self.close_label() })
+                    .key("back")
+                    .keys(["esc"])
+                    .on_click(tsp::Msg::EndpointAction(Action::Back)),
+                foot: None,
+                wide: false,
+            },
+        )
+    }
+
+    pub(super) fn tern(&self) -> tern_sdk::ui::Node<tsp::Msg> {
+        use tern_sdk::ui;
+        let act = tsp::Msg::EndpointAction;
         ui::overlay()
             .key("endpoints")
             .head(TITLE)
             .size(ui::OverlaySize::Md)
             .modal(true)
             .on_action("close", act(Action::Close))
-            .child(body)
-            .end(ui::button(close).key("back").keys(["esc"]).on_click(act(Action::Back)))
+            .child(self.body(false))
+            .end(ui::button(self.close_label()).key("back").keys(["esc"]).on_click(act(Action::Back)))
             .into()
     }
 }

@@ -15,14 +15,14 @@ pub(in crate::app) struct StartScreen<'a> {
 }
 
 /// The parts of the shared start or in-session dialog, in reading order.
-pub(in crate::app) struct StartDialog<'a> {
+pub(in crate::app) struct StartDialog<'a, M = Msg> {
     pub title: &'a str,
-    pub context: Option<Node<Msg>>,
+    pub context: Option<Node<M>>,
     pub notice: Option<StartNotice<'a>>,
-    pub content: Vec<Node<Msg>>,
-    pub main: Option<ui::Button<Msg>>,
-    pub secondary: Vec<ui::Button<Msg>>,
-    pub exit: ui::Button<Msg>,
+    pub content: Vec<Node<M>>,
+    pub main: Option<ui::Button<M>>,
+    pub secondary: Vec<ui::Button<M>>,
+    pub exit: ui::Button<M>,
     pub foot: Option<&'a str>,
     pub wide: bool,
 }
@@ -99,6 +99,23 @@ impl<'a> StartScreen<'a> {
 
     /// A `head` adds the brand. Both forms use the same body and actions.
     pub(in crate::app) fn dialog(head: Option<&Head>, parts: StartDialog<'_>) -> View<Msg> {
+        // Tern flattens the main column. Keep the styled card inside it.
+        View::new().main(ui::col().child(Self::card(head, parts, true)))
+    }
+
+    pub(in crate::app) fn overlay<M: Clone + Send + Sync + 'static>(key: &str, parts: StartDialog<'_, M>, close: M, web: bool) -> Node<M> {
+        ui::overlay()
+            .key(key.to_owned())
+            .role("collab.setup.dialog.overlay")
+            .aria(parts.title)
+            .size(ui::OverlaySize::Md)
+            .modal(true)
+            .on_action("close", close)
+            .child(Self::card(None, parts, web))
+            .into()
+    }
+
+    fn card<M: Clone + Send + Sync + 'static>(head: Option<&Head>, parts: StartDialog<'_, M>, web: bool) -> ui::Col<M> {
         let role = if parts.wide { "collab.setup.dialog.wide" } else { "collab.setup.dialog" };
         let brand = head.map(|head| super::super::brand(ui::col().key("brand").role("collab.setup.brand"), head.logo.as_ref()));
         let notice = parts.notice.map(|notice| {
@@ -112,7 +129,7 @@ impl<'a> StartScreen<'a> {
         let tail = super::super::buttons_row("tail")
             .role("collab.setup.actions.tail")
             .children(parts.secondary)
-            .child(parts.exit.role("collab.view.dialog.exit").variant(ui::ButtonVariant::Quiet));
+            .child(parts.exit.role(screen_role!(web, "dialog.exit")).variant(ui::ButtonVariant::Quiet));
         let actions = super::super::buttons_row("actions")
             .role("collab.setup.actions")
             .children(parts.main.map(|button| button.variant(ui::ButtonVariant::Primary)))
@@ -125,8 +142,7 @@ impl<'a> StartScreen<'a> {
             .children(parts.content)
             .child(actions)
             .children(parts.foot.map(|foot| ui::text(foot).key("model-note").role("collab.setup.note")));
-        // Tern flattens the main column. Keep the styled card inside it.
-        View::new().main(ui::col().child(ui::col().key("setup").role(role).children(brand).child(body)))
+        ui::col().key("setup").role(role).children(brand).child(body)
     }
 
     pub(in crate::app) fn with_project(mut self, root: &Path) -> Self {

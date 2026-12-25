@@ -18,15 +18,18 @@ function typeErrors(root) {
     // stream activity prose, and detail labels and values.
     if (within('.cb-host :is([data-role="collab.setup"], [data-role="collab.setup.dialog"], [data-role="collab.setup.dialog.wide"])')) {
       const prose = [15, 22, 400];
+      const dialog = within('[data-role="collab.setup.dialog"], [data-role="collab.setup.dialog.wide"]');
       if (within('[data-role="collab.word"]')) return [20, 24, 700];
       if (within('[data-role="collab.setup.title"]')) return [18, 24, 600];
-      if (within('.cb-field-lbl, [data-role="collab.trust.place"]')) return weight(detail, 600);
-      if (within('[data-role="collab.setup.dialog"] [data-role="collab.version"]')) return [13, 22, 400];
-      if (within('[data-role="collab.version"], [data-role="collab.setup.project"], [data-role="collab.setup.note"], [data-role="collab.trust.place"] + .cb-text, [data-role="collab.setup.provider.state"]')) return detail;
+      if (within('.cb-field-lbl, [data-role="collab.trust.place"]')) return dialog ? weight(ui, 500) : weight(detail, 600);
+      if (dialog && within('[data-role="collab.version"]')) return [13, 22, 400];
+      if (within('[data-role="collab.version"], [data-role="collab.setup.context"], [data-role="collab.setup.project"], [data-role="collab.setup.note"], [data-role="collab.trust.place"] + .cb-text, [data-role="collab.setup.provider.state"]')) return detail;
       if (within('[data-role="collab.setup.provider.name"], [data-role="collab.setup.notice.title"]')) return weight(prose, 600);
       if (within('[data-role="collab.setup.notice.detail"]')) return [12, 16, 400];
       if (within('[data-id$=".body.when"]')) return weight(prose, 600);
       if (within('[data-role="collab.brand.body"] > .cb-text, [data-role="collab.view.dialog.choices"] + .cb-text, [data-role="collab.setup.notice"] > .cb-text')) return prose;
+      if (dialog && within('.cb-text')) return prose;
+      if (dialog && within('a.cb-button .cb-btn-label')) return weight(ui, 500);
     }
     if (within('[data-role="collab.word"]')) return [48, 55.2, 700];
     if (within('[data-role="collab.help.caption"]')) return [11, 20, 400];

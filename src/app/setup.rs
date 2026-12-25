@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 use tern_sdk::{Input, ui};
 
 use super::key::{KeyCode, KeyEvent, KeyModifiers};
-use super::tsp::{Head, Msg, StartDialog, StartInput, StartScreen};
+use super::tsp::{Head, Msg, StartDialog, StartInput, StartNotice, StartScreen};
 use super::{other_endpoints, signin};
 use crate::harness::claude::{ClaudeStatus, probe_claude};
 use crate::harness::notice::{self, ErrorText, Notice};
@@ -267,7 +267,7 @@ pub(crate) struct List {
     /// The person chose a row: a check keeps the choice.
     moved: bool,
     pub(crate) note: Option<Cow<'static, str>>,
-    /// When the rows last changed, or an Enter or letter came too soon.
+    /// When the rows last changed, or Enter came too soon.
     quiet: Instant,
 }
 
@@ -421,7 +421,7 @@ impl External {
             (Operation::Install, Self::Offer) => "Install Claude Code with Anthropic’s installer:".into(),
             (Operation::Install, Self::Waiting(_)) => "Installing Claude Code…".into(),
             (Operation::Install, Self::Checking(_)) => "Checking Claude Code…".into(),
-            (Operation::Install, Self::Failed(_)) => "Claude Code installation did not finish.".into(),
+            (Operation::Install, Self::Failed(_)) => "Claude Code installation did not finish".into(),
         }
     }
 
@@ -464,12 +464,25 @@ impl Catalog {
 }
 
 impl Retry {
-    fn start(&self, in_tern: bool) -> Step {
+    fn start(&self, error: &ErrorText, in_tern: bool) -> Step {
+        if let Some(action @ (notice::Action::SignInAgain | notice::Action::UseAnotherApiKey)) = error.notice().and_then(|notice| notice.action)
+            && let Self::SignIn(provider) | Self::Models(Catalog::Provider(provider)) = *self
+        {
+            let mut window = signin::Window::first_member(provider, in_tern);
+            if action == notice::Action::UseAnotherApiKey {
+                window.act(signin::Action::ApiKey);
+            }
+            return Step::SignIn(window);
+        }
         match *self {
             Self::SignIn(p) => Step::SignIn(signin::Window::first_member(p, in_tern)),
             Self::Models(p) => load(p),
         }
     }
+}
+
+pub(crate) fn retry_label(error: &ErrorText) -> Option<&'static str> {
+    error.notice().map_or(Some("Try again"), |notice| notice.action.map(notice::Action::label))
 }
 
 #[derive(Default)]
@@ -616,7 +629,7 @@ pub(crate) fn choose(
                     dirty = false;
                 }
             }
-            (Action::Retry, Step::Error(retry, _)) => step = retry.start(in_tern),
+            (Action::Retry, Step::Error(retry, error)) if retry_label(error).is_some() => step = retry.start(error, in_tern),
             _ => {}
         }
     }
@@ -838,76 +851,83 @@ fn routes_view(head: &Head, routes: &[Route], list: &List, checking: bool) -> ui
 }
 
 fn draw(screen: &mut StartScreen<'_>, routes: &[Route], list: &List, checking: bool, step: &Step) -> io::Result<()> {
-    use super::tsp::{brand, buttons_row, keyed};
+    use super::tsp::keyed;
     let field = match step {
         Step::SignIn(window) => window.shows_field().then_some(signin::SETUP_FIELD_ID),
-        Step::Endpoints(window) => window.focus(),
+        Step::Endpoints(window) => window.start_focus(),
         _ => None,
     };
-    let page = !screen.in_tern();
     let view = |head: &Head| {
-        let brand = brand(ui::col().key("brand").role("collab.setup.brand"), head.logo.as_ref());
-        let body = 'step: {
-            let mut body = ui::col()
-                .key("step")
-                .role("collab.brand.body")
-                .gap(ui::Gap::Sm)
-                .prop("align", "center")
-                .child(ui::text(TITLE).key("title").role("collab.setup.title"))
-                .children(page.then(|| head.project()).flatten());
-            let mut buttons = buttons_row("actions").role("collab.setup.actions");
-            match step {
-                Step::SignIn(window) => {
-                    break 'step window
-                        .tern_body(&[], |action| Msg::Setup(Action::SignIn(action)))
-                        .role("collab.brand.body")
-                        .prop("align", "center")
-                        .child(ui::button("Cancel").key("cancel").on_click(Msg::Setup(Action::SignIn(signin::Action::Cancel))));
-                }
-                Step::Endpoints(window) => {
-                    return ui::View::new().layer(ui::col().child(window.tern()));
-                }
-                Step::Routes => return routes_view(head, routes, list, checking),
-                Step::Next(text) => {
-                    body = body.child(ui::text(text.as_str()).key("next"));
-                    buttons = buttons.child(keyed("Check again", letter('R')).key("recheck").on_click(Msg::Setup(Action::Recheck)));
-                }
-                Step::External(operation, state) => {
-                    body = body.child(ui::text(state.line(*operation)).key("external"));
-                    if let Some(detail) = state.detail(*operation).filter(|text| !text.is_empty()) {
-                        if matches!(state, External::Waiting(_)) {
-                            body = body.child(ui::text(EXTERNAL_FALLBACK).key("fallback"));
+        let button = |label, key, action| keyed(label, key).on_click(Msg::Setup(action));
+        let mut content = Vec::new();
+        let mut notice = None;
+        let mut exit = "Back";
+        let headline;
+        let technical;
+        let main = match step {
+            Step::SignIn(window) => return window.start(head, |action| Msg::Setup(Action::SignIn(action))),
+            Step::Endpoints(window) => return window.start(head),
+            Step::Routes => return routes_view(head, routes, list, checking),
+            Step::Next(text) => {
+                content.push(ui::text(text.as_str()).key("next").into());
+                Some(button("Check again", letter('R'), Action::Recheck).key("recheck"))
+            }
+            Step::External(operation, state) => {
+                let detail = state.detail(*operation).filter(|text| !text.is_empty());
+                headline = state.line(*operation);
+                match state {
+                    External::Offer => {
+                        content.push(ui::text(headline).key("external").into());
+                        if let Some(detail) = detail {
+                            content.push(ui::text(detail).key("detail").into());
                         }
-                        body = body.child(ui::text(detail).key("detail"));
+                        Some(match operation {
+                            Operation::SignIn(_) => button("Sign in", KeyEvent::from(KeyCode::Enter), Action::BeginExternal).key("sign-in"),
+                            Operation::Install => button("Install", letter('I'), Action::Install).key("install"),
+                        })
                     }
-                    match state {
-                        External::Offer => {
-                            let (button, action) = match operation {
-                                Operation::SignIn(_) => (ui::button("Sign in").key("sign-in"), Action::BeginExternal),
-                                Operation::Install => (keyed("Install", letter('I')).key("install"), Action::Install),
-                            };
-                            buttons = buttons.child(button.on_click(Msg::Setup(action)));
-                        }
-                        External::Failed(_) => {
-                            buttons = buttons.child(keyed("Check again", letter('R')).key("recheck").on_click(Msg::Setup(Action::Recheck)));
-                        }
-                        External::Waiting(_) | External::Checking(_) => {}
+                    External::Failed(_) => {
+                        notice = Some(StartNotice { title: &headline, next: "Fix the problem, then check again.", detail });
+                        Some(button("Check again", letter('R'), Action::Recheck).key("recheck"))
                     }
-                }
-                Step::Loading(..) => body = body.child(ui::text("Checking models…").key("loading")),
-                Step::Error(_, error) => {
-                    body = body.child(ui::text(error.as_str()).key("error"));
-                    buttons = buttons.child(keyed("Retry", letter('R')).key("retry").on_click(Msg::Setup(Action::Retry)));
+                    External::Waiting(_) | External::Checking(_) => {
+                        exit = "Cancel";
+                        content.push(ui::text(headline).key("external").into());
+                        if let Some(detail) = detail {
+                            content.extend([ui::text(EXTERNAL_FALLBACK).key("fallback").into(), ui::text(detail).key("detail").into()]);
+                        }
+                        None
+                    }
                 }
             }
-            let label = match step {
-                Step::External(_, External::Waiting(_) | External::Checking(_)) => "Cancel",
-                _ => "Back",
-            };
-            body.child(buttons.child(keyed(label, ESC).key("back").on_click(Msg::Setup(Action::Back))))
+            Step::Loading(..) => {
+                content.push(ui::text("Checking models…").key("loading").into());
+                None
+            }
+            Step::Error(_, error) => {
+                notice = Some(if let Some(error) = error.notice() {
+                    technical = error.detail.to_string();
+                    StartNotice { title: error.title, next: error.next, detail: Some(&technical) }
+                } else {
+                    StartNotice { title: "Model check did not finish", next: error.as_str(), detail: None }
+                });
+                retry_label(error).map(|label| button(label, letter('R'), Action::Retry).key("retry"))
+            }
         };
-        // Tern flattens the main column. Keep the styled setup block inside it.
-        ui::View::new().main(ui::col().child(ui::col().key("setup").role("collab.setup").child(brand).child(body)))
+        StartScreen::dialog(
+            Some(head),
+            StartDialog {
+                title: TITLE,
+                context: head.project(),
+                notice,
+                content,
+                main,
+                secondary: Vec::new(),
+                exit: button(exit, ESC, Action::Back).key("back"),
+                foot: None,
+                wide: false,
+            },
+        )
     };
     screen.render(view, field)
 }
@@ -930,6 +950,6 @@ pub(crate) fn setup_paste(step: &mut Step, stop: &mut super::trust::StopCommand,
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-pub(super) use tests::{record_api_key, record_provider_choice, record_setup, show_offline};
+pub(super) use tests::{record_api_key, record_provider_choice, record_setup, record_step, show_offline};
 #[cfg(all(test, unix))]
 pub(super) use tests::{record_external, record_install};

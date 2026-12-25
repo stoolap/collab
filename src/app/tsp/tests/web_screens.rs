@@ -1455,6 +1455,38 @@ fn sdk_web_screen_corpus() {
     );
     save("start-dialog", record_view(&temp.path().join("start-dialog"), SurfaceOptions::screen(), dialog), "collab.setup.notice.detail");
     save("setup-api-key", start_screen(&temp.path().join("setup-api-key"), crate::app::setup::record_api_key), "API key");
+    let ansi = |name: &str, buf: &ratatui::buffer::Buffer| {
+        use ratatui::backend::{Backend, CrosstermBackend};
+        if let Some(dir) = &export {
+            let file = std::fs::File::create(dir.join(format!("{name}.ansi"))).unwrap();
+            let mut backend = CrosstermBackend::new(file);
+            let width = usize::from(buf.area.width);
+            backend.draw(buf.content.iter().enumerate().map(|(i, cell)| ((i % width) as u16, (i / width) as u16, cell))).unwrap();
+        }
+    };
+    for (scene, marker) in [
+        ("browser-wait", "Waiting for you to sign in"),
+        ("other-computer", "Paste return address"),
+        ("return-address", "characters"),
+        ("browser-unopened", "The browser did not open"),
+        ("code-refused", "invalid_grant"),
+        ("workspace-refused", "missing_codex_entitlement"),
+        ("key-refused", "invalid_api_key"),
+        ("key-rate-limited", "rate_limit_exceeded"),
+        ("status-unknown", "Status unknown"),
+        ("install-offer", "Anthropic’s installer"),
+        ("install-failed", "permission denied"),
+    ] {
+        let log = start_screen(&temp.path().join(scene), |session| {
+            let buf = match scene {
+                "status-unknown" | "install-offer" | "install-failed" => crate::app::setup::record_step(session, scene),
+                _ => crate::app::signin::record_start(session, scene),
+            };
+            ansi(scene, &buf);
+        });
+        assert!(!log.contains("fixture-api-key") && !log.contains("fixture-code"), "{scene}");
+        save(scene, log, marker);
+    }
     save("first-commit", start_screen(&temp.path().join("first-commit"), crate::app::nocommit::record_first_commit), "Work in the shared directory");
     save("missing-git", start_screen(&temp.path().join("missing-git"), crate::app::nocommit::record_missing_git), "Check again");
     save("git-identity", start_screen(&temp.path().join("git-identity"), crate::app::nocommit::identity::record), "Set your Git identity");
@@ -1644,6 +1676,17 @@ fn sdk_web_screen_corpus() {
     app.open_plan(plan);
     save("plan", record(&temp.path().join("plan"), &mut app), "Compare the queue");
     app.panel = None;
+    let mut signin = TerminalApp::offline(&["cedar"]);
+    signin.paths.root = "/work/demo/warehouse".into();
+    let (reply, _waiting) = std::sync::mpsc::channel();
+    signin.agent_event(
+        0,
+        crate::app::AgentEvent::LoginNeeded(crate::runtime::member::sign_in::Provider::Codex, crate::runtime::member::sign_in::Need::Missing, reply),
+    );
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+    terminal.draw(|frame| signin.draw(frame)).unwrap();
+    ansi("sign-in-member", terminal.backend().buffer());
+    save("sign-in-member", record(&temp.path().join("sign-in-member"), &mut signin), "@cedar is waiting: the ChatGPT sign-in is missing");
     app.open_sign_in(crate::runtime::member::sign_in::Provider::Codex);
     save("sign-in", record(&temp.path().join("sign-in"), &mut app), "ChatGPT");
     app.on_msg(Msg::SignInAction(crate::app::signin::Action::ApiKey));

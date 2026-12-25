@@ -112,7 +112,8 @@ def clipboard_flow(root, out, command, server, terminal, no_url_quotes):
     if no_url_quotes:
         config.mkdir()
         (config / "settings.json").write_text(json.dumps({"paste": {"quote_urls_at_prompt": False}}))
-    env = {**os.environ, "HOME": str(root), **{f"XDG_{kind}_HOME": str(root / kind.lower()) for kind in ("CONFIG", "CACHE", "DATA", "STATE")},
+    env = {**{k: v for k, v in os.environ.items() if not k.startswith("TERN_")},
+           "HOME": str(root), **{f"XDG_{kind}_HOME": str(root / kind.lower()) for kind in ("CONFIG", "CACHE", "DATA", "STATE")},
            "TERN_DAEMON_SOCKET": str(root / "daemon.sock"), "TERN_CONFIG_DIR": str(config),
            "TERN_AUTH_URL": server.url, "TERN_BUILD_URL": server.url,
            # Tern's own opener, apart from collab's: which side opened the link
@@ -137,7 +138,7 @@ def clipboard_flow(root, out, command, server, terminal, no_url_quotes):
 
         def shown(text):
             if terminal:
-                ctl("expect", text)
+                until(terminal_text, lambda screen: text in screen)
             else:
                 try:
                     until(lambda: ctl("tree"), lambda tree: text in tree)
@@ -145,8 +146,22 @@ def clipboard_flow(root, out, command, server, terminal, no_url_quotes):
                     counts = re.findall(r"\d+ characters", ctl("tree"))
                     raise AssertionError(f"Expected {text}; visible character counts: {counts}") from None
 
+        def terminal_text():
+            return subprocess.check_output(["tern", "capture", "@focused"], env=env, text=True, timeout=5)
+
         def key(name):
             ctl("key", name)
+
+        def click_button(label):
+            def find(node):
+                if isinstance(node, dict):
+                    if node.get("text") == label and "rect" in node:
+                        return node["rect"]
+                    node = node.get("children", ())
+                return next((rect for child in node if (rect := find(child))), None)
+
+            x, y, w, h = until(lambda: find(json.loads(ctl("tree"))["tree"]), bool)
+            ctl("click", f"{x + w / 2:.0f}", f"{y + h / 2:.0f}")
 
         def paste(text, expected=" characters"):
             with subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--clipboard-owner"],
@@ -163,12 +178,8 @@ def clipboard_flow(root, out, command, server, terminal, no_url_quotes):
         def capture(name, expected, secrets):
             shown(expected)
             ctl("shot", name)
-            if terminal:
-                for secret in secrets:
-                    ctl("expect-gone", secret)
-            else:
-                text = ctl("tree")
-                assert all(secret not in text for secret in secrets), "Sign-in text exposed a credential"
+            text = terminal_text() if terminal else ctl("tree")
+            assert all(secret not in text for secret in secrets), "Sign-in text exposed a credential"
 
         def opened():
             marks = root / "opened"
@@ -191,10 +202,12 @@ def clipboard_flow(root, out, command, server, terminal, no_url_quotes):
             until(endpoint.exists, bool)
             ctl("account", "signed-in", "fixture")
             ctl("size", "1200", "700")
+            if "Let Tern keep omp up to date?" in ctl("tree"):
+                click_button("Not Now")
+            ctl("account", "signed-out")
             ctl("ready")
             ctl("run", command)
             shown("members")
-            ctl("account", "signed-out")
             if not terminal:
                 ctl("click", "350", "614")
             ctl("type", "@all say ready")
@@ -204,9 +217,9 @@ def clipboard_flow(root, out, command, server, terminal, no_url_quotes):
             if os.environ.get("COLLAB_API_KEY_SHOTS"):
                 capture("openai-choices", "Use an API key", ())
                 if terminal:
-                    ctl("click", "130", "377")
+                    key("Ctrl+K")
                 else:
-                    ctl("click", "431", "433")
+                    click_button("Use an API key")
                 shown("Save API key" if not terminal else "Enter or paste an API key")
                 fake = "sk-test-1045-never-show"
                 count = f"{len(fake)} characters"
@@ -216,7 +229,7 @@ def clipboard_flow(root, out, command, server, terminal, no_url_quotes):
                 assert not server.exchanges, "The shot must not submit a key"
                 return
             key("Return")
-            shown("Copy sign-in link")
+            shown("Waiting for you to sign in" if terminal else "Copy sign-in link")
             # Open: the terminal opens the link on collab's machine as it is
             # known, and its Open says when that fails; in Tern only Tern
             # opens it, on its own machine, when Open is clicked
@@ -224,7 +237,7 @@ def clipboard_flow(root, out, command, server, terminal, no_url_quotes):
                 ctl("shot", "open")
                 time.sleep(1)
                 assert server.attempt is None and not opened(), "collab opened the link in Tern"
-                ctl("click", "443", "309")
+                click_button("Open sign-in page")
             redirect, state = attempt()
             if not terminal:
                 browser()
@@ -232,9 +245,7 @@ def clipboard_flow(root, out, command, server, terminal, no_url_quotes):
             # Tern opens it its own way, not always through xdg-open
             assert opened() == (["collab"] if terminal else []) or opened() == ["tern"], opened()
             if terminal:
-                ctl("click", "150", "249")
                 capture("unopened", "did not open on this computer", secrets)
-                attempt()  # the opener fetched the link again
             link = f"{server.url}/api/accounts/authorize?state={state}#SECRET-FRAGMENT"
             wrong_port = 9 if ":9/" not in redirect else 10
             wrong = f"http://127.0.0.1:{wrong_port}/auth/callback?code=SECRET-CODE&state={state}"
@@ -252,12 +263,12 @@ def clipboard_flow(root, out, command, server, terminal, no_url_quotes):
             refused = "refuse+SECRET-REFUSED"
             paste(address(refused))
             key("Return")
-            shown("Sign in with ChatGPT")
-            capture("failure", "code was refused", (*secrets, "SECRET-REFUSED", "SECRET%2BREFUSED"))
+            shown("Sign in again")
+            capture("failure", "The sign-in code was not accepted", (*secrets, "SECRET-REFUSED", "SECRET%2BREFUSED"))
             key("Return")
-            shown("Copy sign-in link")
+            shown("Waiting for you to sign in" if terminal else "Copy sign-in link")
             if not terminal:
-                ctl("click", "443", "309")
+                click_button("Open sign-in page")
             redirect, state = attempt()
             if not terminal:
                 browser()
@@ -277,7 +288,7 @@ def clipboard_flow(root, out, command, server, terminal, no_url_quotes):
             until(lambda: sorted(server.sessions.copy().values()), lambda counts: counts == [1, 1])
             ctl("shot", "success")
             assert server.exchanges == [refused, code], "The provider did not receive the complete pasted code"
-        except AssertionError:
+        except (AssertionError, subprocess.TimeoutExpired):
             ctl("shot", "failure-diagnostic")
             raise
         finally:
@@ -299,8 +310,9 @@ def shot(binary, out, terminal, no_url_quotes=False):
         thread.start()
         try:
             subprocess.run(["git", "init", "-q", str(root)], check=True)
-            subprocess.run(["git", "-C", str(root), "-c", "user.name=Shot", "-c", "user.email=example@example.invalid",
-                            "commit", "--allow-empty", "-qm", "Initial commit"], check=True)
+            subprocess.run(["git", "-C", str(root), "config", "user.name", "Shot"], check=True)
+            subprocess.run(["git", "-C", str(root), "config", "user.email", "example@example.invalid"], check=True)
+            subprocess.run(["git", "-C", str(root), "commit", "--allow-empty", "-qm", "Initial commit"], check=True)
             # Capture the authorization link as a browser would. Fail the
             # launch to reproduce the UI when there is no usable browser.
             # Each opener marks who ran it: collab's, and Tern's.
@@ -308,7 +320,7 @@ def shot(binary, out, terminal, no_url_quotes=False):
             for opener, side in ((root / "xdg-open", "collab"), (root / "tern-bin" / "xdg-open", "tern")):
                 opener.write_text(f'#!/bin/sh\necho {side} >> "{root}/opened"\ncurl -fsS "$1" >/dev/null\nexit 1\n')
                 opener.chmod(0o700)
-            cmd = ["env", "-u", "COLLAB_OPENAI_TOKEN", f"PATH={root}:{env['PATH']}", f"HOME={root}",
+            cmd = ["env", "-u", "COLLAB_OPENAI_TOKEN", f"PATH={root}:{env['PATH']}", f"HOME={root}", "USER=fixture",
                    f"COLLAB_HOME={root / 'collab'}", "DISPLAY=:fake", "COLLAB_NO_UPDATE=1",
                    f"COLLAB_AUTH_URL={server.url}", f"COLLAB_OPENAI_URL={server.url}/v1",
                    "COLLAB_TSP=0" if terminal else "COLLAB_TSP=1", str(binary), "up", "--members", "ann,bob", "--model", "openai/gpt-test"]

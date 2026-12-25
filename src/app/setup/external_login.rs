@@ -170,12 +170,16 @@ impl SetupProcess {
 
     pub(super) fn install_error(&mut self) -> String {
         let Ok(out) = self.end() else { return String::new() };
-        // Never forward terminal control characters. Keep the error short enough
-        // for the setup screen to still show its controls.
-        let text = String::from_utf8_lossy(&out.kept);
-        let mut lines: Vec<_> = text.lines().rev().filter(|line| !line.trim().is_empty()).take(3).collect();
-        lines.reverse();
-        lines.join(" ").chars().filter(|c| !c.is_control()).take(180).collect()
+        if out.more != 0 || out.cut {
+            return String::new();
+        }
+        let last_line = String::from_utf8_lossy(&out.kept)
+            .lines()
+            .rev()
+            .map(|line| line.trim().chars().filter(|c| !c.is_control()).collect::<String>())
+            .find(|line| !line.is_empty())
+            .unwrap_or_default();
+        if let Some((at, _)) = last_line.char_indices().nth(180) { format!("{}…", &last_line[..at]) } else { last_line }
     }
 }
 

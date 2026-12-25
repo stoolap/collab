@@ -135,7 +135,7 @@ pub(super) fn keys_panel(rules: String, allowed: String, web: bool, selected: u1
 
 /// A row of buttons: every one of them is built here, so none draws its
 /// buttons stuck together.
-pub(in crate::app) fn buttons_row(key: &str) -> ui::Row<Msg> {
+pub(in crate::app) fn buttons_row<M>(key: &str) -> ui::Row<M> {
     ui::row().key(key.to_owned()).gap(ui::Gap::Sm)
 }
 

@@ -24,14 +24,18 @@ use std::time::{Duration, Instant};
 
 use super::key::{KeyCode, KeyEvent, KeyModifiers};
 use super::prompt::typed;
-use crate::harness::notice::ErrorText;
+use super::tsp::{Head, Msg, StartDialog, StartNotice, StartScreen};
+use crate::harness::notice::{Action as Retry, ErrorText};
 use crate::harness::sign_in::{BadAddress, PastedAddress, SignInEvent, unwrapped};
 use crate::runtime::member::sign_in::{Need, Provider};
 
 const WAIT: Duration = Duration::from_secs(600);
 const MAX_ADDRESS: usize = 16 * 1024;
-/// The terminal's Open found no browser on collab's machine (SSH, no screen).
-pub(crate) const UNOPENED: &str = "The browser did not open on this computer. Copy the sign-in link and open it in your browser.";
+/// Open found no browser on Collab's machine (SSH, no screen).
+pub(crate) const UNOPENED: &str = "The browser did not open on this computer.";
+pub(crate) const OPEN_LINK: &str = "Copy the sign-in link and open it in your browser.";
+pub(crate) const WAIT_BROWSER: &str = "Waiting for you to sign in in the browser…";
+pub(crate) const OTHER_COMPUTER: &str = "The browser is on another computer";
 /// What comes before the tunnel command, with a browser on another computer.
 pub(crate) const TUNNEL: &str = "With no paste: before you open the link, connect with";
 const API_PROMPT: &str = "Enter an OpenAI API key. The OpenAI API bills usage separately.";
@@ -42,8 +46,10 @@ const API_TOO_LONG: &str = "The API key is too long. Paste a shorter key or edit
 const API_RECORDING: &str = "This session records input. Open a session without TSP recording to enter an API key.";
 /// The Tern id of the window's field: in the overlay, and in the first
 /// setup's screen, which draws the window's body.
-pub(super) const FIELD_ID: &str = "layer.sign-in.body.field.input";
-pub(super) const SETUP_FIELD_ID: &str = "main.setup.body.field.input";
+pub(super) const FIELD_ID: &str = "layer.sign-in.setup.step.field.input";
+pub(super) const SETUP_FIELD_ID: &str = "main.setup.step.field.input";
+pub(crate) const TITLE: &str = "Sign in to OpenAI";
+const API_TITLE: &str = "Use an OpenAI API key";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Action {
@@ -51,6 +57,7 @@ pub(crate) enum Action {
     ApiKey,
     Open,
     Copy,
+    OtherComputer,
     Submit,
     Cancel,
 }
@@ -92,6 +99,7 @@ pub(crate) struct Window {
     opening: Option<mpsc::Receiver<bool>>,
     /// The terminal's Open did not open a browser on this machine.
     pub(crate) unopened: bool,
+    other_computer: bool,
     /// The sign-in page opens on collab's machine as it is known: in the
     /// terminal; Tern's Open opens it on Tern's machine.
     opens_here: bool,
@@ -172,6 +180,7 @@ impl Window {
             failure: None,
             opening: None,
             unopened: false,
+            other_computer: false,
             // Tern can run on another machine. It opens the sign-in page there.
             opens_here: !in_tern,
             revision: 0,
@@ -205,6 +214,7 @@ impl Window {
         if let Some(opened) = self.opening.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.opening = None;
             self.unopened = !opened;
+            self.other_computer |= !opened;
             self.revision += 1;
         }
         let worker = self.worker.as_ref()?;
@@ -216,6 +226,7 @@ impl Window {
                 }
                 Ok(Event::Invalid(why)) => {
                     self.invalid = Some(why);
+                    self.other_computer = true;
                     self.submitted = false;
                     self.revision += 1;
                 }
@@ -226,7 +237,9 @@ impl Window {
         };
         self.worker = None;
         self.address = None;
-        self.input = String::new();
+        if !matches!(&result, Err(error) if self.api_key && error.notice().and_then(|notice| notice.action) == Some(Retry::TryAgain)) {
+            self.input.clear();
+        }
         self.submitted = false;
         self.invalid = None;
         self.revision += 1;
@@ -252,10 +265,15 @@ impl Window {
             return;
         }
         if self.address.is_some() && !self.submitted && !address.is_empty() {
+            let callback = PastedAddress::callback_start(&address).is_some();
+            if !self.return_field() && !callback {
+                return;
+            }
+            self.other_computer = true;
             self.revision += 1;
             // A new address replaces a mistyped or already pasted one.
             // A continuation from a split paste still appends.
-            if PastedAddress::callback_start(&address).is_some() {
+            if callback {
                 self.input.clear();
             }
             if self.input.len() + address.len() <= MAX_ADDRESS {
@@ -274,7 +292,10 @@ impl Window {
             KeyCode::Char('k') if !self.api_key && self.worker.is_none() && key.modifiers == KeyModifiers::CONTROL => Some(Action::ApiKey),
             KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => Some(Action::Copy),
             KeyCode::Char('o') if key.modifiers.contains(KeyModifiers::CONTROL) => Some(Action::Open),
-            KeyCode::Enter if self.worker.is_none() && !self.api_key => Some(Action::Begin),
+            KeyCode::Char('r' | 'R') if self.address.is_some() && !self.return_field() && self.input.is_empty() && typed(key.modifiers) => {
+                Some(Action::OtherComputer)
+            }
+            KeyCode::Enter if self.worker.is_none() && !self.api_key => self.begin_button().map(|(_, action)| action),
             KeyCode::Enter => Some(Action::Submit),
             KeyCode::Backspace => {
                 if self.input.pop().is_some() {
@@ -285,13 +306,17 @@ impl Window {
                 }
                 None
             }
-            KeyCode::Char(c) if (self.address.is_some() || self.api_key) && !self.submitted && typed(key.modifiers) => {
+            KeyCode::Char(c) if (self.api_key || self.address.is_some()) && !self.submitted && typed(key.modifiers) => {
                 if self.input.len() + c.len_utf8() <= MAX_ADDRESS {
                     if self.api_key && self.input.is_empty() && self.failure.as_ref().map(ErrorText::as_str) == Some(API_TOO_LONG) {
                         self.failure = None;
                     }
                     self.input.push(c);
-                    self.revision += 1;
+                    // A terminal without bracketed paste can send the address as keys.
+                    if !self.shows_field() && matches!(c, 'k' | '/' | '?') && PastedAddress::callback_start(&self.input).is_some() {
+                        self.other_computer = true;
+                    }
+                    self.revision += u64::from(self.shows_field());
                 } else if self.api_key && self.failure.as_ref().map(ErrorText::as_str) != Some(API_TOO_LONG) {
                     self.failure = Some(API_TOO_LONG.into());
                     self.revision += 1;
@@ -321,7 +346,7 @@ impl Window {
                 }
                 self.revision += 1;
             }
-            Action::Begin if self.worker.is_none() && !self.api_key => {
+            Action::Begin if self.worker.is_none() && !self.api_key && self.begin_button().is_some() => {
                 self.failure = self.begin().err().map(ErrorText::from);
                 self.revision += 1;
             }
@@ -334,11 +359,16 @@ impl Window {
                 }
             }
             Action::Copy => return self.address.as_ref().map(|(url, _)| url.as_str()),
+            Action::OtherComputer if self.address.is_some() && !self.return_field() => {
+                self.input.clear();
+                self.other_computer = true;
+                self.revision += 1;
+            }
             Action::Submit if self.api_key && self.can_save_key() => {
                 self.failure = self.check_key().err().map(ErrorText::from);
                 self.revision += 1;
             }
-            Action::Submit if self.address.is_some() && !self.submitted => {
+            Action::Submit if self.return_field() && !self.submitted => {
                 if let Some(worker) = &self.worker {
                     self.invalid = None;
                     self.submitted = worker.paste.send(std::mem::take(&mut self.input)).is_ok();
@@ -358,13 +388,14 @@ impl Window {
         let provider = self.provider;
         let fetch_models = !self.first_member;
         let opens_here = self.opens_here;
+        let (opened, opening) = mpsc::channel();
         let worker = crate::platform::log::spawn(thread::Builder::new().name("sign-in".into()), move || {
             let mut opener = None;
             let result = provider.sign_in(&input, &stopped, fetch_models, |event| match event {
                 SignInEvent::Address { url, port } => {
                     let _ = output.send(Event::Address(url.to_owned(), port));
                     if opens_here && opener.is_none() {
-                        opener = open(provider, url.to_owned(), Arc::clone(&stopped)).1;
+                        opener = spawn_opener(provider, url.to_owned(), Arc::clone(&stopped), opened.clone());
                     }
                 }
                 SignInEvent::InvalidAddress(why) => {
@@ -377,12 +408,16 @@ impl Window {
             let _ = output.send(Event::End(result));
         })
         .map_err(|e| format!("Could not start sign-in: {e}"))?;
+        self.opening = opens_here.then_some(opening);
+        self.unopened = false;
+        self.other_computer = false;
         self.worker = Some(Worker { paste, events, stop, threads: vec![worker] });
         Ok(())
     }
 
     fn check_key(&mut self) -> Result<(), String> {
-        let input = std::mem::take(&mut self.input);
+        // Keep the entered key only while checking it, or for a transient retry.
+        let input = self.input.clone();
         let (output, events) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = Arc::clone(&stop);
@@ -398,6 +433,30 @@ impl Window {
 
     pub(crate) fn can_save_key(&self) -> bool {
         !self.input.is_empty() && !self.submitted && self.failure.as_ref().map(ErrorText::as_str) != Some(API_TOO_LONG)
+    }
+
+    pub(crate) fn field_failure(&self) -> bool {
+        self.api_key && self.failure.as_ref().is_some_and(|error| error.notice().is_none_or(|notice| notice.action == Some(Retry::UseAnotherApiKey)))
+    }
+
+    pub(crate) fn key_button(&self) -> &'static str {
+        if !self.field_failure()
+            && let Some(action) = self.failure.as_ref().and_then(ErrorText::notice).and_then(|notice| notice.action)
+        {
+            return action.label();
+        }
+        "Save API key"
+    }
+
+    pub(crate) fn begin_button(&self) -> Option<(&'static str, Action)> {
+        match self.failure.as_ref().and_then(ErrorText::notice) {
+            Some(notice) => notice.action.map(|action| (action.label(), if action == Retry::UseAnotherApiKey { Action::ApiKey } else { Action::Begin })),
+            None => Some(("Sign in with ChatGPT", Action::Begin)),
+        }
+    }
+
+    pub(crate) fn exit_label(&self) -> &'static str {
+        if !self.first_member || self.preparing() || self.address.is_some() { "Cancel" } else { "Back" }
     }
 
     /// The input as the field shows it: a return address's start
@@ -432,7 +491,15 @@ impl Window {
     /// Whether the window shows its field, which has the keys: the
     /// overlay's `FIELD_ID`, or `SETUP_FIELD_ID` in the first setup.
     pub(super) fn shows_field(&self) -> bool {
-        self.api_key || self.address.is_some()
+        self.api_key || self.return_field()
+    }
+
+    pub(crate) fn return_field(&self) -> bool {
+        self.address.is_some() && (self.other_computer || !self.opens_here || self.unopened)
+    }
+
+    pub(crate) fn title(&self) -> &'static str {
+        if self.api_key { API_TITLE } else { TITLE }
     }
 
     /// Who waits for the sign-in and why, then what the button does: the
@@ -465,6 +532,10 @@ impl Window {
         self.end.saturating_duration_since(Instant::now()).as_secs().div_ceil(60)
     }
 
+    pub(crate) fn time_left(&self) -> String {
+        format!("This sign-in attempt ends in {} min.", self.minutes_left())
+    }
+
     pub(crate) fn preparing(&self) -> bool {
         self.worker.is_some()
     }
@@ -480,10 +551,9 @@ impl Window {
     /// The steps once the sign-in page is known, the tunnel command that
     /// spares a browser elsewhere the paste (after TUNNEL), and the time left.
     pub(crate) fn steps(&self, port: u16) -> [String; 4] {
-        let left = self.minutes_left();
         [
             if self.opens_here {
-                "1. Sign in in the browser. If the browser did not open, open the sign-in page or copy its link."
+                "1. Sign in in the browser. You can also open the sign-in link."
             } else {
                 "1. Open the sign-in page or copy its link, then sign in in the browser."
             }
@@ -492,7 +562,7 @@ impl Window {
                 "2. The browser then goes to 127.0.0.1:{port}. On another computer, that page does not open. This is expected: copy the address from the address bar and paste it here."
             ),
             format!("ssh -L {port}:127.0.0.1:{port} HOST"),
-            format!("This sign-in attempt ends in {left} min."),
+            self.time_left(),
         ]
     }
 
@@ -505,90 +575,111 @@ impl Window {
         }
     }
 
-    pub(super) fn tern_body<M: Clone + Send + Sync + 'static>(&self, waiting: &[&str], msg: impl Fn(Action) -> M) -> tern_sdk::ui::Col<M> {
+    fn dialog<M: Clone + Send + Sync + 'static, T>(
+        &self,
+        waiting: &[&str],
+        project: Option<tern_sdk::Node<M>>,
+        msg: impl Fn(Action) -> M,
+        render: impl FnOnce(StartDialog<'_, M>) -> T,
+    ) -> T {
         use tern_sdk::ui;
-        let mut body = ui::col().key("body").gap(ui::Gap::Sm);
+        let [why, then] = self.before(waiting);
+        let has_project = project.is_some();
+        let context = project.or_else(|| Some(ui::text(why.clone()).key("why").into()));
+        let failure = self.failure.as_ref().filter(|_| !self.field_failure());
+        let (detail, mut notice) = failure.map_or((None, None), |error| match error.notice() {
+            Some(notice) => (Some(notice.detail.to_string()), Some(StartNotice { title: notice.title, next: notice.next, detail: None })),
+            None => (None, Some(StartNotice { title: "Sign-in did not finish", next: error.as_str(), detail: None })),
+        });
+        if let Some(notice) = &mut notice {
+            notice.detail = detail.as_deref();
+        }
+        let mut content = Vec::new();
+        let mut secondary = Vec::new();
+        let mut foot = None;
+        let left;
+        let main;
         // the link is not shown: its state is this attempt's; Open and Copy take it
         if self.api_key {
             let mut field = self.field().placeholder(API_INPUT);
-            if self.input.is_empty() && self.submitted {
+            if self.submitted && self.input.is_empty() {
                 field = field.text(API_MASK);
             }
-            body = body
-                .child(ui::text(self.api_prompt()).key("why"))
-                .child(field_of("API key", field))
-                .child(ui::button("Save API key").key("submit").disabled(!self.can_save_key()).keys(["enter"]).on_click(msg(Action::Submit)));
-            if self.submitted {
-                body = body.child(ui::text("Checking the API key…").key("verdict"));
+            let mut field = field_of("API key", field);
+            if let Some(error) = self.failure.as_ref().filter(|_| self.field_failure()) {
+                field = field.error(error.as_str());
             }
-            if let Some(failure) = &self.failure {
-                body = body.child(ui::text(ui::span(failure.as_str().to_owned()).style(ui::Token::Error)).key("failure"));
+            content.extend([ui::text(self.api_prompt()).key("prompt").into(), field.into()]);
+            main = Some(ui::button(self.key_button()).key("submit").disabled(!self.can_save_key()).keys(["enter"]).on_click(msg(Action::Submit)));
+            if self.submitted {
+                content.push(ui::text("Checking the API key…").key("verdict").into());
             }
         } else if let Some((url, port)) = &self.address {
-            let [first, second, tunnel, left] = self.steps(*port);
-            body = body
-                .child(ui::text(first).key("first"))
-                .child(
-                    ui::row()
-                        .key("links")
-                        .gap(ui::Gap::Sm)
-                        // Tern opens it on its own machine, which can be
-                        // another than collab's; Ctrl+O opens it on
-                        // collab's, so it draws no keycap
-                        .child(
-                            ui::button("Open sign-in page")
-                                .key("open")
-                                .href(url.clone())
-                                .title("Open in your browser")
-                                .actions(ui::Actions::new().click("open")),
-                        )
-                        .child(ui::button("Copy sign-in link").key("copy").keys(["ctrl", "C"]).on_click(msg(Action::Copy))),
-                )
-                .child(ui::text(second).key("second"));
-            // a field the paste goes to, as the terminal's: Tern's keys
-            // and pastes come to the window, not to the field
-            let field = self.field().placeholder("Paste return address");
-            body = body.child(field_of("Return address", field)).child(
-                ui::button("Submit return address")
-                    .key("submit")
-                    .disabled(self.input.is_empty() || self.submitted)
-                    .keys(["enter"])
-                    .on_click(msg(Action::Submit)),
-            );
-            if let Some((said, error)) = self.verdict(*port) {
-                let span = ui::span(said);
-                body = body.child(ui::text(if error { span.style(ui::Token::Error) } else { span }).key("verdict"));
+            left = self.time_left();
+            foot = Some(left.as_str());
+            if self.unopened {
+                notice = Some(StartNotice { title: UNOPENED, next: OPEN_LINK, detail: None });
             }
-            body = body
-                .child(ui::text(TUNNEL).key("tunnel"))
-                .child(ui::text(ui::span(tunnel).style(ui::Token::Code)).key("command"))
-                .child(ui::text(ui::span(left).style(ui::Token::Muted)).key("left"));
+            content.push(ui::text(WAIT_BROWSER).key("waiting").into());
+            // Tern opens on its own machine, so this button has no Ctrl+O hint.
+            let open = ui::button("Open sign-in page").key("open").href(url.clone()).title("Open in your browser").actions(ui::Actions::new().click("open"));
+            let copy = ui::button("Copy sign-in link").key("copy").keys(["ctrl", "C"]).on_click(msg(Action::Copy));
+            if self.return_field() {
+                let [first, second, tunnel, _] = self.steps(*port);
+                content.push(ui::text(first).key("first").into());
+                content.push(super::tsp::buttons_row("links").child(open).child(copy).into());
+                content.push(ui::text(second).key("second").into());
+                let mut field = field_of("Return address", self.field().placeholder("Paste return address"));
+                let mut checking = None;
+                if let Some((said, error)) = self.verdict(*port) {
+                    if error {
+                        field = field.error(said);
+                    } else {
+                        checking = Some(ui::text(said).key("verdict").into());
+                    }
+                }
+                content.push(field.into());
+                content.extend(checking);
+                content.push(ui::text(format!("{TUNNEL} {tunnel}")).key("tunnel").into());
+                main =
+                    Some(ui::button("Submit return address").key("submit").disabled(!self.can_submit_address()).keys(["enter"]).on_click(msg(Action::Submit)));
+            } else {
+                content.push(ui::button(OTHER_COMPUTER).key("other-computer").keys(["R"]).on_click(msg(Action::OtherComputer)).into());
+                main = Some(open);
+                secondary.push(copy);
+            }
         } else if self.worker.is_some() {
-            body = body.child(ui::text("Preparing sign-in…").key("prepare"));
+            content.push(ui::text("Preparing sign-in…").key("prepare").into());
+            main = None;
         } else {
-            let [why, then] = self.before(waiting);
-            body = body.child(ui::text(why).key("why")).child(ui::text(then).key("then"));
-            if let Some(failure) = &self.failure {
-                body = body.child(ui::text(ui::span(failure.as_str().to_owned()).style(ui::Token::Error)).key("failure"));
+            if has_project {
+                content.push(ui::text(why).key("intro").into());
             }
-            body = body
-                .child(ui::button("Sign in with ChatGPT").key("begin").variant(ui::ButtonVariant::Primary).keys(["enter"]).on_click(msg(Action::Begin)))
-                .child(ui::button("Use an API key").key("api-key").keys(["ctrl", "K"]).on_click(msg(Action::ApiKey)));
+            content.push(ui::text(then).key("then").into());
+            main = self.begin_button().map(|(label, action)| ui::button(label).key("begin").keys(["enter"]).on_click(msg(action)));
+            if !matches!(self.begin_button(), Some((_, Action::ApiKey))) {
+                secondary.push(ui::button("Use an API key").key("api-key").keys(["ctrl", "K"]).on_click(msg(Action::ApiKey)));
+            }
         }
-        body
+        render(StartDialog {
+            title: self.title(),
+            context,
+            notice,
+            content,
+            main,
+            secondary,
+            exit: ui::button(self.exit_label()).key("cancel").keys(["esc"]).on_click(msg(Action::Cancel)),
+            foot,
+            wide: false,
+        })
     }
 
-    pub(super) fn tern<M: Clone + Send + Sync + 'static>(&self, waiting: &[&str], msg: impl Fn(Action) -> M) -> tern_sdk::Node<M> {
-        use tern_sdk::ui;
-        ui::overlay()
-            .key("sign-in")
-            .head("Sign in · OpenAI")
-            .size(ui::OverlaySize::Md)
-            .modal(true)
-            .on_action("close", msg(Action::Cancel))
-            .child(self.tern_body(waiting, &msg))
-            .end(ui::button("Cancel").key("cancel").keys(["esc"]).on_click(msg(Action::Cancel)))
-            .into()
+    pub(super) fn tern<M: Clone + Send + Sync + 'static>(&self, waiting: &[&str], msg: impl Fn(Action) -> M, web: bool) -> tern_sdk::Node<M> {
+        self.dialog(waiting, None, &msg, |parts| StartScreen::overlay("sign-in", parts, msg(Action::Cancel), web))
+    }
+
+    pub(super) fn start(&self, head: &Head, msg: impl Fn(Action) -> Msg) -> tern_sdk::ui::View<Msg> {
+        self.dialog(&[], head.project(), msg, |parts| StartScreen::dialog(Some(head), parts))
     }
 }
 
@@ -603,13 +694,25 @@ fn field_of<M>(label: &str, input: tern_sdk::ui::Input<M>) -> tern_sdk::ui::Fiel
 /// it opened comes on the receiver.
 fn open(provider: Provider, url: String, stop: Arc<AtomicBool>) -> (mpsc::Receiver<bool>, Option<thread::JoinHandle<()>>) {
     let (done, opened) = mpsc::channel();
-    let worker = crate::platform::log::spawn(thread::Builder::new().name("browser".into()), move || {
+    (opened, spawn_opener(provider, url, stop, done))
+}
+
+fn spawn_opener(provider: Provider, url: String, stop: Arc<AtomicBool>, done: mpsc::Sender<bool>) -> Option<thread::JoinHandle<()>> {
+    let result = done.clone();
+    match crate::platform::log::spawn(thread::Builder::new().name("browser".into()), move || {
         let _ = done.send(provider.open(&url, &stop));
-    });
-    (opened, worker.ok())
+    }) {
+        Ok(worker) => Some(worker),
+        Err(_) => {
+            let _ = result.send(false);
+            None
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 pub(crate) use tests::assert_safe_refusal;
+#[cfg(test)]
+pub(in crate::app) use tests::record_start;

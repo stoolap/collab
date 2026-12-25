@@ -256,7 +256,7 @@ impl App {
             layer.push(if self.surface.browser { self.web_task_tape(&board) } else { self.tape() });
         }
         if let Some(group) = &self.sign_in {
-            layer.push(group.window.tern(&self.sign_in_waiting(), Msg::SignInAction));
+            layer.push(group.window.tern(&self.sign_in_waiting(), Msg::SignInAction, web));
         }
         if let Some(window) = &self.other_endpoints {
             layer.push(window.tern());

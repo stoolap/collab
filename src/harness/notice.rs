@@ -23,6 +23,16 @@ pub enum Action {
     UseAnotherApiKey,
 }
 
+impl Action {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::SignInAgain => "Sign in again",
+            Self::TryAgain => "Try again",
+            Self::UseAnotherApiKey => "Use another API key",
+        }
+    }
+}
+
 /// What a detail names for a code outside Collab's own list.
 pub const UNKNOWN_CODE: &str = "unrecognized code";
 
@@ -71,6 +81,13 @@ pub enum ErrorText {
 }
 
 impl ErrorText {
+    pub(crate) fn notice(&self) -> Option<&Notice> {
+        match self {
+            Self::Plain(_) => None,
+            Self::Notice(notice) => Some(notice),
+        }
+    }
+
     pub fn as_str(&self) -> &str {
         match self {
             Self::Plain(text) => text,

@@ -14,10 +14,7 @@ use unicode_width::UnicodeWidthStr;
 
 /// Space for the brand and its centered key rows.
 pub(crate) const BRAND_WIDTH: u16 = 60;
-const ROUTES_WIDTH: u16 = 68;
-/// Under a step that needs work outside collab.
-const NEXT_KEYS: &str = "R checks again · Esc goes back";
-
+pub(super) const START_WIDTH: u16 = 68;
 /// The action row's keys, in the order the dialog uses them.
 pub(crate) fn key_hints(keys: &[(&str, &str)]) -> Line<'static> {
     let mut spans = Vec::new();
@@ -55,24 +52,43 @@ fn path_tail(path: &str, width: usize) -> String {
     format!("…{}", &path[from..])
 }
 
+pub(super) fn start_brand() -> Line<'static> {
+    Line::from(vec![
+        Span::styled("collab", Style::default().fg(Color::Cyan)),
+        Span::styled(concat!(" v", env!("CARGO_PKG_VERSION")), Style::default().add_modifier(Modifier::DIM)),
+    ])
+}
+
 pub(crate) fn terminal_body(routes: &[Route], list: &List, checking: bool, step: &Step, area: Rect, project: &str) -> Brand {
-    let roomy = area.height > 26;
-    let mut lines = Vec::new();
-    if roomy && !matches!(step, Step::Routes) {
-        lines.push(Line::styled(TITLE, Style::default().add_modifier(Modifier::BOLD)).centered());
-    }
+    let width = usize::from(brand_column(area, START_WIDTH).width);
+    let bold = Style::default().add_modifier(Modifier::BOLD);
+    let muted = Style::default().add_modifier(Modifier::DIM);
+    let mut lines = vec![
+        start_brand(),
+        Line::default(),
+        Line::styled(if matches!(step, Step::Routes) { QUESTION } else { TITLE }, bold),
+        Line::styled(path_tail(project, width), muted),
+        Line::default(),
+    ];
+    let actions = |keys: &[(&str, &str)]| [Line::default(), key_hints(keys)];
+    let short_detail = |detail: &str| {
+        let mut text = String::new();
+        if width > 0 && detail.width() > width {
+            let mut remaining = width - 1;
+            for part in detail.graphemes(true) {
+                let Some(room) = remaining.checked_sub(part.width()) else { break };
+                remaining = room;
+                text.push_str(part);
+            }
+            text.push('…');
+        } else {
+            text.push_str(detail);
+        }
+        Line::styled(text, muted)
+    };
     match step {
         Step::Routes => {
-            let bold = Style::default().add_modifier(Modifier::BOLD);
-            let muted = Style::default().add_modifier(Modifier::DIM);
             let accent = Style::default().fg(Color::Cyan);
-            lines.extend([
-                Line::from(vec![Span::styled("collab", accent), Span::styled(concat!(" v", env!("CARGO_PKG_VERSION")), muted)]),
-                Line::default(),
-                Line::styled(QUESTION, bold),
-                Line::styled(path_tail(project, usize::from(brand_column(area, ROUTES_WIDTH).width)), muted),
-                Line::default(),
-            ]);
             lines.extend(routes.iter().enumerate().map(|(i, route)| {
                 let state = route.state();
                 let (mark, style) = match state {
@@ -105,44 +121,81 @@ pub(crate) fn terminal_body(routes: &[Route], list: &List, checking: bool, step:
             }
             keys.push(("Esc", "Exit"));
             lines.extend([key_hints(&keys), Line::default(), Line::styled(START_NOTE, muted)]);
-            return Brand { lines, lit: None, stable_width: Some(ROUTES_WIDTH) };
         }
-        Step::Next(text) => lines.extend([Line::from(text.clone()), Line::from(NEXT_KEYS).centered()]),
+        Step::Next(text) => {
+            lines.push(Line::from(text.clone()));
+            lines.extend(actions(&[("R", "Check again"), ("Esc", "Back")]));
+        }
         Step::External(operation, state) => {
-            lines.push(Line::from(state.line(*operation)));
+            let failed = matches!(state, External::Failed(_));
+            lines.push(Line::styled(state.line(*operation), if failed { bold.fg(Color::Red) } else { Style::default() }));
+            if failed {
+                lines.push(Line::raw("Fix the problem, then check again."));
+            }
             if let Some(detail) = state.detail(*operation).filter(|text| !text.is_empty()) {
                 if matches!(state, External::Waiting(_)) {
                     lines.push(Line::from(EXTERNAL_FALLBACK));
                 }
-                lines.push(Line::from(detail.to_owned()));
+                lines.push(if failed { short_detail(detail) } else { Line::from(detail.to_owned()) });
             }
-            lines.extend(external_controls(*operation, state).iter().map(|(text, _)| Line::from(*text).centered()));
+            let keys: Vec<_> = external_controls(*operation, state).iter().map(|&(key, label, _)| (key, label)).collect();
+            lines.extend(actions(&keys));
         }
         Step::SignIn(_) | Step::Endpoints(_) => {}
-        Step::Loading(..) => lines.extend([Line::from("Checking models…").centered(), Line::from("Esc  Back").centered()]),
-        Step::Error(_, error) => lines.extend([error.as_str().to_owned().into(), Line::from("(R) Retry    Esc  Back").centered()]),
+        Step::Loading(..) => {
+            lines.push(Line::from("Checking models…"));
+            lines.extend(actions(&[("Esc", "Back")]));
+        }
+        Step::Error(_, error) => {
+            if let Some(notice) = error.notice() {
+                lines.extend([
+                    Line::styled(notice.title, Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)),
+                    Line::raw(notice.next),
+                    Line::styled(notice.detail.to_string(), Style::default().add_modifier(Modifier::DIM)),
+                ]);
+            } else {
+                lines.push(Line::raw(error.as_str().to_owned()));
+            }
+            let mut keys = Vec::from_iter(retry_label(error).map(|label| ("R", label)));
+            keys.push(("Esc", "Back"));
+            lines.extend(actions(&keys));
+        }
     }
-    Brand { lines, lit: Some(close_screen::Dissolve::ALL), stable_width: None }
+    Brand { lines, lit: None, stable_width: Some(START_WIDTH) }
 }
 
-fn external_controls(operation: Operation, step: &External) -> &'static [(&'static str, Action)] {
+fn external_controls(operation: Operation, step: &External) -> &'static [(&'static str, &'static str, Action)] {
     match step {
-        External::Offer if matches!(operation, Operation::Install) => &[("I  Install", Action::Install), ("Esc  Back", Action::Back)],
-        External::Offer => &[("Enter  Sign in", Action::BeginExternal), ("Esc  Back", Action::Back)],
-        External::Waiting(_) | External::Checking(_) => &[("Esc  Cancel", Action::Back)],
-        External::Failed(_) => &[("R  Check again", Action::Recheck), ("Esc  Back", Action::Back)],
+        External::Offer if matches!(operation, Operation::Install) => &[("I", "Install", Action::Install), ("Esc", "Back", Action::Back)],
+        External::Offer => &[("Enter", "Sign in", Action::BeginExternal), ("Esc", "Back", Action::Back)],
+        External::Waiting(_) | External::Checking(_) => &[("Esc", "Cancel", Action::Back)],
+        External::Failed(_) => &[("R", "Check again", Action::Recheck), ("Esc", "Back", Action::Back)],
     }
 }
 
 fn external_hits(buf: &Buffer, operation: Operation, step: &External) -> Vec<(Rect, Action)> {
     let area = buf.area;
-    (area.top()..area.bottom())
-        .filter_map(|y| {
-            let text: String = (area.left()..area.right()).map(|x| buf[(x, y)].symbol()).collect();
-            let (label, action) = external_controls(operation, step).iter().find(|(label, _)| *label == text.trim())?;
-            Some((Rect::new(area.x + text.find(label)? as u16, y, label.len() as u16, 1), *action))
-        })
-        .collect()
+    let controls = external_controls(operation, step);
+    let keys: Vec<_> = controls.iter().map(|&(key, label, _)| (key, label)).collect();
+    let row = key_hints(&keys).to_string();
+    for y in (area.top()..area.bottom()).rev() {
+        let text: String = (area.left()..area.right()).map(|x| buf[(x, y)].symbol()).collect();
+        if text.trim() == row
+            && let Some(x) = text.find(&row)
+        {
+            let mut x = area.x + x as u16;
+            return controls
+                .iter()
+                .map(|&(key, label, action)| {
+                    let width = (key.len() + 2 + label.len()) as u16;
+                    let rect = Rect::new(x, y, width, 1);
+                    x += width + 4;
+                    (rect, action)
+                })
+                .collect();
+        }
+    }
+    Vec::new()
 }
 
 /// Where each route's row is on the screen, for a click.

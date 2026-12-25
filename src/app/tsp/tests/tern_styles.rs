@@ -142,7 +142,7 @@ fn collab_css_writes_no_new_rule_on_tern_s_inner_classes() {
 /// The live web page supplies `--collab-brand`. Tern uses the logo's fallback.
 fn undocumented_css_variables(sheet: &str) -> (Vec<String>, Vec<String>) {
     const READ: &[&str] =
-        &["accent", "bg-2", "bg-4", "live", "ok", "sf-c-accent", "sf-c-error", "sf-c-muted", "sf-c-success", "sf-c-warning", "t1", "t2", "tc", "warn"];
+        &["accent", "bg-2", "bg-4", "bg-6", "live", "ok", "sf-c-accent", "sf-c-error", "sf-c-muted", "sf-c-success", "sf-c-warning", "t1", "t2", "tc", "warn"];
     const WRITE: &[&str] = &["msg-bubble", "omp-syntaxFunction", "omp-syntaxKeyword", "omp-syntaxNumber", "omp-syntaxString", "omp-syntaxType"];
     // These web text roles do not exist in Tern. Preserve the original Tern values.
     const WEB_FALLBACKS: &[(&str, &str)] =

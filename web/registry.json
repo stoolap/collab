@@ -58,7 +58,7 @@
       "collab.help.key", "collab.help.layout", "collab.help.row", "collab.help.section", "collab.help.summary", "collab.help.title", "collab.help.words",
       "collab.logo", "collab.member-bar", "collab.members", "collab.news", "collab.notify",
       "collab.plans", "collab.project-folder", "collab.question.heading", "collab.reviews", "collab.rewind", "collab.sessions", "collab.setup",
-      "collab.setup.actions", "collab.setup.actions.tail", "collab.setup.brand", "collab.setup.context", "collab.setup.dialog", "collab.setup.dialog.wide",
+      "collab.setup.actions", "collab.setup.actions.tail", "collab.setup.brand", "collab.setup.context", "collab.setup.dialog", "collab.setup.dialog.overlay", "collab.setup.dialog.wide",
       "collab.setup.note", "collab.setup.notice", "collab.setup.notice.detail", "collab.setup.notice.title", "collab.setup.project", "collab.setup.provider",
       "collab.setup.provider.hint", "collab.setup.provider.name", "collab.setup.provider.selected", "collab.setup.provider.state", "collab.setup.title", "collab.shot",
       "collab.signin.field", "collab.spin", "collab.stale", "collab.step.ok", "collab.step.waits", "collab.tip", "collab.trust.place", "collab.version",

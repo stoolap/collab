@@ -47,7 +47,7 @@ class Setup(Fake):
             # Keep the request open until the setup process has exited.
             self.server.release.wait(timeout=30)
         elif mode == "error":
-            self.reply({"error": {"code": "subscription_sharing_user_not_eligible"}}, 403)
+            self.reply({"error": {"code": "subscription_sharing_user_unavailable"}}, 403)
         else:
             self.reply({"models": [] if mode == "empty" else [
                 {"slug": f"gpt-{n}", "display_name": f"Test model {n}", "visibility": "list", "context_window": 10000, "priority": 2 - n}
@@ -238,12 +238,12 @@ def shot(binary, out, front, choices_only):
         def open_route(letter):
             return [*pause(), f"key {letter}", "key Return"]
 
-        sign_in = [*open_route("o"), *expect("Sign in · OpenAI"), "shot signin", "key Return", *pause()]
+        sign_in = [*open_route("o"), *expect("Sign in to OpenAI"), "shot signin", "key Return", *pause()]
         if not terminal:
             sign_in += [browse, *pause()]
         try:
             if choices_only:
-                home = run("cancel", [*expect("Not installed"), "shot choices", *open_route("o"), *expect("Sign in · OpenAI"), "shot signin",
+                home = run("cancel", [*expect("Not installed"), "shot choices", *open_route("o"), *expect("Sign in to OpenAI"), "shot signin",
                                       "key Escape", *expect("Not installed"), "key Escape"])
                 pristine(home)
                 home.mkdir(exist_ok=True)
@@ -260,13 +260,13 @@ def shot(binary, out, front, choices_only):
                 assert not server.paths, server.paths
                 return
 
-            home = run("cancel", [*expect("Not installed"), "shot choices", *open_route("o"), *expect("Sign in · OpenAI"), "key Escape",
+            home = run("cancel", [*expect("Not installed"), "shot choices", *open_route("o"), *expect("Sign in to OpenAI"), "key Escape",
                                   *expect("Not installed"), "shot back"])
             pristine(home)
             assert not server.paths, server.paths
             claude(False)
             home = run("signin", [*expect("Choose a provider"), "shot choices", *sign_in, *expect("No models were listed"),
-                                  "shot empty", "key r", *expect("ChatGPT plan use is unavailable"), "shot error", "key r", *expect("alice"), "shot first"])
+                                  "shot empty", "key r", *expect("OpenAI could not check access"), "shot error", "key r", *expect("alice"), "shot first"])
             group(home, "openai/gpt-2")
             assert server.exchanges == ["accept"], server.exchanges
             assert server.paths.count("/v1/models") == 3, server.paths

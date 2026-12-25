@@ -72,8 +72,8 @@ export async function verifyDisabledHover({ corpus, evaluate, send, shots, captu
     ["next-question", "browser-question-first",'.cb-decision-actions button[data-variant="primary"]'],
     ["vote", null, '[data-id="dock.ballot.foot.vote1"]'],
     ["question-choice", "browser-question-other", ".q-choice:disabled"],
-    ["modal-save-key", "sign-in-form", '[data-id="layer.sign-in.body.submit"]'],
-    ["setup-save-key", "setup-api-key", '[data-id="main.setup.body.submit"]'],
+    ["modal-save-key", "sign-in-form", '[data-id="layer.sign-in.setup.step.actions.submit"]'],
+    ["setup-save-key", "setup-api-key", '[data-id="main.setup.step.actions.submit"]'],
     ["task-save", "browser-task-edited", ".cb-task-form button[type=submit]"],
   ];
   const find = (selector, text) => `Array.from(document.querySelector('main .tsp-surface').shadowRoot.querySelectorAll(${JSON.stringify(selector)}))

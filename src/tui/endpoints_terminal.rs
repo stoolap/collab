@@ -32,7 +32,6 @@ impl Window {
             }
             None
         };
-        draw(" Back or close [Esc] ", false, Some(Action::Back));
         if let Some(prompt) = self.prompt() {
             for line in prompt.lines() {
                 draw(line, false, None);
@@ -45,9 +44,6 @@ impl Window {
                 let label = format!("{WINDOW_LABEL}: ");
                 caret = draw(&format!("{label}{}", input.text()), false, None).map(|rect| (rect, label.width() + input.text()[..input.cursor()].width()));
                 draw(WINDOW_HINT, false, None);
-            }
-            if let Some(label) = self.save_button() {
-                draw(&format!("{label} [Enter]"), false, Some(Action::Save));
             }
             if let Some(note) = self.message() {
                 draw(note, false, None);
@@ -70,6 +66,13 @@ impl Window {
                 }
             }
         }
+        if !self.busy()
+            && let Some(label) = self.save_button()
+        {
+            draw(&setup_terminal::key_hints(&[("Enter", label)]).to_string(), false, Some(Action::Save));
+        }
+        let exit = if self.close_label() == "Close" { "Back" } else { self.close_label() };
+        draw(&setup_terminal::key_hints(&[("Esc", exit)]).to_string(), false, Some(Action::Back));
         if let Some((rect, x)) = caret
             && x < usize::from(rect.width)
         {

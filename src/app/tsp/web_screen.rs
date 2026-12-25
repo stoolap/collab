@@ -32,7 +32,6 @@ use super::{App, Input, Msg, RevealAt, ScreenState, Session, SurfaceOptions, Vie
 
 mod start;
 pub(in crate::app) use start::StartDialog;
-#[cfg(test)]
 pub(in crate::app) use start::StartNotice;
 pub(in crate::app) use start::{Head, StartInput, StartScreen};
 

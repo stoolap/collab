@@ -97,6 +97,23 @@ pub(in crate::app) fn record_api_key(session: &mut tern_sdk::Session<Msg>) {
     draw(&mut StartScreen::tern(session, TITLE), &[], &List::new(Instant::now()), false, &Step::SignIn(window)).unwrap();
 }
 
+pub(in crate::app) fn record_step(session: &mut tern_sdk::Session<Msg>, scene: &str) -> Buffer {
+    let (routes, step) = match scene {
+        "status-unknown" => (routes(AgyStatus::Unknown, ClaudeStatus::Missing, Access::Missing), Step::Routes),
+        "install-offer" => (vec![], Step::External(Operation::Install, External::Offer)),
+        "install-failed" => (vec![], Step::External(Operation::Install, External::Failed("Could not write to the home folder: permission denied.".into()))),
+        _ => panic!("unknown setup fixture {scene}"),
+    };
+    let project = "/work/demo/warehouse";
+    let list = checked(&routes);
+    let mut screen = StartScreen::tern(session, TITLE).with_project(std::path::Path::new(project));
+    draw(&mut screen, &routes, &list, false, &step).unwrap();
+    let area = Rect::new(0, 0, 100, 30);
+    let mut buffer = Buffer::empty(area);
+    terminal_body(&routes, &list, false, &step, area, project).render(area, &mut buffer);
+    buffer
+}
+
 #[cfg(unix)]
 pub(in crate::app) fn record_external(session: &mut tern_sdk::Session<Msg>, waiting: bool) -> String {
     let state = if waiting {
@@ -178,7 +195,7 @@ fn installer_starts_only_on_request_and_checks_status_after_exit() {
 
     for (script, interrupt) in [
         ("exit 0", None),
-        ("printf '\\033Permission denied\\n' >&2; exit 9", None),
+        ("printf 'Starting installer\\n\\033Permission denied\\n  \\n' >&2; exit 9", None),
         ("exec sleep 30", Some("cancel")),
         ("exec sleep 30", Some("stop")),
         ("exec sleep 30", Some("prestop")),
@@ -350,6 +367,28 @@ fn setup_keeps_the_end_of_a_long_path_and_the_full_install_action() {
     let path = rows.iter().find(|row| row.trim().starts_with('…')).unwrap().trim();
     assert!(path.contains('東') && path.ends_with("/warehouse-inventory-service"), "{path}");
     assert!(rows.iter().any(|row| row.trim() == "Enter  Show installation instructions    R  Check again    Esc  Exit"), "{rows:#?}");
+}
+
+#[test]
+fn the_install_offer_and_failure_use_the_start_column() {
+    let area = Rect::new(0, 0, 100, 30);
+    let project = "/work/demo/warehouse";
+    let list = List::new(Instant::now());
+    let error = "permission denied ".to_owned() + &"東".repeat(100);
+    for (step, body, keys) in [
+        (External::Offer, "Install Claude Code with Anthropic’s installer:", "I  Install    Esc  Back"),
+        (External::Failed(error), "Claude Code installation did not finish", "R  Check again    Esc  Back"),
+    ] {
+        let mut buf = Buffer::empty(area);
+        terminal_body(&[], &list, false, &Step::External(Operation::Install, step), area, project).render(area, &mut buf);
+        let rows: Vec<String> = (0..area.height).map(|y| (0..area.width).map(|x| buf[(x, y)].symbol()).collect()).collect();
+        for expected in ["collab v", TITLE, project, body, keys] {
+            assert!(rows.iter().any(|row| row.starts_with(&format!("{:16}{expected}", ""))), "{expected}: {rows:#?}");
+        }
+        if body.starts_with("Claude") {
+            assert!(rows.iter().any(|row| row.trim_start().starts_with("permission denied") && row.trim_end().ends_with('…')), "{rows:#?}");
+        }
+    }
 }
 
 #[test]
@@ -554,7 +593,7 @@ fn timed_out_sign_in_retries_sign_in_not_models() {
     assert_eq!(frame.poll(&mut step), (true, None));
     let Step::Error(retry, message) = &step else { panic!("expected sign-in timeout") };
     assert_eq!(message.as_str(), "Sign-in timed out.");
-    step = retry.start(false);
+    step = retry.start(message, false);
     assert!(matches!(step, Step::SignIn(_)));
     assert_eq!(frame.poll(&mut step), (true, None));
 }

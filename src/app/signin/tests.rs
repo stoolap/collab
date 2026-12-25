@@ -9,7 +9,7 @@ use crate::{
 #[ignore = "local sign-in frame measurement"]
 fn sign_in_choice_cost() {
     let window = Window::new(Provider::Codex, false);
-    let draw = || std::hint::black_box(window.tern(&["ann", "bob"], |_| ()));
+    let draw = || std::hint::black_box(window.tern(&["ann", "bob"], |_| (), false));
     drop(draw());
     let n: u64 = std::env::var("N").ok().and_then(|n| n.parse().ok()).unwrap_or(12_000);
     let (allocs, bytes) = (crate::ALLOCS.load(Ordering::Relaxed), crate::ALLOC_BYTES.load(Ordering::Relaxed));
@@ -44,6 +44,139 @@ fn attach(app: &mut App) -> (Arc<AtomicBool>, mpsc::Sender<Event>, mpsc::Receive
     (stop, send, returned)
 }
 
+fn refusal(title: &'static str, next: &'static str, stage: &'static str, status: u16, code: &'static str, action: Retry) -> ErrorText {
+    crate::harness::notice::Notice::new(title, next, crate::harness::notice::Detail { stage, status: Some(status), code: Some(code) }, Some(action)).into()
+}
+
+fn fixture(window: &mut Window, scene: &str) {
+    match scene {
+        "browser-wait" | "other-computer" | "return-address" | "browser-unopened" => {
+            window.address = Some(("https://example.invalid/authorize?state=fixture-state".into(), 1455));
+            if scene == "other-computer" {
+                window.act(Action::OtherComputer);
+            }
+            if scene == "return-address" {
+                window.paste("http://127.0.0.1:1455/auth/callback?code=fixture-code&state=fixture-state".into());
+            }
+            window.unopened = scene == "browser-unopened";
+        }
+        "code-refused" => {
+            window.failure = Some(refusal(
+                "The sign-in code was not accepted",
+                "Start a new sign-in and use the return address from that attempt.",
+                "sign-in",
+                400,
+                "invalid_grant",
+                Retry::SignInAgain,
+            ))
+        }
+        "workspace-refused" => {
+            window.failure = Some(refusal(
+                "Codex is not enabled for this workspace",
+                "Choose a workspace with access, or ask its administrator to enable it.",
+                "sign-in",
+                403,
+                "missing_codex_entitlement",
+                Retry::SignInAgain,
+            ))
+        }
+        "key-refused" => {
+            window.api_key = true;
+            window.failure = Some(refusal(
+                "OpenAI did not accept the API key",
+                "Check the key for the intended API project, or enter a new key.",
+                "API key check",
+                401,
+                "invalid_api_key",
+                Retry::UseAnotherApiKey,
+            ));
+        }
+        "key-rate-limited" => {
+            window.api_key = true;
+            window.input = "fixture-api-key".into();
+            window.failure = Some(refusal(
+                "OpenAI is limiting requests for this API key",
+                "Wait a moment, then try again.",
+                "API key check",
+                429,
+                "rate_limit_exceeded",
+                Retry::TryAgain,
+            ));
+        }
+        _ => panic!("unknown sign-in fixture {scene}"),
+    }
+}
+
+#[test]
+fn the_return_field_opens_by_choice_by_paste_or_after_a_known_failure() {
+    let mut window = Window::first_member(Provider::Codex, false);
+    fixture(&mut window, "browser-wait");
+    let web = |window: &Window| window.tern(&[], |_| (), true).to_json().to_string();
+    window.paste("not a return address".into());
+    assert!(!window.shows_field() && window.input.is_empty());
+    assert!(web(&window).contains(OTHER_COMPUTER) && !web(&window).contains("Paste return address"));
+
+    assert_eq!(window.key(KeyEvent::from(KeyCode::Char('r'))), Some(Action::OtherComputer));
+    window.act(Action::OtherComputer);
+    assert!(window.shows_field() && web(&window).contains("Paste return address") && !web(&window).contains(UNOPENED));
+
+    let mut window = Window::first_member(Provider::Codex, false);
+    fixture(&mut window, "return-address");
+    assert!(window.shows_field() && !web(&window).contains("fixture-code") && !web(&window).contains(UNOPENED));
+
+    let mut window = Window::first_member(Provider::Codex, false);
+    fixture(&mut window, "browser-wait");
+    let (done, opening) = mpsc::channel();
+    window.opening = Some(opening);
+    done.send(false).unwrap();
+    assert!(window.poll().is_none());
+    assert!(window.shows_field() && web(&window).contains(UNOPENED));
+    let (done, opening) = mpsc::channel();
+    window.opening = Some(opening);
+    done.send(true).unwrap();
+    assert!(window.poll().is_none());
+    assert!(window.shows_field() && !web(&window).contains(UNOPENED));
+
+    let mut remote = Window::first_member(Provider::Codex, true);
+    fixture(&mut remote, "browser-wait");
+    assert!(remote.shows_field() && !web(&remote).contains(UNOPENED));
+}
+
+pub(in crate::app) fn record_start(session: &mut tern_sdk::Session<Msg>, scene: &str) -> ratatui::buffer::Buffer {
+    let mut window = Window::first_member(Provider::Codex, false);
+    fixture(&mut window, scene);
+    StartScreen::tern(session, TITLE)
+        .with_project(std::path::Path::new("/work/demo/warehouse"))
+        .render(|head| window.start(head, Msg::SignInAction), None)
+        .unwrap();
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+    term.draw(|frame| window.terminal(&[], frame, &mut Default::default(), |_, _| {})).unwrap();
+    term.backend().buffer().clone()
+}
+
+#[test]
+fn api_retry_and_field_error_have_distinct_actions_in_both_views() {
+    for (scene, code, label, field_error) in
+        [("key-refused", "invalid_api_key", "Save API key", true), ("key-rate-limited", "rate_limit_exceeded", "Try again", false)]
+    {
+        let mut window = Window::first_member(Provider::Codex, false);
+        fixture(&mut window, scene);
+        let tree = window.tern(&[], |_| (), true).to_json();
+        let nodes = tree["c"][0]["c"][0]["c"].as_array().unwrap();
+        let field = nodes.iter().find(|n| n["k"] == "field").unwrap();
+        assert_eq!(field["p"]["error"].as_str().is_some_and(|text| text.contains(code)), field_error);
+        assert_eq!(nodes.iter().any(|n| n["p"]["key"] == "notice" && n.to_string().contains(code)), !field_error);
+        assert_eq!(window.key_button(), label);
+        assert!(!tree.to_string().contains("fixture-api-key"));
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+        term.draw(|frame| window.terminal(&[], frame, &mut Default::default(), |_, _| {})).unwrap();
+        let text = crate::tui::buffer_text(term.backend().buffer(), false);
+        assert!(text.contains(code) && text.contains("Esc  Back"), "{text}");
+        assert!(!text.contains("fixture-api-key"));
+        assert_eq!(text.contains("Enter  Try again"), !field_error);
+    }
+}
+
 pub(crate) fn assert_safe_refusal(error: ErrorText, code: &str, secrets: &[&str]) {
     let mut app = App::offline(&["ann"]);
     app.open_sign_in(Provider::Codex);
@@ -52,7 +185,7 @@ pub(crate) fn assert_safe_refusal(error: ErrorText, code: &str, secrets: &[&str]
     send.send(Event::End(Err(error))).unwrap();
     app.poll_sign_in();
     let window = &mut app.sign_in.as_mut().unwrap().window;
-    let view = serde_json::to_string(&window.tern(&[], |_| ()).to_json()).unwrap();
+    let view = serde_json::to_string(&window.tern(&[], |_| (), true).to_json()).unwrap();
     assert!(window.act(Action::Copy).is_none());
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
     term.draw(|f| app.draw(f)).unwrap();
@@ -70,7 +203,7 @@ fn the_api_key_stays_in_the_sign_in_window_and_a_refusal_keeps_it_open() {
     let mut app = App::offline(&["ann"]);
     app.input.set("keep the draft".into());
     app.open_sign_in(Provider::Codex);
-    let tern = |app: &App| serde_json::to_string(&app.sign_in.as_ref().unwrap().window.tern(&[], |_| ()).to_json()).unwrap();
+    let tern = |app: &App| serde_json::to_string(&app.sign_in.as_ref().unwrap().window.tern(&[], |_| (), false).to_json()).unwrap();
     let view = tern(&app);
     assert!(view.contains("Sign in with ChatGPT") && view.contains("Use an API key"));
     let window = &mut app.sign_in.as_mut().unwrap().window;
@@ -114,8 +247,9 @@ fn the_api_key_and_return_address_are_labelled_readonly_fields_with_the_caret_af
     window.paste(secret.into());
     window.key(KeyEvent::from(KeyCode::Left));
     window.key(KeyEvent::from(KeyCode::Char('x')));
-    let tree = window.tern(&[], |_| ()).to_json();
-    let field = &tree["c"][0]["c"][1];
+    let tree = window.tern(&[], |_| (), false).to_json();
+    let step = &tree["c"][0]["c"][0];
+    let field = step["c"].as_array().unwrap().iter().find(|n| n["k"] == "field").unwrap();
     let input = &field["c"][0];
     assert_eq!((&field["k"], &field["p"]["label"]), (&"field".into(), &"API key".into()));
     assert_eq!((&input["p"]["text"], &input["p"]["readonly"]), (&API_MASK.into(), &true.into()));
@@ -127,8 +261,8 @@ fn the_api_key_and_return_address_are_labelled_readonly_fields_with_the_caret_af
     let mut window = Window::new(Provider::Codex, false);
     window.address = Some(("http://127.0.0.1:1455/authorize".into(), 1455));
     window.paste("http://127.0.0.1:1455/auth/callback?state=test&code=HIDDEN".into());
-    let tree = window.tern(&[], |_| ()).to_json();
-    let field = tree["c"][0]["c"].as_array().unwrap().iter().find(|n| n["k"] == "field").unwrap();
+    let tree = window.tern(&[], |_| (), false).to_json();
+    let field = tree["c"][0]["c"][0]["c"].as_array().unwrap().iter().find(|n| n["k"] == "field").unwrap();
     let (shown, _) = window.shown().unwrap();
     assert_eq!(field["p"]["label"], "Return address");
     assert_eq!((&field["c"][0]["p"]["text"], &field["c"][0]["p"]["cursor"]), (&shown.clone().into(), &shown.encode_utf16().count().into()));
@@ -142,6 +276,7 @@ fn a_terminal_field_uses_the_themes_own_text_and_page_colors() {
     key.act(Action::ApiKey);
     let mut address = Window::new(Provider::Codex, false);
     address.address = Some(("http://127.0.0.1:1455/authorize".into(), 1455));
+    address.act(Action::OtherComputer);
     for (mut window, hint, typed) in [(key, API_INPUT, "sk-fake"), (address, "Paste return address", "x")] {
         for empty in [true, false] {
             if !empty {
@@ -179,7 +314,7 @@ fn the_api_key_reports_the_limit_and_does_not_submit_truncated_input() {
     assert!(!window.can_save_key());
     window.act(Action::Submit);
     assert!(window.worker.is_none());
-    let tree = window.tern(&[], |_| ()).to_json().to_string();
+    let tree = window.tern(&[], |_| (), false).to_json().to_string();
     assert!(tree.contains(&count) && tree.contains(API_TOO_LONG));
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
     let mut selection = crate::tui::selection::Region::default();
@@ -272,14 +407,17 @@ fn first_member_signin_keeps_the_choices_and_form_near_the_center() {
             })
             .unwrap();
             let rect = cancel.unwrap();
-            assert_eq!(rect.width, " Cancel [Esc] ".len() as u16);
-            assert!((2 * rect.x + rect.width).abs_diff(width) <= 1);
+            assert_eq!(rect.width, "Esc  Back".len() as u16);
+            assert!(rect.x >= (width.saturating_sub(68) / 2) && rect.right() < width);
             let frame = crate::tui::buffer_text(term.backend().buffer(), false);
-            let label = if api_key { "Enter or paste an API key" } else { "Sign in with ChatGPT [Enter]" };
+            let buffer = term.backend().buffer();
+            let brand = (0..30).find(|&y| buffer[((width - (width - 4).min(68)) / 2, y)].symbol() == "c");
+            assert!(brand.is_some() && !frame.contains(['┌', '┐', '└', '┘']), "{width}: {frame}");
+            let label = if api_key { "Enter or paste an API key" } else { "Enter  Sign in with ChatGPT" };
             assert!(frame.contains(label), "{width}: {frame}");
             if api_key {
                 let field_width = term.backend().buffer().content.iter().filter(|cell| cell.modifier.contains(ratatui::style::Modifier::REVERSED)).count();
-                assert_eq!(field_width, usize::from((width - 6).min(super::super::setup::BRAND_TEXT_WIDTH)), "{width}: {frame}");
+                assert_eq!(field_width, usize::from((width - 4).min(68)), "{width}: {frame}");
             }
         }
     }
@@ -321,7 +459,7 @@ fn the_tunnel_and_the_time_left_fit_in_80_by_24() {
     term.draw(|f| app.draw(f)).unwrap();
     let frame = crate::tui::buffer_text(term.backend().buffer(), false);
     assert!(frame.contains("did not open") && frame.contains("ssh -L 1455:127.0.0.1:1455") && frame.contains("ends in 10 min"), "{frame}");
-    let view = serde_json::to_string(&app.sign_in.as_ref().unwrap().window.tern(&[], |_| ()).to_json()).unwrap();
+    let view = serde_json::to_string(&app.sign_in.as_ref().unwrap().window.tern(&[], |_| (), true).to_json()).unwrap();
     assert!(view.contains("This is expected") && view.contains("ssh -L 1455:127.0.0.1:1455"), "{view}");
 }
 
@@ -340,13 +478,16 @@ fn a_sign_in_refusal_shows_whole_with_what_to_do_in_80_by_24() {
     send.send(Event::End(Err(error.clone()))).unwrap();
     app.poll_sign_in();
     let window = &mut app.sign_in.as_mut().unwrap().window;
-    let view = serde_json::to_string(&window.tern(&[], |_| ()).to_json()).unwrap();
-    assert!(view.contains(error.as_str()));
+    let view = serde_json::to_string(&window.tern(&[], |_| (), true).to_json()).unwrap();
+    let notice = error.notice().unwrap();
+    assert!(view.contains(notice.title) && view.contains(notice.next) && view.contains(&notice.detail.to_string()));
+    assert!(view.contains("Sign in again") && view.contains("collab.setup.notice"));
     assert!(window.act(super::Action::Copy).is_none(), "a failed attempt no longer has a link to copy");
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
     term.draw(|f| app.draw(f)).unwrap();
     let frame = crate::tui::buffer_text(term.backend().buffer(), false);
-    assert!(frame.contains("Use an API key") && frame.contains("Start a new sign-in") && frame.contains("invalid_grant)"), "{frame}");
+    assert!(frame.contains("Use an API key") && frame.contains("Start a new sign-in") && frame.contains("invalid_grant"), "{frame}");
+    assert!(frame.contains("Enter  Sign in again") && frame.contains("Esc  Cancel"), "{frame}");
 }
 
 #[test]
@@ -358,7 +499,7 @@ fn one_window_masks_paste_and_only_a_success_wakes_both_members() {
     send.send(Event::Address(link.into(), 1455)).unwrap();
     app.poll_sign_in();
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
-    let tern = |app: &App| serde_json::to_string(&app.sign_in.as_ref().unwrap().window.tern(&[], |_| ()).to_json()).unwrap();
+    let tern = |app: &App| serde_json::to_string(&app.sign_in.as_ref().unwrap().window.tern(&[], |_| (), false).to_json()).unwrap();
     // the link's state is the attempt's: neither front end shows it,
     // Copy gives it
     term.draw(|f| app.draw(f)).unwrap();
@@ -366,8 +507,14 @@ fn one_window_masks_paste_and_only_a_success_wakes_both_members() {
     assert!(!frame.contains("LINKSTATE"), "{frame}");
     // Tern gets it only as Open's link, which Tern opens on its own
     // machine: no event comes to collab, no browser starts here
-    let tree = app.sign_in.as_ref().unwrap().window.tern(&[], |_| ()).to_json();
-    let button = &tree["c"][0]["c"][1]["c"][0]["p"];
+    let tree = app.sign_in.as_ref().unwrap().window.tern(&[], |_| (), false).to_json();
+    fn open_button(node: &serde_json::Value) -> Option<&serde_json::Value> {
+        if node["p"]["href"].is_string() {
+            return node.get("p");
+        }
+        node["c"].as_array()?.iter().find_map(open_button)
+    }
+    let button = open_button(&tree).unwrap();
     assert_eq!((&button["key"], &button["href"], &button["actions"]), (&"open".into(), &link.into(), &serde_json::json!({"click": "open"})));
     assert_eq!(tern(&app).matches("LINKSTATE").count(), 1);
     // the terminal opens it here, and says so when no browser opened
@@ -378,7 +525,7 @@ fn one_window_masks_paste_and_only_a_success_wakes_both_members() {
     assert!(window.poll().is_none() && window.unopened);
     term.draw(|f| app.draw(f)).unwrap();
     assert!(crate::tui::buffer_text(term.backend().buffer(), false).contains("did not open on this computer"));
-    assert!(!frame.contains("[Enter]"), "{frame}");
+    assert!(!frame.contains("Enter  Submit"), "{frame}");
     assert_eq!(app.sign_in.as_mut().unwrap().window.act(Action::Copy), Some(link));
     let return_address = "http://127.0.0.1:1455/auth/callback?state=test&code=HIDDEN";
     app.handle(Ev::Paste(return_address.into()));
@@ -390,7 +537,7 @@ fn one_window_masks_paste_and_only_a_success_wakes_both_members() {
     assert!(frame.contains("http://127.0.0.1:1455/auth/callback?••••••••") && frame.contains(&count) && !frame.contains("state=test"), "{frame}");
     assert!(!tern(&app).contains("HIDDEN") && !tern(&app).contains("state=test"));
     // the terminal says which key sends it
-    assert!(frame.contains("Submit return address [Enter]"), "{frame}");
+    assert!(frame.contains("Enter  Submit return address"), "{frame}");
     app.key(KeyEvent::from(KeyCode::Enter));
     assert_eq!(returned.try_recv().unwrap(), return_address);
     send.send(Event::Invalid(BadAddress::Attempt)).unwrap();
@@ -452,8 +599,11 @@ fn frame_changes_on_worker_progress_input_and_timer() {
 
     window.end = Instant::now() + Duration::from_secs(125);
     let address = window.frame_key();
-    window.paste("not an address".into());
+    window.act(Action::OtherComputer);
     assert_ne!(window.frame_key(), address);
+    let other_computer = window.frame_key();
+    window.paste("not an address".into());
+    assert_ne!(window.frame_key(), other_computer);
     let pasted = window.frame_key();
     window.end -= Duration::from_secs(60);
     assert_eq!(window.frame_key(), (pasted.0, Some(2)));
