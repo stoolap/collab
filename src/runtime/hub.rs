@@ -124,7 +124,7 @@ pub struct Hub {
     pub(crate) personal_mcp: Arc<super::forward::State>,
     pub(crate) askpass: Arc<super::askpass::Askpass>,
     /// The long runs of the members' shells.
-    pub(crate) runs: Arc<super::runs::Runs>,
+    pub runs: Arc<super::runs::Runs>,
     pub(crate) pairing: super::pairing::Asks,
     auto_effort: auto_effort::State,
 }

@@ -4,7 +4,8 @@
 //! it cannot tell collab, it only runs the real program.
 
 use std::ffi::{OsStr, OsString};
-use std::io::{IsTerminal, Write};
+use std::io::{IsTerminal, Read, Write};
+use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
@@ -23,6 +24,8 @@ use readers::{Build, CargoTest, Counter, GoPackages, GoTests};
 
 /// The least time between two progress lines.
 const EVERY: Duration = Duration::from_millis(100);
+/// The longest time for collab to read a CI call. The call does not wait.
+const WAIT: Duration = Duration::from_secs(2);
 
 /// The tool this process was started as.
 pub fn tool(program: Option<&OsStr>) -> Option<&'static str> {
@@ -45,11 +48,15 @@ pub fn run(tool: &'static str) -> ExitCode {
         cmd.arg0(&name).args(&args);
         cmd
     };
-    if let Some((run, stream)) = tell(tool, &args)
-        && !run.is_ci()
-    {
-        // Returns only when the program could not start this way.
-        watch(command().env(INSIDE, "1"), counter(run, &args), stream);
+    match report_of(tool, &args) {
+        Some((socket, report)) if report.run.is_ci() => proc::apart(|| tell_and_wait(&socket, &report)),
+        Some((socket, report)) => {
+            if let Some(stream) = tell(&socket, &report) {
+                // Returns only when the program could not start this way.
+                watch(command().env(INSIDE, "1"), counter(report.run, &args), stream);
+            }
+        }
+        None => {}
     }
     let error = proc::exec(&mut command());
     eprintln!("{tool}: {error}");
@@ -97,9 +104,9 @@ fn watch(cmd: &mut Command, counter: Option<NewCounter>, stream: UnixStream) {
     relay::run(cmd, reader, || _ = sender.join());
 }
 
-/// Tells collab of the run that `args` start; none when it is not a run to
-/// watch or collab does not answer.
-fn tell(tool: &str, args: &[OsString]) -> Option<(What, UnixStream)> {
+/// The group's socket and the run that `args` start; none when it is not a
+/// run to watch.
+fn report_of(tool: &str, args: &[OsString]) -> Option<(String, Report)> {
     let var = |name| std::env::var(name).ok().filter(|value| !value.is_empty());
     if var(INSIDE).is_some() || var(WATCH).is_some_and(|watch| watch == "0") {
         return None;
@@ -117,11 +124,27 @@ fn tell(tool: &str, args: &[OsString]) -> Option<(What, UnixStream)> {
     }
     report.member = member;
     report.out = relay::target(libc::STDOUT_FILENO).filter(|(_, file)| *file).map(|(id, _)| id);
-    let mut stream = ipc::connect_now(Path::new(&socket)).ok()?;
+    Some((socket, report))
+}
+
+/// None when collab does not answer.
+fn tell(socket: &str, report: &Report) -> Option<UnixStream> {
+    let mut stream = ipc::connect_now(Path::new(socket)).ok()?;
     stream.set_nonblocking(true).ok()?;
-    let line = format!("{HELLO}{}\n", serde_json::to_string(&report).ok()?);
+    let line = format!("{HELLO}{}\n", serde_json::to_string(report).ok()?);
     // The buffer of a new socket has room for the whole line.
-    (stream.write(line.as_bytes()).ok()? == line.len()).then_some((report.run, stream))
+    (stream.write(line.as_bytes()).ok()? == line.len()).then_some(stream)
+}
+
+/// collab reads the session and the folder from the process that connects,
+/// and a short `gh` call can end before that. So this one connects in its
+/// place, and lives until collab has closed the connection.
+fn tell_and_wait(socket: &str, report: &Report) {
+    let Some(mut stream) = tell(socket, report) else { return };
+    let _ = stream.shutdown(Shutdown::Write);
+    if stream.set_nonblocking(false).is_ok() && stream.set_read_timeout(Some(WAIT)).is_ok() {
+        let _ = stream.read(&mut [0]);
+    }
 }
 
 /// Sends the newest progress, at most one line in `EVERY`, and the last one

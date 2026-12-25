@@ -35,6 +35,30 @@ pub fn exec(cmd: &mut Command) -> io::Error {
     cmd.exec()
 }
 
+/// Does `work` in a process of its own and does not wait for it. That one has
+/// this one's session and folder, but none of its open files and no parent
+/// here. Call it from a process with one thread; `work` must not panic.
+#[cfg(unix)]
+pub(crate) fn apart(work: impl FnOnce()) {
+    // SAFETY: this process has one thread, so a child can run on. Each child
+    // ends with _exit, without the parent's exit work.
+    unsafe {
+        let between = libc::fork();
+        if between == 0 {
+            if libc::fork() == 0 {
+                // A pipe that stays open here would hold up its reader.
+                let null = libc::open(c"/dev/null".as_ptr(), libc::O_RDWR);
+                if (0..=2).all(|fd| libc::dup2(null, fd) == fd) {
+                    (3..1024).for_each(|fd| _ = libc::close(fd));
+                    work();
+                }
+            }
+            libc::_exit(0);
+        }
+        while between > 0 && libc::waitpid(between, std::ptr::null_mut(), 0) < 0 && io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {}
+    }
+}
+
 /// Set or clear close-on-exec without changing other descriptor flags.
 #[cfg(unix)]
 pub(crate) fn cloexec(fd: i32, on: bool) -> io::Result<()> {

@@ -5,9 +5,10 @@
 //! runs the real program (`cli::watched`). Here are the lines it sends and
 //! the runs that the group keeps in memory.
 //!
-//! The first line is `collab-run ` and a `Report`. A `gh` call ends the
-//! connection there. The others keep it open for the run: each next line is
-//! a `Progress`, and the close is the end of the run. collab answers nothing.
+//! The first line is `collab-run ` and a `Report`. For a `gh` call the
+//! connection ends there: a process beside `gh` makes it and waits for the
+//! close. The others keep it open for the run: each next line is a
+//! `Progress`, and the close is the end of the run. collab answers nothing.
 //! No line has text of the output or an argument other than those the
 //! `Report` names.
 
@@ -352,7 +353,7 @@ pub(crate) fn serve(hub: &Hub, request: &[u8], mut reader: impl BufRead, stream:
         return refused("not a member");
     }
     let ci = report.run.is_ci();
-    // A short `gh` call can have ended.
+    // The process that connected, or the shell of its call, can have ended.
     let Some(run) = ipc::peer_pid(stream).and_then(|peer| Run::of(report, peer)) else { return Ok(()) };
     let runs: Arc<Runs> = hub.runs.clone();
     let Some(id) = runs.keep(run) else { return refused("too many runs") };

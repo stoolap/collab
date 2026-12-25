@@ -139,6 +139,23 @@ fn a_run_knows_its_shell_s_output_and_folder_and_a_ci_run_ends_with_the_shell() 
 }
 
 #[test]
+fn a_process_that_lives_after_its_shell_keeps_no_ci_run() {
+    let mut cmd = std::process::Command::new("/bin/sh");
+    cmd.args(["-c", "sleep 60 >/dev/null 2>&1 & echo $!; read -r _"]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped());
+    let mut shell = proc::spawn_group(&mut cmd).unwrap();
+    let mut left = String::new();
+    io::BufReader::new(shell.stdout.take().unwrap()).read_line(&mut left).unwrap();
+    let left = left.trim().parse().unwrap();
+    let kept = || Run::of(report(What::GhRunView, Some(7)), left);
+    assert_eq!(kept().unwrap().session, shell.id());
+    drop(shell.stdin.take());
+    shell.wait().unwrap();
+    assert_eq!(proc::session_of(left), Some(shell.id()));
+    assert_eq!(kept(), None);
+    end(shell);
+}
+
+#[test]
 fn a_label_has_the_tool_and_the_checked_fields_only() {
     let label = |report| Run::of(report, std::process::id()).unwrap().label();
     assert_eq!(label(report(What::CargoNextest, None)), "cargo nextest run");

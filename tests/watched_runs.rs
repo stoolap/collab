@@ -13,7 +13,9 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
 use collab::harness::native::shell;
+use collab::platform::{ipc, paths::Paths, proc};
 use collab::runtime::runs::{DIR, INSIDE, SOCKET, WATCH};
+use collab::runtime::server;
 
 const WAIT: Duration = Duration::from_secs(10);
 /// Nextest's lines for the first tests of four.
@@ -264,6 +266,91 @@ fn gh_takes_the_place_of_the_link_and_keeps_no_connection() {
     child.stdout.take().unwrap().read_to_string(&mut out).unwrap();
     assert_eq!(out.trim(), child.id().to_string());
     assert!(child.wait().unwrap().success());
+}
+
+#[test]
+fn collab_can_still_read_the_caller_of_a_gh_call_that_has_ended() {
+    let trial = Trial::new("echo ok");
+    let listener = UnixListener::bind(trial.at("sock")).unwrap();
+    let mut cmd = trial.shell("gh run view 5 | cat; gh run view 6 > out; touch over; hold() { while ! [ -e go ]; do sleep 0.02; done; }; hold", true);
+    let mut child = proc::spawn_group(cmd.stdout(Stdio::piped())).unwrap();
+    // Neither gh nor the reader of its pipe waits for collab, which reads now.
+    until("the calls must end", || trial.at("work/over").exists());
+    for number in [5, 6] {
+        let (stream, _) = listener.accept().unwrap();
+        let peer = ipc::peer_pid(&stream).unwrap();
+        assert_eq!(proc::session_of(peer), Some(child.id()));
+        #[cfg(target_os = "linux")]
+        assert_eq!(std::fs::read_link(format!("/proc/{peer}/cwd")).unwrap(), trial.at("work").canonicalize().unwrap());
+        let mut line = String::new();
+        BufReader::new(&stream).read_line(&mut line).unwrap();
+        assert!(line.contains(&format!(r#""number":{number}"#)), "{line}");
+        assert!(lives(peer as i32));
+        drop(stream);
+        until("it must end with the connection", || !lives(peer as i32));
+    }
+    std::fs::write(trial.at("work/go"), "").unwrap();
+    let mut out = String::new();
+    child.stdout.take().unwrap().read_to_string(&mut out).unwrap();
+    assert_eq!(out, "ok\n");
+    child.wait().unwrap();
+    proc::ended(child.id());
+}
+
+#[test]
+fn a_collab_that_does_not_read_a_gh_call_leaves_no_process_behind() {
+    let trial = Trial::new("exec sleep 60");
+    let listener = UnixListener::bind(trial.at("sock")).unwrap();
+    let mut gh = trial.shell("exec gh run watch 51", true).spawn().unwrap();
+    let (stream, _) = listener.accept().unwrap();
+    let peer = ipc::peer_pid(&stream).unwrap() as i32;
+    let start = Instant::now();
+    assert!(lives(peer));
+    until("it must end by itself", || !lives(peer));
+    assert!(start.elapsed() < Duration::from_secs(4), "{:?}", start.elapsed());
+    // gh waits for no child that it did not start.
+    let all = Command::new("ps").args(["-A", "-o", "ppid="]).output().unwrap();
+    assert!(gh.try_wait().unwrap().is_none());
+    assert!(!String::from_utf8(all.stdout).unwrap().lines().any(|parent| parent.trim() == gh.id().to_string()));
+    gh.kill().unwrap();
+    gh.wait().unwrap();
+}
+
+#[test]
+fn a_poll_of_a_gh_that_ends_at_once_is_kept_until_its_loop_ends() {
+    let trial = Trial::new(r#"[ "$2" = list ] && echo 7 || echo in_progress"#);
+    let paths = Paths::new(trial.at("work"), trial.at("sock"));
+    let (hub, server) = server::start(&paths).unwrap();
+    hub.set_roster(vec!["ann".into()]);
+    let until_runs = |what: &str, count| until(what, || hub.runs.list().len() == count);
+    let hold = "touch \"$F.polled\"; while ! [ -e \"$F.go\" ]; do sleep 0.02; done";
+    let forms = [
+        format!("gh run view $(gh run list --limit 1) | grep o | cut -c1-4 | head -n 2; {hold}"),
+        format!("cargo --version; gh run view 7 >/dev/null 2>&1; {hold}"),
+        format!("cargo --version; N=7; gh run view $N; {hold}"),
+        format!("seen=$(echo x); cd . && {{ cargo --version; gh run view $(gh run list) | head -n 2; {hold}; }}"),
+        format!("seen=$(echo x); gh run view 7; {hold}"),
+        format!("N=7; gh run view $N | grep o | cut -c1-4; {hold}"),
+    ];
+    for (i, form) in forms.iter().enumerate() {
+        let (polled, go) = (trial.at(&format!("{i}.polled")), trial.at(&format!("{i}.go")));
+        let mut cmd = trial.shell(form, true);
+        let mut child = proc::spawn_group(cmd.env("F", trial.at(&i.to_string())).stdout(Stdio::null()).stderr(Stdio::null())).unwrap();
+        until("the poll must end", || polled.exists());
+        until_runs(form, 1);
+        assert_eq!((hub.runs.list()[0].session, hub.runs.list()[0].report.number), (child.id(), Some(7)), "{form}");
+        std::fs::write(go, "").unwrap();
+        child.wait().unwrap();
+        proc::ended(child.id());
+        until_runs("the end of the loop ends its row", 0);
+    }
+    // One short call leaves nothing, also when collab reads it late.
+    let mut child = proc::spawn_group(trial.shell("gh run view 7", true).stdout(Stdio::null())).unwrap();
+    assert!(child.wait().unwrap().success());
+    proc::ended(child.id());
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(hub.runs.list(), []);
+    server.close().unwrap();
 }
 
 /// The process that the shell started is the real program itself.
