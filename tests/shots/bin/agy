@@ -1,0 +1,15 @@
+#!/bin/sh
+# A stand-in for agy, so no shot reaches an installed agy or its account.
+# It answers what collab asks outside a member, from the tests' fixtures:
+# the model list, the sign-in status and the weekly quota. No member runs
+# on it, and `agy login` opens no browser.
+fixtures=$(cd "$(dirname "$0")/../../fixtures" && pwd) || exit 1
+case "$*" in
+  models) cat "$fixtures/agy-models.tsv" ;;
+  "usage --json") cat "$fixtures/agy-usage.json" ;;
+  "login --status") ;;
+  --version) echo 1.2.3 ;;
+  *)
+    echo "agy: the shots have no answer for: $*" >&2
+    exit 64 ;;
+esac
