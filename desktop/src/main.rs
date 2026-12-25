@@ -38,7 +38,7 @@ fn main() -> tauri::Result<()> {
     let mut args = std::env::args_os();
     if askpass::is_helper(args.next().as_deref()) {
         let prompt = args.next().unwrap_or_default();
-        let answered = askpass::helper(&prompt.to_string_lossy(), true);
+        let answered = askpass::helper(&prompt.to_string_lossy());
         std::process::exit(i32::from(answered != std::process::ExitCode::SUCCESS));
     }
     #[cfg(windows)]

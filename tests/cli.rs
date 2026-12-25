@@ -54,20 +54,22 @@ fn the_password_helper_prints_the_answer_only_or_says_why_it_has_none() {
     let (helper, socket) = (dir.path().join("collab-askpass"), dir.path().join("sock"));
     std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_collab"), &helper).unwrap();
     let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
-    let ask = || {
-        let out = Command::new(&helper).arg("[sudo] password:").env("COLLAB_ASKPASS_SOCKET", &socket).env_remove("SSH_ASKPASS_PROMPT").output().unwrap();
+    // An empty hint is as none.
+    let ask = |hint: &str| {
+        let out = Command::new(&helper).arg("[sudo] password:").env("COLLAB_ASKPASS_SOCKET", &socket).env("SSH_ASKPASS_PROMPT", hint).output().unwrap();
         (out.status.success(), String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap())
     };
     // The replies of a collab that knows the request, of one that refuses it, and of an older one.
-    for (reply, want) in [
-        ("answer\nfake pass", (true, "fake pass\n", "")),
-        ("error: No password was given in Collab.", (false, "", "No password was given in Collab.")),
-        ("", (false, "", "Restart Collab")),
+    for (hint, reply, want) in [
+        ("", "answer\nfake pass", (true, "fake pass\n", "")),
+        ("confirm", "answer\nyes", (true, "yes\n", "")),
+        ("", "error: No password was given in Collab.", (false, "", "No password was given in Collab.")),
+        ("", "", (false, "", "Restart Collab")),
     ] {
         let (ok, out, err) = std::thread::scope(|scope| {
-            let got = scope.spawn(ask);
+            let got = scope.spawn(|| ask(hint));
             let (mut stream, _) = listener.accept().unwrap();
-            let expected = "collab-askpass 16\n[sudo] password:";
+            let expected = if hint.is_empty() { "collab-askpass 16\n[sudo] password:" } else { "collab-askpass 16 confirm\n[sudo] password:" };
             let mut request = vec![0; expected.len()];
             stream.read_exact(&mut request).unwrap();
             assert_eq!(String::from_utf8(request).unwrap(), expected);
@@ -78,8 +80,12 @@ fn the_password_helper_prints_the_answer_only_or_says_why_it_has_none() {
         assert_eq!((ok, out.as_str()), (want.0, want.1), "{err}");
         assert!(err.contains(want.2) && err.is_empty() == ok, "{err}");
     }
+    // With another hint ssh only tells something: nothing asks.
+    listener.set_nonblocking(true).unwrap();
+    assert_eq!(ask("none"), (false, String::new(), String::new()));
+    assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
     drop(listener);
-    assert!(!ask().0);
+    assert!(!ask("").0);
 }
 
 #[test]

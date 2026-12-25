@@ -1,6 +1,6 @@
-//! The window that asks the person for a password a program of their `$`
-//! command needs. Questions wait in line. The answer leaves the window only
-//! for the program that asked (`runtime::askpass`).
+//! The window that asks the person for a password, or for a yes or a no, that
+//! a program of their `$` command needs. Questions wait in line. The answer
+//! leaves the window only for the program that asked (`runtime::askpass`).
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -9,7 +9,7 @@ use super::App;
 use super::key::{KeyCode, KeyEvent};
 use super::prompt::typed;
 use crate::platform::proc::Caller;
-use crate::runtime::askpass::Question;
+use crate::runtime::askpass::{Kind, Question};
 
 const WAIT: Duration = Duration::from_secs(300);
 /// Enter does nothing this long after a question shows: it can be meant for
@@ -17,9 +17,26 @@ const WAIT: Duration = Duration::from_secs(300);
 const GUARD: Duration = Duration::from_millis(500);
 const MAX_ANSWER: usize = 1000;
 const MASK: &str = "••••••••";
-pub(crate) const TITLE: &str = "Password for your command";
-pub(crate) const INPUT: &str = "Type or paste the password";
-pub(crate) const HIDDEN: &str = "What you type stays hidden. It goes only to this program.";
+const HIDDEN: &str = "What you type stays hidden. It goes only to this program.";
+const PASSWORD: Words = Words {
+    title: "Password for your command",
+    field: "Password",
+    input: "Type or paste the password",
+    foot: HIDDEN,
+    send: "Send password",
+    timeout: "No password was given in 5 minutes, so Collab stopped the command.",
+    cancelled: "You gave no password, so Collab stopped the command.",
+};
+const HOST_KEY: Words = Words {
+    title: "Question from your command",
+    field: "Answer",
+    input: "Type yes or no",
+    foot: HIDDEN,
+    send: "Send answer",
+    timeout: "No answer was given in 5 minutes, so Collab stopped the command.",
+    cancelled: "You gave no answer, so Collab stopped the command.",
+};
+const CONFIRM: Words = Words { foot: "What you type is visible. It goes only to this program.", ..HOST_KEY };
 const RECORDING: &str = "A `$` command asked for a password. This session records input, so Collab did not ask you. Open a session without TSP recording.";
 /// The Tern id of the window's field.
 pub(super) const FIELD_ID: &str = "layer.askpass.body.field.input";
@@ -30,11 +47,31 @@ pub(crate) enum Action {
     Cancel,
 }
 
+/// What the window and its notices say for one kind of question.
+pub(crate) struct Words {
+    pub title: &'static str,
+    pub field: &'static str,
+    pub input: &'static str,
+    pub foot: &'static str,
+    pub send: &'static str,
+    timeout: &'static str,
+    cancelled: &'static str,
+}
+
 struct Waiting {
     question: Question,
     command: String,
-    /// This command asked before: the last answer may have been wrong.
-    again: bool,
+    kind: Kind,
+}
+
+impl Waiting {
+    fn words(&self) -> &'static Words {
+        match self.kind {
+            Kind::Confirm => &CONFIRM,
+            Kind::HostKey => &HOST_KEY,
+            Kind::Password => &PASSWORD,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -43,7 +80,7 @@ pub(crate) struct State {
     /// When the first question showed.
     shown: Option<Instant>,
     input: String,
-    /// The commands that got an answer.
+    /// The commands whose last answer was a password.
     answered: Vec<u32>,
 }
 
@@ -54,8 +91,12 @@ pub(crate) struct View<'a> {
     pub prompt: &'a str,
     pub note: Option<&'static str>,
     pub more: Option<String>,
-    /// The mask, and the count of characters typed.
-    pub typed: Option<(&'static str, String)>,
+    pub words: &'static Words,
+    /// The mask and the count of characters typed. For ssh's yes or no, the
+    /// text itself.
+    pub typed: Option<(&'a str, Option<String>)>,
+    /// What is typed can go to the program.
+    pub ready: bool,
 }
 
 impl App {
@@ -70,8 +111,8 @@ impl App {
         }
         // A stopped command stays in `shells` until its end event comes.
         if self.shells.contains(&question.shell) && !self.commands.stopped.contains(&format!("$ {}", question.shell)) {
-            let again = self.askpass.answered.contains(&question.shell);
-            self.askpass.line.push_back(Waiting { question, command, again });
+            let kind = question.kind();
+            self.askpass.line.push_back(Waiting { question, command, kind });
         }
     }
 
@@ -82,7 +123,7 @@ impl App {
             return;
         }
         if self.askpass.shown.get_or_insert_with(Instant::now).elapsed() >= WAIT {
-            self.askpass_stop("No password was given in 5 minutes, so Collab stopped the command.");
+            self.askpass_stop(|words| words.timeout);
         }
     }
 
@@ -98,21 +139,28 @@ impl App {
 
     pub(super) fn askpass_action(&mut self, action: Action) {
         match action {
-            Action::Send if !self.askpass.input.is_empty() => {
-                let answer = std::mem::take(&mut self.askpass.input);
+            Action::Send if self.askpass.ready() => {
+                let mut answer = std::mem::take(&mut self.askpass.input);
                 self.askpass.next();
                 if let Some(first) = self.askpass.line.pop_front() {
-                    self.askpass.answered.push(first.question.shell);
+                    let (shell, kind) = (first.question.shell, first.kind);
+                    if kind == Kind::Confirm {
+                        answer = answer.trim().to_ascii_lowercase();
+                    }
+                    self.askpass.answered.retain(|&pid| pid != shell);
+                    if kind == Kind::Password {
+                        self.askpass.answered.push(shell);
+                    }
                     let _ = first.question.answer.send(answer);
                 }
             }
             Action::Send => {}
-            Action::Cancel => self.askpass_stop("You gave no password, so Collab stopped the command."),
+            Action::Cancel => self.askpass_stop(|words| words.cancelled),
         }
     }
 
-    fn askpass_stop(&mut self, why: &str) {
-        let Some(shell) = self.askpass.line.front().map(|first| first.question.shell) else { return };
+    fn askpass_stop(&mut self, why: fn(&Words) -> &'static str) {
+        let Some((shell, why)) = self.askpass.line.front().map(|first| (first.question.shell, why(first.words()))) else { return };
         self.info(why.into());
         self.stop_shell_group(&[shell]);
     }
@@ -129,7 +177,12 @@ impl App {
 
     pub(super) fn askpass_paste(&mut self, text: &str) {
         // A copied line's end is not part of the password.
-        self.askpass.push(text.trim_end_matches(['\r', '\n']));
+        let text = text.trim_end_matches(['\r', '\n']);
+        // Text that shows is one plain line.
+        let shows = self.askpass.line.front().is_some_and(|first| first.kind == Kind::Confirm);
+        if !(shows && text.contains(char::is_control)) {
+            self.askpass.push(text);
+        }
     }
 
     #[cfg(all(test, unix))]
@@ -144,13 +197,23 @@ impl App {
         }
         let first = self.askpass.line.front()?;
         let more = self.askpass.line.len() - 1;
+        let wants = if self.askpass.line.iter().skip(1).all(|w| w.kind == Kind::Password) { "a password" } else { "an answer" };
+        let input = self.askpass.input.as_str();
+        // The questions before this one are answered by now, also those it
+        // waited behind.
+        let again = first.kind == Kind::Password && self.askpass.answered.contains(&first.question.shell);
         Some(View {
             command: &first.command,
             caller: caller(first.question.caller.as_ref()),
             prompt: &first.question.prompt,
-            note: first.again.then_some("The command asks again. The last password may have been wrong."),
-            more: (more > 0).then(|| format!("{more} more {} for a password.", if more == 1 { "program waits" } else { "programs wait" })),
-            typed: (!self.askpass.input.is_empty()).then(|| (MASK, format!("{} characters", self.askpass.input.chars().count()))),
+            note: again.then_some("The command asks again. The last password may have been wrong."),
+            more: (more > 0).then(|| format!("{more} more {} for {wants}.", if more == 1 { "program waits" } else { "programs wait" })),
+            words: first.words(),
+            typed: (!input.is_empty()).then(|| match first.kind {
+                Kind::Confirm => (input, None),
+                Kind::HostKey | Kind::Password => (MASK, Some(format!("{} characters", input.chars().count()))),
+            }),
+            ready: self.askpass.ready(),
         })
     }
 
@@ -158,9 +221,12 @@ impl App {
         use tern_sdk::ui;
         let view = self.askpass_view()?;
         let muted = |text: String| ui::text(ui::span(text).style(ui::Token::Muted));
-        let mut field = ui::input().key("input").readonly(true).mono(true).placeholder(INPUT);
-        if let Some((mask, count)) = &view.typed {
-            field = field.cursor(mask.encode_utf16().count()).text(*mask).suffix(count.clone());
+        let mut field = ui::input().key("input").readonly(true).mono(true).placeholder(view.words.input);
+        if let Some((text, count)) = &view.typed {
+            field = field.cursor(text.encode_utf16().count()).text(*text);
+            if let Some(count) = count {
+                field = field.suffix(count.clone());
+            }
         }
         let mut body = ui::col()
             .key("body")
@@ -173,16 +239,16 @@ impl App {
             body = body.child(ui::text(ui::span(note).style(ui::Token::Error)).key("note"));
         }
         body = body
-            .child(ui::field("Password").key("field").role("collab.signin.field").child(field))
-            .child(muted(HIDDEN.into()).key("hidden"))
-            .child(ui::button("Send password").key("send").disabled(view.typed.is_none()).keys(["enter"]).on_click(msg(Action::Send)));
+            .child(ui::field(view.words.field).key("field").role("collab.signin.field").child(field))
+            .child(muted(view.words.foot.into()).key("hidden"))
+            .child(ui::button(view.words.send).key("send").disabled(!view.ready).keys(["enter"]).on_click(msg(Action::Send)));
         if let Some(more) = view.more {
             body = body.child(muted(more).key("more"));
         }
         Some(
             ui::overlay()
                 .key("askpass")
-                .head(TITLE)
+                .head(view.words.title)
                 .size(ui::OverlaySize::Md)
                 .modal(true)
                 .on_action("close", msg(Action::Cancel))
@@ -198,6 +264,15 @@ impl State {
     fn next(&mut self) {
         self.input = String::new();
         self.shown = None;
+    }
+
+    /// ssh takes an empty answer as a yes, so its yes or no goes only when the
+    /// person typed one of them.
+    fn ready(&self) -> bool {
+        self.line.front().is_some_and(|first| match first.kind {
+            Kind::Confirm => ["yes", "no"].iter().any(|word| self.input.trim().eq_ignore_ascii_case(word)),
+            Kind::HostKey | Kind::Password => !self.input.is_empty(),
+        })
     }
 
     fn push(&mut self, text: &str) {

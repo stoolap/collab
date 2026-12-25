@@ -51,9 +51,34 @@ pub struct Question {
     pub caller: Option<Caller>,
     /// The program's own text, with no control character.
     pub prompt: String,
-    /// ssh wants only a yes or a no. Only the desktop's helper says so.
+    /// ssh said that it wants only a yes or a no.
     pub confirm: bool,
     pub answer: mpsc::Sender<String>,
+}
+
+/// What a question wants, as far as collab can tell.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Kind {
+    /// ssh's hint says a yes or a no.
+    Confirm,
+    /// ssh's question about an unknown host's key, which comes with no hint.
+    /// Only its text says so: what the person types stays hidden.
+    HostKey,
+    Password,
+}
+
+impl Question {
+    pub fn kind(&self) -> Kind {
+        // The fixed texts of OpenSSH's sshconnect.c.
+        let asks =
+            self.prompt.starts_with("The authenticity of host '") && ["(yes/no/[fingerprint])?", "(yes/no)?"].iter().any(|end| self.prompt.ends_with(end));
+        let again = ["Please type 'yes' or 'no':", "Please type 'yes', 'no' or the fingerprint:"].contains(&self.prompt.as_str());
+        match self.confirm {
+            true => Kind::Confirm,
+            false if asks || again => Kind::HostKey,
+            false => Kind::Password,
+        }
+    }
 }
 
 type Ask = Arc<dyn Fn(Question) + Send + Sync>;
@@ -204,13 +229,12 @@ pub fn is_helper(program: Option<&std::ffi::OsStr>) -> bool {
     program.is_some_and(|program| Path::new(program).file_name().is_some_and(|name| name == HELPER))
 }
 
-/// The helper: the prompt is its argument, the answer its output. `confirms`
-/// when its collab can ask for a yes or a no.
-pub fn helper(prompt: &str, confirms: bool) -> ExitCode {
+/// The helper: the prompt is its argument, the answer its output.
+pub fn helper(prompt: &str) -> ExitCode {
     let hint = std::env::var_os("SSH_ASKPASS_PROMPT").filter(|hint| !hint.is_empty());
     let confirm = hint.as_ref().is_some_and(|hint| hint == CONFIRM);
     // With another hint, ssh only tells something and reads no answer.
-    if hint.is_some() && !(confirms && confirm) {
+    if hint.is_some() && !confirm {
         return ExitCode::FAILURE;
     }
     let answer = match std::env::var_os(SOCKET) {

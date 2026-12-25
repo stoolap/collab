@@ -8,16 +8,26 @@ use crate::tui::TerminalApp;
 
 const PROGRAM: &str = "app::askpass::tests::fake_program";
 
-/// A program of a `$` command, as sudo: it asks up to ASK times until the
-/// answer is "right", and says what it got only as right, wrong or none.
+const HOST: &str =
+    "The authenticity of host 'kite.example (192.0.2.7)' can't be established.\nAre you sure you want to continue connecting (yes/no/[fingerprint])? ";
+
+/// A program of a `$` command, as sudo or ssh: it asks each question of ASK
+/// (`p` a password, `c` with ssh's hint, `h` about a host key) until the
+/// answer is "right", and says what it got only as right, yes, wrong or none.
 #[test]
 #[ignore = "started by the tests below"]
 fn fake_program() {
-    let Some(times) = std::env::var("ASK").ok().and_then(|n| n.parse::<u32>().ok()) else { return };
+    let Ok(questions) = std::env::var("ASK") else { return };
     let socket = std::env::var_os("COLLAB_ASKPASS_SOCKET").unwrap();
-    for _ in 0..times {
-        match askpass::request(std::path::Path::new(&socket), "[fake] password:", false) {
+    for question in questions.chars() {
+        let (prompt, confirm) = match question {
+            'c' => ("Add key kite to agent?", true),
+            'h' => (HOST, false),
+            _ => ("[fake] password:", false),
+        };
+        match askpass::request(std::path::Path::new(&socket), prompt, confirm) {
             Ok(answer) if answer == b"right" => return println!("got right"),
+            Ok(answer) if answer == b"yes" => println!("got yes"),
             Ok(_) => println!("got wrong"),
             Err(e) => return println!("got none: {e}"),
         }
@@ -51,8 +61,12 @@ impl Group {
         Self { app, events }
     }
 
-    fn run(&mut self, times: u32) -> String {
-        let line = format!("ASK={times} '{}' --exact {PROGRAM} --ignored --nocapture", std::env::current_exe().unwrap().display());
+    fn run(&mut self, times: usize) -> String {
+        self.run_asking(&"p".repeat(times))
+    }
+
+    fn run_asking(&mut self, questions: &str) -> String {
+        let line = format!("ASK={questions} '{}' --exact {PROGRAM} --ignored --nocapture", std::env::current_exe().unwrap().display());
         self.app.shell(&line);
         line
     }
@@ -90,6 +104,11 @@ impl Group {
     /// The card's whole text, and every entry's: no password is in one.
     fn card(&self) -> String {
         self.app.entries.iter().map(|e| format!("{}\n{}\n", e.text, e.detail)).collect()
+    }
+
+    /// The window as the Web and Tern get it.
+    fn web(&self) -> String {
+        serde_json::to_string(&self.app.askpass_tern(|_| ()).unwrap().to_json()).unwrap()
     }
 
     fn screen(&self) -> String {
@@ -160,19 +179,85 @@ fn cancel_stop_and_the_time_limit_end_the_question_and_the_command() {
             g.app.poll_askpass();
         },
     ];
-    for end in cases {
-        group.app.entries.clear();
-        group.run(3);
-        group.until_asked(1);
-        for c in "typed-pass".chars() {
-            group.press(KeyCode::Char(c));
+    for (ix, end) in cases.into_iter().enumerate() {
+        for (question, noun) in [("ppp", "password"), ("ccc", "answer"), ("hhh", "answer")] {
+            group.app.entries.clear();
+            group.run_asking(question);
+            group.until_asked(1);
+            for c in "typed-pass".chars() {
+                group.press(KeyCode::Char(c));
+            }
+            end(&mut group);
+            assert!(!group.app.askpass_shown() && group.app.askpass.input.is_empty());
+            group.until_ended();
+            let card = group.card();
+            assert!(card.contains("stopped") && !card.contains("got wrong") && !card.contains("typed-pass"), "{card}");
+            let notice = [format!("You gave no {noun}, so"), String::new(), format!("No {noun} was given in 5 minutes, so")];
+            assert!(card.contains(&notice[ix]), "{card}");
         }
-        end(&mut group);
-        assert!(!group.app.askpass_shown() && group.app.askpass.input.is_empty());
-        group.until_ended();
-        let card = group.card();
-        assert!(card.contains("stopped") && !card.contains("got wrong") && !card.contains("typed-pass"), "{card}");
     }
+}
+
+#[test]
+fn ssh_s_yes_or_no_shows_and_only_a_yes_or_a_no_goes() {
+    let mut group = Group::new();
+    group.run_asking("cp");
+    group.until_asked(1);
+    for text in ["", "maybe"] {
+        group.answer(text);
+        assert!(group.app.askpass_shown() && !group.app.askpass_view().unwrap().ready, "{text}");
+    }
+    let screen = group.screen();
+    assert!(screen.contains("Question from your command") && screen.contains(" maybe ") && screen.contains("What you type is visible."), "{screen}");
+    assert!(!screen.contains("Send answer") && !screen.to_lowercase().contains("password"), "{screen}");
+    assert!(group.web().contains(r#""maybe""#));
+    for _ in "maybe".chars() {
+        group.press(KeyCode::Backspace);
+    }
+    // Text of two lines is no answer.
+    group.app.handle(Ev::Paste("yes\nno".into()));
+    assert!(group.app.askpass.input.is_empty());
+    for c in " Yes ".chars() {
+        group.press(KeyCode::Char(c));
+    }
+    assert!(group.screen().contains("Send answer [Enter]"));
+    group.answer("");
+    // The yes was no password: the next question does not call one wrong.
+    group.until_asked(1);
+    let view = group.app.askpass_view().unwrap();
+    assert_eq!((view.words.title, view.note), ("Password for your command", None));
+    group.answer("right");
+    group.until_ended();
+    let card = group.card();
+    assert!(card.contains("got yes") && card.contains("got right") && !card.contains("maybe"), "{card}");
+}
+
+#[test]
+fn a_host_key_question_asks_for_an_answer_and_stays_hidden() {
+    let mut group = Group::new();
+    group.run_asking("phpp");
+    group.until_asked(1);
+    group.answer("wrong-pass");
+    group.until_asked(1);
+    let view = group.app.askpass_view().unwrap();
+    assert_eq!((view.words.title, view.words.input, view.words.send, view.note), ("Question from your command", "Type yes or no", "Send answer", None));
+    for c in "SHA256:typed".chars() {
+        group.press(KeyCode::Char(c));
+    }
+    for shown in [group.screen(), group.web()] {
+        assert!(shown.contains("12 characters") && shown.contains("What you type stays hidden.") && !shown.contains("SHA256:typed"), "{shown}");
+        assert!(!shown.contains("Send password") && !shown.contains("the password"), "{shown}");
+    }
+    group.answer("");
+    group.until_asked(1);
+    assert!(group.app.askpass_view().unwrap().note.is_none(), "the last answer was no password");
+    group.answer("wrong-pass");
+    group.until_asked(1);
+    assert!(group.app.askpass_view().unwrap().note.is_some());
+    group.answer("right");
+    group.until_ended();
+    let card = group.card();
+    assert!(card.matches("got wrong").count() == 3 && !card.contains("SHA256:typed"), "{card}");
 }
 
 #[test]
@@ -224,6 +309,31 @@ fn two_commands_ask_in_line() {
     group.answer("right");
     group.until_ended();
     assert_eq!(group.card().matches("got right").count(), 2);
+}
+
+/// Questions of one command that wait together: the note follows the answer
+/// just before the question shows, not the one before it came.
+#[test]
+fn the_note_about_a_wrong_password_follows_the_line() {
+    let mut group = Group::new();
+    group.app.shells.push(7);
+    // Each question of the line with the answer it gets and its note.
+    for line in [&[(false, "one", false), (false, "two", true)][..], &[(false, "one", true), (true, "yes", false), (false, "two", false)]] {
+        let answers: Vec<_> = line
+            .iter()
+            .map(|&(confirm, ..)| {
+                let (answer, got) = mpsc::channel();
+                let question = Question { shell: 7, caller: None, prompt: "[fake]".into(), confirm, answer };
+                group.app.askpass_asked(question, "fake".into());
+                got
+            })
+            .collect();
+        for (&(_, answer, noted), got) in line.iter().zip(answers) {
+            assert_eq!(group.app.askpass_view().unwrap().note.is_some(), noted, "{answer}");
+            group.answer(answer);
+            assert_eq!(got.try_recv().unwrap(), answer);
+        }
+    }
 }
 
 #[test]

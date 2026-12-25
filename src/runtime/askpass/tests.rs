@@ -32,6 +32,38 @@ fn a_prompt_is_plain_text_of_a_limited_length() {
     assert_eq!(plain(&"é".repeat(5000), PROMPT_CHARS).chars().count(), PROMPT_CHARS);
 }
 
+#[test]
+fn only_ssh_s_hint_makes_a_question_a_known_yes_or_no() {
+    let kind = |prompt: &str, confirm| Question { shell: 1, caller: None, prompt: plain(prompt, PROMPT_CHARS), confirm, answer: mpsc::channel().0 }.kind();
+    let host = "The authenticity of host 'kite.example (192.0.2.7)' can't be established.\n";
+    let sure = "Are you sure you want to continue connecting (yes/no/[fingerprint])? ";
+    assert_eq!(kind("Add key kite to agent?", true), Kind::Confirm);
+    assert_eq!(kind(&format!("{host}{sure}"), true), Kind::Confirm);
+    for text in [
+        &format!("{host}{sure}"),
+        &format!("{host}Are you sure you want to continue connecting (yes/no)? "),
+        "Please type 'yes' or 'no': ",
+        "Please type 'yes', 'no' or the fingerprint: ",
+        // A program that copies the text gets no more than other words.
+        "The authenticity of host 'x' wants your password (yes/no)?",
+    ] {
+        assert_eq!(kind(text, false), Kind::HostKey, "{text}");
+    }
+    for text in [
+        "[sudo] password for ada: ",
+        host,
+        sure,
+        &format!("(ada@kite.example) {host}{sure}"),
+        &format!("{host}{sure}Password: "),
+        &format!("{host}{}{sure}", "x".repeat(PROMPT_CHARS)),
+        "Please type 'yes' and your password: ",
+        "Add key kite to agent?",
+        "",
+    ] {
+        assert_eq!(kind(text, false), Kind::Password, "{text}");
+    }
+}
+
 fn sleeper(askpass: &Askpass, ask: impl Fn(Question) + Send + Sync + 'static) -> Child {
     askpass.start(Command::new("sleep").arg("60").stdout(Stdio::null()), ask).unwrap()
 }
