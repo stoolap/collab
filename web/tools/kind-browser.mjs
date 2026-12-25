@@ -47,7 +47,7 @@ export async function installKindPage({ evaluate, send }) {
     host.style.height = '700px';
     document.body.replaceChildren(host);
     const tick = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-    window.drawKind = async (records, dark, settle = 300, { height, reader = false, imagePath, roles, fileView, rail, liveMemberBar, numbered = false } = {}) => {
+    window.drawKind = async (records, dark, settle = 300, { height, reader = false, imagePath, roles, fileView, rail, liveMemberBar, numbered = false, programStyle = false } = {}) => {
       let frame = Math.max(0, ...records.filter(record => record.verb === 'f').map(record => record.body.s));
       // collab writes the number of the last input it took. This program changes no text, so its answer ends
       // each prediction. It leaves edits unanswered: the next key is then measured on the edited text.
@@ -57,7 +57,8 @@ export async function installKindPage({ evaluate, send }) {
       if (height !== undefined) host.style.height = height + 'px';
       // Key bytes join the events as {k}, in the order they went, as the Tern recorder writes them.
       if (liveMemberBar) roles = { ...roles, 'collab.member-bar': memberBar };
-      window.kind = mountTsp(host, { dark, reader, imagePath, roles, fileView, rail, send: msg => {
+      const css = programStyle ? (await import('/src/pages/program.css?inline')).default : undefined;
+      window.kind = mountTsp(host, { dark, reader, imagePath, roles, fileView, rail, css, send: msg => {
         if (msg.verb === 'e' && !['ack', 'resize', 'visible', 'motion', 'theme'].includes(msg.body.ev)) window.kindEvents.push(msg.body);
         else if (msg.verb === 'k') window.kindEvents.push({ k: msg.body.data });
         if (msg.typed !== undefined && msg.body.ev !== 'edit') queueMicrotask(() => answer(msg.typed));

@@ -194,3 +194,7 @@
     &:not(.approval-pending, .for-me) > .cb-msg-body { padding: 0; background: none; }
   }
 }
+.cb-picker.pv-hide[data-role="collab.rewind"] .cb-picker-row:has(> .cb-picker-confirm) { height: auto; padding: 0; }
+.cb-picker.pv-hide[data-role="collab.rewind"] .cb-picker-row:has(> .cb-picker-confirm) > :not(.cb-picker-confirm) { display: none; }
+.cb-picker.pv-hide[data-role="collab.rewind"] .cb-picker-confirm { position: relative; flex: 1; min-width: 0; min-height: 36px; padding-block: var(--theme-space-4); }
+.cb-picker.pv-hide[data-role="collab.rewind"] .cb-picker-ct { white-space: normal; overflow-wrap: anywhere; }

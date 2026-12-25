@@ -330,4 +330,31 @@ export async function verifyMembersPicker({ capture, evaluate, send, shots }, { 
   await evaluate(`${root}.querySelector('textarea.cb-ime').focus()`);
   await harness("key", "Tab");
   assert.deepEqual(await evaluate("window.kindEvents.slice(-1)"), [{ k: "\t" }], "a picker with a Tab action leaves Tab with the program");
+
+  const question = "Take @cedar back to before this message? It forgets 3 messages: this one and the 2 after it.";
+  members.p = { role: "collab.rewind", title: "Rewind @cedar", noun: "messages", preview: "side", selected: "one",
+    items: ["Three", "Two", "One"].map(label => ({ id: label.toLowerCase(), label: `Draft ${label.toLowerCase()}`, icon: "history" })),
+    confirm: { text: question, act: "rewind", label: "Rewind" } };
+  for (const [width, height] of [[1000, 700], [390, 844]]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+    await move(0, 0);
+    await evaluate(`window.drawKind(${JSON.stringify(records)}, false, 0, { height: ${height}, reader: true, programStyle: true })`);
+    const got = await evaluate(`(() => {
+      const root = ${root}, confirm = root.querySelector('.cb-picker-confirm'), text = confirm.querySelector('.cb-picker-ct');
+      const scroll = root.querySelector('.cb-picker-scroll'), range = document.createRange();
+      range.selectNodeContents(text);
+      return { text: text.textContent, fits: text.scrollWidth === text.clientWidth && text.scrollHeight === text.clientHeight,
+        wraps: range.getClientRects().length > 1, rowHeight: confirm.parentElement.getBoundingClientRect().height,
+        spill: scroll.scrollWidth - scroll.clientWidth, buttons: [...confirm.querySelectorAll('button')].map(button => button.textContent) };
+    })()`);
+    assert.deepEqual([got.text, got.fits, got.wraps, got.spill, got.buttons],
+      [question, true, width === 390, 0, ["Rewind", "Keep"]], `Rewind confirmation at ${width}px: ${JSON.stringify(got)}`);
+    if (width === 1000) assert.equal(got.rowHeight, 36, "Rewind confirmation stays on one row at 1000px");
+    if (shots) await capture(`rewind-confirmation-${width}-light`);
+    await clickKind(".cb-picker-confirm .danger");
+    await clickKind(".cb-picker-confirm button:not(.danger)");
+    assert.deepEqual(await evaluate("window.kindEvents.slice(-2)"), [
+      { ev: "action", id: "members", act: "rewind", sf: "s" }, { ev: "action", id: "members", act: "cancel", sf: "s" },
+    ], `Rewind actions at ${width}px`);
+  }
 }
