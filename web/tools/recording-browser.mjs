@@ -777,7 +777,10 @@ export async function installRecordingPage(evaluate) {
         if (message.verb === 'r' && message.body.r === 'hello') kinds = message.body.kinds;
       } });
       for (const record of records) window.recording.accept(webReplayRoles(record));
+      // After a resize, WebKit can run two animation frames before React's first commit.
+      const committed = () => host.querySelector('.tsp-surface')?.shadowRoot.querySelector('.cb-host').hasChildNodes() ?? true;
       await tick();
+      for (let i = 0; i < 60 && !committed(); i++) await tick();
       const root = host.querySelector('.tsp-surface')?.shadowRoot;
       if (!root) return null;
       const unsupported = [...root.querySelectorAll('.cb-unsupported')].map(node => node.dataset.kind);

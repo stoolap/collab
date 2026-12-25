@@ -273,6 +273,15 @@ export function SurfaceView({ store, scope, app, version, dark, fold, reveal, re
   }, [store]);
   const lastTop = useRef(0);
   const lastEnd = useRef(0);
+  // When rows above the reader grow, the browser's scroll anchor also moves the view toward the
+  // old end. That growth moves the last row; a scroll by the reader does not.
+  const lastRow = useRef<{ row: HTMLElement | null; top: number }>({ row: null, top: 0 });
+  const markLastRow = useCallback(() => {
+    const row = (body.current?.firstElementChild?.lastElementChild ?? null) as HTMLElement | null;
+    lastRow.current.row = row;
+    lastRow.current.top = row?.offsetTop ?? 0;
+  }, []);
+  const lastRowStayed = () => !!lastRow.current.row?.isConnected && lastRow.current.row.offsetTop === lastRow.current.top;
   const motion = useRef<ScrollMotion>(null);
   const updateJump = useCallback((view: HTMLElement, gap: number, resized = false) => {
     const button = jump.current;
@@ -328,6 +337,7 @@ export function SurfaceView({ store, scope, app, version, dark, fold, reveal, re
     }, () => {
       lastTop.current = view.scrollTop;
       lastEnd.current = Math.max(0, view.scrollHeight - view.clientHeight);
+      markLastRow();
       updateJump(view, lastEnd.current - lastTop.current);
     });
   };
@@ -372,6 +382,7 @@ export function SurfaceView({ store, scope, app, version, dark, fold, reveal, re
       else if (view.hasAttribute("data-following")) followEnd();
       else {
         lastEnd.current = Math.max(0, view.scrollHeight - view.clientHeight);
+        markLastRow();
         updateJump(view, lastEnd.current - view.scrollTop, true);
       }
     });
@@ -382,7 +393,7 @@ export function SurfaceView({ store, scope, app, version, dark, fold, reveal, re
       observer.disconnect();
       parts?.forEach(part => part.style.removeProperty("--cb-dock-height"));
     };
-  }, [followEnd, reading, updateJump]);
+  }, [followEnd, markLastRow, reading, updateJump]);
   useLayoutEffect(() => {
     const el = surface.current!;
     const layer = reader && mode === "inline" && el.querySelector<HTMLElement>(":scope > .cb-layer");
@@ -450,13 +461,15 @@ export function SurfaceView({ store, scope, app, version, dark, fold, reveal, re
       if (up <= followSlop) return;
       lastTop.current = top;
       view.removeAttribute("data-following");
-    } else if (top > lastTop.current && Math.min(previousEnd, end) - top <= 2 && userScroll.current?.(e.nativeEvent, true)) {
+    } else if (top > lastTop.current && (end - top <= 2 || Math.abs(previousEnd - top) <= 2 && lastRowStayed()) &&
+      userScroll.current?.(e.nativeEvent, true)) {
       // Content can grow after a native scroll reaches the last observed end.
       followEnd();
       return;
     } else {
       lastTop.current = top;
     }
+    markLastRow();
     updateJump(view, end - top);
   }
 }

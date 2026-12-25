@@ -46,38 +46,45 @@ export async function verifyReading(base, engine, browser) {
       await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     };
 
-    for (const nudge of [0, 4]) {
+    // The last case grows by one line, which is as much as the reader's distance from the end.
+    for (const [up, nudge, line] of [[24, 0], [24, 4], [30, 4, true]]) {
       await reset();
-      await page.mouse.wheel(0, -24);
+      await page.mouse.wheel(0, -up);
       await delay(350);
       if (nudge) await page.mouse.wheel(0, nudge);
       await page.waitForFunction(gap => {
         const el = document.querySelector(".tsp-surface").shadowRoot.querySelector(".cb-main-viewport");
         return Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop - gap) <= 0.5;
-      }, 24 - nudge);
+      }, up - nudge);
       const anchor = await view.evaluate(el => {
         const rows = [...el.querySelectorAll(".cb-main > .cb-message")];
         const index = rows.findIndex(row => row.getBoundingClientRect().bottom > el.getBoundingClientRect().top + 1);
-        return { id: rows[index].dataset.id, y: rows[index].getBoundingClientRect().top, above: rows[index - 1].dataset.id };
+        const above = rows[index - 1];
+        return { id: rows[index].dataset.id, y: rows[index].getBoundingClientRect().top, above: above.dataset.id,
+          text: above.querySelector(".cb-md").textContent, line: parseFloat(getComputedStyle(above.querySelector("p")).lineHeight) };
       });
-      const grown = prose.repeat(90);
+      if (line) assert.equal(anchor.line, up - nudge, "one line is the reader's distance from the end");
+      const added = "One more line.";
+      const grown = line ? `${anchor.text}\\\n${added}` : prose.repeat(90);
+      const length = line ? anchor.text.length + added.length : grown.trimEnd().length;
       apply([["set", `${anchor.above}.body`, { text: grown }], ["text", "reply.body", "append", prose]]);
       await page.waitForFunction(({ id, length }) => {
         const body = document.querySelector(".tsp-surface").shadowRoot.querySelector(`[data-id="${id}.body"]`);
         return body?.textContent.length >= length;
-      }, { id: anchor.above, length: grown.trimEnd().length });
+      }, { id: anchor.above, length });
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       const after = await view.evaluate((el, id) => ({ y: el.querySelector(`[data-id="${id}"]`).getBoundingClientRect().top,
         following: el.hasAttribute("data-following"), jump: !el.getRootNode().querySelector(".cb-main-jump").hidden }), anchor.id);
       assert.ok(!after.following && after.jump && Math.abs(after.y - anchor.y) <= 1,
-        `${engine}: growing history after ${nudge} px down shifted a reader from ${anchor.y} to ${JSON.stringify(after)}`);
+        `${engine}: growing history by ${line ? "one line" : "a page"} after ${nudge} px down shifted a reader from ${anchor.y} to ${JSON.stringify(after)}`);
     }
 
     await page.mouse.wheel(0, 10000);
     await page.waitForFunction(() => document.querySelector(".tsp-surface").shadowRoot
       .querySelector(".cb-main-viewport").hasAttribute("data-following"));
     await page.mouse.wheel(80, -2);
-    await delay(200);
+    // For 250 ms after the wheel to the end, a scroll still counts as the reader's.
+    await delay(300);
     assert.ok(await follows(), `${engine}: mostly horizontal wheel keeps following`);
     await page.keyboard.down("Control");
     try { await page.mouse.wheel(0, -24); }
