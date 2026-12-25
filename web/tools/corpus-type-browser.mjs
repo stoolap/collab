@@ -166,7 +166,7 @@ function typeErrors(root) {
     if (within('.cb-field-t')) return weight(ui, 500);
     if (within('.cb-work-line, .cb-work-head, .cb-tool-target, .cb-tool-title')) return ui;
     if (within('[data-role="collab.view.plan.approval"] .cb-button[data-size="sm"]')) return [14, 18, 500];
-    if (within('.cb-more, .cb-code-more, .cb-ansi-more, .cb-tape-zv, .cb-button[data-size="sm"]')) return weight(detail, 500);
+    if (within('.cb-more, .cb-code-more, .cb-ansi-more, .cb-tape-zv, .cb-button[data-size="sm"], .q-tools .cb-button')) return weight(detail, 500);
     if (within('button, [role="button"]')) return weight(ui, 500);
     return bold(el) ? weight(ui, 600) : ui;
   }

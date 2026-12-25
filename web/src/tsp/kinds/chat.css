@@ -274,7 +274,7 @@
 .q-tools { display: flex; gap: var(--theme-space-4); margin-inline-start: auto; margin-block: calc(-1 * var(--theme-space-2)); }
 .q-tools .cb-button {
   height: 24px; min-height: 24px; padding: 0 var(--theme-space-5); box-shadow: none;
-  color: var(--theme-accent-on-tint); font-size: var(--theme-detail-size);
+  color: var(--theme-accent-on-tint); font-size: var(--theme-detail-size); line-height: var(--theme-detail-line);
 }
 .q-tools .cb-button:not(:hover, :active) { background: transparent; }
 .cb-decision-card[data-role="collab.view.ask"] .cb-decision-body:has(.cb-editor) { max-height: min(42vh, 320px); }
