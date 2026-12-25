@@ -2,6 +2,7 @@ import { useCallback, useId, useLayoutEffect, useRef, useSyncExternalStore, type
 import { object } from "../../engine";
 import { classes, number, pick, plain, text, token, type NodeView, type Renderers } from "../common";
 import { clamp, masked, model, nameKeys, native, place, select, selection, wordAt } from "../input/fields";
+import { next } from "../input/typed";
 import type { FieldDom, ViewStore } from "../store";
 import { ReviewTarget } from "./review";
 import { Icon, Keys } from "./symbols";
@@ -43,14 +44,12 @@ interface Draw {
   gutter: unknown[]; virt: unknown[]; prompt: ReactNode; inside: boolean; atCaret: (char?: ReactNode) => ReactNode;
 }
 
-const graphemes = new Intl.Segmenter();
-
 /** The text flow: prompt, then per line its gutter, its runs and its end-of-line text; the caret's parts at the caret. */
 function flow({ text, shown, cursor, sel, decor, gutter, virt, prompt, inside, atCaret }: Draw) {
   const out: ReactNode[] = [];
-  // The length of the character that the caret is drawn in, when it is `inside` a line. No character needs more than the slice.
+  // The length of the character that the caret is drawn in, when it is `inside` a line.
   // Before a space it has its own box: Firefox gives the box of a space at a line's end no height.
-  const char = inside && !/\s/.test(text[cursor]) ? graphemes.segment(text.slice(cursor, cursor + 64)).containing(0)?.segment.length ?? 1 : 0;
+  const char = inside && !/\s/.test(text[cursor]) ? next(text.slice(cursor), 0) : 0;
   if (prompt) out.push(<span key="prompt" className="cb-ed-prompt" data-o={0} data-pt="">{prompt}</span>);
   let start = 0;
   text.split("\n").forEach((line, i, lines) => {
@@ -79,6 +78,10 @@ function flow({ text, shown, cursor, sel, decor, gutter, virt, prompt, inside, a
 
 // The offset of a point. After the space a line wraps at, the caret is on the next line: a point there is before that space.
 function offsetAt(box: HTMLElement, x: number, y: number) {
+  if (box.classList.contains("nowrap")) {
+    const area = box.getBoundingClientRect();
+    return hitAt(box, x, Math.min(Math.max(y, area.top + 1), area.bottom - 1));
+  }
   // A point in the padding is the nearest one of the text: Firefox gives the field's start for it. In a line it is the line's
   // middle: the letters' boxes are lower than their line, and WebKit gives the next line below them.
   const flowed = box.querySelector(".cb-ed-text") ?? box, area = flowed.getBoundingClientRect();

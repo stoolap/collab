@@ -60,6 +60,16 @@ function mount(features: string[] = ["edit", "send"], fields: unknown[] = [], op
 const composer = { id: "draft", k: "editor", p: { text: "A draft in the dock, typed on", sendable: true } };
 afterEach(() => vi.useRealTimers());
 
+test("the caret inside a line is drawn in its whole character, however long", () => {
+  // The last mark is two UTF-16 units: a cut at 64 units would divide it.
+  const long = "a" + "\u0301".repeat(62) + "\u{1D165}";
+  const view = mount(["edit"], [{ id: "draft", k: "editor", p: { text: `x${long}y`, cursor: 1 } }]);
+  try {
+    expect(view.node("draft").querySelector(".cb-caret-in > [data-o]")!.textContent).toBe(long);
+    expect([...view.node("draft").querySelectorAll("[data-o]")].map(run => run.textContent)).toEqual(["x", long, "y"]);
+  } finally { view.done(); }
+});
+
 test("Ctrl+X cuts a selection before it can reach a waiting permission", () => {
   const permission = { id: "ask", k: "tool", p: { status: "ask", permission: { member: "ann", request: "wants to run a command" } } };
   for (const waiting of [false, true]) {
