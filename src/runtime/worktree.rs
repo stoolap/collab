@@ -77,25 +77,51 @@ fn relocate() -> &'static [&'static str] {
     if container() { &["worktree", "move", "--force", "--force"] } else { &["worktree", "move"] }
 }
 
-/// Renames branch `old`, checked out in `tree`, to `new`. A container has
-/// the repository's config read-only, and `git branch -m` ends with an error
-/// there after it renamed the branch: the same is done without that write.
-/// A run that stopped half way can be run again.
-fn rename_branch(git: impl Fn(&[&str]) -> Result<(), String>, tree: &Path, old: &str, new: &str) -> Result<(), String> {
+/// What `git` says in `root`, or why it failed.
+fn git_says(root: &Path, args: &[&str]) -> Result<String, String> {
+    match Command::new("git").arg("-C").arg(root).args(args).output() {
+        Ok(o) if o.status.success() => Ok(String::from_utf8_lossy(&o.stdout).trim().to_owned()),
+        Ok(o) => Err(format!("git {}: {}", args.join(" "), String::from_utf8_lossy(&o.stderr).trim())),
+        Err(e) => Err(format!("git: {e}")),
+    }
+}
+
+/// Renames branch `old` to `new`. A container has the repository's config
+/// read-only, and `git branch -m` ends with an error there after it renamed
+/// the branch: the same is done without that write. As git does, it moves
+/// the HEAD of each worktree on the branch and of no other, and refuses a
+/// branch in a rebase or bisect, which would end on the old name. A run that
+/// stopped half way can be run again.
+fn rename_branch(root: &Path, old: &str, new: &str) -> Result<(), String> {
+    let git = |args: &[&str]| git_says(root, args);
     if !container() {
-        return git(&["branch", "-m", old, new]);
+        return git(&["branch", "-m", old, new]).map(drop);
     }
     let (from, to) = (format!("refs/heads/{old}"), format!("refs/heads/{new}"));
-    let tree = tree.to_string_lossy();
-    let head = |branch: &str| git(&["-C", &tree, "symbolic-ref", "HEAD", branch]);
+    // by git's own records: a worktree's folder can be out of sight
+    let common = root.join(git(&["rev-parse", "--git-common-dir"])?);
+    let linked = std::fs::read_dir(common.join("worktrees")).into_iter().flatten().flatten().map(|d| d.path());
+    let mut on_branch = Vec::new();
+    for dir in std::iter::once(common.clone()).chain(linked) {
+        let busy = |file| std::fs::read_to_string(dir.join(file)).is_ok_and(|b| b.trim() == from || b.trim() == old);
+        let git_dir = dir.to_string_lossy().into_owned();
+        match git(&["--git-dir", &git_dir, "symbolic-ref", "--quiet", "HEAD"]) {
+            Ok(head) if head == from => on_branch.push(git_dir),
+            Err(_) if ["rebase-merge/head-name", "rebase-apply/head-name", "BISECT_START"].into_iter().any(busy) => {
+                return Err(format!("branch {old} is in a rebase or bisect. End that first."));
+            }
+            _ => {}
+        }
+    }
+    let heads = |branch: &str| on_branch.iter().try_for_each(|dir| git(&["--git-dir", dir, "symbolic-ref", "HEAD", branch]).map(drop));
     // each only while the other name is at the same commit
-    let remove = |branch: &str, other: &str| git(&["update-ref", "-d", branch, other]);
+    let remove = |branch: &str, other: &str| git(&["update-ref", "-d", branch, other]).map(drop);
     let made = git(&["rev-parse", "--verify", "--quiet", &to]).is_err();
     if made {
         git(&["update-ref", &to, &from, ""])?;
     }
-    head(&to).and_then(|()| remove(&from, &to)).inspect_err(|_| {
-        if head(&from).is_ok() && made {
+    heads(&to).and_then(|()| remove(&from, &to)).inspect_err(|_| {
+        if heads(&from).is_ok() && made {
             let _ = remove(&to, &from);
         }
     })
@@ -147,14 +173,7 @@ pub(crate) fn workdir_for(paths: &Paths, name: &str, hub: Option<&Hub>) -> PathB
 /// that works in the root has none to move. All or nothing: a step that
 /// fails undoes those before it. The worktree it works in now.
 pub fn rename_tree(paths: &Paths, old: &str, new: &str) -> Result<PathBuf, String> {
-    let git = |args: &[&str]| {
-        let out = Command::new("git").arg("-C").arg(&paths.root).args(args).stdout(Stdio::null()).stderr(Stdio::piped()).output();
-        match out {
-            Ok(o) if o.status.success() => Ok(()),
-            Ok(o) => Err(format!("git {}: {}", args.join(" "), String::from_utf8_lossy(&o.stderr).trim())),
-            Err(e) => Err(format!("git: {e}")),
-        }
-    };
+    let git = |args: &[&str]| git_says(&paths.root, args);
     rename_free(paths, new)?;
     let trees = paths.data.join("worktrees");
     let (from, to) = (trees.join(old), trees.join(new));
@@ -163,9 +182,9 @@ pub fn rename_tree(paths: &Paths, old: &str, new: &str) -> Result<PathBuf, Strin
     let (ob, nb) = (branch(old).to_string(), branch(new).to_string());
     let moved = from.exists();
     if moved {
-        rename_branch(git, &from, &ob, &nb)?;
+        rename_branch(&paths.root, &ob, &nb)?;
         if let Err(e) = git(&[relocate(), &[&from.to_string_lossy(), &to.to_string_lossy()]].concat()) {
-            let _ = rename_branch(git, &from, &nb, &ob);
+            let _ = rename_branch(&paths.root, &nb, &ob);
             return Err(e);
         }
     }
@@ -174,7 +193,7 @@ pub fn rename_tree(paths: &Paths, old: &str, new: &str) -> Result<PathBuf, Strin
     {
         if moved {
             let _ = git(&[relocate(), &[&to.to_string_lossy(), &from.to_string_lossy()]].concat());
-            let _ = rename_branch(git, &from, &nb, &ob);
+            let _ = rename_branch(&paths.root, &nb, &ob);
         }
         return Err(format!("{}: {e}", env.join(old).display()));
     }
@@ -210,13 +229,8 @@ pub fn finish_tree(paths: &Paths, old: &str, new: &str) -> Result<(), String> {
     if !crate::platform::git::apple_tools_available(&|| false) {
         return Err("Install the Apple command line tools to finish the rename.".into());
     }
-    let git = |args: &[&str]| Command::new("git").arg("-C").arg(&paths.root).args(args).output();
-    let at = |b: &str| git(&["rev-parse", "--verify", "--quiet", &format!("refs/heads/{b}")]).ok().filter(|o| o.status.success()).map(|o| o.stdout);
-    let run = |args: &[&str]| match git(args) {
-        Ok(o) if o.status.success() => Ok(()),
-        Ok(o) => Err(format!("git {}: {}", args.join(" "), String::from_utf8_lossy(&o.stderr).trim())),
-        Err(e) => Err(format!("git: {e}")),
-    };
+    let git = |args: &[&str]| git_says(&paths.root, args);
+    let at = |b: &str| git(&["rev-parse", "--verify", "--quiet", &format!("refs/heads/{b}")]).ok();
     let (ob, nb) = (branch(old).to_string(), branch(new).to_string());
     let (trees, env) = (paths.data.join("worktrees"), paths.data.join("env"));
     let (from, to) = (trees.join(old), trees.join(new));
@@ -237,10 +251,10 @@ pub fn finish_tree(paths: &Paths, old: &str, new: &str) -> Result<(), String> {
         }
     }
     if branch.0.is_some() {
-        rename_branch(run, if from.exists() { &from } else { &to }, &ob, &nb)?;
+        rename_branch(&paths.root, &ob, &nb)?;
     }
     if from.exists() {
-        run(&[relocate(), &[&from.to_string_lossy(), &to.to_string_lossy()]].concat())?;
+        git(&[relocate(), &[&from.to_string_lossy(), &to.to_string_lossy()]].concat())?;
     }
     if env.join(old).exists() {
         std::fs::rename(env.join(old), env.join(new)).map_err(|e| format!("{}: {e}", env.join(old).display()))?;

@@ -136,6 +136,74 @@ fn a_rename_in_a_container_writes_no_config_and_keeps_the_lock() {
     });
 }
 
+/// What `git branch -m` does on the computer, and the container's form of it.
+#[test]
+fn a_rename_moves_only_the_heads_that_are_on_the_branch() {
+    let check = || {
+        let r = Repository::new();
+        let head = |dir: &Path| (r.at(dir, &["branch", "--show-current"]), r.at(dir, &["rev-parse", "HEAD"]));
+        let tip = |member| r.git(&["rev-parse", branch(member).to_string().as_str()]);
+        // a commit on no branch
+        let ann = workdir(&r.paths, "ann");
+        let old = tip("ann");
+        r.at(&ann, &["checkout", "-q", "--detach"]);
+        let loose = r.commit(&ann, "on no branch");
+        let bea = rename_tree(&r.paths, "ann", "bea").unwrap();
+        assert_eq!((head(&bea), tip("bea")), ((String::new(), loose.clone()), old.clone()));
+        // and the finish of a stopped rename
+        finish_tree(&r.paths, "bea", "cy").unwrap();
+        let cy = r.paths.data.join("worktrees/cy");
+        assert_eq!((head(&cy), tip("cy")), ((String::new(), loose), old.clone()));
+        // on a branch of its own making, its member branch in another
+        // worktree whose folder is not there
+        r.at(&cy, &["checkout", "-q", "-b", "topic"]);
+        let topic = r.commit(&cy, "on topic");
+        let aside = r.temp.path().join("aside");
+        r.git(&["worktree", "add", "-q", &aside.to_string_lossy(), &branch("cy").to_string()]);
+        let away = r.temp.path().join("away");
+        fs::rename(&aside, &away).unwrap();
+        let dan = rename_tree(&r.paths, "cy", "dan").unwrap();
+        fs::rename(&away, &aside).unwrap();
+        assert_eq!(head(&dan), ("topic".into(), topic));
+        assert_eq!(head(&aside), (branch("dan").to_string(), old));
+    };
+    check();
+    in_container(check);
+}
+
+#[test]
+fn a_branch_in_a_rebase_or_bisect_is_not_renamed() {
+    let check = || {
+        let r = Repository::new();
+        let ann = workdir(&r.paths, "ann");
+        let work = r.commit(&ann, "ann's");
+        let main = r.commit(&r.paths.root, "main's");
+        let refused = |what: &str| {
+            let before = (r.git(&["for-each-ref"]), r.record(&ann), r.at(&ann, &["rev-parse", "HEAD"]));
+            let error = rename_tree(&r.paths, "ann", "bea").unwrap_err();
+            assert!(error.contains(what), "{error}");
+            assert_eq!((r.git(&["for-each-ref"]), r.record(&ann), r.at(&ann, &["rev-parse", "HEAD"])), before);
+        };
+        let stopped = Command::new("git")
+            .arg("-C")
+            .arg(&ann)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "rebase", "-q", "--exec", "false", &main])
+            .output()
+            .unwrap();
+        assert!(!stopped.status.success());
+        refused("rebase");
+        r.at(&ann, &["rebase", "--abort"]);
+        r.at(&ann, &["bisect", "start"]);
+        r.at(&ann, &["checkout", "-q", "--detach"]);
+        refused("bisect");
+        r.at(&ann, &["bisect", "reset"]);
+        let bea = rename_tree(&r.paths, "ann", "bea").unwrap();
+        assert_eq!((r.at(&bea, &["branch", "--show-current"]), r.at(&bea, &["rev-parse", "HEAD"])), (branch("bea").to_string(), work));
+    };
+    check();
+    in_container(check);
+}
+
 /// git moves no worktree onto a link, and `rename_free` sees none that
 /// leads nowhere.
 #[cfg(unix)]

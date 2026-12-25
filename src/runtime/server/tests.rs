@@ -4037,6 +4037,28 @@ mod check_queue {
         assert!(post.body.contains("task 1's check passed"), "{}", post.body);
     }
 
+    /// A container's records are locked, and git adds no worktree over a
+    /// locked record even with `--force`.
+    #[test]
+    fn a_check_runs_where_the_folder_of_an_earlier_one_is_gone_and_leaves_no_record() {
+        let check = || {
+            let f = Fixture::new();
+            let root = &f.paths.root;
+            let head = f.commit();
+            let left = f.paths.data.join("checks").join(format!("1-{}", &head[..7]));
+            git(root, &[worktree::add(), &["-q", "--detach", &left.to_string_lossy(), &head]].concat()).unwrap();
+            std::fs::remove_dir_all(&left).unwrap();
+            f.prepare(1, "ann");
+            // the command takes its own folder away too
+            f.queue(1, "ann", &head, "test -e .git && rm -r \"$PWD\"");
+            let post = f.result();
+            assert!(post.body.contains("task 1's check passed"), "{}", post.body);
+            assert_eq!(git(root, &["worktree", "list"]).unwrap().lines().count(), 1);
+        };
+        check();
+        crate::platform::run::in_container(check);
+    }
+
     fn restart_checks(f: &Fixture) -> (Arc<Hub>, mpsc::Receiver<hub::Posted>) {
         let hub = Arc::new(Hub::new(Session::new(Database::open(&f.paths.dsn).unwrap()).unwrap()).unwrap());
         f.restarted.borrow_mut().push(hub.clone());

@@ -808,12 +808,11 @@ fn check_work(hub: &Hub, root: &Path, data: &Path, id: i64, commit: &str, checks
     let limit = check_limit(data);
     let target = crate::platform::scratch::check_build(data);
     let prepare = || {
-        if dir.exists() {
-            match git(&remove, stop).map_err(|e| format!("git worktree remove: {e}"))?.0 {
-                End::Stopped => return Ok(false),
-                End::Late => return Err("git worktree remove timed out".into()),
-                _ => {}
-            }
+        // also without its folder: git adds none over a locked record
+        match git(&remove, stop).map_err(|e| format!("git worktree remove: {e}"))?.0 {
+            End::Stopped => return Ok(false),
+            End::Late => return Err("git worktree remove timed out".into()),
+            _ => {}
         }
         let (end, tail) = git(&[worktree::add(), &["--detach", "--force", &d, commit]].concat(), stop).map_err(|e| format!("git worktree add: {e}"))?;
         match end {
@@ -861,11 +860,13 @@ fn check_work(hub: &Hub, root: &Path, data: &Path, id: i64, commit: &str, checks
     let mut retried = false;
     loop {
         let prepared = prepare();
+        let added = prepared == Ok(true);
         let start = Instant::now();
         let run = prepared.and_then(|ready| if ready { commands(budget, start) } else { Ok(Outcome::Pass) });
         budget = budget.saturating_sub(start.elapsed());
         // A stopped collab leaves its worktree for the next check to remove.
-        if !hub.is_stopping() && dir.exists() {
+        // A command can remove the folder: its record goes all the same.
+        if !hub.is_stopping() && (added || dir.exists()) {
             match git(&remove, &|| hub.is_stopping()) {
                 Ok((End::Exit(s), _)) if s.success() => {}
                 Ok((End::Stopped, _)) => {}
