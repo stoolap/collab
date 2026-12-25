@@ -33,7 +33,7 @@ try {
     $app = $messages | Where-Object { $_.reason -eq 'compiler-artifact' -and $_.target.name -eq 'collab-desktop' -and $_.executable }
     $build = $messages | Where-Object { $_.reason -eq 'build-script-executed' -and $_.package_id -eq $app.package_id }
     $icon = Join-Path $build.out_dir 'icon.ico'
-    $noticeIcon = Join-Path $build.out_dir 'web\assets\icon-192.png'
+    $noticeIcon = Join-Path $build.out_dir 'notice-icon.png'
     $release = Split-Path -Parent $app.executable
 
     # The CLI embeds the page that the desktop build made, so the package holds one version of it.

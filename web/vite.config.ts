@@ -1,7 +1,8 @@
 /// <reference types="vitest/config" />
 import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { defaultClientConditions, defineConfig } from "vite";
-import { installColors, installIcons, installMacosIcon, installManifest, installThemeMeta, manifestPath } from "./tools/install.ts";
+import { installColors, installIcons, installMacosIcon, installManifest, installThemeMeta, installWindowsIcons, manifestPath } from "./tools/install.ts";
 import { licenses } from "./tools/licenses.ts";
 
 const liveOnly = process.env.COLLAB_WEB_LIVE === "1";
@@ -65,8 +66,10 @@ export default defineConfig({
       generateBundle() {
         this.emitFile({ type: "asset", fileName: manifestPath, source: JSON.stringify(installManifest()) });
         for (const { path, bytes } of installIcons(logo())) this.emitFile({ type: "asset", fileName: path, source: bytes });
-        // Only the macOS desktop build asks for its app icon, at a path outside the page.
+        // Only the macOS and Windows desktop builds ask for their app icons, at a path outside the page.
         if (process.env.COLLAB_MACOS_ICON) writeFileSync(process.env.COLLAB_MACOS_ICON, installMacosIcon(logo()));
+        const windows = process.env.COLLAB_WINDOWS_ICONS;
+        if (windows) for (const { name, bytes } of installWindowsIcons(logo())) writeFileSync(join(windows, name), bytes);
       },
     },
     {

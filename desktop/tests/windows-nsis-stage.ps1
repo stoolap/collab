@@ -6,7 +6,7 @@ $generated = Join-Path $trial 'generated with spaces'
 $stage = Join-Path $trial 'stage elsewhere'
 New-Item -ItemType Directory -Path $generated -Force | Out-Null
 try {
-    $inputs = foreach ($name in 'collab-desktop.exe', 'collab.exe', 'icon.ico', 'icon-192.png') {
+    $inputs = foreach ($name in 'collab-desktop.exe', 'collab.exe', 'icon.ico', 'notice-icon.png') {
         $file = Join-Path $generated $name
         [IO.File]::WriteAllText($file, $name)
         $file

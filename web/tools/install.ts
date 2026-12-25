@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { installIcon } from "./install-icon.ts";
+import { bareIcon, ico, installIcon } from "./install-icon.ts";
 
 export const manifestPath = "assets/manifest.webmanifest";
 export const touchIcon = "assets/apple-touch-icon.png";
@@ -49,6 +49,16 @@ export function installIcons(svg: string) {
 export function installMacosIcon(svg: string) {
   const { brand, page } = installColors();
   return installIcon(svg, brand, page.dark, 1024, false, 824);
+}
+
+// The Windows app icon in the sizes that Windows asks for, and the picture of its notifications.
+export function installWindowsIcons(svg: string) {
+  const { brand } = installColors();
+  const images = [16, 24, 32, 48, 64, 256].map(size => ({ size, bytes: bareIcon(svg, brand, size) }));
+  return [
+    { name: "icon.ico", bytes: ico(images) },
+    { name: "notice-icon.png", bytes: images[images.length - 1].bytes },
+  ];
 }
 
 export function installManifest(theme?: string) {

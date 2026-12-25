@@ -14,6 +14,8 @@ use crate::{page_requests, tabs, transport};
 
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(any(not(target_os = "linux"), test))]
+mod logo;
 #[cfg(target_os = "macos")]
 mod macos;
 mod page;

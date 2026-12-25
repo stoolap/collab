@@ -1,7 +1,5 @@
 //! The Collab item in the Windows tray and the macOS menu bar.
 
-#[cfg(windows)]
-use std::io;
 use std::sync::{Mutex, PoisonError};
 
 use tauri::image::Image;
@@ -11,6 +9,7 @@ use tauri::tray::TrayIconBuilder;
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
 use tauri::{AppHandle, Manager, Wry};
 
+use super::logo;
 use crate::{projects::Projects, switcher};
 
 const TRAY: &str = "collab";
@@ -93,56 +92,14 @@ pub(super) fn badge(app: &AppHandle, count: usize) -> tauri::Result<()> {
     Ok(())
 }
 
+/// The window's icon is the 256 px entry of `icon.ico`. Windows would shrink it, so draw the tray's own size.
 #[cfg(windows)]
-fn icon(app: &AppHandle, waiting: bool) -> io::Result<Image<'_>> {
-    let icon = app.default_window_icon().ok_or_else(|| io::Error::other("Missing Collab icon"))?;
-    Ok(if waiting { mark(icon) } else { icon.clone() })
+fn icon(app: &AppHandle, waiting: bool) -> tauri::Result<Image<'static>> {
+    let scale = app.primary_monitor()?.map_or(1.0, |monitor| monitor.scale_factor());
+    Ok(logo::colored((16.0 * scale).round() as u32, waiting))
 }
 
-#[cfg(windows)]
-fn mark(icon: &Image<'_>) -> Image<'static> {
-    let (width, height) = (icon.width(), icon.height());
-    let radius = (width.min(height) / 5).max(1);
-    let mut rgba = icon.rgba().to_vec();
-    let (cx, cy) = (width.saturating_sub(radius + 1), height.saturating_sub(radius + 1));
-    for y in cy.saturating_sub(radius)..height {
-        for x in cx.saturating_sub(radius)..width {
-            let distance = x.abs_diff(cx).pow(2) + y.abs_diff(cy).pow(2);
-            if distance <= radius.pow(2) {
-                let offset = ((y * width + x) * 4) as usize;
-                let color = if distance <= radius.saturating_sub(1).pow(2) { [255, 194, 51, 255] } else { [42, 28, 2, 255] };
-                rgba[offset..offset + 4].copy_from_slice(&color);
-            }
-        }
-    }
-    Image::new_owned(rgba, width, height)
-}
-
-/// The logo's dots as a template image, which macOS colors for its menu bar.
 #[cfg(target_os = "macos")]
-fn icon(_: &AppHandle, waiting: bool) -> std::io::Result<Image<'static>> {
-    // AppKit draws the image 18 pt high: 2 px a point, with a 1 pt margin.
-    const SIZE: u32 = 36;
-    const SCALE: f32 = 32.0 / 72.0;
-    let dots: Vec<[f32; 3]> = include_str!("../../../src/app/logo.svg")
-        .lines()
-        .filter(|line| line.contains("<circle"))
-        .filter_map(|line| {
-            let mut values = line.split('"').skip(1).step_by(2).map_while(|value| value.parse::<f32>().ok());
-            // The logo is 72 by 68.
-            Some([18.0 + (values.next()? - 36.0) * SCALE, 18.0 + (values.next()? - 34.0) * SCALE, values.next()? * SCALE])
-        })
-        .collect();
-    let mut rgba = Vec::with_capacity((SIZE * SIZE * 4) as usize);
-    for y in 0..SIZE {
-        for x in 0..SIZE {
-            let cover = |[cx, cy, radius]: [f32; 3]| (radius - (x as f32 + 0.5 - cx).hypot(y as f32 + 0.5 - cy) + 0.5).clamp(0.0, 1.0);
-            let mut alpha = dots.iter().copied().map(cover).fold(0.0, f32::max);
-            if waiting {
-                alpha = (alpha * (1.0 - cover([29.0, 29.0, 8.0]))).max(cover([29.0, 29.0, 6.0]));
-            }
-            rgba.extend([0, 0, 0, (alpha * 255.0).round() as u8]);
-        }
-    }
-    Ok(Image::new_owned(rgba, SIZE, SIZE))
+fn icon(_: &AppHandle, waiting: bool) -> tauri::Result<Image<'static>> {
+    Ok(logo::template(waiting))
 }

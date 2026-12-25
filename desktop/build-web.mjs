@@ -46,7 +46,7 @@ function inputKey(files) {
 
 function record(key) {
   const files = readdirSync(dest).filter(name => !desktopFiles.has(name)).map(name => join('web', name));
-  if (windows) files.push('icon.ico');
+  if (windows) files.push('icon.ico', 'notice-icon.png');
   if (macos) files.push('icon-macos.png');
   return `${key}\n${fingerprint(out, files)}\n`;
 }
@@ -73,12 +73,6 @@ function buildWindows(files) {
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
-
-  // One 192 × 192 PNG entry in an ICO directory. Keep it out of the Web package.
-  const png = readFileSync(join(dest, 'assets', 'icon-192.png'));
-  const header = Buffer.from([0, 0, 1, 0, 1, 0, 192, 192, 0, 0, 1, 0, 32, 0, 0, 0, 0, 0, 22, 0, 0, 0]);
-  header.writeUInt32LE(png.length, 14);
-  writeFileSync(join(out, 'icon.ico'), Buffer.concat([header, png]));
 }
 
 const files = webFiles();
@@ -87,8 +81,9 @@ if (!cached(key)) {
   // Tauri watches the generated files. Reuse them on Cargo's next check if the bytes still match.
   rmSync(stamp, { force: true });
   rmSync(dest, { recursive: true, force: true });
-  // package-macos.sh bundles this app icon. It stays out of the Web package.
+  // The package scripts bundle these app icons. They stay out of the Web package.
   if (macos) process.env.COLLAB_MACOS_ICON = join(out, 'icon-macos.png');
+  if (windows) process.env.COLLAB_WINDOWS_ICONS = out;
   if (windows) buildWindows(files);
   else execFileSync('sh', [join(source, 'build.sh'), dest], { stdio: 'inherit' });
   if (key === inputKey(webFiles())) {
