@@ -26,40 +26,77 @@ pub(crate) fn until(what: &str, mut done: impl FnMut() -> bool) {
     }
 }
 
-/// The project folder `kite`, ready to start: a commit, a Git identity and
-/// nothing to trust.
+/// The project folder `kite`.
 pub(crate) struct Kite {
     dir: PathBuf,
     pub(crate) paths: Paths,
+    /// A first start asks for the provider.
+    setup: bool,
     _temp: Option<tempfile::TempDir>,
 }
 
 impl Kite {
-    /// Call it before the test starts a thread. nextest runs each test in its own process.
+    /// Ready to start: a commit, a Git identity and nothing to trust.
     pub(crate) fn new() -> Self {
-        let temp = tempfile::tempdir().unwrap();
-        let dir = crate::platform::paths::canonical(temp.path()).unwrap();
-        let root = dir.join("projects/kite");
-        fs::create_dir_all(&root).unwrap();
+        let kite = Self::folder();
         for args in [
             &["init", "-q"][..],
             &["config", "user.name", "Test"],
             &["config", "user.email", "test@example.invalid"],
             &["commit", "--no-gpg-sign", "--allow-empty", "-qm", "base"],
         ] {
-            assert!(Command::new("git").current_dir(&root).args(args).status().unwrap().success(), "{args:?}");
+            kite.git(args);
         }
-        fs::write(root.join("note.txt"), "before").unwrap();
-        fs::create_dir(dir.join("bin")).unwrap();
-        fs::create_dir(dir.join("open")).unwrap();
-        let (path, git) = (std::env::var("PATH").unwrap(), dir.join("bin/git"));
-        let open = dir.join("open");
-        let script = format!("#!/bin/sh\n: > '{0}/git-asked'\nwhile [ ! -e '{0}/git' ]; do sleep 0.02; done\nPATH='{path}' exec git \"$@\"\n", open.display());
-        fs::write(&git, script).unwrap();
-        fs::set_permissions(&git, fs::Permissions::from_mode(0o700)).unwrap();
+        kite.close(GIT);
+        kite.close("git-asked");
+        Self { setup: false, ..kite }
+    }
+
+    /// A folder that every step has a question for, on a machine with a
+    /// signed-in Claude Code and no other provider. Its Git is open. Call it
+    /// before the test starts a thread: nextest runs each test in its own process.
+    fn folder() -> Self {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = crate::platform::paths::canonical(temp.path()).unwrap();
+        for folder in ["projects/kite", "bin", "open", "person"] {
+            fs::create_dir_all(dir.join(folder)).unwrap();
+        }
+        fs::write(dir.join("projects/kite/note.txt"), "before").unwrap();
+        let path = std::env::var("PATH").unwrap();
+        let open = dir.join("open").display().to_string();
+        let git = format!(": > '{open}/git-asked'\nwhile [ ! -e '{open}/git' ]; do sleep 0.02; done\nPATH='{path}' exec git \"$@\"");
+        let claude = format!("echo \"$*\" >> '{open}/claude'\n[ \"$*\" = 'auth status' ] && echo '{{\"loggedIn\":true}}'");
+        for (name, script) in [("git", git), ("claude", claude), ("agy", "exit 1".into())] {
+            let file = dir.join("bin").join(name);
+            fs::write(&file, format!("#!/bin/sh\n{script}\n")).unwrap();
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o700)).unwrap();
+        }
         // SAFETY: no other thread of this process reads the environment yet.
-        unsafe { std::env::set_var("PATH", format!("{}:{path}", dir.join("bin").display())) };
-        Self { _temp: Some(temp), ..Self::at(dir) }
+        unsafe {
+            std::env::set_var("PATH", format!("{}:{path}", dir.join("bin").display()));
+            std::env::set_var("HOME", dir.join("person"));
+            std::env::set_var("GIT_CONFIG_GLOBAL", dir.join("person/gitconfig"));
+            std::env::set_var("GIT_CONFIG_NOSYSTEM", "1");
+            for key in ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "EMAIL"] {
+                std::env::remove_var(key);
+            }
+        }
+        let kite = Self { _temp: Some(temp), setup: true, ..Self::at(dir) };
+        kite.open(GIT);
+        kite
+    }
+
+    fn git(&self, args: &[&str]) -> String {
+        let out = Command::new("git").current_dir(&self.paths.root).args(args).output().unwrap();
+        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    /// A launch file, which needs trust.
+    fn launch(&self) -> PathBuf {
+        let launch = self.paths.root.join(".mcp.json");
+        fs::write(&launch, r#"{"mcpServers":{"fixture":{"command":"fixture"}}}"#).unwrap();
+        launch
     }
 
     /// The folder that another process made.
@@ -78,7 +115,7 @@ impl Kite {
             thread::sleep(Duration::from_millis(5));
         };
         assert!(browser_link::TEST_PAGE.set(Box::new(page)).is_ok(), "one kite in a test");
-        Self { paths: Paths::for_dir(&dir.join("projects/kite")).unwrap(), dir, _temp: None }
+        Self { paths: Paths::for_dir(&dir.join("projects/kite")).unwrap(), dir, setup: false, _temp: None }
     }
 
     pub(crate) fn open(&self, what: &str) {
@@ -95,7 +132,7 @@ impl Kite {
 
     fn prepared(&self) -> Prepared {
         let opts = Options { model: None, permission_mode: None, human: "person".into(), resume: Vec::new(), name: None, hub: None };
-        Instance::prepare(self.paths.clone(), vec!["ann".into()], opts, false)
+        Instance::prepare(self.paths.clone(), vec!["ann".into()], opts, self.setup)
     }
 
     /// The group on a thread of its own, as `collab web serve < /dev/null` runs it.
@@ -103,8 +140,18 @@ impl Kite {
         let prepared = self.prepared();
         let control = prepared.control();
         let (send, ended) = mpsc::channel();
-        thread::spawn(move || send.send(prepared.start_terminal(None, options(true, false), &NO_TERMINAL).and_then(Instance::wait).map(|_| ())));
+        // As large as a main thread's: a debug build's screens need it.
+        let thread = thread::Builder::new().stack_size(8 << 20);
+        thread.spawn(move || send.send(prepared.start_terminal(None, options(true, false), &NO_TERMINAL).and_then(Instance::wait).map(|_| ()))).unwrap();
         Served { control, ended }
+    }
+
+    /// The group and its paired page, while the first step waits.
+    fn serve_to_the_page(&self) -> (Served, Tab) {
+        self.open(PAGE);
+        let served = self.serve();
+        until("the group listens", || ipc::has_listener(&self.paths.sock).unwrap_or(false));
+        (served, self.pair())
     }
 
     /// The step that asks Git waits.
@@ -277,26 +324,21 @@ fn a_start_that_ends_in_the_stage_leaves_nothing() {
     assert_eq!(served.end().unwrap_err().kind(), io::ErrorKind::Interrupted);
     kite.assert_ended(false);
 
-    // a step for the person, with a page that is never ready
+    // the page's error, while a step waits for the person on it
     kite.open(GIT);
-    let launch = kite.paths.root.join(".mcp.json");
-    fs::write(&launch, r#"{"mcpServers":{"fixture":{"command":"fixture"}}}"#).unwrap();
-    let step = trust::unanswered(&kite.paths.root);
-    assert_eq!(kite.serve().end().unwrap_err().to_string(), step);
+    let launch = kite.launch();
+    let served = kite.serve();
+    until("the group listens", || ipc::has_listener(&kite.paths.sock).unwrap_or(false));
+    let waiting = kite.asked("pair");
+    kite.open("no-page");
+    assert_eq!(served.end().unwrap_err().to_string(), "The page has an error.");
+    assert!(answer(waiting).starts_with("error: "));
     kite.assert_ended(false);
 
-    // the step's own text goes before the page's error, which ends the start alone
-    kite.open("no-page");
-    assert_eq!(kite.serve().end().unwrap_err().to_string(), step);
-    kite.assert_ended(false);
+    // and while Git does
     fs::remove_file(launch).unwrap();
     kite.close(GIT);
-    kite.close("git-asked");
-    let served = kite.serve_to_the_step();
-    let waiting = answer(kite.asked("pair"));
-    assert!(waiting.starts_with("error: "), "{waiting}");
-    kite.open(GIT);
-    assert_eq!(served.end().unwrap_err().to_string(), "The page has an error.");
+    assert_eq!(kite.serve().end().unwrap_err().to_string(), "The page has an error.");
     kite.assert_ended(false);
 
     // the `root` of an earlier run
@@ -304,6 +346,122 @@ fn a_start_that_ends_in_the_stage_leaves_nothing() {
     assert!(kite.serve().end().is_err());
     kite.assert_ended(true);
     assert_eq!(fs::read_to_string(kite.paths.data.join("root")).unwrap(), "an earlier run\n");
+}
+
+const START: &str = "main.setup.step.actions.main";
+const CREATE: &str = "main.setup.step.actions.create";
+const SAVE: &str = "main.setup.step.actions.confirm";
+const TRUST: &str = "main.setup.step.actions.trust";
+const EXIT: &str = "main.setup.step.actions.tail.exit";
+
+const SETUP: &str = "start.setup";
+const COMMIT: &str = "start.first-commit";
+
+/// What the first step says of the provider that it has chosen.
+const READY: &str = "Claude Code is installed and signed in.";
+
+/// Answers the first step, up to the next one.
+fn choose_claude(tab: &mut Tab) {
+    assert_eq!(tab.shows(READY), SETUP);
+    thread::sleep(setup::GUARD + Duration::from_millis(50));
+    tab.click(SETUP, START);
+    assert_eq!(tab.shows("Create the first commit"), COMMIT);
+}
+
+#[test]
+fn the_page_answers_each_step_and_goes_on_to_the_group() {
+    let kite = Kite::folder();
+    kite.launch();
+    let (served, mut tab) = kite.serve_to_the_page();
+    let port = kite.port();
+    let starts = |step: &str| {
+        assert_eq!(kite.ask("status"), "error: This group is starting. Try again when it runs.", "{step}");
+        assert!(!kite.paths.data.join("db").exists(), "{step}");
+        // No member runs, and no program of the person reads the folder.
+        let claude = fs::read_to_string(kite.dir.join("open/claude")).unwrap();
+        assert!(claude.lines().all(|args| args == "auth status"), "{step}: {claude}");
+    };
+    choose_claude(&mut tab);
+    starts(COMMIT);
+    assert!(!kite.paths.root.join(".git").exists());
+
+    tab.click(COMMIT, CREATE);
+    let identity = tab.shows("field0");
+    assert_eq!(identity, "start.git-identity");
+    starts(&identity);
+    for (i, text) in ["Page Person", "page@example.invalid"].into_iter().enumerate() {
+        let id = format!("main.setup.step.field{i}.input");
+        tab.event(serde_json::json!({ "ev": "focus", "sf": identity, "id": id }));
+        tab.event(serde_json::json!({ "ev": "edit", "sf": identity, "id": id, "from": 0, "to": 0, "text": text, "cursor": text.len(), "len": 0 }));
+        tab.shows(text);
+    }
+    tab.click(&identity, SAVE);
+    let trust = tab.shows("Trust repository");
+    assert_eq!(trust, "start.trust");
+    assert_eq!(kite.git(&["log", "-1", "--format=%an <%ae>"]).trim(), "Page Person <page@example.invalid>");
+    starts(&trust);
+
+    // The answers of the other steps, and what the group's own screen sends.
+    tab.click(COMMIT, CREATE);
+    tab.click(COMMIT, EXIT);
+    tab.click(SETUP, START);
+    tab.click(&trust, CREATE);
+    tab.click(&trust, "dock.line.send");
+    tab.event(serde_json::json!({ "ev": "submit", "sf": trust, "id": "dock.composer.input", "text": "hello" }));
+    tab.event(serde_json::json!({ "ev": "action", "sf": "collab", "id": TRUST, "act": "click" }));
+    thread::sleep(Duration::from_millis(300));
+    starts("after other answers");
+    assert!(TrustReview::needed(&kite.paths).is_some());
+
+    tab.click(&trust, TRUST);
+    tab.shows("dock.line");
+    assert!(TrustReview::needed(&kite.paths).is_none() && kite.runs());
+    assert_eq!((kite.port(), &kite.json("web")["connected"]), (port, &serde_json::json!(true)), "the same page, with one code");
+    served.stop().unwrap();
+    assert_eq!(tab.closed(), 4001);
+}
+
+#[test]
+fn a_person_who_exits_at_a_step_starts_from_the_first_one_again() {
+    let kite = Kite::folder();
+    let (served, mut tab) = kite.serve_to_the_page();
+    choose_claude(&mut tab);
+    tab.click(COMMIT, EXIT);
+    served.end().unwrap();
+    assert_eq!(tab.closed(), 4001, "the page says that the group ended");
+    kite.assert_ended(false);
+
+    let (served, mut tab) = kite.serve_to_the_page();
+    assert_eq!(tab.shows(READY), SETUP);
+    tab.click(SETUP, "main.setup.step.actions.tail.back");
+    served.end().unwrap();
+    assert_eq!(tab.closed(), 4001);
+    kite.assert_ended(false);
+
+    // a stop while the page shows a step
+    let (served, mut tab) = kite.serve_to_the_page();
+    tab.shows(READY);
+    assert_eq!(served.stop().unwrap_err().kind(), io::ErrorKind::Interrupted);
+    assert_eq!(tab.closed(), 4001);
+    kite.assert_ended(false);
+}
+
+#[test]
+fn a_page_that_comes_back_gets_the_same_step_and_answers_it() {
+    let kite = Kite::folder();
+    let (served, mut tab) = kite.serve_to_the_page();
+    choose_claude(&mut tab);
+    let (port, key) = (tab.port, tab.key);
+    drop(tab);
+    until("the page is gone", || kite.json("web")["connected"] == false);
+    assert_eq!(kite.ask("status"), "error: This group is starting. Try again when it runs.");
+
+    let mut tab = Tab::resume(port, key);
+    assert_eq!(tab.shows("Create the first commit"), COMMIT);
+    tab.click(COMMIT, CREATE);
+    assert_eq!(tab.shows("field0"), "start.git-identity");
+    assert_eq!(served.stop().unwrap_err().kind(), io::ErrorKind::Interrupted);
+    kite.assert_ended(false);
 }
 
 /// The step of a terminal sees whether a stage runs beside it.

@@ -245,15 +245,6 @@ impl Form {
     }
 }
 
-/// `choose` with nobody to ask: Git can still answer that nothing is missing.
-pub(in crate::app) fn check_alone(root: &Path, create: bool, stop: &AtomicBool) -> io::Result<bool> {
-    let draw = |form: &Form| if form.busy { Ok(()) } else { Err(io::Error::other(form.unanswered())) };
-    choose(root, create, stop, draw, || {
-        thread::sleep(TICK);
-        Ok(None)
-    })
-}
-
 pub(crate) fn choose(
     root: &Path,
     create: bool,

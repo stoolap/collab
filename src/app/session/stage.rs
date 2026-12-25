@@ -1,9 +1,9 @@
 //! `collab web serve` with no terminal, before its group runs. The start
-//! steps run on the caller's thread. This stage's own thread builds the page
-//! and answers `web` and `pair` meanwhile, so a program can find the group
-//! and pair with it before the first step ends. Every such start and restart
-//! passes through it: the group takes over the same socket, Web listener,
-//! link and events.
+//! steps run on the caller's thread and ask on the paired page. This stage's
+//! own thread builds the page and answers `web` and `pair` meanwhile, so a
+//! program can find the group and pair with it before the first step ends.
+//! Every such start and restart passes through it: the group takes over the
+//! same socket, Web listener, link, page and events.
 
 use super::*;
 
@@ -48,10 +48,11 @@ impl Stage {
                 if link.interrupted() {
                     control.stop();
                 }
-                // With no page there is nothing to pair with. The start ends
-                // with this error, but a pending step's own text goes first.
+                // With no page there is nothing to pair with, and nobody to
+                // answer the step that waits: the start ends with this error.
                 if let Err(error) = link.update(&paths.data, &paths.root, Some(&wake)) {
                     if !link.listening() {
+                        control.stop();
                         return Err(error);
                     }
                     link.failed(&error);

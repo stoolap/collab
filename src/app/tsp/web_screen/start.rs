@@ -235,7 +235,7 @@ impl<'a> StartScreen<'a> {
             Host::Page(page) => page,
         };
         if page.stop.load(Ordering::Acquire) {
-            page.live = None;
+            // `close` gives the page back: its owner then says why it ends.
             return Err(io::Error::new(io::ErrorKind::Interrupted, "Collab startup stopped."));
         }
         if page.live.as_ref().is_none_or(|live| !page.inbox.current(live.generation)) {

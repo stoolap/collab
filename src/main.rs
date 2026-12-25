@@ -765,7 +765,10 @@ fn up(args: &[String], resume: Option<&app::ResumeToken>, browser_only: bool) ->
         Some(dir) => Paths::for_dir(Path::new(dir))?,
         None => Paths::near(Path::new("."))?,
     };
-    let setup = !browser_only && members.is_none() && opts.model.is_none() && opts.resume.is_empty() && !paths.has_group();
+    let attended = std::io::IsTerminal::is_terminal(&std::io::stdin()) && std::io::IsTerminal::is_terminal(&std::io::stdout());
+    // `collab web serve` asks for the provider only on its page.
+    let asks = !browser_only || !attended;
+    let setup = asks && members.is_none() && opts.model.is_none() && opts.resume.is_empty() && !paths.has_group();
     // without --members, the group goes on with the members it last ran with here
     let mut names = match members {
         Some(m) => collab::platform::paths::names(&m),
@@ -792,7 +795,6 @@ fn up(args: &[String], resume: Option<&app::ResumeToken>, browser_only: bool) ->
     let expected = true; // The inherited listener and same PID prove an exec on Unix.
     collab::platform::proc::own_ui_children()?;
     collab::platform::proc::raise_file_limit();
-    let attended = std::io::IsTerminal::is_terminal(&std::io::stdin()) && std::io::IsTerminal::is_terminal(&std::io::stdout());
     let browser = app::BrowserOptions { headless: browser_only, attended, expected_restart: expected, allowed, port };
     let app::Outcome { restart, web } = tui::start(app::Instance::prepare(paths, names, opts, setup), resume, browser)?.wait()?;
     if restart {

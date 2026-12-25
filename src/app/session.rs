@@ -102,14 +102,19 @@ fn begin(
         eprintln!("HTTPS origin enabled: {}. A paired tab can read and write project files and approve tool calls.", origin.as_str());
     }
     let headless = tsp.is_none() && headless;
-    let start = input.setup(&paths, setup, tsp.as_mut())?;
+    // `collab web serve` with no terminal: its page can ask once the stage serves it.
+    let staged = match (&screen, &input) {
+        (Screen::Browser { .. }, decisions::Input::Page { inbox, .. }) => Some((*inbox).clone()),
+        _ => None,
+    };
+    let mut start = if staged.is_none() { Some(input.setup(&paths, setup, tsp.as_mut())?) } else { None };
     let exit = |tsp: Option<tern_sdk::Session<tsp::Msg>>| {
         if let Some(session) = tsp {
             session.close().map_err(io::Error::other)?;
         }
         Ok(None)
     };
-    if matches!(start, SetupDecision::Exit) {
+    if matches!(start, Some(SetupDecision::Exit)) {
         return exit(tsp);
     }
     let stop = control.start_stop();
@@ -121,17 +126,24 @@ fn begin(
         Screen::Plain(_) => None,
     };
     let mut door = Some(server::Door::new(&paths, owner)?);
-    let stage = match (&screen, &mut door) {
-        (Screen::Browser { allowed, port, .. }, Some(door)) if matches!(input, decisions::Input::Nobody { .. }) => {
+    let stage = match (&screen, &mut door, staged) {
+        (Screen::Browser { allowed, port, .. }, Some(door), Some(inbox)) => {
             door.open(&paths, || stop.load(Ordering::Relaxed))?;
             let mut link = browser_link::Link::new(true, restart.take());
-            (link.allowed, link.port) = (allowed.clone(), *port);
+            (link.inbox, link.allowed, link.port) = (inbox, allowed.clone(), *port);
             Some(stage::Stage::start(&paths, door, link, control.clone())?)
         }
         _ => None,
     };
     let use_setup = setup::needed(&paths, setup);
-    let run = || -> io::Result<_> {
+    let mut run = || -> io::Result<_> {
+        let start = match start.take() {
+            Some(start) => start,
+            None => input.setup(&paths, setup, None)?,
+        };
+        if matches!(start, SetupDecision::Exit) {
+            return Ok(None);
+        }
         // before workdir places the first member
         if !input.first_commit(&paths, tsp.as_mut())? || !input.trust(&paths, tsp.as_mut())? {
             return Ok(None);
@@ -147,8 +159,9 @@ fn begin(
     };
     // a start that fails from here closes the database too
     let run = run().map(|run| run.map(|(hub, server)| (hub, Starting(Some(server)))));
-    // the page's error, after a step's own
-    let kept = if run.is_ok() { stage.map(stage::Stage::end).transpose()? } else { None };
+    // A page that fails stops the step that waits for it: say the page's error.
+    let own_error = run.as_ref().is_err_and(|error| error.kind() != io::ErrorKind::Interrupted);
+    let kept = if own_error { None } else { stage.map(stage::Stage::end).transpose()? };
     let Some((hub, starting)) = run? else { return exit(tsp) };
     let project_control = matches!(&screen, Screen::Plain(_)).then(|| control.clone());
     let _log = starting.0.as_ref().map(|server| server.log.enter());

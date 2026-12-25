@@ -299,9 +299,15 @@ impl Client {
     }
 
     fn recv(&mut self, opcode: u8) -> Vec<u8> {
+        let (got, bytes) = self.frame();
+        assert_eq!(got, opcode);
+        bytes
+    }
+
+    fn frame(&mut self) -> (u8, Vec<u8>) {
         let mut head = [0; 2];
         self.wire.read_exact(&mut head).unwrap();
-        assert_eq!(head[0], 0x80 | opcode);
+        assert_eq!(head[0] & 0xf0, 0x80);
         let len = match head[1] {
             n @ 0..=125 => usize::from(n),
             126 => {
@@ -309,11 +315,16 @@ impl Client {
                 self.wire.read_exact(&mut length).unwrap();
                 usize::from(u16::from_be_bytes(length))
             }
+            127 => {
+                let mut length = [0; 8];
+                self.wire.read_exact(&mut length).unwrap();
+                usize::try_from(u64::from_be_bytes(length)).unwrap()
+            }
             _ => panic!("Unexpected frame length"),
         };
         let mut bytes = vec![0; len];
         self.wire.read_exact(&mut bytes).unwrap();
-        bytes
+        (head[0] & 0xf, bytes)
     }
 
     fn message(&mut self, value: serde_json::Value) {
@@ -364,7 +375,7 @@ impl Client {
 /// A paired page of a whole group, for the tests of its start.
 #[cfg(unix)]
 pub(crate) struct Tab {
-    _client: Client,
+    client: Client,
     pub(crate) port: u16,
     pub(crate) key: [u8; 32],
     opened: serde_json::Value,
@@ -383,7 +394,7 @@ impl Tab {
         let opened = client.json();
         let key = unhex(opened["key"].as_str().unwrap_or_else(|| panic!("{opened}"))).unwrap();
         client.send(BINARY, FIRST);
-        Self { _client: client, port, key, opened }
+        Self { client, port, key, opened }
     }
 
     /// Comes back with the key of an earlier pairing.
@@ -394,7 +405,51 @@ impl Tab {
         let opened = client.json();
         assert_eq!(opened["t"], "open");
         client.send(BINARY, FIRST);
-        Self { _client: client, port, key, opened }
+        Self { client, port, key, opened }
+    }
+
+    fn write(&mut self, packet: &str) {
+        packet.as_bytes().chunks(125).for_each(|part| self.client.send(BINARY, part));
+    }
+
+    pub(crate) fn event(&mut self, value: serde_json::Value) {
+        self.write(&format!("\x1b_tsp;e;{value}\x1b\\"));
+    }
+
+    pub(crate) fn click(&mut self, surface: &str, id: &str) {
+        self.event(json!({ "ev": "action", "sf": surface, "id": id, "act": "click" }));
+    }
+
+    /// The surface of the next frame that shows `text`. As the page, it
+    /// answers each new screen's hello and says that it drew the frame.
+    #[track_caller]
+    pub(crate) fn shows(&mut self, text: &str) -> String {
+        self.client.wire.get_ref().set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        loop {
+            let (opcode, bytes) = self.client.frame();
+            let packet = String::from_utf8_lossy(&bytes);
+            assert_ne!(opcode, CLOSE, "the page closed before it showed {text}: {bytes:?}");
+            if packet.starts_with("\x1b_tsp;q;") {
+                let hello = json!({ "r": "hello", "v": 1, "term": "collab-web", "apc": 65536, "credits": 8, "cols": 100, "features": ["send", "edit"] });
+                self.write(&format!("\x1b_tsp;r;{hello}\x1b\\"));
+            } else if let Some(frame) = packet.strip_prefix("\x1b_tsp;f;") {
+                let frame: serde_json::Value = serde_json::from_str(frame.strip_suffix("\x1b\\").unwrap()).unwrap();
+                self.event(json!({ "ev": "ack", "sf": frame["sf"], "s": frame["s"] }));
+                if packet.contains(text) {
+                    return frame["sf"].as_str().unwrap().into();
+                }
+            }
+        }
+    }
+
+    /// The code that the server closes the page with.
+    pub(crate) fn closed(mut self) -> u16 {
+        self.client.wire.get_ref().set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        loop {
+            if let (CLOSE, code) = self.client.frame() {
+                return u16::from_be_bytes([code[0], code[1]]);
+            }
+        }
     }
 
     /// One good request on each route that takes a body: its path and the

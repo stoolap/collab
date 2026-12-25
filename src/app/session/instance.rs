@@ -455,7 +455,11 @@ impl Prepared {
     ) -> io::Result<Instance<'a>> {
         let Self { paths, names, opts, setup, control } = self;
         let screen = super::Screen::Browser { headless, expected_restart, allowed, port };
-        let input = if headless && !attended { decisions::Input::Nobody { stop: &control.0.stop } } else { decisions::Input::Screen(terminal) };
+        let input = if headless && !attended {
+            decisions::Input::Page { inbox: &control.0.inbox, stop: &control.0.stop, pending: None }
+        } else {
+            decisions::Input::Screen(terminal)
+        };
         let started = begin(paths, names, opts, setup, screen, input, &control)?;
         Ok(Instance { started, resume, control })
     }

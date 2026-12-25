@@ -779,7 +779,7 @@ fn a_renamed_openai_environment_variable_warns_once_without_its_value() {
 /// As a service runs it: no terminal to read a key from or to draw on.
 #[cfg(unix)]
 #[test]
-fn a_start_without_a_terminal_goes_on_or_says_what_the_person_does() {
+fn a_start_without_a_terminal_waits_for_its_page_or_says_what_the_person_does() {
     use std::io::Read;
     use std::os::fd::{AsRawFd, FromRawFd};
     use std::os::unix::{
@@ -796,11 +796,12 @@ fn a_start_without_a_terminal_goes_on_or_says_what_the_person_does() {
     }
     let git = |args: &[&str]| assert!(Command::new("git").current_dir(&repo).args(args).status().unwrap().success(), "{args:?}");
     git(&["init", "-q"]);
-    let path = std::env::var("PATH").unwrap();
-    // Slower than the time after which a terminal shows that Git is asked.
-    let slow = bin.join("git");
-    std::fs::write(&slow, format!("#!/bin/sh\nsleep 0.4\nPATH='{path}' exec git \"$@\"\n")).unwrap();
-    std::fs::set_permissions(&slow, std::fs::Permissions::from_mode(0o700)).unwrap();
+    // The provider step asks these, not the ones of this machine.
+    for name in ["claude", "agy"] {
+        std::fs::write(bin.join(name), "#!/bin/sh\nexit 1\n").unwrap();
+        std::fs::set_permissions(bin.join(name), std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
     // The socket, `root` and `db` of the group, as far as they are there.
     let made = || {
         let folders = |path: &std::path::Path| std::fs::read_dir(path).unwrap().map(|entry| entry.unwrap()).filter(|entry| entry.path().is_dir());
@@ -816,7 +817,7 @@ fn a_start_without_a_terminal_goes_on_or_says_what_the_person_does() {
         made
     };
     // Whether stdin and stdout are a terminal. The start ends or gets as far as `done`.
-    let start = |args: &[&str], path: &str, [input, output]: [bool; 2], done: &dyn Fn(&str) -> bool| {
+    let start = |args: &[&str], [input, output]: [bool; 2], done: &dyn Fn(&str) -> bool| {
         let log = dir.path().join("log");
         let file = std::fs::File::create(&log).unwrap();
         let (mut main, mut side) = (-1, -1);
@@ -826,7 +827,7 @@ fn a_start_without_a_terminal_goes_on_or_says_what_the_person_does() {
         // SAFETY: openpty gave these two descriptors, which nothing else owns.
         let (mut screen, side) = unsafe { (std::fs::File::from_raw_fd(main), std::fs::File::from_raw_fd(side)) };
         let mut serve = Command::new(env!("CARGO_BIN_EXE_collab"));
-        serve.args(args).current_dir(&repo).env("COLLAB_HOME", &home).env("COLLAB_NO_UPDATE", "1").env("COLLAB_TSP", "0").env("PATH", path);
+        serve.args(args).current_dir(&repo).env("COLLAB_HOME", &home).env("COLLAB_NO_UPDATE", "1").env("COLLAB_TSP", "0").env("PATH", &path);
         serve.env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").env("TERM", "xterm-256color");
         serve.stdin(if input { side.try_clone().unwrap().into() } else { Stdio::null() });
         serve.stdout(if output { side.try_clone().unwrap() } else { file.try_clone().unwrap() }).stderr(file);
@@ -858,11 +859,12 @@ fn a_start_without_a_terminal_goes_on_or_says_what_the_person_does() {
             if ended.is_some() || done(&said) {
                 let made = made();
                 // SAFETY: a signal to a child that is not waited for yet.
-                if ended.is_none() && !output && unsafe { libc::kill(serve.id() as i32, libc::SIGINT) } == 0 {
+                if ended.is_none() && !(input && output) && args[0] == "web" && unsafe { libc::kill(serve.id() as i32, libc::SIGINT) } == 0 {
                     while serve.try_wait().unwrap().is_none() && Instant::now() < end {
                         std::thread::sleep(Duration::from_millis(20));
                     }
-                    assert!(serve.try_wait().unwrap().is_some(), "Ctrl+C ends it: {said}");
+                    let ended = serve.try_wait().unwrap().and_then(|status| status.code());
+                    assert_eq!(ended, Some(1), "Ctrl+C ends it: {said}");
                 }
                 let _ = serve.kill();
                 serve.wait().unwrap();
@@ -876,47 +878,43 @@ fn a_start_without_a_terminal_goes_on_or_says_what_the_person_does() {
         }
     };
     let web = ["web", "serve"];
-    // With no terminal on either side a pending step ends the start, which leaves nothing.
-    let ends = |args: &[&str], text: &str| {
-        for terminal in [[false, false], [false, true], [true, false]] {
-            let (status, said, made) = start(args, &path, terminal, &|_| false);
-            assert!(status == Some(Some(1)) && said.contains(text), "{terminal:?} {status:?}: {said}");
-            assert_eq!(made, [""; 0], "{terminal:?}");
-            if args == ["up"] {
-                break;
-            }
-        }
-    };
     // A terminal shows the question, before there is a socket or `root`.
     let asks = |args: &[&str], terminal: [bool; 2]| {
-        let (status, said, made) = start(args, &path, terminal, &|said| said.contains("\x1b[?1049h"));
+        let (status, said, made) = start(args, terminal, &|said| said.contains("\x1b[?1049h"));
         assert!(status.is_none() && !said.contains("Building the web page"), "{status:?}: {said}");
         assert_eq!(made, [""; 0]);
     };
-    ends(&["up"], "collab: This group has no provider yet. Start Collab in a terminal to choose one.");
+    // `collab` has no page to ask on: a pending step ends the start.
+    let (status, said, left) = start(&["up"], [false, false], &|_| false);
+    let text = "collab: This group has no provider yet. Start Collab in a terminal to choose one.";
+    assert!(status == Some(Some(1)) && said.contains(text), "{status:?}: {said}");
+    assert_eq!(left, [""; 0]);
     // Its input does not count, as only `web serve` has a stage. crossterm
     // then reads `/dev/tty`, which macOS cannot wait on.
     if !cfg!(target_os = "macos") {
         asks(&["up"], [false, true]);
     }
-    ends(&web, "has no git commit yet. Start Collab in a terminal to choose how to go on.");
+    // `collab web serve` with no terminal on either side asks on its page and
+    // waits there. The tests of `session::stage` answer. A test build may have
+    // no page to serve, and then the start ends with that.
+    for terminal in [[false, false], [false, true], [true, false]] {
+        let (status, said, waiting) = start(&web, terminal, &|said| said.contains("Pairing code: "));
+        assert!(
+            said.contains("Building the web page") && !said.contains("Start Collab in a terminal") && !said.contains("\x1b[?1049h"),
+            "{terminal:?}: {said}"
+        );
+        match status {
+            Some(code) => assert_eq!(code, Some(1), "{terminal:?}: {said}"),
+            None => assert!(waiting.contains(&"root".into()) && !waiting.contains(&"db".into()), "{waiting:?}"),
+        }
+        assert_eq!(made(), [""; 0], "{terminal:?}: a start that ended leaves nothing");
+    }
     asks(&web, [true, true]);
-    git(&["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--no-gpg-sign", "--allow-empty", "-qm", "base"]);
-    ends(&web, "collab: Git has no name or email for your commits. Set user.name and user.email");
     git(&["config", "user.name", "Fixture"]);
     git(&["config", "user.email", "fixture@example.invalid"]);
-    let launch = repo.join(".mcp.json");
-    std::fs::write(&launch, r#"{"mcpServers":{"fixture":{"command":"fixture"}}}"#).unwrap();
-    ends(&web, "has settings that need your trust. Start Collab in a terminal to review them.");
+    git(&["commit", "--no-gpg-sign", "--allow-empty", "-qm", "base"]);
+    std::fs::write(repo.join(".mcp.json"), r#"{"mcpServers":{"fixture":{"command":"fixture"}}}"#).unwrap();
     asks(&web, [true, true]);
-    std::fs::remove_file(launch).unwrap();
-    // The page is built beside the start steps. A test build may have none to
-    // serve, and then the start ends with that and not with a step's text.
-    for path in [&path, &format!("{}:{path}", bin.display())] {
-        let (_, said, _) = start(&web, path, [false, false], &|_| made().contains(&"db".into()));
-        assert!(said.contains("Building the web page") && !said.contains("Start Collab in a terminal") && !said.contains("Git has no"), "{said}");
-    }
-    assert!(!made().iter().any(|name| name.contains("sock")));
 }
 
 #[test]
