@@ -91,6 +91,30 @@ impl StatusFeed {
     pub(in crate::app) fn stale(&mut self) {
         self.kept = None;
     }
+
+    fn prepare_kept(&mut self, plans: &HashMap<i64, bool>, entries: &[Entry], hub: &Hub, person: &str) {
+        self.kept.get_or_insert_with(|| {
+            let mut plans: Vec<i64> = plans.iter().filter(|&(_, &waits)| waits).map(|(&post, _)| post).collect();
+            plans.sort_unstable();
+            let mut kept: Vec<_> = plans
+                .into_iter()
+                .filter_map(|post| entries.iter().rev().find(|e| e.post == post && super::super::is_plan(e)))
+                .map(|e| {
+                    let text = e.text.strip_prefix("[plan] ").unwrap_or(&e.text);
+                    (WaitKind::Plan, e.post, e.who.clone(), text.lines().next().unwrap_or("").to_owned())
+                })
+                .collect();
+            hub.with_open_polls(|polls| {
+                kept.extend(
+                    polls
+                        .iter()
+                        .filter(|p| !p.voters.iter().any(|v| v == person))
+                        .map(|p| (WaitKind::Poll, p.id, p.author.clone(), p.question.lines().next().unwrap_or("").to_owned())),
+                );
+            });
+            kept
+        });
+    }
 }
 
 impl ProjectStatus {
@@ -276,6 +300,11 @@ impl Control {
 }
 
 impl App {
+    pub(in crate::app) fn person_wait_count(&mut self) -> usize {
+        self.status_feed.prepare_kept(&self.review.formal_plans, &self.entries, &self.hub, &self.opts.human);
+        self.asks.len() + self.questions.len() + self.status_feed.kept.as_deref().unwrap_or_default().len()
+    }
+
     /// After each event batch: the desktop project's status from the
     /// members, the permission cards, the saved questions, the plans and
     /// the open polls. Plans and polls are read again only after `stale`.
@@ -285,28 +314,7 @@ impl App {
             return;
         };
         let (hub, entries) = (&self.hub, &self.entries);
-        self.status_feed.kept.get_or_insert_with(|| {
-            let mut plans: Vec<i64> = self.review.formal_plans.iter().filter(|&(_, &waits)| waits).map(|(&post, _)| post).collect();
-            plans.sort_unstable();
-            let mut kept: Vec<_> = plans
-                .into_iter()
-                .filter_map(|post| entries.iter().rev().find(|e| e.post == post && super::super::is_plan(e)))
-                .map(|e| {
-                    let text = e.text.strip_prefix("[plan] ").unwrap_or(&e.text);
-                    (WaitKind::Plan, e.post, e.who.clone(), text.lines().next().unwrap_or("").to_owned())
-                })
-                .collect();
-            let person = self.opts.human.as_str();
-            hub.with_open_polls(|polls| {
-                kept.extend(
-                    polls
-                        .iter()
-                        .filter(|p| !p.voters.iter().any(|v| v == person))
-                        .map(|p| (WaitKind::Poll, p.id, p.author.clone(), p.question.lines().next().unwrap_or("").to_owned())),
-                );
-            });
-            kept
-        });
+        self.status_feed.prepare_kept(&self.review.formal_plans, entries, hub, &self.opts.human);
         let working = self.agents.iter().filter(|a| crate::runtime::hub::MemberState::is_busy(*a)).map(|a| a.name.as_str());
         let permissions = self.asks.iter().map(|&i| {
             let e = &entries[i];

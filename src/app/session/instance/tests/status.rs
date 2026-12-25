@@ -85,6 +85,7 @@ fn status_names_working_members_and_each_wait_until_it_is_answered() {
     let poll = open_poll(a, "Ship it?");
     batch_when(&mut instance, |app| !app.questions.is_empty());
     assert_eq!(kinds(&control), [WaitKind::Permission, WaitKind::Question, WaitKind::Plan, WaitKind::Poll]);
+    assert_eq!(app(&mut instance).person_wait_count(), 4);
     let waiting = control.status().waiting;
     assert_eq!(
         waiting[1..].iter().map(|w| (w.key, w.member.as_str(), w.text.as_str())).collect::<Vec<_>>(),

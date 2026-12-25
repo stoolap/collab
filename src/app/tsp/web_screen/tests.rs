@@ -2142,8 +2142,8 @@ fn the_tab_keeps_quiet_only_while_the_person_works_in_tern() {
             web.frame_with(EDITOR);
             tx.send(post_to_person(8, "Is the plan ready?")).unwrap();
             let quiet = web.until(|s| s.starts_with(QUESTION));
-            assert!(quiet.ends_with(":working=0:quiet=1\x1b\\"), "{quiet:?}");
-            assert_eq!(tern.until(|s| s.starts_with(QUESTION)), quiet.replace(":working=0:quiet=1", ""));
+            assert!(quiet.ends_with(":working=0:waiting=0:quiet=1\x1b\\"), "{quiet:?}");
+            assert_eq!(tern.until(|s| s.starts_with(QUESTION)), quiet.replace(":working=0:waiting=0:quiet=1", ""));
             web.event(json!({"ev":"action","sf":"s1","id":"dock.line.bar.extras.spend","act":"click"}));
             assert_eq!(web.until(|s| s.starts_with(QUESTION)), quiet.replace(":quiet=1", ""));
             tern.send("/quit");
@@ -2170,21 +2170,49 @@ fn a_finished_record_goes_once_to_the_connected_tab() {
     wake_loop(&mut browser, &mut app, &events, |b, _| b.wants_ticks());
     let (mut status, mut scratch) = (String::new(), crate::app::startup::StatusMsg::default());
     app.program_status(&mut status, &mut scratch);
-    browser.status(&app, &status, false);
-    assert_eq!(tab.until(|s| s.starts_with("\x1b]7501;")), "\x1b]7501;state=idle:app=collab:working=0\x1b\\");
+    browser.status(&mut app, &status, false);
+    assert_eq!(tab.until(|s| s.starts_with("\x1b]7501;")), "\x1b]7501;state=idle:app=collab:working=0:waiting=0\x1b\\");
     app.agents[0].compacting = true;
     app.program_status(&mut status, &mut scratch);
-    browser.status(&app, &status, false);
-    assert_eq!(tab.until(|s| s.starts_with("\x1b]7501;")), "\x1b]7501;state=idle:app=collab:working=1\x1b\\");
+    browser.status(&mut app, &status, false);
+    assert_eq!(tab.until(|s| s.starts_with("\x1b]7501;")), "\x1b]7501;state=idle:app=collab:working=1:waiting=0\x1b\\");
     app.agents[0].removed = true;
-    browser.status(&app, &status, false);
-    assert_eq!(tab.until(|s| s.starts_with("\x1b]7501;")), "\x1b]7501;state=idle:app=collab:working=0\x1b\\");
+    browser.status(&mut app, &status, false);
+    assert_eq!(tab.until(|s| s.starts_with("\x1b]7501;")), "\x1b]7501;state=idle:app=collab:working=0:waiting=0\x1b\\");
     browser.once(done, false);
     assert_eq!(tab.until(|s| s.starts_with("\x1b]7501;")), done);
     // nothing pressed in the tab: Tern shown, the person is there
     assert!(browser.quiet(true, None) && !browser.quiet(false, None));
     browser.once(done, browser.quiet(true, None));
     assert_eq!(tab.until(|s| s.starts_with("\x1b]7501;")), "\x1b]7501;state=done:app=collab:msg=QWxs:quiet=1\x1b\\");
+}
+
+#[test]
+fn web_status_sends_a_count_only_change_and_fits_with_a_long_title() {
+    use crate::app::{AskState, Kind, startup::StatusMsg};
+
+    let mut app = app();
+    let inbox = WebScreenInbox::default();
+    let (mut browser, events) = browser(&inbox);
+    let (tab, terminal, wake) = Tab::new("collab-web", 8, 70);
+    assert!(inbox.attach(inbox.reserve(), Box::new(terminal), wake));
+    wake_loop(&mut browser, &mut app, &events, |b, _| b.wants_ticks());
+    app.opts.name = Some("name".repeat(1024));
+    let first = app.entry("lark", None, Kind::Ask(AskState::Pending), "run? ".repeat(1024), String::new());
+    app.asks.extend(std::iter::repeat_n(first, 100));
+    let (mut record, mut scratch) = (String::new(), StatusMsg::default());
+    app.program_status(&mut record, &mut scratch);
+    assert!(record.len() > 2048);
+    browser.status(&mut app, &record, true);
+    let max = tab.until(|s| s.starts_with("\x1b]7501;"));
+    assert!(max.len() <= 2048 && max.contains(":msg=") && !max.contains(":title="));
+    assert!(max.ends_with(":waiting=99:quiet=1\x1b\\"));
+    app.asks.truncate(2);
+    browser.status(&mut app, &record, true);
+    assert_eq!(tab.until(|s| s.starts_with("\x1b]7501;")), max.replace(":waiting=99", ":waiting=2"));
+    app.asks.pop_back();
+    browser.status(&mut app, &record, true);
+    assert_eq!(tab.until(|s| s.starts_with("\x1b]7501;")), max.replace(":waiting=99", ":waiting=1"));
 }
 
 #[test]
@@ -2326,7 +2354,7 @@ fn web_status_cost() {
     let program = std::env::var_os("COLLAB_MEASURE_PROGRAM").is_some();
     let (mut status, mut scratch) = (String::new(), crate::app::startup::StatusMsg::default());
     app.program_status(&mut status, &mut scratch);
-    browser.status(&app, &status, false);
+    browser.status(&mut app, &status, false);
     tab.until(|s| s.starts_with(QUESTION));
     let count: usize = std::env::var("COLLAB_BENCH_LOOPS").unwrap().parse().unwrap();
     let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
@@ -2335,7 +2363,7 @@ fn web_status_cost() {
         if program {
             app.program_status(&mut status, &mut scratch);
         }
-        browser.status(&app, std::hint::black_box(&status), false);
+        browser.status(&mut app, std::hint::black_box(&status), false);
     }
     let elapsed = start.elapsed();
     println!("COLLAB_BENCH {} {} {}", crate::ALLOCS.load(Relaxed) - allocs, crate::ALLOC_BYTES.load(Relaxed) - bytes, elapsed.as_nanos());

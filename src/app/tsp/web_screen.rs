@@ -505,8 +505,10 @@ pub(super) struct Browser {
     shot_after: u64,
     caret: Option<&'static str>,
     reveal: Option<u64>,
-    /// The OSC 7501 status this tab has, as sent: empty for a new tab.
+    /// The shared part of the tab's last OSC 7501 status: empty for a new tab.
     status: String,
+    /// The Web-only part: working, quiet, and the person's wait count.
+    status_flags: (bool, bool, usize),
     /// When the person last pressed or typed in this tab.
     pressed_at: Option<Instant>,
 }
@@ -533,6 +535,7 @@ impl Browser {
             caret: None,
             reveal: None,
             status: String::new(),
+            status_flags: (false, false, 0),
             pressed_at: None,
         }
     }
@@ -545,23 +548,29 @@ impl Browser {
     /// Sends collab's OSC 7501 `record` to the tab when it changed, at
     /// once, frame or no frame. With `quiet` the person sees it in Tern:
     /// the copy says so, and the page counts it seen without a notice.
-    pub(super) fn status(&mut self, app: &App, record: &str, quiet: bool) {
+    pub(super) fn status(&mut self, app: &mut App, record: &str, quiet: bool) {
         let Some(worker) = self.worker.as_ref().filter(|_| self.connected()) else { return };
         let body = record.strip_suffix("\x1b\\").unwrap_or(record);
         let working = app.agents.iter().any(crate::runtime::hub::MemberState::is_busy);
-        let tail = match (working, quiet) {
-            (false, false) => ":working=0\x1b\\",
-            (true, false) => ":working=1\x1b\\",
-            (false, true) => ":working=0:quiet=1\x1b\\",
-            (true, true) => ":working=1:quiet=1\x1b\\",
+        let waiting = app.person_wait_count().min(99);
+        // A custom title has no size limit. Omit it if it would make the
+        // Web decoder drop this record. Leave the Tern record alone.
+        let (head, message) = if body.len() + ":working=1:waiting=99:quiet=1".len() > 2048
+            && let Some((head, title)) = body.split_once(":title=")
+        {
+            (head, title.find(":msg=").map_or("", |at| &title[at..]))
+        } else {
+            (body, "")
         };
-        if self.status.strip_suffix(tail) == Some(body) {
+        let flags = (working, quiet, waiting);
+        if self.status_flags == flags && self.status.strip_prefix(head) == Some(message) {
             return;
         }
+        self.status_flags = flags;
         self.status.clear();
-        self.status.push_str(body);
-        self.status.push_str(tail);
-        worker.send(Command::Raw(self.status.clone()));
+        self.status.push_str(head);
+        self.status.push_str(message);
+        worker.send(Command::Raw(format!("{}:working={}:waiting={waiting}{}", self.status, u8::from(working), status_tail(quiet))));
     }
 
     /// Sends a one-time record (all work finished) to a connected tab,

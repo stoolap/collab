@@ -122,6 +122,15 @@ test("working alone leaves a notice open, but quiet still closes it and done sti
   expect(shown[1].closed).toBe(false);
 });
 
+test("answering one of two waits leaves the remaining notice open", () => {
+  const { notices, shown, session } = fixture();
+  notices.status({ ...ask, working: false, waiting: 2 });
+  session.values.clear(); // The status comparison still protects the notice without storage.
+  notices.status({ ...ask, working: false, waiting: 1 });
+  expect(shown).toHaveLength(1);
+  expect(shown[0].closed).toBe(false);
+});
+
 test("a resolved event closes its notice; finished work stays until the person is back or a new one comes", () => {
   const { notices, shown, page } = fixture();
   notices.status(ask);

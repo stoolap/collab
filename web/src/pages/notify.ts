@@ -63,8 +63,9 @@ export class SystemNotices {
   status(status: ProgramStatus) {
     const last = this.#last;
     this.#last = status;
-    // A change to the desktop tab's working mark is not a new notice.
-    if (last?.working !== undefined && status.working !== undefined && last.working !== status.working &&
+    // A change to the desktop tab's marks is not a new notice.
+    if (last && ((last.working !== undefined && status.working !== undefined && last.working !== status.working) ||
+      (last.waiting !== undefined && status.waiting !== undefined && last.waiting !== status.waiting)) &&
       last.state === status.state && last.kind === status.kind && last.msg === status.msg && last.quiet === status.quiet) return;
     if (!loud.has(status.state)) {
       // Working or idle: the event is over, and the same text later is a new one. All work finished stays until read.
