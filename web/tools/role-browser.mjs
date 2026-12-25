@@ -7,6 +7,7 @@ export async function verifyRoleLayouts({ corpus, send, evaluate, capture }) {
   await verifyStartCards({ corpus, send, evaluate, capture });
   await verifyStartActionRows({ corpus, send, evaluate });
   await verifyStartFields({ corpus, send, evaluate, capture });
+  await verifyDialogTargets({ corpus, send, evaluate, capture });
   const scenes = ["activity", "commands", "group", "help", "help-members", "help-rules", "member-work", "diff", "browser-task-diff", "spend"];
   for (const scene of scenes) {
     const records = readFileSync(join(corpus, `${scene}.jsonl`), "utf8").trim().split("\n").map(JSON.parse).filter(record => record.verb !== "x");
@@ -273,6 +274,53 @@ async function verifyStartFields({ corpus, send, evaluate, capture }) {
     const field = form.fields[at];
     assert.ok(field.whole && field.caretStart >= field.textStart && (state === "name-filled" || field.caretStart < 16), said);
   }
+}
+
+async function verifyDialogTargets({ corpus, send, evaluate, capture }) {
+  const results = [];
+  for (const [scene, buttons, fields] of [["sign-in", 3, 0], ["sign-in-form", 2, 1], ["endpoint-list", 3, 0], ["endpoint-form", 2, 3], ["password", 2, 1], ["close", 2, 0]]) {
+    let recording = readFileSync(join(corpus, `${scene}.jsonl`), "utf8");
+    if (scene === "password") {
+      // Replay the long prompt from the 390×480 askpass scene.
+      const long = "The authenticity of host 'trial.example (192.0.2.7)' can't be established.\nED25519 key fingerprint is:\nSHA256:EXAMPLEexampleEXAMPLEexampleEXAMPLEexample0\nThis key is not known by any other names.\nAre you sure you want to continue connecting (yes/no/[fingerprint])?";
+      assert.ok(recording.includes("ada@workshop.example's password:"));
+      assert.ok(recording.includes("ssh ada@workshop.example uptime"));
+      recording = recording.replaceAll("ada@workshop.example's password:", JSON.stringify(long).slice(1, -1))
+        .replaceAll("ssh ada@workshop.example uptime", "ssh -o ServerAliveInterval=30 -o ConnectTimeout=10 -J ada@gate.example ada@trial.example 'cd /work/demo && ./report --all --compare last-week --format table'");
+    }
+    const records = recording.trim().split("\n").map(JSON.parse).filter(record => record.verb !== "x");
+    for (const width of [390, 420, 1000]) for (const dark of [false, true]) {
+      const height = scene === "password" && width === 390 ? 480 : 800;
+      await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+      const result = await evaluate(`(async () => {
+        await window.drawRecording(${JSON.stringify(records)}, null, ${dark}, true);
+        const root = document.querySelector('main .tsp-surface').shadowRoot;
+        const card = root.querySelector('[data-role="collab.setup.dialog.overlay"] [data-role="collab.setup.dialog"]');
+        const clip = card.closest('.cb-ov-body').getBoundingClientRect();
+        return [...card.querySelectorAll('.cb-button, .cb-input')].map(node => {
+          const box = node.getBoundingClientRect();
+          const x = box.left + box.width / 2;
+          const visible = [box.top + 2, box.bottom - 2].every(y => node.contains(root.elementFromPoint(x, y)));
+          return { id: node.dataset.id, field: node.matches('.cb-input'), height: box.height, visible: visible && box.top >= clip.top - 1 && box.bottom <= clip.bottom + 1 };
+        });
+      })()`);
+      if (width === 390) await capture(`dialog-targets-${scene}-${width}x${height}-${dark ? "dark" : "light"}`);
+      results.push({ scene, width, dark, buttons, fields, result });
+    }
+  }
+  for (const { scene, width, dark, buttons, fields, result } of results) {
+    const said = `${scene}, ${width}px, dark=${dark}: ${JSON.stringify(result)}`;
+    assert.equal(result.filter(control => control.field).length, fields, said);
+    assert.equal(result.length - fields, buttons, said);
+    if (width === 390) {
+      assert.ok(result.every(control => control.height >= 36), said);
+      if (scene === "password") assert.ok(result.every(control => control.visible), said);
+    } else {
+      const desktop = control => control.field ? (scene === "password" ? 30 : 26) : 28;
+      assert.ok(result.every(control => control.height === desktop(control)), said);
+    }
+  }
+  console.log("Chromium: dialog controls reach 36 px at 390 px and keep their heights at 420 and 1000 px");
 }
 
 async function verifyWarningPanel(records, { send, evaluate, capture }) {

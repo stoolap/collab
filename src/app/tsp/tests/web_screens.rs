@@ -1813,6 +1813,8 @@ fn sdk_web_screen_corpus() {
     let (url, _, server) = crate::harness::others::fake::serve(vec![crate::harness::others::fake::json_reply(200, r#"{"data":[{"id":"qwen3-coder"}]}"#)]);
     crate::harness::others::endpoint::add(local.path(), "local", &url, "fake-key".into(), &std::sync::atomic::AtomicBool::new(false)).unwrap();
     server.join().unwrap();
+    app.other_endpoints = Some(crate::app::other_endpoints::Window::new(local.path().into(), false));
+    save("endpoint-list", record(&temp.path().join("endpoint-list"), &mut app), "Saved endpoints");
     let mut endpoints = crate::app::other_endpoints::Window::new(local.path().into(), false);
     for _ in 0..2 {
         endpoints.act(crate::app::other_endpoints::Action::Pick(0));

@@ -135,6 +135,11 @@
   font-family: var(--theme-sans);
   &, & .cb { content-visibility: visible; }
   & .cb-input[data-variant="field"]:not(.focused) .cb-caret { display: none; }
+  @media (width < 420px) {
+    /* Keep the field above the sticky actions on a short phone screen. */
+    &:is([data-role="collab.setup.dialog"], [data-role="collab.setup.dialog.wide"]) { padding: var(--theme-space-16) var(--theme-space-12); }
+    &:not([data-role="collab.setup.notice"]) :is(.cb-button, .cb-input) { min-height: 36px; }
+  }
 }
 
 /* collab.css tightens the effort steps for Tern's narrower preview. Here the Members preview beside the list is wider,
