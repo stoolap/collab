@@ -1728,6 +1728,7 @@ fn sdk_web_screen_corpus() {
     let mut unchanged = diff::scene();
     unchanged.surface.browser = true;
     unchanged.diff.as_mut().unwrap().2.clear();
+    unchanged.notes.clear();
     let name = "browser-task-diff-empty";
     save(name, record_as(&temp.path().join(name), &mut unchanged, SurfaceOptions::inline()), crate::app::empty::DIFF);
     for kind in ["command", "short", "lines", "wide", "mcp", "once"] {

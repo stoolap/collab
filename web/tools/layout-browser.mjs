@@ -2154,7 +2154,7 @@ async function verifyReviewFooter({ corpus, evaluate, send, shots, capture }) {
     "plan-waiting": ["Click a line to add a note.", ["Cancel plan…", "Send back", "Approve"], "Approve"],
     "plan-back": ["Write why it goes back, then Send back · Esc cancels", ["Cancel plan…", "Send back", "Approve"], "Send back"],
     "task-diff": ["Enter adds the note · Esc drops it", ["Send back · 1 note", "Approve · 1 note"], "Approve · 1 note"],
-    "task-diff-empty": [null, ["Send back · 1 note", "Approve · 1 note"], "Approve · 1 note"],
+    "task-diff-empty": [null, ["Send back", "Approve"], "Approve"],
   };
   for (const width of [1000, 390]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });

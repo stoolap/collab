@@ -121,6 +121,20 @@ fn every_window_has_its_key_line_whole_in_its_lower_edge() {
 }
 
 #[test]
+fn the_cancel_plan_question_is_as_tall_as_its_sentence_and_off_its_frame() {
+    let app = with(plan(true, None), |app| app.review.cancel_plan = Some(70));
+    for (w, rows) in [(100, 1), (44, 2)] {
+        let text = buffer_text(drawn(&app, w, 30).backend().buffer(), false);
+        let lines: Vec<&str> = text.lines().map(str::trim).collect();
+        let top = lines.iter().position(|l| l.starts_with('┌')).unwrap();
+        let bottom = lines.iter().position(|l| l.starts_with('└')).unwrap();
+        assert_eq!(bottom - top - 1, rows, "{text}");
+        assert!(lines[top + 1].starts_with("│ @bob will not"), "{text}");
+        assert!(lines[bottom].contains("Esc  Keep plan"), "{text}");
+    }
+}
+
+#[test]
 fn a_question_names_its_scroll_key_only_where_its_content_scrolls() {
     let app = with(over("question", None), |app| app.questions[0].questions.truncate(1));
     let shown = |height| buffer_text(drawn(&app, 100, height).backend().buffer(), false);

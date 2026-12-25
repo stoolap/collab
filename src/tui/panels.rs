@@ -285,14 +285,13 @@ impl TerminalApp {
         let dim = Style::default().fg(Color::DarkGray);
         if self.review.cancel_plan == Some(e.post) {
             f.render_widget(Clear, area);
-            self.paint_panel(
-                f,
-                area,
-                format!("@{} will not start this work or submit a revised plan.", e.who),
-                Some(window(&format!("Cancel plan #{}?", e.post), key_lines::PLAN_CANCEL, area.width)),
-                0,
-                true,
-            );
+            let lost = format!("@{} will not start this work or submit a revised plan.", e.who);
+            let block = window(&format!("Cancel plan #{}?", e.post), key_lines::PLAN_CANCEL, area.width).padding(ratatui::widgets::Padding::horizontal(1));
+            // as tall as its sentence, in the middle
+            let rows = Paragraph::new(lost.as_str()).wrap(Wrap { trim: false }).line_count(block.inner(area).width) as u16;
+            let height = area.height.min(rows + 2);
+            let area = Rect { y: area.y + (area.height - height) / 2, height, ..area };
+            self.paint_panel(f, area, lost, Some(block), 0, true);
             return;
         }
         let back = self.noting.as_ref().is_some_and(|n| n.0 == App::PLAN_BACK);
