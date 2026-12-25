@@ -70,14 +70,22 @@ stage() {
     echo "$name $rc $((SECONDS - start)) $hit" >>"$dir/logs/stages"
 }
 
+desktop_nextest() {
+    cargo build --locked --manifest-path ../Cargo.toml --bin collab || return
+    export COLLAB_DESKTOP_TEST_CLI="$CARGO_TARGET_DIR/debug/collab"
+    exec cargo nextest "$@"
+}
+
 if [ -f "$dir/filter" ]; then
     name=test
+    nextest=(cargo nextest)
     if "$desktop"; then
         name=desktop
         cd desktop || exit 2
         export COLLAB_WEB_DEPS_CACHED_ONLY=0 COLLAB_WEB_DEPS_DIR="$dir/web-deps"
+        nextest=(desktop_nextest)
     fi
-    stage "$name" "$build_limit" cargo nextest run --config-file "$dir/nextest.toml" --locked \
+    stage "$name" "$build_limit" "${nextest[@]}" run --config-file "$dir/nextest.toml" --locked \
         --no-fail-fast --color never --status-level pass --final-status-level none -E "$(cat "$dir/filter")"
 elif "$desktop"; then
     # The Web dependencies come from npm. The user's own cache of them stays as it is.

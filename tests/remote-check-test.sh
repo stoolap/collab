@@ -68,6 +68,22 @@ cargo generate-lockfile -q --offline
 mkdir -p desktop/src
 cp Cargo.toml Cargo.lock desktop/
 cp src/lib.rs desktop/src/lib.rs
+mkdir src/bin
+cat >src/bin/collab.rs <<'EOF'
+fn main() {
+    println!("fixture CLI");
+}
+EOF
+cat >>desktop/src/lib.rs <<'EOF'
+
+#[test]
+fn has_built_cli() {
+    let cli = std::env::var_os("COLLAB_DESKTOP_TEST_CLI").expect("CLI path");
+    let output = std::process::Command::new(cli).output().unwrap();
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"fixture CLI\n");
+}
+EOF
 git add -A
 git commit -qm fixture
 
@@ -125,15 +141,21 @@ done
 rm -r "${live%/*}" "${notes%/*}" "$tmp/linked" "$tmp/out/remote-check-mac-00000000.link00"
 test -z "$(bundles)" || fail 'the bundle of a passing run'
 
-filter='test(=passes) | test(/does "not" exist/)'
 for stage in test desktop; do
+    filter='test(=passes) | test(/does "not" exist/)'
     flags=()
-    if [ "$stage" = desktop ]; then flags=(--desktop); fi
+    if [ "$stage" = desktop ]; then
+        flags=(--desktop)
+        filter="$filter | test(=has_built_cli)"
+    fi
     run fail+hang ${flags[@]+"${flags[@]}"} --only "$filter"
     test "$status" = 0 || fail "filtered $stage did not pass"
     summary | head -1 | grep -F " · $stage · passed · " | grep -Fq " · removed · filter: $filter" || fail 'the filtered summary'
     test "$(wc -l <"$(log_dir)/logs/stages" | tr -d ' ')" = 1 || fail 'more than one stage ran'
     grep -Eq 'PASS .*fx passes$' "$(log_dir)/logs/$stage.log" || fail 'the selected test did not run'
+    if [ "$stage" = desktop ]; then
+        grep -Eq 'PASS .*fx has_built_cli$' "$(log_dir)/logs/$stage.log" || fail 'the built CLI did not run'
+    fi
     "$checker" --summarize "$(log_dir)" | grep -q "^$stage: passed in " || fail 'a filtered summary cannot be read back'
     remote_gone
 done
