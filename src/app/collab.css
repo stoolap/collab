@@ -49,6 +49,9 @@ box-shadow: 0 18px 48px rgb(from light-dark(var(--t1), var(--bg-2, var(--page)))
 [data-role='collab.choice'] > .sf-row { margin: 14px -18px 0; padding: 12px 18px; border-top: 1px solid rgb(from var(--t1) r g b / 7%); }
 [data-role='collab.choice'] > .sf-row > .sf-button { border-radius: 999px; padding: 0 18px; }
 [data-role='collab.question.heading'] { font-weight: 600; }
+/* A command to allow keeps its lines. A long one scrolls over the answers, cut in the middle of a row so that it shows there is more. */
+[data-role='collab.ask.command'] { white-space: pre-wrap; }
+[data-role='collab.ask.command'] .sf-tool-ask.card > .sf-tool-ask-text { overflow-wrap: anywhere; font-family: monospace; font-variant-ligatures: none; max-height: min(30vh, 17.5em); overflow-y: auto; }
 /* A post to the person stands out by an accent bar beside its text. */
 [data-role='collab.for-me'] { border-left: 2px solid var(--sf-c-accent); padding-left: 8px; }
 [data-role='collab.shot'] { align-self: start; max-width: 100%; border-radius: 6px; }

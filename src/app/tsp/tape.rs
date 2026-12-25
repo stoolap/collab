@@ -284,11 +284,7 @@ impl App {
                 let line = tool_line(&e.text);
                 let ask = matches!(e.kind, Kind::Ask(_));
                 let (label, tool) = if ask {
-                    let mut label = cut(e.text.trim_end_matches('\n'), 74);
-                    if let Some(i) = label.find('\n') {
-                        label.replace_range(i..i + 1, ": ");
-                    }
-                    (format!("asks: {label}"), "ask".to_owned())
+                    (format!("asks: {}", crate::app::ask_row(e.text.trim_end_matches('\n'))), "ask".to_owned())
                 } else if e.kind == Kind::Tool(ToolState::Interrupted) {
                     // Tape has no cancelled state; use a closed span without adding a failure.
                     (format!("{} · interrupted", cut(&e.text, 66)), line.name.to_lowercase())

@@ -418,7 +418,7 @@ impl App {
         // visible even when the terminal cuts a long card short.
         let detail = if let Some(target) = &target {
             let warning = if warning_shown { format!("\n{}", crate::mcp_tools::UNKNOWN_WARNING) } else { String::new() };
-            format!("{s}\n\n{target}\n{}{warning}\nArguments: {}", crate::mcp_tools::APPROVAL_SCOPE, secrets::mask(&input.to_string()))
+            format!("{s}\n\n{target}\n{}{warning}\nArguments: {}", crate::mcp_tools::APPROVAL_SCOPE, shown_input(&input, Value::to_string))
         } else if tool == "mcp__collab__post" && input["body"].as_str().is_some() {
             format!("{}\n\n{}", s, secrets::mask(input["body"].as_str().unwrap_or_default()))
         } else if tool.starts_with("mcp__collab__") {

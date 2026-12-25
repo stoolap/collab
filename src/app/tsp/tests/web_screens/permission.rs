@@ -41,6 +41,16 @@ pub(super) fn scene(kind: &str) -> App {
                 rule: "Allow only this read".into(),
             },
         ),
+        "short" => command(&mut app, "short", &format!("for crate in cli server; do\n\tCARGO_TOKEN={SECRET_FIXTURE} cargo publish -p $crate\ndone")),
+        "lines" => {
+            let steps: String = (1..=99).map(|n| format!("step {n}\n\n")).collect();
+            command(&mut app, "lines", &format!("sh <<'EOF'\n{steps}EOF"));
+        }
+        "wide" => command(
+            &mut app,
+            "wide",
+            "cargo nextest run --workspace --all-features --no-fail-fast --test-threads 4 --config 'build.jobs=16' -E 'test(permission) or test(command)' && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo doc --no-deps",
+        ),
         "long" => command(&mut app, "long", &format!("printf %s {}", "x".repeat(2048))),
         _ => unreachable!(),
     }

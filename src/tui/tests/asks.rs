@@ -295,6 +295,100 @@ fn antigravity_permission_headings_show_the_action_not_raw_input() {
     assert!(!frame.contains("EndLine"), "{frame}");
 }
 
+/// The first ask as each front end shows it: the terminal's frame, Tern's
+/// card text and the Web card's.
+fn ask_on_each_front_end(app: &mut App) -> [String; 3] {
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let card = |app: &App| {
+        let view = app.view();
+        view.regions()[1].unwrap().child_nodes().iter().find(|n| n.kind() == "tool").unwrap().props().clone()
+    };
+    app.tern = true;
+    let tern = card(app)["ask"]["text"].as_str().unwrap().to_owned();
+    app.surface.browser = true;
+    let web = card(app)["permission"]["literal"].as_str().unwrap().to_owned();
+    (app.tern, app.surface.browser) = (false, false);
+    [buffer_text(term.backend().buffer(), false), tern, web]
+}
+
+#[test]
+fn an_ask_shows_every_line_of_its_command_on_each_front_end() {
+    let secret = "ghp_0123456789abcdefABCDEF0123456789abcd";
+    let command = format!("if git add -A; then\n\tGH_TOKEN={secret} git push\nfi\n");
+    let lines = ["if git add -A; then", "    GH_TOKEN=ghp_…[secret] git push", "fi"];
+    let (bash, agy) = (serde_json::json!({ "command": command }), serde_json::json!({ "CommandLine": command }));
+    let (request_id, suggestions, why) = ("r".to_owned(), Value::Null, String::new());
+    for event in [
+        AgentEvent::Ask { request_id: request_id.clone(), tool: "Bash".into(), input: bash.clone(), suggestions: suggestions.clone(), why: why.clone() },
+        AgentEvent::Ask { request_id: request_id.clone(), tool: "run_command".into(), input: agy.clone(), suggestions, why },
+        AgentEvent::GroupCommandAsk { request_id: request_id.clone(), tool: "run_command".into(), input: agy },
+        AgentEvent::RuleAsk { request_id, tool: "Bash".into(), input: bash.clone(), rule: "collab's rule: no".into() },
+    ] {
+        let mut app = app();
+        app.agent_event(0, event);
+        for shown in ask_on_each_front_end(&mut app) {
+            let at = shown.find(lines[0]).unwrap_or_else(|| panic!("{shown}"));
+            let rows: Vec<&str> = shown[at..].lines().take(3).map(str::trim_end).collect();
+            assert_eq!(rows.len(), lines.len(), "{shown}");
+            assert!(rows.iter().zip(lines).all(|(row, line)| row.trim() == line.trim() && row.ends_with(line)), "{rows:#?}");
+            assert!(!shown.contains(&secret[4..]), "{shown}");
+        }
+        // the kept row has what the card shows
+        app.ask_log.flush();
+        let mut out = String::new();
+        app.hub.read(|s| s.query("SELECT input FROM asks", 10_000, &mut out)).unwrap();
+        assert!(out.contains("Run a command") && out.contains("git push") && !out.contains(&secret[4..]), "{out}");
+    }
+    // the call's heading in the stream keeps its one line
+    assert_eq!(agents::summary("Bash", &bash, Path::new("/")), "Bash if git add -A; then");
+    // a commit's message is not cut to its first line, as its heading is
+    let commit = serde_json::json!({"command": "git commit -m \"$(cat <<'EOF'\nFix it\n\nWhy.\nEOF\n)\" && git log"});
+    assert_eq!(crate::app::approval_text("Bash", &commit, Path::new("/")), format!("Run a command\n{}", commit["command"].as_str().unwrap()));
+}
+
+#[test]
+fn an_ask_shows_a_command_s_hidden_characters_as_text() {
+    let secret = "sk-ant-api03-AbCdEf0123456789xyz";
+    let hidden = ('\0'..='\u{1f}')
+        .filter(|c| !matches!(c, '\t' | '\n'))
+        .chain('\u{7f}'..='\u{9f}')
+        .chain(['\u{61c}', '\u{feff}', '\u{2028}', '\u{2029}', '\u{2060}'])
+        .chain('\u{200b}'..='\u{200f}')
+        .chain('\u{202a}'..='\u{202e}')
+        .chain('\u{2066}'..='\u{2069}');
+    for c in hidden {
+        let mut app = app();
+        let input = serde_json::json!({ "command": format!("ls\nA={c}{secret}{c} rm{c}") });
+        app.agent_event(0, AgentEvent::RuleAsk { request_id: "r".into(), tool: "Bash".into(), input, rule: "no".into() });
+        let escape = c.escape_default();
+        for shown in ask_on_each_front_end(&mut app) {
+            assert!(shown.contains(&format!("A={escape}sk-ant-…[secret]{escape} rm{escape}")), "{escape}: {shown}");
+            assert!(!shown.contains(c) && !shown.contains("api03"), "{escape}: {shown}");
+        }
+        assert!(!app.entries[app.asks[0]].detail.contains(c), "{escape}: the rule's own body");
+    }
+    // nor does JSON's escape hide a credential in an MCP call's arguments
+    let input = serde_json::json!({"q": [format!("\0{secret}\u{202e}")]});
+    assert_eq!(crate::app::shown_input(&input, Value::to_string), r#"{"q":["\u0000sk-ant-…[secret]\u{202e}"]}"#);
+    // a target of one line stays one line
+    let input = serde_json::json!({"file_path": "a\u{202e}b"});
+    assert_eq!(crate::app::approval_text("Read", &input, Path::new("/")), "Read a file\na\\u{202e}b");
+    assert_eq!(crate::app::approval_line("Change files", "a\r\nb"), "Change files\na\\r\\nb");
+}
+
+#[test]
+fn an_ask_s_row_says_how_many_lines_it_leaves_out() {
+    for (text, row) in [
+        ("docs · search", "docs · search"),
+        ("Run a command\nls", "Run a command: ls"),
+        ("Run a command\nls\npwd", "Run a command: ls … 1 more line"),
+        ("Run a command\nls\n\npwd", "Run a command: ls … 2 more lines"),
+    ] {
+        assert_eq!(crate::app::ask_row(text), row);
+    }
+}
+
 #[test]
 fn antigravity_tool_runs_show_the_same_readable_actions() {
     let mut app = app();

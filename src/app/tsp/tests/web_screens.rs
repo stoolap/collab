@@ -1651,10 +1651,11 @@ fn sdk_web_screen_corpus() {
     browser.surface.browser = true;
     browser.note_at(2);
     save(name, record_as(&temp.path().join(name), &mut browser, SurfaceOptions::inline()), "Line 3");
-    for (kind, name) in [("command", "browser-permission-command"), ("mcp", "browser-permission-mcp"), ("once", "browser-permission-once")] {
+    for kind in ["command", "short", "lines", "wide", "mcp", "once"] {
+        let name = format!("browser-permission-{kind}");
         let mut app = permission::scene(kind);
         app.surface.browser = true;
-        save(name, record_as(&temp.path().join(name), &mut app, SurfaceOptions::inline()), "\"permission\":");
+        save(&name, record_as(&temp.path().join(&name), &mut app, SurfaceOptions::inline()), "\"permission\":");
     }
     for kind in ["first", "single", "multi", "other", "second", "saved"] {
         let name = format!("browser-question-{kind}");

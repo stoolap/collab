@@ -51,7 +51,7 @@
     "tool": ["access","actor","age","approved","ask","at","badges","chatPart","collapsed","collapsible","command","confirm","exit","frame","key","meta","name","note","permission","preview","reviewState","role","status","target","targetKind","title","took"]
   },
   "roles": [
-      "collab.ballot.why", "collab.branch", "collab.brand.body", "collab.checks", "collab.choice", "collab.choice.body",
+      "collab.ask.command", "collab.ballot.why", "collab.branch", "collab.brand.body", "collab.checks", "collab.choice", "collab.choice.body",
       "collab.choice.tag", "collab.close", "collab.close.hint", "collab.close.pending",
       "collab.context", "collab.context-chart", "collab.effort-step", "collab.for-me", "collab.inbox",
       "collab.help.body", "collab.help.caption", "collab.help.command", "collab.help.content", "collab.help.detail", "collab.help.intro",

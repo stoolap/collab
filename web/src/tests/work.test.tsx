@@ -217,8 +217,11 @@ test("Web permission has one decision band with scoped actions and shortcut titl
     await user.click(button);
     expect(sent.at(-1)).toEqual({ verb: "e", body: { ev: "action", id, sf: "s1", act } });
   }
+  const literal = "for n in 1 2; do\n    echo $n\n\ndone";
+  frame(3, [["set", id, { permission: { ...props, literal, request: "wants to run a command" } }]]);
+  expect(node(id).querySelector("pre.cb-decision-literal")?.textContent).toBe(literal);
   for (const [i, request] of ["wants to call docs · search", "wants to use Read a file"].entries()) {
-    frame(i + 3, [["set", id, { permission: { ...props, request, more: 0 }, ask: { always: false } }]]);
+    frame(i + 4, [["set", id, { permission: { ...props, request, more: 0 }, ask: { always: false } }]]);
     expect(card().getByText(request)).toBeTruthy();
     expect(card().queryByText("+2 more")).toBeNull();
     expect(card().queryByRole("button", { name: "Always allow" })).toBeNull();

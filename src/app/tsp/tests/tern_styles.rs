@@ -122,14 +122,17 @@ fn tern_classes(sheet: &str) -> (usize, usize) {
     (fragile, stable)
 }
 
-/// Keep to Tern's stable hooks. One rule is exempt: it
-/// moves the small corner beside the avatar: Tern has no stable hook for it.
+/// Keep to Tern's stable hooks. Two rules are exempt, as Tern has no stable
+/// hook for either: one moves the small corner beside the avatar, one lets
+/// a long command scroll over its answers. A node of ours for the command
+/// would be under the answers: Tern draws the approval panel over the body.
 #[test]
 fn collab_css_writes_no_new_rule_on_tern_s_inner_classes() {
     let avatar_corner =
         ".sf-message:not(.cb-message)[data-variant='bubble'][data-side='start'].has-av:not(.continued) > .sf-msg-body { border-radius: 6px 18px 18px; }";
-    assert!(SHEET.contains(avatar_corner), "only the avatar corner rule is exempt");
-    assert_eq!(tern_classes(SHEET), (1, 13), "a rule on a Tern class came or went: lower the count when one goes");
+    let command = "\n[data-role='collab.ask.command'] .sf-tool-ask.card > .sf-tool-ask-text { ";
+    assert!(SHEET.contains(avatar_corner) && SHEET.contains(command), "only the avatar corner and the command to allow are exempt");
+    assert_eq!(tern_classes(SHEET), (2, 13), "a rule on a Tern class came or went: lower the count when one goes");
     // a rule on an inner part counts, as one on a stable hook alone does
     assert_eq!(tern_classes(".sf-tray-card[data-role='a.b'] { top: 0; }\n.sf-message[data-side='end'] { top: 0; }\n"), (1, 1));
     assert_eq!(tern_classes("@media (x) { .sf-tool .sf-tool-head { top: 0; } }\n[data-role='omp.tray.tail'] { top: 0; }\n"), (1, 0));

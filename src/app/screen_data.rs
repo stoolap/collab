@@ -139,7 +139,7 @@ pub(super) fn rule_change(tool: &str, input: &Value) -> String {
     let mut diff = edit_diff(tool, input);
     secrets::mask_lines(diff.iter_mut().map(|(_, l)| l));
     let body = match diff.is_empty() {
-        true => secrets::mask(&serde_json::to_string_pretty(input).unwrap_or_default()),
+        true => shown_input(input, |v| serde_json::to_string_pretty(v).unwrap_or_default()),
         false => diff
             .into_iter()
             .map(|(mark, l)| match mark {
@@ -470,6 +470,15 @@ pub(super) const MCP_ANSWERS: [(&str, bool, bool); 3] = [("Allow once", true, fa
 pub(super) fn approval_text(tool: &str, input: &Value, dir: &std::path::Path) -> String {
     use std::borrow::Cow;
 
+    // The person allows the whole command, so its ask has every line of it.
+    let command = match tool {
+        "Bash" => input["command"].as_str(),
+        "run_command" => input["CommandLine"].as_str(),
+        _ => None,
+    };
+    if let Some(command) = command {
+        return ask_text(COMMAND_TITLE, command.trim_end_matches('\n'), "\n");
+    }
     let summary = super::agents::summary(tool, input, dir);
     // Built-in Collab tools already describe the specific action and arguments.
     if tool.starts_with("mcp__collab__") && summary != "Use collab tool" {
@@ -504,7 +513,63 @@ pub(super) fn approval_text(tool: &str, input: &Value, dir: &std::path::Path) ->
 }
 
 pub(super) fn approval_line(title: &str, target: &str) -> String {
-    super::secrets::mask(&format!("{title}\n{}", target.replace('\r', "\\r").replace('\n', "\\n")))
+    ask_text(title, target, "\\n")
+}
+
+/// An ask's title over its target, each line break of the target as `line_end`.
+fn ask_text(title: &str, target: &str, line_end: &str) -> String {
+    let mut text = super::secrets::mask(title);
+    text.push('\n');
+    push_shown(&mut text, target, line_end);
+    text
+}
+
+/// Adds what a member asks to do as the person can read it. Credentials are
+/// hidden before anything is escaped. Then a character that draws nothing,
+/// or turns the text around it, shows as its escape, and a tab as four
+/// spaces: the terminal gives a tab no width.
+fn push_shown(out: &mut String, text: &str, line_end: &str) {
+    let text = super::secrets::mask(text);
+    out.reserve(text.len());
+    for c in text.chars() {
+        match c {
+            '\n' => out.push_str(line_end),
+            '\t' => out.push_str("    "),
+            c if crate::text::hidden(c) => out.extend(c.escape_default()),
+            c => out.push(c),
+        }
+    }
+}
+
+/// A call's input as `json` writes it, for the person to read
+/// (`push_shown`). Each string is masked first: JSON's `\u0000` before a
+/// credential would hide where it starts.
+pub(super) fn shown_input(input: &Value, json: impl Fn(&Value) -> String) -> String {
+    fn mask(v: &mut Value) {
+        match v {
+            Value::String(s) => *s = secrets::mask(s),
+            Value::Array(items) => items.iter_mut().for_each(mask),
+            Value::Object(fields) => fields.values_mut().for_each(mask),
+            _ => {}
+        }
+    }
+    let mut input = input.clone();
+    mask(&mut input);
+    let mut out = String::new();
+    push_shown(&mut out, &json(&input), "\n");
+    out
+}
+
+/// An ask's text (`approval_text`) in one row: its title, its target's
+/// first line and how many more lines there are.
+pub(super) fn ask_row(text: &str) -> String {
+    let head = head_lines(text, 2);
+    let row = cut(head, 74).replacen('\n', ": ", 1);
+    match text[head.len()..].matches('\n').count() {
+        0 => row,
+        1 => format!("{row} … 1 more line"),
+        n => format!("{row} … {n} more lines"),
+    }
 }
 
 /// A rule's ask's answers (`rules::asked`): a yes allows that one call

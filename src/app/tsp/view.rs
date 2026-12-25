@@ -515,7 +515,7 @@ impl App {
                 }
                 .into();
                 let command = command.to_owned();
-                ask = ask.prop("target", "").prop("command", command);
+                ask = ask.prop("target", "").prop("command", command).role("collab.ask.command");
             }
             dock.push(
                 ask.key(format!("ask{}", e.serial))

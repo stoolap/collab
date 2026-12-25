@@ -2150,7 +2150,7 @@ async function verifyDecisionPermission({ corpus, evaluate, send, shots, capture
   const card = `${root}.querySelector('.cb-dock > .cb-decision-card')`;
   for (const width of [1440, 390, 320]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
-    for (const theme of ["light", "dark"]) for (const kind of ["command", "mcp", "once"]) {
+    for (const theme of ["light", "dark"]) for (const kind of ["command", "short", "lines", "wide", "mcp", "once"]) {
       const name = `decision-permission-${kind}-${width}-${theme}`;
       await evaluate(`window.drawRecording(${JSON.stringify(corpusScene(corpus, `browser-permission-${kind}`))}, null, ${theme === "dark"}, true)`);
       const got = await evaluate(`(() => {
@@ -2166,7 +2166,7 @@ async function verifyDecisionPermission({ corpus, evaluate, send, shots, capture
           below: box(composer).top >= box(card).bottom, flush: box(card).bottom === box(band).bottom,
           secondLine: box(actions).top >= box(status).bottom, right: box(band).right - box(actions).right,
           overflow: Math.max(...[card, band, body, ...buttons].map(el => el.scrollWidth - el.clientWidth)),
-          scroll: body.scrollHeight > body.clientHeight, rule: body.querySelector('.cb-decision-detail pre code')?.textContent ?? null, low, samples,
+          scroll: body.scrollHeight > body.clientHeight, literal: body.querySelector('.cb-decision-literal')?.innerText ?? null, rule: body.querySelector('.cb-decision-detail pre code')?.textContent ?? null, low, samples,
           buttons: buttons.map(b => [b.querySelector('.cb-btn-label').textContent, box(b).height, getComputedStyle(b).borderRadius, getComputedStyle(b).padding]) };
       })()`);
       const labels = kind === "once" ? ["Deny", "Allow once"] : ["Deny", "Always allow", "Allow once"];
@@ -2178,7 +2178,9 @@ async function verifyDecisionPermission({ corpus, evaluate, send, shots, capture
       assert.equal(got.secondLine, width <= 390, name);
       assert.equal(got.key, null, `${name}: Enter in the composer does not press Allow once`);
       if (width >= 390) assert.deepEqual([got.rows, got.inView], [1, true], `${name}: the answers stay on one line in view`);
-      assert.equal(got.scroll, kind === "mcp", `${name}: only long content scrolls`);
+      assert.equal(got.scroll, ["mcp", "lines"].includes(kind) || kind === "wide" && width === 320,`${name}: only long content scrolls`);
+      if (kind === "short") assert.equal(got.literal, "for crate in cli server; do\n    CARGO_TOKEN=ghp_…[secret] cargo publish -p $crate\ndone", `${name}: each line keeps its indent`);
+      if (kind === "lines") assert.equal(got.literal.split("\n").length, 200, `${name}: blank lines stay`);
       if (kind === "once") assert.match(got.rule, /"file_path": "notes.txt"/, `${name}: the once-only rule keeps its formatted detail`);
       assert.deepEqual(got.low, [], name);
       const ratios = Object.fromEntries(got.samples);
