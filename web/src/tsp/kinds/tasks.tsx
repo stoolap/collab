@@ -214,7 +214,7 @@ function TasksPanel({ node, attrs, emit, canAct, children }: NodeView) {
       const n = active.filter(match).length;
       return n > 0 && <button key={label} type="button" aria-pressed={chosen === i} {...localButton(() => setFilter(i))}>{label} {n}</button>;
     })}</nav>}
-    <div ref={scroll} className="cb-tasks-scroll">
+    <div className="cb-task-main"><div ref={scroll} className="cb-tasks-scroll">
       {selected === undefined ? <>
         {!active.length && !polls.length && <p>No open tasks</p>}
         {(needy.length > 0 || planChildren.length > 0) && <section><h3>Needs you</h3>{needy.map(item => renderRow(item))}{planChildren}</section>}
@@ -236,7 +236,7 @@ function TasksPanel({ node, attrs, emit, canAct, children }: NodeView) {
         {detail && <><TaskDetail detail={detail} row={row} now={now} go={go} renderRow={renderRow} />{planChildren}</>}
       </>}
     </div>
-    {selected !== undefined && settings}
+    {selected !== undefined && settings}</div>
   </section>;
 }
 

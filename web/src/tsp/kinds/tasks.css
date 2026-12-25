@@ -27,6 +27,10 @@
 .cb-task-chip:is([data-state="work"], [data-state="check"]) { background:var(--theme-decision-band-blue); color:var(--theme-accent-on-tint); }
 .cb-task-chip:is([data-state="needs"], [data-state="review"]) { background:var(--theme-permission-badge-fill); color:var(--theme-warning-on-tint); }
 .cb-task-chip[data-state="needs"] { background:var(--theme-plan-approval-band); color:var(--theme-plan-approval-ink); }
+/* The Assign picker starts under the head bar, which can wrap. Its dim still covers the bar. */
+.cb-task-main { position:relative; display:flex; flex:1; flex-direction:column; min-block-size:0; }
+.cb-task-main > .cb-picker > .cb-picker-sheet { margin-top:0; }
+.cb-task-main > .cb-picker > .cb-picker-dim { inset-block-start:-100%; }
 .cb-tasks-scroll { flex:1; min-block-size:0; overflow:auto; overscroll-behavior:contain; padding:var(--theme-space-8) var(--theme-space-14); }
 .cb-tasks-scroll section { margin-block-end:var(--theme-space-14); }
 .cb-tasks h3, .cb-tasks button.cb-task-finished { margin:0 0 var(--theme-space-4); font-size:var(--theme-badge-size); font-weight:var(--theme-semibold); letter-spacing:var(--theme-tracking-label); text-transform:uppercase; color:var(--theme-muted); }

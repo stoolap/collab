@@ -139,7 +139,9 @@ export async function verifyPickerPreviews({ capture, corpus, evaluate, send, sh
     const preview = get('.cb-picker-pv'), pv = preview && box(preview), bar = get('.cb-picker-bar');
     const button = bar?.checkVisibility() ? bar.querySelector('.cb-picker-btn') : undefined;
     const notice = get('.cb-picker-notice');
-    return { sheet: [sheet.left, sheet.top, sheet.right, sheet.bottom], head: box(get('.cb-picker-head')).top,
+    const over = get('.cb-tasks-head'), under = over && box(over);
+    return { sheet: [sheet.left, sheet.top, sheet.right, sheet.bottom], under: under?.bottom,
+      covered: under && !!root.elementFromPoint(under.left + under.width / 2, under.top + under.height / 2)?.closest('.cb-picker-dim'), head: box(get('.cb-picker-head')).top,
       bar: bar?.checkVisibility() ? box(bar).bottom : undefined, sub: get('.cb-picker-title .sub')?.textContent,
       count: get('.cb-picker-count')?.checkVisibility() ? get('.cb-picker-count').textContent : undefined,
       titleCut:[...root.querySelectorAll('.cb-picker-title > *')].some(el => el.scrollWidth > el.clientWidth),
@@ -169,7 +171,8 @@ export async function verifyPickerPreviews({ capture, corpus, evaluate, send, sh
     const wide = await read();
     assert.ok(!wide.button && !wide.titleCut, `${scene} at 1100 px: ${JSON.stringify(wide)}`);
   }
-  // Each picker opens at the same height, and its head and action bar stay in a small window.
+  // Each picker opens at the same height, and its head and action bar stay in a small window. Assign opens in the task panel:
+  // it starts under the panel's head bar, and the bar stays under its dim.
   for (const [width, height] of [[1000, 700], [1000, 600], [390, 844], [390, 700]])
     for (const scene of ["members", "context", "copy", "rewind", "sessions", "model", "effort", "assign"]) {
       await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
@@ -179,7 +182,11 @@ export async function verifyPickerPreviews({ capture, corpus, evaluate, send, sh
         if (small && shots) await capture(`picker-${scene}-${width}x${height}-${dark ? "dark" : "light"}`);
       }
       const got = await read(), where = `${scene} at ${width}x${height}: ${JSON.stringify(got)}`;
-      assert.ok(got.sheet[1] === 28 && got.head >= 28 && got.sheet[3] <= height - 28 && got.rows >= 1, where);
+      if (scene === "assign") {
+        assert.ok(Math.abs(got.sheet[1] - got.under) < 1 && got.covered, where);
+        assert.ok(got.count === "5 members" && !got.preview, where);
+      } else assert.equal(got.sheet[1], 28, where);
+      assert.ok(got.head >= 28 && got.sheet[3] <= height - 28 && got.rows >= 1, where);
       assert.ok(got.bar === undefined || got.bar <= got.sheet[3], where);
       if (small) assert.ok(got.sheet[3] - got.sheet[1] <= 540, where);
     }

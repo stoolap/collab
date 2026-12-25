@@ -445,6 +445,8 @@ impl App {
         ui::picker()
             .key("assign")
             .title("Assign task")
+            .noun("members")
+            .preview(ui::PickerPreview::None)
             .items(picks)
             .on_select(move |name| Msg::WebTask(Action::Member(id, name.to_owned())))
             .on_action("close", Msg::WebTask(Action::Back))
