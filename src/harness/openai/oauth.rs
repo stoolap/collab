@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::harness::notice::{Action, Detail, ErrorText, Notice};
+use crate::harness::notice::{Action, Detail, ErrorText, Notice, UNKNOWN_CODE};
 use crate::harness::sign_in::{AUTHORIZE, BadAddress, CALLBACK, PastedAddress, SignInEvent};
 use crate::platform::browser::opener;
 
@@ -355,8 +355,6 @@ fn call(res: Result<http::Response<'_>, http::Error>) -> Result<(u16, String), h
     let text = res.text(BODY_MAX)?;
     Ok((res.status, text))
 }
-
-const UNKNOWN_CODE: &str = "unrecognized code";
 
 /// Return a name from the caller's fixed list, not from the response body.
 fn error_code(body: &str, known: impl IntoIterator<Item = &'static str>) -> Option<&'static str> {

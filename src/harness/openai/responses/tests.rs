@@ -424,6 +424,29 @@ fn a_refusal_says_what_the_errors_page_says_of_its_code() {
     );
 }
 
+/// The two lists of plan codes stay the same: a code named in a detail
+/// has its own text, and no code of the billed API has one.
+#[test]
+fn every_known_plan_code_has_its_notice() {
+    for code in [
+        crate::harness::openai::USAGE_LIMIT,
+        crate::harness::openai::USAGE_UNAVAILABLE,
+        "subscription_sharing_user_unavailable",
+        "subscription_sharing_user_not_eligible",
+        "subscription_sharing_unsupported_capability",
+        "subscription_sharing_route_not_supported",
+        "subscription_sharing_invalid_user",
+        "chatpass_v2_scope_not_authorized",
+        "chatpass_v2_invalid_authorization_context",
+    ] {
+        assert_eq!(plan_refusal(code), Some(code));
+        assert!(meaning(code, None).is_some() && plan_notice(code).is_some(), "{code}");
+    }
+    for code in ["insufficient_quota", "rate_limit_exceeded", "fixture_unknown"] {
+        assert!(plan_refusal(code).is_none() && plan_notice(code).is_none(), "{code}");
+    }
+}
+
 #[test]
 fn a_400_for_an_image_names_it_the_input_or_no_part() {
     let unsupported = |param| meaning("subscription_sharing_unsupported_capability", param).unwrap();

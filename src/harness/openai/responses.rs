@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
+use crate::harness::notice::Action;
 use crate::http::{self, Error};
 pub use crate::openai_accounting::{ApiLimit, ApiLimits, Usage};
 use crate::openai_accounting::{Route, Tier};
@@ -460,6 +461,42 @@ pub(super) fn plan_refusal(code: &str) -> Option<&'static str> {
     ]
     .into_iter()
     .find(|known| *known == code)
+}
+
+/// What a notice says of a plan refusal's `code`: what happened, what to
+/// do, and the action, if one can help. None for a code the errors page
+/// does not name. No text gives a reset time or says the plan is used up.
+pub(super) fn plan_notice(code: &str) -> Option<(&'static str, &'static str, Option<Action>)> {
+    Some(match code {
+        super::USAGE_LIMIT => (
+            "You reached a ChatGPT usage limit in Collab",
+            // MANAGE_USAGE, which a test compares.
+            "Check your ChatGPT usage to see your options: https://chatgpt.com/settings/usage",
+            None,
+        ),
+        super::USAGE_UNAVAILABLE | "subscription_sharing_user_unavailable" => {
+            ("OpenAI could not check access to your ChatGPT plan", "Wait a moment, then try again. You do not need to sign in again.", Some(Action::TryAgain))
+        }
+        "subscription_sharing_user_not_eligible" => (
+            "ChatGPT plan use is unavailable for this account or workspace in Collab",
+            "Choose another account or workspace with access, or use an API key (billed separately).",
+            None,
+        ),
+        UNSUPPORTED_CODE => (
+            "This request uses a feature that ChatGPT plan requests in Collab do not support",
+            "Trying again will not help. Copy the details for a report.",
+            None,
+        ),
+        "subscription_sharing_invalid_user" => (
+            "OpenAI could not verify this ChatGPT sign-in",
+            "Copy the details for a report. Sign in again only if Collab says that your saved sign-in no longer works.",
+            None,
+        ),
+        "subscription_sharing_route_not_supported" | "chatpass_v2_scope_not_authorized" | "chatpass_v2_invalid_authorization_context" => {
+            ("Collab could not use this request with your ChatGPT plan", "Copy the details for a report. A new sign-in or a billing change may not help.", None)
+        }
+        _ => return None,
+    })
 }
 
 /// A refusal's body: an error with a code, or a `detail` when the service

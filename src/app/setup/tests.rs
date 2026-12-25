@@ -497,7 +497,18 @@ fn a_failed_start_retries_the_sign_in() {
     let check = |_: &AtomicBool| routes(AgyStatus::Missing, ClaudeStatus::Missing, Access::Api(Some(Vec::new())));
     let (start, shown) = drive(check, vec![Action::Enter, Action::Retry, Action::Back]);
     assert!(is_exit(&start));
-    assert_eq!(shown, ["routes Some(2) None", "The API key listed no OpenAI models.", "sign-in", "routes Some(2) None"]);
+    let none = "No models were listed. Check the project of the API key, or use another key. (model list)";
+    assert_eq!(shown, ["routes Some(2) None", none, "sign-in", "routes Some(2) None"]);
+}
+
+#[test]
+fn a_key_without_list_access_does_not_say_that_it_cannot_use_a_model() {
+    let Continue(Step::Error(Retry::SignIn(_), error)) = api_start(Provider::Codex, None) else { panic!("expected an error") };
+    assert_eq!(
+        error.as_str(),
+        "This API key cannot list models. Check model-list access for the key and its project, or use a key that can list models. (model list)"
+    );
+    assert!(matches!(error, ErrorText::Notice(notice) if notice.action == Some(notice::Action::UseAnotherApiKey)));
 }
 
 #[test]

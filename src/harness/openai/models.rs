@@ -26,7 +26,7 @@ use std::time::{Duration, SystemTime};
 use serde::{Deserialize, Serialize};
 
 use super::auth::{Login, Route};
-use crate::harness::notice::ErrorText;
+use crate::harness::notice::{Action, Detail, ErrorText, Notice, UNKNOWN_CODE};
 use crate::harness::{NoSpeed, Speed};
 use crate::http;
 use crate::openai_accounting::{Tier, pricing::multiplier};
@@ -198,8 +198,8 @@ struct Listing {
 
 /// The models of the service's answer `text` that a picker shows:
 /// visibility "list"; one with none is not shown.
-fn parse(text: &str) -> Result<Vec<Model>, String> {
-    let all: Listing = serde_json::from_str(text).map_err(|e| format!("OpenAI: the models list is not as codex-rs reads it: {e}"))?;
+fn parse(text: &str) -> serde_json::Result<Vec<Model>> {
+    let all: Listing = serde_json::from_str(text)?;
     Ok(all
         .models
         .into_iter()
@@ -215,6 +215,53 @@ fn parse(text: &str) -> Result<Vec<Model>, String> {
         .collect())
 }
 
+/// What to do about a failure that names no cause.
+pub(super) const REPORT: &str = "Try again. If it repeats, copy the details for a report.";
+/// Collab's own name in a detail for an answer it cannot read as a list.
+pub(super) const LIST_FORMAT: &str = "model_list_format";
+
+/// The code of a refusal as `known` names it. Nothing else of the body is
+/// read, and a code `known` does not name is not repeated.
+pub(super) fn refusal_code(res: &mut http::Response<'_>, known: impl Fn(&str) -> Option<&'static str>) -> Result<Option<&'static str>, http::Error> {
+    #[derive(Deserialize)]
+    struct Refusal {
+        error: Coded,
+    }
+    #[derive(Deserialize)]
+    struct Coded {
+        code: String,
+    }
+    let body = match res.text(8 * 1024) {
+        Err(http::Error::Stopped) => return Err(http::Error::Stopped),
+        body => body.unwrap_or_default(),
+    };
+    Ok(serde_json::from_str::<Refusal>(&body).ok().map(|refusal| known(&refusal.error.code).unwrap_or(UNKNOWN_CODE)))
+}
+
+/// A list request that got no answer. The error's own words can hold text
+/// of the answer, so none is shown.
+pub(super) fn unanswered(title: &'static str, stage: &'static str, error: http::Error) -> ErrorText {
+    let next = match error {
+        http::Error::Stopped => return error.to_string().into(),
+        http::Error::Io(_) | http::Error::Idle | http::Error::Late => "Check your connection, then try again.",
+        _ => REPORT,
+    };
+    Notice::new(title, next, Detail { stage, status: None, code: None }, Some(Action::TryAgain)).into()
+}
+
+const STAGE: &str = "model list";
+const NOT_LOADED: &str = "Collab could not load the model list";
+
+/// Why the service did not give the plan's list.
+fn refused(status: u16, code: Option<&'static str>) -> ErrorText {
+    let (title, next, action) = code.and_then(super::responses::plan_notice).unwrap_or(match status {
+        401 => ("OpenAI could not verify this ChatGPT sign-in", "Sign in with ChatGPT again.", Some(Action::SignInAgain)),
+        403 => ("OpenAI denied access to the ChatGPT model list", "Check what the account and workspace can use, or use an API key (billed separately).", None),
+        _ => (NOT_LOADED, REPORT, Some(Action::TryAgain)),
+    });
+    Notice::new(title, next, Detail { stage: STAGE, status: Some(status), code }, action).into()
+}
+
 /// Reads the list from the service at `url` with `login`'s token, once,
 /// and keeps it. A failure keeps the old list: no request is tried again.
 pub fn refresh(url: &str, login: &mut dyn Login, stop: &AtomicBool) -> Result<Arc<[Model]>, ErrorText> {
@@ -227,27 +274,13 @@ pub fn refresh(url: &str, login: &mut dyn Login, stop: &AtomicBool) -> Result<Ar
 pub(super) fn refresh_in(home: &Path, url: &str, login: &mut dyn Login, stop: &AtomicBool) -> Result<Arc<[Model]>, ErrorText> {
     let token = login.access(stop)?;
     let bearer = format!("Bearer {token}");
-    let fail = |e: http::Error| format!("OpenAI: the models list: {e}");
+    let fail = |e: http::Error| unanswered(NOT_LOADED, STAGE, e);
     let mut res = http::get(&format!("{url}/models"), &[("Authorization", &bearer)], stop, IDLE).map_err(fail)?;
     if res.status != 200 {
-        let status = res.status;
-        let why = res.text(8 * 1024).ok().and_then(|body| {
-            let value: serde_json::Value = serde_json::from_str(&body).ok()?;
-            // Only show known reasons, not the server's free-form text.
-            super::responses::meaning(value.get("error")?.get("code")?.as_str()?, None)
-        });
-        let reason = why.as_deref().or(match status {
-            401 => Some("The service refused the ChatGPT sign-in."),
-            403 => Some("The service denied access to the ChatGPT model list."),
-            _ => None,
-        });
-        let text = match reason {
-            Some(reason) => format!("Could not check models (HTTP {status}): {reason}"),
-            None => format!("Could not check models (HTTP {status})."),
-        };
-        return Err(text.into());
+        let code = refusal_code(&mut res, super::responses::plan_refusal).map_err(fail)?;
+        return Err(refused(res.status, code));
     }
-    let list: Arc<[Model]> = parse(&res.text(MAX).map_err(fail)?)?.into();
+    let list: Arc<[Model]> = parse(&res.text(MAX).map_err(fail)?).map_err(|_| refused(res.status, Some(LIST_FORMAT)))?.into();
     // written whole or not at all
     let write = || -> std::io::Result<()> {
         std::fs::create_dir_all(home)?;
@@ -304,7 +337,7 @@ pub fn window(slug: &str) -> Option<u64> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     #[test]
@@ -419,6 +452,114 @@ mod tests {
         assert!(why.as_str().contains("HTTP 401"), "{why}");
         head.recv().unwrap();
         assert_eq!(*kept_at(&home.path().join(FILE)), *list);
+    }
+
+    /// `call` with the address of a fake service that answers with `status`
+    /// and `body`: it sent one request, not more.
+    pub(in crate::harness::openai) fn answered_once<T>(status: u16, body: &str, call: impl FnOnce(&str) -> T) -> T {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        let got = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let (mut socket, _) = listener.accept().unwrap();
+                let head: Vec<_> = BufReader::new(&mut socket).lines().map(Result::unwrap).take_while(|line| !line.is_empty()).collect();
+                assert_eq!(head[0], "GET /v1/models HTTP/1.1");
+                write!(socket, "HTTP/1.1 {status} X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
+            });
+            call(&url)
+        });
+        listener.set_nonblocking(true).unwrap();
+        assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock, "a second request");
+        got
+    }
+
+    fn refused_list(status: u16, body: &str) -> ErrorText {
+        let home = tempfile::tempdir().unwrap();
+        let stop = AtomicBool::new(false);
+        answered_once(status, body, |url| refresh_in(home.path(), url, &mut super::super::auth::Token("fake-token".into()), &stop)).unwrap_err()
+    }
+
+    /// Every body here is synthetic.
+    #[test]
+    fn synthetic_list_refusals_have_fixed_text_and_send_one_request() {
+        let not_loaded = "Collab could not load the model list. Try again. If it repeats, copy the details for a report.";
+        let ineligible = "ChatGPT plan use is unavailable for this account or workspace in Collab. Choose another account or workspace with access, or use an API key (billed separately).";
+        let plan = |code: &str| format!(r#"{{"error":{{"code":"{code}","message":"fixture message"}}}}"#);
+        for (case, status, body, expected, action) in [
+            ("models-400", 400, plan("fixture_unknown"), format!("{not_loaded} (model list, HTTP 400, unrecognized code)"), Some(Action::TryAgain)),
+            ("models-500", 500, "fixture gateway error".into(), format!("{not_loaded} (model list, HTTP 500)"), Some(Action::TryAgain)),
+            (
+                "models-401",
+                401,
+                plan("fixture_unknown"),
+                "OpenAI could not verify this ChatGPT sign-in. Sign in with ChatGPT again. (model list, HTTP 401, unrecognized code)".into(),
+                Some(Action::SignInAgain),
+            ),
+            (
+                "models-403",
+                403,
+                r#"{"detail":"fixture detail"}"#.into(),
+                "OpenAI denied access to the ChatGPT model list. Check what the account and workspace can use, or use an API key (billed separately). (model list, HTTP 403)".into(),
+                None,
+            ),
+            (
+                "models-ineligible",
+                403,
+                plan("subscription_sharing_user_not_eligible"),
+                format!("{ineligible} (model list, HTTP 403, subscription_sharing_user_not_eligible)"),
+                None,
+            ),
+            (
+                "models-400-ineligible-synthetic",
+                400,
+                plan("subscription_sharing_user_not_eligible"),
+                format!("{ineligible} (model list, HTTP 400, subscription_sharing_user_not_eligible)"),
+                None,
+            ),
+            (
+                "models-429",
+                429,
+                plan(super::super::USAGE_LIMIT),
+                format!(
+                    "You reached a ChatGPT usage limit in Collab. Check your ChatGPT usage to see your options: {} (model list, HTTP 429, {})",
+                    super::super::MANAGE_USAGE,
+                    super::super::USAGE_LIMIT
+                ),
+                None,
+            ),
+            ("models-shape", 200, "{}".into(), format!("{not_loaded} (model list, HTTP 200, model_list_format)"), Some(Action::TryAgain)),
+        ] {
+            let err = refused_list(status, &body);
+            assert_eq!(err.as_str(), expected, "{case}");
+            assert!(matches!(err, ErrorText::Notice(notice) if notice.action == action), "{case}");
+        }
+    }
+
+    #[test]
+    fn a_list_refusal_repeats_nothing_the_service_sent() {
+        const SECRET: &str = "FIXTURE_ACCESS_KEY.valid_code_chars";
+        const SENTENCE: &str = "Private fixture sentence returned from the service.";
+        let home = tempfile::tempdir().unwrap();
+        HOME.set(Some(home.path().to_owned()));
+        let body = serde_json::json!({"error": {"code": SECRET, "message": SENTENCE}, "error_description": SENTENCE}).to_string();
+        for status in [400, 401, 403, 429, 500] {
+            let err = refused_list(status, &body);
+            assert!(!format!("{err:?}").contains(SECRET) && !format!("{err:?}").contains(SENTENCE));
+            crate::app::signin::assert_safe_refusal(err, UNKNOWN_CODE, &[SECRET, SENTENCE, "fake-token"]);
+        }
+        assert!(!super::super::failures::path().unwrap().exists(), "no line in the failures log");
+        HOME.set(None);
+    }
+
+    #[test]
+    fn a_list_request_without_an_answer_says_to_check_the_connection() {
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let mut login = super::super::auth::Token("fake-token".into());
+        let err = refresh_in(home.path(), &format!("http://{free}/v1"), &mut login, &AtomicBool::new(false)).unwrap_err();
+        assert_eq!(err.as_str(), "Collab could not load the model list. Check your connection, then try again. (model list)");
+        assert_eq!(unanswered(NOT_LOADED, STAGE, http::Error::Stopped).as_str(), "stopped");
     }
 
     #[test]

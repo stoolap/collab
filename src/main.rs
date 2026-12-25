@@ -28,7 +28,7 @@ mod project_worker;
 fn login_api_key() -> std::io::Result<()> {
     if let Some(key) = hidden_input("OpenAI API key", "Enter the API key in an interactive terminal.")? {
         let stop = std::sync::atomic::AtomicBool::new(false);
-        let note = Provider::group_account().save_key(key, &stop).map_err(bad)?;
+        let note = Provider::group_account().save_key(key, &stop).map_err(|e| bad(e.into()))?;
         println!("{note}");
     }
     Ok(())

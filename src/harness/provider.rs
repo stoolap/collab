@@ -316,7 +316,7 @@ impl Provider {
 
     /// Checks the API key `input` and saves it; what came of it. Run off the
     /// UI thread, until stop. No error includes `input`.
-    pub fn save_key(self, input: String, stop: &AtomicBool) -> Result<String, String> {
+    pub fn save_key(self, input: String, stop: &AtomicBool) -> Result<String, ErrorText> {
         match self {
             Self::Codex => openai::api_key::save_here(input, stop),
         }

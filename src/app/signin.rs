@@ -388,7 +388,7 @@ impl Window {
         let stopped = Arc::clone(&stop);
         let provider = self.provider;
         let worker = crate::platform::log::spawn(thread::Builder::new().name("openai-key-check".into()), move || {
-            let _ = output.send(Event::End(provider.save_key(input, &stopped).map_err(ErrorText::from)));
+            let _ = output.send(Event::End(provider.save_key(input, &stopped)));
         })
         .map_err(|_| "Collab could not start the API key check.")?;
         self.worker = Some(Worker { paste: mpsc::channel().0, events, stop, threads: vec![worker] });

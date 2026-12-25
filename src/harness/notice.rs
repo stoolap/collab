@@ -20,7 +20,11 @@ use std::fmt;
 pub enum Action {
     SignInAgain,
     TryAgain,
+    UseAnotherApiKey,
 }
+
+/// What a detail names for a code outside Collab's own list.
+pub const UNKNOWN_CODE: &str = "unrecognized code";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Detail {

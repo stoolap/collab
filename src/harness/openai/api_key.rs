@@ -22,7 +22,9 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use super::auth::{Failure, Login, SERVICE};
+use super::models::{LIST_FORMAT, REPORT, refusal_code, unanswered};
 use super::oauth;
+use crate::harness::notice::{Action, Detail, ErrorText, Notice};
 use crate::http;
 use crate::settings_paths::OPENAI_API_KEY as FILE;
 
@@ -190,7 +192,7 @@ pub enum Checked {
 }
 
 /// Shared by the command and both sign-in front ends. No error includes input.
-pub fn save_here(input: String, stop: &AtomicBool) -> Result<String, String> {
+pub fn save_here(input: String, stop: &AtomicBool) -> Result<String, ErrorText> {
     let key = ApiKey::parse(input)?;
     let checked = check_and_save(&home()?, key, stop)?;
     Ok(match checked {
@@ -219,11 +221,34 @@ pub fn configured() -> Result<bool, String> {
 
 /// Test the key once before replacing the saved credential. Send a real
 /// key only to the official endpoint, never to the plan's local proxy.
-pub fn check_and_save(home: &Path, key: ApiKey, stop: &AtomicBool) -> Result<Checked, String> {
+pub fn check_and_save(home: &Path, key: ApiKey, stop: &AtomicBool) -> Result<Checked, ErrorText> {
     check_and_save_at(home, key, SERVICE, stop)
 }
 
-pub(crate) fn check_and_save_at(home: &Path, mut key: ApiKey, url: &str, stop: &AtomicBool) -> Result<Checked, String> {
+const STAGE: &str = "API key check";
+const NOT_CHECKED: &str = "Collab could not check the API key";
+/// A 429 with this code is a billing or usage limit: it does not pass on its own.
+const QUOTA: &str = "insufficient_quota";
+/// A 429 with this code passes after a wait.
+const RATE: &str = "rate_limit_exceeded";
+
+/// Why the service did not accept or check the key.
+fn refused(status: u16, code: Option<&'static str>) -> ErrorText {
+    let (title, next, action) = match (status, code) {
+        (401, _) => ("OpenAI did not accept the API key", "Check the key for the intended API project, or enter a new key.", Action::UseAnotherApiKey),
+        (429, Some(QUOTA)) => (
+            "The API project hit a billing or usage limit",
+            "Check the API project's billing and limits. Trying again will not help.",
+            Action::UseAnotherApiKey,
+        ),
+        (429, Some(RATE)) => ("OpenAI is limiting requests for this API key", "Wait a moment, then try again.", Action::TryAgain),
+        (429, _) => (NOT_CHECKED, "The answer names no cause. Check the API project's limits, or try again later.", Action::TryAgain),
+        _ => (NOT_CHECKED, REPORT, Action::TryAgain),
+    };
+    Notice::new(title, next, Detail { stage: STAGE, status: Some(status), code }, Some(action)).into()
+}
+
+pub(crate) fn check_and_save_at(home: &Path, mut key: ApiKey, url: &str, stop: &AtomicBool) -> Result<Checked, ErrorText> {
     // developers.openai.com/api/reference/python/resources/models/methods/list
     #[derive(Deserialize)]
     struct Listed {
@@ -235,16 +260,16 @@ pub(crate) fn check_and_save_at(home: &Path, mut key: ApiKey, url: &str, stop: &
     }
 
     let bearer = format!("Bearer {}", key.access(stop)?);
-    let check = |_: http::Error| "Collab cannot check the OpenAI API key.";
+    let check = |e: http::Error| unanswered(NOT_CHECKED, STAGE, e);
     let mut response = http::get(&format!("{url}/models"), &[("Authorization", &bearer)], stop, IDLE).map_err(check)?;
     let models = match response.status {
         200 => {
             let text = response.text(MAX_MODELS).map_err(check)?;
-            let list: Listed = serde_json::from_str(&text).map_err(|_| "OpenAI sent an invalid model list.")?;
+            let list: Listed = serde_json::from_str(&text).map_err(|_| refused(200, Some(LIST_FORMAT)))?;
             let mut ids: Vec<_> = list.data.into_iter().map(|model| model.id).collect();
             // Do not persist or show a service response that echoes the key.
             if ids.iter().any(|id| id.contains(&key.0)) {
-                return Err("OpenAI sent an invalid model list.".to_owned());
+                return Err(refused(200, Some(LIST_FORMAT)));
             }
             ids.sort_unstable();
             ids.dedup();
@@ -252,11 +277,14 @@ pub(crate) fn check_and_save_at(home: &Path, mut key: ApiKey, url: &str, stop: &
         }
         // A key can allow Responses and deny access to the model list.
         403 => None,
-        401 => return Err("OpenAI did not accept the API key (HTTP 401).".to_owned()),
-        status => return Err(format!("Collab cannot check the OpenAI API key (HTTP {status}).")),
+        429 => {
+            let known = |code: &str| [QUOTA, RATE].into_iter().find(|name| *name == code);
+            return Err(refused(429, refusal_code(&mut response, known).map_err(check)?));
+        }
+        status => return Err(refused(status, None)),
     };
     if stop.load(Ordering::Relaxed) {
-        return Err("stopped".to_owned());
+        return Err("stopped".into());
     }
     let checked = if models.is_some() { Checked::Listed } else { Checked::ListDenied };
     Saved { key, models }.write(home)?;
@@ -291,7 +319,7 @@ mod tests {
         let save = |key: &str| check_and_save_at(home.path(), ApiKey::parse(key.into()).unwrap(), &url, &stop);
         assert_eq!(save("fake-first"), Ok(Checked::Listed));
         assert_eq!(Saved::read(home.path()).unwrap().unwrap().models.unwrap(), ["gpt-5.4-mini", "gpt-6.2-sol"]);
-        assert_eq!(save("fake-refused-private"), Err("OpenAI did not accept the API key (HTTP 401).".into()));
+        assert_eq!(save("fake-refused-private"), Err(refused(401, None)));
         assert_eq!(Saved::read(home.path()).unwrap().unwrap().key.0, "fake-first");
         assert_eq!(save("fake-limited-private"), Ok(Checked::ListDenied));
         assert!(Saved::read(home.path()).unwrap().unwrap().models.is_none());
@@ -316,6 +344,86 @@ mod tests {
         }
         assert!(Saved::remove(home.path()).unwrap());
         assert!(Saved::read(home.path()).unwrap().is_none());
+    }
+
+    /// Checks the key "fake-key" against one answer; it replaces no saved key.
+    fn refused_key(status: u16, body: &str) -> ErrorText {
+        let home = tempfile::tempdir().unwrap();
+        let stop = AtomicBool::new(false);
+        let key = ApiKey::parse("fake-key".into()).unwrap();
+        let err = super::super::models::tests::answered_once(status, body, |url| check_and_save_at(home.path(), key, url, &stop)).unwrap_err();
+        assert!(Saved::read(home.path()).unwrap().is_none());
+        err
+    }
+
+    /// Every body here is synthetic.
+    #[test]
+    fn synthetic_key_refusals_tell_a_quota_from_a_rate_limit_and_send_one_request() {
+        let unchecked = "Collab could not check the API key. Try again. If it repeats, copy the details for a report.";
+        let no_cause = "Collab could not check the API key. The answer names no cause. Check the API project's limits, or try again later.";
+        for (case, status, body, expected, action) in [
+            ("key-400", 400, r#"{"error":{"code":"fixture_unknown"}}"#, format!("{unchecked} (API key check, HTTP 400)"), Action::TryAgain),
+            ("key-500", 500, "fixture gateway error", format!("{unchecked} (API key check, HTTP 500)"), Action::TryAgain),
+            (
+                "key-401",
+                401,
+                r#"{"error":{"code":"invalid_api_key"}}"#,
+                "OpenAI did not accept the API key. Check the key for the intended API project, or enter a new key. (API key check, HTTP 401)".into(),
+                Action::UseAnotherApiKey,
+            ),
+            (
+                "key-429 quota",
+                429,
+                r#"{"error":{"code":"insufficient_quota","type":"insufficient_quota","message":"fixture message"}}"#,
+                "The API project hit a billing or usage limit. Check the API project's billing and limits. Trying again will not help. (API key check, HTTP 429, insufficient_quota)".into(),
+                Action::UseAnotherApiKey,
+            ),
+            (
+                "key-429 rate",
+                429,
+                r#"{"error":{"code":"rate_limit_exceeded"}}"#,
+                "OpenAI is limiting requests for this API key. Wait a moment, then try again. (API key check, HTTP 429, rate_limit_exceeded)".into(),
+                Action::TryAgain,
+            ),
+            (
+                "key-429 unknown",
+                429,
+                r#"{"error":{"code":"fixture_unknown"}}"#,
+                format!("{no_cause} (API key check, HTTP 429, unrecognized code)"),
+                Action::TryAgain,
+            ),
+            // Only error.code tells the two limits apart: no type, message or other shape does.
+            (
+                "key-429 no code",
+                429,
+                r#"{"error":{"code":null,"type":"insufficient_quota","message":"insufficient_quota"}}"#,
+                format!("{no_cause} (API key check, HTTP 429)"),
+                Action::TryAgain,
+            ),
+            ("key-429 text", 429, r#"{"error":"insufficient_quota"}"#, format!("{no_cause} (API key check, HTTP 429)"), Action::TryAgain),
+            ("key-shape", 200, "{}", format!("{unchecked} (API key check, HTTP 200, model_list_format)"), Action::TryAgain),
+            ("key-echo", 200, r#"{"data":[{"id":"x-fake-key"}]}"#, format!("{unchecked} (API key check, HTTP 200, model_list_format)"), Action::TryAgain),
+        ] {
+            let err = refused_key(status, body);
+            assert_eq!(err.as_str(), expected, "{case}");
+            assert!(matches!(err, ErrorText::Notice(notice) if notice.action == Some(action)), "{case}");
+        }
+    }
+
+    #[test]
+    fn a_key_refusal_repeats_nothing_the_service_sent() {
+        const SECRET: &str = "FIXTURE_ACCESS_KEY.valid_code_chars";
+        const SENTENCE: &str = "Private fixture sentence returned from the service.";
+        let home = tempfile::tempdir().unwrap();
+        super::super::models::HOME.set(Some(home.path().to_owned()));
+        let body = serde_json::json!({"error": {"code": SECRET, "message": SENTENCE}, "error_description": SENTENCE}).to_string();
+        for (status, shown) in [(400, "HTTP 400"), (401, "HTTP 401"), (429, "unrecognized code"), (500, "HTTP 500")] {
+            let err = refused_key(status, &body);
+            assert!(!format!("{err:?}").contains(SECRET) && !format!("{err:?}").contains(SENTENCE));
+            crate::app::signin::assert_safe_refusal(err, shown, &[SECRET, SENTENCE, "fake-key"]);
+        }
+        assert!(!super::super::failures::path().unwrap().exists(), "no line in the failures log");
+        super::super::models::HOME.set(None);
     }
 
     #[test]

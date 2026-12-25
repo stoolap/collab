@@ -28,7 +28,7 @@ use super::key::{KeyCode, KeyEvent, KeyModifiers};
 use super::tsp::{Head, Msg, StartInput, StartScreen};
 use super::{other_endpoints, signin};
 use crate::harness::claude::{ClaudeStatus, probe_claude};
-use crate::harness::notice::ErrorText;
+use crate::harness::notice::{self, ErrorText, Notice};
 use crate::harness::sign_in::Model;
 use crate::harness::{Kind, antigravity::INSTALL_URL as AGY_INSTALL_URL, provider::Access};
 use crate::runtime::hub::Role;
@@ -415,7 +415,9 @@ pub(crate) enum Catalog {
 impl Catalog {
     fn refresh(self, stop: &AtomicBool) -> Result<Start, ErrorText> {
         match self {
-            Self::Provider(p) => plan_model(p, &p.refresh_models(stop)?).ok_or_else(|| "No models are available. Retry to check again.".into()),
+            Self::Provider(p) => plan_model(p, &p.refresh_models(stop)?).ok_or_else(|| {
+                no_model("No models were listed", "Try again. If the list stays empty, check what the account and workspace can use.", notice::Action::TryAgain)
+            }),
             // `agy models` lists IDs and labels, without a default marker.
             Self::Antigravity => Kind::Antigravity
                 .external_models(stop)
@@ -619,13 +621,19 @@ fn after_sign_in(p: Provider, api_key: bool, routes: Option<&mut [Route]>, in_te
     next
 }
 
+/// The credential works, but its list gives setup no model to start with.
+fn no_model(title: &'static str, next: &'static str, action: notice::Action) -> ErrorText {
+    Notice::new(title, next, notice::Detail { stage: "model list", status: None, code: None }, Some(action)).into()
+}
+
 fn api_start(provider: Provider, ids: Option<&[String]>) -> ControlFlow<Start, Step> {
+    let another = |title, next| Continue(Step::Error(Retry::SignIn(provider), no_model(title, next, notice::Action::UseAnotherApiKey)));
     let Some(ids) = ids else {
-        return Continue(Step::Error(Retry::SignIn(provider), "The API key cannot list models. Try a key with model list access.".into()));
+        return another("This API key cannot list models", "Check model-list access for the key and its project, or use a key that can list models.");
     };
     // Use the same catalog order as /model, not the API response order.
     provider.api_models(Some(ids)).first().map_or_else(
-        || Continue(Step::Error(Retry::SignIn(provider), "The API key listed no OpenAI models.".into())),
+        || another("No models were listed", "Check the project of the API key, or use another key."),
         |model| Break(Start::Model(provider.member_model(model.slug))),
     )
 }
