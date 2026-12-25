@@ -26,6 +26,64 @@ fn used(name: &str, last_opened: u64) {
 }
 
 #[test]
+fn open_recent_shows_headings_only_between_groups() {
+    run("lifecycle::tests::file_menu_cases::open_recent_shows_headings_only_between_groups", 0, |app, _| {
+        let home = collab::platform::paths::collab_home().unwrap();
+        let save = |file: &str, rows: serde_json::Value| fs::write(home.join(file), rows.to_string()).unwrap();
+        let recent = on_main(app, |app| {
+            let (file, _) = file_menu::build(app).unwrap();
+            file_menu::refresh(app).unwrap();
+            file.items().unwrap()[4].as_submenu().unwrap().clone()
+        });
+        let shown = || {
+            on_main(app, |app| file_menu::refresh(app).unwrap());
+            rows(&recent)
+        };
+        let ids = || -> Vec<String> { recent.items().unwrap().iter().map(|item| item.id().0.clone()).collect() };
+        let on = |text: &str| (text.to_owned(), true);
+        let off = |text: &str| (text.to_owned(), false);
+        assert_eq!(shown(), []);
+        assert!(!recent.is_enabled().unwrap());
+
+        save("desktop-hosts.json", serde_json::json!([{ "host": "robin@mac", "folder": "/work/site", "last_opened": 2 }]));
+        assert_eq!(shown(), [on("site — robin@mac:/work/site")]);
+        assert!(recent.is_enabled().unwrap());
+
+        used("orders", 1);
+        save("desktop-addresses.json", serde_json::json!([{ "address": "https://collab.example", "last_opened": 3 }]));
+        let path = crate::recent::display_path(&home.join("work/orders"), collab::platform::paths::user_home().as_deref());
+        let grouped = [
+            off("Projects"),
+            on(&format!("orders — {path}")),
+            on("-"),
+            off("Groups over SSH"),
+            on("site — robin@mac:/work/site"),
+            on("-"),
+            off("Saved addresses"),
+            on("https://collab.example"),
+        ];
+        assert_eq!(shown(), grouped);
+
+        // The IDs of the headings and separators are new at each rebuild.
+        let before = ids();
+        assert_eq!(shown(), grouped);
+        assert_eq!(ids(), before, "an unchanged list rebuilt the menu");
+        for index in [0, 2, 3, 5, 6] {
+            let id = before[index].clone();
+            assert!(!on_main(app, move |app| file_menu::selected(app, &id)), "{}", before[index]);
+        }
+
+        fs::remove_file(home.join("desktop-hosts.json")).unwrap();
+        fs::remove_file(home.join("desktop-addresses.json")).unwrap();
+        assert_eq!(shown(), [on(&format!("orders — {path}"))]);
+        fs::remove_file(Paths::for_dir(&home.join("work/orders")).unwrap().data.join("root")).unwrap();
+        assert_eq!(shown(), []);
+        assert!(!recent.is_enabled().unwrap());
+        app.exit(0);
+    });
+}
+
+#[test]
 fn the_file_menu_opens_a_tab_and_each_recent_project() {
     run("lifecycle::tests::file_menu_cases::the_file_menu_opens_a_tab_and_each_recent_project", 0, |app, start| {
         page_shows(start, "start-ready", "!document.getElementById('project-empty').hidden");
@@ -114,8 +172,9 @@ fn the_file_menu_opens_a_tab_and_each_recent_project() {
         let saved = serde_json::json!([{ "address": dead, "last_opened": u32::MAX }, { "address": live, "last_opened": u32::MAX - 1 }]);
         fs::write(collab::platform::paths::collab_home().unwrap().join("desktop-addresses.json"), saved.to_string()).unwrap();
         on_main(app, |app| file_menu::refresh(app).unwrap());
-        assert_eq!(rows(&recent)[..2], [on(&dead), on(&live)]);
-        let ids = row_ids();
+        let grouped = [off("Projects"), row("orders"), row("gone"), on("-"), off("Saved addresses"), on(&dead), on(&live)];
+        assert_eq!(rows(&recent), grouped);
+        let ids = row_ids().split_off(5);
         press(&ids[0]);
         page_shows(&start, "menu-no-answer", "/^Nothing answers at/.test(document.getElementById('address-error').textContent)");
         press(&ids[1]);

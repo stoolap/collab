@@ -43,14 +43,8 @@ fn read(home: &Path) -> io::Result<Vec<Saved>> {
     Ok(all)
 }
 
-pub(super) fn list(home: &Path) -> io::Result<Vec<Place>> {
+pub(crate) fn list(home: &Path) -> io::Result<Vec<Place>> {
     Ok(read(home)?.into_iter().map(|row| row.place).collect())
-}
-
-/// `list` with the time of each last opening.
-#[cfg(any(all(test, target_os = "linux"), target_os = "macos"))]
-pub(crate) fn dated(home: &Path) -> io::Result<Vec<(Place, u64)>> {
-    Ok(read(home)?.into_iter().map(|row| (row.place, row.last_opened)).collect())
 }
 
 fn ports_of(all: &[Saved], host: &str) -> Ports {

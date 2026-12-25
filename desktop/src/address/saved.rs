@@ -52,12 +52,6 @@ pub(crate) fn list(home: &Path) -> io::Result<Vec<String>> {
     Ok(read(home)?.into_iter().map(|row| row.address).collect())
 }
 
-/// `list` with the time of each last opening.
-#[cfg(any(all(test, target_os = "linux"), target_os = "macos"))]
-pub(crate) fn dated(home: &Path) -> io::Result<Vec<(String, u64)>> {
-    Ok(read(home)?.into_iter().map(|row| (row.address, row.last_opened)).collect())
-}
-
 /// The rows of one record, or none with a line in the log: it must not hide the rows of the others.
 pub(crate) fn readable<T>(what: &str, read: impl FnOnce(&Path) -> io::Result<Vec<T>>) -> Vec<T> {
     collab_home().and_then(|home| read(&home)).unwrap_or_else(|error| {

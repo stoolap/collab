@@ -2,11 +2,11 @@
 
 use std::sync::{Mutex, PoisonError};
 
-use tauri::menu::{MenuItem, Submenu, SubmenuBuilder};
+use tauri::menu::{MenuItem, PredefinedMenuItem, Submenu, SubmenuBuilder};
 use tauri::{AppHandle, Manager, Wry};
 
 use crate::address::saved::readable;
-use crate::recent::{self, Target};
+use crate::recent::{self, MenuRow, Target};
 use crate::transport::{self, StartAction};
 use crate::{address, remote, switcher};
 
@@ -21,7 +21,7 @@ pub(crate) const STOP: &str = "collab-menu-stop-project";
 
 struct OpenRecent {
     menu: Submenu<Wry>,
-    shown: Mutex<Vec<(Target, String)>>,
+    shown: Mutex<Vec<MenuRow>>,
 }
 
 /// The menu and its `Stop Project…` item.
@@ -47,9 +47,9 @@ pub(crate) fn build(app: &AppHandle) -> tauri::Result<(Submenu<Wry>, MenuItem<Wr
 /// Give `Open Recent` the saved rows of the start list. Call it on the main thread.
 pub(crate) fn refresh(app: &AppHandle) -> tauri::Result<()> {
     let Some(recent) = app.try_state::<OpenRecent>() else { return Ok(()) };
-    let addresses = readable("Collab addresses", address::saved::dated);
-    let groups = readable("SSH hosts", remote::saved::dated);
-    let wanted = recent::menu_rows(transport::recent_projects()?, addresses, groups, collab::platform::paths::user_home().as_deref());
+    let groups = readable("SSH hosts", remote::saved::list);
+    let addresses = readable("Collab addresses", address::saved::list);
+    let wanted = recent::menu_rows(transport::recent_projects()?, groups, addresses, collab::platform::paths::user_home().as_deref());
     let mut shown = recent.shown.lock().unwrap_or_else(PoisonError::into_inner);
     if *shown == wanted {
         return Ok(());
@@ -59,9 +59,15 @@ pub(crate) fn refresh(app: &AppHandle) -> tauri::Result<()> {
         recent.menu.remove_at(0)?;
         shown.remove(0);
     }
-    for (target, text) in wanted {
-        recent.menu.append(&MenuItem::with_id(app, row_id(&target), switcher::item_text(&text), true, None::<&str>)?)?;
-        shown.push((target, text));
+    for row in wanted {
+        match &row {
+            MenuRow::Heading(text) => recent.menu.append(&MenuItem::new(app, text, false, None::<&str>)?)?,
+            MenuRow::Separator => recent.menu.append(&PredefinedMenuItem::separator(app)?)?,
+            MenuRow::Open(target, text) => {
+                recent.menu.append(&MenuItem::with_id(app, row_id(target), switcher::item_text(text), true, None::<&str>)?)?;
+            }
+        }
+        shown.push(row);
     }
     recent.menu.set_enabled(!shown.is_empty())
 }
@@ -86,8 +92,12 @@ pub(crate) fn selected(app: &AppHandle, id: &str) -> bool {
         OPEN_ADDRESS => transport::open_start_action(app, StartAction::OpenAddress),
         CONNECT_SSH => transport::open_start_action(app, StartAction::ConnectSsh),
         id if id.starts_with(RECENT) => {
-            let shown = app.state::<OpenRecent>().shown.lock().unwrap_or_else(PoisonError::into_inner).clone();
-            if let Some((target, _)) = shown.into_iter().find(|(target, _)| row_id(target) == id) {
+            let recent = app.state::<OpenRecent>();
+            let target = recent.shown.lock().unwrap_or_else(PoisonError::into_inner).iter().find_map(|row| match row {
+                MenuRow::Open(target, _) if row_id(target) == id => Some(target.clone()),
+                _ => None,
+            });
+            if let Some(target) = target {
                 transport::open_recent(app, target);
             }
         }

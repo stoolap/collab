@@ -39,7 +39,8 @@ fn a_menu_row_raises_a_connected_group_or_connects_to_it() {
         let (id, text) = super::tab_cases::on_main(app, |app| {
             let (file, _) = crate::file_menu::build(app).unwrap();
             crate::file_menu::refresh(app).unwrap();
-            let row = file.items().unwrap()[4].as_submenu().unwrap().items().unwrap().remove(0);
+            let recent = file.items().unwrap()[4].as_submenu().unwrap().items().unwrap();
+            let row = recent.iter().find(|row| row.id().0.starts_with("collab-menu-recent:group:")).unwrap();
             (row.id().0.clone(), row.as_menuitem().unwrap().text().unwrap())
         });
         let folder = saved()[0]["folder"].as_str().unwrap().to_owned();

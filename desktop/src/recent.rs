@@ -212,27 +212,42 @@ pub(crate) enum Target {
     Group(crate::remote::Place),
 }
 
-/// The rows of the `Open Recent` menu: the ten last opened of all the saved rows. Each shows where it is.
+/// One item of the `Open Recent` menu.
 #[cfg(any(all(test, target_os = "linux"), target_os = "macos"))]
-pub(super) fn menu_rows(
-    projects: Vec<Project>,
-    addresses: Vec<(String, u64)>,
-    groups: Vec<(crate::remote::Place, u64)>,
-    home: Option<&Path>,
-) -> Vec<(Target, String)> {
-    let projects = projects.into_iter().map(|project| {
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum MenuRow {
+    Heading(&'static str),
+    Separator,
+    Open(Target, String),
+}
+
+/// The items of the `Open Recent` menu, a group for each kind. Each list has its last opened row first, and each row shows where it is.
+#[cfg(any(all(test, target_os = "linux"), target_os = "macos"))]
+pub(super) fn menu_rows(projects: Vec<Project>, groups: Vec<crate::remote::Place>, addresses: Vec<String>, home: Option<&Path>) -> Vec<MenuRow> {
+    let projects = projects.into_iter().take(5).map(|project| {
         let text = menu_text(&format!("{} — ", shown_name(project.name.as_deref(), &project.root)), &display_path(&project.root, home));
-        (project.last_opened, Target::Project(project.root), text)
+        MenuRow::Open(Target::Project(project.root), text)
     });
-    let addresses = addresses.into_iter().map(|(address, opened)| (Some(opened), Target::Address(address.clone()), address));
-    let groups = groups.into_iter().map(|(place, opened)| {
+    let groups = groups.into_iter().take(8).map(|place| {
         let [name, host, folder] = place.parts();
         let text = menu_text(&format!("{name} — {host}:"), folder);
-        (Some(opened), Target::Group(place), text)
+        MenuRow::Open(Target::Group(place), text)
     });
-    let mut rows: Vec<_> = projects.chain(addresses).chain(groups).collect();
-    rows.sort_by_key(|(opened, _, _)| std::cmp::Reverse(*opened));
-    rows.into_iter().take(10).map(|(_, target, text)| (target, text)).collect()
+    let addresses = addresses.into_iter().take(5).map(|address| MenuRow::Open(Target::Address(address.clone()), address));
+    let mut kinds: Vec<(_, Vec<_>)> = vec![("Projects", projects.collect()), ("Groups over SSH", groups.collect()), ("Saved addresses", addresses.collect())];
+    kinds.retain(|(_, rows)| !rows.is_empty());
+    if kinds.len() < 2 {
+        return kinds.into_iter().flat_map(|(_, rows)| rows).collect();
+    }
+    let mut all = Vec::new();
+    for (heading, rows) in kinds {
+        if !all.is_empty() {
+            all.push(MenuRow::Separator);
+        }
+        all.push(MenuRow::Heading(heading));
+        all.extend(rows);
+    }
+    all
 }
 
 /// A long folder loses its start: its end tells it from others.
@@ -373,45 +388,63 @@ mod tests {
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
-    fn open_recent_has_the_ten_last_opened_rows_of_each_kind_and_shows_where_they_are() {
+    fn open_recent_groups_its_rows_by_kind_and_limits_each_group() {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().join("home");
-        for age in 0..12 {
+        for age in 0..11 {
             record(&home, &dir.path().join(format!("p{age}")), Some(100 - age));
         }
+        record(&home, &dir.path().join("old"), None);
         for root in ["p1", "p3"] {
             fs::write(home.join(root).join("12345678/name"), "Orders & more").unwrap();
         }
-        let place: crate::remote::Place = serde_json::from_value(serde_json::json!({ "host": "robin@mac", "folder": "/work/site/" })).unwrap();
-        let rows = || {
-            let addresses = vec![("https://collab.example".to_owned(), 101), ("http://127.0.0.1:1".to_owned(), 1)];
-            menu_rows(list(&home).unwrap(), addresses, vec![(place.clone(), 98)], Some(dir.path()))
+        let groups: Vec<crate::remote::Place> =
+            (0..9).map(|age| serde_json::from_value(serde_json::json!({ "host": "robin@mac", "folder": format!("/work/s{age}") })).unwrap()).collect();
+        let addresses: Vec<_> = (0..6).map(|age| format!("https://a{age}.example")).collect();
+        let all = || menu_rows(list(&home).unwrap(), groups.clone(), addresses.clone(), Some(dir.path()));
+        let text = |row: &MenuRow| match row {
+            MenuRow::Heading(text) => format!("[{text}]"),
+            MenuRow::Separator => "-".to_owned(),
+            MenuRow::Open(_, text) => text.clone(),
         };
-        let texts: Vec<_> = rows().into_iter().map(|(_, text)| text).collect();
         let expected = [
-            "https://collab.example",
+            "[Projects]",
             "p0 — ~/p0",
             "Orders & more — ~/p1",
             "p2 — ~/p2",
-            "site — robin@mac:/work/site/",
             "Orders & more — ~/p3",
             "p4 — ~/p4",
-            "p5 — ~/p5",
-            "p6 — ~/p6",
-            "p7 — ~/p7",
+            "-",
+            "[Groups over SSH]",
+            "s0 — robin@mac:/work/s0",
+            "s1 — robin@mac:/work/s1",
+            "s2 — robin@mac:/work/s2",
+            "s3 — robin@mac:/work/s3",
+            "s4 — robin@mac:/work/s4",
+            "s5 — robin@mac:/work/s5",
+            "s6 — robin@mac:/work/s6",
+            "s7 — robin@mac:/work/s7",
+            "-",
+            "[Saved addresses]",
+            "https://a0.example",
+            "https://a1.example",
+            "https://a2.example",
+            "https://a3.example",
+            "https://a4.example",
         ];
-        assert_eq!(texts, expected);
+        assert_eq!(all().iter().map(text).collect::<Vec<_>>(), expected);
+        assert!(matches!(&all()[8], MenuRow::Open(Target::Group(place), _) if *place == groups[0]));
 
         list(&home).unwrap().into_iter().find(|project| project.root.ends_with("p0")).unwrap().remove().unwrap();
-        assert_eq!(rows()[1].0, Target::Project(dir.path().join("p1")), "a removed project is in the menu");
-        assert_eq!(rows()[3].0, Target::Group(place.clone()));
-        assert_eq!(rows().last().unwrap().0, Target::Project(dir.path().join("p8")));
-        assert!(menu_rows(vec![], vec![], vec![], None).is_empty());
+        assert!(matches!(&all()[1], MenuRow::Open(Target::Project(root), _) if root.ends_with("p1")), "a removed project is in the menu");
 
-        // A record without a time comes last.
-        record(&home, &dir.path().join("old"), None);
-        let rows = menu_rows(list(&home).unwrap().into_iter().skip(9).collect(), vec![("http://127.0.0.1:1".to_owned(), 1)], vec![], None);
-        assert!(matches!(&rows.last().unwrap().0, Target::Project(root) if root.ends_with("old")), "{rows:?}");
+        // An empty group leaves no heading and no separator. A project without a time comes last.
+        let some = menu_rows(list(&home).unwrap().into_iter().skip(9).collect(), vec![], addresses[..1].to_vec(), Some(dir.path()));
+        let expected = ["[Projects]", "p10 — ~/p10", "old — ~/old", "-", "[Saved addresses]", "https://a0.example"];
+        assert_eq!(some.iter().map(text).collect::<Vec<_>>(), expected);
+        let one = menu_rows(vec![], groups[..2].to_vec(), vec![], None);
+        assert_eq!(one.iter().map(text).collect::<Vec<_>>(), ["s0 — robin@mac:/work/s0", "s1 — robin@mac:/work/s1"]);
+        assert!(menu_rows(vec![], vec![], vec![], None).is_empty());
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
