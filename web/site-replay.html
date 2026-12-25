@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Paper Kite · Collab replay</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body { font: 1rem system-ui; margin: 1rem auto; max-width: 60rem; padding: 0 1rem; }
+    #site-surface { position: relative; height: 25rem; overflow: hidden; border: 1px solid GrayText; }
+    #site-surface > * { position: absolute; inset: 0; }
+    #site-chapters { display: flex; flex-wrap: wrap; gap: .25rem; padding: 0; list-style: none; }
+  </style>
+</head>
+<body>
+  <h1>Paper Kite · sample project</h1>
+  <section aria-label="A sample session">
+    <div id="site-surface" data-approve="./approve.jsonl" data-send-back="./send-back.jsonl">
+      <div id="site-still">
+        <p>Keep the report header visible when the preview is empty.</p>
+        <h2>Keep the preview header</h2>
+        <ol>
+          <li>Add the header to the empty preview.</li>
+          <li>Compare the empty and saved reports.</li>
+          <li>Leave the export generator unchanged.</li>
+        </ol>
+        <p>Plan waits for you.</p>
+      </div>
+    </div>
+    <ol id="site-chapters" aria-label="Chapters">
+      <li data-at="0">Ask</li>
+      <li data-at="12000">Plan</li>
+      <li data-at="31000" aria-current="step">You approve</li>
+      <li data-at="40000">Members work</li>
+      <li data-at="80000">Review</li>
+      <li data-at="108000">Merged</li>
+    </ol>
+    <div id="site-playback" hidden>
+      <button type="button" data-play>Play</button>
+      <button type="button" data-reset>Start over</button>
+      <button type="button" data-previous>Previous chapter</button>
+      <button type="button" data-next>Next chapter</button>
+      <output aria-live="polite"></output>
+    </div>
+  </section>
+  <script type="module" src="/src/pages/site-replay.ts"></script>
+</body>
+</html>

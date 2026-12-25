@@ -75,8 +75,10 @@ on a Mac.
    styles to the host page. ([Boundary tests][boundaries].)
 6. Do not form cycles with runtime imports. Type-only imports are not runtime
    dependencies. ([Boundary tests][boundaries].)
-7. Each runtime source file must be reachable from the live page or the framework
-   page. Keep unfinished source files off `main`. ([Boundary tests][boundaries].)
+7. Each runtime source file must be reachable from the live page, the framework
+   page, or the public site replay. The public replay does not reach a live
+   transport and is not in the live package. Keep unfinished source files off
+   `main`. ([Boundary tests][boundaries].)
 8. The only runtime packages are `@hugeicons/core-free-icons`, `@tauri-apps/api`,
    `marked`, `parse5`, `react`, `react-dom` and `refractor`.
    Import Tauri's `core` only in `link/desktop.ts`.

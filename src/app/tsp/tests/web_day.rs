@@ -35,9 +35,13 @@ fn result(app: &mut App, member: usize, id: &str, is_error: bool, text: &str) {
 
 fn waiting_plan(app: &App, body: &str) -> i64 {
     let id = app.hub.post("moss", "plan", body).unwrap();
+    plan_waits(app, id);
+    id
+}
+
+fn plan_waits(app: &App, id: i64) {
     let about = About { step: Some(crate::runtime::server::PLAN_WAITS.into()), ..About::default() };
     app.hub.post_about(SYSTEM, "review", &format!("@moss's plan #{id} waits for your approval"), &about).unwrap();
-    id
 }
 
 pub(super) fn record_day(path: &std::path::Path) -> String {
@@ -216,6 +220,10 @@ pub(super) fn record_day(path: &std::path::Path) -> String {
     session.close_surface(surface, false).unwrap();
     session.close().unwrap();
 
+    playback_log(path, stamps, 98_000)
+}
+
+fn playback_log(path: &std::path::Path, stamps: Vec<u64>, end: u64) -> String {
     let raw = std::fs::read_to_string(path).unwrap();
     let mut log = String::new();
     let mut stamps = stamps.into_iter();
@@ -224,7 +232,7 @@ pub(super) fn record_day(path: &std::path::Path) -> String {
         let mut message: Value = serde_json::from_str(line).unwrap();
         let at = match message["verb"].as_str().unwrap() {
             "f" => stamps.next().expect("one SDK frame per recorded draw"),
-            "x" => 98_000,
+            "x" => end,
             _ => 0,
         };
         message["t"] = json!(at);
@@ -423,4 +431,91 @@ fn sdk_web_day_fixture() {
 #[test]
 fn checked_in_web_day_has_every_scene() {
     validate_day(include_str!("../../../../web/fixtures/paper-kite.jsonl"));
+}
+
+fn record_site(path: &std::path::Path, send_back: bool) -> String {
+    let peer = Rc::new(RefCell::new(Peer { input: [HELLO.to_vec()].into(), ..Peer::default() }));
+    let (tx, _rx) = mpsc::sync_channel(0);
+    let mut session = Session::with_terminal(Fake(peer.clone(), tx, None), options().version("fixture").record(Some(path.into()))).unwrap().unwrap();
+    let surface = session.open(SurfaceOptions::screen()).unwrap();
+    session.stylesheet(surface, "collab", Some(SHEET)).unwrap();
+    let mut app = App::offline(&["cedar", "moss", "reed"]);
+    app.tern = true;
+    let (tx, rx) = mpsc::channel();
+    app.hub.set_listener(tx);
+    let start = Instant::now();
+    app.delivery.receipt_at = Some(start);
+    let mut stamps = Vec::new();
+    let mut seen = 0;
+    let mut draw = |app: &mut App, ms, time: &str| {
+        for post in rx.try_iter() {
+            app.posted(post);
+        }
+        for row in &mut app.entries[seen..] {
+            row.at = format!("{time}:00");
+        }
+        seen = app.entries.len();
+        let before = peer.borrow().writes.len();
+        session.render(surface, app.view_at(start + Duration::from_millis(ms))).unwrap();
+        assert_ne!(peer.borrow().writes.len(), before, "missing site frame at {ms}");
+        stamps.push(ms);
+    };
+
+    app.hub.post("robin", "say", "Keep the report header visible when the preview is empty.").unwrap();
+    draw(&mut app, 0, "09:05");
+    let plan = app.hub.post("moss", "plan", "Keep the preview header\n\n1. Add the header to the empty preview.\n2. Compare the empty and saved reports.\n3. Leave the export generator unchanged.").unwrap();
+    draw(&mut app, 12_000, "09:06");
+    plan_waits(&app, plan);
+    draw(&mut app, 31_000, "09:07");
+    let plan = if send_back {
+        app.hub.post("robin", "review", "Check the saved report before changing the preview.").unwrap();
+        let replacement = waiting_plan(&app, "Compare both reports first. Change only the empty preview, then repeat the comparison.");
+        app.show_closed_plan(plan, PlanStep::Replaced(replacement));
+        draw(&mut app, 35_000, "09:08");
+        replacement
+    } else {
+        plan
+    };
+    app.show_closed_plan(plan, PlanStep::Approved);
+    app.hub.post("robin", "review", &format!("Approved plan #{plan}.")).unwrap();
+    app.hub.write(|store| {
+        store.add_task(1, "Keep the preview header", "robin", None, None).unwrap();
+        assert!(store.claim(1, "cedar", &mut String::new()).unwrap().is_none());
+    });
+    notice(&app, "task", "@robin added task 1: Keep the preview header", "robin", 1, None);
+    notice(&app, "claim", "@cedar claimed task 1: Keep the preview header", "cedar", 1, None);
+    draw(&mut app, 40_000, "09:08");
+    app.hub.write(|store| {
+        assert!(store.done(1, "cedar", Some("The empty preview now keeps its header."), Some("reed"), &mut String::new()).unwrap().is_none());
+    });
+    notice(&app, "done", "@cedar finished task 1: The empty preview now keeps its header.", "cedar", 1, Some("done.review"));
+    draw(&mut app, 66_000, "09:09");
+    assert!(app.hub.write(|store| store.review(1, true, "The saved report is unchanged.")).unwrap());
+    notice(&app, "review", "@reed approved task 1: The saved report is unchanged.", "reed", 1, Some("review.approve"));
+    draw(&mut app, 80_000, "09:10");
+    notice(&app, "merge", "merged collab/cedar into main (demo-0..demo-1): 1 file changed", "cedar", 1, Some("merge.ok"));
+    draw(&mut app, 108_000, "09:11");
+    session.close_surface(surface, false).unwrap();
+    session.close().unwrap();
+    let end = *stamps.last().unwrap();
+    playback_log(path, stamps, end)
+}
+
+#[test]
+fn sdk_site_replay_fixture() {
+    let temp = tempfile::tempdir().unwrap();
+    let primary = record_site(&temp.path().join("approve.raw"), false);
+    let alternate = record_site(&temp.path().join("send-back.raw"), true);
+    for log in [&primary, &alternate] {
+        assert!(log.contains("approved task 1") && log.contains("merged collab/cedar into main"));
+    }
+    assert!(alternate.contains("Compare both reports first") && !primary.contains("Compare both reports first"));
+    assert_eq!(primary, record_site(&temp.path().join("repeat.raw"), false));
+    assert_eq!(alternate, record_site(&temp.path().join("repeat-back.raw"), true));
+    if let Some(dir) = std::env::var_os("COLLAB_SITE_RECORDINGS") {
+        let dir = std::path::PathBuf::from(dir).canonicalize().unwrap();
+        assert!(dir.starts_with(std::env::temp_dir().canonicalize().unwrap()));
+        std::fs::write(dir.join("approve.jsonl"), primary).unwrap();
+        std::fs::write(dir.join("send-back.jsonl"), alternate).unwrap();
+    }
 }

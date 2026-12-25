@@ -53,7 +53,7 @@ if [ -z "$work" ]; then
     mkdir "$work"
 fi
 
-cp package.json package-lock.json tsconfig.json vite.config.ts ./*.html "$work/"
+cp package.json package-lock.json tsconfig.json vite.config.ts vite.site.config.ts ./*.html "$work/"
 cp -R src tools "$work/"
 [ ! -d public ] || cp -R public "$work/"
 [ ! -f registry.json ] || cp registry.json "$work/"

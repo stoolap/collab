@@ -523,12 +523,27 @@ test("selector ownership checks lists, nested contexts and painted root rules", 
   ]);
 });
 
-test("page sources are reachable, acyclic, and keep TSP CSS on the surface", () => {
-  const entries = ["live.html", "framework.html"].flatMap(page => {
+function pageEntries(pages: string[]) {
+  return pages.flatMap(page => {
     const html = readFileSync(resolve(root, "..", page), "utf8");
     return [...html.matchAll(/<(?:script|link)\b[^>]*\b(?:src|href)=["']\/src\/([^"']+)["']/g)].map(match => match[1]);
   });
-  expect(structureViolations(pageSources(), entries)).toEqual([]);
+}
+
+test("page sources are reachable, acyclic, and keep TSP CSS on the surface", () => {
+  expect(structureViolations(pageSources(), pageEntries(["live.html", "framework.html", "site-replay.html"]))).toEqual([]);
+});
+
+test("only the site uses the replay page, and it cannot reach a live transport", () => {
+  const files = pageSources();
+  const unreachable = (pages: string[]) => structureViolations(files, pageEntries(pages));
+  expect(unreachable(["live.html", "framework.html"])).toContain("pages/site-replay.ts: not reachable from a page");
+  const outsideReplay = unreachable(["site-replay.html"]);
+  for (const file of files.keys()) {
+    if (/^link\/(?!recording\.ts$)|^pages\/(?:connection|live-page|here)\.ts$/.test(file)) {
+      expect(outsideReplay).toContain(`${file}: not reachable from a page`);
+    }
+  }
 });
 
 test("page source rules catch cycles, unused modules, and global TSP CSS", () => {
