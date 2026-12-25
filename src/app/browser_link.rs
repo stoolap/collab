@@ -170,7 +170,7 @@ impl Link {
             window: None,
             recording,
             interrupt,
-            stdin_closed: false,
+            stdin_closed: crate::platform::run::get().remote_start,
         }
     }
 
@@ -292,6 +292,9 @@ impl Link {
     }
 
     pub(super) fn new_code(&mut self) -> io::Result<()> {
+        if crate::platform::run::get().remote_start {
+            return Ok(());
+        }
         let Some(server) = &self.server else { return Ok(()) };
         if self.recording {
             self.notice(Window::Note(RECORDING.into()));

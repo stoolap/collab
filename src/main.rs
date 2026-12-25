@@ -454,7 +454,13 @@ fn main() -> ExitCode {
         app::ResumeToken::new(value)
     });
     // The runtime reads how it runs from this value, not from the environment.
-    collab::platform::run::Run::from_env().state();
+    let mut run = collab::platform::run::Run::from_env();
+    // SAFETY: main has not started threads or child processes.
+    let start_lock = match unsafe { run.take_remote_start(&args) } {
+        Ok(lock) => lock,
+        Err(error) => return exit(Err(error)),
+    };
+    run.state();
     // A command's arguments are not collab flags. Keep their original bytes.
     if let [cmd, rest @ ..] = args.as_slice()
         && cmd == "lock"
@@ -487,16 +493,16 @@ fn main() -> ExitCode {
         };
     }
     let result = match first {
-        Some("up") => up(&args[1..], resume.as_ref(), false),
-        None => up(&[], resume.as_ref(), false),
+        Some("up") => up(&args[1..], resume.as_ref(), false, start_lock),
+        None => up(&[], resume.as_ref(), false, start_lock),
         Some("--version" | "-V" | "version") if args.len() == 1 => {
             println!("collab {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
-        Some(a) if a.starts_with("--") => up(&args, resume.as_ref(), false),
+        Some(a) if a.starts_with("--") => up(&args, resume.as_ref(), false, start_lock),
         Some("serve") if args.len() <= 2 => serve(args.get(1).map(String::as_str)),
         Some("web") if args.get(1).is_some_and(|arg| arg == "serve") => {
-            up(&args[2..], None, true)
+            up(&args[2..], None, true, start_lock)
         }
         // Collab Desktop starts it over SSH; the help names no command for the person.
         #[cfg(unix)]
@@ -537,7 +543,7 @@ fn main() -> ExitCode {
         Some("retention") => retention(&args[1..]),
         Some("scratch") => scratch(&args[1..]),
         // a directory named like a command is still the command
-        Some(d) if d != "web" && Path::new(d).is_dir() => up(&args, resume.as_ref(), false),
+        Some(d) if d != "web" && Path::new(d).is_dir() => up(&args, resume.as_ref(), false, start_lock),
         Some(c) if help_of(c).is_some() => Err(usage(c)),
         Some(c) => {
             eprintln!("collab: no command or directory {c:?}; collab help lists the commands");
@@ -737,7 +743,7 @@ fn program_resume_only_reports_starts_that_plain_up_can_restore() {
     }
 }
 
-fn up(args: &[String], resume: Option<&app::ResumeToken>, browser_only: bool) -> std::io::Result<()> {
+fn up(args: &[String], resume: Option<&app::ResumeToken>, browser_only: bool, _start_lock: collab::platform::run::StartLock) -> std::io::Result<()> {
     warn_renamed_openai_env();
     let mut dir = None;
     let mut members = None;
@@ -806,6 +812,7 @@ fn up(args: &[String], resume: Option<&app::ResumeToken>, browser_only: bool) ->
             if let Some(token) = resume {
                 token.for_restart(&mut cmd);
             }
+            _start_lock.for_exec(&mut cmd);
             if let Some(web) = &web {
                 web.arm()?;
             }

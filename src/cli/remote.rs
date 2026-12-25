@@ -22,6 +22,8 @@ use super::shim;
 use crate::platform::ipc;
 use crate::platform::paths::{self, Paths};
 
+mod start;
+
 const PROTOCOL: u32 = 1;
 const LINE_MAX: u64 = 4 << 10;
 const GROUPS_MAX: usize = 64;
@@ -53,6 +55,8 @@ struct Request {
     /// The group to `open`. `groups` waits longer for it and never leaves it out for the count.
     #[serde(default)]
     id: String,
+    #[serde(default)]
+    folder: Option<Value>,
 }
 
 fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(value: D) -> Result<Option<T>, D::Error> {
@@ -145,6 +149,7 @@ impl Remote {
         match request.what.as_str() {
             "listen" => self.listen(request.name.as_deref(), request.port.as_ref()),
             "groups" => self.groups(&request.id).map_err(|error| ("group", error.to_string())),
+            "start" => start::group(request.folder.as_ref().and_then(Value::as_str).unwrap_or_default(), WANTED_WAIT),
             "open" if !is_hex(&request.id, 16) => Err(("request", "This is not a group's id.".into())),
             "open" => self.open(&request.id),
             _ => Err(("request", "Collab does not know this request.".into())),

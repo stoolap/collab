@@ -35,6 +35,20 @@ pub fn exec(cmd: &mut Command) -> io::Error {
     cmd.exec()
 }
 
+/// Keep the relay's launch lock, but give later commands a plain `/dev/null`
+/// stdin. The duplicate is close-on-exec. Call before starting threads.
+#[cfg(unix)]
+pub(crate) fn take_start_lock() -> io::Result<std::fs::File> {
+    use std::os::fd::{AsFd, AsRawFd};
+    let lock = std::fs::File::from(io::stdin().as_fd().try_clone_to_owned()?);
+    let null = std::fs::File::open("/dev/null")?;
+    // SAFETY: both descriptors are open. This replaces stdin, not the copy.
+    if unsafe { libc::dup2(null.as_raw_fd(), libc::STDIN_FILENO) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(lock)
+}
+
 /// Does `work` in a process of its own and does not wait for it. That one has
 /// this one's session and folder, but none of its open files and no parent
 /// here. Call it from a process with one thread; `work` must not panic.

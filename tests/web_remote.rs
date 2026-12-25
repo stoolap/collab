@@ -14,6 +14,9 @@ use std::time::{Duration, Instant};
 use collab::platform::paths::Paths;
 use serde_json::{Value, json};
 
+#[path = "web_remote/start.rs"]
+mod start;
+
 struct Remote {
     child: Child,
     input: Option<ChildStdin>,
@@ -32,8 +35,11 @@ impl Remote {
         } else {
             command.env_remove("COLLAB_CONTAINER");
         }
-        let mut child =
-            command.args(["web", "remote"]).env("COLLAB_HOME", home).env_remove("COLLAB_MEMBER").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        Self::launch(command.env("COLLAB_HOME", home).env_remove("COLLAB_MEMBER"))
+    }
+
+    fn launch(command: &mut Command) -> Self {
+        let mut child = command.args(["web", "remote"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
         let (input, output) = (child.stdin.take(), BufReader::new(child.stdout.take().unwrap()));
         let mut remote = Self { child, input, output };
         assert_eq!(remote.read(), json!({ "v": 1, "collab": env!("CARGO_PKG_VERSION") }));

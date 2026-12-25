@@ -7,6 +7,8 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+const REMOTE_START: &str = "COLLAB_REMOTE_START";
+
 #[derive(Clone)]
 pub struct Run {
     /// The `collab` command that hooks and member tools start; none when
@@ -16,6 +18,8 @@ pub struct Run {
     pub display: bool,
     /// The person works over SSH, so a local address needs a tunnel.
     pub remote: bool,
+    /// The SSH relay starts this group. Only explicit pairing requests get a code.
+    pub remote_start: bool,
     /// The terminal is Tern, also without its surface protocol.
     pub tern: bool,
     /// Tern's surface protocol may draw the screen (COLLAB_TSP=0 refuses it).
@@ -33,10 +37,50 @@ pub struct Run {
 
 static RUN: OnceLock<Run> = OnceLock::new();
 
+/// The relay's lock stays with `web serve`, including across its restart.
+#[derive(Default)]
+pub struct StartLock(Option<std::fs::File>);
+
+impl StartLock {
+    #[cfg(unix)]
+    pub(crate) fn with_lock(lock: std::fs::File) -> Self {
+        Self(Some(lock))
+    }
+
+    pub fn for_exec(self, command: &mut std::process::Command) {
+        if let Some(lock) = self.0 {
+            command.stdin(lock).env(REMOTE_START, "1");
+        }
+    }
+}
+
 impl Run {
     /// The CLI's run: read from its environment.
     pub fn from_env() -> Self {
         Self::from_vars(super::paths::exe(), |key| std::env::var_os(key))
+    }
+
+    /// Consume the relay's mark before any provider or member can inherit it.
+    /// Call during main's single-threaded startup, before any command runs.
+    ///
+    /// # Safety
+    /// No other thread may read or change the environment.
+    pub unsafe fn take_remote_start(&mut self, args: &[OsString]) -> std::io::Result<StartLock> {
+        #[cfg(unix)]
+        {
+            if std::env::var_os(REMOTE_START).is_none_or(|value| value != "1") {
+                return Ok(StartLock::default());
+            }
+            // SAFETY: the caller has not started threads.
+            unsafe { std::env::remove_var(REMOTE_START) };
+            if matches!(args, [web, serve, _] if web == "web" && serve == "serve") {
+                self.remote_start = true;
+                return super::proc::take_start_lock().map(StartLock::with_lock);
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = args;
+        Ok(StartLock::default())
     }
 
     fn from_vars(exe: std::io::Result<PathBuf>, var: impl Fn(&str) -> Option<OsString>) -> Self {
@@ -49,6 +93,7 @@ impl Run {
         Self {
             display: cfg!(any(target_os = "macos", windows)) || var("DISPLAY").is_some() || var("WAYLAND_DISPLAY").is_some(),
             remote: ["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"].into_iter().any(|key| var(key).is_some()),
+            remote_start: false,
             tern: var("TERM_PROGRAM").is_some_and(|t| t == "tern"),
             tsp: var("COLLAB_TSP").is_none_or(|v| v != "0"),
             sdk_connect: set("TMUX") || set("STY") || set("ZELLIJ") || var("TERN_TSP").is_some_and(|v| v == "0"),
@@ -66,6 +111,7 @@ impl Run {
             cli: super::paths::exe().ok(),
             display: false,
             remote: false,
+            remote_start: false,
             tern: false,
             tsp: false,
             sdk_connect: false,
