@@ -17,7 +17,7 @@ use tauri::{AppHandle, Manager, Url, Webview};
 
 use crate::address::saved::readable;
 use crate::projects::Projects;
-use crate::ssh::{Attempt, Code, Connection, Failure, Group, Groups, Host, Hosts, Missing, Prompt, is_id};
+use crate::ssh::{Attempt, Code, Connection, Failure, Group, Groups, Host, Hosts, Missing, Prompt, Start, is_id};
 use crate::{address, tabs, transport, unsaved};
 
 pub(crate) mod saved;
@@ -58,7 +58,7 @@ impl Place {
     }
 
     fn folder_name(&self) -> &str {
-        self.folder.trim_end_matches('/').rsplit('/').next().filter(|name| !name.is_empty()).unwrap_or(&self.folder)
+        folder_name(&self.folder)
     }
 
     /// `name` is what the group's page calls its project. The host is always the saved one, whole and last.
@@ -163,6 +163,20 @@ pub(crate) enum Step {
         more: u64,
         missing: Option<NotThere>,
     },
+    Folder {
+        folder: String,
+        empty: bool,
+        error: Option<FolderError>,
+        notice: Option<StartNotice>,
+    },
+    Starting {
+        folder: String,
+    },
+    StartWaiting {
+        groups: Vec<Row>,
+        more: u64,
+        name: String,
+    },
     /// The wanted group is there.
     Opening,
     Opened,
@@ -180,6 +194,28 @@ pub(crate) struct Row {
     web: bool,
     connected: bool,
     why: Option<String>,
+}
+
+impl From<&Group> for Row {
+    fn from(group: &Group) -> Self {
+        Self { id: group.id.clone(), folder: group.folder.clone(), web: group.web, connected: group.connected, why: group.why.clone() }
+    }
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum FolderError {
+    Relative,
+    NoSuchFolder,
+    NotAFolder,
+    CannotReadFolder,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum StartNotice {
+    Failed { name: String, detail: String },
+    OldHost,
 }
 
 /// The wanted group, which cannot open. The page has the words for each reason.
@@ -222,7 +258,17 @@ struct Dialog {
     questions: HashMap<u64, Prompt>,
     asked: u64,
     /// It is there while the person picks a group.
-    connection: Option<(Connection, Vec<Group>)>,
+    connection: Option<(Connection, Groups)>,
+    starting: Option<Starting>,
+}
+
+struct Starting {
+    id: String,
+    folder: String,
+}
+
+fn folder_name(folder: &str) -> &str {
+    folder.trim_end_matches('/').rsplit('/').next().filter(|name| !name.is_empty()).unwrap_or(folder)
 }
 
 struct Shown {
@@ -448,6 +494,7 @@ pub(crate) fn ssh_connect(window: Webview, host: String, wanted: Option<Place>, 
         questions: HashMap::new(),
         asked: 0,
         connection: None,
+        starting: None,
     });
     let ui = app.clone();
     thread::spawn(move || {
@@ -479,30 +526,22 @@ fn connect(
 ) -> Result<(), Option<(String, String)>> {
     let id = wanted.and_then(|place| place.id.as_deref());
     let (connection, groups) = sign_in(app, number, host, id, attempt, steps).map_err(|failure| failure.text(host.as_str()))?;
-    if groups.rows.is_empty() && wanted.is_none() {
-        return Err(Failure::NoGroup.text(host.as_str()));
-    }
     // After a lost connection the host can still count this app's own window.
     let group = wanted.and_then(|place| place.find(&groups.rows)).filter(|group| group.web && (again || !group.connected));
     if let Some(group) = group {
         let _ = steps.send(Step::Opening);
         return open(app, number, connection, &group.id, Place::of(host, group));
     }
-    let rows = groups.rows.iter().map(|group| Row {
-        id: group.id.clone(),
-        folder: group.folder.clone(),
-        web: group.web,
-        connected: group.connected,
-        why: group.why.clone(),
-    });
     let missing = wanted.and_then(|place| {
         let (reason, why) = place.missing(&groups)?;
         Some(NotThere { name: app.state::<Remote>().lock().name(place), reason, why })
     });
-    let step = Step::Groups { groups: rows.collect(), more: groups.more, missing };
-    if app.state::<Remote>().with(number, |dialog| dialog.connection = Some((connection, groups.rows))).is_some() {
-        let _ = steps.send(step);
-    }
+    let step = if groups.rows.is_empty() && wanted.is_none() {
+        Step::Folder { folder: String::new(), empty: true, error: None, notice: None }
+    } else {
+        groups_step(&groups, missing)
+    };
+    show_connected(app, number, connection, groups, step);
     Ok(())
 }
 
@@ -577,7 +616,7 @@ pub(crate) fn ssh_open(window: Webview, attempt: u64, id: String) -> Result<(), 
         dialog.connection.take().map(|(connection, groups)| (host, connection, groups))
     });
     let (host, connection, groups) = taken.flatten().ok_or("The connection ended")?;
-    let group = groups.into_iter().find(|group| group.id == id).ok_or("This group is not in the list")?;
+    let group = groups.rows.into_iter().find(|group| group.id == id).ok_or("This group is not in the list")?;
     thread::spawn(move || {
         let place = Place::of(&host, &group);
         if let Err(text) = open(&app, number, connection, &group.id, place) {
@@ -587,13 +626,141 @@ pub(crate) fn ssh_open(window: Webview, attempt: u64, id: String) -> Result<(), 
     Ok(())
 }
 
+fn show_connected(app: &AppHandle, number: u64, connection: Connection, groups: Groups, step: Step) {
+    if let Some(steps) = app.state::<Remote>().with(number, |dialog| {
+        dialog.connection = Some((connection, groups));
+        dialog.steps.clone()
+    }) {
+        let _ = steps.send(step);
+    }
+}
+
+fn groups_step(groups: &Groups, missing: Option<NotThere>) -> Step {
+    Step::Groups { groups: groups.rows.iter().map(Row::from).collect(), more: groups.more, missing }
+}
+
+fn folder_step(folder: String, error: Option<FolderError>, notice: Option<StartNotice>) -> Step {
+    Step::Folder { folder, empty: false, error, notice }
+}
+
+fn start_failed(folder: String, detail: String) -> Step {
+    let name = folder_name(&folder).to_owned();
+    folder_step(folder, None, Some(StartNotice::Failed { name, detail }))
+}
+
+#[tauri::command]
+pub(crate) fn ssh_start(window: Webview, attempt: u64, folder: String) -> Result<(), &'static str> {
+    transport::recent_page(&window)?;
+    let folder = folder.trim().to_owned();
+    let valid = folder.starts_with('/') || folder.starts_with("~/");
+    let app = window.app_handle().clone();
+    let Some((mut connection, groups, host, steps)) = app
+        .state::<Remote>()
+        .with(attempt, |dialog| {
+            let (connection, groups) = dialog.connection.take()?;
+            dialog.starting = None;
+            if valid {
+                dialog.wanted = None;
+            }
+            Some((connection, groups, dialog.host.clone(), dialog.steps.clone()))
+        })
+        .flatten()
+    else {
+        return Err("The connection ended");
+    };
+    if !valid {
+        let step = folder_step(folder, Some(FolderError::Relative), None);
+        show_connected(&app, attempt, connection, groups, step);
+        return Ok(());
+    }
+    let _ = steps.send(Step::Starting { folder: folder.clone() });
+    thread::spawn(move || {
+        let error = match connection.start(&folder) {
+            Ok(Start::Ready(id)) => return open_started(&app, attempt, &host, connection, Starting { id, folder }),
+            Ok(Start::Waiting(id)) => {
+                let name = folder_name(&folder).to_owned();
+                if app.state::<Remote>().with(attempt, |dialog| dialog.starting = Some(Starting { id, folder })).is_some() {
+                    let step = Step::StartWaiting { groups: groups.rows.iter().map(Row::from).collect(), more: groups.more, name };
+                    show_connected(&app, attempt, connection, groups, step);
+                }
+                return;
+            }
+            Ok(Start::NoSuchFolder) => FolderError::NoSuchFolder,
+            Ok(Start::NotAFolder) => FolderError::NotAFolder,
+            Ok(Start::CannotReadFolder) => FolderError::CannotReadFolder,
+            Ok(Start::OldHost) => {
+                let step = folder_step(folder, None, Some(StartNotice::OldHost));
+                return show_connected(&app, attempt, connection, groups, step);
+            }
+            Ok(Start::Failed(detail)) => return show_connected(&app, attempt, connection, groups, start_failed(folder, detail)),
+            Err(failure) => return fail(&app, attempt, failure.text(host.as_str())),
+        };
+        show_connected(&app, attempt, connection, groups, folder_step(folder, Some(error), None));
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) fn ssh_start_retry(window: Webview, attempt: u64) -> Result<(), &'static str> {
+    transport::recent_page(&window)?;
+    let app = window.app_handle().clone();
+    let Some((connection, host, starting, steps)) = app
+        .state::<Remote>()
+        .with(attempt, |dialog| {
+            let starting = dialog.starting.take()?;
+            let (connection, _) = dialog.connection.take()?;
+            Some((connection, dialog.host.clone(), starting, dialog.steps.clone()))
+        })
+        .flatten()
+    else {
+        return Err("No group is starting on this connection");
+    };
+    let _ = steps.send(Step::Starting { folder: starting.folder.clone() });
+    thread::spawn(move || open_started(&app, attempt, &host, connection, starting));
+    Ok(())
+}
+
+fn open_started(app: &AppHandle, number: u64, host: &Host, mut connection: Connection, starting: Starting) {
+    let groups = match connection.groups(Some(&starting.id)) {
+        Ok(groups) => groups,
+        Err(failure) => return fail(app, number, failure.text(host.as_str())),
+    };
+    let group = groups.rows.iter().find(|group| group.id == starting.id);
+    if let Some(group) = group.filter(|group| group.web) {
+        let place = Place::of(host, group);
+        if group.connected {
+            if !raise_open(app, number, &place) {
+                // Opening would disconnect the other window. Let the person pick the warned row.
+                let step = groups_step(&groups, None);
+                show_connected(app, number, connection, groups, step);
+            }
+            return;
+        }
+        if let Some(steps) = app.state::<Remote>().with(number, |dialog| dialog.steps.clone()) {
+            let _ = steps.send(Step::Opening);
+            if let Err(text) = open(app, number, connection, &group.id, place) {
+                fail(app, number, text);
+            }
+        }
+    } else {
+        let detail = group.and_then(|group| group.why.clone()).unwrap_or_default();
+        show_connected(app, number, connection, groups, start_failed(starting.folder, detail));
+    }
+}
+
+fn raise_open(app: &AppHandle, number: u64, place: &Place) -> bool {
+    let remote = app.state::<Remote>();
+    let Some(page) = remote.window(app, place) else { return false };
+    if let Some(dialog) = remote.finish(number) {
+        arrived(app, &page, place, &dialog.steps);
+    }
+    true
+}
+
 fn open(app: &AppHandle, number: u64, mut connection: Connection, id: &str, place: Place) -> Result<(), Option<(String, String)>> {
     let remote = app.state::<Remote>();
     let detail = |error: String| Some((String::new(), error));
-    if let Some(page) = remote.window(app, &place) {
-        if let Some(dialog) = remote.finish(number) {
-            arrived(app, &page, &place, &dialog.steps);
-        }
+    if raise_open(app, number, &place) {
         return Ok(());
     }
     let code = connection.open(id).map_err(|failure| failure.text(&place.host))?;

@@ -99,7 +99,7 @@
 <dialog id="ssh-dialog" class="start-dialog" aria-labelledby="ssh-title" aria-describedby="ssh-detail">
   <form method="dialog">
     <div class="dialog-head">
-      <div class="connection-logo" data-turn data-steps="busy opening" aria-hidden="true"><!-- collab-logo --></div>
+      <div class="connection-logo" data-turn data-steps="busy opening starting" aria-hidden="true"><!-- collab-logo --></div>
       <h2 id="ssh-title"></h2>
     </div>
     <p id="ssh-detail" role="status"></p>
@@ -110,10 +110,15 @@
     <p id="ssh-error" class="field-error" role="alert" hidden></p>
     <p id="ssh-forms" data-steps="host">Type it as for <code>ssh</code>. A name from your SSH settings works too.</p>
     <input id="ssh-secret" data-steps="secret" type="password" autocapitalize="off" autocomplete="off" spellcheck="false" aria-labelledby="ssh-prompt">
-    <ul id="ssh-groups" class="start-rows" data-steps="groups"></ul>
-    <p id="ssh-more" data-steps="groups"></p>
+    <label for="ssh-folder" data-steps="folder">Folder</label>
+    <input id="ssh-folder" data-steps="folder" type="text" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="~/projects/name" aria-describedby="ssh-folder-error ssh-folder-hint">
+    <p id="ssh-folder-error" class="field-error" role="alert" hidden></p>
+    <p id="ssh-folder-hint" data-steps="folder"></p>
+    <ul id="ssh-groups" class="start-rows" data-steps="groups start_waiting"></ul>
+    <p id="ssh-more" data-steps="groups start_waiting"></p>
     <div class="project-actions">
-      <button type="submit" id="ssh-next" class="main-action" data-steps="host secret host_key confirm groups"></button>
+      <button type="submit" id="ssh-next" class="main-action" data-steps="host secret host_key confirm groups folder start_waiting"></button>
+      <button type="button" id="ssh-start-group" class="other-action" data-steps="groups start_waiting">Start a group…</button>
       <button type="button" id="ssh-cancel" class="way-out">Cancel</button>
     </div>
   </form>

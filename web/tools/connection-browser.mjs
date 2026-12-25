@@ -162,6 +162,7 @@ export async function verifyConnection(base, browser, corpus, shots) {
   }
   console.log("Chromium: a code offered before the page loads is sent once and kept nowhere");
   console.log("Chromium: six connection states share the same brand position; code entry fits at 1000×480 and 360×480 in both themes");
+  await verifyStartupHellos(base, browser);
   for (const scheme of ["light", "dark"]) {
     const scene = scheme === "dark" ? "paper-kite-inbox.tsp" : "paper-kite-live.tsp";
     const recording = await readFile(join(corpus, scene));
@@ -170,6 +171,33 @@ export async function verifyConnection(base, browser, corpus, shots) {
   }
   await verifySlowConnection(base, browser, await readFile(join(corpus, "paper-kite-live.tsp")), shots);
   console.log("Chromium: the dropped view stays locked until the new frame restores its scroll; a final close clears the page");
+}
+
+async function verifyStartupHellos(base, browser) {
+  const page = await browser.newPage();
+  const input = [];
+  try {
+    await page.routeWebSocket("**/live", socket => {
+      socket.onMessage(value => {
+        if (typeof value !== "string") {
+          input.push(value.toString());
+          return;
+        }
+        if (JSON.parse(value).t !== "code") return;
+        socket.send(JSON.stringify({ t: "open", key: "b".repeat(64) }));
+        const hello = '\x1b_tsp;q;{"q":"hello","v":[1]}\x1b\\';
+        socket.send(Buffer.from(hello.repeat(3) + '\x1b_tsp;o;{"id":"start.first-commit","mode":"screen"}\x1b\\'
+          + '\x1b_tsp;f;{"sf":"start.first-commit","s":1,"ops":[]}\x1b\\'));
+      });
+      socket.send(JSON.stringify({ t: "hello", page: "a".repeat(64) }));
+    });
+    await page.goto(`${base}/live.html`);
+    await page.locator("#code").fill("123456");
+    for (let n = 0; n < 100 && !input.some(value => value.includes('"ev":"ack"')); n++) await new Promise(resolve => setTimeout(resolve, 20));
+    assert.ok(input.some(value => value.includes('"ev":"ack"')), "the page drew a frame after the queries");
+    assert.equal(input.filter(value => value.startsWith('\x1b_tsp;r;{"r":"hello"')).length, 3,
+      "the offer, then the two later queries; the initial session's duplicate is skipped");
+  } finally { await page.close(); }
 }
 
 async function verifySlowConnection(base, browser, recording, shots) {

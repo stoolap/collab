@@ -391,7 +391,7 @@ const link = liveLink(endpoint, saved, {
           // The first reply lets the link attach. Skip the repeated query
           // from that session, not the queries from later startup screens.
           const n = hellos++;
-          if (n === 1 || (n > 1 && !desktop)) return;
+          if (n === 1) return;
           forward(terminalInput({ verb: "r", body: { ...message.body, term: "collab-web" } }));
         } else {
           if (message.verb === "e" && "id" in message.body && typeof message.body.id === "string") {

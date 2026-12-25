@@ -26,9 +26,11 @@ const sshDialog = /** @type {HTMLDialogElement} */ (element("ssh-dialog"));
 const sshForm = /** @type {HTMLFormElement} */ (sshDialog.querySelector("form"));
 const sshHost = /** @type {HTMLInputElement} */ (element("ssh-host"));
 const sshSecret = /** @type {HTMLInputElement} */ (element("ssh-secret"));
+const sshFolder = /** @type {HTMLInputElement} */ (element("ssh-folder"));
+const sshFolderError = element("ssh-folder-error");
 const sshError = element("ssh-error");
 const sshNotice = element("ssh-notice");
-const sshNext = element("ssh-next");
+const sshNext = /** @type {HTMLButtonElement} */ (element("ssh-next"));
 const sshCancel = element("ssh-cancel");
 const cliNotice = element("terminal-cli");
 const cliHelp = element("terminal-cli-help");
@@ -474,21 +476,24 @@ addressForm.addEventListener("submit", async event => {
 });
 // One attempt to connect: its number as above, the host, the group it is for,
 // and the questions of ssh that wait for an answer.
-/** @typedef {{ attempt: number, host: string, wanted: SshPlace | undefined, again: boolean, picked: boolean, questions: SshQuestion[] }} SshAttempt */
+/** @typedef {{ attempt: number, host: string, wanted: SshPlace | undefined, again: boolean, picked: boolean, questions: SshQuestion[], folder: string }} SshAttempt */
 /** @type {SshAttempt | undefined} */
 let ssh;
 /** The attempt that failed: the next one to the same host is for the same group. @type {SshAttempt | undefined} */
 let failedSsh;
-/** @typedef {"host" | "busy" | "opening" | "groups" | SshQuestion["step"]} SshDialogStep */
+/** @typedef {"host" | "busy" | "opening" | "groups" | "folder" | "starting" | "start_waiting" | SshQuestion["step"]} SshDialogStep */
 /** @type {Record<SshDialogStep, { title: () => string, detail?: string, next?: string, focus?: HTMLElement, place?: () => string | undefined }>} */
 const sshSteps = {
   host: { title: () => "Connect over SSH", detail: "Open a group that runs on another computer.", next: "Connect", focus: sshHost },
   busy: { title: () => "Connecting…", place: () => ssh?.host, focus: sshCancel },
-  opening: { title: () => "Opening…", place: () => ssh?.wanted?.folder, focus: sshCancel },
+  opening: { title: () => "Opening…", place: () => ssh?.folder || ssh?.wanted?.folder, focus: sshCancel },
   secret: { title: () => `Sign in to ${ssh?.host}`, detail: "SSH asks this. Collab gives the answer to SSH and does not save it.", next: "Continue", focus: sshSecret },
   host_key: { title: () => `Trust ${ssh?.host}?`, detail: "SSH does not know this computer yet. Compare the fingerprint with one that you trust.", next: "Trust and connect", focus: sshCancel },
   confirm: { title: () => `SSH asks about ${ssh?.host}`, detail: "", next: "Allow", focus: sshCancel },
   groups: { title: () => `Groups on ${ssh?.host}`, detail: "", next: "Try again" },
+  folder: { title: () => `Start a group on ${ssh?.host}`, next: "Start", focus: sshFolder },
+  starting: { title: () => "Starting…", place: () => ssh?.folder, focus: sshCancel },
+  start_waiting: { title: () => `Groups on ${ssh?.host}`, next: "Try again" },
 };
 /** What happened to the wanted group, and what to do. @type {Record<SshMissing["reason"], (name: string, host: string) => [string, string]>} */
 const missingTexts = {
@@ -513,8 +518,10 @@ function showSsh(name) {
   detail.textContent = detail.title || step.detail || "";
   detail.hidden = !detail.textContent;
   sshNext.textContent = step.next ?? "";
+  sshNext.disabled = name === "folder" && !sshFolder.value.trim();
   sshSecret.value = "";
   fieldError(sshHost, sshError, "");
+  fieldError(sshFolder, sshFolderError, "");
   sshNotice.hidden = true;
   step.focus?.focus();
 }
@@ -563,22 +570,30 @@ function openGroup(id, folder) {
   if (!ssh) return;
   // Picked by hand, so a failure leads back to the whole list.
   ssh.picked = true;
+  ssh.folder = "";
   const { attempt, host } = ssh;
   ssh.wanted = { host, folder, id };
   showSsh("opening");
   invoke("ssh_open", { attempt, id }).catch(problem => failSsh(attempt, String(problem)));
 }
 
-/** @param {SshGroups} result */
-function showGroups({ groups, more, missing }) {
+/** @param {SshGroups | SshStartWaiting} result */
+function showGroups(result) {
+  const { groups, more } = result;
   const items = groups.map(groupItem);
   element("ssh-groups").replaceChildren(...items);
   element("ssh-more").textContent = more ? `${more} more ${more === 1 ? "group is" : "groups are"} not in this list.` : "";
-  showSsh("groups");
+  showSsh(result.step);
   element("ssh-groups").hidden = !items.length;
+  if (result.step === "start_waiting" && ssh) {
+    drawNotice(sshNotice, [`${result.name} is still starting on ${ssh.host}`], ["Wait a moment, then try again."], "");
+    return sshNext.focus();
+  }
+  const missing = result.step === "groups" ? result.missing : null;
   sshNext.hidden = !missing;
   // The wanted group did not open, and Enter must not open another one: two groups can look the same.
   if (missing && ssh) {
+    if (ssh.wanted?.host === ssh.host) ssh.folder = ssh.wanted.folder;
     // The name can have any character, so it is only text here.
     const [happened, next] = missingTexts[missing.reason](missing.name, ssh.host);
     drawNotice(sshNotice, [happened], [next], missing.why ?? "");
@@ -586,6 +601,33 @@ function showGroups({ groups, more, missing }) {
   }
   const first = ssh?.wanted ? undefined : items.map(item => item.querySelector("button")).find(Boolean);
   (first ?? sshCancel).focus();
+}
+
+/** @type {Record<SshFolderError, (host: string) => string>} */
+const folderErrors = {
+  relative: () => "Type a path that starts with `/` or `~/`.",
+  no_such_folder: host => `This folder does not exist on ${host}.`,
+  not_a_folder: () => "This is not a folder.",
+  cannot_read_folder: host => `Collab cannot read this folder on ${host}.`,
+};
+
+/** @param {Omit<SshFolder, "step">} result */
+function showFolder({ folder, empty, error, notice }) {
+  if (!ssh) return;
+  const { host } = ssh;
+  sshFolder.value = ssh.folder = folder;
+  showSsh("folder");
+  const detail = element("ssh-detail");
+  detail.textContent = empty ? `No group runs on ${host}. Collab starts one in a folder there and opens it here.`
+    : `Collab starts the group in a folder on ${host} and opens it here.`;
+  detail.hidden = false;
+  element("ssh-folder-hint").replaceChildren(...coded("Type a path that starts with `/` or `~/`."), ` The folder must exist on ${host}.`);
+  fieldError(sshFolder, sshFolderError, error ? folderErrors[error](host) : "");
+  if (notice?.kind === "failed") {
+    drawNotice(sshNotice, [`${notice.name} did not start on ${host}`], ["Check the folder there, then start it again."], notice.detail);
+  } else if (notice?.kind === "old_host") {
+    drawNotice(sshNotice, [`Collab on ${host} cannot start a group yet`], coded("Run `collab update` there, or start the group there with `collab web serve DIR`."), "");
+  }
 }
 
 /** End the attempt and ask for the host again. @param {number} attempt */
@@ -619,7 +661,7 @@ function connectSsh(host, wanted, again = false) {
   }
   const attempt = Date.now();
   sshHost.value = host;
-  ssh = { attempt, host, wanted, again, picked: false, questions: [] };
+  ssh = { attempt, host, wanted, again, picked: false, questions: [], folder: "" };
   failedSsh = undefined;
   showSsh("busy");
   const steps = `__CHANNEL__:${transformCallback(/** @param {ChannelMessage<SshStep>} payload */ ({ message, end }) => {
@@ -630,7 +672,12 @@ function connectSsh(host, wanted, again = false) {
       return sshDialog.close();
     }
     if (message.step === "opening") return showSsh("opening");
-    if (message.step === "groups") return showGroups(message);
+    if (message.step === "groups" || message.step === "start_waiting") return showGroups(message);
+    if (message.step === "folder") return showFolder(message);
+    if (message.step === "starting") {
+      ssh.folder = message.folder;
+      return showSsh("starting");
+    }
     ssh.questions.push(message);
     if (ssh.questions.length === 1) askSsh();
   })}`;
@@ -647,6 +694,13 @@ element("open-ssh").addEventListener("click", () => {
 });
 // A host that the person types is a new wish.
 sshHost.addEventListener("input", () => { failedSsh = undefined; });
+sshFolder.addEventListener("input", () => {
+  fieldError(sshFolder, sshFolderError, "");
+  sshNext.disabled = !sshFolder.value.trim();
+});
+element("ssh-start-group").addEventListener("click", () => {
+  if (ssh) showFolder({ folder: ssh.folder, empty: false, error: null, notice: null });
+});
 sshCancel.addEventListener("click", () => sshDialog.close());
 // Cancel and Escape both close the dialog, and no is the answer to an open question.
 sshDialog.addEventListener("close", () => {
@@ -668,6 +722,26 @@ sshForm.addEventListener("submit", event => {
   } else if (step === "secret") answerSsh(sshSecret.value);
   else if (step === "host_key" || step === "confirm") answerSsh(true);
   else if (step === "groups" && ssh) connectSsh(ssh.host, ssh.wanted, ssh.again);
+  else if (step === "folder" && ssh) {
+    const { attempt, host } = ssh;
+    const folder = sshFolder.value.trim();
+    if (!folder) return;
+    if (!folder.startsWith("/") && !folder.startsWith("~/")) {
+      fieldError(sshFolder, sshFolderError, folderErrors.relative(host));
+      return sshFolder.focus();
+    }
+    // This is a new choice, not a retry of the saved group.
+    ssh.picked = true;
+    ssh.wanted = undefined;
+    ssh.again = false;
+    ssh.folder = folder;
+    showSsh("starting");
+    void invoke("ssh_start", { attempt, folder }).catch(problem => failSsh(attempt, String(problem)));
+  } else if (step === "start_waiting" && ssh) {
+    const { attempt } = ssh;
+    showSsh("starting");
+    void invoke("ssh_start_retry", { attempt }).catch(problem => failSsh(attempt, String(problem)));
+  }
 });
 window.addEventListener("focus", requestRefresh);
 cliHelp.addEventListener("click", () => {

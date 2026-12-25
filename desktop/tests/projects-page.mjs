@@ -345,6 +345,43 @@ test("a wanted group that did not open has its reason, and Try again is for the 
   assert.deepEqual(calls, []);
 });
 
+test("only the missing row's host gets its saved folder", async () => {
+  const { document, dialog, step, group, calls, answer, attempt } = await sshPage();
+  const folder = document.getElementById("ssh-folder");
+  step({ step: "groups", groups: [group("kite")], more: 0, missing: { name: "moss", reason: "not_running", why: null } });
+  document.getElementById("ssh-start-group").click();
+  assert.equal(document.activeElement, folder);
+  assert.equal(folder.value, MOSS.folder);
+  document.getElementById("ssh-cancel").click();
+  await settled();
+  await answer("ssh_cancel");
+  document.getElementById("open-ssh").click();
+  document.getElementById("ssh-host").value = "reed";
+  document.getElementById("ssh-next").click();
+  assert.deepEqual(await attempt(), { host: "reed", wanted: undefined, again: false });
+  step({ step: "groups", groups: [group("kite")], more: 0, missing: null });
+  document.getElementById("ssh-start-group").click();
+  assert.equal(folder.value, "");
+  assert.equal(dialog.dataset.step, "folder");
+  assert.deepEqual(calls, []);
+});
+
+test("starting another folder leaves the old Reconnect behind if SSH ends", async () => {
+  const { document, step, group, calls, answer, fail, next } = await sshPage();
+  step({ step: "groups", groups: [group("kite")], more: 0, missing: { name: "moss", reason: "not_running", why: null } });
+  document.getElementById("ssh-start-group").click();
+  const folder = document.getElementById("ssh-folder");
+  folder.value = "/groups/kite";
+  folder.dispatchEvent(new document.defaultView.Event("input"));
+  document.getElementById("ssh-next").click();
+  assert.equal(calls[0].args.folder, "/groups/kite");
+  await answer("ssh_start");
+  fail();
+  assert.deepEqual(await next(), NO_GROUP);
+  step({ step: "groups", groups: [group("moss")], more: 0, missing: null });
+  assert.deepEqual(calls, []);
+});
+
 const trialProjects = count => Array.from({ length: count }, (_, i) => {
   const state = i === 7 ? "running" : i === 6 ? "missing" : "stopped";
   return { id: `${i}`, name: `Trial ${i + 1}`, path: `/trial/${i + 1}`, state, status: state };

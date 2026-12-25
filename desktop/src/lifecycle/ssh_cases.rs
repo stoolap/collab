@@ -32,6 +32,301 @@ fn a_group_opens_over_ssh_and_reconnects() {
     run_ssh("lifecycle::tests::ssh_cases::a_group_opens_over_ssh_and_reconnects", open_case);
 }
 
+const START_FOLDER: &str = "document.getElementById('ssh-dialog').dataset.step === 'folder' && document.activeElement.id === 'ssh-folder'";
+
+fn type_folder(start: &Webview, folder: &str) {
+    start
+        .eval(format!(
+            "{{ const field = document.getElementById('ssh-folder'); field.value = {}; field.dispatchEvent(new Event('input')); document.getElementById('ssh-next').click(); }}",
+            json!(folder),
+        ))
+        .unwrap();
+}
+
+fn folder_error(start: &Webview, folder: &str, text: &str) -> String {
+    let condition = format!(
+        "{START_FOLDER} && document.activeElement.value === {} && document.activeElement.ariaInvalid === 'true'
+            && document.getElementById('ssh-folder-error').textContent === {}",
+        json!(folder),
+        json!(text),
+    );
+    page_shows(start, &marker("folder-error"), &condition);
+    condition
+}
+
+fn start_notice(start: &Webview, condition: &str, title: &str) -> String {
+    let condition = format!("{condition} && document.querySelector('#ssh-notice b')?.textContent === {}", json!(title));
+    page_shows(start, &marker("start-notice"), &condition);
+    condition
+}
+
+#[test]
+fn starting_over_ssh_keeps_the_folder_and_shows_only_the_fixed_errors() {
+    run_ssh("lifecycle::tests::ssh_cases::starting_over_ssh_keeps_the_folder_and_shows_only_the_fixed_errors", |app, start, server| {
+        server.known();
+        server.watch_start(&server.cli());
+        type_host(start, "trial");
+        let empty = format!("{START_FOLDER} && document.getElementById('ssh-detail').textContent.startsWith('No group runs on trial.')");
+        page_shows(start, "start-empty", &empty);
+        screenshot(start, "ssh-start-D-empty", &empty);
+        start.eval("document.getElementById('ssh-cancel').click()").unwrap();
+        page_shows(start, "start-cancel-empty", CLOSED);
+
+        server.group_in("moss", PAGE, json!({ "web": true, "connected": false }));
+        type_host(start, "trial");
+        step(start, "groups");
+        screenshot(start, "ssh-start-A-groups", "document.activeElement.closest('#ssh-groups') && !document.getElementById('ssh-start-group').hidden");
+        start.eval("document.getElementById('ssh-start-group').click()").unwrap();
+        screenshot(start, "ssh-start-C-folder", &format!("{START_FOLDER} && document.getElementById('ssh-next').disabled"));
+
+        type_folder(start, "kite");
+        folder_error(start, "kite", "Type a path that starts with / or ~/.");
+        let large = format!("/{}", "é".repeat(2048));
+        type_folder(start, &large);
+        folder_error(start, &large, "This folder does not exist on trial.");
+        assert!(server.requests("start").is_empty());
+
+        for (code, text) in [
+            ("no_such_folder", "This folder does not exist on trial."),
+            ("not_a_folder", "This is not a folder."),
+            ("cannot_read_folder", "Collab cannot read this folder on trial."),
+        ] {
+            server.start_answer(json!({"error": code, "text": "Not for the field."}));
+            type_folder(start, "  ~/projects/kit  ");
+            let condition = folder_error(start, "~/projects/kit", text);
+            if code == "no_such_folder" {
+                screenshot(start, "ssh-start-E-error", &condition);
+            }
+        }
+        assert_eq!(server.requests("start").iter().map(|request| request["folder"].as_str().unwrap()).collect::<Vec<_>>(), ["~/projects/kit"; 3]);
+
+        const DETAIL: &str = "<i>Another Collab holds this project.</i> `text`";
+        for reply in [
+            json!({"error": "could_not_start", "text": DETAIL}),
+            json!({"error": "unknown", "text": DETAIL}),
+            json!({"error": "request", "text": DETAIL}),
+            json!({"id": "bad", "starting": true, "text": DETAIL}),
+            json!({"id": "bad", "text": DETAIL}),
+        ] {
+            server.start_answer(reply);
+            type_folder(start, "~/projects/ki<te`");
+            let notice = start_notice(start, START_FOLDER, "ki<te` did not start on trial");
+            page_shows(
+                start,
+                &marker("start-detail"),
+                &format!(
+                    "{notice} && !document.querySelector('#ssh-notice i, #ssh-notice code') && document.querySelector('#ssh-notice .notice-detail')?.textContent === {}",
+                    json!(DETAIL),
+                ),
+            );
+        }
+        server.start_answer(json!({"error": "could_not_start", "text": "Another Collab holds this project."}));
+        type_folder(start, "~/projects/kite");
+        let failed = start_notice(start, START_FOLDER, "kite did not start on trial");
+        screenshot(start, "ssh-start-H-failed", &failed);
+
+        server.start_answer(json!({"error": "request", "text": "Collab does not know this request."}));
+        type_folder(start, "~/projects/kite");
+        let old = start_notice(start, START_FOLDER, "Collab on trial cannot start a group yet");
+        let old = format!(
+            "{old} && [...document.querySelectorAll('#ssh-notice code')].map(part => part.textContent).join(',') === 'collab update,collab web serve DIR'"
+        );
+        page_shows(start, "start-old", &old);
+        screenshot(start, "ssh-start-I-old", &old);
+        assert!(server.requests("open").is_empty());
+        server.ends(|| start.eval("document.getElementById('ssh-cancel').click()").unwrap());
+        app.exit(0);
+    });
+}
+
+#[test]
+fn starting_over_ssh_waits_for_the_host_and_tries_only_its_id() {
+    run_ssh("lifecycle::tests::ssh_cases::starting_over_ssh_waits_for_the_host_and_tries_only_its_id", |app, start, server| {
+        server.known();
+        server.watch_start(&server.cli());
+        server.group_in("moss", PAGE, json!({ "web": true, "connected": false }));
+        let absent = "0".repeat(16);
+        server.start_answer(json!({"id": absent, "starting": true}));
+        server.start_delay(15);
+        type_host(start, "trial");
+        step(start, "groups");
+        start.eval("document.getElementById('ssh-start-group').click()").unwrap();
+        type_folder(start, "~/projects/kite");
+        step(start, "starting");
+        const WAITING: &str = "document.getElementById('ssh-dialog').dataset.step === 'start_waiting' && document.activeElement.id === 'ssh-next'";
+        let waiting = start_notice(start, WAITING, "kite is still starting on trial");
+        screenshot(start, "ssh-start-G-waiting", &waiting);
+        // Activating the focused action is what Enter does. The other row stays untouched.
+        start.eval("document.activeElement.click()").unwrap();
+        let failed = start_notice(start, START_FOLDER, "kite did not start on trial");
+        page_shows(start, "start-retry-folder", &format!("{failed} && document.activeElement.value === '~/projects/kite'"));
+        assert_eq!(server.requests("groups").last().unwrap()["id"], absent);
+        assert!(server.requests("open").is_empty());
+
+        let kite = server.group_in("kite", PAGE, json!({ "web": true, "connected": false }));
+        let id = server.group_id(&kite.root);
+        server.start_delay(0);
+        server.start_answer(json!({"id": id, "starting": true}));
+        type_folder(start, "~/projects/kite");
+        start_notice(start, WAITING, "kite is still starting on trial");
+        start.eval("document.activeElement.click()").unwrap();
+        let window = opened(app);
+        page_shows(&window, "started-code", &format!("JSON.stringify(codes) === '[\"{CODE}\"]'"));
+        until(|| saved().first().is_some_and(|row| row["id"] == id));
+        let row = &saved()[0];
+        assert_eq!(
+            (row["host"].as_str(), row["folder"].as_str(), row["port"].as_u64()),
+            (Some("trial"), kite.root.to_str(), window.url().unwrap().port().map(u64::from))
+        );
+        let mut fields: Vec<_> = row.as_object().unwrap().keys().map(String::as_str).collect();
+        fields.sort_unstable();
+        assert_eq!(fields, ["folder", "host", "id", "last_opened", "port"]);
+        assert_eq!(server.requests("open")[0]["id"], id);
+
+        server.ends(|| server.kill_ssh());
+        page_shows(&window, "started-lost", LOST);
+        window.eval("location.href = 'collab-reconnect://group/'").unwrap();
+        until(|| server.requests("open").len() == 2);
+        assert_eq!(server.requests("open")[1]["id"], id);
+        until(|| addresses(app).iter().any(|page| page.label() != window.label() && page.is_front()));
+        let reconnected = addresses(app).into_iter().find(|page| page.label() != window.label()).unwrap();
+        page_shows(&reconnected, "started-reconnected", "window.codes?.length === 1");
+        server.ends(|| close_tab(&reconnected));
+        until(|| addresses(app).is_empty());
+        app.exit(0);
+    });
+}
+
+#[test]
+fn starting_over_ssh_asks_before_replacing_another_window() {
+    run_ssh("lifecycle::tests::ssh_cases::starting_over_ssh_asks_before_replacing_another_window", |app, start, server| {
+        server.known();
+        server.watch_start(&server.cli());
+        let kite = server.group_in("kite", PAGE, json!({ "web": true, "connected": true }));
+        let id = server.group_id(&kite.root);
+        server.start_answer(json!({"id": id}));
+        let start_kite = |page: &Webview| {
+            type_host(page, "trial");
+            step(page, "groups");
+            page.eval("document.getElementById('ssh-start-group').click()").unwrap();
+            type_folder(page, "~/projects/kite");
+        };
+        start_kite(start);
+        let warning = "document.getElementById('ssh-dialog').dataset.step === 'groups' && document.querySelector('#ssh-groups .group-note')?.textContent === 'Another window is connected. Opening it here disconnects that one.'";
+        page_shows(start, "start-takeover-warning", warning);
+        assert!(server.requests("open").is_empty());
+        screenshot(start, "ssh-start-connected", warning);
+        start.eval("document.querySelector('#ssh-groups button').click()").unwrap();
+        let tab = opened(app);
+        page_shows(&tab, "start-takeover-code", "window.codes?.length === 1");
+        assert_eq!(server.requests("open")[0]["id"], id);
+        until(|| app.state::<Projects>().chooser(app).is_none());
+
+        let list = new_list(app, "start-again-with-connected-tab");
+        start_kite(&list);
+        until(|| tab.is_front() && app.state::<Projects>().chooser(app).is_none());
+        assert_eq!(addresses(app).len(), 1);
+        assert_eq!(server.requests("start").len(), 2);
+        assert_eq!(server.requests("open").len(), 1);
+        server.ends(|| close_tab(&tab));
+        app.exit(0);
+    });
+}
+
+#[test]
+fn starting_over_ssh_answers_setup_in_one_paired_tab() {
+    // The relay needs a CLI with a real Web page. Package tests and local
+    // trials can supply that binary without changing the CLI of other tests.
+    let Some(_) = std::env::var_os("COLLAB_DESKTOP_TEST_WEB_CLI") else {
+        eprintln!("skipped: set COLLAB_DESKTOP_TEST_WEB_CLI to the CLI with the Web page");
+        return;
+    };
+    run_ssh("lifecycle::tests::ssh_cases::starting_over_ssh_answers_setup_in_one_paired_tab", |app, start, server| {
+        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::net::UnixStream;
+
+        let home = server.home();
+        let project = home.join("projects/kite");
+        fs::create_dir_all(&project).unwrap();
+        let claude = home.join(".local/bin/claude");
+        fs::write(&claude, "#!/bin/sh\n[ \"$*\" = 'auth status' ] && echo '{\"loggedIn\":true}'\n").unwrap();
+        fs::set_permissions(&claude, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::write(home.join(".gitconfig"), "[user]\nname = Test\nemail = test@example.invalid\n").unwrap();
+        fs::write(project.join(".mcp.json"), r#"{"mcpServers":{"fixture":{"command":"fixture"}}}"#).unwrap();
+        assert!(!project.join(".git").exists());
+
+        // The host group has its own session. Reap only the group of this trial, even on panic.
+        struct Group(PathBuf);
+        impl Group {
+            fn pid(&self) -> Option<u32> {
+                let socket = fs::read_dir(&self.0).ok()?.next()?.ok()?.path().join("sock");
+                collab::platform::ipc::peer_pid(&UnixStream::connect(socket).ok()?)
+            }
+        }
+        impl Drop for Group {
+            fn drop(&mut self) {
+                if let Some(pid) = self.pid() {
+                    let _ = Command::new("kill").args(["-KILL", &pid.to_string()]).status();
+                }
+            }
+        }
+        let group = Group(server.data().join("kite"));
+        server.known();
+        server.watch_start(Path::new(&std::env::var_os("COLLAB_DESKTOP_TEST_WEB_CLI").unwrap()));
+        server.start_delay(15);
+        type_host(start, "trial");
+        step(start, "folder");
+        type_folder(start, "~/projects/kite");
+        step(start, "starting");
+        until(|| group.pid().is_some());
+        server.ends(|| start.eval("document.getElementById('ssh-cancel').click()").unwrap());
+        page_shows(start, "start-cancelled", CLOSED);
+        let pid = group.pid().expect("the host group survived Cancel");
+        assert!(server.requests("open").is_empty());
+
+        server.start_delay(0);
+        type_host(start, "trial");
+        step(start, "groups");
+        page_shows(start, "start-still-listed", "document.querySelector('#ssh-groups button')?.textContent.startsWith('kite')");
+        start.eval("document.getElementById('ssh-start-group').click()").unwrap();
+        type_folder(start, "~/projects/kite");
+        let window = opened(app);
+        const ACTIONS: &str = "main.setup.step.actions.";
+        let control =
+            |surface: &str, id: &str| format!("document.querySelector('[data-tsp-surface=\"{surface}\"]')?.shadowRoot?.querySelector('[data-id=\"{id}\"]')");
+        let click = |surface: &str, name: &str| {
+            let action = control(surface, &format!("{ACTIONS}{name}"));
+            page_shows(&window, &marker(name), &format!("{action}?.getAttribute('aria-disabled') === null"));
+            // The surface sends its ack after drawing. Do not press while it is still drawing.
+            window.eval("window.didDraw = false; requestAnimationFrame(() => requestAnimationFrame(() => { window.didDraw = true; }));").unwrap();
+            page_shows(&window, &marker("drawn"), "window.didDraw === true");
+            // The setup screen waits briefly before its actions accept input.
+            thread::sleep(Duration::from_millis(350));
+            window.eval(format!("{action}?.click()")).unwrap();
+        };
+        let main = control("start.setup", &format!("{ACTIONS}main"));
+        page_shows(&window, "start-provider-ready", &format!("{main}?.textContent.startsWith('Start with Claude Code')"));
+        window.eval("window.reopened = false; new MutationObserver(() => { if (document.getElementById('reconnect').open) window.reopened = true; }).observe(document.getElementById('reconnect'), {attributes:true});").unwrap();
+        click("start.setup", "main");
+        let commit = control("start.first-commit", &format!("{ACTIONS}create"));
+        page_shows(&window, "start-first-commit", &commit);
+        screenshot(&window, "ssh-start-web-first-commit", &commit);
+        click("start.first-commit", "create");
+        click("start.trust", "trust");
+        let dock = "document.querySelector('.tsp-surface')?.shadowRoot?.querySelector('[data-id=\"dock.line\"]')";
+        let running = format!("{dock} && window.reopened === false && !document.getElementById('reconnect').open");
+        page_shows(&window, "started-project", &running);
+        screenshot(&window, "ssh-start-web-project", &running);
+        assert!(project.join(".git").exists());
+        assert_eq!(group.pid(), Some(pid));
+        assert_eq!(server.requests("open").len(), 1);
+        server.ends(|| close_tab(&window));
+        until(|| addresses(app).is_empty());
+        drop(group);
+        app.exit(0);
+    });
+}
+
 #[test]
 fn a_menu_row_raises_a_connected_group_or_connects_to_it() {
     run_ssh("lifecycle::tests::ssh_cases::a_menu_row_raises_a_connected_group_or_connects_to_it", |app, start, server| {

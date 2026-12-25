@@ -800,6 +800,8 @@ pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
             crate::remote::ssh_connect,
             crate::remote::ssh_answer,
             crate::remote::ssh_open,
+            crate::remote::ssh_start,
+            crate::remote::ssh_start_retry,
             crate::remote::ssh_cancel,
             crate::remote::ssh_remove,
             crate::switcher::tab_menu,

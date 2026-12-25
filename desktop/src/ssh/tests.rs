@@ -401,6 +401,89 @@ impl Server {
         self.trial.hosts()
     }
 
+    /// Records requests and lets a test stand in for `start`. Other commands use the real relay.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn watch_start(&self, cli: &Path) {
+        let collab = self.trial.path("home/.local/bin/collab");
+        fs::remove_file(&collab).unwrap();
+        let at = self.trial.dir.path().display();
+        let cli = cli.display();
+        script(
+            &collab,
+            &format!(
+                r#"exec /bin/bash -c '
+coproc RELAY {{ exec "{cli}" "$@"; }}
+read -r hello <&"${{RELAY[0]}}" || exit 1
+printf "%s\n" "$hello"
+while IFS= read -r request; do
+    printf "%s\n" "$request" >> "{at}/requests"
+    case $request in
+      *\"do\":\"start\"*)
+        if test -f "{at}/start-answer"; then
+            answer=$(cat "{at}/start-answer")
+        else
+            printf "%s\n" "$request" >&"${{RELAY[1]}}"
+            IFS= read -r answer <&"${{RELAY[0]}}" || exit 1
+        fi
+        if test -f "{at}/start-delay"; then
+            # The client has no next request yet. EOF ends the delay on Cancel.
+            read -r -t "$(cat "{at}/start-delay")" unused
+            [ "$?" -gt 128 ] || exit 0
+        fi;;
+      *) printf "%s\n" "$request" >&"${{RELAY[1]}}"
+         IFS= read -r answer <&"${{RELAY[0]}}" || exit 1;;
+    esac
+    printf "%s\n" "$answer"
+done' relay "$@""#
+            ),
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn start_answer(&self, answer: Value) {
+        fs::write(self.trial.path("start-answer"), answer.to_string()).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn start_delay(&self, seconds: u32) {
+        let file = self.trial.path("start-delay");
+        if seconds == 0 {
+            fs::remove_file(file).unwrap();
+        } else {
+            fs::write(file, seconds.to_string()).unwrap();
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn group_id(&self, folder: &Path) -> String {
+        connect(&self.hosts(), "trial").unwrap().groups(None).unwrap().rows.into_iter().find(|group| Path::new(&group.folder) == folder).unwrap().id
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn requests(&self, what: &str) -> Vec<Value> {
+        fs::read_to_string(self.trial.path("requests"))
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter(|line| line["do"] == what)
+            .collect()
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn cli(&self) -> PathBuf {
+        self.trial.path("cli")
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn home(&self) -> PathBuf {
+        self.trial.path("home")
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn data(&self) -> PathBuf {
+        self.trial.path("data")
+    }
+
     /// ssh knows the host's key and asks for no passphrase.
     pub(crate) fn known(&self) {
         let key = fs::read_to_string(self.trial.path("host.pub")).unwrap();

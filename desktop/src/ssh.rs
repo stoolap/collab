@@ -32,7 +32,7 @@ mod wire;
 
 pub use failure::Failure;
 pub use host::Host;
-pub use wire::{Code, Group, Groups, Missing, is_id};
+pub use wire::{Code, Group, Groups, Missing, Start, is_id};
 
 /// The host's login shell reads this, fish too: no backslash and no single
 /// quote inside. An SSH command's PATH often has no `~/.local/bin`, where
@@ -604,6 +604,20 @@ impl Connection {
         Ok(groups)
     }
 
+    pub fn start(&mut self, folder: &str) -> Result<Start, Failure> {
+        let request = json!({ "v": wire::PROTOCOL, "do": "start", "folder": folder });
+        let request = format!("{request}\n");
+        // The host ends the relay if the JSON line, including its newline, exceeds 4 KiB.
+        if request.len() > 4096 {
+            return Ok(Start::NoSuchFolder);
+        }
+        match self.ask_line(&request) {
+            Ok(line) => Ok(Start::read(&line)),
+            Err(Failure::Answer) => Ok(Start::Failed(String::new())),
+            Err(failure) => Err(failure),
+        }
+    }
+
     /// A new pairing code of a listed group. It ends the group's older window.
     pub fn open(&mut self, id: &str) -> Result<Code, Failure> {
         if !self.listed.iter().any(|listed| listed == id) {
@@ -650,10 +664,14 @@ impl Connection {
     }
 
     fn ask(&mut self, request: Value) -> Result<Value, Failure> {
+        wire::answer(&self.ask_line(&format!("{request}\n"))?)
+    }
+
+    fn ask_line(&mut self, request: &str) -> Result<Vec<u8>, Failure> {
         // A failed write means that ssh ended, which the answer says.
-        let _ = self.input.write_all(format!("{request}\n").as_bytes());
+        let _ = self.input.write_all(request.as_bytes());
         match self.answers.recv_timeout(ANSWER) {
-            Ok(line) => wire::answer(&line.ok_or(Failure::Answer)?),
+            Ok(line) => line.ok_or(Failure::Answer),
             Err(RecvTimeoutError::Timeout) => Err(Failure::TimedOut),
             Err(RecvTimeoutError::Disconnected) => Err(self.ended(true)),
         }

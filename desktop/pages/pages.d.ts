@@ -16,7 +16,11 @@ type SshGroup = { id: string; folder: string; web: boolean; connected: boolean; 
 type SshQuestion = { step: "secret" | "host_key" | "confirm"; question: number; text: string };
 type SshMissing = { name: string; reason: "not_running" | "no_answer" | "no_room" | "unknown" | "no_web"; why: string | null };
 type SshGroups = { step: "groups"; groups: SshGroup[]; more: number; missing: SshMissing | null };
-type SshStep = SshQuestion | SshGroups | { step: "opening" } | { step: "opened" } | { step: "failed"; text: string; detail: string };
+type SshFolderError = "relative" | "no_such_folder" | "not_a_folder" | "cannot_read_folder";
+type SshStartNotice = { kind: "failed"; name: string; detail: string } | { kind: "old_host" };
+type SshFolder = { step: "folder"; folder: string; empty: boolean; error: SshFolderError | null; notice: SshStartNotice | null };
+type SshStartWaiting = { step: "start_waiting"; groups: SshGroup[]; more: number; name: string };
+type SshStep = SshQuestion | SshGroups | SshFolder | SshStartWaiting | { step: "starting"; folder: string } | { step: "opening" } | { step: "opened" } | { step: "failed"; text: string; detail: string };
 type CliAction = "undo" | "set_up";
 type CliCard = { key: string | null; title: string; lines: string[]; code: string | null; detail: string | null; action: CliAction | null };
 type UpdateAction = "check" | "install" | "cancel" | "close" | "relaunch";
@@ -73,6 +77,8 @@ type NativeArgs = {
   ssh_connect: { host: string; wanted: SshPlace | undefined; again: boolean; attempt: number; steps: string };
   ssh_cancel: { attempt: number };
   ssh_open: { attempt: number; id: string };
+  ssh_start: { attempt: number; folder: string };
+  ssh_start_retry: { attempt: number };
   ssh_answer: { attempt: number; question: number; answer: string | boolean };
   ssh_remove: { place: SshPlace };
   // src/tabs.rs and src/switcher.rs

@@ -27,6 +27,42 @@ fn is_hex(text: &str, len: usize) -> bool {
     text.len() == len && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum Start {
+    Ready(String),
+    Waiting(String),
+    NoSuchFolder,
+    NotAFolder,
+    CannotReadFolder,
+    OldHost,
+    Failed(String),
+}
+
+impl Start {
+    pub(super) fn read(line: &[u8]) -> Self {
+        const UNKNOWN: &str = "Collab does not know this request.";
+        let answer: Value = serde_json::from_slice(line).unwrap_or(Value::Null);
+        let text = answer["text"].as_str().unwrap_or_default();
+        match answer["error"].as_str() {
+            Some("no_such_folder") => Self::NoSuchFolder,
+            Some("not_a_folder") => Self::NotAFolder,
+            Some("cannot_read_folder") => Self::CannotReadFolder,
+            Some("request") if text == UNKNOWN => Self::OldHost,
+            None if answer["error"].is_null() => {
+                if let Some(id) = answer["id"].as_str().filter(|id| is_id(id)) {
+                    match answer.get("starting") {
+                        None => return Self::Ready(id.to_owned()),
+                        Some(Value::Bool(true)) => return Self::Waiting(id.to_owned()),
+                        _ => {}
+                    }
+                }
+                Self::Failed(plain(text, TEXT_CHARS))
+            }
+            _ => Self::Failed(plain(text, TEXT_CHARS)),
+        }
+    }
+}
+
 /// Whether `text` has the form of a group's id.
 pub fn is_id(text: &str) -> bool {
     is_hex(text, 16)
@@ -128,6 +164,21 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn starting_requires_an_id_or_one_of_the_fixed_errors() {
+        let id = "0123456789abcdef";
+        let read = |reply: Value| Start::read(reply.to_string().as_bytes());
+        assert_eq!(read(json!({"id": id})), Start::Ready(id.into()));
+        assert_eq!(read(json!({"id": id, "starting": true})), Start::Waiting(id.into()));
+        for reply in [json!({"id": "short"}), json!({"starting": true}), json!({"id": id, "starting": false}), json!({"id": id, "starting": null})] {
+            assert_eq!(read(reply), Start::Failed(String::new()));
+        }
+        assert_eq!(read(json!({"error":"request", "text":"Collab does not know this request."})), Start::OldHost);
+        for kind in ["request", "unknown", "could_not_start"] {
+            assert_eq!(read(json!({"error": kind, "text": "<i>`Text`\u{202e}"})), Start::Failed("<i>`Text`".into()));
+        }
+    }
 
     #[test]
     fn a_line_has_a_limit() {
