@@ -74,8 +74,11 @@ impl App {
     }
 
     /// The field of an open sign-in or saved endpoints window that has
-    /// the keys.
+    /// the keys. The close question has none: there it is the way out.
     pub(super) fn window_field(&self) -> Option<&'static str> {
+        if self.close_screen.confirming {
+            return Some(super::close::CANCEL_ID);
+        }
         if let Some(group) = &self.sign_in {
             return group.window.shows_field().then_some(super::super::signin::FIELD_ID);
         }
@@ -1256,13 +1259,16 @@ impl App {
                     preview = hidden_serial.map(|serial| (serial, before.map_or(1, |s| s.written + 1)));
                     scanned = 0;
                 }
-                if visible && !self.close_screen.confirming && self.commands.web.as_ref().is_none_or(|link| link.window.is_none()) {
-                    let inbox = self.inbox_search_reveal();
-                    if inbox.is_some() {
-                        caret = Some(REPLY);
-                    }
-                    if let Some(target) = inbox.or_else(|| reveal.take().and_then(|serial| self.reveal_target(serial))) {
-                        super::frames::drawn(s.reveal(*sf, &target, RevealAt::Start))?;
+                let confirming = self.close_screen.confirming;
+                if visible && (confirming || self.commands.web.as_ref().is_none_or(|link| link.window.is_none())) {
+                    if !confirming {
+                        let inbox = self.inbox_search_reveal();
+                        if inbox.is_some() {
+                            caret = Some(REPLY);
+                        }
+                        if let Some(target) = inbox.or_else(|| reveal.take().and_then(|serial| self.reveal_target(serial))) {
+                            super::frames::drawn(s.reveal(*sf, &target, RevealAt::Start))?;
+                        }
                     }
                     if let Some(id) = caret.take() {
                         self.surface.check_keys = id == CHECK_FIELD;
@@ -1448,12 +1454,12 @@ impl App {
         }
         let closing = self.begin_close(server.take().ok_or_else(|| io::Error::other("missing server"))?)?;
         if let Some(web) = &mut web {
-            web.closing(self);
+            web.closing(self, closing.stopping);
         }
         let closed = if let Some((mut s, sf)) = tern.filter(|_| !gone) {
             self.finish_tern(&mut s, sf, closing, forced, resume).and(s.close().map_err(io::Error::other))
         } else {
-            closing.wait()
+            self.wait_closed(closing)
         };
         if let Some(web) = web {
             web.close(self, &closed);

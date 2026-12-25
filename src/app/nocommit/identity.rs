@@ -366,6 +366,7 @@ fn view(form: &Form, head: &Head) -> ui::View<Msg> {
             notice: (!form.busy).then(|| form.notice()).flatten().map(|(title, next)| StartNotice { title, next, detail: None }),
             content,
             main,
+            danger: false,
             secondary: Vec::new(),
             exit: keyed("Exit", ESC).key("exit").on_click(Msg::GitIdentity(Action::Exit)),
             foot: None,

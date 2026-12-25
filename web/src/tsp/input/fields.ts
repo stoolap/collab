@@ -98,6 +98,9 @@ const knownKeys: Partial<Record<string, "back" | "delete" | "left" | "right" | "
  */
 export const idle = "\u2063";
 
+/** A node that is no field, but takes the browser's own focus when the program asks. */
+export const takesFocus = (role: unknown) => role === "collab.view.inbox.matches" || role === "collab.view.dialog.exit";
+
 export interface Keyboard { dispose(): void; focus(): void; focusUnlessSelected(): void }
 
 /** What a screen reader reads for the focused field. `text` is the id of its drawn text; a secret has none. */
@@ -258,10 +261,9 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
   };
   const keys = () => {
     const target = store.focus ? store.node(store.focus) : undefined;
-    if (target?.props.role === "collab.view.inbox.matches") {
-      byData(root, "id", target.id)?.focus({ preventScroll: true });
-      return;
-    }
+    const el = target && takesFocus(target.props.role) ? byData(root, "id", target.id) : null;
+    // Not drawn yet, a button asks again when it is.
+    if (el) return el.focus({ preventScroll: true });
     if (store.tape && own().activeElement?.closest(".cb-task-tape")) return;
     const node = focused();
     const [box, other] = masked(node) ? [boxes.secret, boxes.text] : [boxes.text, boxes.secret];

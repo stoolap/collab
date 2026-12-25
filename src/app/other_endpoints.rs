@@ -157,8 +157,10 @@ pub(crate) struct Window {
 }
 
 impl App {
+    /// A window over the session has the keys: the composer takes none and
+    /// a card under it does not count as seen.
     pub(crate) fn secret_window(&self) -> bool {
-        self.sign_in.is_some() || self.other_endpoints.is_some() || self.askpass_shown()
+        self.close_screen.confirming || self.sign_in.is_some() || self.other_endpoints.is_some() || self.askpass_shown()
     }
 
     pub(crate) fn checking_endpoint(&self) -> bool {
@@ -634,6 +636,7 @@ impl Window {
                 notice: None,
                 content: vec![self.body(true).into()],
                 main: self.save_action(),
+                danger: false,
                 secondary: Vec::new(),
                 exit: ui::button(if self.close_label() == "Close" { "Back" } else { self.close_label() })
                     .key("back")

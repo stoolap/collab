@@ -447,6 +447,7 @@ impl App {
                     notice: check.error.as_deref().map(|next| tsp::StartNotice { title: "Project check was not updated", next, detail: None }),
                     content,
                     main: Some(main),
+                    danger: false,
                     secondary,
                     exit: tsp::keyed("Cancel", KeyEvent::from(KeyCode::Esc)).key("close").on_click(act(Action::Close)),
                     foot: None,

@@ -239,11 +239,11 @@ pub(in crate::tui) fn brand_column(screen: Rect, preferred: u16) -> Rect {
 
 #[cfg(test)]
 pub(crate) fn branded(lines: Vec<Line<'static>>) -> impl Widget {
-    branded_mark(lines, super::close_screen::Dissolve::ALL, None)
+    branded_mark(lines, super::close_screen::Dissolve::ALL)
 }
 
-pub(in crate::tui) fn branded_mark(lines: Vec<Line<'static>>, lit: u32, stable_width: Option<u16>) -> impl Widget {
-    Brand { lines, lit: Some(lit), stable_width }
+pub(in crate::tui) fn branded_mark(lines: Vec<Line<'static>>, lit: u32) -> impl Widget {
+    Brand { lines, lit: Some(lit), stable_width: None }
 }
 
 pub(crate) struct Brand {

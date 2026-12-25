@@ -21,6 +21,8 @@ pub(in crate::app) struct StartDialog<'a, M = Msg> {
     pub notice: Option<StartNotice<'a>>,
     pub content: Vec<Node<M>>,
     pub main: Option<ui::Button<M>>,
+    /// The main action ends work that no key takes back.
+    pub danger: bool,
     pub secondary: Vec<ui::Button<M>>,
     pub exit: ui::Button<M>,
     pub foot: Option<&'a str>,
@@ -128,14 +130,12 @@ impl<'a> StartScreen<'a> {
         let role = if parts.wide { "collab.setup.dialog.wide" } else { "collab.setup.dialog" };
         let brand = head.map(|head| super::super::brand(ui::col().key("brand").role("collab.setup.brand"), head.logo.as_ref()));
         let notice = parts.notice.map(Self::notice);
+        let main = if parts.danger { ui::ButtonVariant::Danger } else { ui::ButtonVariant::Primary };
         let tail = super::super::buttons_row("tail")
             .role("collab.setup.actions.tail")
             .children(parts.secondary)
             .child(parts.exit.role(screen_role!(web, "dialog.exit")).variant(ui::ButtonVariant::Quiet));
-        let actions = super::super::buttons_row("actions")
-            .role("collab.setup.actions")
-            .children(parts.main.map(|button| button.variant(ui::ButtonVariant::Primary)))
-            .child(tail);
+        let actions = super::super::buttons_row("actions").role("collab.setup.actions").children(parts.main.map(|button| button.variant(main))).child(tail);
         let body = ui::col()
             .key("step")
             .child(ui::text(parts.title).key("title").role("collab.setup.title"))

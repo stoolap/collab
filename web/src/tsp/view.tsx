@@ -2,7 +2,7 @@ import { createContext, Fragment, memo, useCallback, useContext, useLayoutEffect
 import type { Node } from "../engine";
 import { ToastLayer, ToastProvider } from "./kinds/notices";
 import { attrsFor, byData, classes, text, type NodeView, type Renderer, type WorkFold } from "./common";
-import { attach, describe } from "./input/fields";
+import { attach, describe, takesFocus } from "./input/fields";
 import { followSlop, startScrollJump, useScrollIntent, type ScrollMotion } from "./input/scroll-intent";
 import { FoldedMain, type FoldOptions, type FoldSlots, type RevealFold } from "./kinds/fold";
 import { FileViewHost, type FileViewOptions } from "./kinds/file-viewer";
@@ -344,8 +344,8 @@ export function SurfaceView({ store, scope, app, version, dark, fold, reveal, re
       const active = el?.ownerDocument.activeElement;
       const host = (root as ShadowRoot | undefined)?.host;
       const ours = root?.activeElement === boxes.text || root?.activeElement === boxes.secret;
-      const withinResults = root?.activeElement?.getAttribute("data-role") === "collab.view.inbox.matches";
-      if ((store.focus || editor) && (ours || withinResults || !active || active === active.ownerDocument.body || !active.isConnected || active === host)) keyboard.focusUnlessSelected();
+      const given = takesFocus(root?.activeElement?.getAttribute("data-role"));
+      if ((store.focus || editor) && (ours || given || !active || active === active.ownerDocument.body || !active.isConnected || active === host)) keyboard.focusUnlessSelected();
     };
     store.onFocus();
     return () => { keyboard.dispose(); store.onFocus = store.keys = undefined; };

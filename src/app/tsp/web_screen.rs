@@ -29,6 +29,7 @@ use tern_sdk::ui::{self, Node};
 use tern_sdk::wire::ScrollBy;
 
 use super::{App, Input, Msg, RevealAt, ScreenState, Session, SurfaceOptions, View, frames};
+use crate::app::close_screen::{Problem, stopping};
 
 mod start;
 pub(in crate::app) use start::StartDialog;
@@ -767,19 +768,18 @@ impl Browser {
         let view = app.view_for_web(before, now, &self.bar);
         app.note_background_rows(&view);
         app.surface.replies.submitted(Instant::now(), Some(before.map_or(1, |s| s.written + 1)));
-        let (reveal, focus) = if app.close_screen.confirming {
-            (None, None)
-        } else {
+        let mut reveal = None;
+        if !app.close_screen.confirming {
             let inbox = app.inbox_search_reveal();
             if inbox.is_some() {
                 self.caret = Some(super::REPLY);
             }
-            let focus = self.caret.take().map(|id| {
-                app.surface.check_keys = id == super::CHECK_FIELD;
-                app.focus_node(id).into_owned()
-            });
-            (inbox.or_else(|| self.reveal.take().and_then(|serial| app.reveal_target(serial))), focus)
-        };
+            reveal = inbox.or_else(|| self.reveal.take().and_then(|serial| app.reveal_target(serial)));
+        }
+        let focus = self.caret.take().map(|id| {
+            app.surface.check_keys = id == super::CHECK_FIELD;
+            app.focus_node(id).into_owned()
+        });
         std::mem::swap(&mut app.surface.screen, &mut self.state);
         if let Some(worker) = self.worker.as_ref().filter(|worker| worker.current(&self.inbox)) {
             worker.send(Command::Scene(Box::new(Scene { view, shot, reveal, focus })))
@@ -788,17 +788,18 @@ impl Browser {
         }
     }
 
-    pub(super) fn closing(&mut self, app: &App) {
+    /// The page gets one frame for the whole close: it names no step.
+    pub(super) fn closing(&mut self, app: &App, members: usize) {
         if let Some(worker) = self.worker.as_ref().filter(|worker| worker.current(&self.inbox) && worker.take_credit()) {
-            let view = app.browser_close_view(self.state.logo.as_ref(), "Closing Collab…");
+            let view = app.closing_view(self.state.logo.as_ref(), format!("{}…", stopping(members)), false);
             worker.send(Command::Scene(Box::new(Scene { view, shot: None, reveal: None, focus: None })));
         }
     }
 
     pub(super) fn close(mut self, app: &App, result: &io::Result<()>) {
         if let Some(worker) = self.worker.as_mut().filter(|worker| worker.current(&self.inbox)) {
-            let title = if result.is_ok() { "Collab closed." } else { "Collab could not close cleanly." };
-            worker.close(app.browser_close_view(self.state.logo.as_ref(), title));
+            let problem = Problem::of(&app.close_screen.steps, result, &app.paths.data);
+            worker.close(app.closed_view(self.state.logo.as_ref(), problem.as_ref(), Vec::new()));
         }
     }
 

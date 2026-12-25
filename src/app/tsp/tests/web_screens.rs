@@ -1462,6 +1462,7 @@ fn sdk_web_screen_corpus() {
                 ui::button("Open guide").key("guide").href("https://example.invalid/guide").into(),
             ],
             main: Some(ui::button("Try again").key("retry")),
+            danger: false,
             secondary: vec![],
             exit: ui::button("Back").key("back").keys(["esc"]),
             foot: Some("Nothing ran."),
@@ -1740,15 +1741,14 @@ fn sdk_web_screen_corpus() {
     save("endpoint-form", record(&temp.path().join("endpoint-form"), &mut app), "layer.endpoints");
     app.other_endpoints = None;
     app.close_screen.confirming = true;
-    save("close", record(&temp.path().join("close"), &mut app), "collab.close");
+    save("close", record(&temp.path().join("close"), &mut app), "Closing stops");
 
-    use crate::app::close_screen::{LogSize, Outcome, Progress, Step};
-    let steps = [(Step::OpenAi, Outcome::Members { stopped: 1, all_stopped: true }), (Step::Database, Outcome::Database(Duration::ZERO))];
-    let size = LogSize::new(steps, Vec::new());
-    let mut progress = Progress::new(&[Step::OpenAi, Step::Database]);
-    progress.set(steps[0].0, steps[0].1);
-    let closing = app.close_log_view(None, "Closing Collab…", &progress, Some(1), false, &size);
+    use crate::app::close_screen::{Outcome, Problem, Progress, Step};
+    let closing = app.closing_view(None, Progress::default().step_line(0, 2), true);
     save("closing", record_view(&temp.path().join("closing"), SurfaceOptions::screen(), closing), "collab.close.pending");
+    let problem = Problem::of(&[(Step::Database, Some(Outcome::Failed))], &Ok(()), Path::new("/work/demo/warehouse/.collab"));
+    let closed = app.closed_view(None, problem.as_ref(), Vec::new());
+    save("closed-problem", record_view(&temp.path().join("closed-problem"), SurfaceOptions::screen(), closed), "with a problem");
 
     let mut empty = App::offline(&[]);
     empty.surface.browser = true;

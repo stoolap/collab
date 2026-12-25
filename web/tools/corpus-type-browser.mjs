@@ -31,6 +31,12 @@ function typeErrors(root) {
       if (dialog && within('.cb-text')) return prose;
       if (dialog && within('a.cb-button .cb-btn-label')) return weight(ui, 500);
     }
+    // The closing page's title and notice are the start dialog's.
+    if (within('[data-role="collab.close"] > [data-role="collab.setup.title"]')) return [18, 24, 600];
+    if (within('[data-role="collab.close"] [data-role="collab.setup.notice"]')) {
+      if (within('[data-role="collab.setup.notice.detail"]')) return [12, 16, 400];
+      return [15, 22, within('[data-role="collab.setup.notice.title"]') ? 600 : 400];
+    }
     if (within('[data-role="collab.word"]')) return [48, 55.2, 700];
     if (within('[data-role="collab.help.caption"]')) return [11, 20, 400];
     if (within('[data-role="collab.help.title"]')) return [18, 24, 600];

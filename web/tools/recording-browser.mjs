@@ -490,10 +490,6 @@ export async function verifyContent(evaluate) {
               { id: "show", k: "button", p: { text: "Show", actions: { click: "click" } } },
             ] },
           ] },
-          { id: "log", k: "col", p: { role: "collab.close.log" }, c: [
-            { id: "sizing", k: "text", p: { role: "collab.close.sizing", text: "Planned exit log" } },
-            { id: "line", k: "text", p: { text: "Ctrl+C  Exit without waiting" } },
-          ] },
         ],
       }]] } },
     ];
@@ -534,12 +530,7 @@ export async function verifyContent(evaluate) {
     { id: "receipt-name", kind: "text", hidden: true, label: "cedar" },
     { id: "receipt-verb", kind: "text", hidden: true, label: "turn ended" },
   ]);
-  const hideSizing = '[data-role="collab.close.sizing"] { visibility: hidden }';
-  assert.deepEqual(await contentProbe(hideSizing), []);
-  assert.deepEqual(await contentProbe(`${hideSizing} [data-id="line"] { visibility: hidden }`), [
-    { id: "line", kind: "text", hidden: true, label: "Ctrl+C  Exit without waiting" },
-  ]);
-  console.log("Chromium: hidden closing measurements do not hide ordinary text or buttons from the content check");
+  console.log("Chromium: the content check finds hidden text and buttons");
 
   const usageProbe = async ({ line = "5-hour limit · 80% · resets at 05:05", reset = "resets at 05:05", value = 0.8, swapNotes = false, hidePercent = false } = {}) => {
     const limits = { id: "usage.limits-Claude", k: "col", c: [
@@ -708,10 +699,7 @@ export async function installRecordingPage(evaluate) {
           if (parts.some(part => !drawn(tidy(String(part))))) errors.push({ id, kind: node.kind, label, rendered });
           return;
         }
-        // The closing log uses this hidden text to size its column. Keep checking its child order.
-        const measurement = node.kind === 'text' && node.props.role === 'collab.close.sizing'
-          && element?.parentElement?.matches('[data-role="collab.close.log"]') && getComputedStyle(element).visibility === 'hidden';
-        if (label.trim() && !node.props.truncate && !node.props.clip && !measurement) inspectLabel(element, id, node.kind, label, node.props);
+        if (label.trim() && !node.props.truncate && !node.props.clip) inspectLabel(element, id, node.kind, label, node.props);
         const { avatar, end, foot, head, headStart, role } = node.props;
         // A review card draws the title, note and shot first, with the actions at the foot of its detail box.
         const review = node.kind === 'card' && ['collab.view.review.handover', 'collab.view.review.sent-back'].includes(role);

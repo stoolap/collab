@@ -15,7 +15,6 @@
 //! The close confirmation, usage summary and shared logo timing.
 
 use super::*;
-use unicode_width::UnicodeWidthStr;
 
 pub(crate) const LOGO_SVG: &str = include_str!("logo.svg");
 
@@ -64,6 +63,52 @@ impl Step {
             Self::Mcp => "MCP server",
             Self::Database => "Stoolap DB",
         }
+    }
+
+    /// The step's fixed name in a problem's detail.
+    fn code(self) -> &'static str {
+        match self {
+            Self::Claude | Self::OpenAi | Self::Antigravity => "member",
+            Self::Mcp => "MCP server",
+            Self::Database => "database",
+        }
+    }
+
+    /// Collab knows only that the wait for the process failed, not why.
+    fn unconfirmed_member(self) -> Option<&'static str> {
+        match self {
+            Self::Claude => Some("Collab could not confirm that a Claude Code member stopped."),
+            Self::OpenAi => Some("Collab could not confirm that an OpenAI member stopped."),
+            Self::Antigravity => Some("Collab could not confirm that an Antigravity member stopped."),
+            Self::Mcp | Self::Database => None,
+        }
+    }
+}
+
+/// What the closed screen says when a step failed. The raw error stays in the log.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Problem {
+    pub(crate) title: &'static str,
+    pub(crate) next: &'static str,
+    pub(crate) detail: String,
+    pub(crate) log: String,
+}
+
+pub(crate) const PROBLEM_TITLE: &str = "Collab closed, with a problem";
+
+pub(crate) fn stopping(members: usize) -> String {
+    match members {
+        0 => "Stopping members".into(),
+        1 => "Stopping 1 member".into(),
+        n => format!("Stopping {n} members"),
+    }
+}
+
+/// A path under the home folder starts with `~`, so it names no user.
+fn short_home(path: &Path, home: Option<&Path>) -> String {
+    match home.and_then(|home| path.strip_prefix(home).ok()) {
+        Some(rest) => Path::new("~").join(rest).display().to_string(),
+        None => path.display().to_string(),
     }
 }
 
@@ -119,18 +164,15 @@ impl Progress {
         Self { steps: steps.iter().map(|&step| (step, None)).collect(), visible: 0, last_step: Duration::ZERO }
     }
 
-    pub(crate) fn len(&self) -> usize {
-        self.steps.len()
-    }
-
     pub(super) fn set(&mut self, step: Step, outcome: Outcome) {
         if let Some((_, slot)) = self.steps.iter_mut().find(|(s, _)| *s == step) {
             *slot = Some(outcome);
         }
     }
 
-    pub(crate) fn result_title(&self, result: &io::Result<()>) -> &'static str {
-        if result.is_err() || self.steps.iter().filter_map(|(_, o)| *o).any(Outcome::failed) { "Collab could not close cleanly." } else { "Collab closed." }
+    /// How many steps ended, for a close that has no animation.
+    pub(crate) fn ended(&self) -> usize {
+        self.steps.iter().take_while(|(_, outcome)| outcome.is_some()).count()
     }
 
     pub(crate) fn finish(&mut self) {
@@ -157,11 +199,40 @@ impl Progress {
         ProgressFrame { lit, visible: self.visible, next: dot_at.into_iter().chain(step_at).min() }
     }
 
-    pub(crate) fn lines(&self, visible: usize) -> impl Iterator<Item = (String, bool)> + '_ {
-        self.steps.iter().enumerate().map(move |(i, &(step, outcome))| match outcome.filter(|_| i < visible) {
-            Some(outcome) => (outcome.line(step), false),
-            None => (waiting_line(step), true),
-        })
+    /// What the close does now, in one line. `members` counts those it stops.
+    pub(crate) fn step_line(&self, visible: usize, members: usize) -> String {
+        let at = visible.min(self.steps.len().saturating_sub(1));
+        let work = match self.steps.get(at) {
+            Some((Step::Mcp, _)) => "Stopping the MCP server".into(),
+            Some((Step::Database, _)) => "Closing the database".into(),
+            _ => stopping(members),
+        };
+        format!("{work} · step {} of {}", at + 1, self.steps.len())
+    }
+}
+
+impl Problem {
+    /// Why the close was not clean: the failure that matters most as the
+    /// notice, every failed step in the detail. `None` after a clean close.
+    pub(crate) fn of(steps: &[(Step, Option<Outcome>)], result: &io::Result<()>, data: &Path) -> Option<Self> {
+        let failed: Vec<Step> = steps.iter().filter(|(_, outcome)| outcome.is_some_and(Outcome::failed)).map(|&(step, _)| step).collect();
+        if result.is_ok() && failed.is_empty() {
+            return None;
+        }
+        let (title, next) = if failed.contains(&Step::Database) {
+            ("The database did not close cleanly.", "Saved messages are kept. Collab recovers them at the next start.")
+        } else if let Some(title) = failed.iter().find_map(|step| step.unconfirmed_member()) {
+            (title, "Its changes so far stay in its worktree. Start Collab again to continue.")
+        } else if failed.contains(&Step::Mcp) {
+            ("The MCP server did not stop cleanly.", "Saved messages are kept. Start Collab again to continue.")
+        } else {
+            ("Collab could not finish closing.", "Saved messages are kept. Start Collab again to continue.")
+        };
+        // One code for all providers' members: name it once.
+        let mut codes: Vec<_> = failed.iter().rev().map(|step| step.code()).collect();
+        codes.dedup();
+        let detail = if codes.is_empty() { "close".into() } else { format!("close · {}", codes.join(", ")) };
+        Some(Self { title, next, detail, log: format!("Log: {}", short_home(&data.join("collab.log"), crate::platform::paths::user_home().as_deref())) })
     }
 }
 
@@ -183,8 +254,8 @@ impl Summary {
     pub(crate) fn working_line(&self) -> String {
         match self.working {
             0 => "No members are working.".into(),
-            1 => "1 member is working.".into(),
-            n => format!("{n} members are working."),
+            1 => "1 member is working. Closing stops its turn.".into(),
+            n => format!("{n} members are working. Closing stops their turns."),
         }
     }
 }
@@ -273,30 +344,11 @@ impl App {
     }
 }
 
-pub(crate) const FORCE_HINT: &str = "Ctrl+C  Exit without waiting";
+pub(crate) const QUESTION: &str = "Close Collab?";
+pub(crate) const CLOSING: &str = "Closing Collab…";
+pub(crate) const CLOSED: &str = "Collab closed.";
+pub(crate) const FORCE_HINT: [&str; 2] = ["Ctrl+C", "Exit without waiting"];
 pub(crate) const UNFINISHED_HINT: &str = "Unfinished work may be lost.";
-
-/// Reserve room for the ordinary results before they appear.
-pub(crate) struct LogSize {
-    pub(crate) cells: u16,
-    pub(super) text: String,
-}
-
-impl LogSize {
-    pub(super) fn new(steps: impl IntoIterator<Item = (Step, Outcome)>, mut usage: Vec<String>) -> Self {
-        for (step, outcome) in steps {
-            usage.push(waiting_line(step));
-            usage.push(outcome.line(step));
-        }
-        usage.extend([FORCE_HINT.into(), UNFINISHED_HINT.into()]);
-        let cells = setup::brand_block_width(usage.iter().map(|line| line.lines().map(UnicodeWidthStr::width).sum()).max().unwrap_or(0), 0);
-        Self { cells, text: usage.join("\n") }
-    }
-}
-
-fn waiting_line(step: Step) -> String {
-    format!("{}: waiting", step.name())
-}
 
 pub(crate) fn force_key(k: KeyEvent) -> bool {
     k.code == KeyCode::Char('c') && k.modifiers.contains(KeyModifiers::CONTROL)
@@ -305,108 +357,46 @@ pub(crate) fn force_key(k: KeyEvent) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tui::close_terminal::{draw, log_tail};
+    use crate::tui::close_terminal::{closed_lines, closing_lines, draw};
     use crate::tui::render::logo_mask;
     use ratatui::text::Line;
 
+    fn rows(width: u16, lines: Vec<Line<'static>>) -> Vec<String> {
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 30)).unwrap();
+        term.draw(|f| draw(f, lines, 0)).unwrap();
+        let buffer = term.backend().buffer();
+        (0..30).map(|y| (0..width).map(|x| buffer[(x, y)].symbol()).collect()).collect()
+    }
+
     #[test]
-    fn close_confirmation_can_be_wider_than_its_controls() {
-        let usage = "Claude: 7-day 10% left · Fable 64% left";
-        let controls = "Ctrl+D  Close    Esc  Back";
-        for width in [40, 200] {
-            let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 30)).unwrap();
-            term.draw(|f| {
-                draw(
-                    f,
-                    vec![Line::from("Close Collab?").centered(), "No members are working.".into(), usage.into(), Line::from(controls).centered()],
-                    Dissolve::ALL,
-                    None,
-                );
-            })
-            .unwrap();
-            let buffer = term.backend().buffer();
-            let rows: Vec<String> = (0..30).map(|y| (0..width).map(|x| buffer[(x, y)].symbol()).collect()).collect();
-            let column = usage.chars().count().min(usize::from(width - 4));
-            let left = (usize::from(width) - column) / 2;
-            for text in ["No members are working.", usage] {
-                for line in super::super::render::wrap(text, column) {
-                    assert!(rows.iter().any(|row| row.find(&line) == Some(left)), "{width}: {line}\n{}", rows.join("\n"));
-                }
+    fn the_close_centers_its_step_and_keeps_its_title_in_place() {
+        let step = Progress::default().step_line(0, 2);
+        let hint = FORCE_HINT.join("  ");
+        for width in [40, 101] {
+            let closing = rows(width, closing_lines(step.clone(), true));
+            for text in [CLOSING, &step, &hint, UNFINISHED_HINT] {
+                let row = closing.iter().find(|row| row.contains(text)).unwrap_or_else(|| panic!("{text}: {closing:#?}"));
+                let (left, right) = (row.chars().count() - row.trim_start().chars().count(), row.chars().count() - row.trim_end().chars().count());
+                assert!(left.abs_diff(right) <= 1, "{row:?}");
             }
-            let key_left = rows.iter().find_map(|row| row.find(controls)).unwrap();
-            assert!((2 * key_left + controls.len()).abs_diff(usize::from(width)) <= 1);
+            let closed = rows(width, closed_lines(None, vec!["Claude: 7-day 10% left".into()]));
+            let at = |rows: &[String], text: &str| rows.iter().position(|row| row.contains(text));
+            assert_eq!(at(&closing, CLOSING), at(&closed, CLOSED));
+            assert!(at(&closed, "Claude: 7-day 10% left").is_some() && at(&closed, "Ctrl+C").is_none());
+            assert_eq!(at(&rows(width, closing_lines(step.clone(), false)), UNFINISHED_HINT), None);
         }
     }
 
     #[test]
-    fn close_log_stays_left_in_its_centered_column() {
-        let size = LogSize::new(
-            [(Step::Mcp, Outcome::Mcp { shell_signals: 17, stopped: true }), (Step::Database, Outcome::Database(Duration::from_millis(999)))],
-            vec!["Claude: 7-day 10% left · Fable 64% left".into()],
-        );
-        for width in [40, 200] {
-            let left = usize::from((width - size.cells.min(width - 4)) / 2);
-            let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 30)).unwrap();
-            for (title, db, usage) in [
-                ("Closing Collab…", "Stoolap DB: waiting", None),
-                ("Collab closed.", "Stoolap DB: closed in 123456 ms", Some("Claude: 7-day 10% left · Fable 64% left")),
-            ] {
-                let log = Outcome::Mcp { shell_signals: 17, stopped: true }.line(Step::Mcp);
-                assert_eq!(log, "MCP server: stopped · 17 shells");
-                term.draw(|f| {
-                    let mut lines = vec![Line::from(title).centered(), log.clone().into(), db.into()];
-                    lines.extend(log_tail(usage.map(|line| vec![line.to_owned()]), true));
-                    draw(f, lines, 0, Some(size.cells));
-                })
-                .unwrap();
-                let buffer = term.backend().buffer();
-                let rows: Vec<String> = (0..30).map(|y| (0..width).map(|x| buffer[(x, y)].symbol()).collect()).collect();
-                let at = |text: &str| {
-                    let row = rows.iter().find(|row| row.trim_start().starts_with(text)).unwrap_or_else(|| panic!("{text}: {rows:#?}"));
-                    row.len() - row.trim_start().len()
-                };
-                assert_eq!(at(title), usize::from(width / 2) - title.chars().count() / 2);
-                assert_eq!(at(&log), left);
-                assert_eq!(at(db), left);
-                if let Some(usage) = usage {
-                    assert_eq!(at("Claude: 7-day"), left);
-                    if width >= 80 {
-                        assert_eq!(at(usage), left);
-                        assert!((2 * left + Line::from(usage).width()).abs_diff(usize::from(width)) <= 1);
-                    }
-                    assert!(!rows.iter().any(|row| row.contains("Ctrl+C")));
-                } else {
-                    assert_eq!(at(FORCE_HINT), left);
-                    assert_eq!(at("Unfinished work may be lost."), left);
-                    let hint = rows.iter().position(|row| row.contains(FORCE_HINT)).unwrap();
-                    assert!(rows[hint - 1].trim().is_empty());
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn short_close_log_centers_and_wraps_an_unexpected_result() {
-        let success = Outcome::Database(Duration::from_millis(999));
-        let mut progress = Progress::new(&[Step::Mcp, Step::Database]);
-        let usage = vec!["Claude: 7-day 10% left".into()];
-        let size = LogSize::new([(Step::Mcp, Outcome::Mcp { shell_signals: 0, stopped: true }), (Step::Database, success)], usage.clone());
-        assert!(size.cells < setup::BRAND_TEXT_WIDTH);
-        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(101, 30)).unwrap();
-        for outcome in [success, Outcome::Failed] {
-            progress.set(Step::Database, outcome);
-            let line = outcome.line(Step::Database);
-            term.draw(|f| draw(f, progress.terminal_lines(2, "Collab closed.", Some(usage.clone()), false), 0, Some(size.cells))).unwrap();
-            let rows: Vec<String> = (0..30).map(|y| (0..101).map(|x| term.backend().buffer()[(x, y)].symbol()).collect()).collect();
-            let left = usize::from((101 - size.cells) / 2);
-            if outcome == success {
-                assert!((2 * left + Line::from(line.as_str()).width()).abs_diff(101) <= 1);
-            } else {
-                assert!(!rows.iter().any(|row| row.contains(&line)));
-            }
-            for text in super::super::render::wrap(&line, size.cells.into()) {
-                assert!(rows.iter().any(|row| row.find(&text) == Some(left)), "{text}: {rows:#?}");
-            }
+    fn a_problem_wraps_and_loses_no_word_in_the_terminal() {
+        let steps = [(Step::Claude, Some(Outcome::Members { stopped: 0, all_stopped: false })), (Step::Database, Some(Outcome::Failed))];
+        let data = Path::new("/srv/customers/northwind/warehouse-inventory-service/collab-data");
+        let words = |text: String| text.split_whitespace().collect::<String>();
+        for width in [40, 100] {
+            let problem = Problem::of(&steps, &Ok(()), data).unwrap();
+            let said = words([PROBLEM_TITLE, problem.title, problem.next, &problem.detail, &problem.log].concat());
+            let drawn = words(rows(width, closed_lines(Some(problem), Vec::new())).concat());
+            assert!(drawn.ends_with(&said), "{drawn}");
         }
     }
 
@@ -455,21 +445,15 @@ mod tests {
         assert_eq!(first_quarter.visible, 1);
         let frame = progress.frame(half, true);
         assert_eq!((frame.lit, frame.visible), (Dissolve::frame(half).0, 2));
-        assert_eq!(
-            progress.lines(frame.visible).collect::<Vec<_>>(),
-            [
-                ("Claude Code: 2 stopped".into(), false),
-                ("Antigravity: 1 stopped".into(), false),
-                ("MCP server: waiting".into(), true),
-                ("Stoolap DB: waiting".into(), true)
-            ]
-        );
+        assert_eq!(progress.step_line(frame.visible, 3), "Stopping the MCP server · step 3 of 4");
         assert_eq!(progress.frame(3 * half / 2, true).visible, 3);
-        assert_eq!(progress.lines(3).nth(2), Some(("MCP server: stopped".into(), false)));
         let final_frame = progress.frame(Dissolve::TOTAL, true);
         assert_eq!((final_frame.lit, final_frame.visible, final_frame.next), (0, 4, None));
-        assert_eq!(progress.lines(4).last(), Some(("Stoolap DB: closed in 12 ms".into(), false)));
 
+        // The terminal prints these after the screen closed.
+        assert_eq!(Outcome::Members { stopped: 2, all_stopped: true }.line(Step::Claude), "Claude Code: 2 stopped");
+        assert_eq!(Outcome::Mcp { shell_signals: 0, stopped: true }.line(Step::Mcp), "MCP server: stopped");
+        assert_eq!(Outcome::Database(Duration::from_millis(12)).line(Step::Database), "Stoolap DB: closed in 12 ms");
         assert_eq!(Outcome::Mcp { shell_signals: 1, stopped: true }.line(Step::Mcp), "MCP server: stopped · 1 shell");
         assert_eq!(Outcome::Mcp { shell_signals: 17, stopped: true }.line(Step::Mcp), "MCP server: stopped · 17 shells");
         assert_eq!(Outcome::Mcp { shell_signals: 3, stopped: false }.line(Step::Mcp), "MCP server: did not stop. Check logs.");
@@ -501,7 +485,66 @@ mod tests {
         assert_eq!((third.lit.count_ones(), third.visible), (1, 3));
         let last = progress.frame(third.next.unwrap(), true);
         assert_eq!((last.lit, last.visible), (0, 4));
-        assert_eq!(progress.lines(4).last(), Some(("Stoolap DB: did not close. Check logs.".into(), false)));
+        assert_eq!(progress.steps.last().unwrap().1.unwrap().line(Step::Database), "Stoolap DB: did not close. Check logs.");
+    }
+
+    #[test]
+    fn the_question_says_whose_turns_closing_stops() {
+        let line = |working| Summary { working, usage: Vec::new() }.working_line();
+        assert_eq!(line(0), "No members are working.");
+        assert_eq!(line(1), "1 member is working. Closing stops its turn.");
+        assert_eq!(line(2), "2 members are working. Closing stops their turns.");
+    }
+
+    #[test]
+    fn one_line_names_the_step_that_runs() {
+        let progress = Progress::default();
+        assert_eq!(progress.step_line(0, 2), "Stopping 2 members · step 1 of 4");
+        assert_eq!(progress.step_line(1, 1), "Stopping 1 member · step 2 of 4");
+        assert_eq!(progress.step_line(2, 2), "Stopping the MCP server · step 3 of 4");
+        assert_eq!(progress.step_line(3, 2), "Closing the database · step 4 of 4");
+        assert_eq!(progress.step_line(4, 2), "Closing the database · step 4 of 4", "the last dot waits on the last step");
+        assert_eq!(Progress::default().step_line(0, 0), "Stopping members · step 1 of 4");
+    }
+
+    #[test]
+    fn a_problem_shows_the_worst_failure_and_names_each_failed_step() {
+        let data = Path::new("/srv/collab/data");
+        let (clean, failed) = (Ok(()), Err(io::Error::other("raw error text")));
+        let progress = |claude, openai, mcp, database| {
+            let mut progress = Progress::default();
+            progress.set(Step::Claude, Outcome::Members { stopped: 1, all_stopped: claude });
+            progress.set(Step::OpenAi, Outcome::Members { stopped: 1, all_stopped: openai });
+            progress.set(Step::Mcp, Outcome::Mcp { shell_signals: 0, stopped: mcp });
+            progress.set(Step::Database, if database { Outcome::Database(Duration::ZERO) } else { Outcome::Failed });
+            progress
+        };
+        assert_eq!(Problem::of(&progress(true, true, true, true).steps, &clean, data), None);
+        for (steps, title, detail) in [
+            ([true, true, true, false], "The database did not close cleanly.", "close · database"),
+            ([false, false, false, false], "The database did not close cleanly.", "close · database, MCP server, member"),
+            ([false, true, false, true], "Collab could not confirm that a Claude Code member stopped.", "close · MCP server, member"),
+            ([true, false, true, true], "Collab could not confirm that an OpenAI member stopped.", "close · member"),
+            ([true, true, false, true], "The MCP server did not stop cleanly.", "close · MCP server"),
+            ([true, true, true, true], "Collab could not finish closing.", "close"),
+        ] {
+            let [claude, openai, mcp, database] = steps;
+            let problem = Problem::of(&progress(claude, openai, mcp, database).steps, &failed, data).unwrap();
+            assert_eq!((problem.title, problem.detail.as_str()), (title, detail));
+            assert_eq!(problem.log, format!("Log: {}", data.join("collab.log").display()));
+            assert!(!format!("{problem:?}").contains("raw error text"));
+        }
+        // A step can fail while the close itself reports success.
+        assert!(Problem::of(&progress(true, true, false, true).steps, &clean, data).is_some());
+    }
+
+    #[test]
+    fn a_path_under_the_home_folder_names_no_user() {
+        let home = Path::new("/home/ada");
+        let log = home.join(".collab").join("app").join("collab.log");
+        assert_eq!(short_home(&log, Some(home)), Path::new("~").join(".collab").join("app").join("collab.log").display().to_string());
+        assert_eq!(short_home(&log, Some(Path::new("/home/ad"))), log.display().to_string());
+        assert_eq!(short_home(&log, None), log.display().to_string());
     }
 
     #[test]
@@ -522,7 +565,7 @@ mod tests {
         ledger.select_api(true);
         ledger.record("bob", request(10_000));
         let summary = app.close_summary();
-        assert_eq!(summary.working_line(), "1 member is working.");
+        assert_eq!(summary.working_line(), "1 member is working. Closing stops its turn.");
         assert_eq!(summary.usage, ["OpenAI: API · at least $0.15 this run", "Claude: API · $0.25 this run", "Antigravity: limits not reported"]);
 
         ledger.select_api(false);

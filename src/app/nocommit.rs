@@ -562,6 +562,7 @@ fn view(shown: &Shown, head: &Head) -> ui::View<Msg> {
             notice: None,
             content,
             main,
+            danger: false,
             secondary,
             exit: if shown.making { button("Cancel", ESC, "cancel", Action::Cancel) } else { button("Exit", ESC, "exit", Action::Cancel) },
             foot: (!shown.making).then(|| shown.shared_note()),

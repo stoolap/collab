@@ -115,16 +115,22 @@ impl TerminalApp {
             let elapsed = start.elapsed();
             let frame = animate.then(|| progress.frame(elapsed, result.is_some()));
             let completed = result.as_ref().filter(|_| frame.as_ref().is_some_and(|frame| frame.lit == 0));
-            let line = if animate { completed.map_or("Closing Collab…", |r| progress.result_title(r)) } else { closing.line() };
             if !animate && result.is_some() {
                 return result.unwrap_or(Ok(()));
             }
+            let line = closing.line();
             let shown = (frame.as_ref().map(|f| (f.lit, f.visible)), line, result.is_some());
             if last != Some(shown) {
                 let draw = term.draw(|f| {
                     if let Some(frame) = &frame {
-                        let lines = progress.terminal_lines(frame.visible, line, completed.map(|_| self.close_summary().usage), result.is_none());
-                        close_terminal::draw(f, lines, frame.lit, Some(closing.log_size.cells));
+                        let lines = match completed {
+                            Some(result) => {
+                                let problem = close_screen::Problem::of(&progress.steps, result, &self.paths.data);
+                                close_terminal::closed_lines(problem, self.close_summary().usage)
+                            }
+                            None => close_terminal::closing_lines(progress.step_line(frame.visible, closing.stopping), result.is_none()),
+                        };
+                        close_terminal::draw(f, lines, frame.lit);
                     } else {
                         f.render_widget(Paragraph::new(line).wrap(Wrap { trim: true }), f.area());
                     }
@@ -216,14 +222,7 @@ impl TerminalApp {
             let (_, job_expiry) = self.expire_completed_jobs(now, false);
             skip &= !expired;
             if !skip {
-                term.draw(|f| {
-                    if self.close_screen.confirming {
-                        self.show_decisions([None; 3], std::time::Instant::now());
-                        self.draw_close_prompt(f);
-                    } else {
-                        self.draw(f);
-                    }
-                })?;
+                term.draw(|f| self.draw(f))?;
                 drawn_at = std::time::Instant::now();
                 #[cfg(test)]
                 {

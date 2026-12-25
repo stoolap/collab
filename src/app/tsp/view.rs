@@ -215,13 +215,6 @@ impl App {
         // Leave room for the icon and Tab hint. The composer stops growing
         // before a wide pane does.
         let suggestion_width = if self.surface.cols == 0 { 64 } else { self.surface.cols.saturating_sub(12).min(72) as usize };
-        if self.close_screen.confirming {
-            self.record_decisions([None; 3], frame);
-            let view = self.close_prompt();
-            #[cfg(test)]
-            super::web_registry::check(&view, role_target);
-            return view;
-        }
         let mut main = self.transcript();
         let mut dock: Vec<Node<Msg>> = Vec::new();
         let warning_link = if self.surface.browser { self.commands.web.as_ref() } else { link };
@@ -266,6 +259,9 @@ impl App {
         let invite = link.and_then(|link| link.window.as_ref());
         if let Some(invite) = invite {
             layer.push(browser_invite(invite));
+        }
+        if self.close_screen.confirming {
+            layer.push(self.close_question(web));
         }
         if fresh {
             // a release's notes stay, under it, centred with it as one block

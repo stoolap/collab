@@ -688,6 +688,7 @@ impl Window {
             notice,
             content,
             main,
+            danger: false,
             secondary,
             exit: ui::button(self.exit_label()).key("cancel").keys(["esc"]).on_click(msg(Action::Cancel)),
             foot,

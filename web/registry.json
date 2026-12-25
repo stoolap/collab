@@ -52,8 +52,8 @@
   },
   "roles": [
       "collab.ballot.why", "collab.branch", "collab.brand.body", "collab.checks", "collab.choice", "collab.choice.body",
-      "collab.choice.tag", "collab.close", "collab.close.hint", "collab.close.lines", "collab.close.log", "collab.close.pending",
-      "collab.close.sizing", "collab.context", "collab.context-chart", "collab.effort-step", "collab.for-me", "collab.inbox",
+      "collab.choice.tag", "collab.close", "collab.close.hint", "collab.close.pending",
+      "collab.context", "collab.context-chart", "collab.effort-step", "collab.for-me", "collab.inbox",
       "collab.help.body", "collab.help.caption", "collab.help.command", "collab.help.content", "collab.help.detail", "collab.help.intro",
       "collab.help.key", "collab.help.layout", "collab.help.row", "collab.help.section", "collab.help.summary", "collab.help.title", "collab.help.words",
       "collab.logo", "collab.member-bar", "collab.members", "collab.news", "collab.notify",

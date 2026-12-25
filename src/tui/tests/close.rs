@@ -624,6 +624,22 @@ fn ctrl_d_confirms_before_closing_and_escape_goes_back() {
 }
 
 #[test]
+fn the_close_question_leaves_no_cut_row_beside_its_frame() {
+    let app = app();
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+    term.draw(|f| {
+        f.render_widget(ratatui::widgets::Paragraph::new(vec!["x".repeat(100).into(); 30]), f.area());
+        app.draw_close_question(f);
+    })
+    .unwrap();
+    let buffer = term.backend().buffer();
+    let rows: Vec<String> = (0..30).map(|y| (0..100).map(|x| buffer[(x, y)].symbol()).collect()).collect();
+    let (question, stream): (Vec<_>, Vec<_>) = rows.iter().partition(|row| !row.starts_with('x'));
+    assert!(question.len() > 4 && question.iter().all(|row| !row.contains('x')), "{rows:#?}");
+    assert!(stream.len() > 10 && stream.iter().all(|row| **row == "x".repeat(100)), "{rows:#?}");
+}
+
+#[test]
 fn close_confirmation_leaves_queued_posts_and_composer_alone() {
     let mut app = app();
     app.agents[0].status = Status::Working;

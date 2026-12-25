@@ -1,9 +1,13 @@
-# Tern's Exit action opens the same confirmation as Ctrl+D.
+# Ctrl+D asks, and Ctrl+D again closes. A scene's Meta is Ctrl on Linux.
 settle 1
-click 1152 664
-shot close-confirm
-click 630 505
+key Meta+d
 # Rust uses the monotonic clock, not Tern's simulated scenario clock.
+split down
+run "sleep 1" done
+close
+wait 1000
+shot close-confirm
+key Meta+d
 split down
 run "sleep 0.27" done
 close

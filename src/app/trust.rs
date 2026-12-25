@@ -458,6 +458,7 @@ fn view(review: &Review, head: &Head) -> ui::View<Msg> {
             notice: issue.as_deref().map(|next| tsp::StartNotice { title: "Could not review launch files", next, detail: None }),
             content,
             main: Some(main),
+            danger: false,
             secondary,
             exit: tsp::keyed("Exit", ESC).key("exit").on_click(Msg::Trust(Action::Exit)),
             foot: None,

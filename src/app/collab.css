@@ -63,23 +63,16 @@ box-shadow: 0 18px 48px rgb(from light-dark(var(--t1), var(--bg-2, var(--page)))
 [data-role='collab.setup'] { position: relative; flex: 1; min-height: 360px; text-align: center; overflow-wrap: anywhere; }
 [data-role='collab.setup.brand'] { position: absolute; left: 12px; right: 12px; bottom: calc(53% + 6px); }
 /* A natural control row or a capped explanation can size the centered block. */
-:is([data-role='collab.brand.body'], [data-role='collab.close.log'], [data-role='collab.news']) { --collab-brand-text: 320px; max-width: calc(100% - 24px); margin-inline: auto; overflow-wrap: anywhere; }
+:is([data-role='collab.brand.body'], [data-role='collab.news']) { --collab-brand-text: 320px; max-width: calc(100% - 24px); margin-inline: auto; overflow-wrap: anywhere; }
 [data-role='collab.brand.body'] { width: max-content; }
 [data-role='collab.brand.body'] > .sf-text:not([data-role='collab.setup.title']) { max-width: var(--collab-brand-text); align-self: stretch; text-align: left; }
 [data-role='collab.brand.body'] > .sf-row { max-width: 100%; justify-content: center; flex-wrap: wrap; }
 [data-role='collab.brand.body'] .sf-button { max-width: 100%; justify-content: center; }
 [data-role='collab.brand.body'] > .sf-button { align-self: center; }
-:is([data-role='collab.news'], [data-role='collab.close.lines']) { text-align: left; }
-:is([data-role='collab.news'], [data-role='collab.close.log']) { width: max-content; max-width: min(var(--collab-brand-text), calc(100% - 24px)); }
 /* A release's summary: one short line per item. */
-[data-role='collab.news'] { --collab-brand-text: 720px; margin-top: 18px; }
+[data-role='collab.news'] { --collab-brand-text: 720px; width: max-content; max-width: min(var(--collab-brand-text), calc(100% - 24px)); margin-top: 18px; text-align: left; }
 /* With a summary under it, the welcome starts higher so the summary stays above the composer. */
 [data-role='collab.welcome']:has(> [data-role='collab.news']) { padding-top: 4vh; }
-/* Measure the planned lines, not the changing log. Late results wrap in the same track. */
-[data-role='collab.close.log'] { display: grid; grid-template-columns: minmax(0, 1fr); }
-[data-role='collab.close.log'] > * { grid-row: 1; grid-column: 1; }
-[data-role='collab.close.sizing'] { visibility: hidden; height: 0; overflow: hidden; white-space: pre; text-align: left; }
-[data-role='collab.close.lines'] { contain: inline-size; }
 /* The padding holds a button's focus ring, which the scroll area would cut. */
 [data-role='collab.setup'] > [data-role='collab.brand.body'] { position: absolute; left: 0; right: 0; top: calc(47% + 2px); bottom: 2px; max-width: calc(100% - 16px); padding: 4px; overflow: auto; }
 [data-role='collab.setup'] > [data-role='collab.brand.body'] > * { flex-shrink: 0; }
@@ -95,7 +88,7 @@ box-shadow: 0 18px 48px rgb(from light-dark(var(--t1), var(--bg-2, var(--page)))
 [data-role='collab.setup'] :is([data-role='collab.word'], [data-role='collab.version'], [data-role='collab.logo'], [data-role='collab.logo'] *) { animation: none; }
 
 /* Shared by the viewer and the browser. Leave the older setup cards alone. */
-:is([data-role='collab.setup.dialog'], [data-role='collab.setup.dialog.wide']) {
+:is([data-role='collab.setup.dialog'], [data-role='collab.setup.dialog.wide'], [data-role='collab.close']) {
   --collab-start-width: 480px;
   --collab-start-inset: 24px;
   --collab-start-edge: color-mix(in srgb, var(--t1) 18%, transparent);
@@ -105,6 +98,20 @@ box-shadow: 0 18px 48px rgb(from light-dark(var(--t1), var(--bg-2, var(--page)))
   --collab-start-error: var(--sf-c-error);
   --collab-start-ready: var(--sf-c-success);
   --collab-start-signin: var(--sf-c-warning);
+  & [data-role='collab.setup.notice'] {
+    margin-block-start: 14px; padding: 10px 12px; gap: 0; align-items: stretch;
+    border: 1px solid color-mix(in srgb, var(--collab-start-error) 30%, var(--collab-start-fill)); border-radius: 8px;
+    background: color-mix(in srgb, var(--collab-start-error) 7%, var(--collab-start-fill));
+    & > * { font: inherit; text-align: start; max-width: none; }
+    & > :last-child { max-height: 168px; overflow-y: auto; }
+  }
+  & [data-role='collab.setup.notice.title'] { font-weight: 600; }
+  & [data-role='collab.setup.notice.detail'] {
+    color: var(--collab-start-muted); font: 12px/16px monospace; margin-block-start: 4px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+}
+:is([data-role='collab.setup.dialog'], [data-role='collab.setup.dialog.wide']) {
   box-sizing: border-box; flex: 0 1 auto; align-self: center;
   width: var(--collab-start-width);
   /* Keep the card within its measure when Tern's main region sizes its children. */
@@ -138,18 +145,6 @@ box-shadow: 0 18px 48px rgb(from light-dark(var(--t1), var(--bg-2, var(--page)))
     color: var(--collab-start-muted); font-size: 13px; line-height: 18px; opacity: 1;
   }
   & [data-role='collab.setup.project'] { font: 13px/18px monospace; text-align: start; }
-  & [data-role='collab.setup.notice'] {
-    margin-block-start: 14px; padding: 10px 12px; gap: 0; align-items: stretch;
-    border: 1px solid color-mix(in srgb, var(--collab-start-error) 30%, var(--collab-start-fill)); border-radius: 8px;
-    background: color-mix(in srgb, var(--collab-start-error) 7%, var(--collab-start-fill));
-    & > * { font: inherit; text-align: start; max-width: none; }
-    & > :last-child { max-height: 168px; overflow-y: auto; }
-  }
-  & [data-role='collab.setup.notice.title'] { font-weight: 600; }
-  & [data-role='collab.setup.notice.detail'] {
-    color: var(--collab-start-muted); font: 12px/16px monospace; margin-block-start: 4px;
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  }
   & :has(> [data-role='collab.trust.place']) {
     max-height: min(220px, 28vh); overflow-y: auto;
     & > * { flex: none; }
@@ -160,6 +155,12 @@ box-shadow: 0 18px 48px rgb(from light-dark(var(--t1), var(--bg-2, var(--page)))
   & [data-role='collab.setup.actions'] {
     position: sticky; inset-block-end: 0; margin-block-start: 20px; gap: 8px;
     flex-wrap: wrap; justify-content: flex-start; background: var(--collab-start-fill);
+  }
+  /* The one filled red action: it ends work that no key takes back. */
+  & [data-role='collab.setup.actions'] > [data-variant='danger'] {
+    &, &:hover { color: #fff; background: #c62828; box-shadow: none; }
+    &:hover { filter: brightness(1.08); }
+    & * { color: inherit; }
   }
   & [data-role='collab.setup.actions.tail'] { flex: 1 0 auto; max-width: 100%; flex-wrap: wrap; gap: 8px; justify-content: flex-start; }
   & [data-role='collab.setup.actions.tail'] > :last-child { margin-inline-start: auto; color: var(--collab-start-muted); }
@@ -197,7 +198,14 @@ box-shadow: 0 18px 48px rgb(from light-dark(var(--t1), var(--bg-2, var(--page)))
 [data-role='collab.close'] { margin-block: auto; padding: 18vh 0 24px; text-align: center; }
 /* A usage limit past its reset: its share is from before it. */
 [data-role='collab.stale'] { opacity: 0.45; }
+[data-role='collab.close'] > [data-role='collab.setup.title'] { margin-top: 12px; font-size: 18px; line-height: 24px; }
 [data-role='collab.close.hint'] { margin-top: 6px; }
+[data-role='collab.close'] > [data-role='collab.setup.notice'] {
+  box-sizing: border-box; width: 420px; max-width: calc(100% - var(--collab-start-inset)); overflow-wrap: anywhere;
+  font-size: 15px; line-height: 22px;
+  /* The log's whole path shows: no other screen does after this one. */
+  & > [data-role='collab.setup.notice.detail'] { white-space: normal; }
+}
 [data-role='collab.close'] :is([data-role='collab.word'], [data-role='collab.version'], [data-role='collab.logo'], [data-role='collab.logo'] *) { animation: none; }
 [data-role='collab.logo'] { margin: 0 0 8px; color: var(--collab-brand, var(--sf-c-accent)); }
 /* A short window keeps space for the controls. */

@@ -16,7 +16,7 @@
 //! picks kept, the event threads, the loop and the closing.
 
 use super::*;
-use close_screen::{LogSize, Outcome, Progress, Step};
+use close_screen::{Outcome, Progress};
 
 /// Finishes the /rename a stopped collab left half done:
 /// its branch, worktree, env file, rows and kept members and picks all
@@ -150,7 +150,8 @@ pub(crate) struct Closing {
     phase: Arc<AtomicU8>,
     members: u8,
     steps: Vec<close_screen::Step>,
-    pub(crate) log_size: LogSize,
+    /// How many members' processes the close stops.
+    pub(crate) stopping: usize,
     outcomes: Receiver<(close_screen::Step, Outcome)>,
     pub(super) result: Receiver<io::Result<()>>,
     worker: std::cell::RefCell<Option<thread::JoinHandle<()>>>,
@@ -210,6 +211,17 @@ impl App {
         }
     }
 
+    /// Waits for the close and keeps how its steps ended, which the Web's
+    /// last frame tells.
+    pub(super) fn wait_closed(&mut self, closing: Closing) -> io::Result<()> {
+        let result = closing.finish(closing.result.recv().map_err(io::Error::other).and_then(|r| r));
+        let mut progress = closing.progress();
+        closing.update(&mut progress);
+        progress.finish();
+        self.close_screen.steps = progress.steps;
+        result
+    }
+
     pub(crate) fn begin_close(&mut self, mut server: server::Server) -> io::Result<Closing> {
         // what members hold stays theirs, to go on with when collab starts again
         if let Some(control) = &self.project_control {
@@ -256,15 +268,7 @@ impl App {
         let shell_workers = std::mem::take(&mut self.shell_workers);
         let merges = self.merges.take();
         let catalog = self.picker.external_worker.take();
-        let planned = member_steps
-            .iter()
-            .map(|&(step, kind)| (step, Outcome::Members { stopped: processes.iter().filter(|(k, _)| *k == kind).count(), all_stopped: true }))
-            .chain([
-                (Step::Mcp, Outcome::Mcp { shell_signals: shells.len(), stopped: true }),
-                // Allow three digits for an ordinary database close.
-                (Step::Database, Outcome::Database(Duration::from_millis(999))),
-            ]);
-        let log_size = LogSize::new(planned, self.close_summary().usage);
+        let stopping = processes.len();
         let side_runs = std::mem::take(&mut self.commands.side_runs);
         let ask_writer = self.ask_log.close();
         if self.restart && !self.input.is_empty() {
@@ -350,7 +354,7 @@ impl App {
                 let _ = events.send(Ev::Redraw);
             }
         })?;
-        Ok(Closing { phase, members, steps, log_size, outcomes, result, worker: std::cell::RefCell::new(Some(handle)) })
+        Ok(Closing { phase, members, steps, stopping, outcomes, result, worker: std::cell::RefCell::new(Some(handle)) })
     }
 }
 

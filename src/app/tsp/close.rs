@@ -16,10 +16,15 @@
 
 use super::*;
 use crate::app::{
-    close_screen::{Dissolve, FORCE_HINT, LogSize, Progress},
+    close_screen::{CLOSED, CLOSING, Dissolve, FORCE_HINT, PROBLEM_TITLE, Problem, QUESTION, UNFINISHED_HINT},
     startup::Closing,
 };
 use tern_sdk::{Surface, wire::Event};
+use web_screen::{StartDialog, StartNotice, StartScreen};
+
+/// The way out of the close question: it has the focus, not the action
+/// that ends every turn.
+pub(super) const CANCEL_ID: &str = "layer.close.setup.step.actions.tail.back";
 
 /// The confirmation's keys, drawn on its buttons.
 const BACK: KeyEvent = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
@@ -47,54 +52,43 @@ fn body(logo: Option<&String>, title: &str) -> ui::Col<Msg> {
 }
 
 impl App {
-    pub(super) fn close_prompt(&self) -> View<Msg> {
+    /// The window over the session that asks before the close.
+    pub(super) fn close_question(&self, web: bool) -> Node<Msg> {
         let summary = self.close_summary();
-        let prompt = ui::col()
-            .key("prompt")
-            .role("collab.brand.body")
-            .gap(ui::Gap::Sm)
-            .prop("align", "center")
-            .child(ui::text(summary.working_line()).key("working"))
-            .children(summary.usage.into_iter().enumerate().map(|(i, line)| ui::text(line).key(format!("usage{i}"))))
-            .child(
-                buttons_row("actions")
-                    .role("collab.setup.actions")
-                    .child(keyed("Back", BACK).key("back").on_click(Msg::ExitDecision(false)))
-                    // closing stops every member's turn, which no key takes back
-                    .child(keyed("Close", CLOSE).key("confirm").variant(ui::ButtonVariant::Danger).on_click(Msg::ExitDecision(true))),
-            );
-        let card = body(self.surface.logo.as_ref(), "Close Collab?").child(prompt);
+        let parts = StartDialog {
+            title: QUESTION,
+            context: Some(ui::text(summary.working_line()).key("working").into()),
+            notice: None,
+            content: summary.usage.into_iter().enumerate().map(|(i, line)| ui::text(line).key(format!("usage{i}")).into()).collect(),
+            main: Some(keyed("Close Collab", CLOSE).key("confirm").on_click(Msg::ExitDecision(true))),
+            danger: true,
+            secondary: Vec::new(),
+            exit: keyed("Cancel", BACK).key("back").on_click(Msg::ExitDecision(false)),
+            foot: None,
+            wide: false,
+        };
+        StartScreen::overlay("close", parts, Msg::ExitDecision(false), web)
+    }
+
+    /// The close as it runs. Only Tern takes `force`'s key: the page has no
+    /// session by then.
+    pub(super) fn closing_view(&self, logo: Option<&String>, step: String, force: bool) -> View<Msg> {
+        let mut card = body(logo, CLOSING).child(ui::text(step).key("step").role("collab.close.pending"));
+        if force {
+            card = card.child(ui::text(FORCE_HINT.join("  ")).key("force").role("collab.close.hint")).child(ui::text(UNFINISHED_HINT).key("unfinished"));
+        }
         View::new().main(ui::col().child(card))
     }
 
-    pub(super) fn close_log_view(
-        &self,
-        logo: Option<&String>,
-        title: &str,
-        progress: &Progress,
-        visible: Option<usize>,
-        done: bool,
-        size: &LogSize,
-    ) -> View<Msg> {
-        let mut log = ui::col().key("lines").role("collab.close.lines").gap(ui::Gap::Sm);
-        if let Some(visible) = visible {
-            log = log.children(progress.lines(visible).enumerate().map(|(i, (line, pending))| {
-                let row = ui::text(line).key(format!("step{i}"));
-                if pending { row.role("collab.close.pending") } else { row }
-            }));
-        }
-        if done {
-            log = log.children(self.close_summary().usage.into_iter().enumerate().map(|(i, line)| ui::text(line).key(format!("usage{i}"))));
-        } else {
-            log = log.child(ui::text(FORCE_HINT).key("force").role("collab.close.hint"));
-        }
-        let card = body(logo, title)
-            .child(ui::col().key("log").role("collab.close.log").child(ui::text(size.text.as_str()).key("sizing").role("collab.close.sizing")).child(log));
+    pub(super) fn closed_view(&self, logo: Option<&String>, problem: Option<&Problem>, usage: Vec<String>) -> View<Msg> {
+        let card = match problem {
+            Some(problem) => body(logo, PROBLEM_TITLE).child(
+                StartScreen::notice(StartNotice { title: problem.title, next: problem.next, detail: Some(&problem.detail) })
+                    .child(ui::text(problem.log.as_str()).key("log").role("collab.setup.notice.detail")),
+            ),
+            None => body(logo, CLOSED).children(usage.into_iter().enumerate().map(|(i, line)| ui::text(line).key(format!("usage{i}")))),
+        };
         View::new().main(ui::col().child(card))
-    }
-
-    pub(super) fn browser_close_view(&self, logo: Option<&String>, title: &str) -> View<Msg> {
-        View::new().main(ui::col().child(body(logo, title)))
     }
 
     pub(super) fn close_tern(
@@ -124,15 +118,15 @@ impl App {
                 closing.update(&mut progress);
                 if result.is_some() {
                     progress.finish();
+                    self.close_screen.steps.clone_from(&progress.steps);
                 }
             }
             let frame = animate.then(|| progress.frame(start.elapsed(), result.is_some()));
             let mask = frame.as_ref().map_or(0, |f| f.lit);
             let completed = result.as_ref().filter(|_| mask == 0);
             let done = completed.is_some();
-            let line = completed.map_or("Closing Collab…", |r| progress.result_title(r));
-            let visible = if done { progress.len() } else { frame.as_ref().map_or(0, |f| f.visible) };
-            if shown != Some((mask, line, visible)) {
+            let visible = frame.as_ref().map_or_else(|| progress.ended(), |f| f.visible);
+            if shown != Some((mask, done, visible)) {
                 let render = (|| {
                     if shown.is_none_or(|(old, _, _)| old != mask) {
                         logo = match mask {
@@ -141,16 +135,27 @@ impl App {
                             _ => Some(s.blob(logo_frame(mask), Some("image/svg+xml"))?),
                         };
                     }
-                    s.render(sf, self.close_log_view(logo.as_ref(), line, &progress, (animate || done).then_some(visible), done, &closing.log_size))
+                    let view = match completed {
+                        Some(result) => {
+                            let problem = Problem::of(&progress.steps, result, &self.paths.data);
+                            // A problem stays to be read, under the whole mark.
+                            if problem.is_some() {
+                                logo.clone_from(&self.surface.logo);
+                            }
+                            self.closed_view(logo.as_ref(), problem.as_ref(), self.close_summary().usage)
+                        }
+                        None => self.closing_view(logo.as_ref(), progress.step_line(visible, closing.stopping), true),
+                    };
+                    s.render(sf, view)
                 })();
                 if let Err(e) = render {
                     if super::frames::is_gone(&e) {
                         self.restart = false;
-                        return result.unwrap_or_else(|| closing.wait());
+                        return result.unwrap_or_else(|| self.wait_closed(closing));
                     }
-                    return result.unwrap_or_else(|| closing.wait()).and(Err(io::Error::other(e)));
+                    return result.unwrap_or_else(|| self.wait_closed(closing)).and(Err(io::Error::other(e)));
                 }
-                shown = Some((mask, line, visible));
+                shown = Some((mask, done, visible));
             }
             if done {
                 // /quit and /exit also set quit, but do not animate a
@@ -177,14 +182,14 @@ impl App {
                 }
                 Ok(Some(Input::Event(Event::Gone(_)))) if !s.is_open(sf) => {
                     self.restart = false;
-                    return result.unwrap_or_else(|| closing.wait());
+                    return result.unwrap_or_else(|| self.wait_closed(closing));
                 }
                 Ok(Some(Input::Event(Event::Error(error)))) => log_terminal_error(&error),
                 Err(tern_sdk::Error::InputClosed) => {
                     self.restart = false;
-                    return result.unwrap_or_else(|| closing.wait());
+                    return result.unwrap_or_else(|| self.wait_closed(closing));
                 }
-                Err(e) => return result.unwrap_or_else(|| closing.wait()).and(Err(io::Error::other(e))),
+                Err(e) => return result.unwrap_or_else(|| self.wait_closed(closing)).and(Err(io::Error::other(e))),
                 _ => {}
             }
         }
@@ -257,9 +262,25 @@ mod tests {
         app.key(ctrl_d);
         let prompt = view(&app);
         assert!(prompt.contains("Close Collab?") && prompt.contains("1 member is working."), "{prompt}");
-        assert!(prompt.contains(r#""role":"collab.brand.body""#), "{prompt}");
+        // a window over the session, not a page in its place
+        let regions = app.view().regions().map(|region| region.map(Node::to_json));
+        let [Some(_), Some(dock), Some(layer), ..] = regions else { panic!("the session went away") };
+        let node = layer["c"].as_array().unwrap().last().unwrap();
+        assert_eq!(node["p"]["role"], "collab.setup.dialog.overlay");
+        assert!(!dock.to_string().contains(r#""k":"editor""#), "the composer takes no key under it: {dock}");
+        // the way out has the focus, so Enter does not end the turns
+        let (mut at, mut path) = (node, "layer.close".to_owned());
+        for key in ["setup", "step", "actions", "tail", "back"] {
+            at = at["c"].as_array().unwrap().iter().find(|child| child["p"]["key"] == key).unwrap();
+            path = format!("{path}.{key}");
+        }
+        assert_eq!((path.as_str(), &at["p"]["text"]), (CANCEL_ID, &serde_json::json!("Cancel")));
+        assert_eq!(app.window_field(), Some(CANCEL_ID));
+        app.key(KeyEvent::from(KeyCode::Enter));
+        assert!(app.close_screen.confirming && !app.quit);
         // the keys are in the buttons, not said again under them
-        assert!(prompt.contains(r#""keys":["esc"]"#) && prompt.contains(r#""keys":["ctrl","D"]"#) && !prompt.contains("Esc: back"), "{prompt}");
+        assert!(prompt.contains(r#""keys":["esc"]"#) && prompt.contains(r#""keys":["ctrl","D"]"#), "{prompt}");
+        assert_eq!(prompt.matches(r#""variant":"danger""#).count(), 1, "{prompt}");
         // and each does what its button does
         app.key(BACK);
         assert!(!app.close_screen.confirming && !app.quit);
@@ -303,26 +324,13 @@ mod tests {
     #[test]
     #[ignore]
     fn close_screen_cost() {
-        use crate::app::close_screen::{Outcome, Step};
-        use crate::tui::close_terminal::draw;
+        use crate::app::close_screen::Progress;
+        use crate::tui::close_terminal::{closing_lines, draw};
         use std::sync::atomic::Ordering::Relaxed;
 
-        let mut app = App::offline(&["alice", "bob"]);
-        app.agents[0].init = Some(crate::runtime::member::Init { key_source: "none".into(), ..Default::default() });
-        app.agents[0].login = crate::store::Paid::Plan;
-        app.agents[1].harness = crate::harness::Kind::OpenAi;
-        app.sign_stamp.2 = true;
-        app.limits.extend([
-            crate::runtime::member::Limit { name: "seven_day".into(), used: 0.9, resets: 0, status: String::new() },
-            crate::runtime::member::Limit { name: "seven_day_overage_included".into(), used: 0.36, resets: 0, status: String::new() },
-            crate::runtime::member::Limit { name: "openai_five_hour".into(), used: 0.4, resets: 0, status: String::new() },
-        ]);
-        let mut progress = Progress::default();
-        progress.set(Step::Claude, Outcome::Members { stopped: 2, all_stopped: true });
-        progress.set(Step::OpenAi, Outcome::Members { stopped: 1, all_stopped: true });
-        progress.set(Step::Mcp, Outcome::Mcp { shell_signals: 17, stopped: true });
-        progress.set(Step::Database, Outcome::Database(Duration::from_millis(999)));
-        let size = LogSize::new(progress.steps.iter().filter_map(|&(step, outcome)| outcome.map(|outcome| (step, outcome))), app.close_summary().usage);
+        // A frame while the close runs: the logo loses one circle in each.
+        let app = App::offline(&["alice", "bob"]);
+        let progress = Progress::default();
         let frames: u32 = std::env::var("FRAMES").ok().and_then(|s| s.parse().ok()).unwrap_or(3_000);
         let what = std::env::var("WHAT").unwrap_or_else(|_| "terminal".into());
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
@@ -330,11 +338,10 @@ mod tests {
             return;
         }
         let mut frame = || {
-            const TITLE: &str = "Collab closed.";
             if what == "tern" {
-                std::hint::black_box(app.close_log_view(None, TITLE, &progress, Some(4), true, &size));
+                std::hint::black_box(app.closing_view(None, progress.step_line(2, 2), true));
             } else {
-                term.draw(|f| draw(f, progress.terminal_lines(4, TITLE, Some(app.close_summary().usage), false), 0, Some(size.cells))).unwrap();
+                term.draw(|f| draw(f, closing_lines(progress.step_line(2, 2), true), Dissolve::ALL)).unwrap();
             }
         };
         frame();

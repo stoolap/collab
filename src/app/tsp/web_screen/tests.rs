@@ -1960,7 +1960,7 @@ fn a_view_with_a_field_has_the_number_and_tern_gets_none() {
     ask_password(&mut app);
     both(&app, "the password question");
     app.close_screen.confirming = true;
-    assert!(web(&app).iter().flatten().all(|region| !field(region)), "the closing question has no dock and no field");
+    assert!(web(&app).iter().flatten().all(|region| !field(region)), "the closing question has no field, also not in the dock under it");
 }
 
 fn ask_password(app: &mut App) {
