@@ -894,8 +894,11 @@ fn a_start_without_a_terminal_goes_on_or_says_what_the_person_does() {
         assert_eq!(made, [""; 0]);
     };
     ends(&["up"], "collab: This group has no provider yet. Start Collab in a terminal to choose one.");
-    // Its input does not count, as only `web serve` has a stage.
-    asks(&["up"], [false, true]);
+    // Its input does not count, as only `web serve` has a stage. crossterm
+    // then reads `/dev/tty`, which macOS cannot wait on.
+    if !cfg!(target_os = "macos") {
+        asks(&["up"], [false, true]);
+    }
     ends(&web, "has no git commit yet. Start Collab in a terminal to choose how to go on.");
     asks(&web, [true, true]);
     git(&["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--no-gpg-sign", "--allow-empty", "-qm", "base"]);

@@ -291,14 +291,14 @@ fn web_state(socket: ipc::Stream) -> Option<WebState> {
 /// or when `desktop` is closed.
 fn owns(paths: &Paths, port: u16, desktop: &UnixStream, end: Instant) -> Option<bool> {
     let mut socket = ipc::connect_now(&paths.sock).ok()?;
+    // For the answer, which the group writes at once. macOS refuses it after the group closed its side.
+    socket.set_read_timeout(Some(GROUPS_WAIT)).ok()?;
     shim::send(&mut socket, &paths::person(), "web", "", "").ok()?;
     while poll(&socket, libc::POLLIN, OWNER_RETRY) == 0 {
         if closed(desktop) || Instant::now() >= end {
             return None;
         }
     }
-    // The group writes its answer at once.
-    socket.set_read_timeout(Some(GROUPS_WAIT)).ok()?;
     let state: WebState = serde_json::from_str(&shim::read_answer(socket).ok()?).ok()?;
     Some(state.web && state.port.is_none_or(|own| own == Some(port)))
 }
