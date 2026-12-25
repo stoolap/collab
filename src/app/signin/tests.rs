@@ -142,6 +142,56 @@ fn the_return_field_opens_by_choice_by_paste_or_after_a_known_failure() {
     assert!(remote.shows_field() && !web(&remote).contains(UNOPENED));
 }
 
+#[test]
+fn r_opens_the_return_field_after_an_unrelated_key_and_types_in_the_open_field() {
+    let mut window = Window::first_member(Provider::Codex, false);
+    fixture(&mut window, "browser-wait");
+    assert_eq!(window.key(KeyCode::Char('x').into()), None);
+    assert!(window.input.is_empty());
+    assert_eq!(window.key(KeyCode::Char('h').into()), None);
+    assert!(!window.shows_field());
+    let action = window.key(KeyCode::Char('R').into()).unwrap();
+    assert_eq!(action, Action::OtherComputer);
+    window.act(action);
+    assert!(window.shows_field() && window.input.is_empty());
+    assert_eq!(window.key(KeyCode::Char('R').into()), None);
+    assert_eq!(window.input, "R");
+}
+
+#[test]
+fn a_folded_return_field_opens_only_when_the_split_paste_is_recognized() {
+    let mut window = Window::first_member(Provider::Codex, false);
+    fixture(&mut window, "browser-wait");
+    window.paste("http://example.test/auth/callback?code=unrelated".into());
+    assert!(window.input.is_empty() && !window.shows_field());
+    window.paste("http://127.0.0.1:1455/auth/".into());
+    assert!(!window.shows_field());
+    window.paste("callback?code=fixture-secret&state=s".into());
+    assert!(window.shows_field());
+    assert_eq!(window.input, "http://127.0.0.1:1455/auth/callback?code=fixture-secret&state=s");
+    let tree = window.tern(&[], |_| (), true).to_json().to_string();
+    assert!(tree.contains("callback?••••••••") && !tree.contains("fixture-secret") && !tree.contains("&state=s"));
+}
+
+#[test]
+fn editing_during_a_key_check_keeps_the_original_key_for_a_transient_retry() {
+    let (mut app, _replies) = waiting();
+    let (_, output, _) = attach(&mut app);
+    let window = &mut app.sign_in.as_mut().unwrap().window;
+    window.api_key = true;
+    window.paste("fixture-original-key".into());
+    window.submitted = true;
+    window.key(KeyCode::Backspace.into());
+    window.key(KeyCode::Char('x').into());
+    window.paste("fixture-replacement".into());
+    output.send(Event::End(Err(refusal("Too many requests", "Try again.", "API key check", 429, "rate_limit_exceeded", Retry::TryAgain)))).unwrap();
+    assert!(window.poll().is_none());
+    assert!(window.can_save_key());
+    assert_eq!(window.key_button(), "Try again");
+    assert_eq!(window.input, "fixture-original-key");
+    assert!(!window.tern(&[], |_| (), true).to_json().to_string().contains("fixture-original-key"));
+}
+
 pub(in crate::app) fn record_start(session: &mut tern_sdk::Session<Msg>, scene: &str) -> ratatui::buffer::Buffer {
     let mut window = Window::first_member(Provider::Codex, false);
     fixture(&mut window, scene);

@@ -63,6 +63,24 @@ pub(crate) struct PastedAddress<'a> {
 }
 
 impl<'a> PastedAddress<'a> {
+    /// A prefix that might become a loopback callback as more input arrives.
+    pub(crate) fn callback_prefix(text: &str) -> bool {
+        let text = unwrapped(text).trim_start_matches(['"', '\'', '<']).trim_start();
+        let bare = text.strip_prefix("http://").or_else(|| text.strip_prefix("https://"));
+        if bare.is_none() && ["http://", "https://"].iter().any(|scheme| scheme.starts_with(text)) {
+            return true;
+        }
+        let text = bare.unwrap_or(text);
+        ["127.0.0.1:", "localhost:"].iter().any(|host| {
+            if host.starts_with(text) {
+                return true;
+            }
+            let Some(rest) = text.strip_prefix(host) else { return false };
+            let (port, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+            !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit()) && port.parse::<u16>().is_ok() && CALLBACK.starts_with(path)
+        })
+    }
+
     /// Recognize a return address even before its query has finished arriving.
     pub(crate) fn callback_start(text: &'a str) -> Option<Self> {
         let start = unwrapped(text).split('?').next().unwrap_or_default();

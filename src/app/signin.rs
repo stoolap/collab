@@ -267,6 +267,7 @@ impl Window {
         if self.address.is_some() && !self.submitted && !address.is_empty() {
             let callback = PastedAddress::callback_start(&address).is_some();
             if !self.return_field() && !callback {
+                self.waiting_input(&address, false);
                 return;
             }
             self.other_computer = true;
@@ -286,18 +287,37 @@ impl Window {
         }
     }
 
+    /// Keep only a possible callback prefix while the address field is folded.
+    fn waiting_input(&mut self, text: &str, typed: bool) {
+        let prefix = |text: &str| PastedAddress::callback_prefix(text) || (typed && "/stop".starts_with(text));
+        if self.input.len() + text.len() <= MAX_ADDRESS {
+            self.input.push_str(text);
+            if PastedAddress::callback_start(&self.input).is_some() {
+                self.other_computer = true;
+                self.invalid = None;
+                self.revision += 1;
+                return;
+            }
+            if prefix(&self.input) {
+                return;
+            }
+        }
+        self.input.clear();
+        if text.len() <= MAX_ADDRESS && prefix(text) {
+            self.input.push_str(text);
+        }
+    }
+
     pub(super) fn key(&mut self, key: KeyEvent) -> Option<Action> {
         match key.code {
             KeyCode::Esc => Some(Action::Cancel),
             KeyCode::Char('k') if !self.api_key && self.worker.is_none() && key.modifiers == KeyModifiers::CONTROL => Some(Action::ApiKey),
             KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => Some(Action::Copy),
             KeyCode::Char('o') if key.modifiers.contains(KeyModifiers::CONTROL) => Some(Action::Open),
-            KeyCode::Char('r' | 'R') if self.address.is_some() && !self.return_field() && self.input.is_empty() && typed(key.modifiers) => {
-                Some(Action::OtherComputer)
-            }
+            KeyCode::Char('r' | 'R') if self.address.is_some() && !self.return_field() && typed(key.modifiers) => Some(Action::OtherComputer),
             KeyCode::Enter if self.worker.is_none() && !self.api_key => self.begin_button().map(|(_, action)| action),
             KeyCode::Enter => Some(Action::Submit),
-            KeyCode::Backspace => {
+            KeyCode::Backspace if !self.submitted => {
                 if self.input.pop().is_some() {
                     if self.api_key && self.failure.as_ref().map(ErrorText::as_str) == Some(API_TOO_LONG) {
                         self.failure = None;
@@ -307,16 +327,17 @@ impl Window {
                 None
             }
             KeyCode::Char(c) if (self.api_key || self.address.is_some()) && !self.submitted && typed(key.modifiers) => {
+                if !self.shows_field() {
+                    // Without bracketed paste the terminal sends the address as keys.
+                    self.waiting_input(c.encode_utf8(&mut [0; 4]), true);
+                    return None;
+                }
                 if self.input.len() + c.len_utf8() <= MAX_ADDRESS {
                     if self.api_key && self.input.is_empty() && self.failure.as_ref().map(ErrorText::as_str) == Some(API_TOO_LONG) {
                         self.failure = None;
                     }
                     self.input.push(c);
-                    // A terminal without bracketed paste can send the address as keys.
-                    if !self.shows_field() && matches!(c, 'k' | '/' | '?') && PastedAddress::callback_start(&self.input).is_some() {
-                        self.other_computer = true;
-                    }
-                    self.revision += u64::from(self.shows_field());
+                    self.revision += 1;
                 } else if self.api_key && self.failure.as_ref().map(ErrorText::as_str) != Some(API_TOO_LONG) {
                     self.failure = Some(API_TOO_LONG.into());
                     self.revision += 1;
