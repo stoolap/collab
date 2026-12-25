@@ -18,6 +18,8 @@ mod file_menu_cases;
 mod placement_cases;
 #[path = "process_cases.rs"]
 mod process_cases;
+#[path = "reconnect_cases.rs"]
+mod reconnect_cases;
 #[path = "round_trip_tests.rs"]
 mod round_trip_tests;
 #[path = "ssh_cases.rs"]

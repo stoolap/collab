@@ -47,9 +47,13 @@ pub struct RestartState {
     credential: Option<Credential>,
 }
 
-#[cfg(test)]
 impl RestartState {
+    pub fn port(&self) -> io::Result<u16> {
+        Ok(self.listener.local_addr()?.port())
+    }
+
     /// A handoff of `listener` with no credential, as a restart recovers it.
+    #[cfg(test)]
     pub(crate) fn holding(listener: TcpListener) -> Self {
         Self { listener, credential: None }
     }

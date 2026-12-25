@@ -5,7 +5,7 @@
 //! group's place when ssh ends, and its button is a navigation that this
 //! module reads and refuses.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
@@ -17,7 +17,7 @@ use tauri::{AppHandle, Manager, Url, Webview};
 
 use crate::address::saved::readable;
 use crate::projects::Projects;
-use crate::ssh::{Attempt, Code, Connection, Failure, Group, Host, Hosts, Prompt};
+use crate::ssh::{Attempt, Code, Connection, Failure, Group, Groups, Host, Hosts, Prompt};
 use crate::{address, tabs, transport, unsaved};
 
 pub(crate) mod saved;
@@ -76,10 +76,13 @@ pub(crate) enum Step {
         question: u64,
         text: String,
     },
+    /// The person picks one: none was wanted, or the wanted one is not there or has another window.
     Groups {
         groups: Vec<Row>,
         more: u64,
     },
+    /// The wanted group is there.
+    Opening,
     Opened,
     /// `text` is the app's own and marks code with backticks. `detail` comes from ssh, the host or the system.
     Failed {
@@ -108,11 +111,20 @@ pub(crate) enum Answer {
 struct Dialog {
     number: u64,
     host: Host,
+    /// The folder of the group that it is for, if the person named one.
+    folder: Option<String>,
     attempt: Arc<Attempt>,
     steps: Channel<Step>,
     questions: HashMap<u64, Prompt>,
     asked: u64,
+    /// It is there while the person picks a group.
     connection: Option<(Connection, Vec<Group>)>,
+}
+
+impl Dialog {
+    fn is_for(&self, place: &Place) -> bool {
+        self.host.as_str() == place.host && self.folder.as_ref() == Some(&place.folder)
+    }
 }
 
 struct Shown {
@@ -135,8 +147,9 @@ struct Inner {
     windows: HashMap<String, Shown>,
     /// The last title of each window without its state. A page can name its project before its window is in `windows`.
     titles: HashMap<String, String>,
-    /// The group that the start page connects to next.
-    again: Option<Place>,
+    /// The groups that wait for a `Reconnect`, in the order of the presses. The start page connects to one at
+    /// a time, because ssh can ask for the password. They are only there while the start page is.
+    again: VecDeque<Place>,
 }
 
 #[derive(Default)]
@@ -165,7 +178,10 @@ pub(crate) fn list(app: &AppHandle) -> List {
             RecentPlace { place, waiting }
         })
         .collect();
-    List { places, again: remote.lock().again.take() }
+    // It waits there until its attempt starts, so a second list cannot lose it or start the next one.
+    let inner = remote.lock();
+    let again = if inner.dialog.is_none() { inner.again.front().cloned() } else { None };
+    List { places, again }
 }
 
 pub(crate) fn open_windows(app: &AppHandle) -> Vec<(String, String, &'static str)> {
@@ -199,6 +215,7 @@ pub(crate) fn closed(app: &AppHandle, label: &str) {
         inner.titles.remove(label);
     }
     if app.state::<Projects>().chooser(app).is_none() {
+        remote.lock().again.clear();
         remote.cancel(None);
     }
     if let Some(hosts) = app.try_state::<Hosts>() {
@@ -261,6 +278,33 @@ impl Remote {
     }
 }
 
+/// Shows the page of a group that has its connection, in the place of its lost tab, and closes the list.
+/// While another group waits, the list stays in front and goes on with that one.
+fn arrived(app: &AppHandle, page: &Webview, place: &Place, steps: &Channel<Step>) {
+    let _ = steps.send(Step::Opened);
+    let (page, place) = (page.clone(), place.clone());
+    // `reconnect` runs on the main thread too, so no press comes between the look and the close.
+    let _ = app.run_on_main_thread({
+        let app = app.clone();
+        move || {
+            let remote = app.state::<Remote>();
+            let more = {
+                let inner = remote.lock();
+                inner.dialog.is_some() || !inner.again.is_empty()
+            };
+            let mut closes = remote.lost(&app, &place);
+            if more {
+                tabs::replace(&page, closes.pop());
+                transport::recent_changed(&app);
+            } else {
+                closes.extend(app.state::<Projects>().chooser(&app));
+                tabs::raise_from(&page, (!closes.is_empty()).then(|| closes.remove(0)));
+            }
+            closes.iter().for_each(tabs::close);
+        }
+    });
+}
+
 /// Bring the tab of a connected group to the front. False when there is none.
 #[cfg(any(all(test, target_os = "linux"), target_os = "macos"))]
 pub(crate) fn raise(app: &AppHandle, place: &Place, start: Option<Webview>) -> bool {
@@ -268,41 +312,91 @@ pub(crate) fn raise(app: &AppHandle, place: &Place, start: Option<Webview>) -> b
     page.map(|page| tabs::raise_from(&page, start)).is_some()
 }
 
-/// `folder` names the group of a saved row, whose window can still be open.
+/// `folder` names the group of a saved row, whose window can still be open, or with `again` the one of a lost tab.
 #[tauri::command]
-pub(crate) fn ssh_connect(window: Webview, host: String, folder: Option<String>, attempt: u64, steps: Channel<Step>) -> Result<(), String> {
+pub(crate) fn ssh_connect(window: Webview, host: String, folder: Option<String>, again: bool, attempt: u64, steps: Channel<Step>) -> Result<(), String> {
     transport::recent_page(&window)?;
     let host = Host::parse(&host)?;
     let app = window.app_handle().clone();
     let remote = app.state::<Remote>();
     remote.cancel(None);
-    if let Some(folder) = folder
-        && let Some(open) = remote.window(&app, &Place { host: host.as_str().to_owned(), folder })
+    let place = folder.clone().map(|folder| Place { host: host.as_str().to_owned(), folder });
+    remote.lock().again.retain(|waiting| Some(waiting) != place.as_ref());
+    if let Some(place) = place
+        && let Some(open) = remote.window(&app, &place)
     {
-        let _ = steps.send(Step::Opened);
         // The list closes, so not inside its own command.
-        tabs::later(&app, move |_| tabs::raise_from(&open, Some(window)));
+        tabs::later(&app, move |app| arrived(app, &open, &place, &steps));
         return Ok(());
     }
     let process = app.state::<Hosts>().attempt();
-    let (number, attempt) = (attempt, process.clone());
-    remote.lock().dialog = Some(Dialog { number, host: host.clone(), attempt, steps: steps.clone(), questions: HashMap::new(), asked: 0, connection: None });
+    remote.lock().dialog = Some(Dialog {
+        number: attempt,
+        host: host.clone(),
+        folder: folder.clone(),
+        attempt: process.clone(),
+        steps: steps.clone(),
+        questions: HashMap::new(),
+        asked: 0,
+        connection: None,
+    });
     let ui = app.clone();
     thread::spawn(move || {
-        if let Err(failure) = connect(&ui, number, &host, &process, &steps) {
-            fail(&ui, number, failure.text(host.as_str()));
+        if let Err(text) = connect(&ui, attempt, &host, folder.as_deref(), again, &process, &steps) {
+            fail(&ui, attempt, text);
         }
     });
     Ok(())
 }
 
+/// The groups that wait would fail in the same way, one after the other, and hide this text.
 fn fail(app: &AppHandle, number: u64, text: Option<(String, String)>) {
-    if let (Some(dialog), Some((text, detail))) = (app.state::<Remote>().finish(number), text) {
+    let remote = app.state::<Remote>();
+    if let (Some(dialog), Some((text, detail))) = (remote.finish(number), text) {
+        remote.lock().again.clear();
         let _ = dialog.steps.send(Step::Failed { text, detail });
     }
 }
 
-fn connect(app: &AppHandle, number: u64, host: &Host, attempt: &Arc<Attempt>, steps: &Channel<Step>) -> Result<(), Failure> {
+/// Signs in, and opens the wanted group. Without one, or when another window has it, the person picks from the list.
+fn connect(
+    app: &AppHandle,
+    number: u64,
+    host: &Host,
+    folder: Option<&str>,
+    again: bool,
+    attempt: &Arc<Attempt>,
+    steps: &Channel<Step>,
+) -> Result<(), Option<(String, String)>> {
+    let (connection, groups) = sign_in(app, number, host, folder, attempt, steps).map_err(|failure| failure.text(host.as_str()))?;
+    // After a lost connection the host can still count this app's own window.
+    let wanted = groups.rows.iter().find(|group| Some(group.folder.as_str()) == folder && group.web && (again || !group.connected));
+    if let Some(Group { id, folder, .. }) = wanted {
+        let _ = steps.send(Step::Opening);
+        return open(app, number, connection, id, Place { host: host.as_str().to_owned(), folder: folder.clone() });
+    }
+    let rows = groups.rows.iter().map(|group| Row {
+        id: group.id.clone(),
+        folder: group.folder.clone(),
+        web: group.web,
+        connected: group.connected,
+        why: group.why.clone(),
+    });
+    let step = Step::Groups { groups: rows.collect(), more: groups.more };
+    if app.state::<Remote>().with(number, |dialog| dialog.connection = Some((connection, groups.rows))).is_some() {
+        let _ = steps.send(step);
+    }
+    Ok(())
+}
+
+fn sign_in(
+    app: &AppHandle,
+    number: u64,
+    host: &Host,
+    folder: Option<&str>,
+    attempt: &Arc<Attempt>,
+    steps: &Channel<Step>,
+) -> Result<(Connection, Groups), Failure> {
     let ports = saved::ports(&collab_home()?, host.as_str()).unwrap_or_default();
     let (ui, asks) = (app.clone(), steps.clone());
     let ask = move |prompt: Prompt| {
@@ -323,19 +417,8 @@ fn connect(app: &AppHandle, number: u64, host: &Host, attempt: &Arc<Attempt>, st
         }
     };
     let mut connection = app.state::<Hosts>().connect(host, &ports, attempt, ask)?;
-    let groups = connection.groups()?;
-    let rows = groups.rows.iter().map(|group| Row {
-        id: group.id.clone(),
-        folder: group.folder.clone(),
-        web: group.web,
-        connected: group.connected,
-        why: group.why.clone(),
-    });
-    let step = Step::Groups { groups: rows.collect(), more: groups.more };
-    if app.state::<Remote>().with(number, |dialog| dialog.connection = Some((connection, groups.rows))).is_some() {
-        let _ = steps.send(step);
-    }
-    Ok(())
+    let groups = connection.groups(folder)?;
+    Ok((connection, groups))
 }
 
 #[tauri::command]
@@ -353,7 +436,9 @@ pub(crate) fn ssh_answer(window: Webview, attempt: u64, question: u64, answer: A
 #[tauri::command]
 pub(crate) fn ssh_cancel(window: Webview, attempt: u64) -> Result<(), &'static str> {
     transport::recent_page(&window)?;
-    window.state::<Remote>().cancel(Some(attempt));
+    let remote = window.state::<Remote>();
+    remote.lock().again.clear();
+    remote.cancel(Some(attempt));
     Ok(())
 }
 
@@ -386,15 +471,11 @@ pub(crate) fn ssh_open(window: Webview, attempt: u64, id: String) -> Result<(), 
 }
 
 fn open(app: &AppHandle, number: u64, mut connection: Connection, id: &str, place: Place) -> Result<(), Option<(String, String)>> {
-    let (remote, projects) = (app.state::<Remote>(), app.state::<Projects>());
+    let remote = app.state::<Remote>();
     let detail = |error: String| Some((String::new(), error));
-    let shown = |page: &Webview, dialog: &Dialog| {
-        let _ = dialog.steps.send(Step::Opened);
-        tabs::raise_from(page, projects.chooser(app));
-    };
     if let Some(page) = remote.window(app, &place) {
         if let Some(dialog) = remote.finish(number) {
-            shown(&page, &dialog);
+            arrived(app, &page, &place, &dialog.steps);
         }
         return Ok(());
     }
@@ -409,7 +490,6 @@ fn open(app: &AppHandle, number: u64, mut connection: Connection, id: &str, plac
     };
     pair(&window, &home, &code);
     let (label, port) = (window.label().to_owned(), connection.port());
-    let older = remote.lost(app, &place);
     remote.lock().windows.insert(label.clone(), Shown { place: place.clone(), state: State::Connected });
     let ui = app.clone();
     app.state::<Hosts>().hold(&label.clone(), connection, move || ended(&ui, &label));
@@ -418,8 +498,7 @@ fn open(app: &AppHandle, number: u64, mut connection: Connection, id: &str, plac
         eprintln!("Could not save an SSH host: {error}");
     }
     transport::recent_changed(app);
-    shown(&window, &dialog);
-    older.iter().for_each(tabs::close);
+    arrived(app, &window, &place, &dialog.steps);
     Ok(())
 }
 
@@ -515,10 +594,21 @@ fn ask(app: &AppHandle, label: &str) {
     }
 }
 
-/// The start page does it: ssh can ask for the password again.
+/// The start page does it: ssh can ask for the password again. An attempt that runs goes on, and this group
+/// comes after it. Only a list that waits for a choice gives way.
 fn reconnect(app: &AppHandle, place: Place) {
-    app.state::<Remote>().lock().again = Some(place);
-    tabs::later(app, |app| {
+    tabs::later(app, move |app| {
+        let remote = app.state::<Remote>();
+        let picks = remote.lock().dialog.as_ref().filter(|dialog| dialog.connection.is_some()).map(|dialog| dialog.number);
+        if picks.is_some() {
+            remote.cancel(picks);
+        }
+        {
+            let mut inner = remote.lock();
+            if !inner.again.contains(&place) && !inner.dialog.as_ref().is_some_and(|dialog| dialog.is_for(&place)) {
+                inner.again.push_back(place);
+            }
+        }
         if let Err(error) = app.state::<Projects>().open(app, Ok(None)) {
             eprintln!("Could not open the Collab Projects tab: {error}");
         }

@@ -7,21 +7,21 @@
 
 use std::io::{self, BufRead, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, TcpStream};
+use std::os::fd::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{ChildStdin, Command, Stdio};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU16, Ordering};
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 
 use super::shim;
 use crate::platform::ipc;
 use crate::platform::paths::{self, Paths};
+use crate::text::plain;
 
 const PROTOCOL: u32 = 1;
 const LINE_MAX: u64 = 4 << 10;
@@ -32,6 +32,11 @@ const GROUPS_BYTES: usize = 64 << 10;
 const REQUESTS_MAX: usize = 8;
 /// How long all groups together have to say their state.
 const GROUPS_WAIT: Duration = Duration::from_secs(3);
+/// The same for the one group that the desktop wants back. The desktop waits 20 s for the list.
+const WANTED_WAIT: Duration = Duration::from_secs(15);
+/// How long a group that restarts has to say that a port is still its own.
+const OWNER_WAIT: Duration = Duration::from_secs(20);
+const OWNER_RETRY: Duration = Duration::from_millis(200);
 /// It waits for the end of our process, also by SIGKILL, and then removes
 /// what `listen` made. It removes nothing else.
 const CLEAN_UP: &str = r#"trap '' HUP INT TERM; read -r _; rm -f -- "$1/s"; rmdir -- "$1""#;
@@ -46,6 +51,9 @@ struct Request {
     name: String,
     #[serde(default)]
     id: String,
+    /// The group that `groups` waits longer for and never leaves out for the count.
+    #[serde(default)]
+    folder: Option<String>,
 }
 
 pub fn run() -> io::Result<()> {
@@ -106,13 +114,18 @@ struct Remote {
 struct Relay {
     /// The id of the group that `open` gave a code for.
     picked: Option<String>,
-    /// That group's port, 0 before `open`.
-    port: Arc<AtomicU16>,
+    /// That group and its port, None before `open`.
+    target: Target,
     /// Its end starts `CLEAN_UP`.
     _clean_up: ChildStdin,
 }
 
+type Target = Arc<Mutex<Option<(Arc<Paths>, u16)>>>;
 type Refused = (&'static str, String);
+
+fn lock(target: &Target) -> MutexGuard<'_, Option<(Arc<Paths>, u16)>> {
+    target.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 impl Remote {
     fn answer(&mut self, line: &[u8]) -> Result<Value, Refused> {
@@ -129,21 +142,24 @@ impl Remote {
                 self.relay = Some(relay);
                 Ok(json!({ "proof": proof }))
             }
-            "groups" => self.groups().map_err(|error| ("group", error.to_string())),
+            "groups" => self.groups(request.folder.as_deref()).map_err(|error| ("group", error.to_string())),
             "open" if !is_hex(&request.id, 16) => Err(("request", "This is not a group's id.".into())),
             "open" => self.open(&request.id),
             _ => Err(("request", "Collab does not know this request.".into())),
         }
     }
 
-    /// Reads only: it gives no code and starts no server.
-    fn groups(&mut self) -> io::Result<Value> {
+    /// Reads only: it gives no code and starts no server. `wanted` is a folder as an earlier list gave it.
+    fn groups(&mut self, wanted: Option<&str>) -> io::Result<Value> {
         let mut running: Vec<_> = paths::groups(&paths::collab_home()?)?.into_iter().filter_map(|(root, data)| running(&root, &data)).collect();
-        running.sort_unstable_by(|a, b| a.root.cmp(&b.root));
+        // The desktop keeps the folder of its list without control characters.
+        let is_wanted = |paths: &Paths| wanted.is_some_and(|wanted| plain(&paths.root.to_string_lossy(), usize::MAX) == wanted);
+        running.sort_unstable_by(|a, b| is_wanted(b).cmp(&is_wanted(a)).then_with(|| a.root.cmp(&b.root)));
         let mut more = running.len().saturating_sub(GROUPS_MAX);
         running.truncate(GROUPS_MAX);
+        let wanted = running.first().is_some_and(is_wanted);
 
-        let deadline = Instant::now() + GROUPS_WAIT;
+        let started = Instant::now();
         let mut answers: Vec<_> = running.iter().map(|_| None).collect();
         thread::scope(|scope| {
             let (send, states) = mpsc::channel();
@@ -157,8 +173,12 @@ impl Remote {
                 let _ = thread::Builder::new().name("remote group".into()).spawn_scoped(scope, move || send.send((index, web_state(socket))));
             }
             drop(send);
-            while let Ok((index, state)) = states.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            let mut wait = if wanted { WANTED_WAIT } else { GROUPS_WAIT };
+            while let Ok((index, state)) = states.recv_timeout(wait.saturating_sub(started.elapsed())) {
                 answers[index] = state;
+                if index == 0 {
+                    wait = GROUPS_WAIT;
+                }
             }
             // This ends the threads that still read.
             for wake in &open {
@@ -171,7 +191,7 @@ impl Remote {
         // the line without its groups, with the most digits `more` can have, and its end
         let mut bytes = json!({ "groups": [], "more": more + running.len() }).to_string().len() + 1;
         for (paths, state) in running.into_iter().zip(answers) {
-            let Some(WebState { web, connected, why }) = state else { continue };
+            let Some(WebState { web, connected, why, .. }) = state else { continue };
             let id = format!("{:016x}", paths::project_id(&paths.root));
             let row = json!({ "id": id, "folder": paths.root.to_string_lossy(), "web": web, "connected": connected, "why": why });
             let size = row.to_string().len() + usize::from(!rows.is_empty());
@@ -205,7 +225,7 @@ impl Remote {
             .ok()
             .filter(|pair| pair.port != 0 && pair.code.len() == 6 && pair.code.bytes().all(|b| b.is_ascii_digit()))
             .ok_or_else(|| refused("The group gave no usable pairing code."))?;
-        relay.port.store(pair.port, Ordering::Release);
+        *lock(&relay.target) = Some((Arc::new(paths.clone()), pair.port));
         relay.picked = Some(id.into());
         Ok(json!({ "code": pair.code }))
     }
@@ -235,6 +255,13 @@ struct WebState {
     #[serde(default)]
     connected: bool,
     why: Option<String>,
+    /// Outer None: an older group, which does not say it. Inner None: it serves no page.
+    #[serde(default, deserialize_with = "said")]
+    port: Option<Option<u16>>,
+}
+
+fn said<'de, D: Deserializer<'de>>(value: D) -> Result<Option<Option<u16>>, D::Error> {
+    Option::deserialize(value).map(Some)
 }
 
 fn web_state(socket: ipc::Stream) -> Option<WebState> {
@@ -243,10 +270,39 @@ fn web_state(socket: ipc::Stream) -> Option<WebState> {
         Err(error) if error.kind() == io::ErrorKind::Other => {
             let error = error.to_string();
             let why = if error.starts_with("no command") { "This group runs an older Collab. Restart it on that machine.".into() } else { error };
-            Some(WebState { web: false, connected: false, why: Some(why) })
+            Some(WebState { web: false, connected: false, why: Some(why), port: None })
         }
         Err(_) => None,
     }
+}
+
+/// Whether `port` is still the Web port of this group. None when the group does not say it before `end`,
+/// or when `desktop` is closed.
+fn owns(paths: &Paths, port: u16, desktop: &UnixStream, end: Instant) -> Option<bool> {
+    let mut socket = ipc::connect_now(&paths.sock).ok()?;
+    shim::send(&mut socket, &paths::person(), "web", "", "").ok()?;
+    while poll(&socket, libc::POLLIN, OWNER_RETRY) == 0 {
+        if closed(desktop) || Instant::now() >= end {
+            return None;
+        }
+    }
+    // The group writes its answer at once.
+    socket.set_read_timeout(Some(GROUPS_WAIT)).ok()?;
+    let state: WebState = serde_json::from_str(&shim::read_answer(socket).ok()?).ok()?;
+    Some(state.web && state.port.is_none_or(|own| own == Some(port)))
+}
+
+/// Whether the page left. An end of its writing alone is not one: macOS tells that apart only on the side that writes.
+fn closed(desktop: &UnixStream) -> bool {
+    poll(desktop, libc::POLLOUT, Duration::ZERO) & (libc::POLLHUP | libc::POLLERR) != 0
+}
+
+/// What is ready on `stream` within `wait`; 0 for nothing.
+fn poll(stream: &UnixStream, events: libc::c_short, wait: Duration) -> libc::c_short {
+    let mut fd = libc::pollfd { fd: stream.as_raw_fd(), events, revents: 0 };
+    // SAFETY: `fd` is one entry, and the borrowed stream keeps its descriptor open.
+    let ready = unsafe { libc::poll(&mut fd, 1, wait.as_millis() as _) };
+    if ready > 0 { fd.revents } else { 0 }
 }
 
 /// Listens on `/tmp/collab-NAME/s`, in a new folder of the user alone. The
@@ -260,10 +316,10 @@ fn listen(name: &str) -> io::Result<(Relay, String)> {
     paths::make_private_dir(&folder, false)?;
     let clean_up = clean_up(&folder).inspect_err(|_| _ = std::fs::remove_dir(&folder))?;
     let listener = UnixListener::bind(folder.join("s"))?;
-    let port = Arc::new(AtomicU16::new(0));
-    let (picked, value) = (port.clone(), proof.clone());
+    let target = Target::default();
+    let (picked, value) = (target.clone(), proof.clone());
     thread::Builder::new().name("remote relay".into()).spawn(move || accept(&listener, &value, &picked))?;
-    Ok((Relay { picked: None, port, _clean_up: clean_up }, proof))
+    Ok((Relay { picked: None, target, _clean_up: clean_up }, proof))
 }
 
 fn clean_up(folder: &Path) -> io::Result<ChildStdin> {
@@ -274,7 +330,7 @@ fn clean_up(folder: &Path) -> io::Result<ChildStdin> {
     command.spawn()?.stdin.take().ok_or_else(|| io::Error::other("The clean-up process has no input."))
 }
 
-fn accept(listener: &UnixListener, proof: &str, port: &AtomicU16) {
+fn accept(listener: &UnixListener, proof: &str, target: &Target) {
     let mut proof = Some(proof);
     for stream in listener.incoming() {
         // Without a free descriptor, accept fails at once each time.
@@ -286,27 +342,55 @@ fn accept(listener: &UnixListener, proof: &str, port: &AtomicU16) {
             let _ = stream.write_all(proof.as_bytes());
             continue;
         }
-        let port = port.load(Ordering::Acquire);
-        if port != 0 {
+        let target = lock(target).clone();
+        if let Some((paths, port)) = target {
             // A failed start closes the connection, and the page connects again.
-            let _ = thread::Builder::new().name("remote connection".into()).spawn(move || connect(&stream, port));
+            let _ = thread::Builder::new().name("remote connection".into()).spawn(move || {
+                let group = TcpStream::connect((Ipv4Addr::LOCALHOST, port));
+                match still_there(&paths, port, &stream, group.is_ok()) {
+                    Some(true) => connect(&stream, &group?),
+                    // The end of this process ends ssh, and the desktop then offers `Reconnect`.
+                    Some(false) => std::process::exit(0),
+                    None => Ok(()),
+                }
+            });
         }
     }
 }
 
-fn connect(desktop: &UnixStream, port: u16) -> io::Result<()> {
-    let group = TcpStream::connect((Ipv4Addr::LOCALHOST, port))?;
+/// Whether the group still has `port`, or None when nobody needs to know. It is asked after the
+/// connection is made and before a byte goes through it: another group or program can have the
+/// port by now. A group that starts again on another port has no key of the page any more, so the
+/// connection does not follow it. `listens`: something has the port, so a group that does not
+/// answer yet gets time to restart.
+fn still_there(paths: &Paths, port: u16, desktop: &UnixStream, listens: bool) -> Option<bool> {
+    let end = Instant::now() + if listens { OWNER_WAIT } else { GROUPS_WAIT };
+    loop {
+        if let Some(own) = owns(paths, port, desktop, end) {
+            return Some(own);
+        }
+        if !listens || closed(desktop) {
+            return None;
+        }
+        if Instant::now() >= end {
+            return Some(false);
+        }
+        thread::sleep(OWNER_RETRY);
+    }
+}
+
+fn connect(desktop: &UnixStream, group: &TcpStream) -> io::Result<()> {
     group.set_nodelay(true)?;
     let close = || {
         let _ = desktop.shutdown(Shutdown::Both);
         let _ = group.shutdown(Shutdown::Both);
     };
     thread::scope(|scope| {
-        thread::Builder::new().name("remote connection".into()).spawn_scoped(scope, || match shim::relay(&mut &*desktop, &mut &group) {
+        thread::Builder::new().name("remote connection".into()).spawn_scoped(scope, || match shim::relay(&mut &*desktop, &mut &*group) {
             Ok(()) => _ = group.shutdown(Shutdown::Write),
             Err(_) => close(),
         })?;
-        match shim::relay(&mut &group, &mut &*desktop) {
+        match shim::relay(&mut &*group, &mut &*desktop) {
             Ok(()) => _ = desktop.shutdown(Shutdown::Write),
             Err(_) => close(),
         }
@@ -351,7 +435,7 @@ fn relay_cost() {
         ask(stream);
     } else {
         let (desktop, far) = UnixStream::pair().unwrap();
-        let relay = thread::spawn(move || connect(&far, port).unwrap());
+        let relay = thread::spawn(move || connect(&far, &TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap()).unwrap());
         ask(desktop);
         relay.join().unwrap();
     }

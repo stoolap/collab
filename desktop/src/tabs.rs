@@ -313,6 +313,26 @@ pub(crate) fn raise_from(page: &Webview, from: Option<Webview>) {
     });
 }
 
+/// Put a new page in the row in the place of the tab `old`, which closes, or at the end. It comes to the front only
+/// when `old` was there or no page is.
+pub(crate) fn replace(page: &Webview, old: Option<Webview>) {
+    on_main(page, move |page| {
+        let app = page.app_handle();
+        let place = old.as_ref().map(Webview::label);
+        if !app.state::<Tabs>().state().put(page.label(), place) {
+            return;
+        }
+        let front = app.state::<Tabs>().state().front.clone();
+        if front.is_none() || front.as_deref() == place {
+            select(page);
+        }
+        if let Some(old) = &old {
+            close(old);
+        }
+        draw(app);
+    });
+}
+
 /// Take a page out of the row. Its project keeps running, and its page lives on without updates.
 pub(crate) fn hide(page: &Webview) {
     on_main(page, |page| {

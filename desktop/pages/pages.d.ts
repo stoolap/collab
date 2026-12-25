@@ -14,7 +14,7 @@ type SshPlace = { host: string; folder: string };
 type SshGroup = { id: string; folder: string; web: boolean; connected: boolean; why: string | null };
 type SshQuestion = { step: "secret" | "host_key" | "confirm"; question: number; text: string };
 type SshGroups = { step: "groups"; groups: SshGroup[]; more: number };
-type SshStep = SshQuestion | SshGroups | { step: "opened" } | { step: "failed"; text: string; detail: string };
+type SshStep = SshQuestion | SshGroups | { step: "opening" } | { step: "opened" } | { step: "failed"; text: string; detail: string };
 type CliAction = "undo" | "set_up";
 type CliCard = { key: string | null; title: string; lines: string[]; code: string | null; detail: string | null; action: CliAction | null };
 type UpdateAction = "check" | "install" | "cancel" | "close" | "relaunch";
@@ -68,7 +68,7 @@ type NativeArgs = {
   address_cancel: { attempt: number };
   address_remove: { address: string };
   // src/remote.rs
-  ssh_connect: { host: string; folder: string | undefined; attempt: number; steps: string };
+  ssh_connect: { host: string; folder: string | undefined; again: boolean; attempt: number; steps: string };
   ssh_cancel: { attempt: number };
   ssh_open: { attempt: number; id: string };
   ssh_answer: { attempt: number; question: number; answer: string | boolean };

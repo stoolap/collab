@@ -468,9 +468,11 @@ addressForm.addEventListener("submit", async event => {
 });
 // One attempt to connect: its number as above, the host, the saved group it
 // is for, and the questions of ssh that wait for an answer.
-/** @typedef {{ attempt: number, host: string, folder: string | undefined, again: boolean, questions: SshQuestion[] }} SshAttempt */
+/** @typedef {{ attempt: number, host: string, folder: string | undefined, again: boolean, picked: boolean, questions: SshQuestion[] }} SshAttempt */
 /** @type {SshAttempt | undefined} */
 let ssh;
+/** The attempt that failed: the next one to the same host is for the same group. @type {SshAttempt | undefined} */
+let failedSsh;
 /** @typedef {"host" | "busy" | "opening" | "groups" | SshQuestion["step"]} SshDialogStep */
 /** @type {Record<SshDialogStep, { title: () => string, detail?: string, next?: string, focus?: HTMLElement, place?: () => string | undefined }>} */
 const sshSteps = {
@@ -545,6 +547,8 @@ function groupItem({ id, folder, web, connected, why }) {
 /** @param {string} id @param {string} folder */
 function openGroup(id, folder) {
   if (!ssh) return;
+  // Picked by hand, so a failure leads back to the whole list.
+  ssh.picked = true;
   ssh.folder = folder;
   showSsh("opening");
   const { attempt } = ssh;
@@ -553,13 +557,13 @@ function openGroup(id, folder) {
 
 /** @param {SshGroups} result */
 function showGroups({ groups, more }) {
-  const wanted = groups.find(group => group.folder === ssh?.folder && group.web);
-  // After a lost connection the host can still count this app's own window.
-  if (wanted && (ssh?.again || !wanted.connected)) return openGroup(wanted.id, wanted.folder);
-  element("ssh-groups").replaceChildren(...groups.map(groupItem));
+  const items = groups.map(groupItem);
+  element("ssh-groups").replaceChildren(...items);
   element("ssh-more").textContent = more ? `${more} more ${more === 1 ? "group is" : "groups are"} not in this list.` : "";
   showSsh("groups");
-  ((/** @type {HTMLButtonElement | null} */ (document.querySelector("#ssh-groups button"))) ?? sshCancel).focus();
+  // Enter must not open another group than the wanted one.
+  const wanted = ssh?.folder === undefined ? items : items.filter((_, i) => groups[i].folder === ssh?.folder);
+  (wanted.map(item => item.querySelector("button")).find(Boolean) ?? sshCancel).focus();
 }
 
 /** End the attempt and ask for the host again. @param {number} attempt */
@@ -572,7 +576,10 @@ function endSsh(attempt) {
 
 /** @param {number} attempt @param {string} text @param {string} [detail] */
 function failSsh(attempt, text, detail) {
-  if (endSsh(attempt)) showNotice(sshNotice, text, detail);
+  const failed = ssh;
+  if (!endSsh(attempt)) return;
+  failedSsh = failed?.picked ? undefined : failed;
+  showNotice(sshNotice, text, detail);
 }
 
 // `folder` is the group of a saved row, or of a lost window with `again`.
@@ -585,7 +592,8 @@ function connectSsh(host, folder, again = false) {
   }
   const attempt = Date.now();
   sshHost.value = host;
-  ssh = { attempt, host, folder, again, questions: [] };
+  ssh = { attempt, host, folder, again, picked: false, questions: [] };
+  failedSsh = undefined;
   showSsh("busy");
   const steps = `__CHANNEL__:${transformCallback(/** @param {ChannelMessage<SshStep>} payload */ ({ message, end }) => {
     if (end || ssh?.attempt !== attempt) return;
@@ -594,12 +602,13 @@ function connectSsh(host, folder, again = false) {
       ssh = undefined;
       return sshDialog.close();
     }
+    if (message.step === "opening") return showSsh("opening");
     if (message.step === "groups") return showGroups(message);
     ssh.questions.push(message);
     if (ssh.questions.length === 1) askSsh();
   })}`;
   // The app refuses only the text of the host here. All else that fails is a step.
-  invoke("ssh_connect", { host, folder, attempt, steps }).catch(problem => {
+  invoke("ssh_connect", { host, folder, again, attempt, steps }).catch(problem => {
     if (endSsh(attempt)) fieldError(sshHost, sshError, String(problem));
   });
 }
@@ -609,20 +618,27 @@ element("open-ssh").addEventListener("click", () => {
   showSsh("host");
   sshHost.select();
 });
+// A host that the person types is a new wish.
+sshHost.addEventListener("input", () => { failedSsh = undefined; });
 sshCancel.addEventListener("click", () => sshDialog.close());
 // Cancel and Escape both close the dialog, and no is the answer to an open question.
 sshDialog.addEventListener("close", () => {
   sshSecret.value = "";
   // The event comes late: the dialog can already show the next attempt.
-  if (!ssh || sshDialog.open) return;
+  if (sshDialog.open) return;
+  failedSsh = undefined;
+  if (!ssh) return;
   void invoke("ssh_cancel", { attempt: ssh.attempt });
   ssh = undefined;
 });
 sshForm.addEventListener("submit", event => {
   event.preventDefault();
   const { step } = sshDialog.dataset;
-  if (step === "host") connectSsh(sshHost.value.trim());
-  else if (step === "secret") answerSsh(sshSecret.value);
+  if (step === "host") {
+    const host = sshHost.value.trim();
+    const failed = failedSsh?.host === host ? failedSsh : undefined;
+    connectSsh(host, failed?.folder, failed?.again);
+  } else if (step === "secret") answerSsh(sshSecret.value);
   else if (step === "host_key" || step === "confirm") answerSsh(true);
 });
 window.addEventListener("focus", requestRefresh);

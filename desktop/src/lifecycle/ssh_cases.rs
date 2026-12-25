@@ -9,8 +9,8 @@ use crate::ssh::tests::{CODE, PHRASE, Server};
 
 /// Like the real page, it listens for the code from a module that comes after the page's text.
 const PAGE: &str = "<!doctype html><meta charset=utf-8><title>collab · collab</title><p id=remote>A group's own page<script type=module src=/late.js></script>";
-const CLOSED: &str = "!document.getElementById('ssh-dialog').open";
-const LOST: &str = "document.getElementById('connection-title')?.textContent === 'Connection lost' && document.getElementById('connection-message').textContent.startsWith('The connection to trial ended. ')";
+pub(super) const CLOSED: &str = "!document.getElementById('ssh-dialog').open";
+pub(super) const LOST: &str = "document.getElementById('connection-title')?.textContent === 'Connection lost' && document.getElementById('connection-message').textContent.startsWith('The connection to trial ended. ')";
 
 /// The retained page cannot navigate, and its title is no longer the window's title.
 fn page_title(window: &Webview) -> Option<String> {
@@ -240,7 +240,7 @@ fn the_start_page_keeps_its_bar_and_names_the_host_it_waits_for() {
 /// 60 characters.
 const LONG_HOST: &str = "robin@build-server-with-a-long-name.internal.example.invalid";
 
-fn run_ssh(test: &str, case: fn(&tauri::AppHandle, &Webview, &Server)) {
+pub(super) fn run_ssh(test: &str, case: fn(&tauri::AppHandle, &Webview, &Server)) {
     if std::env::var_os("COLLAB_DESKTOP_TEST_DIR").is_none() {
         // SAFETY: nextest runs each test in its own process, and this one has no other thread yet.
         unsafe { std::env::set_var("COLLAB_DESKTOP_TEST_CLI", build_cli()) };
@@ -260,7 +260,7 @@ fn run_ssh(test: &str, case: fn(&tauri::AppHandle, &Webview, &Server)) {
 type Case = fn(&tauri::AppHandle, &Webview, &Server);
 static CASE: std::sync::OnceLock<Case> = std::sync::OnceLock::new();
 
-fn type_host(start: &Webview, host: &str) {
+pub(super) fn type_host(start: &Webview, host: &str) {
     let host = json!(host);
     start
         .eval(format!(
@@ -273,12 +273,15 @@ fn type_host(start: &Webview, host: &str) {
 
 /// The dialog is at this step.
 #[track_caller]
-fn step(start: &Webview, name: &str) {
-    let marker = format!("ssh-{name}-{}", MARKERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
-    page_shows(start, &marker, &format!("document.getElementById('ssh-dialog').dataset.step === '{name}'"));
+pub(super) fn step(start: &Webview, name: &str) {
+    page_shows(start, &marker(name), &format!("document.getElementById('ssh-dialog').dataset.step === '{name}'"));
 }
 
-static MARKERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// A name for `page_shows` that no other check has.
+pub(super) fn marker(name: &str) -> String {
+    static MARKERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    format!("{name}-{}", MARKERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+}
 
 fn answer(start: &Webview, secret: &str) {
     let secret = json!(secret);

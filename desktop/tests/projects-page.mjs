@@ -11,10 +11,10 @@ const settled = () => new Promise(resolve => setImmediate(resolve));
 /** The page with one saved SSH group. `calls` has each command that waits for `answer`. */
 async function page(projects = [], addresses = []) {
   const { window } = new JSDOM(read("projects.html"), { runScripts: "outside-only", url: "http://localhost/" });
-  const calls = [];
+  const calls = [], channels = [];
   window.__TAURI_INTERNALS__ = {
-    transformCallback: () => 1,
-    invoke: command => new Promise(resolve => { calls.push({ command, resolve }); }),
+    transformCallback: channel => channels.push(channel),
+    invoke: (command, args) => new Promise(resolve => { calls.push({ command, args, resolve }); }),
   };
   window.eval(read("projects.js"));
   const list = { projects, addresses, ssh: { places: [{ host: "trial", folder: "/work" }] }, version: "1" };
@@ -26,7 +26,11 @@ async function page(projects = [], addresses = []) {
   }
   await answer("recent_watch");
   await answer("recent_list");
-  return { window, calls, answer, list, remove: () => window.document.querySelector("#host-rows .remove-project").click() };
+  return {
+    window, calls, answer, list,
+    step: message => channels.at(-1)({ message }),
+    remove: () => window.document.querySelector("#host-rows .remove-project").click(),
+  };
 }
 
 /** The page of an app with the updater and the foot row. `show` gives it a new state, as the app does. */
@@ -225,6 +229,92 @@ test("an error says what happened, then what to do, then the words of ssh or the
     [["`ssh` could not connect to trial: ", "Bad `port`. Stop."], ["b: ssh could not connect to trial", "span: Bad `port`. Stop."]],
     [["", "No `file`. Stop."], ["b: No `file`. Stop."]],
   ]) assert.deepEqual(notice(...error), parts);
+});
+
+/** The page of a lost tab's `Reconnect`. `next` presses `Connect` and tells which group the attempt is for. */
+async function sshPage() {
+  const { window, calls, answer, list, step } = await page();
+  const { document } = window;
+  const dialog = document.getElementById("ssh-dialog"), host = document.getElementById("ssh-host");
+  // jsdom has no modal dialogs. The `close` event is late, as in a browser.
+  dialog.showModal = () => { dialog.open = true; };
+  dialog.close = () => {
+    if (!dialog.open) return;
+    dialog.open = false;
+    setImmediate(() => dialog.dispatchEvent(new window.Event("close")));
+  };
+  async function attempt() {
+    const { host, folder, again } = calls[0].args;
+    await answer("ssh_connect");
+    return { host, folder, again };
+  }
+  list.ssh.again = { host: "trial", folder: "/groups/moss" };
+  window.dispatchEvent(new window.Event("focus"));
+  await answer("recent_list");
+  delete list.ssh.again;
+  assert.deepEqual(await attempt(), { host: "trial", folder: "/groups/moss", again: true });
+  return {
+    document, dialog, calls, answer, attempt, step,
+    fail: () => step({ step: "failed", text: "The connection to trial ended.", detail: "" }),
+    next: () => {
+      dialog.querySelector("form").dispatchEvent(new window.Event("submit", { cancelable: true }));
+      return attempt();
+    },
+    type: text => { host.value = text; host.dispatchEvent(new window.Event("input")); },
+    group: (name, more) => ({ id: name, folder: `/groups/${name}`, web: true, connected: false, why: null, ...more }),
+  };
+}
+const NO_GROUP = { host: "trial", folder: undefined, again: false };
+
+test("only the next try of a failed Reconnect is for the same group", async () => {
+  const again = { host: "trial", folder: "/groups/moss", again: true };
+  const same = await sshPage();
+  same.fail();
+  assert.deepEqual(await same.next(), again);
+  same.fail();
+  assert.deepEqual(await same.next(), again);
+
+  const typed = await sshPage();
+  typed.fail();
+  typed.type("tria");
+  typed.type("trial");
+  assert.deepEqual(await typed.next(), NO_GROUP);
+
+  const closed = await sshPage();
+  closed.fail();
+  closed.document.getElementById("ssh-cancel").click();
+  await settled();
+  closed.document.getElementById("open-ssh").click();
+  assert.deepEqual(await closed.next(), NO_GROUP);
+
+  // Another saved row has its own group.
+  const row = await sshPage();
+  row.fail();
+  row.document.querySelector("#host-rows button").click();
+  assert.deepEqual(await row.attempt(), { host: "trial", folder: "/work", again: false });
+  row.fail();
+  assert.deepEqual(await row.next(), { host: "trial", folder: "/work", again: false });
+
+  // A group that the person picked from the list.
+  const picked = await sshPage();
+  picked.step({ step: "groups", groups: [picked.group("kite")], more: 0 });
+  picked.document.querySelector("#ssh-groups button").click();
+  await picked.answer("ssh_open");
+  picked.fail();
+  assert.deepEqual(await picked.next(), NO_GROUP);
+});
+
+test("Enter in the list opens no other group than the wanted one", async () => {
+  const { document, step, group, dialog, calls } = await sshPage();
+  const focus = groups => {
+    step({ step: "groups", groups, more: 0 });
+    assert.equal(dialog.dataset.step, "groups");
+    return document.activeElement.querySelector("strong, .project-name")?.textContent ?? document.activeElement.id;
+  };
+  assert.equal(focus([group("kite"), group("reed")]), "ssh-cancel");
+  assert.equal(focus([group("kite"), group("moss", { web: false })]), "ssh-cancel");
+  assert.equal(focus([group("kite"), group("moss", { connected: true })]), "moss");
+  assert.deepEqual(calls, []);
 });
 
 const trialProjects = count => Array.from({ length: count }, (_, i) => {

@@ -87,7 +87,7 @@ fn each_question_of_ssh_arrives_once() {
     assert_eq!(connect(&hosts, "untrusted", &[("SHA256:", Answer::Yes(false))]).err(), Some(Failure::NotTrusted));
     for (host, text, secret) in [("password", "password:", PASSWORD), ("keyboard", "Trial code:", PASSWORD), ("key", "Enter passphrase for key", PHRASE)] {
         let mut connection = connect(&hosts, host, &[known(), (text, Answer::Secret(secret))]).unwrap_or_else(|failure| panic!("{host}: {failure:?}"));
-        let groups = connection.groups().unwrap_or_else(|failure| panic!("{host}: {failure:?}"));
+        let groups = connection.groups(None).unwrap_or_else(|failure| panic!("{host}: {failure:?}"));
         assert_eq!(groups.rows.len(), 1, "{host}");
     }
     let wrong = || ("password:", Answer::Secret("wrong"));
@@ -102,7 +102,7 @@ fn each_question_of_ssh_arrives_once() {
 fn a_group_opens_and_cancel_ends_an_open_question() {
     let hosts = hosts();
     let mut connection = connect(&hosts, "open", &[]).unwrap_or_else(|failure| panic!("{failure:?}"));
-    let id = connection.groups().unwrap().rows[0].id.clone();
+    let id = connection.groups(None).unwrap().rows[0].id.clone();
     assert!(connection.open(&id).is_ok_and(|code| code.digits().len() == 6));
     drop(connection);
 

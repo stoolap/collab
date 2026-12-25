@@ -345,6 +345,125 @@ fn a_group_that_is_gone_gives_an_error_and_a_later_open_can_succeed() {
     assert_eq!(remote.open(&id), json!({ "code": "123456" }));
 }
 
+/// The wanted group gets more time than the others, and no cap leaves it out.
+#[test]
+fn a_late_answer_of_the_wanted_group_is_in_the_list() {
+    let home = tempfile::tempdir().unwrap();
+    for n in 0..64 {
+        serve(&group(home.path(), &format!("g{n:02}")), |_| Some(OPEN.into()));
+    }
+    let wanted = group(home.path(), "zebra");
+    serve(&wanted, |_| {
+        std::thread::sleep(Duration::from_millis(3500));
+        Some(OPEN.into())
+    });
+    let mut remote = Remote::start(home.path());
+    let has = |list: &Value| list["groups"].as_array().unwrap().iter().any(|row| row["folder"] == json!(wanted.root));
+    let list = remote.ask(json!({ "v": 1, "do": "groups", "folder": wanted.root }));
+    assert!(has(&list) && list["more"] == 1, "{list}");
+    let started = Instant::now();
+    assert!(!has(&remote.groups()));
+    assert!(!has(&remote.ask(json!({ "v": 1, "do": "groups", "folder": "/not/there" }))));
+    assert!(started.elapsed() < Duration::from_secs(3), "nobody waits for a group that does not run");
+}
+
+/// A connection reaches the picked group or nothing, whoever has its old port.
+#[test]
+fn a_port_that_is_no_longer_the_group_s_gets_no_byte_and_ends_the_connection() {
+    // Another port, no page, no Web, and a group that does not run any more.
+    for (n, now) in [r#"{"web":true,"port":1}"#, r#"{"web":true,"port":null}"#, r#"{"web":false,"why":"In a terminal."}"#, ""].into_iter().enumerate() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = group(home.path(), "kite");
+        let page = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = page.local_addr().unwrap().port();
+        let state = Arc::new(std::sync::Mutex::new(json!({ "web": true, "connected": false, "port": port }).to_string()));
+        let said = state.clone();
+        serve(&paths, move |command| {
+            Some(if command == "pair" { json!({ "code": "123456", "port": port }).to_string() } else { said.lock().unwrap().clone() })
+        });
+        let folder = Folder::new();
+        let mut remote = Remote::start(home.path());
+        remote.listen(&folder);
+        folder.first();
+        let id = remote.groups()["groups"][0]["id"].clone();
+        remote.open(&id);
+        // As the forward of ssh, it stays open for an answer.
+        let send = |text: &[u8]| {
+            let mut stream = folder.connect();
+            stream.write_all(text).unwrap();
+            stream.shutdown(Shutdown::Write).unwrap();
+            stream
+        };
+        let _first = send(b"first");
+        let mut got = String::new();
+        page.accept().unwrap().0.read_to_string(&mut got).unwrap();
+        assert_eq!(got, "first");
+
+        *state.lock().unwrap() = now.into();
+        if n == 3 {
+            // As in a restart: it does not answer at first.
+            let _waits = send(b"waits");
+            std::thread::sleep(Duration::from_millis(600));
+            *state.lock().unwrap() = json!({ "web": true, "port": port }).to_string();
+            let mut got = String::new();
+            page.accept().unwrap().0.read_to_string(&mut got).unwrap();
+            assert_eq!(got, "waits");
+            assert!(remote.child.try_wait().unwrap().is_none());
+            continue;
+        }
+        let _secret = send(b"secret");
+        let mut got = String::new();
+        let _ = page.accept().unwrap().0.read_to_string(&mut got);
+        assert_eq!(got, "", "{now}");
+        assert!(remote.child.wait().unwrap().success(), "{now}");
+        folder.assert_gone();
+    }
+}
+
+/// The wait for a group that does not answer ends with the page and with ssh, not at its time limit.
+#[test]
+fn a_silent_group_holds_no_closed_connection() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = group(home.path(), "kite");
+    let page = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = page.local_addr().unwrap().port();
+    let silent = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let quiet = silent.clone();
+    let (send, asked) = std::sync::mpsc::channel();
+    serve(&paths, move |command| match command {
+        "pair" => Some(json!({ "code": "123456", "port": port }).to_string()),
+        _ if quiet.load(std::sync::atomic::Ordering::Relaxed) => {
+            send.send(()).unwrap();
+            None
+        }
+        _ => Some(OPEN.into()),
+    });
+    let folder = Folder::new();
+    let mut remote = Remote::start(home.path());
+    remote.listen(&folder);
+    folder.first();
+    let id = remote.groups()["groups"][0]["id"].clone();
+    remote.open(&id);
+    silent.store(true, std::sync::atomic::Ordering::Relaxed);
+    let soon = Duration::from_secs(3);
+    for sent in [&b""[..], b"half a request"] {
+        let mut left = folder.connect();
+        left.write_all(sent).unwrap();
+        let (mut relayed, _) = page.accept().unwrap();
+        relayed.set_read_timeout(Some(soon)).unwrap();
+        asked.recv_timeout(soon).unwrap();
+        drop(left);
+        assert_eq!(relayed.read(&mut [0; 32]).unwrap(), 0, "it ends without a byte");
+        assert!(remote.child.try_wait().unwrap().is_none(), "the other connections go on");
+    }
+    let _waits = folder.connect();
+    asked.recv_timeout(soon).unwrap();
+    let ended = Instant::now();
+    drop(remote.input.take());
+    assert!(remote.child.wait().unwrap().success() && ended.elapsed() < soon);
+    folder.assert_gone();
+}
+
 #[test]
 fn the_list_has_a_cap_on_groups_and_on_bytes() {
     let home = tempfile::tempdir().unwrap();

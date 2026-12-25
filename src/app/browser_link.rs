@@ -117,7 +117,9 @@ impl App {
             }
             Some(link) => {
                 let connected = link.server.as_ref().is_some_and(Server::connected);
-                let _ = ask.answer.send(Ok(serde_json::json!({ "web": true, "connected": connected }).to_string()));
+                // After a restart the old listener waits for the page's build.
+                let port = link.server.as_ref().map(Server::port).or_else(|| link.restart.as_ref().map(RestartState::port)).and_then(Result::ok);
+                let _ = ask.answer.send(Ok(serde_json::json!({ "web": true, "connected": connected, "port": port }).to_string()));
                 return;
             }
         };
@@ -715,9 +717,13 @@ mod refresh_tests {
     fn the_web_state_makes_no_code_and_starts_nothing() {
         let mut app = app(false);
         let state = ask(&mut app, false);
-        assert_eq!(json(&state), serde_json::json!({ "web": true, "connected": false }));
+        assert_eq!(json(&state), serde_json::json!({ "web": true, "connected": false, "port": null }));
         update(&mut app);
         assert!(link(&mut app).worker.is_none() && !link(&mut app).listening());
+        let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        link(&mut app).restart = Some(RestartState::holding(listener));
+        assert_eq!(json(&ask(&mut app, false))["port"], port, "a restart keeps the port before its page is built");
 
         link(&mut app).recording = true;
         let state = json(&ask(&mut app, false));
@@ -738,7 +744,8 @@ mod refresh_tests {
         crate::log!("a line");
         let mut app = app(true);
         link(&mut app).new_code().unwrap();
-        assert!(!json(&ask(&mut app, false))["connected"].as_bool().unwrap());
+        let port = link(&mut app).server.as_ref().unwrap().port().unwrap();
+        assert_eq!(json(&ask(&mut app, false)), serde_json::json!({ "web": true, "connected": false, "port": port }));
         assert!(matches!(link(&mut app).window, Some(Window::Invite { .. })), "the state leaves the person's code");
 
         let answered = ask(&mut app, true);

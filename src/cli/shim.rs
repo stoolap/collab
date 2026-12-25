@@ -39,12 +39,17 @@ pub fn ask(paths: &Paths, name: &str, cmd: &str, arg: &str, body: &str) -> io::R
 
 /// `ask` on a connection that the caller made and can close.
 pub(super) fn ask_on(mut sock: Stream, name: &str, cmd: &str, arg: &str, body: &str) -> io::Result<String> {
+    send(&mut sock, name, cmd, arg, body)?;
+    read_answer(sock)
+}
+
+/// The first half of `ask_on`: `read_answer` is the other.
+pub(super) fn send(sock: &mut Stream, name: &str, cmd: &str, arg: &str, body: &str) -> io::Result<()> {
     sock.write_all(crate::runtime::server::CLI)?;
     // a say's length for its arg: a named pipe cannot end the writing alone
     let arg = if cmd == "say" { body.len().to_string() } else { arg.to_owned() };
     sock.write_all(format!("{name} {cmd} {arg}\n").as_bytes())?;
-    sock.write_all(body.as_bytes())?;
-    read_answer(sock)
+    sock.write_all(body.as_bytes())
 }
 
 /// A member's shell asks for a pairing code. The server checks the process
@@ -59,7 +64,7 @@ fn only_a_member_s_pairing_is_refused() {
     assert!(!member_pairs("pair", false) && !member_pairs("web", true) && !member_pairs("read", true));
 }
 
-fn read_answer(mut sock: Stream) -> io::Result<String> {
+pub(super) fn read_answer(mut sock: Stream) -> io::Result<String> {
     if let Err(e) = ipc::shutdown_write(&sock) {
         // macOS can report NotConnected after the peer has sent its answer and closed.
         if !cfg!(unix) || e.kind() != io::ErrorKind::NotConnected {

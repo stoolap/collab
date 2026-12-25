@@ -6,7 +6,7 @@ use std::fs;
 use std::io::{BufRead, BufReader};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::net::UnixListener;
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, Sender, channel};
 
 use collab::platform::paths::Paths;
 
@@ -304,6 +304,34 @@ pub(crate) const PHRASE: &str = "fake-phrase-3278";
 /// The `/late.js` of each group: it keeps each code that the app gives the page.
 const LATE: &str = "window.codes = []; addEventListener('collab-pair', event => codes.push(event.detail));";
 
+/// A group of the host. A test changes what it answers while it runs.
+pub(crate) struct Fake {
+    pub(crate) root: PathBuf,
+    state: Arc<Mutex<FakeState>>,
+}
+
+pub(crate) struct FakeState {
+    /// The answer to `web`, without the port.
+    pub(crate) web: Value,
+    /// The Web port that the group says it has.
+    pub(crate) port: u16,
+    pub(crate) code: String,
+    /// The page at the group's first port, also after `port` changed.
+    pub(crate) body: String,
+    /// The requests that the first port got.
+    pub(crate) requests: usize,
+    /// How long it waits before it answers the next `web`.
+    pub(crate) late: Duration,
+    /// Told once when the group is asked for a code.
+    pub(crate) opened: Option<Sender<()>>,
+}
+
+impl Fake {
+    pub(crate) fn state(&self) -> MutexGuard<'_, FakeState> {
+        lock(&self.state)
+    }
+}
+
 impl Server {
     /// None where no `sshd` is installed.
     pub(crate) fn start(shell: &str, more: &str) -> Option<Self> {
@@ -346,7 +374,12 @@ impl Server {
             ),
         )
         .unwrap();
-        script(&trial.path("ssh"), &format!("exec ssh -F {at}/client \"$@\""));
+        script(
+            &trial.path("ssh"),
+            &format!(
+                "[ -e {at}/away ] && {{ echo 'ssh: Could not resolve hostname trial: Name or service not known' >&2; exit 255; }}\nexec ssh -F {at}/client \"$@\""
+            ),
+        );
         let log = fs::File::create(dir.join("sshd.log")).unwrap();
         let sshd = Command::new(sshd).args(["-D", "-e", "-f"]).arg(dir.join("sshd_config")).env_remove("COLLAB_MEMBER").stderr(log).spawn().unwrap();
         until(|| TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_ok());
@@ -366,12 +399,19 @@ impl Server {
         assert!(open.success());
     }
 
-    /// A group whose page answers with `body`. It returns the group's folder.
-    fn group(&self, body: &'static str) -> PathBuf {
-        self.group_in("first", body, json!({ "web": true, "connected": false }))
+    /// The host's `collab` does not know `folder` in a request, as before it could.
+    pub(crate) fn old_collab(&self) {
+        let collab = self.trial.path("home/.local/bin/collab");
+        fs::remove_file(&collab).unwrap();
+        script(&collab, &format!(r#"sed -u 's/"folder":"[^"]*",//' | "{}" "$@""#, self.trial.path("cli").display()));
     }
 
-    pub(crate) fn group_in(&self, name: &str, body: &'static str, web: Value) -> PathBuf {
+    /// A group whose page answers with `body`. It returns the group's folder.
+    fn group(&self, body: &'static str) -> PathBuf {
+        self.group_in("first", body, json!({ "web": true, "connected": false })).root
+    }
+
+    pub(crate) fn group_in(&self, name: &str, body: &str, web: Value) -> Fake {
         let home = self.trial.dir.path().canonicalize().unwrap().join("data");
         let root = home.join("projects").join(name);
         fs::create_dir_all(&root).unwrap();
@@ -382,6 +422,8 @@ impl Server {
         fs::write(paths.data.join("root"), format!("{}\n", paths.root.display())).unwrap();
         let page = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = page.local_addr().unwrap().port();
+        let state = Arc::new(Mutex::new(FakeState { web, port, code: CODE.into(), body: body.into(), requests: 0, late: Duration::ZERO, opened: None }));
+        let served = state.clone();
         thread::spawn(move || {
             for stream in page.incoming() {
                 let mut stream = stream.unwrap();
@@ -389,28 +431,48 @@ impl Server {
                 let length = stream.read(&mut request).unwrap_or(0);
                 let (kind, body) = if request[..length].starts_with(b"GET /late.js ") {
                     thread::sleep(Duration::from_millis(300));
-                    ("text/javascript", LATE)
+                    ("text/javascript", LATE.to_owned())
                 } else {
-                    ("text/html", body)
+                    ("text/html", lock(&served).body.clone())
                 };
+                if length > 0 {
+                    lock(&served).requests += 1;
+                }
                 let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
             }
         });
         let socket = UnixListener::bind(&paths.sock).unwrap();
+        let answers = state.clone();
         thread::spawn(move || {
             for stream in socket.incoming() {
                 let mut stream = stream.unwrap();
                 let mut line = String::new();
                 let _ = BufReader::new(&stream).read_line(&mut line);
-                let answer = match line.split(' ').nth(2) {
-                    Some("web") => web.clone(),
-                    Some("pair") => json!({ "code": CODE, "port": port }),
-                    _ => continue,
+                let (answer, late) = {
+                    let mut state = lock(&answers);
+                    let port = state.port;
+                    match line.split(' ').nth(2) {
+                        Some("web") => {
+                            let mut web = state.web.clone();
+                            web["port"] = port.into();
+                            (web, std::mem::take(&mut state.late))
+                        }
+                        Some("pair") => {
+                            if let Some(opened) = state.opened.take() {
+                                let _ = opened.send(());
+                            }
+                            (json!({ "code": state.code, "port": port }), Duration::ZERO)
+                        }
+                        _ => continue,
+                    }
                 };
-                let _ = stream.write_all(answer.to_string().as_bytes());
+                thread::spawn(move || {
+                    thread::sleep(late);
+                    let _ = stream.write_all(answer.to_string().as_bytes());
+                });
             }
         });
-        paths.root
+        Fake { root: paths.root, state }
     }
 
     /// The folders in `/tmp` that this trial's ssh forwards to.
@@ -436,6 +498,13 @@ impl Server {
     pub(crate) fn kill_ssh(&self) {
         let mine = self.trial.dir.path().canonicalize().unwrap().join("client").display().to_string();
         assert!(Command::new("pkill").args(["-9", "-f", &format!("ssh -F {mine}")]).status().unwrap().success());
+    }
+
+    /// Whether a new ssh finds no network.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn away(&self, away: bool) {
+        let mark = self.trial.path("away");
+        if away { fs::write(mark, []).unwrap() } else { fs::remove_file(mark).unwrap() }
     }
 
     /// Whether a file of the trial or of the app's own folder holds `secret`.
@@ -490,7 +559,7 @@ fn one_sign_in_carries_the_list_the_code_and_the_page() {
         connecting.join().unwrap().unwrap_or_else(|failure| panic!("{failure:?} {}", fs::read_to_string(server.trial.path("sshd.log")).unwrap()))
     });
     assert!(page(&connection.origin()).is_empty(), "no page before the code");
-    let groups = connection.groups().unwrap();
+    let groups = connection.groups(None).unwrap();
     assert_eq!((groups.rows.len(), groups.more), (1, 0));
     assert_eq!((groups.rows[0].folder.as_str(), groups.rows[0].web, groups.rows[0].connected), (root.to_str().unwrap(), true, false));
     assert_eq!(connection.open("0123456789abcdef").err(), Some(Failure::NoGroup));
@@ -532,7 +601,7 @@ fn each_login_shell_reads_the_command() {
         let Some(server) = Server::start(shell, "") else { return };
         server.known();
         let hosts = server.hosts();
-        assert_eq!(connect(&hosts, "trial").unwrap_or_else(|failure| panic!("{shell}: {failure:?}")).groups(), Err(Failure::NoGroup));
+        assert_eq!(connect(&hosts, "trial").unwrap_or_else(|failure| panic!("{shell}: {failure:?}")).groups(None), Err(Failure::NoGroup));
 
         // Without collab, and with one that does not know the command.
         let collab = server.trial.path("home/.local/bin/collab");
@@ -659,7 +728,7 @@ fn the_end_of_ssh_or_of_the_app_leaves_nothing() {
     let hosts = server.hosts();
     let mut connection = connect(&hosts, "trial").unwrap();
     server.ends(|| assert!(Command::new("kill").args(["-9", &connection.pid.to_string()]).status().unwrap().success()));
-    assert_eq!(connection.groups(), Err(Failure::Lost));
+    assert_eq!(connection.groups(None), Err(Failure::Lost));
     drop(connection);
     drop(hosts);
 

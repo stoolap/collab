@@ -593,9 +593,14 @@ impl Connection {
         self.port
     }
 
-    /// The running groups of the host. It changes nothing there.
-    pub fn groups(&mut self) -> Result<Groups, Failure> {
-        let groups = Groups::read(&self.ask(json!({ "v": wire::PROTOCOL, "do": "groups" }))?).ok_or(Failure::Answer)?;
+    /// The running groups of the host. It changes nothing there. The host waits longer for the one in `wanted`.
+    pub fn groups(&mut self, wanted: Option<&str>) -> Result<Groups, Failure> {
+        let mut request = json!({ "v": wire::PROTOCOL, "do": "groups" });
+        // The host reads no longer line than 4 KiB.
+        if let Some(wanted) = wanted.filter(|folder| folder.len() <= 2000) {
+            request["folder"] = wanted.into();
+        }
+        let groups = Groups::read(&self.ask(request)?).ok_or(Failure::Answer)?;
         self.listed = groups.rows.iter().map(|group| group.id.clone()).collect();
         if groups.rows.is_empty() { Err(Failure::NoGroup) } else { Ok(groups) }
     }
