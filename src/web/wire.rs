@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::net::{Ipv4Addr, Ipv6Addr, TcpStream};
+use std::net::{Ipv4Addr, Ipv6Addr, Shutdown, TcpStream};
 use std::time::{Duration, Instant};
 
 use ring::digest;
@@ -16,6 +16,9 @@ pub(super) const PING: u8 = 9;
 pub(super) const PONG: u8 = 10;
 pub(super) const MAX_INPUT: usize = 4 << 20;
 pub(super) const IO_TICK: Duration = Duration::from_millis(250);
+/// How long an ended connection waits for the browser to close it. One that
+/// runs closes it at once: this is for one that the system holds up.
+pub(super) const CLOSE_WAIT: Duration = Duration::from_millis(500);
 const IO_LIMIT: Duration = Duration::from_secs(5);
 const HEAD_LIMIT: usize = 16 << 10;
 pub(super) const POST_PATHS: &[&str] = &["/attachment", "/image-preview", "/files", "/file", "/file-save"];
@@ -391,6 +394,26 @@ pub(super) fn read_frame(input: &mut impl Read, limit: usize, deadline: Instant)
     Ok(Some(Frame { opcode, data }))
 }
 
+/// Ends a connection after its last frame. Bytes that come to a closed socket
+/// reset the connection, and Windows then drops what the browser did not read:
+/// the close code. So tell the browser that nothing follows, and take what it
+/// still sends until it closes too, for at most `wait`.
+pub(super) fn finish(mut stream: &TcpStream, wait: Duration) {
+    let until = Instant::now() + wait;
+    if stream.shutdown(Shutdown::Write).is_ok() {
+        let mut rest = [0; 4096];
+        // no time left is a zero timeout, which the socket refuses
+        while stream.set_read_timeout(Some(until.saturating_duration_since(Instant::now()))).is_ok() {
+            match stream.read(&mut rest) {
+                Ok(0) => break,
+                Err(e) if !idle(&e) => break,
+                _ => {}
+            }
+        }
+    }
+    let _ = stream.shutdown(Shutdown::Both);
+}
+
 pub(super) fn write_frame(stream: &mut impl Write, opcode: u8, body: &[u8]) -> io::Result<()> {
     let mut head = [0; 10];
     head[0] = 0x80 | opcode;
@@ -515,6 +538,37 @@ mod tests {
         for bad in [[0x02, 0x80, 0, 0], [0x82, 0x00, 0, 0], [0x89, 0xfe, 0, 126], [0x82, 0xfe, 1, 0], [0x82, 0xfe, 0, 32]] {
             assert_eq!(read_frame(&mut bad.as_slice(), 32, until).err().unwrap().kind(), io::ErrorKind::InvalidData);
         }
+    }
+
+    #[test]
+    fn a_finished_connection_takes_what_the_browser_still_sends_until_it_closes() {
+        let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let connect = || {
+            let browser = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let (mut server, _) = listener.accept().unwrap();
+            server.set_read_timeout(Some(Duration::from_millis(10))).unwrap();
+            write_frame(&mut server, CLOSE, &4001u16.to_be_bytes()).unwrap();
+            (browser, server)
+        };
+        let (mut browser, server) = connect();
+        let ending = std::thread::spawn(move || finish(&server, IO_LIMIT * 6));
+        let mut last = Vec::new();
+        browser.read_to_end(&mut last).unwrap();
+        assert_eq!(last, [0x88, 2, 15, 161]);
+        for _ in 0..3 {
+            // a closed socket answers the first of these with a reset, and the next one fails
+            browser.write_all(b"typed").unwrap();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!ending.is_finished());
+        drop(browser);
+        ending.join().unwrap();
+
+        // one that never closes does not hold the connection
+        let (mut browser, server) = connect();
+        finish(&server, Duration::from_millis(20));
+        drop(server);
+        browser.read_to_end(&mut Vec::new()).unwrap();
     }
 
     /// The web library's test page loads images under the live page's rule,

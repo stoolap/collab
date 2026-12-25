@@ -405,10 +405,14 @@ fn handle(socket: TcpStream, shared: &Shared, id: u64) -> io::Result<()> {
     let peer = Peer::new()?;
     let (generation, reply) = match authenticate(&mut input, &request.host, shared, &assets, id, &peer) {
         Ok(Some(accepted)) => accepted,
-        Ok(None) => return Ok(()),
+        Ok(None) => {
+            wire::finish(input.get_ref(), wire::CLOSE_WAIT);
+            return Ok(());
+        }
         Err(e) => {
             if e.kind() == io::ErrorKind::InvalidData {
                 let _ = wire::write_frame(input.get_mut(), CLOSE, &INVALID.to_be_bytes());
+                wire::finish(input.get_ref(), wire::CLOSE_WAIT);
             }
             return Err(e);
         }

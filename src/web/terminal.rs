@@ -207,8 +207,10 @@ impl Peer {
                 {
                     drop(state);
                     let mut close = Progress { peer: self, stream: &stream, moved: now, end: Some(now + wire::IO_TICK) };
-                    let _ = wire::write_frame(&mut close, CLOSE, &code.to_be_bytes());
-                    break;
+                    if wire::write_frame(&mut close, CLOSE, &code.to_be_bytes()).is_err() {
+                        break;
+                    }
+                    return wire::finish(&stream, wire::CLOSE_WAIT);
                 }
                 state.output.pop_front()
             };
