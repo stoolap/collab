@@ -92,6 +92,45 @@ test("an unavailable code reports no usable tries and asks for a new code", () =
   expect(socket.sent).toEqual([{ t: "code", code: "123456" }, { t: "code", code: "654321" }]);
 });
 
+test("the page sends no latency probe without the open capability", () => {
+  const { client, sockets: [socket] } = fixture(null);
+  const sample = vi.fn();
+  socket.receive({ t: "hello", page: vector.page });
+  client.pair("123456");
+  expect(client.probe(sample)).toBe(false);
+  socket.receive({ t: "open", key: vector.key });
+  expect(client.probe(sample)).toBe(false);
+  expect(socket.sent).toEqual([{ t: "code", code: "123456" }]);
+  expect(sample).not.toHaveBeenCalled();
+});
+
+test("one latency probe waits, then a late reply cannot answer the next one", () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  const { client, sockets: [socket], events } = fixture(null);
+  socket.receive({ t: "hello", page: vector.page });
+  client.pair("123456");
+  socket.receive({ t: "open", key: vector.key, latency: true });
+  const first = vi.fn(), second = vi.fn();
+  expect(client.probe(first)).toBe(true);
+  expect(socket.sent.at(-1)).toEqual({ t: "latency", n: 100000000 });
+  expect(client.probe(second)).toBe(false);
+  vi.advanceTimersByTime(4999);
+  expect(first).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(1);
+  expect(first).toHaveBeenCalledExactlyOnceWith(5000);
+  expect(client.probe(second)).toBe(true);
+  expect(socket.sent.at(-1)).toEqual({ t: "latency", n: 100000001 });
+  socket.receive({ t: "latency", n: 100000000 });
+  expect(second).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(320);
+  socket.receive({ t: "latency", n: 100000001 });
+  expect(second).toHaveBeenCalledExactlyOnceWith(320);
+  expect(events.bytes).not.toHaveBeenCalled();
+  expect(client.probe(vi.fn())).toBe(true);
+  socket.disconnect(4000);
+  expect(client.probe(vi.fn())).toBe(false);
+});
+
 test("local image previews require a negotiated grant independent of uploads", () => {
   const { client, sockets: [socket], events } = fixture(null);
   socket.receive({ t: "hello", page: vector.page, attachments: true, image_preview: true });

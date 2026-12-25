@@ -366,7 +366,7 @@ pub(super) fn check_https_restart_proof(port: u16, host: &str, origin: &str, key
     if let Some(key) = key {
         let answer = tab.answer(key);
         tab.message(json!({ "t": "answer", "mac": answer }));
-        assert_eq!(tab.json(), json!({ "t": "open" }));
+        assert_eq!(tab.json(), json!({ "t": "open", "latency": true }));
     } else {
         tab.message(json!({ "t": "resume", "c": hex(&[9; 32]) }));
         assert_eq!(tab.recv(CLOSE), REFUSED.to_be_bytes());
@@ -1131,7 +1131,7 @@ fn old_proof_and_queued_input_are_discarded_and_pending_open_gets_4000() {
     let mut current = Client::connect(port);
     let answer = current.answer(new_key);
     current.message(json!({ "t": "answer", "mac": answer }));
-    assert_eq!(current.json(), json!({ "t": "open" }));
+    assert_eq!(current.json(), json!({ "t": "open", "latency": true }));
     assert_eq!(pending.recv(CLOSE), REPLACED.to_be_bytes());
     assert!(inbox.try_recv().is_err());
     current.send(BINARY, FIRST);
@@ -1178,7 +1178,7 @@ fn an_unanswered_proof_closes_without_refusing_the_key() {
     let mut current = Client::connect(port);
     let answer = current.answer(key);
     current.message(json!({ "t": "answer", "mac": answer }));
-    assert_eq!(current.json(), json!({ "t": "open" }));
+    assert_eq!(current.json(), json!({ "t": "open", "latency": true }));
     let wrong = if next_code == "000000" { "123456" } else { "000000" };
     let mut pairing = Client::connect(port);
     pairing.message(json!({ "t": "code", "code": wrong }));
@@ -1198,7 +1198,7 @@ fn missing_first_hello_allows_the_same_key_to_reconnect() {
     let mut current = Client::connect(port);
     let answer = current.answer(key);
     current.message(json!({ "t": "answer", "mac": answer }));
-    assert_eq!(current.json(), json!({ "t": "open" }));
+    assert_eq!(current.json(), json!({ "t": "open", "latency": true }));
     current.send(BINARY, FIRST);
     assert!(inbox.recv_timeout(Duration::from_secs(1)).is_ok());
 }
@@ -1211,7 +1211,7 @@ fn a_fresh_challenge_rejects_an_old_answer_from_the_same_key() {
     let mut previous = Client::connect(port);
     let old_answer = previous.answer(key);
     previous.message(json!({ "t": "answer", "mac": old_answer }));
-    assert_eq!(previous.json(), json!({ "t": "open" }));
+    assert_eq!(previous.json(), json!({ "t": "open", "latency": true }));
 
     let mut replay = Client::connect(port);
     assert_ne!(replay.answer(key), old_answer);
@@ -1239,7 +1239,7 @@ fn the_updated_package_keeps_the_port_and_requires_proof_of_the_new_page() {
     assert_ne!(browser.page, new.page);
     let mac = new.answer(key);
     new.message(json!({ "t": "answer", "mac": mac }));
-    assert_eq!(new.json(), json!({ "t": "open" }));
+    assert_eq!(new.json(), json!({ "t": "open", "latency": true }));
     new.send(BINARY, FIRST);
     let (next, mut terminal) = inbox.recv_timeout(Duration::from_secs(1)).unwrap();
     assert!(next > generation);
@@ -1247,6 +1247,41 @@ fn the_updated_package_keeps_the_port_and_requires_proof_of_the_new_page() {
     drop(terminal);
     assert_eq!(new.recv(BINARY), b"last frame");
     assert_eq!(new.recv(CLOSE), 1000u16.to_be_bytes());
+}
+
+#[test]
+fn a_latency_probe_stays_on_the_socket_and_follows_the_queued_screen() {
+    let (server, inbox) = test_server();
+    let mut tab = Client::connect(server.port().unwrap());
+    tab.message(json!({ "t": "code", "code": server.pairing_code().unwrap() }));
+    assert_eq!(tab.json()["latency"], true);
+    tab.send(BINARY, FIRST);
+    let (_, mut terminal) = inbox.recv_timeout(Duration::from_secs(1)).unwrap();
+    terminal.write(b"first view").unwrap();
+    let probe = br#"{"t":"latency","n":100000001}"#;
+    tab.send(TEXT, probe);
+    assert_eq!(tab.recv(BINARY), b"first view");
+    assert_eq!(tab.recv(TEXT), probe);
+
+    tab.send(BINARY, b"keys");
+    let mut buf = [0; 128];
+    let first = terminal.read(&mut buf, Some(Duration::from_secs(1))).unwrap().unwrap();
+    assert_eq!(&buf[..first], FIRST);
+    let keys = terminal.read(&mut buf, Some(Duration::from_secs(1))).unwrap().unwrap();
+    assert_eq!(&buf[..keys], b"keys");
+}
+
+#[test]
+fn oversized_and_invalid_latency_probes_have_no_echo() {
+    let (server, inbox) = test_server();
+    for bad in [br#"{"t":"latency","n":-10000000}"#.as_slice(), br#"{"t":"latency","n":1000000000}"#, br#"{"t":"latency"}"#] {
+        let mut tab = Client::connect(server.port().unwrap());
+        tab.code(&server.pairing_code().unwrap());
+        tab.send(BINARY, FIRST);
+        let (_, _terminal) = inbox.recv_timeout(Duration::from_secs(1)).unwrap();
+        tab.send(TEXT, bad);
+        assert_eq!(tab.recv(CLOSE), INVALID.to_be_bytes());
+    }
 }
 
 /// The browser keeps notification permission per port: the group's next

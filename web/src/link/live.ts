@@ -20,8 +20,11 @@ const encoder = new TextEncoder();
 const steadyAfter = 10_000;
 /** This many short connections in a row change the message. */
 const shortLimit = 3;
+const latencyFrame = /^\{"t":"latency","n":[1-9][0-9]{8}\}$/;
+const firstProbe = 100_000_000, lastProbe = 999_999_999, probeTimeout = 5000;
+type Probe = { message: string; sent: number; timer: ReturnType<typeof setTimeout>; sample(ms: number): void };
 
-type Transport = Pick<LiveLink, "connect" | "pair" | "send" | "dispose">;
+type Transport = Pick<LiveLink, "connect" | "pair" | "send" | "dispose"> & Partial<Pick<LiveLink, "probe">>;
 
 const packagedOrigins = ["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"];
 
@@ -65,6 +68,9 @@ export class LiveLink {
   #timer?: ReturnType<typeof setTimeout>;
   #short = 0;
   #steady?: ReturnType<typeof setTimeout>;
+  #latency = false;
+  #probe?: Probe;
+  #nextProbe = firstProbe;
 
   constructor(private readonly url: URL, key: string | null, private readonly events: LiveEvents) {
     this.#key = proofHex(key) ? key : undefined;
@@ -84,6 +90,7 @@ export class LiveLink {
       if (this.#socket !== socket) return;
       this.#socket = undefined;
       this.#pair = undefined;
+      this.#endProbe();
       // A steady connection ended its timer. A group that does not answer is not one that keeps closing.
       this.#short = this.#opened && this.#steady !== undefined ? this.#short + 1 : 0;
       this.#endSteady();
@@ -114,13 +121,20 @@ export class LiveLink {
     };
     const receive = async (data: unknown) => {
       if (stage === "open") {
-        if (attachment && data === '{"t":"attachment_stopped"}') {
-          this.events.attachmentStopped?.();
+        if (data instanceof ArrayBuffer) {
+          this.events.bytes(new Uint8Array(data));
           return;
         }
-        if (!(data instanceof ArrayBuffer)) return stop(4003);
-        this.events.bytes(new Uint8Array(data));
-        return;
+        if (attachment && data === '{"t":"attachment_stopped"}') return this.events.attachmentStopped?.();
+        if (this.#latency && typeof data === "string" && latencyFrame.test(data)) {
+          const probe = this.#probe;
+          if (probe?.message === data) {
+            this.#endProbe();
+            probe.sample(performance.now() - probe.sent);
+          }
+          return;
+        }
+        return stop(4003);
       }
       if (typeof data !== "string" || data.length > 1024 || encoder.encode(data).length > 1024) return stop(4003);
       const message = JSON.parse(data) as Record<string, unknown> | null;
@@ -160,6 +174,7 @@ export class LiveLink {
         if (offer && !attachment || offerPreview && !preview || offerFiles && !projectFiles) return stop(4003);
         this.#page = page;
         this.#opened = true;
+        this.#latency = message.latency === true;
         stage = "open";
         // Bytes do not prove a working connection: a loop of short ones can carry bytes each time.
         this.#steady = setTimeout(() => {
@@ -186,6 +201,27 @@ export class LiveLink {
     if (this.#opened && this.#socket?.readyState === WebSocket.OPEN) this.#socket.send(bytes);
   }
 
+  /** Send one probe on the open socket. A timed-out sample has the timeout as its lower bound. */
+  probe(sample: Probe["sample"]): boolean {
+    const socket = this.#socket;
+    if (!this.#opened || !this.#latency || this.#probe || !socket || socket.readyState !== WebSocket.OPEN) return false;
+    const message = JSON.stringify({ t: "latency", n: this.#nextProbe });
+    this.#nextProbe = this.#nextProbe === lastProbe ? firstProbe : this.#nextProbe + 1;
+    const sent = performance.now();
+    const timer = setTimeout(() => {
+      this.#endProbe();
+      sample(probeTimeout);
+    }, probeTimeout);
+    this.#probe = { message, sent, timer, sample };
+    socket.send(message);
+    return true;
+  }
+
+  #endProbe() {
+    clearTimeout(this.#probe?.timer);
+    this.#probe = undefined;
+  }
+
   #endSteady() {
     clearTimeout(this.#steady);
     this.#steady = undefined;
@@ -194,6 +230,7 @@ export class LiveLink {
   dispose() {
     clearTimeout(this.#timer);
     this.#endSteady();
+    this.#endProbe();
     const socket = this.#socket;
     this.#socket = undefined;
     this.#pair = undefined;

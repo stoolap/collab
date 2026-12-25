@@ -35,7 +35,7 @@ pub use project_files::{FileOperation, ProjectFiles, Reply as FileReply};
 pub use restart::{RestartGuard, RestartState, take_restart};
 use terminal::{Peer, Wake};
 pub use wire::{AllowedOrigin, address};
-use wire::{BINARY, CLOSE, Frame, IO_TICK, MAX_INPUT, PING, PONG, TEXT};
+use wire::{BINARY, CLOSE, Frame, IO_TICK, PING, PONG, TEXT};
 
 const REPLACED: u16 = 4000;
 const ENDED: u16 = 4001;
@@ -90,6 +90,7 @@ impl Shared {
     /// Call under the same lock that checks the current credential.
     fn open(&self, state: &mut State, id: u64, peer: Arc<Peer>, host: &str, files: FileAccess, reply: &mut serde_json::Value) -> io::Result<u64> {
         let attachment = attachment::Tab::new(host, files.upload && self.attachments.is_some(), files.preview, files.tree && self.root.is_some(), reply)?;
+        reply["latency"] = true.into();
         if let Some(old) = state.active.replace(Active { id, peer, attachment }) {
             old.peer.close(REPLACED);
         }
@@ -640,13 +641,14 @@ fn session(input: &mut BufReader<TcpStream>, shared: &Shared, id: u64, generatio
             peer.send(PING, &[])?;
             ping = now + Duration::from_secs(30);
         }
-        let Some(frame) = wire::read_frame(input, MAX_INPUT, until)? else { continue };
+        let Some(frame) = wire::read_live_frame(input, until)? else { continue };
         match frame.opcode {
             BINARY => {
                 if !peer.receive(frame.data) {
                     return Ok(());
                 }
             }
+            TEXT if wire::latency_probe(&frame.data) => peer.send(TEXT, &frame.data)?,
             CLOSE => return Ok(()),
             PING => peer.send(PONG, &frame.data)?,
             PONG => until = Instant::now() + Duration::from_secs(90),

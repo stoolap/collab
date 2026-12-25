@@ -334,9 +334,26 @@ pub(super) fn read_body(input: &mut impl Read, out: &mut [u8]) -> io::Result<()>
     exact(input, out, Instant::now() + IO_LIMIT)
 }
 
+const LATENCY_PREFIX: &[u8] = br#"{"t":"latency","n":"#;
+const LATENCY_SIZE: usize = LATENCY_PREFIX.len() + 9 + 1;
+
+pub(super) fn latency_probe(data: &[u8]) -> bool {
+    data.strip_prefix(LATENCY_PREFIX)
+        .and_then(|data| data.strip_suffix(b"}"))
+        .is_some_and(|digits| digits.len() == 9 && digits[0] != b'0' && digits.iter().all(u8::is_ascii_digit))
+}
+
+pub(super) fn read_live_frame(input: &mut impl Read, deadline: Instant) -> io::Result<Option<Frame>> {
+    read_frame_with_limits(input, MAX_INPUT, LATENCY_SIZE, deadline)
+}
+
+pub(super) fn read_frame(input: &mut impl Read, limit: usize, deadline: Instant) -> io::Result<Option<Frame>> {
+    read_frame_with_limits(input, limit, limit, deadline)
+}
+
 /// A read timeout before a frame is normal. After its first byte, the entire
 /// frame must arrive before the deadline. Only complete, masked client frames are accepted.
-pub(super) fn read_frame(input: &mut impl Read, limit: usize, deadline: Instant) -> io::Result<Option<Frame>> {
+fn read_frame_with_limits(input: &mut impl Read, limit: usize, text_limit: usize, deadline: Instant) -> io::Result<Option<Frame>> {
     let mut head = [0; 2];
     match input.read(&mut head[..1]) {
         Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
@@ -375,7 +392,7 @@ pub(super) fn read_frame(input: &mut impl Read, limit: usize, deadline: Instant)
         }
         n => u64::from(n),
     };
-    if length > limit as u64 || opcode == CLOSE && length == 1 {
+    if length > limit as u64 || opcode == TEXT && length > text_limit as u64 || opcode == CLOSE && length == 1 {
         return Err(invalid("Invalid WebSocket frame length."));
     }
     let mut mask = [0; 4];
