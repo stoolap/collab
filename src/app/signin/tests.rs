@@ -723,6 +723,20 @@ fn the_first_screen_says_who_waits_why_and_what_comes() {
     assert_eq!(terminal.before(&[])[1], "Your browser opens the ChatGPT sign-in page.");
 }
 
+#[test]
+fn the_api_key_page_speaks_of_the_key_and_a_refused_one_has_its_own_title() {
+    for mut w in [Window::first_member(Provider::Codex, true), Window::new(Provider::Codex, true)] {
+        assert!(w.act(Action::ApiKey).is_none());
+        assert_eq!(w.before(&[])[0], "OpenAI members can use this key.");
+        assert_eq!(w.before(&["ann"])[0].starts_with("@ann is waiting"), !w.first_member);
+    }
+    let mut w = Window::new(Provider::Codex, false);
+    w.failure = Some("The sign-in worker stopped.".into());
+    assert_eq!(w.failure_title(), NOT_FINISHED);
+    w.failure = Some(API_RECORDING.into());
+    assert_eq!(w.failure_title(), "You cannot enter an API key here");
+}
+
 /// The window says why it opened, from where it
 /// opened: /login is the user's ask, whatever is kept; a member's
 /// request brings its own reason.

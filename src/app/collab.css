@@ -107,8 +107,7 @@ box-shadow: 0 18px 48px rgb(from light-dark(var(--t1), var(--bg-2, var(--page)))
   }
   & [data-role='collab.setup.notice.title'] { font-weight: 600; }
   & [data-role='collab.setup.notice.detail'] {
-    color: var(--collab-start-muted); font: 12px/16px monospace; margin-block-start: 4px;
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    color: var(--collab-start-muted); font: 12px/16px monospace; margin-block-start: 4px; overflow-wrap: anywhere;
   }
 }
 :is([data-role='collab.setup.dialog'], [data-role='collab.setup.dialog.wide']) {
@@ -203,8 +202,6 @@ box-shadow: 0 18px 48px rgb(from light-dark(var(--t1), var(--bg-2, var(--page)))
 [data-role='collab.close'] > [data-role='collab.setup.notice'] {
   box-sizing: border-box; width: 420px; max-width: calc(100% - var(--collab-start-inset)); overflow-wrap: anywhere;
   font-size: 15px; line-height: 22px;
-  /* The log's whole path shows: no other screen does after this one. */
-  & > [data-role='collab.setup.notice.detail'] { white-space: normal; }
 }
 [data-role='collab.close'] :is([data-role='collab.word'], [data-role='collab.version'], [data-role='collab.logo'], [data-role='collab.logo'] *) { animation: none; }
 [data-role='collab.logo'] { margin: 0 0 8px; color: var(--collab-brand, var(--sf-c-accent)); }

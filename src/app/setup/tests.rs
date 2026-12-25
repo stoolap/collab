@@ -386,7 +386,8 @@ fn the_install_offer_and_failure_use_the_start_column() {
             assert!(rows.iter().any(|row| row.starts_with(&format!("{:16}{expected}", ""))), "{expected}: {rows:#?}");
         }
         if body.starts_with("Claude") {
-            assert!(rows.iter().any(|row| row.trim_start().starts_with("permission denied") && row.trim_end().ends_with('…')), "{rows:#?}");
+            let shown = rows.concat();
+            assert!(shown.contains("permission denied") && shown.matches('東').count() == 100 && !shown.contains('…'), "{rows:#?}");
         }
     }
 }
@@ -592,7 +593,14 @@ fn timed_out_sign_in_retries_sign_in_not_models() {
     // Only a successful poll returns a provider to the model loader.
     assert_eq!(frame.poll(&mut step), (true, None));
     let Step::Error(retry, message) = &step else { panic!("expected sign-in timeout") };
-    assert_eq!(message.as_str(), "Sign-in timed out.");
+    assert_eq!((retry.title(), message.as_str()), ("Sign-in did not finish", "Sign-in timed out. Try again to start a new sign-in."));
+    let area = Rect::new(0, 0, 100, 30);
+    let mut buf = Buffer::empty(area);
+    terminal_body(&[], &List::new(Instant::now()), false, &step, area, "/work/demo").render(area, &mut buf);
+    let rows: Vec<String> = (0..area.height).map(|y| (0..area.width).map(|x| buf[(x, y)].symbol()).collect()).collect();
+    let title = rows.iter().position(|row| row.trim() == "Sign-in did not finish").unwrap();
+    assert_eq!(buf[(16, title as u16)].fg, ratatui::style::Color::Red);
+    assert_eq!(rows[title + 1].trim(), "Sign-in timed out. Try again to start a new sign-in.");
     step = retry.start(message, false);
     assert!(matches!(step, Step::SignIn(_)));
     assert_eq!(frame.poll(&mut step), (true, None));

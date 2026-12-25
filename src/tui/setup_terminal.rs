@@ -1,6 +1,7 @@
 use super::{KeyCode, io, key_lines::key_hints, logo_mask, mouse, other_endpoints, render, selection, terminal_input::terminal_key};
 use crate::app::setup::*;
 use crate::app::trust::StopCommand;
+use crate::harness::notice::ErrorText;
 use crate::platform::paths::Paths;
 use crossterm::event::{self, Event, MouseEvent, MouseEventKind};
 use ratatui::buffer::Buffer;
@@ -51,6 +52,22 @@ pub(crate) fn start_frame(lines: Vec<Line<'static>>) -> Brand {
     Brand { lines, lit: None, stable_width: Some(START_WIDTH) }
 }
 
+/// What happened, what to do and the small technical line.
+pub(super) fn notice_lines(title: impl Into<String>, next: impl Into<String>, detail: Option<String>) -> Vec<Line<'static>> {
+    let red = Style::default().fg(Color::Red).add_modifier(Modifier::BOLD);
+    let mut lines = vec![Line::styled(title.into(), red), Line::raw(next.into())];
+    lines.extend(detail.map(|detail| Line::styled(detail, Style::default().add_modifier(Modifier::DIM))));
+    lines
+}
+
+/// `title` is for an error that brings only a line of text.
+pub(super) fn error_lines(error: &ErrorText, title: &'static str) -> Vec<Line<'static>> {
+    match error.notice() {
+        Some(notice) => notice_lines(notice.title, notice.next, Some(notice.detail.to_string())),
+        None => notice_lines(title, error.as_str(), None),
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn capture_start(draw: impl FnOnce(&mut ratatui::Frame)) -> Buffer {
     let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
@@ -91,21 +108,6 @@ pub(crate) fn terminal_body(routes: &[Route], list: &List, checking: bool, step:
         Line::default(),
     ];
     let actions = |keys: &[(&'static str, &'static str)]| [Line::default(), key_hints(keys)];
-    let short_detail = |detail: &str| {
-        let mut text = String::new();
-        if width > 0 && detail.width() > width {
-            let mut remaining = width - 1;
-            for part in detail.graphemes(true) {
-                let Some(room) = remaining.checked_sub(part.width()) else { break };
-                remaining = room;
-                text.push_str(part);
-            }
-            text.push('…');
-        } else {
-            text.push_str(detail);
-        }
-        Line::styled(text, muted)
-    };
     match step {
         Step::Routes => {
             let accent = Style::default().fg(Color::Cyan);
@@ -147,16 +149,17 @@ pub(crate) fn terminal_body(routes: &[Route], list: &List, checking: bool, step:
             lines.extend(actions(&[("R", "Check again"), ("Esc", "Back")]));
         }
         Step::External(operation, state) => {
-            let failed = matches!(state, External::Failed(_));
-            lines.push(Line::styled(state.line(*operation), if failed { bold.fg(Color::Red) } else { Style::default() }));
-            if failed {
-                lines.push(Line::raw("Fix the problem, then check again."));
-            }
-            if let Some(detail) = state.detail(*operation).filter(|text| !text.is_empty()) {
-                if matches!(state, External::Waiting(_)) {
-                    lines.push(Line::from(EXTERNAL_FALLBACK));
+            let detail = state.detail(*operation).filter(|text| !text.is_empty()).map(str::to_owned);
+            if matches!(state, External::Failed(_)) {
+                lines.extend(notice_lines(state.line(*operation), after_failure(*operation), detail));
+            } else {
+                lines.push(Line::from(state.line(*operation)));
+                if let Some(detail) = detail {
+                    if matches!(state, External::Waiting(_)) {
+                        lines.push(Line::from(EXTERNAL_FALLBACK));
+                    }
+                    lines.push(Line::from(detail));
                 }
-                lines.push(if failed { short_detail(detail) } else { Line::from(detail.to_owned()) });
             }
             let keys: Vec<_> = external_controls(*operation, state).iter().map(|&(key, label, _)| (key, label)).collect();
             lines.extend(actions(&keys));
@@ -166,16 +169,8 @@ pub(crate) fn terminal_body(routes: &[Route], list: &List, checking: bool, step:
             lines.push(Line::from("Checking models…"));
             lines.extend(actions(&[("Esc", "Back")]));
         }
-        Step::Error(_, error) => {
-            if let Some(notice) = error.notice() {
-                lines.extend([
-                    Line::styled(notice.title, Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)),
-                    Line::raw(notice.next),
-                    Line::styled(notice.detail.to_string(), Style::default().add_modifier(Modifier::DIM)),
-                ]);
-            } else {
-                lines.push(Line::raw(error.as_str().to_owned()));
-            }
+        Step::Error(retry, error) => {
+            lines.extend(error_lines(error, retry.title()));
             let mut keys = Vec::from_iter(retry_label(error).map(|label| ("R", label)));
             keys.push(("Esc", "Back"));
             lines.extend(actions(&keys));

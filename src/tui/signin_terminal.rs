@@ -36,15 +36,11 @@ impl Window {
         lines.push(Line::styled(why, muted));
         lines.push(Line::default());
         if let Some(error) = self.failure.as_ref().filter(|_| !self.field_failure()) {
-            if let Some(notice) = error.notice() {
-                lines.extend([Line::styled(notice.title, red.patch(bold)), Line::raw(notice.next), Line::styled(notice.detail.to_string(), muted)]);
-            } else {
-                lines.push(Line::styled(error.as_str(), red));
-            }
+            lines.extend(setup_terminal::error_lines(error, self.failure_title()));
             lines.push(Line::default());
         }
         if self.unopened && self.address.is_some() {
-            lines.extend([Line::styled(UNOPENED, red.patch(bold)), Line::raw(OPEN_LINK)]);
+            lines.extend(setup_terminal::notice_lines(UNOPENED, OPEN_LINK, None));
         }
         let field = |placeholder: &str, submitted| {
             let (text, count, style) = match self.shown() {

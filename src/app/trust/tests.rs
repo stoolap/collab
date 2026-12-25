@@ -32,6 +32,18 @@ pub(in crate::app) fn record_trust(session: &mut tern_sdk::Session<Msg>, open: b
     buf
 }
 
+#[test]
+fn a_review_that_could_not_be_read_says_so_in_red_above_the_rest() {
+    let review = Review { issue: Some("Cannot inspect files. Check the files and restart.".into()), ..Review::default() };
+    let (lines, full) = terminal_lines(&review, Rect::new(0, 0, 100, 30), &mut 0);
+    let at = |text: &str| lines.iter().position(|line| line.to_string() == text).unwrap_or_else(|| panic!("{text}: {lines:#?}"));
+    let title = at(NOT_REVIEWED);
+    assert!(full);
+    assert_eq!(lines[title].style.fg, Some(ratatui::style::Color::Red));
+    assert_eq!(at("Cannot inspect files. Check the files and restart."), title + 1);
+    assert!(at(WHY) > title);
+}
+
 fn paths() -> (tempfile::TempDir, Paths) {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("repo");

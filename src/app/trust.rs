@@ -416,6 +416,8 @@ fn cannot_inspect(provider: &str, e: &io::Error) -> String {
     format!("Cannot inspect {provider} launch files: {}. {next}", plain(&e.to_string(), 120))
 }
 
+pub(crate) const NOT_REVIEWED: &str = "Could not review launch files";
+
 pub(crate) fn title(review: &Review) -> &'static str {
     if review.can_trust() { TITLE } else { "Repository trust unavailable" }
 }
@@ -455,7 +457,7 @@ fn view(review: &Review, head: &Head) -> ui::View<Msg> {
         tsp::StartDialog {
             title: title(review),
             context: head.project(),
-            notice: issue.as_deref().map(|next| tsp::StartNotice { title: "Could not review launch files", next, detail: None }),
+            notice: issue.as_deref().map(|next| tsp::StartNotice { title: NOT_REVIEWED, next, detail: None }),
             content,
             main: Some(main),
             danger: false,

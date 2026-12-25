@@ -44,6 +44,7 @@ pub(crate) const API_INPUT: &str = "Enter or paste an API key";
 pub(crate) const API_MASK: &str = "••••••••";
 const API_TOO_LONG: &str = "The API key is too long. Paste a shorter key or edit the field.";
 const API_RECORDING: &str = "This session records input. Open a session without TSP recording to enter an API key.";
+pub(crate) const NOT_FINISHED: &str = "Sign-in did not finish";
 /// The Tern id of the window's field: in the overlay, and in the first
 /// setup's screen, which draws the window's body.
 pub(super) const FIELD_ID: &str = "layer.sign-in.setup.step.field.input";
@@ -523,12 +524,20 @@ impl Window {
         if self.api_key { API_TITLE } else { TITLE }
     }
 
+    /// The title of a failure that brings only a line of text.
+    pub(crate) fn failure_title(&self) -> &'static str {
+        if self.failure.as_ref().map(ErrorText::as_str) == Some(API_RECORDING) { "You cannot enter an API key here" } else { NOT_FINISHED }
+    }
+
     /// Who waits for the sign-in and why, then what the button does: the
     /// first screen's lines. `waiting` are the members'
     /// names.
     pub(crate) fn before(&self, waiting: &[&str]) -> [String; 2] {
         let name = self.provider.name();
         let page = if self.opens_here { format!("Your browser opens the {name} sign-in page.") } else { format!("Then open the {name} sign-in page.") };
+        if self.api_key && waiting.is_empty() {
+            return ["OpenAI members can use this key.".into(), page];
+        }
         if self.first_member {
             return ["Sign in to start 3 members.".into(), page];
         }
@@ -610,7 +619,7 @@ impl Window {
         let failure = self.failure.as_ref().filter(|_| !self.field_failure());
         let (detail, mut notice) = failure.map_or((None, None), |error| match error.notice() {
             Some(notice) => (Some(notice.detail.to_string()), Some(StartNotice { title: notice.title, next: notice.next, detail: None })),
-            None => (None, Some(StartNotice { title: "Sign-in did not finish", next: error.as_str(), detail: None })),
+            None => (None, Some(StartNotice { title: self.failure_title(), next: error.as_str(), detail: None })),
         });
         if let Some(notice) = &mut notice {
             notice.detail = detail.as_deref();

@@ -417,7 +417,7 @@ impl External {
             (Operation::SignIn(tool), Self::Offer) => format!("Sign in to {} in your browser.", tool.name()),
             (Operation::SignIn(tool), Self::Waiting(_)) => format!("Waiting for {} sign-in…", tool.name()),
             (Operation::SignIn(_), Self::Checking(_)) => "Checking sign-in…".into(),
-            (Operation::SignIn(tool), Self::Failed(_)) => format!("{} sign-in did not finish. {}", tool.name(), tool.help()),
+            (Operation::SignIn(tool), Self::Failed(_)) => format!("{} sign-in did not finish", tool.name()),
             (Operation::Install, Self::Offer) => "Install Claude Code with Anthropic’s installer:".into(),
             (Operation::Install, Self::Waiting(_)) => "Installing Claude Code…".into(),
             (Operation::Install, Self::Checking(_)) => "Checking Claude Code…".into(),
@@ -432,6 +432,14 @@ impl External {
             (_, Self::Waiting(process)) => process.link.as_deref(),
             _ => None,
         }
+    }
+}
+
+/// What to do after a failed external step.
+pub(crate) fn after_failure(operation: Operation) -> &'static str {
+    match operation {
+        Operation::SignIn(tool) => tool.help(),
+        Operation::Install => "Fix the problem, then check again.",
     }
 }
 
@@ -458,12 +466,20 @@ impl Catalog {
                 .and_then(Result::ok)
                 .and_then(|models| models.into_iter().next())
                 .map(Start::Model)
-                .ok_or_else(|| "Could not list Antigravity models with agy.".into()),
+                .ok_or_else(|| "Could not list Antigravity models. Run agy models in another terminal to see why, then try again.".into()),
         }
     }
 }
 
 impl Retry {
+    /// The title of an error that brings only a line of text.
+    pub(crate) fn title(&self) -> &'static str {
+        match self {
+            Self::SignIn(_) => signin::NOT_FINISHED,
+            Self::Models(_) => "Model check did not finish",
+        }
+    }
+
     fn start(&self, error: &ErrorText, in_tern: bool) -> Step {
         if let Some(action @ (notice::Action::SignInAgain | notice::Action::UseAnotherApiKey)) = error.notice().and_then(|notice| notice.action)
             && let Self::SignIn(provider) | Self::Models(Catalog::Provider(provider)) = *self
@@ -498,7 +514,7 @@ impl SignInFrame {
         match window.poll() {
             Some(Ok(_)) => (true, Some((provider, window.using_api_key()))),
             Some(Err(error)) => {
-                *step = Step::Error(Retry::SignIn(provider), error);
+                *step = Step::Error(Retry::SignIn(provider), format!("{error} Try again to start a new sign-in.").into());
                 (true, None)
             }
             None => {
@@ -566,7 +582,7 @@ pub(crate) fn choose(
             let result = match fetch.result.try_recv() {
                 Ok(result) => Some(result),
                 Err(std::sync::mpsc::TryRecvError::Empty) => None,
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => Some(Err("The model check stopped.".into())),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => Some(Err("The model check stopped. Try again.".into())),
             };
             if let Some(result) = result {
                 match result {
@@ -643,7 +659,7 @@ fn after_external(operation: Operation, routes: &[Route]) -> Step {
             } else if routes.iter().any(|route| matches!(route, Route::Claude(ClaudeStatus::Ready))) {
                 Step::Routes
             } else {
-                Step::External(operation, External::Failed("Could not find a working Claude Code installation. Check again after fixing it.".into()))
+                Step::External(operation, External::Failed("Could not find a working Claude Code installation.".into()))
             }
         }
         Operation::SignIn(tool) => {
@@ -686,7 +702,8 @@ fn api_start(provider: Provider, ids: Option<&[String]>) -> ControlFlow<Start, S
 }
 
 fn load(p: Catalog) -> Step {
-    Fetch::start(p).map_or_else(|e| Step::Error(Retry::Models(p), format!("Could not start the model check: {e}").into()), |fetch| Step::Loading(p, fetch))
+    Fetch::start(p)
+        .map_or_else(|e| Step::Error(Retry::Models(p), format!("Could not start the model check: {e}. Try again.").into()), |fetch| Step::Loading(p, fetch))
 }
 
 /// Explanations can widen a brand block only up to this many cells.
@@ -888,7 +905,7 @@ fn draw(screen: &mut StartScreen<'_>, routes: &[Route], list: &List, checking: b
                         })
                     }
                     External::Failed(_) => {
-                        notice = Some(StartNotice { title: &headline, next: "Fix the problem, then check again.", detail });
+                        notice = Some(StartNotice { title: &headline, next: after_failure(*operation), detail });
                         Some(button("Check again", letter('R'), Action::Recheck).key("recheck"))
                     }
                     External::Waiting(_) | External::Checking(_) => {
@@ -905,12 +922,12 @@ fn draw(screen: &mut StartScreen<'_>, routes: &[Route], list: &List, checking: b
                 content.push(ui::text("Checking models…").key("loading").into());
                 None
             }
-            Step::Error(_, error) => {
+            Step::Error(retry, error) => {
                 notice = Some(if let Some(error) = error.notice() {
                     technical = error.detail.to_string();
                     StartNotice { title: error.title, next: error.next, detail: Some(&technical) }
                 } else {
-                    StartNotice { title: "Model check did not finish", next: error.as_str(), detail: None }
+                    StartNotice { title: retry.title(), next: error.as_str(), detail: None }
                 });
                 retry_label(error).map(|label| button(label, letter('R'), Action::Retry).key("retry"))
             }

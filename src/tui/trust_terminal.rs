@@ -7,15 +7,17 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Paragraph, Wrap};
 pub(crate) fn terminal_lines(review: &Review, area: Rect, page: &mut usize) -> (Vec<Line<'static>>, bool) {
-    use setup_terminal::{START_WIDTH, append_page, brand_column, start_brand, wrapped_rows};
+    use setup_terminal::{START_WIDTH, append_page, brand_column, notice_lines, start_brand, wrapped_rows};
 
     let bold = Style::default().add_modifier(Modifier::BOLD);
     let width = brand_column(area, START_WIDTH).width.max(1);
     let height = usize::from(area.height);
-    let mut intro = vec![start_brand(), Line::default(), Line::styled(title(review), bold), Line::default(), if review.open { LIMIT } else { WHY }.into()];
+    let mut intro = vec![start_brand(), Line::default(), Line::styled(title(review), bold), Line::default()];
     if let Some(issue) = &review.issue {
-        intro.push(plain(issue, 250).into());
+        intro.extend(notice_lines(NOT_REVIEWED, plain(issue, 250), None));
+        intro.push(Line::default());
     }
+    intro.push(if review.open { LIMIT } else { WHY }.into());
     let mut footer = Vec::new();
     if review.open {
         footer.push(DECLINE.into());
