@@ -309,8 +309,12 @@ fn finish(store: &Store, mut rec: Record, a: &Attempt, query: &str, stop: &Atomi
     }
     let g: Granted = serde_json::from_str(&text).map_err(|_| uncompleted(Some(status), Some("token_response_format")))?;
     let id = g.id_token.as_deref().ok_or_else(|| unverifiable(Some(status), "id_token_missing"))?;
-    let (key_status, jwks) = call(http::get(&store.url("/.well-known/jwks.json"), &[], stop, IDLE)).map_err(sign_in_transport)?;
-    let jwks: Value = serde_json::from_str(&jwks).map_err(|_| unverifiable(Some(key_status), "issuer_keys_format"))?;
+    let mut keys = http::get(&store.url("/.well-known/jwks.json"), &[], stop, IDLE).map_err(sign_in_transport)?;
+    if keys.status != 200 {
+        return Err(service_unavailable(Some(keys.status), None));
+    }
+    let jwks = keys.text(BODY_MAX).map_err(sign_in_transport)?;
+    let jwks: Value = serde_json::from_str(&jwks).map_err(|_| unverifiable(Some(keys.status), "issuer_keys_format"))?;
     let who = verify(id, &jwks, &store.issuer, &client, &a.nonce, chrono::Utc::now().timestamp()).map_err(|code| unverifiable(Some(status), code))?;
     if rec.subject.as_ref().is_some_and(|s| *s != who.sub) {
         return Err(rejection(

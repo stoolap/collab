@@ -97,6 +97,7 @@ type Answers = Arc<Mutex<VecDeque<(u16, String)>>>;
 struct Fake {
     url: String,
     log: Arc<Mutex<Vec<(String, String)>>>,
+    keys: Answers,
     token: Answers,
     revoke: Answers,
 }
@@ -105,8 +106,8 @@ impl Fake {
     fn start() -> Fake {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", l.local_addr().unwrap());
-        let f = Fake { url, log: Arc::default(), token: Arc::default(), revoke: Arc::default() };
-        let (log, token, revoke) = (f.log.clone(), f.token.clone(), f.revoke.clone());
+        let f = Fake { url, log: Arc::default(), keys: Arc::default(), token: Arc::default(), revoke: Arc::default() };
+        let (log, keys, token, revoke) = (f.log.clone(), f.keys.clone(), f.token.clone(), f.revoke.clone());
         std::thread::spawn(move || {
             for s in l.incoming() {
                 let Ok(mut s) = s else { return };
@@ -129,7 +130,7 @@ impl Fake {
                 r.read_exact(&mut body).unwrap();
                 log.lock().unwrap().push((path.clone(), String::from_utf8(body).unwrap()));
                 let (status, text) = match path.as_str() {
-                    "/.well-known/jwks.json" => (200, jwks().to_string()),
+                    "/.well-known/jwks.json" => keys.lock().unwrap().pop_front().unwrap_or_else(|| (200, jwks().to_string())),
                     "/api/accounts/oauth/token" => token.lock().unwrap().pop_front().unwrap_or((500, "{}".into())),
                     "/api/accounts/oauth/revoke" => revoke.lock().unwrap().pop_front().unwrap_or((500, "{}".into())),
                     _ => (404, "{}".into()),
@@ -483,6 +484,27 @@ fn issuer_validation_has_one_title_and_keeps_local_detail() {
         assert_eq!((notice.title, notice.detail.code, notice.action), (title, Some(code), Some(Action::SignInAgain)));
     }
     assert!(store.read().unwrap().is_none());
+}
+
+#[test]
+fn an_unavailable_issuer_key_endpoint_reports_its_status_and_keeps_no_new_token() {
+    let f = Fake::start();
+    let dir = tempfile::tempdir().unwrap();
+    let store = f.store(&dir);
+    let rec = Record { host_id: "fixture".into(), ..Default::default() };
+    let a = begin(&store, &rec, 1455).unwrap();
+    let query = form(&[("state", &a.state), ("code", "fixture-code"), ("client_id", CLIENT)]);
+    for body in [json!({}), jwks()] {
+        let mut g = granted("fixture-token", "fixture-refresh");
+        g["id_token"] = id_token(&f.url, &a.nonce).into();
+        f.answer_token(200, g);
+        f.keys.lock().unwrap().push_back((503, body.to_string()));
+        let error = finish(&store, rec.clone(), &a, &query, &AtomicBool::new(false)).unwrap_err();
+        assert_eq!(error.as_str(), "OpenAI's sign-in service did not answer. Wait a moment, then try again. (sign-in, HTTP 503)");
+        assert!(store.read().unwrap().is_none());
+    }
+    let requests = f.log.lock().unwrap();
+    assert_eq!(requests.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(), ["/api/accounts/oauth/token", "/.well-known/jwks.json"].repeat(2));
 }
 
 #[test]
