@@ -71,7 +71,7 @@ async function start() {
     status.value = "";
     surface = mountTsp(panel, {
       reader: true,
-      css: `${programCss}\n:is(.cb-dock, .cb-toast-layer, button:not(.cb-tool-ask-btn), a, input, textarea, select) { display: none !important; }`,
+      css: `${programCss}\n:is(.cb-dock, .cb-toast-layer, button:not(.cb-tool-ask-btn, .cb-work-line), a, input, textarea, select) { display: none !important; }`,
       firstDraw() {
         still.hidden = true;
         panel.style.visibility = "";

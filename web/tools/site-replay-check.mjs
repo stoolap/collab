@@ -70,6 +70,7 @@ try {
     await page.getByText("The revised plan waits for approval.").waitFor();
     await approve.click();
     assert.equal(await page.locator("[aria-current=step]").textContent(), "Members work");
+    assert(await page.locator(".cb-work-line").filter({ visible: true }).count(), "The work steps have visible labels.");
     assert(await page.getByText("Compare both reports first", { exact: false }).first().count());
     if (shots) await page.screenshot({ path: join(shots, `site-replay-revised-work-${base ? "phone-dark" : "desktop-light"}.png`) });
     await page.getByRole("button", { name: "Next chapter" }).click();

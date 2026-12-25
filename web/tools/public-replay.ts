@@ -13,8 +13,11 @@ export function checkPublicReplay(file: string, source: string) {
     // Do not print the value that failed this check.
     throw new Error(`${file}: public replay contains ${reason}`);
   }
-  if (privatePath.test(source)) reject("a private path");
-  if (email.test(source)) reject("an email address");
+  function checkText(text: string) {
+    if (privatePath.test(text)) reject("a private path");
+    if (email.test(text)) reject("an email address");
+  }
+  checkText(source);
   if (!file.endsWith(".jsonl")) {
     if (bundledPrivateHost.test(source)) reject("a private host");
     return;
@@ -27,6 +30,11 @@ export function checkPublicReplay(file: string, source: string) {
     } else if (typeof value === "object" && value !== null) {
       for (const [field, item] of Object.entries(value)) inspect(item, field);
     } else if (typeof value === "string") {
+      checkText(value);
+      if (privateHost.test(value)) reject("a private host");
+      if (/could not reach|unit test/i.test(value) || (/^(?:s|status|tone|ev)$/.test(key) && value === "error")) {
+        reject("a failed sample step");
+      }
       if (value && address.test(key)) reject("a machine field");
       if (identity.test(key) && !fictional.has(value.replace(/^@/, ""))) reject("an unknown identity");
       if (/\b(?:https?|ssh):\/\//i.test(value)) reject("an external address");

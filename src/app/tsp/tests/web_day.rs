@@ -44,18 +44,23 @@ fn plan_waits(app: &App, id: i64) {
     app.hub.post_about(SYSTEM, "review", &format!("@moss's plan #{id} waits for your approval"), &about).unwrap();
 }
 
+fn offline_with_busy_members(names: &[&str]) -> App {
+    let mut app = App::offline(names);
+    app.tern = true;
+    for member in &mut app.agents {
+        // A wake queues input on this screen but never starts a provider.
+        member.status = crate::agents::Status::Working;
+    }
+    app
+}
+
 pub(super) fn record_day(path: &std::path::Path) -> String {
     let peer = Rc::new(RefCell::new(Peer { input: [HELLO.to_vec()].into(), ..Peer::default() }));
     let (tx, _rx) = mpsc::sync_channel(0);
     let mut session = Session::with_terminal(Fake(peer.clone(), tx, None), options().version("fixture").record(Some(path.into()))).unwrap().unwrap();
     let surface = session.open(SurfaceOptions::screen()).unwrap();
     session.stylesheet(surface, "collab", Some(SHEET)).unwrap();
-    let mut app = App::offline(&PEOPLE);
-    app.tern = true;
-    for member in &mut app.agents {
-        // As in the offline screen, a wake can queue but cannot start a member.
-        member.status = crate::agents::Status::Working;
-    }
+    let mut app = offline_with_busy_members(&PEOPLE);
     let (tx, rx) = mpsc::channel();
     app.hub.set_listener(tx);
     let mut stamps = Vec::new();
@@ -439,8 +444,7 @@ fn record_site(path: &std::path::Path, send_back: bool) -> String {
     let mut session = Session::with_terminal(Fake(peer.clone(), tx, None), options().version("fixture").record(Some(path.into()))).unwrap().unwrap();
     let surface = session.open(SurfaceOptions::screen()).unwrap();
     session.stylesheet(surface, "collab", Some(SHEET)).unwrap();
-    let mut app = App::offline(&["cedar", "moss", "reed"]);
-    app.tern = true;
+    let mut app = offline_with_busy_members(&["cedar", "moss", "reed"]);
     let (tx, rx) = mpsc::channel();
     app.hub.set_listener(tx);
     let start = Instant::now();
@@ -508,6 +512,7 @@ fn sdk_site_replay_fixture() {
     let alternate = record_site(&temp.path().join("send-back.raw"), true);
     for log in [&primary, &alternate] {
         assert!(log.contains("approved task 1") && log.contains("merged collab/cedar into main"));
+        assert!(!log.contains("could not reach @") && !log.contains("a unit test starts no"));
     }
     assert!(alternate.contains("Compare both reports first") && !primary.contains("Compare both reports first"));
     assert_eq!(primary, record_site(&temp.path().join("repeat.raw"), false));
