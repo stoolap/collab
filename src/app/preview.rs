@@ -64,6 +64,7 @@ impl App {
             ask_log: Default::default(),
             sign_in: None,
             in_tern: false,
+            unattended: false,
             light: false,
             other_endpoints: None,
             turns: vec![(false, None); names.len()],

@@ -173,18 +173,36 @@ impl Access {
     }
 }
 
-/// `provider`'s sign-in, or its API key's field. A Web page starts neither on
-/// collab's machine: it says what to run there.
+/// What a page says in place of a sign-in while the session is recorded: the
+/// recording would keep the code or the key.
+fn recorded(help: &str) -> Step {
+    Step::Next(format!("This session records input. {help}"))
+}
+
+/// `provider`'s sign-in, or its API key's field.
 fn sign_in(provider: Provider, site: LoginSite, api_key: bool) -> Step {
-    if matches!(site, LoginSite::Web) {
-        let option = if api_key { " --api-key" } else { "" };
-        return Step::Next(format!("Run collab login {}{option} in another terminal.", provider.command()));
-    }
     let mut window = signin::Window::first_member(provider, matches!(site, LoginSite::Tern));
+    if matches!(site, LoginSite::Web) {
+        if crate::platform::run::get().recording {
+            let option = if api_key { " --api-key" } else { "" };
+            return recorded(&format!("Run collab login {}{option} in another terminal.", provider.command()));
+        }
+        window = window.on_page();
+    }
     if api_key {
         window.act(signin::Action::ApiKey);
     }
     Step::SignIn(window)
+}
+
+/// `tool`'s own sign-in, or the command that the person runs for it.
+fn tool_sign_in(tool: Tool, site: LoginSite, allowed: bool) -> Step {
+    match site {
+        _ if allowed && site.signs_in() => Step::External(Operation::SignIn(tool), External::Offer),
+        // a page can always sign in but for a recording
+        LoginSite::Web if !allowed => recorded(tool.help()),
+        _ => Step::Next(tool.help().into()),
+    }
 }
 
 impl Row {
@@ -259,9 +277,7 @@ impl Route {
     /// step to make it ready.
     fn open(&self, site: LoginSite, local_login: bool) -> ControlFlow<Start, Step> {
         let next = |text: String| Continue(Step::Next(text));
-        let sign_in = |tool: Tool| {
-            if local_login { Continue(Step::External(Operation::SignIn(tool), External::Offer)) } else { next(tool.help().into()) }
-        };
+        let sign_in = |tool| Continue(tool_sign_in(tool, site, local_login));
         match self {
             Self::Antigravity(AgyStatus::Ready) => Continue(load(Catalog::Antigravity)),
             Self::Antigravity(AgyStatus::Missing) => next(format!("Install Antigravity: {AGY_INSTALL_URL}")),
@@ -450,13 +466,22 @@ impl External {
             _ => None,
         }
     }
+
+    /// What to do after a failed step.
+    pub(crate) fn after_failure(&self, operation: Operation) -> &str {
+        match (operation, self) {
+            (Operation::SignIn(_), Self::Failed(why)) if !why.is_empty() => why,
+            (Operation::SignIn(tool), _) => tool.help(),
+            (Operation::Install, _) => "Fix the problem, then check again.",
+        }
+    }
 }
 
-/// What to do after a failed external step.
-pub(crate) fn after_failure(operation: Operation) -> &'static str {
-    match operation {
-        Operation::SignIn(tool) => tool.help(),
-        Operation::Install => "Fix the problem, then check again.",
+/// The page's sign-in that waits for a code, which has the keys.
+fn code_field(step: &mut Step) -> Option<&mut SetupProcess> {
+    match step {
+        Step::External(Operation::SignIn(_), External::Waiting(process)) if process.field().is_some() => Some(process),
+        _ => None,
     }
 }
 
@@ -566,7 +591,11 @@ pub(crate) fn choose(
             if let Step::External(operation, External::Checking(outcome)) = &mut step {
                 step = match (*operation, outcome) {
                     (operation, Err(error)) => Step::External(operation, External::Failed(std::mem::take(error))),
-                    (operation, Ok(())) => after_external(operation, &result),
+                    (operation, Ok(())) => match after_external(operation, &result) {
+                        // the installer's next step, where this site has one
+                        Step::External(Operation::SignIn(tool), External::Offer) => tool_sign_in(tool, external.site, external.allowed),
+                        next => next,
+                    },
                 };
             }
             report = Some(result);
@@ -576,7 +605,11 @@ pub(crate) fn choose(
             let (changed, finished) = process.poll(*operation).unwrap_or((false, Some(false)));
             dirty |= changed;
             if let Some(success) = finished {
-                let outcome = if success { Ok(()) } else { Err(if matches!(operation, Operation::Install) { process.install_error() } else { String::new() }) };
+                let outcome = match operation {
+                    _ if success => Ok(()),
+                    Operation::Install => Err(process.install_error()),
+                    Operation::SignIn(tool) => Err(process.sign_in_error(*tool)),
+                };
                 step = Step::External(*operation, External::Checking(outcome));
                 probe = Some(Probe::start(check)?);
                 dirty = true;
@@ -726,6 +759,23 @@ pub(crate) fn brand_block_width(text: usize, controls: usize) -> u16 {
 }
 
 pub(crate) fn sign_in_action(step: &mut Step, action: signin::Action, copy: impl FnOnce(&str)) -> Option<Action> {
+    if let Some(process) = code_field(step) {
+        return match action {
+            signin::Action::Cancel => Some(Action::Back),
+            signin::Action::Submit if process.says_stop() => Some(Action::Exit),
+            signin::Action::Submit => {
+                process.submit();
+                Some(Action::Redraw)
+            }
+            signin::Action::Copy => {
+                if let Some(link) = &process.link {
+                    copy(&super::tsp::osc52(link));
+                }
+                None
+            }
+            _ => None,
+        };
+    }
     let Step::SignIn(window) = step else { return None };
     if matches!(action, signin::Action::Cancel) || matches!(action, signin::Action::Submit) && window.says_stop() {
         return Some(Action::Back);
@@ -739,6 +789,9 @@ pub(crate) fn sign_in_action(step: &mut Step, action: signin::Action, copy: impl
 pub(crate) fn key_action(step: &mut Step, key: KeyEvent, copy: impl FnOnce(&str)) -> Option<Action> {
     if let Step::SignIn(window) = step {
         return window.key(key).and_then(|action| sign_in_action(step, action, copy));
+    }
+    if let Some(process) = code_field(step) {
+        return process.key(key).map_or(Some(Action::Redraw), |action| sign_in_action(step, action, copy));
     }
     if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
         return Some(Action::Exit);
@@ -769,6 +822,10 @@ pub(crate) fn key_action(step: &mut Step, key: KeyEvent, copy: impl FnOnce(&str)
 }
 
 pub(crate) fn paste(step: &mut Step, text: String) -> Option<Action> {
+    if let Some(process) = code_field(step) {
+        process.paste(&text);
+        return Some(Action::Redraw);
+    }
     match step {
         Step::SignIn(window) => window.paste(text),
         Step::Endpoints(window) => {
@@ -884,6 +941,7 @@ fn draw(screen: &mut StartScreen<'_>, routes: &[Route], list: &List, checking: b
     let field = match step {
         Step::SignIn(window) => window.shows_field().then_some(signin::SETUP_FIELD_ID),
         Step::Endpoints(window) => window.start_focus(),
+        Step::External(_, External::Waiting(process)) => process.field().map(|_| signin::SETUP_FIELD_ID),
         _ => None,
     };
     let view = |head: &Head| {
@@ -916,16 +974,23 @@ fn draw(screen: &mut StartScreen<'_>, routes: &[Route], list: &List, checking: b
                         })
                     }
                     External::Failed(_) => {
-                        notice = Some(StartNotice { title: &headline, next: after_failure(*operation), detail });
+                        notice = Some(StartNotice { title: &headline, next: state.after_failure(*operation), detail });
                         Some(button("Check again", letter('R'), Action::Recheck).key("recheck"))
                     }
                     External::Waiting(_) | External::Checking(_) => {
                         exit = "Cancel";
                         content.push(ui::text(headline).key("external").into());
-                        if let Some(detail) = detail {
-                            content.extend([ui::text(EXTERNAL_FALLBACK).key("fallback").into(), ui::text(detail).key("detail").into()]);
+                        if let External::Waiting(process) = state
+                            && let (Some(code), Some(link)) = (process.field(), &process.link)
+                            && let Operation::SignIn(tool) = operation
+                        {
+                            Some(code_view(&mut content, *tool, code, link))
+                        } else {
+                            if let Some(detail) = detail {
+                                content.extend([ui::text(EXTERNAL_FALLBACK).key("fallback").into(), ui::text(detail).key("detail").into()]);
+                            }
+                            None
                         }
-                        None
                     }
                 }
             }
@@ -962,8 +1027,30 @@ fn draw(screen: &mut StartScreen<'_>, routes: &[Route], list: &List, checking: b
     screen.render(view, field)
 }
 
+/// The page's steps for a tool's sign-in, as the OpenAI window has them; its
+/// button. The link has a button and no text: its state is this attempt's.
+fn code_view(content: &mut Vec<tern_sdk::Node<Msg>>, tool: Tool, code: &external_login::Code, link: &str) -> ui::Button<Msg> {
+    let msg = |action| Msg::Setup(Action::SignIn(action));
+    let (open, copy) = signin::link_buttons(link, msg);
+    let mut field = signin::field_of("Sign-in code", signin::readonly_field(code.shown()).placeholder("Paste sign-in code"));
+    if code.refused {
+        field = field.error(format!("{} did not accept this code. Copy the full code and paste it again.", tool.name()));
+    }
+    content.extend([
+        ui::text("1. Open the sign-in page or copy its link, then sign in in the browser.").key("first").into(),
+        super::tsp::buttons_row("links").child(open).child(copy).into(),
+        ui::text("2. The page then shows a code. Copy it and paste it here.").key("second").into(),
+        field.into(),
+    ]);
+    if code.sent() {
+        content.push(ui::text("Checking the code…").key("verdict").into());
+    }
+    ui::button("Submit code").key("submit").disabled(!code.can_submit()).keys(["enter"]).on_click(msg(signin::Action::Submit))
+}
+
 pub(crate) fn setup_key(step: &mut Step, stop: &mut super::trust::StopCommand, key: KeyEvent, copy: impl FnOnce(&str)) -> Option<Action> {
     if matches!(step, Step::Routes | Step::External(..))
+        && code_field(step).is_none()
         && !matches!(key.code, KeyCode::Esc)
         && !key.modifiers.contains(KeyModifiers::CONTROL)
         && let Some(stop) = stop.feed(key)
@@ -974,7 +1061,8 @@ pub(crate) fn setup_key(step: &mut Step, stop: &mut super::trust::StopCommand, k
 }
 
 pub(crate) fn setup_paste(step: &mut Step, stop: &mut super::trust::StopCommand, text: String) -> Option<Action> {
-    if matches!(step, Step::Routes | Step::External(..)) && stop.paste(&text) { Some(Action::Exit) } else { paste(step, text) }
+    let stopped = if code_field(step).is_some() { text.trim() == "/stop" } else { matches!(step, Step::Routes | Step::External(..)) && stop.paste(&text) };
+    if stopped { Some(Action::Exit) } else { paste(step, text) }
 }
 
 #[cfg(test)]

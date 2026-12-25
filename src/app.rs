@@ -812,6 +812,8 @@ pub(crate) struct App {
     ask_log: asks::Log,
     pub(crate) sign_in: Option<signin::Group>,
     in_tern: bool,
+    /// `collab web serve` with no terminal: only its page can ask.
+    unattended: bool,
     pub(crate) light: bool,
     pub(crate) other_endpoints: Option<other_endpoints::Window>,
     /// Per member, in its current turn: whether it posted, and its last text.

@@ -143,7 +143,7 @@ pub(in crate::app) fn record_install(session: &mut tern_sdk::Session<Msg>, scene
 fn wait_for_screenshot() -> SetupProcess {
     let mut cmd = std::process::Command::new("sleep");
     cmd.arg("30");
-    SetupProcess::start(cmd, &LoginAccess { site: LoginSite::Terminal, allowed: true, stop: None, command: None }).unwrap()
+    SetupProcess::start(cmd, &LoginAccess { site: LoginSite::Terminal, allowed: true, stop: None, command: None }, false).unwrap()
 }
 
 #[cfg(unix)]
@@ -488,6 +488,26 @@ fn a_row_that_is_not_ready_opens_its_next_step() {
     }
 }
 
+/// A page starts the tools' steps where they were seen to open nothing on
+/// the host; a recording leaves the command, with the reason.
+#[test]
+fn a_page_offers_a_tools_sign_in_or_says_why_not() {
+    let open = |route: Route, allowed| match route.open(LoginSite::Web, allowed) {
+        Continue(Step::Next(text)) => Some(text),
+        Continue(Step::External(_, External::Offer)) => None,
+        _ => panic!("unexpected step"),
+    };
+    let seen = crate::platform::browser::STAYS_CLOSED;
+    let claude = || Route::Claude(ClaudeStatus::SignInRequired);
+    let agy = || Route::Antigravity(AgyStatus::SignInRequired);
+    assert_eq!(open(claude(), true), (!seen).then(|| "Run claude auth login in another terminal.".into()));
+    assert_eq!(open(agy(), true), (!seen).then(|| "Run agy login in another terminal.".into()));
+    assert_eq!(open(claude(), false).unwrap(), "This session records input. Run claude auth login in another terminal.");
+    assert_eq!(open(agy(), false).unwrap(), "This session records input. Run agy login in another terminal.");
+    assert_eq!(open(Route::Claude(ClaudeStatus::Missing), true), None);
+    assert!(open(Route::Antigravity(AgyStatus::Missing), true).unwrap().starts_with("Install Antigravity: https://"));
+}
+
 /// Runs the setup on `check`'s routes, with `actions` as the person's
 /// input once the rows show; then Exit. Returns how it ended and what
 /// each frame showed.
@@ -580,23 +600,22 @@ fn a_failed_start_retries_the_sign_in() {
 
 /// Every way to OpenAI's sign-in or key field: the first choice and each retry.
 #[test]
-fn a_web_page_starts_no_openai_sign_in_and_says_what_to_run() {
-    const SIGN_IN: &str = "Run collab login openai in another terminal.";
-    const API_KEY: &str = "Run collab login openai --api-key in another terminal.";
-    let at_page = |check, actions| drive_at(LoginSite::Web, check, actions).1;
-    let openai = || vec![Action::Select(Row::Provider(Provider::Codex)), Action::Enter, Action::SignIn(signin::Action::Begin), Action::Recheck];
-    for check in [|_: &AtomicBool| none_ready(), |_: &AtomicBool| routes(AgyStatus::Missing, ClaudeStatus::Missing, Access::Unavailable)] {
-        let shown = at_page(check, openai());
-        assert_eq!(shown[2..5], [SIGN_IN, SIGN_IN, "checking"], "{shown:?}");
-        assert!(!shown.iter().any(|s| s == "sign-in"), "{shown:?}");
+fn a_web_page_gets_openais_window_for_a_browser_elsewhere() {
+    let elsewhere = |step: Step| {
+        let Step::SignIn(window) = step else { panic!("expected the window") };
+        assert_eq!(window.before(&[])[1], "Then open the ChatGPT sign-in page.");
+        window.api_key
+    };
+    for access in [Access::Missing, Access::Unavailable] {
+        let Continue(step) = Route::Provider(Provider::Codex, access).open(LoginSite::Web, true) else { panic!("expected a step") };
+        assert!(!elsewhere(step));
     }
-    let no_models = |_: &AtomicBool| routes(AgyStatus::Missing, ClaudeStatus::Missing, Access::Api(Some(Vec::new())));
-    assert_eq!(at_page(no_models, vec![Action::Enter, Action::Retry])[2], API_KEY);
-
     let again = no_model("The sign-in ended", "Sign in again.", notice::Action::SignInAgain);
+    let another = no_model("No models were listed", "Use another key.", notice::Action::UseAnotherApiKey);
     let models = Retry::Models(Catalog::Provider(Provider::Codex));
-    for (retry, error) in [(&models, &again), (&Retry::SignIn(Provider::Codex), &"Sign-in timed out.".into())] {
-        assert!(matches!(retry.start(error, LoginSite::Web), Step::Next(text) if text == SIGN_IN));
+    let sign_in = Retry::SignIn(Provider::Codex);
+    for (retry, error, api_key) in [(&models, &again, false), (&sign_in, &"Sign-in timed out.".into(), false), (&sign_in, &another, true)] {
+        assert_eq!(elsewhere(retry.start(error, LoginSite::Web)), api_key);
         assert!(matches!(retry.start(error, LoginSite::Desktop), Step::SignIn(_)));
     }
     // an account that is ready starts from the page too

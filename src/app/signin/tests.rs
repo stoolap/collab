@@ -524,6 +524,26 @@ fn an_opened_browser_shows_no_unopened_line() {
     }
 }
 
+/// Only a page asks: Open, by its key too, starts nothing on this machine.
+#[test]
+fn a_page_s_window_starts_no_opener() {
+    let mut app = App::offline(&["ann"]);
+    for unattended in [true, false] {
+        app.unattended = unattended;
+        app.submit("/login openai");
+        let (_, send, _) = attach(&mut app);
+        send.send(Event::Address("http://127.0.0.1:55444/authorize?state=s".into(), 1455)).unwrap();
+        app.poll_sign_in();
+        app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+        let window = &app.sign_in.as_ref().unwrap().window;
+        assert_eq!(window.opening.is_none(), unattended);
+        assert_eq!(window.return_field(), unattended, "the page takes the address back at once");
+        assert_eq!(window.before(&[])[1].starts_with("Your browser opens"), !unattended);
+        app.key(KeyEvent::from(KeyCode::Esc));
+        assert!(app.sign_in.is_none());
+    }
+}
+
 /// With every line the address step can show, its two ways out and the
 /// time left still fit in 80 by 24, in both front ends.
 #[test]

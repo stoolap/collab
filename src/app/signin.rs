@@ -105,6 +105,8 @@ pub(crate) struct Window {
     /// The sign-in page opens on collab's machine as it is known: in the
     /// terminal; Tern's Open opens it on Tern's machine.
     opens_here: bool,
+    /// Only a page asks: nothing opens on collab's machine, by a key either.
+    page: bool,
     revision: u64,
     /// Why it opened: a waiting member's reason, else the user's ask.
     pub(super) need: Need,
@@ -118,7 +120,8 @@ pub(crate) struct Group {
 impl super::App {
     pub(super) fn open_sign_in(&mut self, provider: Provider) {
         if self.sign_in.is_none() {
-            self.sign_in = Some(Group { window: Window::new(provider, self.in_tern), waiters: Vec::new() });
+            let window = Window::new(provider, self.in_tern);
+            self.sign_in = Some(Group { window: if self.unattended { window.on_page() } else { window }, waiters: Vec::new() });
         }
     }
 
@@ -185,9 +188,15 @@ impl Window {
             other_computer: false,
             // Tern can run on another machine. It opens the sign-in page there.
             opens_here: !in_tern,
+            page: false,
             revision: 0,
             need: Need::Asked,
         }
+    }
+
+    /// For the page of a collab with no terminal: the browser is elsewhere.
+    pub(super) fn on_page(self) -> Self {
+        Self { opens_here: false, page: true, ..self }
     }
 
     pub(super) fn first_member(provider: Provider, in_tern: bool) -> Self {
@@ -373,7 +382,7 @@ impl Window {
                 self.failure = self.begin().err().map(ErrorText::from);
                 self.revision += 1;
             }
-            Action::Open => {
+            Action::Open if !self.page => {
                 if let (Some((url, _)), Some(worker)) = (&self.address, &mut self.worker) {
                     let (opened, thread) = open(self.provider, url.clone(), Arc::clone(&worker.stop));
                     self.opening = Some(opened);
@@ -504,11 +513,7 @@ impl Window {
     /// typed key before collab can mask it; keys and pastes come to the
     /// window. The caret stays after what the field shows.
     fn field<M>(&self) -> tern_sdk::ui::Input<M> {
-        let mut field = tern_sdk::ui::input().key("input").readonly(true).mono(true);
-        if let Some((shown, count)) = self.shown() {
-            field = field.cursor(shown.encode_utf16().count()).text(shown).suffix(count);
-        }
-        field
+        readonly_field(self.shown())
     }
 
     /// Whether the window shows its field, which has the keys: the
@@ -652,9 +657,7 @@ impl Window {
                 notice = Some(StartNotice { title: UNOPENED, next: OPEN_LINK, detail: None });
             }
             content.push(ui::text(WAIT_BROWSER).key("waiting").into());
-            // Tern opens on its own machine, so this button has no Ctrl+O hint.
-            let open = ui::button("Open sign-in page").key("open").href(url.clone()).title("Open in your browser").actions(ui::Actions::new().click("open"));
-            let copy = ui::button("Copy sign-in link").key("copy").keys(["ctrl", "C"]).on_click(msg(Action::Copy));
+            let (open, copy) = link_buttons(url, &msg);
             if self.return_field() {
                 let [first, second, tunnel, _] = self.steps(*port);
                 content.push(ui::text(first).key("first").into());
@@ -718,8 +721,31 @@ impl Window {
 /// The labelled field around `input`. The first setup's column is as wide
 /// as its widest child, so the field asks for the width of its text; its
 /// role caps that at the panel's width in a narrow window (collab.css).
-fn field_of<M>(label: &str, input: tern_sdk::ui::Input<M>) -> tern_sdk::ui::Field<M> {
+pub(super) fn field_of<M>(label: &str, input: tern_sdk::ui::Input<M>) -> tern_sdk::ui::Field<M> {
     tern_sdk::ui::field(label).key("field").role("collab.signin.field").child(input)
+}
+
+/// What a field shows for `input`, which it never shows: a mask, and how many
+/// characters there are. None while it is empty.
+pub(super) fn masked(input: &str) -> Option<(String, String)> {
+    (!input.is_empty()).then(|| (API_MASK.into(), format!("{} characters", unwrapped(input).chars().count())))
+}
+
+/// The input that shows `shown` (`Window::field`).
+pub(super) fn readonly_field<M>(shown: Option<(String, String)>) -> tern_sdk::ui::Input<M> {
+    let mut field = tern_sdk::ui::input().key("input").readonly(true).mono(true);
+    if let Some((shown, count)) = shown {
+        field = field.cursor(shown.encode_utf16().count()).text(shown).suffix(count);
+    }
+    field
+}
+
+/// The two ways to the sign-in page. Its link opens on the machine that shows
+/// the screen, so Open has no Ctrl+O hint.
+pub(super) fn link_buttons<M: Clone + Send + Sync + 'static>(url: &str, msg: impl Fn(Action) -> M) -> (tern_sdk::ui::Button<M>, tern_sdk::ui::Button<M>) {
+    use tern_sdk::ui;
+    let open = ui::button("Open sign-in page").key("open").href(url).title("Open in your browser").actions(ui::Actions::new().click("open"));
+    (open, ui::button("Copy sign-in link").key("copy").keys(["ctrl", "C"]).on_click(msg(Action::Copy)))
 }
 
 /// Opens `url` in a browser on collab's machine, off the UI thread; whether

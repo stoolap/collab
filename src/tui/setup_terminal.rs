@@ -151,7 +151,7 @@ pub(crate) fn terminal_body(routes: &[Route], list: &List, checking: bool, step:
         Step::External(operation, state) => {
             let detail = state.detail(*operation).filter(|text| !text.is_empty()).map(str::to_owned);
             if matches!(state, External::Failed(_)) {
-                lines.extend(notice_lines(state.line(*operation), after_failure(*operation), detail));
+                lines.extend(notice_lines(state.line(*operation), state.after_failure(*operation), detail));
             } else {
                 lines.push(Line::from(state.line(*operation)));
                 if let Some(detail) = detail {

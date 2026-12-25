@@ -17,3 +17,14 @@ pub(crate) fn opener(url: &str, display: bool) -> Option<std::process::Command> 
     cmd.arg(url);
     Some(cmd)
 }
+
+/// Whether a provider's sign-in was seen to open nothing here after
+/// `keep_closed`: with Claude Code 2.1.358 and agy 1.6.4, on Linux and macOS.
+/// Not measured on Windows.
+pub(crate) const STAYS_CLOSED: bool = cfg!(any(target_os = "linux", target_os = "macos"));
+
+/// `cmd` opens no browser on this machine: the person who asked is at
+/// another one. Claude Code has no option for it and tries `BROWSER` first.
+pub(crate) fn keep_closed(cmd: &mut std::process::Command) {
+    cmd.env("BROWSER", "true").env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY");
+}

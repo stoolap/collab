@@ -206,6 +206,7 @@ fn begin(
         }
     };
     control.listen(tx.clone());
+    let unattended = staged.is_some();
     let (link, web, local_files) = match screen {
         Screen::Plain(web) => {
             control.prepare_files(&paths)?;
@@ -327,6 +328,7 @@ fn begin(
         ask_log: Default::default(),
         sign_in: None,
         in_tern: tsp.is_some(),
+        unattended,
         light,
         other_endpoints: None,
         turns: vec![(false, None); names.len()],

@@ -482,20 +482,262 @@ fn a_repository_made_during_the_first_commit_step_ends_a_shared_start_too() {
     });
 }
 
+/// Opens the row `index` of the first step, which says `offer` of it.
+fn open_row(tab: &mut Tab, index: usize, offer: &str) {
+    tab.click(SETUP, &format!("main.setup.step.rows.row-{index}"));
+    tab.shows(offer);
+    thread::sleep(setup::GUARD + Duration::from_millis(50));
+    tab.click(SETUP, START);
+}
+
 #[test]
-fn the_page_says_what_to_run_for_openai_and_starts_no_sign_in() {
+fn the_page_gets_openais_window_for_a_browser_elsewhere() {
     let kite = Kite::folder();
     let (served, mut tab) = kite.serve_to_the_page();
     tab.shows(READY);
-    tab.click(SETUP, "main.setup.step.rows.row-2");
-    tab.shows("The saved sign-in no longer works. Sign in again.");
-    thread::sleep(setup::GUARD + Duration::from_millis(50));
-    tab.click(SETUP, START);
-    tab.shows("Run collab login openai in another terminal.");
-    tab.click(SETUP, "main.setup.step.actions.recheck");
-    tab.shows("Checked: 1 ready.");
+    open_row(&mut tab, 2, "The saved sign-in no longer works. Sign in again.");
+    tab.shows("Then open the ChatGPT sign-in page.");
+    tab.write("\x0b"); // Ctrl+K: the key's field
+    tab.shows("Enter an API key to start 3 members.");
+    tab.paste("fake-key-SECRET");
+    tab.shows("15 characters");
+    assert!(!tab.seen.contains("SECRET"));
     served.stop().unwrap_err();
     kite.assert_ended(false);
+    kite.assert_kept_nowhere("SECRET");
+}
+
+const SUBMIT: &str = "main.setup.step.actions.submit";
+const BACK: &str = "main.setup.step.actions.tail.back";
+const LOGIN_CLAUDE: &str = "Claude Code is installed but not signed in.";
+const LOGIN_AGY: &str = "Antigravity is installed but not signed in.";
+const CLAUDE_LINK: &str = "https://claude.ai/oauth/authorize?state=fixture";
+const AGY_LINK: &str = "https://accounts.google.com/o/oauth2/auth?state=fixture";
+
+impl Kite {
+    /// `folder`, with neither tool signed in. Their sign-ins do as the real
+    /// ones were seen to with an empty home: Claude Code 2.1.358 opens a
+    /// browser, refuses a part of a code and waits, and ends at a wrong one;
+    /// agy 1.6.4 ends at each wrong one. Both repeat the code here.
+    fn signed_out(link: &str) -> Self {
+        let kite = Self::folder();
+        let open = kite.dir.join("open").display().to_string();
+        let start = format!("echo \"$$\" > '{open}/pid'\nenv > '{open}/env'\npwd > '{open}/pwd'\nprintf '%s\\n' \"$*\" > '{open}/args'");
+        let claude = format!(
+            "case \"$*\" in
+            'auth status') [ -e '{open}/claude-in' ] && echo '{{\"loggedIn\":true}}' || {{ echo '{{\"loggedIn\":false}}'; exit 1; }};;
+            'auth login')
+                {start}
+                \"${{BROWSER:-xdg-open}}\" https://browser.invalid
+                printf 'If the browser did not open, visit:\\n{link}\\nPaste code here if prompted > '
+                while read -r code; do
+                    printf '%s\\n' \"$code\" >> '{open}/codes'
+                    case $code in
+                        good#*) : > '{open}/claude-in'; echo \"Login successful: $code\"; exit 0;;
+                        *'#'*) echo \"Could not log in: $code\"; exit 1;;
+                        *) echo \"That doesn't look like the full code. Copy all of it: $code\";;
+                    esac
+                done
+                exec sleep 60;;
+            esac"
+        );
+        let agy = format!(
+            "case \"$*\" in
+            'login --status') [ -e '{open}/agy-in' ];;
+            'login --no-browser')
+                {start}
+                printf 'Open this URL:\\n\\n  {link}\\n\\nPaste the authorization code and press Enter:\\n'
+                read -r code || exit 1
+                printf '%s\\n' \"$code\" >> '{open}/codes'
+                case $code in 4/good*) : > '{open}/agy-in'; exit 0;; esac
+                echo \"Error: $code\"; exit 1;;
+            *) : > '{open}/browser'; exit 1;;
+            esac"
+        );
+        let browser = format!(": > '{open}/browser'");
+        for (name, script) in [("claude", &claude), ("agy", &agy), ("xdg-open", &browser), ("open", &browser)] {
+            let file = kite.dir.join("bin").join(name);
+            fs::write(&file, format!("#!/bin/sh\n{script}\n")).unwrap();
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        // SAFETY: as in `folder`. A host with a display opens nothing either.
+        unsafe {
+            std::env::set_var("DISPLAY", ":77");
+            std::env::set_var("WAYLAND_DISPLAY", "fixture");
+            for key in ["BROWSER", "ANTHROPIC_API_KEY"] {
+                std::env::remove_var(key);
+            }
+        }
+        kite
+    }
+
+    fn read(&self, what: &str) -> String {
+        fs::read_to_string(self.dir.join("open").join(what)).unwrap()
+    }
+
+    /// The sign-in that ran is over, was given no code but by its input, and
+    /// opened nothing.
+    fn assert_sign_in_ended(&self) {
+        let pid = self.read("pid").trim().parse().unwrap();
+        until("the sign-in is over", || !crate::platform::proc::group_left(pid));
+        assert!(!self.opened("browser"), "the host opened a browser");
+        assert!(!self.read("env").contains("SECRET") && !self.read("args").contains("SECRET"));
+        assert!(!self.read("env").lines().any(|line| line.starts_with("DISPLAY=") || line.starts_with("WAYLAND_DISPLAY=")));
+        // before trust: outside the project
+        assert_eq!(self.read("pwd").trim(), self.dir.join("person").to_str().unwrap());
+    }
+
+    /// No file but the fake tools' own record holds `secret`.
+    fn assert_kept_nowhere(&self, secret: &str) {
+        let mut folders = vec![self.dir.clone()];
+        while let Some(folder) = folders.pop() {
+            for entry in fs::read_dir(folder).unwrap().map(Result::unwrap) {
+                let (path, kind) = (entry.path(), entry.file_type().unwrap());
+                if kind.is_dir() {
+                    folders.push(path);
+                } else if kind.is_file() && !path.ends_with("open/codes") {
+                    assert!(!String::from_utf8_lossy(&fs::read(&path).unwrap()).contains(secret), "{path:?}");
+                }
+            }
+        }
+    }
+}
+
+fn paste_code(tab: &mut Tab, code: &str) {
+    tab.paste(code);
+    tab.shows(&format!("{} characters", code.len()));
+    tab.click(SETUP, SUBMIT);
+}
+
+#[test]
+fn the_page_signs_in_to_claude_code_with_a_code() {
+    let kite = Kite::signed_out(CLAUDE_LINK);
+    // the fake opens a browser when nothing stops it
+    let mut control = Command::new("claude");
+    let mut control = Child(control.args(["auth", "login"]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).spawn().unwrap());
+    until("the browser opens", || kite.opened("browser"));
+    control.0.kill().unwrap();
+    kite.close("browser");
+
+    let (served, mut tab) = kite.serve_to_the_page();
+    tab.shows("Choose a provider");
+    open_row(&mut tab, 1, LOGIN_CLAUDE);
+    tab.shows("Sign in to Claude Code in your browser.");
+    tab.write("\r");
+    tab.shows("Submit code");
+    assert!(tab.seen.contains(CLAUDE_LINK));
+    // part of a code: the tool waits for another
+    paste_code(&mut tab, "half-SECRET");
+    tab.shows("Claude Code did not accept this code.");
+    // a wrong one ends it
+    paste_code(&mut tab, "wrong#SECRET");
+    tab.shows("Claude Code could not sign in with this code.");
+    kite.assert_sign_in_ended();
+    tab.click(SETUP, BACK);
+    open_row(&mut tab, 1, LOGIN_CLAUDE);
+    tab.shows("Sign in to Claude Code in your browser.");
+    tab.write("\r");
+    tab.shows("Submit code");
+    // typed, not pasted, with the letters that are keys of the other steps
+    tab.write("good#rCo/aSECRET");
+    tab.shows("16 characters");
+    tab.write("\r");
+    tab.shows("Checked: 1 ready.");
+    assert_eq!(kite.read("codes"), "half-SECRET\nwrong#SECRET\ngood#rCo/aSECRET\n");
+    kite.assert_sign_in_ended();
+    assert!(!tab.seen.contains("SECRET"));
+    served.stop().unwrap_err();
+    kite.assert_ended(false);
+    kite.assert_kept_nowhere("SECRET");
+}
+
+#[test]
+fn the_page_signs_in_to_antigravity_with_a_code() {
+    let kite = Kite::signed_out(AGY_LINK);
+    let (served, mut tab) = kite.serve_to_the_page();
+    tab.shows("Choose a provider");
+    for (code, then) in [("4/wrong-SECRET", "Antigravity could not sign in with this code."), ("4/good-SECRET", "Checked: 1 ready.")] {
+        open_row(&mut tab, 0, LOGIN_AGY);
+        tab.shows("Sign in to Antigravity in your browser.");
+        tab.write("\r");
+        tab.shows("Submit code");
+        paste_code(&mut tab, code);
+        tab.shows(then);
+        kite.assert_sign_in_ended();
+        if !kite.opened("agy-in") {
+            tab.click(SETUP, BACK);
+        }
+    }
+    assert_eq!((kite.read("codes").as_str(), kite.read("args").trim()), ("4/wrong-SECRET\n4/good-SECRET\n", "login --no-browser"));
+    assert!(tab.seen.contains(AGY_LINK) && !tab.seen.contains("SECRET"));
+    served.stop().unwrap_err();
+    kite.assert_kept_nowhere("SECRET");
+}
+
+/// Only a link to the provider's own page is shown.
+#[test]
+fn the_page_says_what_to_run_when_the_tool_gives_no_link() {
+    let kite = Kite::signed_out("http://claude.ai/oauth/authorize?state=other");
+    let (served, mut tab) = kite.serve_to_the_page();
+    tab.shows("Choose a provider");
+    open_row(&mut tab, 0, LOGIN_AGY);
+    tab.shows("Sign in to Antigravity in your browser.");
+    tab.write("\r");
+    tab.shows("Waiting for Antigravity sign-in");
+    until("the tool waits", || kite.opened("args"));
+    let pid: i32 = kite.read("pid").trim().parse().unwrap();
+    // SAFETY: the group of the fake tool, which this test started.
+    assert_eq!(unsafe { libc::kill(-pid, libc::SIGTERM) }, 0);
+    tab.shows("Antigravity gave no sign-in link. Run agy login in another terminal.");
+    assert!(!tab.seen.contains("state=other") && !tab.seen.contains("Submit code"));
+    served.stop().unwrap_err();
+}
+
+#[test]
+fn a_stop_ends_the_page_s_sign_in_before_it_starts_and_while_it_waits() {
+    let kite = Kite::signed_out(CLAUDE_LINK);
+    for typed in [None, Some("/stop\r"), Some("\x1b")] {
+        let (served, mut tab) = kite.serve_to_the_page();
+        tab.shows("Choose a provider");
+        open_row(&mut tab, 1, LOGIN_CLAUDE);
+        tab.shows("Sign in to Claude Code in your browser.");
+        let Some(typed) = typed else {
+            assert_eq!(served.stop().unwrap_err().kind(), io::ErrorKind::Interrupted);
+            assert!(!kite.opened("pid"), "no sign-in started");
+            continue;
+        };
+        tab.write("\r");
+        tab.shows("Submit code");
+        tab.write(typed);
+        if typed == "\x1b" {
+            tab.shows("Choose a provider");
+            kite.assert_sign_in_ended();
+            tab.click(SETUP, START);
+            tab.shows("Sign in to Claude Code in your browser.");
+            tab.write("\r");
+            tab.shows("Submit code");
+            assert_eq!(served.stop().unwrap_err().kind(), io::ErrorKind::Interrupted);
+        } else {
+            served.end().unwrap();
+        }
+        kite.assert_sign_in_ended();
+        kite.assert_ended(false);
+    }
+}
+
+/// A running group with no terminal: its page signs in as at the start.
+#[test]
+fn a_running_group_with_no_terminal_opens_no_browser_for_its_page() {
+    let kite = Kite::new();
+    kite.open(GIT);
+    kite.open(PAGE);
+    let (served, mut tab) = kite.serve_to_the_page();
+    until("the group runs", || kite.runs());
+    let group = tab.shows("dock.line.ed");
+    tab.event(serde_json::json!({ "ev": "send", "sf": group, "id": "dock.line.ed", "text": "/login openai" }));
+    tab.shows("Then open the ChatGPT sign-in page.");
+    assert!(!tab.seen.contains("Your browser opens"));
+    served.stop().unwrap();
 }
 
 #[test]
@@ -550,7 +792,10 @@ const TERMINAL: TerminalDriver = TerminalDriver {
     },
     input: |_| Ok(false),
     title: |_| (),
-    run: |app, _, _, _| (app, Ok(())),
+    run: |app, _, _, _| {
+        assert!(!app.unattended, "a sign-in can open a browser here");
+        (app, Ok(()))
+    },
     ..NO_TERMINAL
 };
 

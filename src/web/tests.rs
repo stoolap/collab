@@ -379,6 +379,8 @@ pub(crate) struct Tab {
     pub(crate) port: u16,
     pub(crate) key: [u8; 32],
     opened: serde_json::Value,
+    /// Every packet that `shows` read.
+    pub(crate) seen: String,
 }
 
 #[cfg(unix)]
@@ -394,7 +396,7 @@ impl Tab {
         let opened = client.json();
         let key = unhex(opened["key"].as_str().unwrap_or_else(|| panic!("{opened}"))).unwrap();
         client.send(BINARY, FIRST);
-        Self { client, port, key, opened }
+        Self { client, port, key, opened, seen: String::new() }
     }
 
     /// Comes back with the key of an earlier pairing.
@@ -405,10 +407,15 @@ impl Tab {
         let opened = client.json();
         assert_eq!(opened["t"], "open");
         client.send(BINARY, FIRST);
-        Self { client, port, key, opened }
+        Self { client, port, key, opened, seen: String::new() }
     }
 
-    fn write(&mut self, packet: &str) {
+    pub(crate) fn paste(&mut self, text: &str) {
+        self.write(&format!("\x1b[200~{text}\x1b[201~"));
+    }
+
+    /// A packet, or keys as a terminal sends them.
+    pub(crate) fn write(&mut self, packet: &str) {
         packet.as_bytes().chunks(125).for_each(|part| self.client.send(BINARY, part));
     }
 
@@ -425,10 +432,13 @@ impl Tab {
     #[track_caller]
     pub(crate) fn shows(&mut self, text: &str) -> String {
         self.client.wire.get_ref().set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        // a wait that ends the test has no other sign of what it was for
+        eprintln!("waits for: {text}");
         loop {
             let (opcode, bytes) = self.client.frame();
             let packet = String::from_utf8_lossy(&bytes);
             assert_ne!(opcode, CLOSE, "the page closed before it showed {text}: {bytes:?}");
+            self.seen.push_str(&packet);
             if packet.starts_with("\x1b_tsp;q;") {
                 let hello = json!({ "r": "hello", "v": 1, "term": "collab-web", "apc": 65536, "credits": 8, "cols": 100, "features": ["send", "edit"] });
                 self.write(&format!("\x1b_tsp;r;{hello}\x1b\\"));
