@@ -85,10 +85,9 @@ fn new_list(app: &tauri::AppHandle, marker: &str) -> Webview {
 #[test]
 fn the_shell_centers_status_and_wraps_long_errors() {
     const CENTERED: &str = r#"(() => {
-        const brand = document.querySelector('.connection-brand').getBoundingClientRect();
-        const details = document.querySelector('.connection-details').getBoundingClientRect();
-        return Math.abs(brand.left + brand.width / 2 - innerWidth / 2) < 1
-            && Math.abs(brand.top + details.bottom - innerHeight) < 2;
+        const card = document.querySelector('.connection-card').getBoundingClientRect();
+        return Math.abs(card.left + card.width / 2 - innerWidth / 2) < 1
+            && Math.abs(card.top + card.bottom - innerHeight) < 2;
     })()"#;
     let Some(dir) = std::env::var_os("COLLAB_DESKTOP_TEST_DIR") else {
         let dir = tempfile::tempdir().unwrap();
@@ -116,7 +115,7 @@ fn the_shell_centers_status_and_wraps_long_errors() {
         let (lifecycle, send) = (lifecycle.clone(), send.clone());
         thread::spawn(move || {
             let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let opening = "document.getElementById('connection-message')?.textContent === 'Opening project…'";
+                let opening = "document.getElementById('connection-title')?.textContent === 'Opening project…'";
                 page_shows(&window, "shell-opening", opening);
                 screenshot(&window, "shell-opening", opening);
                 page_shows(&window, "shell-opening-fills", &fills("document.body"));

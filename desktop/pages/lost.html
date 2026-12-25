@@ -8,16 +8,18 @@
 <link rel="stylesheet" href="/shell.css">
 <script defer src="/lost.js"></script>
 <main id="connection">
-  <div class="connection-brand">
-    <div class="connection-logo" role="img" aria-label="Collab"><!-- collab-logo --></div>
-    <p class="connection-name" aria-hidden="true">collab</p>
-  </div>
-  <div class="connection-details">
-    <div id="status" role="status">
-      <h1 id="connection-title">Disconnected</h1>
-      <p id="connection-hint"></p>
+  <div class="connection-card">
+    <div class="connection-brand">
+      <div class="connection-logo" role="img" aria-label="Collab"><!-- collab-logo --></div>
+      <p class="connection-name" aria-hidden="true">collab</p>
     </div>
-    <button id="connection-reload" type="button" autofocus>Reconnect</button>
+    <div class="connection-details">
+      <div id="status" role="status">
+        <h1 id="connection-title">Connection lost</h1>
+        <p id="connection-message"></p>
+      </div>
+      <button id="connection-reload" type="button" autofocus>Reconnect</button>
+    </div>
   </div>
 </main>
 </html>

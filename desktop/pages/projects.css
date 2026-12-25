@@ -263,36 +263,6 @@ body:has(.projects) {
 .way-out::after, #address-open:enabled::after, #ssh-dialog:is([data-step="host"], [data-step="secret"]) #ssh-next::after { font-size: 11px; }
 .way-out::after { content: "Esc"; content: "Esc" / ""; }
 #address-open:enabled::after, #ssh-dialog:is([data-step="host"], [data-step="secret"]) #ssh-next::after { content: "⏎"; content: "⏎" / ""; color: var(--theme-on-accent-key); }
-/* What happened, what to do, then the words of ssh or the system. */
-.dialog-notice {
-  display: grid;
-  grid-template-columns: var(--theme-space-16) minmax(0, 1fr);
-  column-gap: var(--theme-space-10);
-  margin-top: var(--theme-space-14);
-  padding: var(--theme-space-10) var(--theme-space-12);
-  border: 1px solid color-mix(in srgb, var(--theme-error) 28%, var(--theme-panel));
-  border-radius: var(--theme-inbox-row-radius);
-  background: color-mix(in srgb, var(--theme-error) 7%, var(--theme-panel));
-  overflow-wrap: anywhere;
-}
-.dialog-notice::before {
-  content: "!";
-  content: "!" / "";
-  box-sizing: border-box;
-  grid-row: 1 / span 3;
-  width: var(--theme-space-16);
-  height: var(--theme-space-16);
-  margin-top: var(--theme-space-3);
-  border: 1.5px solid;
-  border-radius: var(--theme-radius-round);
-  color: var(--theme-error);
-  font-size: 11px;
-  font-weight: var(--theme-semibold);
-  line-height: 13px;
-  text-align: center;
-}
-.dialog-notice > * { grid-column: 2; }
-.dialog-notice b { font-weight: var(--theme-semibold); }
 .notice-detail { margin-top: var(--theme-space-4); color: var(--theme-muted); font: var(--theme-badge-size)/var(--theme-space-16) var(--theme-mono); }
 .dialog-head { --connection-logo-size: var(--theme-space-20); display: flex; align-items: center; gap: var(--theme-space-10); }
 /* Lit and turning, as on the group's page while it checks a code. */

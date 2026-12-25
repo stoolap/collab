@@ -28,6 +28,9 @@ export function connectionPanel(panel: HTMLElement, submit: (code: string) => vo
   const title = panel.querySelector<HTMLElement>("#connection-title")!;
   const message = panel.querySelector<HTMLElement>("#connection-message")!;
   const hint = panel.querySelector<HTMLElement>("#connection-hint")!;
+  const hintLead = panel.querySelector<HTMLElement>("#connection-hint-lead")!;
+  const other = panel.querySelector<HTMLElement>("#connection-other")!;
+  const notice = panel.querySelector<HTMLElement>("#connection-notice")!;
   const useHere = panel.querySelector<HTMLButtonElement>("#connection-reload")!;
   const form = panel.querySelector<HTMLFormElement>("#pair")!;
   const code = panel.querySelector<HTMLInputElement>("#code")!;
@@ -71,13 +74,19 @@ export function connectionPanel(panel: HTMLElement, submit: (code: string) => vo
 
   function drawStatus(state: LiveStatus | "checking", text: string) {
     panel.dataset.state = state;
-    const heading = state === "ended" || state === "other-tab" || state === "reload-page";
-    title.hidden = !heading;
-    title.textContent = heading ? text : "";
-    message.hidden = heading || !text;
-    message.textContent = heading ? "" : text;
-    hint.hidden = state !== "code" && state !== "expired" && state !== "ended";
-    useHere.hidden = state !== "other-tab" && state !== "reload-page";
+    const asks = state === "code" || state === "checking" || state === "wrong" || state === "expired";
+    const lost = state === "retrying" || state === "keeps-closing";
+    title.textContent = state === "ended" ? text : state === "other-tab" ? "Open in another tab"
+      : lost || state === "reload-page" ? "Connection lost" : "Connect to this project";
+    // Under the code field its line stays, so the card keeps its height while a code is checked.
+    message.hidden = !asks && !lost && state !== "connecting";
+    message.textContent = message.hidden ? "" : lost ? "Reconnecting…" : text;
+    hint.hidden = !asks && state !== "ended";
+    hintLead.textContent = state === "ended" ? "Start Collab in the project again, then get a new code" : "Get the code";
+    other.hidden = state !== "other-tab";
+    notice.hidden = state !== "reload-page";
+    code.setAttribute("aria-invalid", String(state === "wrong" || state === "expired"));
+    useHere.hidden = other.hidden && notice.hidden;
     useHere.textContent = state === "reload-page" ? "Reload project page" : "Use it here";
     logo.toggleAttribute("data-loop", state === "connecting" || state === "retrying");
     logo.toggleAttribute("data-turn", state === "checking");

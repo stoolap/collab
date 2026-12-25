@@ -6,7 +6,7 @@ import { join } from "node:path";
 export async function verifyConnection(base, browser, corpus, shots) {
   await mkdir(shots, { recursive: true });
   for (const colorScheme of ["light", "dark"]) {
-    const fullSize = { width: 1280, height: 800 };
+    const fullSize = { width: 1000, height: 800 };
     const page = await browser.newPage({ viewport: fullSize, colorScheme });
     try {
       await page.clock.install();
@@ -27,33 +27,34 @@ export async function verifyConnection(base, browser, corpus, shots) {
       let fullSizeBrandTop;
       const capture = async name => {
         const sizes = await page.evaluate(() => {
-          const brand = document.querySelector(".connection-brand");
+          const card = document.querySelector(".connection-card");
+          const brand = card.querySelector(".connection-brand");
           const logo = brand.querySelector(".connection-logo");
           const label = brand.querySelector(".connection-name");
-          const details = document.querySelector(".connection-details");
+          const title = getComputedStyle(card.querySelector("#connection-title"));
           const rect = element => element.getBoundingClientRect();
-          const style = getComputedStyle(label);
           return {
-            short: innerHeight < 520, top: rect(brand).top, logo: rect(logo).width,
-            name: label.textContent, nameSize: style.fontSize, weight: style.fontWeight, spacing: style.letterSpacing,
-            ink: style.color === getComputedStyle(brand).color,
-            logoGap: rect(label).top - rect(logo).bottom, detailsGap: rect(details).top - rect(label).bottom,
+            wide: innerWidth === 1000 && innerHeight === 800, top: rect(brand).top, width: rect(card).width === Math.min(480, innerWidth - 2 * parseFloat(getComputedStyle(card.parentElement).paddingLeft)),
+            logo: rect(logo).width, name: label.textContent, nameSize: getComputedStyle(label).fontSize, title: [title.fontSize, title.fontWeight],
             accessible: logo.getAttribute("aria-label") === "Collab" && label.getAttribute("aria-hidden") === "true",
             fits: document.documentElement.scrollHeight === innerHeight && document.documentElement.scrollWidth === innerWidth,
           };
         });
-        const { short, top, ...measures } = sizes;
-        assert.deepEqual(measures, {
-          logo: short ? 80 : 120, name: "collab", nameSize: short ? "24px" : "32px", weight: "600", spacing: short ? "-0.24px" : "-0.32px",
-          ink: true, logoGap: 14, detailsGap: 28, accessible: true, fits: true,
-        }, `${name} brand and viewport`);
-        if (!short) {
+        const { wide, top, ...measures } = sizes;
+        assert.deepEqual(measures, { width: true, logo: 28, name: "collab", nameSize: "20px", title: ["18px", "600"], accessible: true, fits: true },
+          `${name} card and viewport`);
+        if (wide) {
           fullSizeBrandTop ??= top;
           assert.equal(top, fullSizeBrandTop, `${name} keeps the same brand position`);
         }
         await page.screenshot({ path: join(shots, `connection-${name}-${colorScheme}.png`) });
       };
-      const firstDot = page.locator(".connection-logo circle").first();
+      const phone = async name => {
+        await page.setViewportSize({ width: 390, height: 720 });
+        await capture(`${name}-390`);
+        await page.setViewportSize(fullSize);
+      };
+      const firstDot =page.locator(".connection-logo circle").first();
       const animation = () => firstDot.evaluate(dot => getComputedStyle(dot).animationName);
       assert.equal(await animation(), "connection-bloom");
       await page.locator("#connection .connection-logo").evaluate(logo => {
@@ -72,11 +73,11 @@ export async function verifyConnection(base, browser, corpus, shots) {
       const input = page.locator("#code");
       await input.pressSequentially("417");
       await capture("code");
-      await page.setViewportSize({ width: 1280, height: 480 });
+      await page.setViewportSize({ width: 1000, height: 480 });
       await capture("code-short");
       await page.setViewportSize({ width: 360, height: 480 });
       await capture("code-360");
-      await page.setViewportSize(fullSize);
+      await phone("code");
       await input.pressSequentially("902");
       await state("checking");
       assert.deepEqual(received, [{ t: "code", code: "417902" }]);
@@ -85,7 +86,16 @@ export async function verifyConnection(base, browser, corpus, shots) {
       await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
       reply({ t: "no", why: "wrong", left: 3 });
       await page.locator("#connection[data-rejecting]").waitFor();
+      const fills = await page.locator("#connection .connection-logo circle").evaluateAll(dots => [...new Set(dots.map(dot => getComputedStyle(dot).fill))]);
+      assert.deepEqual(fills, [await page.evaluate(() => {
+        const probe = document.body.appendChild(document.createElement("i"));
+        probe.style.color = "var(--theme-brand)";
+        const color = getComputedStyle(probe).color;
+        probe.remove();
+        return color;
+      })], "the mark is whole beside the error");
       await capture("wrong");
+      await phone("wrong");
       await page.clock.runFor(600);
       assert.equal(await input.inputValue(), "");
       assert.equal(await input.evaluate(element => element === document.activeElement), true);
@@ -100,14 +110,38 @@ export async function verifyConnection(base, browser, corpus, shots) {
       await fromHistory();
       assert.ok(await page.getByRole("heading", { name: "The group has ended" }).isVisible());
       await capture("ended");
+      await phone("ended");
       await page.reload();
       await peer.close({ code: 4000 });
       await state("other-tab");
       await fromHistory();
-      assert.ok(await page.getByRole("heading", { name: "This group is open in another tab" }).isVisible());
+      assert.ok(await page.getByRole("heading", { name: "Open in another tab" }).isVisible());
       await capture("other-tab");
+      await phone("other-tab");
       await Promise.all([page.waitForEvent("load"), page.getByRole("button", { name: "Use it here", exact: true }).click()]);
       await state("connecting");
+
+      // Collab Desktop's own page, when the app asks for a new one: only there a page cannot connect again.
+      const packaged = "http://tauri.localhost";
+      const desktop = await browser.newPage({ viewport: { width: 1000, height: 800 }, colorScheme });
+      try {
+        await desktop.route(`${packaged}/**`, async route => route.fulfill({ response: await route.fetch({ url: route.request().url().replace(packaged, base) }) }));
+        await desktop.addInitScript(() => {
+          window.__TAURI_INTERNALS__ = { transformCallback: () => 0, unregisterCallback() {}, invoke: async () => { throw "Reload project page"; } };
+        });
+        await desktop.goto(`${packaged}/live.html`);
+        await desktop.locator('#connection[data-state="reload-page"]').waitFor();
+        assert.ok(await desktop.getByRole("heading", { name: "Connection lost" }).isVisible());
+        assert.ok(await desktop.locator("#connection-notice").isVisible());
+        for (const [name, size] of [["", { width: 1000, height: 800 }], ["-390", { width: 390, height: 720 }]]) {
+          await desktop.setViewportSize(size);
+          await desktop.screenshot({ path: join(shots, `connection-no-reconnect${name}-${colorScheme}.png`) });
+        }
+        await Promise.all([desktop.waitForEvent("load"), desktop.getByRole("button", { name: "Reload project page", exact: true }).click()]);
+      } finally {
+        await desktop.unrouteAll({ behavior: "ignoreErrors" });
+        await desktop.close();
+      }
 
       // Collab Desktop's event, sent before the page has loaded and before the group answers.
       const logged = [];
@@ -127,12 +161,12 @@ export async function verifyConnection(base, browser, corpus, shots) {
     }
   }
   console.log("Chromium: a code offered before the page loads is sent once and kept nowhere");
-  console.log("Chromium: six connection states share the same brand position; code entry fits at 1280×480 and 360×480 in both themes");
+  console.log("Chromium: six connection states share the same brand position; code entry fits at 1000×480 and 360×480 in both themes");
   for (const scheme of ["light", "dark"]) {
     const scene = scheme === "dark" ? "paper-kite-inbox.tsp" : "paper-kite-live.tsp";
     const recording = await readFile(join(corpus, scene));
     await verifyReconnect(base, browser, recording, shots, scheme);
-    for (const width of [1440, 390]) await verifyKeepsClosing(base, browser, recording, shots, scheme, width);
+    for (const width of [1000, 390]) await verifyKeepsClosing(base, browser, recording, shots, scheme, width);
   }
   console.log("Chromium: the dropped view stays locked until the new frame restores its scroll; a final close clears the page");
 }
@@ -308,15 +342,17 @@ async function verifyKeepsClosing(base, browser, recording, shots, colorScheme, 
     await page.goto(`${base}/live.html`);
     await page.locator("#code").fill("123456");
     await page.locator("#surface .cb-main-viewport").first().waitFor();
-    const reconnect = page.locator("#reconnect"), title = page.locator("#reconnect-title"), hint = page.locator("#reconnect-hint");
+    const reconnect = page.locator("#reconnect"), title = page.locator("#reconnect-title"), notice = page.locator("#reconnect-notice");
     await last.close({ code: 4005 });
     await reconnect.waitFor();
     assert.equal(await title.innerText(), "Connection lost");
-    assert.equal(await hint.isVisible(), false);
-    await title.filter({ hasText: "The connection keeps closing" }).waitFor();
+    assert.equal(await notice.isVisible(), false);
+    await page.waitForFunction(() => getComputedStyle(document.querySelector("#reconnect")).opacity === "1");
+    await page.screenshot({ path: join(shots, `connection-lost-${width}-${colorScheme}.png`) });
+    await notice.waitFor();
     assert.equal(opened, 2, "the first connection and two retries were short");
-    assert.equal(await hint.innerText(), "The group answers, but the connection closes again after a few seconds. A slow or unstable network can cause this.");
-    await reconnect.getByText("Trying again…").waitFor();
+    assert.equal(await notice.locator("b").innerText(), "The connection keeps closing.");
+    assert.equal(await notice.locator("span").innerText(), "The group answers, but the connection closes again after a few seconds. A slow or unstable network can cause this.");
     const { left, right, clipped } = await reconnect.evaluate(el => {
       const { left, right } = el.getBoundingClientRect();
       return { left, right, clipped: el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight };
@@ -328,8 +364,8 @@ async function verifyKeepsClosing(base, browser, recording, shots, colorScheme, 
     for (let tries = 0; opened === before && tries < 50; tries++) await page.waitForTimeout(100);
     assert.equal(opened, before + 1);
     await page.clock.runFor(10_000);
-    await title.filter({ hasText: "Connection lost" }).waitFor();
-    assert.equal(await hint.isVisible(), false, "a connection that stays open takes the message away");
+    // A connection that stays open takes the message away.
+    await notice.waitFor({ state: "hidden" });
     last.send(recording);
     await reconnect.waitFor({ state: "hidden" });
   } finally {
@@ -429,7 +465,8 @@ async function verifyReconnect(base, browser, recording, shots, colorScheme) {
     await page.locator("#reconnect-time").filter({ hasText: "0:01" }).waitFor();
     assert.equal(resumed, 1, "the retry has authenticated but has not yet sent its first frame");
     assert.equal(await old.evaluate(el => el.isConnected), true);
-    assert.equal(await reconnect.locator("svg").evaluate(logo => getComputedStyle(logo).width), "24px");
+    assert.equal(await reconnect.locator("svg").evaluate(logo => getComputedStyle(logo).width), "20px");
+    assert.equal(await reconnect.evaluate(el => getComputedStyle(el).width), "480px");
     assert.equal(await reconnect.locator(".connection-name").count(), 0);
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await reconnect.locator(".connection-logo").evaluate(logo => {

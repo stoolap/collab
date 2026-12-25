@@ -61,17 +61,17 @@ async function verifyLayout(width) {
     const box = selector => document.querySelector(selector).getBoundingClientRect();
     const style = getComputedStyle(document.querySelector('.code-slots span'));
     const form = box('#pair'), slots = box('.code-slots');
-    const centered = selector => Math.abs(box(selector).left + box(selector).width / 2 - innerWidth / 2) <= 1;
+    const card = box('.connection-card');
     return { fits: document.documentElement.scrollWidth === innerWidth,
-      centered: ['.connection-logo svg', '.connection-name', '#status', '.code-slots'].every(centered),
+      centered: Math.abs(card.left + card.width / 2 - innerWidth / 2) <= 1,
       aligned: Math.abs(slots.left - form.left) <= 1 && Math.abs(slots.right - form.right) <= 1,
       slot: [box('.code-slots span').width, box('.code-slots span').height],
       font: [parseFloat(style.fontSize), Number(style.fontWeight)] };
   })()`);
   assert.ok(layout.fits && layout.centered && layout.aligned, `${width}px pairing layout: ${JSON.stringify(layout)}`);
   const [w, h] = layout.slot;
-  assert.ok(w >= 34 && w < h && h >= 48, `${width}px: expected readable slots taller than wide, got ${w}×${h}`);
-  assert.deepEqual(layout.font, [width === 320 ? 24 : 32, 600]);
+  assert.ok(w >= 28 && w < h && h === 44, `${width}px: expected readable slots taller than wide, got ${w}×${h}`);
+  assert.deepEqual(layout.font, [18, 600]);
 }
 async function shot(name) {
   const directory = process.env.COLLAB_WEB_PAIR_SHOTS;
@@ -92,7 +92,7 @@ try {
   await verifyLayout(960);
   await shot("desktop-empty");
   await verifyLayout(320);
-  const empty = { digits: "", cursor: 0, focused: true, fits: true, label: "Six-digit connection code", description: "status", inputmode: "numeric" };
+  const empty = { digits: "", cursor: 0, focused: true, fits: true, label: "Six-digit connection code", description: "connection-hint connection-message", inputmode: "numeric" };
   assert.deepEqual(await snapshot(), empty);
   assert(await evaluate(`Boolean(document.querySelector('.connection-logo[aria-label="Collab"] svg circle')?.getBoundingClientRect().width)`));
   for (const theme of ["light", "dark"]) {

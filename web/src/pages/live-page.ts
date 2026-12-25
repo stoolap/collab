@@ -25,10 +25,8 @@ if (navigator.vendor === "Apple Computer, Inc." && navigator.platform === "MacIn
 const panel = document.querySelector<HTMLElement>("#connection")!;
 const reconnect = document.querySelector<HTMLDialogElement>("#reconnect")!;
 const reconnectTime = document.querySelector<HTMLElement>("#reconnect-time")!;
-const reconnectTitle = document.querySelector<HTMLElement>("#reconnect-title")!;
-const reconnectHint = document.querySelector<HTMLElement>("#reconnect-hint")!;
-const reconnectState = document.querySelector<HTMLElement>("#reconnect-state")!;
-const reconnectLogo =reconnect.querySelector<HTMLElement>(".connection-logo")!;
+const reconnectNotice = document.querySelector<HTMLElement>("#reconnect-notice")!;
+const reconnectLogo = reconnect.querySelector<HTMLElement>(".connection-logo")!;
 const connectionSvg = panel.querySelector<SVGSVGElement>(".connection-logo svg")!;
 const workMark = workingMark(connectionSvg);
 reconnectLogo.append(connectionSvg.cloneNode(true));
@@ -205,15 +203,6 @@ function stopTransport() {
   return interrupted;
 }
 
-function reconnectText(keepsClosing: boolean) {
-  const title = keepsClosing ? "The connection keeps closing" : "Connection lost";
-  // The title is a live region. The same text again would repeat the announcement.
-  if (reconnectTitle.textContent === title) return;
-  reconnectTitle.textContent = title;
-  reconnectHint.hidden = !keepsClosing;
-  reconnectState.textContent = keepsClosing ? "Trying again…" : "Reconnecting…";
-}
-
 function lockSurface() {
   if (reconnect.open) return;
   surface.inert = offer.inert = true;
@@ -298,7 +287,7 @@ addEventListener("collab-lost", () => {
 const link = liveLink(endpoint, saved, {
   status(state, text) {
     if (displayed && (state === "retrying" || state === "keeps-closing")) {
-      reconnectText(state === "keeps-closing");
+      reconnectNotice.hidden = state !== "keeps-closing";
       lockSurface();
       return;
     }
@@ -398,7 +387,7 @@ const link = liveLink(endpoint, saved, {
     const interrupted = stopTransport();
     if (interrupted) showNotice("Image upload canceled. Your draft is unchanged.");
   },
-  steady: () => reconnectText(false),
+  steady() { reconnectNotice.hidden = true; },
   key(value) {
     try {
       if (value) sessionStorage.setItem(storage, value);

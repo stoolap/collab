@@ -30,28 +30,39 @@ body { margin: 0; background-color: var(--page); }
 #surface { --collab-brand: var(--theme-brand); display: grid; height: 100dvh; background-color: var(--page); }
 .live-view { grid-area: 1 / 1; min-width: 0; min-height: 0; }
 .live-view[data-staging] { visibility: hidden; }
-#reconnect {
-  --connection-logo-size: 24px;
-  inset: calc(var(--theme-member-bar-height) + var(--theme-space-12)) 0 auto;
-  margin: 0 auto;
-  align-items: center;
-  gap: var(--theme-space-10);
-  padding: var(--theme-space-8) var(--theme-space-12);
-  border: 0;
-  outline: none; /* The modal holds focus while it reports status. It has no actions. */
+/* The card of the group's start screens. */
+:is(.connection-card, #reconnect) {
+  width: var(--theme-start-card-width);
+  max-width: 100%;
+  padding: var(--theme-space-24);
+  border: var(--theme-panel-divider);
   border-radius: var(--theme-radius-card);
-  background: var(--floating);
   color: var(--ink);
-  box-shadow: var(--theme-light-card-shadow);
+  font-size: var(--theme-stream-activity-size);
+  line-height: var(--theme-stream-activity-line);
+  overflow-wrap: anywhere;
 }
-#reconnect[open] { display: flex; }
+:is(#connection-title, #reconnect-title) { margin: 0; font-size: var(--theme-start-title-size); font-weight: var(--theme-semibold); line-height: var(--theme-space-24); }
+#reconnect {
+  --connection-logo-size: var(--theme-space-20);
+  --notice-ink: var(--theme-warning);
+  max-width: calc(100% - 40px);
+  outline: none; /* The modal holds focus while it reports status. It has no actions. */
+  background: var(--floating);
+}
 #reconnect::backdrop { background: color-mix(in srgb, var(--page) 60%, transparent); }
-#reconnect p { margin: 0; color: var(--muted); font-size: var(--theme-badge-size); }
-#reconnect #reconnect-hint { max-width: 52ch; margin: var(--theme-space-4) 0; }
+/* The page takes no input at once, but a short break does not flash a window. */
+#reconnect, #reconnect::backdrop { animation: reconnect-shows var(--theme-motion-fade) var(--theme-motion-reveal) both; }
+@keyframes reconnect-shows { from { opacity: 0; } }
+.reconnect-row { display: flex; align-items: center; gap: var(--theme-space-8); margin-top: var(--theme-space-14); }
+#reconnect-time { margin-inline-start: auto; color: var(--muted); font-size: var(--theme-detail-size); }
+#reconnect p { margin: var(--theme-space-10) 0 0; color: var(--muted); font-size: var(--theme-detail-size); line-height: var(--theme-detail-line); }
 
 .connection-logo svg { display: block; width: var(--connection-logo-size, 80px); height: auto; }
 .connection-logo circle { fill: var(--theme-connection-dot); }
-.connection-logo circle[data-lit] { fill: var(--theme-brand); }
+/* The mark is faint only where its dots show the progress: while it connects and asks for the code. */
+.connection-logo circle[data-lit],
+#connection:is(:not([data-state]), [data-state="wrong"], [data-state="expired"], [data-state="ended"], [data-state="other-tab"], [data-state="reload-page"]) circle { fill: var(--theme-brand); }
 @media (prefers-reduced-motion: no-preference) {
   .connection-logo[data-loop] circle[style] { animation: connection-bloom var(--theme-motion-brand-bloom) var(--dot-delay) steps(1) infinite; }
   .connection-logo[data-turn] svg { animation: connection-turn var(--theme-motion-brand-turn) steps(600) infinite; }
@@ -62,42 +73,29 @@ body { margin: 0; background-color: var(--page); }
 }
 @keyframes connection-turn { to { transform: rotate(360deg); } }
 #connection {
-  --connection-logo-size: 120px;
+  --connection-logo-size: var(--theme-start-logo);
   --code-focus: 2px;
   display: grid;
-  grid-template-rows: 2fr auto 3fr;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: center;
+  align-content: start;
   min-height: 100dvh;
-  padding: var(--theme-connection-gutter);
-  text-align: center;
+  padding: max(var(--theme-connection-gutter), var(--theme-connection-top)) var(--theme-connection-gutter) var(--theme-connection-gutter);
 }
-.connection-brand { grid-row: 2; display: grid; justify-items: center; gap: var(--theme-space-14); }
+.connection-card { background: var(--theme-card-fill); box-shadow: var(--theme-composer-shadow); }
+.connection-brand { display: flex; align-items: center; gap: var(--theme-space-8); margin-bottom: var(--theme-space-20); }
 .connection-name {
   margin: 0;
-  color: var(--ink);
-  font-size: var(--theme-connection-name-size);
+  font-size: var(--theme-start-word-size);
   font-weight: var(--theme-semibold);
   letter-spacing: var(--theme-tracking-heading);
-  line-height: normal;
+  line-height: var(--theme-space-24);
 }
-.connection-details {
-  grid-row: 3;
-  align-self: start;
-  display: grid;
-  justify-items: center;
-  width: 100%;
-  margin-block-start: calc(var(--theme-space-16) + var(--theme-space-12));
-  gap: var(--theme-space-16);
-}
-@media (height < 520px) {
-  #connection { --connection-logo-size: 80px; }
-  .connection-name { font-size: var(--theme-connection-name-size-short); }
-}
-#connection-title { margin: 0; color: var(--ink); font-size: var(--theme-prose-size); font-weight: var(--theme-semibold); }
-#status { color: var(--muted); max-width: 40rem; }
-#status p { margin: 0; }
-#connection-message:not([hidden]) + #connection-hint, #connection-title:not([hidden]) ~ #connection-hint { margin-block-start: var(--theme-space-8); }
-#status kbd {
+.connection-details p { margin: var(--theme-space-8) 0 0; }
+#connection-hint { color: var(--muted); font-size: var(--theme-detail-size); line-height: var(--theme-space-20); }
+/* Here it is the card's one sentence, not a note above the field. */
+#connection[data-state="ended"] #connection-hint { color: inherit; font-size: inherit; line-height: var(--theme-space-24); }
+#connection-hint kbd {
   padding-inline: var(--theme-space-4);
   border: 1px solid var(--theme-line);
   border-radius: var(--theme-space-4);
@@ -106,22 +104,23 @@ body { margin: 0; background-color: var(--page); }
   font-size: var(--theme-detail-size);
   white-space: nowrap;
 }
-#pair { width: min(100%, 348px); margin: 0; }
+#pair { max-width: 296px; margin: var(--theme-space-16) 0 0; }
 .code-entry { position: relative; }
 .code-slots { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto repeat(3, minmax(0, 1fr)); gap: var(--theme-connection-code-gap); align-items: center; }
 .code-slots span {
   display: grid;
   place-items: center;
-  height: 56px;
+  height: 44px;
   border: 1px solid var(--theme-line);
-  border-radius: var(--theme-space-4);
+  border-radius: var(--theme-radius-small);
   background: var(--page);
   font-size: var(--theme-code-digit);
   font-weight: var(--theme-semibold);
 }
 .code-slots span:not(:empty) { border-color: transparent; background: var(--theme-connection-digit-fill); color: var(--theme-accent-on-tint); }
 .code-slots b { color: var(--muted); }
-#connection[data-state="wrong"] #connection-message { color: var(--theme-error); }
+#pair:not([hidden]) + #connection-message { min-height: var(--theme-detail-line); margin-top: var(--theme-space-6); color: var(--muted); font-size: var(--theme-detail-size); line-height: var(--theme-detail-line); }
+#pair:not([hidden]) + #connection-message:is([data-state="wrong"] *, [data-state="expired"] *) { color: var(--theme-error-on-tint); }
 #connection[data-rejecting] .code-slots span {
   border-color: var(--theme-error);
   background: var(--theme-connection-error-fill);
@@ -130,15 +129,23 @@ body { margin: 0; background-color: var(--page); }
 .code-entry:has(#code:focus:not([readonly])) [data-current] { outline: var(--code-focus) solid var(--accent); outline-offset: calc(-1 * var(--code-focus)); }
 #code { position: absolute; inset: 0; width: 100%; opacity: 0; font: inherit; font-size: var(--theme-code-digit); cursor: text; }
 #connection-reload {
-  padding: var(--theme-space-6) var(--theme-space-12);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--theme-space-6);
+  height: var(--theme-button-height);
+  margin-top: var(--theme-space-20);
+  padding: 0 var(--theme-space-10);
   border: 0;
   border-radius: var(--theme-radius-small);
   font: inherit;
+  font-size: var(--theme-ui-size);
   font-weight: var(--theme-medium);
   color: var(--on-accent);
   background: var(--theme-accent-fill);
   cursor: pointer;
 }
+/* The key, only where the page starts with the focus on the button. */
+#connection-reload[autofocus]::after { content: "⏎"; content: "⏎" / ""; color: var(--theme-on-accent-key); font-size: var(--theme-start-mark-size); }
 #notice, #offer {
   position: fixed;
   inset: auto var(--theme-connection-gutter) var(--theme-connection-gutter) auto;
@@ -163,3 +170,34 @@ body { margin: 0; background-color: var(--page); }
   cursor: pointer;
 }
 #offer #offer-on { border-color: transparent; color: var(--on-accent); background: var(--theme-accent-fill); font-weight: var(--theme-medium); }
+/* What happened, what to do, then the words of ssh or the system. The desktop app's dialogs use it too. */
+.dialog-notice {
+  --notice-tone: var(--notice-ink, var(--theme-error));
+  display: grid;
+  grid-template-columns: var(--theme-space-16) minmax(0, 1fr);
+  column-gap: var(--theme-space-10);
+  margin-top: var(--theme-space-14);
+  padding: var(--theme-space-10) var(--theme-space-12);
+  border: 1px solid color-mix(in srgb, var(--notice-tone) 28%, var(--theme-panel));
+  border-radius: var(--theme-inbox-row-radius);
+  background: color-mix(in srgb, var(--notice-tone) 7%, var(--theme-panel));
+  overflow-wrap: anywhere;
+}
+.dialog-notice::before {
+  content: "!";
+  content: "!" / "";
+  box-sizing: border-box;
+  grid-row: 1 / span 3;
+  width: var(--theme-space-16);
+  height: var(--theme-space-16);
+  margin-top: var(--theme-space-3);
+  border: 1.5px solid;
+  border-radius: var(--theme-radius-round);
+  color: var(--notice-tone);
+  font-size: var(--theme-start-mark-size);
+  font-weight: var(--theme-semibold);
+  line-height: var(--theme-space-13);
+  text-align: center;
+}
+.dialog-notice > * { grid-column: 2; }
+.dialog-notice b { font-weight: var(--theme-semibold); }

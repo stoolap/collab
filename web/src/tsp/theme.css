@@ -61,7 +61,7 @@
   --theme-avatar-tracking: 0.02em;
   --theme-picker-mark-size: 11px;
   --theme-agent-meter-width: 36px;
-  --theme-code-digit: clamp(24px, 7vw, 32px);
+  --theme-code-digit: 18px;
   --theme-space-2: 2px;
   --theme-space-4: 4px;
   --theme-space-6: 6px;
@@ -114,9 +114,11 @@
   --theme-start-title-size: 18px;
   --theme-start-row-height: 40px;
   --theme-start-field-height: 32px;
+  /* A key on a button and the mark of a notice. */
+  --theme-start-mark-size: 11px;
   --theme-connection-gutter: 1rem;
-  --theme-connection-name-size: 32px;
-  --theme-connection-name-size-short: 24px;
+  /* The middle of the window less half of the card with the code field. Every state starts there, so the brand keeps its place. */
+  --theme-connection-top: calc(50dvh - 134px);
   --theme-connection-code-gap: .375rem;
   --theme-notice-padding: .65rem 1rem;
   --theme-file-mark-radius: 1px 4px 1px 1px;

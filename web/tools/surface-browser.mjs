@@ -73,7 +73,7 @@ export async function verifySurfaceEdges(base, browser, corpus, shots) {
         probe.style.color = 'var(--theme-line)';
         const edge = getComputedStyle(probe).color;
         probe.remove();
-        const style = getComputedStyle(panel);
+        const style = getComputedStyle(panel.querySelector('.connection-card'));
         const pageFill = getComputedStyle(document.body).backgroundColor;
         const ctx = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
         const paint = color => {
@@ -81,17 +81,17 @@ export async function verifySurfaceEdges(base, browser, corpus, shots) {
           ctx.fillRect(0, 0, 1, 1);
           return ctx.getImageData(0, 0, 1, 1).data.join(',');
         };
-        return { stage: { shadow: style.boxShadow, fill: style.backgroundColor },
+        return { stage: { width: style.width, border: style.border, fill: style.backgroundColor },
           pageFill, edge, separated: paint(pageFill) !== paint(edge),
           slots: [...panel.querySelectorAll('.code-slots span')].map(slot => {
             const style = getComputedStyle(slot);
             return { fill: style.backgroundColor, border: style.border };
           }) };
       });
-      assert.deepEqual(stage, { shadow: 'none', fill: 'rgba(0, 0, 0, 0)' }, `connection-${theme}: no floating card`);
+      assert.deepEqual(stage, { width: '480px', border: `1px solid ${edge}`, fill: pageFill }, `connection-${theme}: the start card`);
       assert.ok(separated, `connection-${theme}: slot border separates the code from the page`);
       assert.deepEqual(slots, Array(6).fill({ fill: pageFill, border: `1px solid ${edge}` }), `connection-${theme}: all six slots have the theme's edge`);
-      console.log(`Chromium: connection-${theme} uses six visible slot borders, with no floating card`);
+      console.log(`Chromium: connection-${theme} uses the start card and six visible slot borders`);
       await page.screenshot({ path: join(shots, `connection-${theme}.png`), animations: "disabled" });
     } finally {
       await page.close();

@@ -16,36 +16,48 @@
 <body>
 <main id="surface" aria-label="Collab group" hidden></main>
 <section id="connection" aria-label="Connect to Collab" data-state="connecting">
-  <div class="connection-brand">
-    <div class="connection-logo" data-loop role="img" aria-label="Collab"><!-- collab-logo --></div>
-    <p class="connection-name" aria-hidden="true">collab</p>
-  </div>
-  <div class="connection-details">
-    <form id="pair" hidden>
-      <div class="code-entry">
-        <div class="code-slots" aria-hidden="true">
-          <span></span><span></span><span></span><b>-</b><span></span><span></span><span></span>
-        </div>
-        <input id="code" name="code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" spellcheck="false" required aria-label="Six-digit connection code" aria-describedby="status">
-      </div>
-    </form>
-    <div id="status" role="status">
-      <h1 id="connection-title" hidden></h1>
-      <p id="connection-message">Connecting to the local group…</p>
-      <p id="connection-hint" hidden>Get the code: type <kbd>/web</kbd> in Tern, or press <kbd>Enter</kbd> where <kbd>collab web serve</kbd> runs.</p>
+  <div class="connection-card">
+    <div class="connection-brand">
+      <div class="connection-logo" data-loop role="img" aria-label="Collab"><!-- collab-logo --></div>
+      <p class="connection-name" aria-hidden="true">collab</p>
     </div>
-    <button id="connection-reload" type="button" hidden>Use it here</button>
+    <div class="connection-details">
+      <div id="status" role="status">
+        <h1 id="connection-title">Connect to this project</h1>
+        <p id="connection-hint" hidden><span id="connection-hint-lead">Get the code</span>: type <kbd>/web</kbd> in Tern, or press <kbd>Enter</kbd> where <kbd>collab web serve</kbd> runs.</p>
+        <p id="connection-other" hidden>This project is open in another tab or browser. Only one shows it at a time.</p>
+        <div id="connection-notice" class="dialog-notice" hidden>
+          <b>Collab could not reconnect to the project.</b>
+          <span>Check that Collab still runs, then reload the page.</span>
+        </div>
+      </div>
+      <form id="pair" hidden>
+        <div class="code-entry">
+          <div class="code-slots" aria-hidden="true">
+            <span></span><span></span><span></span><b>-</b><span></span><span></span><span></span>
+          </div>
+          <input id="code" name="code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" spellcheck="false" required aria-label="Six-digit connection code" aria-describedby="connection-hint connection-message">
+        </div>
+      </form>
+      <p id="connection-message" role="status">Connecting to the local group…</p>
+      <button id="connection-reload" type="button" hidden>Use it here</button>
+    </div>
   </div>
 </section>
 <dialog id="reconnect" aria-labelledby="reconnect-title">
-  <div class="connection-logo" data-loop aria-hidden="true"></div>
-  <div>
-    <div role="status">
-      <strong id="reconnect-title">Connection lost</strong>
-      <p id="reconnect-hint" hidden>The group answers, but the connection closes again after a few seconds. A slow or unstable network can cause this.</p>
+  <div role="status">
+    <h2 id="reconnect-title">Connection lost</h2>
+    <div id="reconnect-notice" class="dialog-notice" hidden>
+      <b>The connection keeps closing.</b>
+      <span>The group answers, but the connection closes again after a few seconds. A slow or unstable network can cause this.</span>
     </div>
-    <p><span id="reconnect-state">Reconnecting…</span> <span id="reconnect-time" aria-hidden="true">0:00</span></p>
   </div>
+  <div class="reconnect-row">
+    <div class="connection-logo" data-loop aria-hidden="true"></div>
+    <span>Reconnecting…</span>
+    <span id="reconnect-time" aria-hidden="true">0:00</span>
+  </div>
+  <p>This page shows the session again when it reconnects.</p>
 </dialog>
 <p id="notice" role="status" hidden></p>
 <section id="offer" aria-label="Notifications" hidden>

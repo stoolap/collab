@@ -44,7 +44,9 @@ test("the pairing form has six slots and names and describes its focused input",
   expect(form.querySelectorAll(".code-slots span")).toHaveLength(6);
   expect(document.activeElement).toBe(code);
   expect(code.getAttribute("aria-label")).toBe("Six-digit connection code");
-  expect(panel.querySelector(`#${code.getAttribute("aria-describedby")}`)?.getAttribute("role")).toBe("status");
+  expect(code.getAttribute("aria-describedby")).toBe("connection-hint connection-message");
+  expect(panel.querySelector("#connection-message")?.getAttribute("role")).toBe("status");
+  expect(panel.querySelector("#connection-title")?.textContent).toBe("Connect to this project");
   expect(code.inputMode).toBe("numeric");
 });
 
@@ -75,6 +77,7 @@ test("wrong code tints once, clears and refocuses; expired code includes the ins
   digits("417902");
   view.status("wrong", "Incorrect code. 3 tries left.");
   expect(panel.querySelector("#connection-message")?.textContent).toBe("Incorrect code. 3 tries left.");
+  expect(code.getAttribute("aria-invalid")).toBe("true");
   expect(panel.querySelectorAll("circle[data-lit]")).toHaveLength(0);
   expect(panel.hasAttribute("data-rejecting")).toBe(true);
   vi.advanceTimersByTime(599);
@@ -84,6 +87,7 @@ test("wrong code tints once, clears and refocuses; expired code includes the ins
   expect(code.value).toBe("");
   expect(document.activeElement).toBe(code);
   digits("417902");
+  expect(code.getAttribute("aria-invalid")).toBe("false");
   view.status("expired", "That code is no longer available. No tries left for that code.");
   expect(panel.querySelector("#connection-message")?.textContent).toBe("That code is no longer available. No tries left for that code.");
   expect(panel.querySelector<HTMLElement>("#connection-hint")?.hidden).toBe(false);
@@ -165,24 +169,46 @@ test("connecting, terminal errors, and another tab show the relevant status and 
   const message = panel.querySelector<HTMLElement>("#connection-message")!;
   const hint = panel.querySelector<HTMLElement>("#connection-hint")!;
   const useHere = panel.querySelector<HTMLButtonElement>("#connection-reload")!;
+  const other = panel.querySelector<HTMLElement>("#connection-other")!;
+  const notice = panel.querySelector<HTMLElement>("#connection-notice")!;
+  const shown = () => Object.entries({ hint, other, notice, form, message, useHere }).filter(([, part]) => !part.hidden).map(([name]) => name);
+  view.status("code", "");
+  expect(shown()).toEqual(["hint", "form", "message"]);
   expect(hint.textContent).toBe("Get the code: type /web in Tern, or press Enter where collab web serve runs.");
   expect([...hint.querySelectorAll("kbd")].map(chip => chip.textContent)).toEqual(["/web", "Enter", "collab web serve"]);
   for (const text of ["Connecting to your group…", "Connecting to the local group…"]) {
     view.status("connecting", text);
-    expect(message.textContent).toBe(text);
-    expect([form.hidden, title.hidden, hint.hidden, useHere.hidden]).toEqual([true, true, true, true]);
+    expect([title.textContent, message.textContent]).toEqual(["Connect to this project", text]);
+    expect(shown()).toEqual(["message"]);
     expect(panel.querySelector(".connection-logo")?.hasAttribute("data-loop")).toBe(true);
   }
+  view.status("retrying", "Connection lost. Reconnecting…");
+  expect([title.textContent, message.textContent, shown()]).toEqual(["Connection lost", "Reconnecting…", ["message"]]);
   for (const text of ["The group has ended", "Your group is not at this address", "The group sent an invalid message"]) {
     view.status("ended", text);
     expect(title.textContent).toBe(text);
-    expect([form.hidden, title.hidden, hint.hidden, useHere.hidden]).toEqual([true, false, false, true]);
+    expect(hint.textContent).toBe("Start Collab in the project again, then get a new code: type /web in Tern, or press Enter where collab web serve runs.");
+    expect(shown()).toEqual(["hint"]);
     expect(panel.querySelector(".connection-logo")?.hasAttribute("data-loop")).toBe(false);
   }
+  view.status("reload-page", "Could not reconnect to the project.");
+  expect([title.textContent, useHere.textContent, shown()]).toEqual(["Connection lost", "Reload project page", ["notice", "useHere"]]);
   view.status("other-tab", "This group is open in another tab");
-  expect(title.textContent).toBe("This group is open in another tab");
-  expect([form.hidden, title.hidden, hint.hidden, useHere.hidden]).toEqual([true, false, true, false]);
-  expect(useHere.textContent).toBe("Use it here");
+  expect([title.textContent, useHere.textContent, shown()]).toEqual(["Open in another tab", "Use it here", ["other", "useHere"]]);
   useHere.click();
   expect(reload).toHaveBeenCalledOnce();
+});
+
+test("the page before pairing names no project, folder or computer", () => {
+  const { view, panel } = scene();
+  // The whole text a person or a script can read there, in the states a visitor without a code reaches.
+  const read = () => [...panel.querySelectorAll<HTMLElement>("h1, p, b, span, button")]
+    .filter(part => !part.closest("[hidden]") && !part.closest("[aria-hidden]") && !part.parentElement!.closest("p, button"))
+    .map(part => part.textContent!.trim()).filter(Boolean);
+  view.status("connecting", "Connecting to the local group…");
+  expect(read()).toEqual(["Connect to this project", "Connecting to the local group…"]);
+  view.status("code", "");
+  expect(read()).toEqual(["Connect to this project", "Get the code: type /web in Tern, or press Enter where collab web serve runs."]);
+  view.status("wrong", "Incorrect code. 3 tries left.");
+  expect(read().at(-1)).toBe("Incorrect code. 3 tries left.");
 });

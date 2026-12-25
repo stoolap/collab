@@ -10,7 +10,7 @@ use crate::ssh::tests::{CODE, PHRASE, Server};
 /// Like the real page, it listens for the code from a module that comes after the page's text.
 const PAGE: &str = "<!doctype html><meta charset=utf-8><title>collab · collab</title><p id=remote>A group's own page<script type=module src=/late.js></script>";
 const CLOSED: &str = "!document.getElementById('ssh-dialog').open";
-const LOST: &str = "document.getElementById('connection-title')?.textContent === 'The connection to trial ended'";
+const LOST: &str = "document.getElementById('connection-title')?.textContent === 'Connection lost' && document.getElementById('connection-message').textContent.startsWith('The connection to trial ended. ')";
 
 /// The retained page cannot navigate, and its title is no longer the window's title.
 fn page_title(window: &Webview) -> Option<String> {

@@ -5,8 +5,8 @@ const { invoke } = window.__TAURI_INTERNALS__;
 /** @param {string} reason */
 function stopped(reason) {
   heading.textContent = "Collab stopped";
-  heading.hidden = false;
   message.textContent = reason;
+  message.hidden = false;
 }
 
 async function poll() {

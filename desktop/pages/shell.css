@@ -1,3 +1,1 @@
-#connection { grid-template-rows: none; align-content: center; }
-#connection > .connection-brand, #connection > .connection-details { grid-row: auto; }
-#status { overflow-wrap: anywhere; }
+#connection { align-content: center; padding-block: var(--theme-connection-gutter); }

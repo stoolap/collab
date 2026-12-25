@@ -380,8 +380,8 @@ export async function verifyPalette({ corpus, base, capture, evaluate, send }) {
     assert.equal(result.brand, '#00b4ff', `connection-${scheme}: the live surface inherits the mark color`);
     cases.push({ name: `connection-${scheme}`, ...result });
     await capture(`palette-connection-${scheme}`);
-    // The code and its hint stay in view. Only a short window reduces the logo.
-    for (const [width, height, logo] of [[1000, 700, 120], [320, 640, 120], [1000, 560, 120], [320, 560, 120], [320, 480, 80]]) {
+    // The code and its hint stay in view.
+    for (const [width, height] of [[1000, 700], [320, 640], [1000, 560], [320, 560], [320, 480]]) {
       await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
       const fit = await evaluate(`(() => {
         const slots = document.querySelector('.code-slots').getBoundingClientRect();
@@ -391,7 +391,7 @@ export async function verifyPalette({ corpus, base, capture, evaluate, send }) {
           hint: hint.height > 0 && hint.bottom <= innerHeight,
           scroll: document.documentElement.scrollWidth > innerWidth || document.documentElement.scrollHeight > innerHeight };
       })()`);
-      assert.deepEqual(fit, { logo, slots: true, hint: true, scroll: false }, `connection-${scheme} ${width}x${height}`);
+      assert.deepEqual(fit, { logo: 28, slots: true, hint: true, scroll: false }, `connection-${scheme} ${width}x${height}`);
     }
     console.log(`Chromium: connection-${scheme} keeps the code and hint in view at all five sizes`);
     await resize(1100);

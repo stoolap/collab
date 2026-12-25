@@ -119,9 +119,8 @@ export async function verifyAccentFills({ evaluate, send, capture, shots }, { cl
       page.querySelectorAll('script').forEach(script => script.remove());
       page.documentElement.style.colorScheme = ${JSON.stringify(dark ? "dark" : "light")};
       page.querySelector('#connection').dataset.state = 'other-tab';
-      const title = page.querySelector('#connection-title');
-      title.textContent = 'This group is open in another tab';
-      title.hidden = false;
+      page.querySelector('#connection-title').textContent = 'Open in another tab';
+      page.querySelector('#connection-other').hidden = false;
       page.querySelector('#connection-message').hidden = true;
       page.querySelector('#connection-reload').hidden = page.querySelector('#offer').hidden = false;
       page.querySelector('#offer-text').textContent = 'Show system notifications?';
