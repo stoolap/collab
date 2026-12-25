@@ -14,9 +14,23 @@ Without Tern, stop the terminal session with `/quit`, then run
 `collab web serve [DIR]`. The conversation continues there. Open the
 address printed in the terminal and enter its code. Press Enter for a
 new code or Ctrl+C to stop the group. The group runs even without a tab.
-You can also start the server without a terminal. If a setup choice needs
-your input, Collab says what you must do before you start it again.
-There, SIGTERM stops the group as `/quit` does, on Linux and macOS.
+
+You can also run `collab web serve [DIR]` without a terminal, for example
+from a service. Collab has a terminal only when both its standard input and
+its standard output are one. Without a terminal:
+
+- Collab prints the address and the pairing code to standard output. The
+  code works once and expires in 2 minutes.
+- The paired page asks the setup questions: the provider and its sign-in,
+  the first commit, the Git identity and trust in the repository. The
+  project opens on the same page after the last answer. On a Windows host,
+  the page shows how to sign in to Claude Code or Antigravity there and
+  does not start the sign-in itself.
+- `/quit` on the page stops the group. On Linux and macOS, SIGTERM stops it
+  in the same way.
+
+The desktop app can [start a group on a host](desktop.md#start-a-group-on-the-host)
+over SSH. Such a group prints no code.
 
 You can also install the group as a desktop web app. Use **Install** in
 Chrome or Edge, or **File → Add to Dock** in Safari on macOS Sonoma or later. The

@@ -153,7 +153,11 @@ usage: collab web serve [DIR] [--allow-origin HTTPS_ORIGIN] [--port N]
 Run the group for DIR (default .) and print a loopback address and pairing code.
 With --port N, use 127.0.0.1:N (1 to 65535); later starts keep N.
 Press Enter for a new code. Press Ctrl+C to stop the group.
-In a running Tern session, use /web instead.",
+In a running Tern session, use /web instead.
+
+Unless both stdin and stdout are a terminal, the address and the code go to
+stdout, and the paired page asks the setup questions. /quit on the page stops
+the group.",
     ),
     (
         "Work with the group",

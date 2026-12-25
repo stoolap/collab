@@ -39,10 +39,10 @@ Drop files into the composer on macOS or Windows. On Linux, paste them instead. 
 ## Connect over SSH
 
 The desktop app connects to a group on a remote host by itself. The host
-needs Collab 0.9.0 or later and a running group, for example from
-`collab web serve DIR`. On the start screen, select **Connect over SSH…**
+needs Collab 0.9.0 or later. On the start screen, select **Connect over SSH…**
 and type the host as for `ssh`: a name from your SSH settings,
-`user@host` or `ssh://user@host:port`. Then select the group. It stays in
+`user@host` or `ssh://user@host:port`. Then select a running group or
+[start one](#start-a-group-on-the-host). It stays in
 the list of the start screen. The **×** at the end of its row deletes only
 that entry. It shows when you point at the row or move the focus to it.
 
@@ -69,6 +69,44 @@ that entry. It shows when you point at the row or move the focus to it.
   refuse it: `AllowTcpForwarding no`, `AllowStreamLocalForwarding no`,
   `DisableForwarding yes`, a `PermitOpen` limit, and `restrict` or
   `no-port-forwarding` on your key.
+
+### Start a group on the host
+
+You need no terminal on the host. In **Connect over SSH…**, select
+**Start a group…** below the list of groups. If no group runs there, the
+app asks for the folder at once. Type a path that starts with `/` or `~/`,
+for example `~/projects/kite`, and select **Start**. The folder must exist
+on the host. If its group already runs, the app opens that group.
+
+The desktop app and Collab on the host must both have this feature.
+Version 0.9.0 does not have it. If only the host is older, the app says
+`Collab on trial cannot start a group yet`, with the name of your host. Run
+`collab update` there, or start the group there with `collab web serve DIR`.
+
+The tab then asks only what is still missing, in this order:
+
+1. **Set up collab**: the provider, and its installation or sign-in. No
+   browser opens on the host. You open the sign-in page on your own
+   computer. See [Providers and sign-in](providers-and-sign-in.md).
+2. **Create the first commit**, if the folder has no git repository or no
+   commit.
+3. **Set your Git identity**, if Git has no name or email on the host.
+4. **Trust this repository?**, if its files can run programs when members
+   start.
+
+The project then opens in the same tab. If you select **Exit** in a
+step, the start ends. Start the group again to continue.
+
+The group keeps running after the SSH connection ends. To stop it, enter
+`/quit` in the tab. A Linux host can change this in two ways:
+
+- With `KillUserProcesses=yes` in the `logind` settings, the system ends
+  the group with the SSH session.
+- Not measured: some hosts remove `/run/user/UID` when your last session
+  ends. The group's socket can be in that folder. The group then runs, but
+  the app cannot reach it. **Start a group…** says
+  `kite is still starting on trial`, and **Try again** does not help. Stop
+  the group's `collab` process on the host, then start the group again.
 
 ## Open a group by address
 
