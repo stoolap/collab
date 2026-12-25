@@ -181,6 +181,15 @@ async function verifySlowConnection(base, browser, recording, shots) {
       page.setDefaultTimeout(5000);
       await page.clock.install({ time: clock });
       await page.clock.pauseAt(new Date(clock.getTime() + 1000));
+      await page.addInitScript(() => {
+        window.imageWorkers = 0;
+        window.Worker = class extends Worker {
+          constructor(url, options) {
+            super(url, options);
+            if (String(url).includes("attachment-worker")) window.imageWorkers++;
+          }
+        };
+      });
       let peer;
       await page.routeWebSocket("**/live", socket => {
         peer ??= socket;
@@ -189,11 +198,12 @@ async function verifySlowConnection(base, browser, recording, shots) {
           const message = JSON.parse(data);
           if (message.t === "latency") probes.push(data);
           if (message.t === "code") {
-            socket.send(JSON.stringify({ t: "open", key: "b".repeat(64), latency: true }));
+            socket.send(JSON.stringify({ t: "open", key: "b".repeat(64), latency: true,
+              attachment: { token: "a".repeat(64), max_bytes: 10240 } }));
             socket.send(recording);
           }
         });
-        socket.send(JSON.stringify({ t: "hello", page: "c".repeat(64) }));
+        socket.send(JSON.stringify({ t: "hello", page: "c".repeat(64), attachments: true }));
       });
       await page.goto(`${base}/live.html`);
       await page.locator("#code").fill("123456");
@@ -227,11 +237,14 @@ async function verifySlowConnection(base, browser, recording, shots) {
       assert.ok(idle.help[2] > 0, "Help stays visible beside the slot");
       assert.equal(await slot.locator("button").count(), 0);
       assert.equal(await card.isVisible(), false);
+      const imageWorkers = () => page.evaluate(() => window.imageWorkers);
+      assert.equal(await imageWorkers(), 0, "a good link does not start the image worker");
       if (width === 1000 && colorScheme === "light") await page.screenshot({ path: join(shots, "good-1000-light.png") });
       await page.clock.fastForward(30_000);
       await reply(latency);
       await page.clock.fastForward(2000);
       await reply(latency);
+      assert.equal(await imageWorkers(), 0, "two high samples are not a measured slow link");
       if (width === 1000 && colorScheme === "dark") {
         const id = "test.centered";
         const frame = (s, op) => peer.send(Buffer.from(`\x1b_tsp;f;${JSON.stringify({ sf: "s1", s, ops: [op] })}\x1b\\`));
@@ -258,6 +271,7 @@ async function verifySlowConnection(base, browser, recording, shots) {
       await page.clock.fastForward(2000);
       await reply(latency);
       await card.waitFor();
+      assert.equal(await imageWorkers(), 1, "a measured slow link starts one image worker");
       const level = latency > 1000 ? "very-slow" : "slow";
       const label = `${level === "slow" ? "Slow" : "Very slow"} connection · ${latency} ms`;
       const icon = slot.getByRole("button", { name: label });

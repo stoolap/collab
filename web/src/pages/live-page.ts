@@ -52,6 +52,7 @@ let reconnectTimer: ReturnType<typeof setInterval> | undefined;
 let disconnectedPosition: Position | undefined;
 let initialPosition: Position | undefined;
 let attachments: Attachments | undefined;
+let stopImageWarmup: (() => void) | undefined;
 const quality = new LinkQuality(sample => view?.term.listening() === true && link.probe?.(sample) === true,
   () => document.hidden, () => view?.term.confirmedInput());
 const slowCard = document.querySelector<HTMLElement>("#slow-connection")!;
@@ -203,6 +204,8 @@ function updateWaiting(next: number | undefined) {
 }
 
 function stopTransport() {
+  stopImageWarmup?.();
+  stopImageWarmup = undefined;
   const interrupted = attachments?.close();
   attachments = undefined;
   wire = undefined;
@@ -327,6 +330,13 @@ const link = liveLink(endpoint, saved, {
     let forward = link.send.bind(link);
     let hellos = 0;
     const images = attachments = new Attachments(access, showNotice);
+    if (access && measures) stopImageWarmup = quality.subscribe(() => {
+      const { level } = quality.snapshot();
+      if (level !== "slow" && level !== "very-slow") return;
+      stopImageWarmup?.();
+      stopImageWarmup = undefined;
+      images.load();
+    });
     if (!desktop) drawLogo();
     const roles: Record<string, Renderers[string]> = {
       ...legacyNotifyRoles, "collab.spin": passiveImage, "collab.member-bar": memberBar,
