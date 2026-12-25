@@ -164,13 +164,27 @@ impl AgyStatus {
 }
 
 impl Access {
-    fn start(&self, provider: Provider, in_tern: bool) -> ControlFlow<Start, Step> {
+    fn start(&self, provider: Provider, site: LoginSite) -> ControlFlow<Start, Step> {
         match self {
             Self::Plan => plan_model(provider, &provider.models()).map_or_else(|| Continue(load(Catalog::Provider(provider))), Break),
             Self::Api(ids) => api_start(provider, ids.as_deref()),
-            Self::Missing | Self::Unavailable => Continue(Step::SignIn(signin::Window::first_member(provider, in_tern))),
+            Self::Missing | Self::Unavailable => Continue(sign_in(provider, site, false)),
         }
     }
+}
+
+/// `provider`'s sign-in, or its API key's field. A Web page starts neither on
+/// collab's machine: it says what to run there.
+fn sign_in(provider: Provider, site: LoginSite, api_key: bool) -> Step {
+    if matches!(site, LoginSite::Web) {
+        let option = if api_key { " --api-key" } else { "" };
+        return Step::Next(format!("Run collab login {}{option} in another terminal.", provider.command()));
+    }
+    let mut window = signin::Window::first_member(provider, matches!(site, LoginSite::Tern));
+    if api_key {
+        window.act(signin::Action::ApiKey);
+    }
+    Step::SignIn(window)
 }
 
 impl Row {
@@ -243,7 +257,7 @@ impl Route {
 
     /// What Enter on the row does, but for Others: start, or the next
     /// step to make it ready.
-    fn open(&self, in_tern: bool, local_login: bool) -> ControlFlow<Start, Step> {
+    fn open(&self, site: LoginSite, local_login: bool) -> ControlFlow<Start, Step> {
         let next = |text: String| Continue(Step::Next(text));
         let sign_in = |tool: Tool| {
             if local_login { Continue(Step::External(Operation::SignIn(tool), External::Offer)) } else { next(tool.help().into()) }
@@ -258,7 +272,7 @@ impl Route {
             Self::Claude(ClaudeStatus::Missing) => next("Install Claude Code: https://code.claude.com/docs/en/setup".into()),
             Self::Claude(ClaudeStatus::SignInRequired) => sign_in(Tool::Claude),
             Self::Claude(ClaudeStatus::Unknown) => next("Run claude auth status in another terminal.".into()),
-            Self::Provider(p, access) => access.start(*p, in_tern),
+            Self::Provider(p, access) => access.start(*p, site),
             Self::Others => Continue(Step::Routes),
         }
     }
@@ -483,18 +497,14 @@ impl Retry {
         }
     }
 
-    fn start(&self, error: &ErrorText, in_tern: bool) -> Step {
+    fn start(&self, error: &ErrorText, site: LoginSite) -> Step {
         if let Some(action @ (notice::Action::SignInAgain | notice::Action::UseAnotherApiKey)) = error.notice().and_then(|notice| notice.action)
             && let Self::SignIn(provider) | Self::Models(Catalog::Provider(provider)) = *self
         {
-            let mut window = signin::Window::first_member(provider, in_tern);
-            if action == notice::Action::UseAnotherApiKey {
-                window.act(signin::Action::ApiKey);
-            }
-            return Step::SignIn(window);
+            return sign_in(provider, site, action == notice::Action::UseAnotherApiKey);
         }
         match *self {
-            Self::SignIn(p) => Step::SignIn(signin::Window::first_member(p, in_tern)),
+            Self::SignIn(p) => sign_in(p, site, false),
             Self::Models(p) => load(p),
         }
     }
@@ -535,7 +545,6 @@ fn plan_model(provider: Provider, models: &[Model]) -> Option<Start> {
 /// The front ends share readiness, actions, and the decision to start.
 /// `check` reads the routes; `guard` is GUARD but in tests.
 pub(crate) fn choose(
-    in_tern: bool,
     recording: bool,
     external: LoginAccess<'_>,
     check: fn(&AtomicBool) -> Vec<Route>,
@@ -576,7 +585,7 @@ pub(crate) fn choose(
         let (changed, signed_in) = sign_in_frame.poll(&mut step);
         dirty |= changed;
         if let Some((p, api_key)) = signed_in {
-            match after_sign_in(p, api_key, report.as_deref_mut(), in_tern) {
+            match after_sign_in(p, api_key, report.as_deref_mut(), external.site) {
                 Break(start) => return Ok(start),
                 Continue(next) => step = next,
             }
@@ -618,7 +627,7 @@ pub(crate) fn choose(
                     step = Step::Endpoints(other_endpoints::Window::setup(home, recording));
                     continue;
                 }
-                match route.open(in_tern, external.allowed) {
+                match route.open(external.site, external.allowed) {
                     Break(start) => return Ok(start),
                     Continue(next) => step = next,
                 }
@@ -648,7 +657,7 @@ pub(crate) fn choose(
                     dirty = false;
                 }
             }
-            (Action::Retry, Step::Error(retry, error)) if retry_label(error).is_some() => step = retry.start(error, in_tern),
+            (Action::Retry, Step::Error(retry, error)) if retry_label(error).is_some() => step = retry.start(error, external.site),
             _ => {}
         }
     }
@@ -676,10 +685,10 @@ fn after_external(operation: Operation, routes: &[Route]) -> Step {
 
 /// `p`'s sign-in ended well: start, or load its models. `routes` learn
 /// the new credential, for an Esc back to them.
-fn after_sign_in(p: Provider, api_key: bool, routes: Option<&mut [Route]>, in_tern: bool) -> ControlFlow<Start, Step> {
+fn after_sign_in(p: Provider, api_key: bool, routes: Option<&mut [Route]>, site: LoginSite) -> ControlFlow<Start, Step> {
     let openai = p.access();
     // Saving a key does not displace an existing ChatGPT login.
-    let next = if api_key { openai.start(p, in_tern) } else { Continue(load(Catalog::Provider(p))) };
+    let next = if api_key { openai.start(p, site) } else { Continue(load(Catalog::Provider(p))) };
     if let Some(Route::Provider(_, previous)) = routes.and_then(|r| r.iter_mut().find(|route| matches!(route, Route::Provider(provider, _) if *provider == p)))
     {
         *previous = openai;
@@ -784,12 +793,11 @@ pub(super) fn run(screen: StartScreen<'_>, site: LoginSite) -> io::Result<Start>
 }
 
 fn show(screen: StartScreen<'_>, check: fn(&AtomicBool) -> Vec<Route>, recording: bool, external: LoginAccess<'_>) -> io::Result<Start> {
-    let in_tern = screen.in_tern();
+    let recording = screen.in_tern() && recording;
     let screen = std::cell::RefCell::new(screen);
     let mut stop_command = super::trust::StopCommand::default();
     let result = choose(
-        in_tern,
-        in_tern && recording,
+        recording,
         external,
         check,
         GUARD,

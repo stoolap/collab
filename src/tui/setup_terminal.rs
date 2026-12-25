@@ -324,7 +324,6 @@ pub(in crate::tui) fn run(paths: &Paths) -> io::Result<Start> {
     let mut stop_command = StopCommand::default();
     let result = choose(
         false,
-        false,
         LoginAccess::new(LoginSite::Terminal, None),
         check_routes,
         GUARD,

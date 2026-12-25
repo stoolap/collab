@@ -65,7 +65,7 @@ fn routes(agy: AgyStatus, claude: ClaudeStatus, openai: Access) -> Vec<Route> {
 
 /// The setup with no provider ready, whatever this machine has.
 pub(in crate::app) fn show_offline(screen: StartScreen<'_>) -> io::Result<Start> {
-    show(screen, |_| none_ready(), true, LoginAccess { allowed: false, stop: None, command: None })
+    show(screen, |_| none_ready(), true, LoginAccess { site: LoginSite::Tern, allowed: false, stop: None, command: None })
 }
 
 /// As a page shows it, with the project's path.
@@ -143,7 +143,7 @@ pub(in crate::app) fn record_install(session: &mut tern_sdk::Session<Msg>, scene
 fn wait_for_screenshot() -> SetupProcess {
     let mut cmd = std::process::Command::new("sleep");
     cmd.arg("30");
-    SetupProcess::start(cmd, &LoginAccess { allowed: true, stop: None, command: None }).unwrap()
+    SetupProcess::start(cmd, &LoginAccess { site: LoginSite::Terminal, allowed: true, stop: None, command: None }).unwrap()
 }
 
 #[cfg(unix)]
@@ -161,8 +161,9 @@ fn external_scene(session: &mut tern_sdk::Session<Msg>, operation: Operation, st
 
 #[test]
 fn installer_requires_local_access_and_its_own_action() {
-    assert!(matches!(Route::Claude(ClaudeStatus::Missing).open(false, false), Continue(Step::Next(_))));
-    let Continue(mut step @ Step::External(Operation::Install, External::Offer)) = Route::Claude(ClaudeStatus::Missing).open(false, true) else {
+    let open = |local| Route::Claude(ClaudeStatus::Missing).open(LoginSite::Terminal, local);
+    assert!(matches!(open(false), Continue(Step::Next(_))));
+    let Continue(mut step @ Step::External(Operation::Install, External::Offer)) = open(true) else {
         panic!("no installer offer");
     };
     assert_eq!(key_action(&mut step, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), |_| {}), None);
@@ -217,8 +218,7 @@ fn installer_starts_only_on_request_and_checks_status_after_exit() {
         let deadline = Instant::now() + Duration::from_secs(4);
         let result = choose(
             false,
-            false,
-            LoginAccess { allowed: true, stop: Some(&stop), command: Some(&command) },
+            LoginAccess { site: LoginSite::Terminal, allowed: true, stop: Some(&stop), command: Some(&command) },
             check,
             Duration::ZERO,
             |_, list, _, step| {
@@ -470,7 +470,7 @@ fn each_key_does_what_its_row_or_button_says() {
 
 #[test]
 fn a_row_that_is_not_ready_opens_its_next_step() {
-    let next = |route: Route| match route.open(false, false) {
+    let next = |route: Route| match route.open(LoginSite::Terminal, false) {
         Continue(Step::Next(text)) => text,
         _ => panic!("expected a next step"),
     };
@@ -480,9 +480,11 @@ fn a_row_that_is_not_ready_opens_its_next_step() {
     assert_eq!(next(Route::Antigravity(AgyStatus::Missing)), format!("Install Antigravity: {AGY_INSTALL_URL}"));
     assert_eq!(next(Route::Antigravity(AgyStatus::SignInRequired)), "Run agy login in another terminal.");
     assert_eq!(next(Route::Antigravity(AgyStatus::Unknown)), "Run agy login --status in another terminal.");
-    assert!(matches!(Route::Claude(ClaudeStatus::Ready).open(false, false), Break(Start::Claude)));
-    for openai in [Access::Missing, Access::Unavailable] {
-        assert!(matches!(Route::Provider(Provider::Codex, openai).open(false, false), Continue(Step::SignIn(_))));
+    assert!(matches!(Route::Claude(ClaudeStatus::Ready).open(LoginSite::Terminal, false), Break(Start::Claude)));
+    for site in [LoginSite::Terminal, LoginSite::Desktop, LoginSite::Tern] {
+        for openai in [Access::Missing, Access::Unavailable] {
+            assert!(matches!(Route::Provider(Provider::Codex, openai).open(site, false), Continue(Step::SignIn(_))));
+        }
     }
 }
 
@@ -490,12 +492,15 @@ fn a_row_that_is_not_ready_opens_its_next_step() {
 /// input once the rows show; then Exit. Returns how it ended and what
 /// each frame showed.
 fn drive(check: fn(&AtomicBool) -> Vec<Route>, actions: Vec<Action>) -> (Start, Vec<String>) {
+    drive_at(LoginSite::Terminal, check, actions)
+}
+
+fn drive_at(site: LoginSite, check: fn(&AtomicBool) -> Vec<Route>, actions: Vec<Action>) -> (Start, Vec<String>) {
     let shown = std::cell::RefCell::new(Vec::new());
     let mut actions = actions.into_iter();
     let start = choose(
         false,
-        false,
-        LoginAccess { allowed: false, stop: None, command: None },
+        LoginAccess { site, allowed: false, stop: None, command: None },
         check,
         Duration::ZERO,
         |_, list, checking, step| {
@@ -573,6 +578,32 @@ fn a_failed_start_retries_the_sign_in() {
     assert_eq!(shown, ["routes Some(2) None", none, "sign-in", "routes Some(2) None"]);
 }
 
+/// Every way to OpenAI's sign-in or key field: the first choice and each retry.
+#[test]
+fn a_web_page_starts_no_openai_sign_in_and_says_what_to_run() {
+    const SIGN_IN: &str = "Run collab login openai in another terminal.";
+    const API_KEY: &str = "Run collab login openai --api-key in another terminal.";
+    let at_page = |check, actions| drive_at(LoginSite::Web, check, actions).1;
+    let openai = || vec![Action::Select(Row::Provider(Provider::Codex)), Action::Enter, Action::SignIn(signin::Action::Begin), Action::Recheck];
+    for check in [|_: &AtomicBool| none_ready(), |_: &AtomicBool| routes(AgyStatus::Missing, ClaudeStatus::Missing, Access::Unavailable)] {
+        let shown = at_page(check, openai());
+        assert_eq!(shown[2..5], [SIGN_IN, SIGN_IN, "checking"], "{shown:?}");
+        assert!(!shown.iter().any(|s| s == "sign-in"), "{shown:?}");
+    }
+    let no_models = |_: &AtomicBool| routes(AgyStatus::Missing, ClaudeStatus::Missing, Access::Api(Some(Vec::new())));
+    assert_eq!(at_page(no_models, vec![Action::Enter, Action::Retry])[2], API_KEY);
+
+    let again = no_model("The sign-in ended", "Sign in again.", notice::Action::SignInAgain);
+    let models = Retry::Models(Catalog::Provider(Provider::Codex));
+    for (retry, error) in [(&models, &again), (&Retry::SignIn(Provider::Codex), &"Sign-in timed out.".into())] {
+        assert!(matches!(retry.start(error, LoginSite::Web), Step::Next(text) if text == SIGN_IN));
+        assert!(matches!(retry.start(error, LoginSite::Desktop), Step::SignIn(_)));
+    }
+    // an account that is ready starts from the page too
+    let ready = |_: &AtomicBool| routes(AgyStatus::Missing, ClaudeStatus::Missing, Access::Api(Some(vec!["gpt-5.4-mini".into()])));
+    assert!(matches!(drive_at(LoginSite::Web, ready, vec![Action::Enter]).0, Start::Model(_)));
+}
+
 #[test]
 fn a_key_without_list_access_does_not_say_that_it_cannot_use_a_model() {
     let Continue(Step::Error(Retry::SignIn(_), error)) = api_start(Provider::Codex, None) else { panic!("expected an error") };
@@ -601,7 +632,7 @@ fn timed_out_sign_in_retries_sign_in_not_models() {
     let title = rows.iter().position(|row| row.trim() == "Sign-in did not finish").unwrap();
     assert_eq!(buf[(16, title as u16)].fg, ratatui::style::Color::Red);
     assert_eq!(rows[title + 1].trim(), "Sign-in timed out. Try again to start a new sign-in.");
-    step = retry.start(message, false);
+    step = retry.start(message, LoginSite::Terminal);
     assert!(matches!(step, Step::SignIn(_)));
     assert_eq!(frame.poll(&mut step), (true, None));
 }
@@ -665,18 +696,18 @@ fn setup_selects_the_catalog_of_the_local_credential() {
     std::fs::write(home.path().join("openai-api-key.json"), r#"{"key":"test-file-key","models":["gpt-6.2-sol","gpt-5.4-mini"]}"#).unwrap();
     let picker = provider.api_catalog().unwrap();
     assert_eq!(picker, ["gpt-5.4-mini", "gpt-6.2-sol"]);
-    assert!(matches!(provider.access().start(provider, false), Break(Start::Model(m)) if m == provider.member_model(&picker[0])));
+    assert!(matches!(provider.access().start(provider, LoginSite::Terminal), Break(Start::Model(m)) if m == provider.member_model(&picker[0])));
     // a sign-in with that key ends: it starts, and the rows learn the key
     let mut rows = none_ready();
-    assert!(matches!(after_sign_in(provider, true, Some(&mut rows), false), Break(Start::Model(m)) if m == provider.member_model(&picker[0])));
+    assert!(matches!(after_sign_in(provider, true, Some(&mut rows), LoginSite::Terminal), Break(Start::Model(m)) if m == provider.member_model(&picker[0])));
     assert!(rows[2].ready(), "{}", rows[2].state().label());
     TEST_ENV.set(Some("test-env-key".to_owned()));
-    assert!(matches!(provider.access().start(provider, false), Continue(Step::Error(Retry::SignIn(_), _))));
+    assert!(matches!(provider.access().start(provider, LoginSite::Terminal), Continue(Step::Error(Retry::SignIn(_), _))));
     assert!(matches!(api_start(provider, Some(&[])), Continue(Step::Error(Retry::SignIn(_), _))));
     sign_in_fake(home.path());
     assert!(matches!(provider.access(), Access::Plan));
     sign_out_fake(home.path(), false);
-    assert!(matches!(provider.access().start(provider, false), Continue(Step::SignIn(_))));
+    assert!(matches!(provider.access().start(provider, LoginSite::Terminal), Continue(Step::SignIn(_))));
     TEST_ENV.set(None);
     HOME.set(None);
 }
@@ -735,8 +766,7 @@ fn external_sign_in_checks_status_and_stops_without_leaving_a_command() {
         let mut slash = crate::app::trust::StopCommand::default();
         let result = choose(
             false,
-            false,
-            LoginAccess { allowed: true, stop: Some(&stop), command: Some(&command) },
+            LoginAccess { site: LoginSite::Terminal, allowed: true, stop: Some(&stop), command: Some(&command) },
             check,
             Duration::ZERO,
             |_, list, _, step| {

@@ -21,6 +21,7 @@ impl LoginSite {
 }
 
 pub(crate) struct LoginAccess<'a> {
+    pub(super) site: LoginSite,
     pub(super) allowed: bool,
     pub(super) stop: Option<&'a AtomicBool>,
     #[cfg(test)]
@@ -31,6 +32,7 @@ impl<'a> LoginAccess<'a> {
     pub(crate) fn new(site: LoginSite, stop: Option<&'a AtomicBool>) -> Self {
         let run = run::get();
         Self {
+            site,
             allowed: site.allowed(run.display, run.remote, run.recording),
             stop,
             #[cfg(test)]

@@ -422,6 +422,22 @@ fn the_page_answers_each_step_and_goes_on_to_the_group() {
 }
 
 #[test]
+fn the_page_says_what_to_run_for_openai_and_starts_no_sign_in() {
+    let kite = Kite::folder();
+    let (served, mut tab) = kite.serve_to_the_page();
+    tab.shows(READY);
+    tab.click(SETUP, "main.setup.step.rows.row-2");
+    tab.shows("The saved sign-in no longer works. Sign in again.");
+    thread::sleep(setup::GUARD + Duration::from_millis(50));
+    tab.click(SETUP, START);
+    tab.shows("Run collab login openai in another terminal.");
+    tab.click(SETUP, "main.setup.step.actions.recheck");
+    tab.shows("Checked: 1 ready.");
+    served.stop().unwrap_err();
+    kite.assert_ended(false);
+}
+
+#[test]
 fn a_person_who_exits_at_a_step_starts_from_the_first_one_again() {
     let kite = Kite::folder();
     let (served, mut tab) = kite.serve_to_the_page();
