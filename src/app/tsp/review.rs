@@ -77,8 +77,9 @@ pub(crate) struct State {
     pub(crate) cancellable_plans: HashSet<i64>,
     pub(crate) cancel_plan: Option<i64>,
     /// A plan's `b` came before its keys work: when the last key after it
-    /// came. See `App::early_back`.
-    pub(in crate::app) early_back: Option<(crate::app::decision::Decision, Instant)>,
+    /// came, and whether one was a letter of the reason. See
+    /// `App::early_back`.
+    pub(in crate::app) early_back: Option<(crate::app::decision::Decision, Instant, bool)>,
     inbox_return: Option<InboxReturn>,
 }
 

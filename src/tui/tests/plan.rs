@@ -819,7 +819,7 @@ fn a_reason_typed_after_a_too_early_b_answers_nothing() {
 
     // slow typing too: each key half a second after the one before
     for step in [40, 500] {
-        for reason in ["change", "a plan", "quick c", "send c"] {
+        for reason in ["change", "a plan", "quick c", "send c", "change both"] {
             let (mut app, now) = open();
             let mut at = now + ms(100);
             press(&mut app, KeyCode::Char('b'), at);
@@ -833,9 +833,23 @@ fn a_reason_typed_after_a_too_early_b_answers_nothing() {
             assert_eq!(app.review.cancel_plan, Some(7));
         }
     }
-    // b in time opens the field, and the rest of the reason goes in it
+    // a letter taken back is still typing
+    for edit in [KeyCode::Backspace, KeyCode::Delete, KeyCode::Left] {
+        let (mut app, now) = open();
+        for (code, at) in [(KeyCode::Char('b'), 100), (KeyCode::Char('x'), 200), (edit, 250), (KeyCode::Char('c'), 350), (KeyCode::Enter, 400)] {
+            press(&mut app, code, now + ms(at));
+            assert!(waits(&app), "{edit:?}: {code:?}");
+        }
+    }
+    // a key that scrolls the plan ends the typing
     let (mut app, now) = open();
-    for (code, at) in [('b', 100), ('c', 200), ('b', 300), ('c', 340)] {
+    for (code, at) in [(KeyCode::Char('b'), 100), (KeyCode::Char('x'), 200), (KeyCode::Down, 250), (KeyCode::Char('c'), 350)] {
+        press(&mut app, code, now + ms(at));
+    }
+    assert_eq!(app.review.cancel_plan, Some(7));
+    // b pressed again in time opens the field, and the reason goes in it
+    let (mut app, now) = open();
+    for (code, at) in [('b', 100), ('b', 299), ('b', 300), ('c', 340)] {
         press(&mut app, KeyCode::Char(code), now + ms(at));
     }
     assert!(app.noting.is_some() && app.review.cancel_plan.is_none());

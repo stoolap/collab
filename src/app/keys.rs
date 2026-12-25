@@ -37,20 +37,26 @@ impl App {
     }
 
     /// A `b` too early opens no field, so the reason typed after it would
-    /// approve the plan with its `a` or cancel it with its `c`. Its letters
-    /// and Enter do nothing until the typing stops for a second; a `b` in
-    /// time opens the field.
+    /// approve the plan with its `a` or cancel it with its `c`. Its keys,
+    /// Backspace too, do nothing until the typing stops for a second or a
+    /// key scrolls the plan. A `b` pressed again in time opens the field,
+    /// but not one inside the reason: the field would get only its end.
     fn early_back(&mut self, k: KeyEvent, now: Instant) -> bool {
         const PAUSE: Duration = Duration::from_secs(1);
         let Some(decision) = self.plan_decision() else { return false };
-        let typing = self.review.early_back.is_some_and(|(plan, last)| plan == decision && now.duration_since(last) < PAUSE);
+        // whether a letter of the reason came, while it is typed
+        let reason = self.review.early_back.filter(|(plan, last, _)| *plan == decision && now.duration_since(*last) < PAUSE).map(|(.., reason)| reason);
         let held = match k.code {
-            KeyCode::Char('b') if !k.modifiers.contains(KeyModifiers::CONTROL) => !self.decision_is_ready(decision, now),
-            KeyCode::Char(_) | KeyCode::Enter => typing,
-            _ => false,
+            KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown => None,
+            KeyCode::Char('b') if !k.modifiers.contains(KeyModifiers::CONTROL) => {
+                let reason = reason.unwrap_or(false);
+                (reason || !self.decision_is_ready(decision, now)).then_some(reason)
+            }
+            KeyCode::Char(_) => reason.map(|_| true),
+            _ => reason,
         };
-        self.review.early_back = held.then_some((decision, now));
-        held
+        self.review.early_back = held.map(|reason| (decision, now, reason));
+        held.is_some()
     }
 
     pub(super) fn key_at(&mut self, k: KeyEvent, now: Instant) {
