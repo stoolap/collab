@@ -19,7 +19,7 @@ import { verifyProjectFiles } from "./file-browser.mjs";
 import { verifyFileOrigins } from "./file-origin-browser.mjs";
 import { uploadFixture, verifyUploads } from "./upload-browser.mjs";
 import { verifyInboxSearch, verifyInboxSearchKeys, verifyWebKitInboxGeometry } from "./inbox-search-browser.mjs";
-import { verifyComposerActions, verifyEditing, verifyFlow } from "./input-browser.mjs";
+import { verifyComposerActions, verifyEditing, verifyFlow, verifyWrappedField } from "./input-browser.mjs";
 import { installKindPage } from "./kind-browser.mjs";
 import { verifyActivityEnd, verifyClosingNotes, verifyFoldedLink, verifyReviewCards, verifyComposerLayout, verifyReaderLayout, verifyReviewHeader, verifySpendLayout, verifyWelcomeNotice } from "./layout-browser.mjs";
 import { verifySignalCards } from "./notice-browser.mjs";
@@ -129,6 +129,7 @@ async function runChecks({ family, address: base, corpus, shots, kinds }) {
         try {
           if (name !== "firefox") await check(`${name} transcript selection`, () => verifyTranscriptSelection(base, browser));
           await check(`${name} tabbed focus ring`, () => verifyTabbedRing(base, name, browser));
+          await check(`${name} wrapped field`, () => verifyWrappedField(base, name, browser));
           await verifyFileOrigins(base, name, browser);
           await verifyLiveColors(base, name, browser, shots);
           await verifyDockMotion(base, shots, name, browser);

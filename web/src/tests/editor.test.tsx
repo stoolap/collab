@@ -682,7 +682,8 @@ test("browser shortcuts bypass the program while editing and Ctrl commands keep 
     expect(view.sent).toEqual([]);
 
     expect(view.key("ArrowUp", { ...command, shiftKey: true })).toBe(true);
-    expect(view.node("draft").querySelector(".cb-ed-sel")?.textContent).toBe(composer.p.text);
+    // The caret at the selection's start is drawn in its first character, a run of its own.
+    expect([...view.node("draft").querySelectorAll(".cb-ed-sel")].map(run => run.textContent).join("")).toBe(composer.p.text);
     expect(view.key("a", command)).toBe(true);
     expect(view.key("c", command)).toBe(true);
     expect(view.key("v", command)).toBe(false);

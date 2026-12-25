@@ -40,27 +40,33 @@ function moveDecor(decor: Decor[], from: string, to: string) {
 
 interface Draw {
   text: string; shown: string; cursor: number; sel?: [number, number]; decor: Decor[];
-  gutter: unknown[]; virt: unknown[]; prompt: ReactNode; atCaret: ReactNode;
+  gutter: unknown[]; virt: unknown[]; prompt: ReactNode; inside: boolean; atCaret: (char?: ReactNode) => ReactNode;
 }
 
+const graphemes = new Intl.Segmenter();
+
 /** The text flow: prompt, then per line its gutter, its runs and its end-of-line text; the caret's parts at the caret. */
-function flow({ text, shown, cursor, sel, decor, gutter, virt, prompt, atCaret }: Draw) {
+function flow({ text, shown, cursor, sel, decor, gutter, virt, prompt, inside, atCaret }: Draw) {
   const out: ReactNode[] = [];
+  // The length of the character that the caret is drawn in, when it is `inside` a line. No character needs more than the slice.
+  // Before a space it has its own box: Firefox gives the box of a space at a line's end no height.
+  const char = inside && !/\s/.test(text[cursor]) ? graphemes.segment(text.slice(cursor, cursor + 64)).containing(0)?.segment.length ?? 1 : 0;
   if (prompt) out.push(<span key="prompt" className="cb-ed-prompt" data-o={0} data-pt="">{prompt}</span>);
   let start = 0;
   text.split("\n").forEach((line, i, lines) => {
     const end = start + line.length;
     if (gutter.length) out.push(<span key={`g${i}`} className="cb-ed-gutter" aria-hidden="true" data-o={start} data-pt="">{runs(gutter[i])}</span>);
     const points = new Set([start, end]);
-    for (const at of [cursor, ...(sel ?? []), ...decor.flatMap(d => [d.from, d.to])]) if (at > start && at < end) points.add(at);
+    for (const at of [cursor, cursor + char, ...(sel ?? []), ...decor.flatMap(d => [d.from, d.to])]) if (at > start && at < end) points.add(at);
     const sorted = [...points].sort((a, b) => a - b);
     for (let k = 0; k < sorted.length; k++) {
       const a = sorted[k], b = sorted[k + 1];
-      if (a === cursor) out.push(atCaret);
+      if (a === cursor && !char) out.push(atCaret());
       if (b === undefined) break;
       const marks = decor.filter(d => d.from <= a && d.to >= b);
       const cls = classes(sel && a >= sel[0] && b <= sel[1] && "cb-ed-sel", ...marks.flatMap(d => [...d.tokens, d.fx && `cb-fx-${d.fx}`]));
-      out.push(<span key={a} className={cls || undefined} data-o={a}>{shown.slice(a, b)}</span>);
+      const run = <span key={a} className={cls || undefined} data-o={a}>{shown.slice(a, b)}</span>;
+      out.push(a === cursor && char ? atCaret(run) : run);
     }
     if (virt[i] !== undefined && virt[i] !== "") out.push(<span key={`v${i}`} className="cb-ed-virt" aria-hidden="true" data-o={end} data-pt="">{runs(virt[i])}</span>);
     if (i < lines.length - 1) {
@@ -73,6 +79,13 @@ function flow({ text, shown, cursor, sel, decor, gutter, virt, prompt, atCaret }
 
 // The offset of a point. After the space a line wraps at, the caret is on the next line: a point there is before that space.
 function offsetAt(box: HTMLElement, x: number, y: number) {
+  // A point in the padding is the nearest one of the text: Firefox gives the field's start for it. In a line it is the line's
+  // middle: the letters' boxes are lower than their line, and WebKit gives the next line below them.
+  const flowed = box.querySelector(".cb-ed-text") ?? box, area = flowed.getBoundingClientRect();
+  x = Math.min(Math.max(x, area.left + 1), area.right - 1);
+  y = Math.min(Math.max(y, area.top + 1), area.bottom - 1);
+  const line = area.height / Math.round(area.height / parseFloat(getComputedStyle(flowed).lineHeight));
+  if (line > 0 && line < Infinity) y = area.top + (Math.floor((y - area.top) / line) + .5) * line;
   const at = hitAt(box, x, y);
   if (!at) return at;
   const rect = rectAt(box, at), before = rectAt(box, at - 1);
@@ -81,8 +94,6 @@ function offsetAt(box: HTMLElement, x: number, y: number) {
 
 // A run's text measured by the browser, a part that is not text (prompt, ghost) by its place.
 function hitAt(box: HTMLElement, x: number, y: number) {
-  const area = box.getBoundingClientRect();
-  y = Math.min(Math.max(y, area.top + 1), area.bottom - 1);
   const doc = box.ownerDocument as Document & { caretPositionFromPoint?(x: number, y: number, options?: { shadowRoots: ShadowRoot[] }): CaretPosition | null };
   const shadow = box.getRootNode();
   const position = doc.caretPositionFromPoint?.(x, y, { shadowRoots: shadow instanceof ShadowRoot ? [shadow] : [] });
@@ -208,8 +219,10 @@ function Field({ node, attrs, emit, canAct }: NodeView) {
   });
 
   // A line may break at a box in the text: a caret with text after it on its line is out of the flow, or it would split its word.
+  // It is drawn in the box of its character: WebKit puts an empty box before a wrapped line's first character on the line above.
   const inside = !input && p.nowrap !== true && !preedit && !ghost && cursor < value.length && value[cursor] !== "\n";
-  const atCaret = <span key="caret" className={inside ? "cb-caret-in" : undefined} style={inside ? undefined : { display: "contents" }}>
+  const atCaret = (char?: ReactNode) => <span key="caret" className={inside ? "cb-caret-in" : undefined} style={inside ? undefined : { display: "contents" }}>
+    {char}
     {preedit && <span className="cb-ed-preedit" data-o={cursor} data-pt="">{(secret ? hidden : keyed) ? dots(preedit) : preedit}</span>}
     <span className="cb-caret" ref={caret} />
     {!preedit && (ghost && value ? <span className="cb-ed-ghost" data-o={cursor} data-pt="" aria-hidden="true">{ghost}</span>
@@ -217,7 +230,7 @@ function Field({ node, attrs, emit, canAct }: NodeView) {
   </span>;
   const body = flow({
     text: value, shown: hidden ? dots(value) : value, cursor, sel: range, decor: moveDecor(readDecor(p.decor, frameText.length), frameText, value),
-    gutter: Array.isArray(p.gutter) ? p.gutter : [], virt: Array.isArray(p.virt) ? p.virt : [], prompt: runs(p.prompt), atCaret,
+    gutter: Array.isArray(p.gutter) ? p.gutter : [], virt: Array.isArray(p.virt) ? p.virt : [], prompt: runs(p.prompt), inside, atCaret,
   });
 
   // Restart the finite blink without replacing the caret or reading layout.
