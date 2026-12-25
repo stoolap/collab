@@ -69,7 +69,8 @@ body { margin: 0; background-color: var(--page); }
   color: var(--ink); background: transparent; border: var(--theme-panel-divider); border-radius: var(--theme-radius-small);
   font: inherit; cursor: pointer;
 }
-#upload-card button:hover { background: var(--theme-hover-fill); }
+#upload-card button:enabled:hover { background: var(--theme-hover-fill); }
+#upload-card button:disabled { color: var(--muted); cursor: default; }
 #upload-card .upload-close {
   width: var(--theme-button-height); height: var(--theme-button-height); padding: 0;
   border-color: transparent; color: var(--muted); font-size: var(--theme-start-title-size);

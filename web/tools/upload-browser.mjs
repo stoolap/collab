@@ -141,7 +141,7 @@ export async function verifyUploads(base, browser, fixture, corpus, shots, signa
       await page.emulateMedia({ reducedMotion: "reduce" });
       assert.equal(await motion(), "none", "the upload line stays still with reduced motion");
       await page.emulateMedia({ reducedMotion: "no-preference" });
-      await page.mouse.move(2, 2);
+      await page.mouse.move(width - 12, 12);
       await capture("upload-card-single");
       await page.keyboard.type("Z");
       await editor.locator(".cb-ed-text").filter({ hasText: draft + "Z" }).waitFor();
@@ -169,7 +169,7 @@ export async function verifyUploads(base, browser, fixture, corpus, shots, signa
       assert.ok(await title.evaluate(element => element.clientHeight <= parseFloat(getComputedStyle(element).lineHeight)), "the batch title fits on one line at 390px");
       assert.equal(await card.locator("bdi").textContent(), longName);
       assert.equal(await card.getByRole("progressbar").getAttribute("aria-valuenow"), null);
-      await page.mouse.move(2, 2);
+      await page.mouse.move(width - 12, 12);
       await capture("upload-card");
       const was = await editorText();
       const aborted = page.waitForEvent("requestfailed", req => req.url() === `${base}/attachment`);

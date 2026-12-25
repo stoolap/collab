@@ -61,6 +61,34 @@ test("the card updates for the next file, but Close only dismisses this batch", 
   expect(f.element.hidden).toBe(false);
 });
 
+test.each([true, false])("consecutive batches preserve the first card and respect whether the second is still running (%s)", secondRunning => {
+  const f = fixture();
+  f.update(f.file(1, 1));
+  f.wait(300);
+  f.update(undefined, true);
+  f.wait(10);
+  f.update({ ...f.file(1, 1), name: "Second.png" });
+  f.wait(270);
+  if (!secondRunning) f.update(undefined, true);
+  const cancel = f.element.querySelector<HTMLButtonElement>(".upload-cancel")!;
+  expect(cancel.disabled).toBe(true);
+  cancel.click();
+  expect(f.cancel).not.toHaveBeenCalled();
+  f.wait(269);
+  expect(f.element.hidden).toBe(false);
+  expect(f.element.hasAttribute("data-complete")).toBe(true);
+  expect(f.element.querySelector("bdi")?.textContent).toBe("Fixture 1.png");
+  f.wait(1);
+  expect(f.element.hidden).toBe(!secondRunning);
+  if (secondRunning) {
+    expect(f.element.hasAttribute("data-complete")).toBe(false);
+    expect(f.element.querySelector("bdi")?.textContent).toBe("Second.png");
+    expect(cancel.disabled).toBe(false);
+    cancel.click();
+    expect(f.cancel).toHaveBeenCalledOnce();
+  }
+});
+
 test("Cancel runs the batch cancel; failure and disconnect do not keep a card or timer", () => {
   const f = fixture();
   f.update(f.file());
