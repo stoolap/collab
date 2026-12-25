@@ -208,6 +208,37 @@ fn collab_css_uses_documented_tern_variables() {
 }
 
 #[test]
+fn a_card_over_an_empty_session_hides_the_welcome_until_it_closes() {
+    use crate::app::browser_link::{Link, Window};
+
+    let mut app = app();
+    app.info("collab for /r. Members: @alice.".into());
+    let now = Instant::now();
+    let welcome = |app: &App| app.local_tern_view(None, now).regions()[0].unwrap().child_nodes()[0].clone();
+    let before = welcome(&app);
+    assert_eq!((before.props()["role"].as_str(), before.props().get("hidden")), (Some("collab.welcome"), None));
+
+    let mut link = Link::new(false, None);
+    link.window = Some(Window::Invite { address: "http://127.0.0.1:1234/".into(), code: "123 456".into(), forwarding: None });
+    app.commands.web = Some(link);
+    let covered = welcome(&app);
+    assert_eq!((covered.props()["role"].as_str(), covered.props()["hidden"].as_bool()), (Some("collab.welcome"), Some(true)));
+    app.commands.web = None;
+    assert_eq!(format!("{:?}", welcome(&app)), format!("{before:?}"));
+
+    app.close_screen.confirming = true;
+    assert_eq!(welcome(&app).props()["hidden"].as_bool(), Some(true));
+    // the page dims the session behind a card
+    let page = app.view_for_web(None, now, &[]);
+    assert!(!page.regions()[0].unwrap().child_nodes()[0].props().contains_key("hidden"));
+
+    // the first message ends the welcome, also behind a card
+    app.entry("robin", None, Kind::Mine, "hello".into(), String::new());
+    app.close_screen.confirming = false;
+    assert!(!format!("{:?}", app.local_tern_view(None, now)).contains("collab.welcome"));
+}
+
+#[test]
 fn pairing_code_is_only_in_the_local_tern_view() {
     use crate::app::browser_link::{Link, Window};
 

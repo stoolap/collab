@@ -85,6 +85,9 @@ pub(in crate::app) enum StartInput {
 }
 
 impl<'a> StartScreen<'a> {
+    /// The role of a card over the session.
+    pub(in crate::app) const OVERLAY: &'static str = "collab.setup.dialog.overlay";
+
     pub(in crate::app) fn tern(session: &'a mut Session<Msg>, title: &'static str) -> Self {
         Self::new(Host::Tern(session), title)
     }
@@ -108,7 +111,7 @@ impl<'a> StartScreen<'a> {
     pub(in crate::app) fn overlay<M: Clone + Send + Sync + 'static>(key: &str, parts: StartDialog<'_, M>, close: M, web: bool) -> Node<M> {
         ui::overlay()
             .key(key.to_owned())
-            .role("collab.setup.dialog.overlay")
+            .role(Self::OVERLAY)
             .aria(parts.title)
             .size(ui::OverlaySize::Md)
             .modal(true)

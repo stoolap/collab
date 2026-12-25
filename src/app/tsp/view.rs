@@ -300,6 +300,10 @@ impl App {
             if news.peek().is_some() {
                 welcome = welcome.child(ui::col().key("news").role("collab.news").gap(ui::Gap::Sm).children(news));
             }
+            // Tern centers both, so a card would cut the logo and the lines under it
+            if !web && layer.iter().any(|node| node.props().get("role").is_some_and(|role| role == StartScreen::OVERLAY)) {
+                welcome = welcome.prop("hidden", true);
+            }
             main = vec![welcome.into()];
         }
         main.extend(stream_end);
