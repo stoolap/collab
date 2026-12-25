@@ -51,8 +51,15 @@ sandbox: the container is the limit.
    new repository. The tab connects again by itself.
 
 Sign-in is per project. A new project asks for it again, and one project
-does not see the sign-in of another. If the sign-in window tells you to copy
-an address, copy it from your browser and paste it there.
+does not see the sign-in of another.
+
+When you select **Open sign-in page** for ChatGPT, the browser returns to an
+address on your computer. The app listens there, only on `127.0.0.1` and only
+while that sign-in waits, for at most 10 minutes. It gives the return to the
+group in the container. Keep the tab open until the sign-in ends: the app
+stops listening when the tab closes, also with **Keep running**. If the
+sign-in window still tells you to copy the address, copy it from your browser
+and paste it there: the port is in use, or you used **Copy sign-in link**.
 
 The project stays under **In Docker** on the start screen. Select it to open
 it again.
