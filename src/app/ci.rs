@@ -16,7 +16,7 @@
 //! or `--json jobs`) or `gh run watch`. The screen shows each job's state
 //! above the output itself.
 
-use crate::runtime::runs::Ci;
+use crate::runtime::runs::{Ci, gh_job_flag};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum State {
@@ -188,10 +188,11 @@ fn took(s: i64) -> String {
 pub(super) fn watched(command: &str) -> Option<(Ci, Option<String>)> {
     let mut moved = false;
     command.split(['\n', ';', '|', '&', '(', ')', '$', '`']).find_map(|call| {
-        let words: Vec<&str> = call.split([' ', '"', '\'']).filter(|w| !w.is_empty()).collect();
+        let words: Vec<&str> = call.split([' ', '\t', '"', '\'']).filter(|w| !w.is_empty()).collect();
         moved |= matches!(words.first(), Some(&("cd" | "pushd")));
         let (pull_request, number) = match words.get(..4)? {
-            ["gh", "run", "view" | "watch", id] => (false, id),
+            ["gh", "run", "view", id] if !words[4..].iter().any(|arg| gh_job_flag(arg)) => (false, id),
+            ["gh", "run", "watch", id] => (false, id),
             ["gh", "pr", "checks", n] => (true, n),
             _ => return None,
         };
@@ -322,6 +323,15 @@ mod tests {
             assert!(watched(&format!("while sleep 30; do {call} | grep o | head -n 2; done")).is_none(), "{call}");
         }
         assert_eq!(args("cargo test"), None);
+    }
+
+    #[test]
+    fn a_job_selector_overrides_the_run_number() {
+        for selector in ["--job 700", "--job=700", "-j 700", "-j700", "-j=700", "-vj700"] {
+            let call = format!("gh run view 99 {selector} | head");
+            assert_eq!(watched(&call), None, "{call}");
+        }
+        assert_eq!(watched("gh run view 99").map(|(ci, _)| ci.number), Some(99));
     }
 
     #[test]

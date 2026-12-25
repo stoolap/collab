@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use crate::nextest::Nextest;
 use crate::platform::{ipc, proc, relay, search_path};
-use crate::runtime::runs::{DIR, HELLO, INSIDE, Progress, Report, SOCKET, TOOLS, WATCH, What, valid_package, valid_repo};
+use crate::runtime::runs::{DIR, HELLO, INSIDE, Progress, Report, SOCKET, TOOLS, WATCH, What, gh_job_flag, valid_package, valid_repo};
 
 mod readers;
 
@@ -231,7 +231,9 @@ fn go(args: &[&str]) -> Option<Report> {
 fn gh(args: &[&str], mut repo: Option<String>) -> Option<Report> {
     let mut words = Vec::new();
     let mut args = args.iter().copied();
+    let mut job = false;
     while let Some(arg) = args.next() {
+        job |= gh_job_flag(arg);
         match arg {
             "-R" | "--repo" => repo = Some(args.next()?.to_owned()),
             "-i" | "--interval" | "-j" | "--job" | "-a" | "--attempt" | "-q" | "--jq" | "-t" | "--template" | "--json" => _ = args.next()?,
@@ -245,7 +247,7 @@ fn gh(args: &[&str], mut repo: Option<String>) -> Option<Report> {
     }
     let (run, number) = match words[..] {
         ["run", "watch", number] => (What::GhRunWatch, number),
-        ["run", "view", number] => (What::GhRunView, number),
+        ["run", "view", number] if !job => (What::GhRunView, number),
         ["pr", "checks", number] => (What::GhPrChecks, number),
         _ => return None,
     };

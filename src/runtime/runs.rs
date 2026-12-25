@@ -43,6 +43,11 @@ const KEPT: usize = 64;
 /// Whether members' shells report their runs on this system.
 pub const WATCHED: bool = cfg!(unix);
 
+/// In `gh run view` a job selector overrides the positional run number.
+pub(crate) fn gh_job_flag(arg: &str) -> bool {
+    arg == "--job" || arg.starts_with("--job=") || arg.strip_prefix('-').is_some_and(|short| short.trim_start_matches(['v', 'w']).starts_with('j'))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum What {
     #[serde(rename = "cargo nextest run")]

@@ -393,23 +393,31 @@ fn a_poll_of_a_gh_that_ends_at_once_is_kept_until_its_loop_ends() {
 fn a_poll_that_names_no_run_shows_none() {
     let trial = Trial::new(
         r#"case "$*" in
-"run list"*) printf 'in_progress CI 9\nin_progress CI 7\n' ;;
-"run view --job 70") echo 'in_progress CI 7' ;;
+"run list"*) printf 'in_progress CI 99\nin_progress CI 70\n' ;;
+"run view --job 700"|"run view 99 --job 700"|"run view 99 -j 700") echo 'in_progress CI 70' ;;
 "pr checks") echo 'pending CI 5' ;;
-"run view 7") echo 'in_progress CI 7' ;;
+"run view 99") echo 'in_progress CI 99' ;;
 *) echo 'run or job ID required when not running interactively' >&2; exit 1 ;;
 esac"#,
     );
     let collab = trial.collab();
     for pipe in ["grep CI | head -n 1", "grep CI | sed 's/ CI//' | head -n 1", "sed 's/ CI//' | grep in_ | cut -c1-11 | head -n 1"] {
-        for call in ["gh run list --limit 2", "gh run view", "gh run view ''", "gh run view --job 70", "gh pr checks"] {
+        for call in [
+            "gh run list --limit 2",
+            "gh run view",
+            "gh run view ''",
+            "gh run view --job 700",
+            "gh run view 99 --job 700",
+            "gh run view 99 -j 700",
+            "gh pr checks",
+        ] {
             let line = format!("for i in 1 2; do {call} | {pipe}; done");
             let (bare, watched) = (trial.shell(&line, false).output().unwrap(), trial.output(&line));
-            assert_eq!((watched.stdout, watched.stderr), (bare.stdout, bare.stderr), "{line}");
+            assert_eq!((watched.status, watched.stdout, watched.stderr), (bare.status, bare.stdout, bare.stderr), "{line}");
         }
-        // The same poll with a number is told, and nothing else was before it.
-        assert_eq!(trial.output(&format!("gh run view 7 | {pipe}")).stdout.split(|b| *b == b' ').next().unwrap().trim_ascii_end(), b"in_progress");
-        assert_eq!(told(&collab), [r#"collab-run {"member":"ann","run":"gh run view","number":7}"#], "{pipe}");
+        // The poll with only a run number is told, and nothing else was before it.
+        assert_eq!(trial.output(&format!("gh run view 99 | {pipe}")).stdout.split(|b| *b == b' ').next().unwrap().trim_ascii_end(), b"in_progress");
+        assert_eq!(told(&collab), [r#"collab-run {"member":"ann","run":"gh run view","number":99}"#], "{pipe}");
     }
     std::thread::sleep(Duration::from_millis(200));
     assert!(collab.try_recv().is_err());
