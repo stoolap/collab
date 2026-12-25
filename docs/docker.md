@@ -25,8 +25,10 @@ The container limits the agents' processes, not the files they write.
   reach.
 
 Agents have no root in the container and do not get the Docker socket. The
-container refuses new user namespaces, and Collab Desktop checks this each
-time it makes a container. If the check fails, the project does not start.
+container starts with a seccomp profile, a list of the system calls that it
+allows. The profile refuses new user namespaces, and Collab Desktop checks
+this each time it makes a container. If the check fails, the project does
+not start.
 A tool that makes its own sandbox, such as `bwrap`, `codex sandbox` or
 Chromium, does not work there. Use the tool's own option to run without a
 sandbox: the container is the limit.
@@ -155,19 +157,40 @@ row shows **Running** the next time you open the app.
   the row away.
 
 **Remove** deletes `.git/commondir` only if it is still the same file that
-Collab Desktop made, with the same text. A file that was there before stays.
-An empty `.git/hooks` and an empty `.git/config` that the app made also stay.
-They do no harm. To delete what is left, first stop every group of the
-repository. Then run these in its top folder:
+Collab Desktop made, with the same text. These parts stay:
+
+- a `.git/commondir` that was there before, that an older version of the app
+  made, or that the app could not record as its own, for example because the
+  file system gives no creation time
+- an empty `.git/hooks` and an empty `.git/config` that the app made
+
+They do no harm. To delete them by hand, first stop every group of the
+repository. Then look at them in its top folder:
 
 ```sh
-cat .git/commondir            # delete it only if this prints one dot
-rm .git/commondir
-rmdir .git/hooks              # refuses a folder that is not empty
-find .git/config -size 0 -delete
-git branch --list 'collab-docker/*'
-git branch -D collab-docker/NAME   # also deletes work that is not merged
+ls -ld .git/commondir .git/hooks .git/config
+cat .git/commondir
 ```
+
+If `.git/commondir` holds anything but one dot, another program made it: keep
+it. Each of these commands deletes its part only if it is what the app
+leaves, a file with one dot, an empty folder or an empty file:
+
+```sh
+[ ! -L .git/commondir ] && [ "$(cat .git/commondir)" = . ] && rm .git/commondir
+rmdir .git/hooks
+find .git/config -maxdepth 0 -type f -size 0 -delete
+```
+
+The `collab-docker/NAME` branches hold the members' commits. You can keep
+them. This lists them:
+
+```sh
+git branch --list 'collab-docker/*'
+```
+
+To delete one that you do not need, use `git branch -d collab-docker/NAME`.
+Git refuses if the branch holds work that is not merged.
 
 ## Limits
 
@@ -181,8 +204,11 @@ git branch -D collab-docker/NAME   # also deletes work that is not merged
 - **Versions.** Collab in the container follows Collab Desktop, so
   `collab update` changes nothing there. The Debian packages of the image
   stay as they were built until the next version of Collab Desktop.
-- **Remote repositories.** The container has none of your keys. Run
-  `git push`, and `git fetch` from a private repository, on your computer.
+- **Remote repositories.** The app does not pass your SSH keys or your Git
+  sign-in to the container. Run `git push`, and `git fetch` from a private
+  repository, on your computer. The agents can read each key, token or
+  password that is in a file of the project's folder, also one in a remote
+  address in `.git/config`.
 - **Folder name and place.** If you move or rename the folder, it is a new
   project with a new volume. A path with a comma, a double quote or a line
   break does not work.
