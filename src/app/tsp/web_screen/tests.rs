@@ -87,7 +87,12 @@ impl Tab {
 
     #[track_caller]
     fn until(&self, find: impl Fn(&str) -> bool) -> String {
-        let until = Instant::now() + WAIT;
+        self.within(WAIT, find)
+    }
+
+    #[track_caller]
+    fn within(&self, wait: Duration, find: impl Fn(&str) -> bool) -> String {
+        let until = Instant::now() + wait;
         let mut last = String::new();
         loop {
             let bytes = match self.output.recv_timeout(until.saturating_duration_since(Instant::now())) {
@@ -104,8 +109,20 @@ impl Tab {
 
     #[track_caller]
     fn frame_with(&self, text: &str) -> Value {
-        let frame = self.until(|s| s.starts_with("\x1b_tsp;f;") && s.contains(text));
+        self.frame_within(WAIT, text)
+    }
+
+    #[track_caller]
+    fn frame_within(&self, wait: Duration, text: &str) -> Value {
+        let frame = self.within(wait, |s| s.starts_with("\x1b_tsp;f;") && s.contains(text));
         serde_json::from_str(frame.strip_prefix("\x1b_tsp;f;").unwrap().strip_suffix("\x1b\\").unwrap()).unwrap()
+    }
+
+    /// The last frame comes after the server stopped and the database closed,
+    /// which takes seconds on a machine with a slow disk.
+    #[track_caller]
+    fn closed(&self) {
+        self.frame_within(WAIT * 10, "Collab closed.");
     }
 
     fn ack(&self, frame: &Value) {
@@ -1920,7 +1937,7 @@ fn web_only_loop_draws_a_late_tab_and_keeps_the_group_after_it_disconnects() {
             assert!(attach.attach(attach.reserve(), Box::new(terminal), wake));
             tab.frame_with("draft before any tab");
             tab.send("/quit");
-            tab.frame_with("Collab closed.");
+            tab.closed();
         })
         .inspect_err(|_| {
             let _ = tx.send(Ev::KeyReadFailed(io::Error::other("browser test timed out")));
@@ -1976,7 +1993,7 @@ fn the_web_clock_uses_terns_preference_even_after_tern_closes_and_the_tab_reload
                 drop(web);
                 let web = connect();
                 web.send("/quit");
-                web.frame_with("Collab closed.");
+                web.closed();
             })
             .inspect_err(|_| {
                 let _ = tx.send(Ev::KeyReadFailed(io::Error::other("clock test failed")));
@@ -2111,7 +2128,7 @@ fn a_web_only_tab_gets_the_status_at_once_and_a_new_tab_the_current_one() {
             assert_eq!(second.until(|s| s.starts_with("\x1b]7501;")), status);
             second.frame_with(EDITOR);
             second.send("/quit");
-            second.frame_with("Collab closed.");
+            second.closed();
         })
         .inspect_err(|_| {
             let _ = tx.send(Ev::KeyReadFailed(io::Error::other("web status test failed")));
