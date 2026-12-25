@@ -87,11 +87,14 @@ fn force_dialog_only_targets_the_project_that_is_still_stopping() {
     }
 }
 
+/// How long a case waits for the app. A new page takes more than 10 seconds on a loaded machine.
+#[cfg(target_os = "linux")]
+pub(super) const LIMIT: Duration = Duration::from_secs(25);
+
 #[cfg(target_os = "linux")]
 #[track_caller]
 pub(super) fn until(mut ready: impl FnMut() -> bool) {
-    // A new page takes more than 10 seconds on a loaded machine.
-    let deadline = Instant::now() + Duration::from_secs(25);
+    let deadline = Instant::now() + LIMIT;
     while !ready() {
         assert!(Instant::now() < deadline, "desktop test did not reach the expected state");
         thread::sleep(Duration::from_millis(20));

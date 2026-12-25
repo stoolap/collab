@@ -20,7 +20,7 @@ fn switcher_start_case(app: &tauri::AppHandle, start: &Webview) {
     let (send, shell) = channel();
     let ui = app.clone();
     app.run_on_main_thread(move || send.send(transport::worker_page(&ui, "switcher-test-shell", Lifecycle::default()).unwrap()).unwrap()).unwrap();
-    let shell = shell.recv_timeout(Duration::from_secs(3)).unwrap();
+    let shell = shell.recv_timeout(LIMIT).unwrap();
     page_shows(&shell, "shell-is-ready", "document.getElementById('connection-message')");
     shell.eval(reject).unwrap();
     page_shows(&shell, "shell-cannot-open-switcher", REFUSED);
@@ -65,8 +65,8 @@ fn switcher_start_case(app: &tauri::AppHandle, start: &Webview) {
 fn folder_dialog(start: &Webview, cancel: bool) -> bool {
     let (send, receive) = channel();
     let parent = start.clone();
-    // The native chooser runs a nested GTK loop while the Tauri event waits.
-    gtk::glib::idle_add_once(move || {
+    // The native chooser runs a nested GTK loop while the Tauri event waits. Idle work there waits until the pages have nothing to draw.
+    gtk::glib::MainContext::default().invoke_with_priority(gtk::glib::Priority::DEFAULT, move || {
         let parent = parent.window().gtk_window().unwrap().upcast::<gtk::Window>();
         let dialog = gtk::Window::list_toplevels()
             .into_iter()
@@ -77,7 +77,7 @@ fn folder_dialog(start: &Webview, cancel: bool) -> bool {
         }
         send.send(dialog.is_some()).unwrap();
     });
-    receive.recv_timeout(Duration::from_secs(3)).unwrap()
+    receive.recv_timeout(LIMIT).unwrap()
 }
 
 #[test]

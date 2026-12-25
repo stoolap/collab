@@ -17,7 +17,7 @@ pub(super) fn on_main<T: Send + 'static>(app: &tauri::AppHandle, act: impl FnOnc
     let (send, answer) = channel();
     let ui = app.clone();
     app.run_on_main_thread(move || send.send(act(&ui)).unwrap()).unwrap();
-    answer.recv_timeout(Duration::from_secs(5)).unwrap()
+    answer.recv_timeout(LIMIT).unwrap()
 }
 
 /// A running project named `name`, in the last tab and in front.
@@ -199,7 +199,7 @@ fn a_press_on_a_tab_or_the_plus_button_changes_the_page_in_front() {
             let send = send.clone();
             tabs::later(app, move |_| send.send(turn).unwrap());
         }
-        let ran: Vec<i32> = (0..100).map(|_| turns.recv_timeout(Duration::from_secs(5)).unwrap()).collect();
+        let ran: Vec<i32> = (0..100).map(|_| turns.recv_timeout(LIMIT).unwrap()).collect();
         assert!(ran.is_sorted(), "{ran:?}");
 
         press(app, &tab("Projects", ".tab-close"));
@@ -739,7 +739,8 @@ fn popup(pick: Option<&str>) -> Vec<String> {
     use gtk::prelude::*;
     let (send, seen) = channel();
     let pick = pick.map(str::to_owned);
-    gtk::glib::MainContext::default().invoke(move || {
+    // Plain `invoke` is idle work: on a slow machine it waits until the pages have nothing to draw.
+    gtk::glib::MainContext::default().invoke_with_priority(gtk::glib::Priority::DEFAULT, move || {
         let menu = gtk::Window::list_toplevels()
             .into_iter()
             .filter(WidgetExt::is_visible)
@@ -752,7 +753,7 @@ fn popup(pick: Option<&str>) -> Vec<String> {
             menu.activate_item(item, true);
         }
     });
-    seen.recv_timeout(Duration::from_secs(5)).unwrap()
+    seen.recv_timeout(LIMIT).unwrap()
 }
 
 /// Press or release a key of the keyboard, given as its value and its place. GTK gets it as from the system.
@@ -817,7 +818,7 @@ fn mouse(app: &tauri::AppHandle, kind: gtk::gdk::EventType, x: f64) {
             send.send(()).unwrap();
         })
         .unwrap();
-    done.recv_timeout(Duration::from_secs(5)).unwrap();
+    done.recv_timeout(LIMIT).unwrap();
 }
 
 #[test]
@@ -922,7 +923,7 @@ fn a_drag_moves_a_tab_along_the_row_and_the_shortcuts_follow() {
 fn settled(app: &tauri::AppHandle) {
     let (send, ran) = channel();
     tabs::later(app, move |app| tabs::later(app, move |_| send.send(()).unwrap()));
-    ran.recv_timeout(Duration::from_secs(5)).unwrap();
+    ran.recv_timeout(LIMIT).unwrap();
 }
 
 #[test]
@@ -1089,7 +1090,7 @@ fn the_next_page_has_the_focus_before_the_other_one_hides() {
         until(|| orders.window().is_focused().unwrap());
         for (next, page) in [(start, &orders), (&orders, start)] {
             tabs::raise(next);
-            assert_eq!(hidden.recv_timeout(Duration::from_secs(5)).unwrap(), (page.label().to_owned(), true));
+            assert_eq!(hidden.recv_timeout(LIMIT).unwrap(), (page.label().to_owned(), true));
         }
         app.state::<Projects>().release(&orders);
         app.exit(0);
@@ -1438,7 +1439,7 @@ fn a_page_that_forces_its_end_leaves_a_tab_that_closes() {
                 .unwrap();
             // The script of the app is not in a frame, so the frame still has the browser's own function.
             remote.eval("document.body.append(document.createElement('iframe')); frames[0].close.call(window)").unwrap();
-            ended.recv_timeout(Duration::from_secs(5)).unwrap();
+            ended.recv_timeout(LIMIT).unwrap();
             assert!(remote.is_front() && tabs::order(app).len() == 2);
             if with_key {
                 key(app, (keys::w, 25), ModifierType::CONTROL_MASK, true);

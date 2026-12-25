@@ -6,7 +6,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
-use super::unit_tests::{build_cli, until};
+use super::unit_tests::{LIMIT, build_cli, until};
 use super::*;
 
 #[path = "address_cases.rs"]
@@ -315,7 +315,7 @@ fn project_dialog_text(app: &tauri::AppHandle, title: &str, text: Option<String>
         send.send(dialog.is_some()).unwrap();
     })
     .unwrap();
-    receive.recv_timeout(Duration::from_secs(3)).unwrap()
+    receive.recv_timeout(LIMIT).unwrap()
 }
 
 /// `window`'s page asks before it goes away, as the file editor does with unsaved text.
