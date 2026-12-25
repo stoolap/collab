@@ -75,7 +75,7 @@ function typeErrors(root) {
       return ui;
     }
     if (within('.cb-stat-value')) return [22, 30, 600];
-    if (within('.cb-tape-title')) return [19, 27, 600];
+    if (within('.cb-window-head :is(.cb-ov-title, .cb-tape-title, .cb-img-title, .cb-file-location, .cb-task-crumb strong, .cb-review-title)')) return weight(ui, 600);
     if (within('.cb-notice-time')) return [10.5, 15, 400];
     if (within('.cb-notice-caption')) return [10.5, 15, within('.cb-notice-copied-line') ? 400 : 600];
     if (within('.cb-notice-preview')) return [12.5, 17, 400];
@@ -89,7 +89,6 @@ function typeErrors(root) {
     // A trail verdict names its step in bold, as the drawing's verb.
     if (within('.cb-tool[data-verdict] strong')) return weight(ui, 600);
     if (within('.cb-step-head :is(.cb-tool-title, .cb-fold-label)')) return within('[data-notice]') ? ui : weight(ui, 600);
-    if (within('.cb-ov-head:has(> .cb-ov-start .cb-avatar) .cb-ov-title, .cb-usage-head .cb-ov-title')) return [16, 20, 600];
     // Usage (design B): tabs and plan links are regular in the bold head; data rows use the detail size.
     const narrow = matchMedia('(max-width: 640px)').matches;
     if (within('.cb-usage-tabs [role="tab"]')) {
@@ -116,9 +115,8 @@ function typeErrors(root) {
     const activity = [px('stream-activity-size'), px('stream-activity-line')];
     // The capsule: the state and the line target of a review window or a trail verdict.
     if (within('.cb-review-state, .cb-review-target')) return [px('badge-size'), px('detail-line'), 600];
-    // The head, the Plan lines and the Diff rows and notes.
-    if (within('.cb-review-title')) return weight(ui, 500);
-    if (within('.cb-review-subject')) return weight(ui, 600);
+    // The Plan lines and the Diff rows and notes.
+    if (within('.cb-review-subject-body')) return weight(ui, 600);
     if (within('.cb-review-counts, .cb-review-file-head :is(.cb-count-add, .cb-count-del)')) return detail;
     if (within('.cb-review-gutter')) {
       return [px('badge-size'), activity[1], bold(el) || within('[data-plan-row="line"]:has(+ [data-plan-row="note"])') ? 600 : 400];
