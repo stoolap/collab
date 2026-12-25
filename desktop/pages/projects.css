@@ -3,39 +3,37 @@ body:has(.projects) {
   color: var(--theme-text);
   background: var(--theme-page);
   font: var(--theme-ui-size)/var(--theme-ui-line) var(--theme-sans);
-  display: grid;
-  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
   height: 100dvh;
 }
-.projects-scroll { overflow: auto; }
-/* As high as the member bar, so the line under it stays when the tab changes. */
+/* The one row is as high as the window, so the foot row is at its end. */
+.projects-scroll { display: grid; flex: 1; min-height: 0; overflow: auto; }
+/* Only while the tab row is hidden: its button is here. As high as the member bar, so the line under it stays when the tab changes.
+   The window's buttons are at the left on macOS and at the right on Windows,
+   where the bar is also the window's title bar: `app-region` works only there. */
 .projects-bar {
   display: grid;
-  grid-template-columns: auto 1fr auto;
-  align-content: center;
-  align-items: baseline;
+  grid-template-columns: auto auto 1fr;
+  flex: none;
+  align-items: center;
   column-gap: var(--theme-space-8);
+  box-sizing: border-box;
   height: var(--theme-member-bar-height);
-  padding-inline: var(--theme-space-20);
+  padding-inline: calc(var(--cb-window-controls, 0px) + var(--theme-space-12)) calc(var(--cb-window-controls-right, 0px) + var(--theme-space-20));
   border-bottom: var(--theme-panel-divider);
   background: var(--theme-page);
   font-weight: var(--theme-semibold);
-}
-/* While the tab row is hidden, its button is here. The window's buttons are at the left on macOS and at the right on Windows,
-   where the bar is also the window's title bar: `app-region` works only there. */
-[data-tabs-hidden] .projects-bar {
-  grid-template-columns: auto auto 1fr auto;
-  padding-inline: calc(var(--cb-window-controls, 0px) + var(--theme-space-12)) calc(var(--cb-window-controls-right, 0px) + var(--theme-space-20));
   user-select: none;
   -webkit-user-select: none;
   app-region: drag;
 }
+:root:not([data-tabs-hidden]) .projects-bar { display: none; }
 [data-tabs-hidden] :is(#show-tabs, .start-dialog) { app-region: no-drag; }
 /* The size and the place of the row's own button. */
 #show-tabs {
   display: grid;
   place-items: center;
-  align-self: center;
   width: var(--theme-space-24);
   height: var(--theme-space-24);
   padding: 0;
@@ -44,7 +42,6 @@ body:has(.projects) {
   color: var(--theme-muted);
   background: none;
 }
-:root:not([data-tabs-hidden]) #show-tabs { display: none; }
 #show-tabs:hover { background: var(--theme-hover-fill); color: var(--theme-text); }
 #show-tabs:focus-visible { outline: 2px solid var(--theme-focus-ring); outline-offset: -2px; }
 #show-tabs::before {
@@ -56,22 +53,22 @@ body:has(.projects) {
   border-width: 0 1.5px 1.5px 0;
   transform: rotate(45deg);
 }
-.projects-mark { align-self: center; color: var(--theme-brand); }
+.projects-mark { color: var(--theme-brand); }
 .projects-mark svg { display: block; width: 20px; height: auto; }
-.projects-version { color: var(--theme-muted); font: var(--theme-detail-size)/var(--theme-detail-line) var(--theme-sans); }
-#update-current:not(:empty) { margin-inline-end: var(--theme-space-12); }
-#app-version { font-family: var(--theme-mono); }
 .projects {
+  display: flex;
+  flex-direction: column;
   width: min(880px, calc(100% - clamp(24px, 8vw, 72px)));
   margin-inline: auto;
-  padding-block: clamp(24px, 5vh, 46px);
+  padding-top: 32px;
 }
 .projects :is(h1, h2, h3, p) { margin: 0; }
-.projects h1 { font-size: clamp(24px, 3vw, 36px); line-height: 1.14; letter-spacing: var(--theme-tracking-heading); }
+.projects h1 { font-size: 26px; line-height: 32px; letter-spacing: var(--theme-tracking-heading); }
 .projects :is(h2, h3) { font-size: inherit; font-weight: var(--theme-semibold); }
+.project-lists h2 { color: var(--theme-muted); font-size: var(--theme-detail-size); line-height: var(--theme-detail-line); }
 .projects-intro {
   display: flex;
-  align-items: center;
+  align-items: end;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--theme-space-16);
@@ -86,14 +83,14 @@ body:has(.projects) {
 /* The list's card cuts what is outside a row. */
 .projects .project-row:focus-visible { outline-offset: -2px; }
 .projects-section-head { display: flex; align-items: baseline; justify-content: space-between; }
-#projects-count { color: var(--theme-muted); font-size: var(--theme-detail-size); }
+#projects-count { color: var(--theme-muted); font-size: var(--theme-detail-size); line-height: var(--theme-detail-line); }
 #projects-toggle {
   margin-top: var(--theme-space-8);
   padding: var(--theme-space-3) var(--theme-space-8);
   border: 0;
   border-radius: var(--theme-radius-small);
-  color: var(--theme-text);
-  background-color: var(--theme-inline-code-fill);
+  color: var(--theme-accent);
+  background-color: transparent;
   font-size: var(--theme-detail-size);
 }
 .project-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--theme-space-8); }
@@ -113,25 +110,26 @@ body:has(.projects) {
   margin: var(--theme-space-8) 0 0;
   padding: 0;
   list-style: none;
-  border: var(--theme-panel-divider);
+  border: 1px solid var(--theme-border);
   border-radius: var(--theme-radius-card);
-  background: var(--theme-panel);
   overflow: hidden;
 }
 .start-rows li + li { border-top: var(--theme-panel-divider); }
-.start-rows li { display: flex; align-items: center; }
+.start-rows li { position: relative; display: flex; align-items: center; }
 .start-rows li:has(> button.project-row):hover { background: var(--theme-hover-fill); }
 /* The focus ring follows the card's inner corners, which would cut a square one. */
 .start-rows {
   --row-corner: calc(var(--theme-radius-card) - 1px);
   li:first-child > .project-row { border-start-start-radius: var(--row-corner); }
-  li:first-child > .project-row:last-child { border-start-end-radius: var(--row-corner); }
+  li:first-child > .project-row:not(:has(+ .stop-project)) { border-start-end-radius: var(--row-corner); }
   li:last-child > .project-row { border-end-start-radius: var(--row-corner); }
-  li:last-child > .project-row:last-child { border-end-end-radius: var(--row-corner); }
+  li:last-child > .project-row:not(:has(+ .stop-project)) { border-end-end-radius: var(--row-corner); }
 }
 .project-row {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-auto-columns: auto;
+  grid-auto-flow: column;
   align-items: center;
   gap: var(--theme-space-12);
   width: 100%;
@@ -145,32 +143,31 @@ body:has(.projects) {
 .project-tile {
   display: grid;
   place-items: center;
-  width: 36px;
-  height: 36px;
+  width: 32px;
+  height: 32px;
   color: var(--theme-accent-on-tint);
   background: var(--theme-connection-digit-fill);
   border-radius: var(--theme-inbox-row-radius);
 }
-.project-tile svg { width: var(--theme-space-20); height: var(--theme-space-20); }
+.project-tile svg { width: var(--theme-space-16); height: var(--theme-space-16); }
 .project-name, .project-path { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project-name { font-weight: var(--theme-semibold); }
 .project-path { color: var(--theme-muted); font: var(--theme-detail-size)/var(--theme-detail-line) var(--theme-mono); }
 .project-status {
+  --mark: var(--theme-muted);
   display: inline-flex;
   align-items: center;
   gap: var(--theme-space-6);
-  padding: var(--theme-space-3) var(--theme-space-8);
-  border-radius: var(--theme-radius-small);
-  color: var(--theme-muted);
-  background: var(--theme-inline-code-fill);
   font-size: var(--theme-detail-size);
   white-space: nowrap;
 }
-.project-status[data-state="running"] { color: var(--theme-success-on-tint); background: var(--theme-task-open-fill); }
-.project-status[data-state="attention"] { color: var(--theme-accent-on-tint); background: var(--theme-connection-digit-fill); }
-.project-status[data-state="missing"] { color: var(--theme-error-on-tint); background: var(--theme-connection-error-fill); }
-:is(.project-status, .project-arrow) svg { width: var(--theme-space-14); height: var(--theme-space-14); }
-:is(.project-status, .project-arrow, .project-tile) svg {
+/* A border, so that forced colors keep the dot. */
+.project-status::before { content: ""; border: 4px solid var(--mark); border-radius: var(--theme-radius-round); }
+.project-status[data-state="running"] { --mark: var(--theme-success); }
+.project-status[data-state="attention"] { --mark: var(--theme-warning); color: var(--theme-warning-on-tint); font-weight: var(--theme-semibold); }
+.project-status[data-state="missing"] { --mark: var(--theme-error); color: var(--theme-error-on-tint); }
+:is(.project-arrow, .remove-project) svg { width: var(--theme-space-14); height: var(--theme-space-14); }
+:is(.project-arrow, .remove-project, .project-tile) svg {
   fill: none;
   stroke: currentColor;
   stroke-width: 1.75;
@@ -178,10 +175,38 @@ body:has(.projects) {
   stroke-linejoin: round;
   vertical-align: middle;
 }
-#open-address, #open-ssh, .start-dialog button:not(.project-row), .projects :is(.remove-project, .stop-project) { color: var(--theme-text); background-color: var(--theme-inline-code-fill); }
-.projects :is(.remove-project, .stop-project) { padding: var(--theme-space-3) var(--theme-space-8); }
-.stop-project, li > .remove-project { margin-inline-end: var(--theme-space-14); }
+#open-address, #open-ssh, .start-dialog button:not(.project-row) { color: var(--theme-text); background-color: var(--theme-inline-code-fill); }
+.projects .open-folder { padding-block: var(--theme-space-6); border: 1px solid transparent; }
+#open-address, #open-ssh { padding-block: var(--theme-space-6); border: 1px solid var(--theme-border); }
+.projects :is(.remove-project, .stop-project) {
+  padding: var(--theme-space-2) var(--theme-space-8);
+  border: 1px solid var(--theme-border);
+  border-radius: var(--theme-radius-small);
+  color: var(--theme-text);
+  background-color: var(--theme-page);
+  font-size: var(--theme-detail-size);
+  line-height: var(--theme-detail-line);
+}
+.projects .project-row { padding: var(--theme-space-7) var(--theme-space-12); }
+.stop-project { flex: none; margin-inline-end: var(--theme-space-12); }
 .project-arrow { color: var(--theme-muted); }
+/* A remote row's button is over the row, before its arrow. The row keeps the place free, so nothing moves when they show. */
+.projects li > .remove-project {
+  position: absolute;
+  inset-inline-end: 36px;
+  display: grid;
+  place-items: center;
+  width: var(--theme-space-24);
+  height: var(--theme-space-24);
+  padding: 0;
+  color: var(--theme-muted);
+}
+.project-row:has(+ .remove-project) .project-arrow { margin-inline-start: 22px; }
+/* Tab reaches the button also while it does not show. */
+@media (hover: hover) {
+  .projects li:not(:hover, :has(:focus-visible)) > .remove-project,
+  .projects li:not(:hover, :has(:focus-visible)) .project-arrow { opacity: 0; }
+}
 .start-dialog {
   max-width: min(420px, calc(100% - 40px));
   padding: var(--theme-space-24);
@@ -268,7 +293,8 @@ body:has(.projects) {
   background: var(--theme-panel);
   overflow-wrap: anywhere;
 }
-#terminal-cli, .remote-lists > section { margin-top: var(--theme-space-20); }
+.remote-lists > section { margin-top: var(--theme-space-20); }
+.project-lists, #terminal-cli { margin-bottom: var(--theme-space-20); }
 @media (min-width: 900px) {
   .project-lists:has(.remote-lists > section:not([hidden])) {
     display: grid;
@@ -277,7 +303,6 @@ body:has(.projects) {
   }
   .remote-lists > :first-child, .remote-lists > [hidden] + section { margin-top: 0; }
   .project-lists .project-row { min-width: 0; }
-  .project-lists li > :is(.stop-project, .remove-project) { flex: none; }
 }
 #desktop-update { margin-bottom: var(--theme-space-20); }
 :is(#terminal-cli, #desktop-update) :is(p, .project-actions) { margin-top: var(--theme-space-8); }
@@ -290,31 +315,41 @@ body:has(.projects) {
   white-space: pre-wrap;
   user-select: text;
 }
-#terminal-cli-show { margin-top: var(--theme-space-20); }
-:is(#terminal-cli, #desktop-update) button, #terminal-cli-show {
+:is(#terminal-cli, #desktop-update) button {
   border: 0;
   border-radius: var(--theme-inbox-row-radius);
   padding: var(--theme-space-3) var(--theme-space-8);
   color: var(--theme-text);
   background-color: var(--theme-inline-code-fill);
 }
-#start-help:not([hidden]) {
+/* At the end of the window, or of a longer list. */
+.projects-foot {
   display: flex;
-  gap: var(--theme-space-16);
-  margin-top: var(--theme-space-20);
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--theme-space-4) var(--theme-space-8);
+  margin-top: auto;
+  padding-block: 12px 13px;
+  border-top: var(--theme-panel-divider);
+  color: var(--theme-muted);
+  font-size: var(--theme-detail-size);
+  line-height: var(--theme-detail-line);
 }
-#start-help button {
+.projects-foot .projects-mark svg { width: 16px; }
+.projects-foot b { color: var(--theme-text); font-weight: var(--theme-semibold); }
+#update-current:not(:empty)::before { content: " · "; }
+.projects-foot div { display: flex; flex-wrap: wrap; gap: var(--theme-space-4) var(--theme-space-16); margin-inline-start: auto; }
+.projects-foot button {
   padding: 0;
   border: 0;
-  color: var(--theme-muted);
+  color: inherit;
   background: transparent;
-  font-size: var(--theme-detail-size);
 }
-.projects #start-help button:hover {
+.projects .projects-foot button:hover {
   color: var(--theme-text);
   background-image: none;
 }
 @media (max-width: 485px) {
-  .project-row { grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--theme-space-6); }
+  .project-row { grid-template-columns: minmax(0, 1fr); gap: var(--theme-space-6); }
   .project-row .project-tile { display: none; }
 }

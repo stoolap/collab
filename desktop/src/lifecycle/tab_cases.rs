@@ -5,6 +5,7 @@ use crate::notices::Notifications;
 use collab::app::{FailedMember, StatusEvent, WaitKind, Waiting};
 
 use super::address_cases::{addresses, enter, opened, page, run, site};
+use super::start_button_cases::point;
 use super::*;
 
 const CANCEL: Option<gtk::ResponseType> = Some(gtk::ResponseType::Cancel);
@@ -1178,6 +1179,87 @@ fn a_page_that_closes_itself_stays_in_its_tab() {
     });
 }
 
+/// A full Projects page. Its own refresh would take these rows away.
+const FULL_LIST: &str = r##"
+refresh = async () => {};
+recentProjects = ['Larch', 'Kite', 'Jade', 'Iris', 'Harbor', 'Fern', 'Dune', 'Cove', 'Brook', 'Birch', 'Aspen', 'Alder'].map((name, i) => ({
+    id: name, name, path: `~/work/${name}`, can_stop: i < 2, ...[{ state: 'attention', status: '2 waiting' }, { state: 'running', status: 'Running' }][i] ?? { state: 'stopped', status: 'Stopped' },
+}));
+renderProjects();
+element('projects-title').textContent = 'Projects';
+element('projects-intro').textContent = 'Continue a project or open another folder.';
+element('host-rows').replaceChildren(...[['trial', '/groups/Star', 1], ['trial', '/groups/Moon'], ['trial', '/groups/Frost'], ['build', '/srv/Dawn']]
+    .map(([host, folder, waiting]) => hostItem({ host: `${host}.invalid`, folder, waiting })));
+element('address-rows').replaceChildren(addressItem('https://group.invalid'));
+for (const id of ['saved-hosts', 'saved-addresses', 'open-ssh']) element(id).hidden = false;
+cli = { key: null, title: 'Terminal command', lines: [] };
+renderCli();
+renderUpdate({ status: 'current', version: null, actions: ['check'], asked: null }, '0.9.0', true);
+"##;
+
+#[test]
+fn the_projects_page_keeps_its_rows_quiet_and_its_foot_at_the_end() {
+    run("lifecycle::tests::tab_cases::the_projects_page_keeps_its_rows_quiet_and_its_foot_at_the_end", 0, |app, start| {
+        page_shows(start, "quiet-start", "!busy && !document.getElementById('project-empty').hidden");
+        dark(start);
+        point(start, 1, 1);
+        start.eval(FULL_LIST).unwrap();
+        // The rows whose arrow, and whose button over it, show.
+        let shown = |part: &str, names: &str| {
+            format!(
+                "[...document.querySelectorAll('.projects li')].filter(row => {{ const part = row.querySelector('{part}'); return part && getComputedStyle(part).opacity === '1'; }})
+                    .map(row => row.querySelector('.project-name').textContent).join() === '{names}'"
+            )
+        };
+        let quiet = format!("{} && {}", shown(".project-arrow", ""), shown(".remove-project", ""));
+        let foot = |bar: bool| {
+            format!(
+                "(() => {{ const box = part => document.querySelector(part).getBoundingClientRect(), foot = box('.projects-foot'), scroll = document.querySelector('.projects-scroll');
+                    return (box('.projects-bar').height > 0) === {bar} && scroll.scrollHeight === scroll.clientHeight && foot.bottom === innerHeight
+                        && foot.top > box('.project-lists').bottom && document.querySelectorAll('.project-status').length === 3; }})()"
+            )
+        };
+        let list = format!("{quiet} && {}", foot(false));
+        page_shows(start, "quiet-list", &list);
+        screenshot(start, "projects-page", &list);
+
+        // Each row button has its text and its `×` in one row, and Tab reaches the hidden one.
+        let button = "document.querySelectorAll('#host-rows .remove-project')[1]";
+        start.eval(format!("{button}.focus({{ focusVisible: true }})")).unwrap();
+        let focused = format!(
+            "{} && {} && {button}.matches(':focus-visible') && {button}.getBoundingClientRect().right < {button}.parentElement.querySelector('.project-arrow').getBoundingClientRect().left",
+            shown(".project-arrow", "Moon"),
+            shown(".remove-project", "Moon")
+        );
+        page_shows(start, "quiet-focus", &focused);
+        screenshot(start, "projects-page-focus", &focused);
+        start.eval("document.activeElement.blur()").unwrap();
+        // The third row of each list.
+        point(start, 200, 270);
+        let pointed = format!("{} && {}", shown(".project-arrow", "Jade"), shown(".remove-project", ""));
+        page_shows(start, "quiet-pointer", &pointed);
+        screenshot(start, "projects-page-pointer", &pointed);
+        point(start, 1, 1);
+
+        let size = start.window().inner_size().unwrap();
+        start.window().set_size(tauri::PhysicalSize::new(390, size.height)).unwrap();
+        let narrow = "innerWidth === 390 && document.documentElement.scrollWidth <= innerWidth
+            && [...document.querySelectorAll('.projects button, .project-status')].filter(part => part.offsetWidth)
+                .every(part => { const box = part.getBoundingClientRect(); return box.left >= 0 && box.right <= innerWidth && part.scrollWidth <= part.clientWidth; })";
+        page_shows(start, "quiet-narrow", narrow);
+        screenshot(start, "projects-page-narrow", narrow);
+        start.eval("document.querySelector('.projects-scroll').scrollTo(0, 1e6)").unwrap();
+        screenshot(start, "projects-page-narrow-end", "document.querySelector('.projects-foot').getBoundingClientRect().bottom <= innerHeight + 1");
+        start.window().set_size(size).unwrap();
+
+        press(app, "document.getElementById('hide-tabs')");
+        let alone = format!("document.documentElement.hasAttribute('data-tabs-hidden') && {}", foot(true));
+        page_shows(start, "quiet-no-tabs", &alone);
+        screenshot(start, "projects-page-no-tabs", &alone);
+        app.exit(0);
+    });
+}
+
 #[test]
 fn the_button_hides_the_row_until_the_page_in_front_shows_it_again() {
     use gtk::gdk::{ModifierType, keys::constants as keys};
@@ -1708,9 +1790,8 @@ fn remote_waits_follow_their_tab_and_reach_the_project_list_and_menu() {
         let listed = "(() => {
             const remote = document.querySelector('#address-rows .project-status');
             const local = document.querySelector('#project-rows .project-status');
-            const bell = local?.querySelector('svg path')?.getAttribute('d');
-            return remote?.textContent === '3 waiting' && local?.textContent === '2 waiting'
-                && bell && remote.querySelector('svg path')?.getAttribute('d') === bell;
+            return remote?.textContent === '3 waiting for you' && local?.textContent === '2 waiting for you'
+                && remote.dataset.state === 'attention' && local.dataset.state === 'attention';
         })()";
         page_shows(&start, "remote-waiting-list", listed);
         screenshot(&start, "remote-waiting-list", listed);

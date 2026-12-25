@@ -13,7 +13,9 @@ const error = element("projects-error");
 const open = /** @type {HTMLButtonElement} */ (document.querySelector(".open-folder"));
 const icon = /** @type {HTMLTemplateElement} */ (element("folder-icon")).content;
 const quit = element("quit-collab");
-const help = element("start-help");
+const help = element("open-help");
+const releases = element("open-releases");
+const checkUpdates = element("check-updates");
 const stopDialog = /** @type {HTMLDialogElement} */ (element("stop-dialog"));
 const addressDialog = /** @type {HTMLDialogElement} */ (element("address-dialog"));
 const addressForm = /** @type {HTMLFormElement} */ (addressDialog.querySelector("form"));
@@ -55,16 +57,10 @@ let cliAsked = false;
 /** @type {string | null | undefined} */
 let dismissedCli;
 try { dismissedCli = localStorage.getItem(cliPreference); } catch { /* The notice still works in this window. */ }
-const states = {
-  attention: "M7 10a5 5 0 0 1 10 0v4l2 2H5l2-2zm3 9h4",
-  running: "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM10 8l6 4-6 4z",
-  starting: "M12 3a9 9 0 1 1-9 9", stopping: "M12 3a9 9 0 1 1-9 9",
-  stopped: "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM9 9h6v6H9z",
-  missing: "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM12 7v5m0 4h.01",
-};
 const forward = "M4 12h15m-6-6 6 6-6 6";
 const computer = "M3 5h18v11H3zM9 20h6m-3-4v4";
-const globe ="M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM2 12h20M12 2c5 5.5 5 14.5 0 20M12 2c-5 5.5-5 14.5 0 20";
+const cross = "m7 7 10 10M17 7 7 17";
+const globe = "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM2 12h20M12 2c5 5.5 5 14.5 0 20M12 2c-5 5.5-5 14.5 0 20";
 let busy = false;
 let dirty = false;
 /** The refresh that runs with no action. @type {Promise<void> | undefined} */
@@ -98,11 +94,16 @@ function lineIcon(outline) {
   return svg;
 }
 
+function arrow() {
+  const arrow = node("span", "project-arrow");
+  arrow.append(lineIcon(forward));
+  return arrow;
+}
+
 /** @param {RecentProject["state"]} state @param {string} text */
 function projectStatus(state, text) {
-  const status = node("span", "project-status");
+  const status = node("span", "project-status", state === "attention" ? `${text} for you` : text);
   status.dataset.state = state;
-  status.append(lineIcon(states[state]), text);
   return status;
 }
 
@@ -113,7 +114,9 @@ function item({ id, name, path, state, status: text, can_stop }) {
   const row = node(missing ? "div" : "button", "project-row");
   const tile = node("span", "project-tile");
   tile.append(icon.cloneNode(true));
-  row.append(tile, identity(name, path), projectStatus(state, text));
+  row.append(tile, identity(name, path));
+  // Most projects are stopped, so that state has no text.
+  if (state !== "stopped") row.append(projectStatus(state, text));
   if (missing) {
     const remove = node("button", "remove-project", "Remove");
     remove.type = "button";
@@ -123,9 +126,7 @@ function item({ id, name, path, state, status: text, can_stop }) {
   } else {
     (/** @type {HTMLButtonElement} */ (row)).type = "button";
     row.addEventListener("click", () => act("recent_open", { id }));
-    const arrow = node("span", "project-arrow");
-    arrow.append(lineIcon(forward));
-    row.append(arrow);
+    if (!can_stop) row.append(arrow());
   }
   li.append(row);
   if (can_stop) {
@@ -143,30 +144,32 @@ function item({ id, name, path, state, status: text, can_stop }) {
   return li;
 }
 
-/** @param {number | undefined} waiting @param {string} fallback */
-function remoteStatus(waiting, fallback) {
-  return waiting ? projectStatus("attention", `${waiting} waiting`) : node("span", "project-status", fallback);
+/** @param {string} outline @param {HTMLElement} label @param {number | undefined} waiting @param {string} named
+ *  @param {() => void} open @param {() => void} forget */
+function remoteItem(outline, label, waiting, named, open, forget) {
+  const li = document.createElement("li");
+  const row = node("button", "project-row");
+  row.type = "button";
+  row.addEventListener("click", open);
+  const tile = node("span", "project-tile");
+  tile.append(lineIcon(outline));
+  row.append(tile, label);
+  if (waiting) row.append(projectStatus("attention", `${waiting} waiting`));
+  row.append(arrow());
+  const remove = node("button", "remove-project");
+  remove.type = "button";
+  remove.append(lineIcon(cross));
+  remove.setAttribute("aria-label", `Remove ${named} from the list`);
+  remove.title = "Remove from the list";
+  remove.addEventListener("click", forget);
+  li.append(row, remove);
+  return li;
 }
 
 /** @param {string} address @param {number | undefined} waiting */
 function addressItem(address, waiting) {
-  const li = document.createElement("li");
-  const row = node("button", "project-row");
-  row.type = "button";
-  row.addEventListener("click", () => openAddress(address));
-  const tile = node("span", "project-tile");
-  tile.append(lineIcon(globe));
-  const label = node("span", "project-name", address);
-  label.title = address;
-  const arrow = node("span", "project-arrow");
-  arrow.append(lineIcon(forward));
-  row.append(tile, label, remoteStatus(waiting, "Address"), arrow);
-  const remove = node("button", "remove-project", "Remove");
-  remove.type = "button";
-  remove.setAttribute("aria-label", `Remove ${address} from the list`);
-  remove.addEventListener("click", () => act("address_remove", { address }, true));
-  li.append(row, remove);
-  return li;
+  return remoteItem(globe, identity(address.replace(/^https?:\/\//, ""), address), waiting, address,
+    () => openAddress(address), () => act("address_remove", { address }, true));
 }
 
 /** @param {string} name @param {string} detail */
@@ -182,21 +185,13 @@ function identity(name, detail) {
 
 /** @param {SshPlace & { waiting?: number }} place */
 function hostItem({ host, folder, waiting }) {
-  const li = document.createElement("li");
-  const row = node("button", "project-row");
-  row.type = "button";
-  row.addEventListener("click", () => connectSsh(host, folder));
-  const tile = node("span", "project-tile");
-  tile.append(lineIcon(computer));
-  const arrow = node("span", "project-arrow");
-  arrow.append(lineIcon(forward));
-  row.append(tile, identity(host, folder), remoteStatus(waiting, "SSH"), arrow);
-  const remove = node("button", "remove-project", "Remove");
-  remove.type = "button";
-  remove.setAttribute("aria-label", `Remove ${folder} on ${host} from the list`);
-  remove.addEventListener("click", () => act("ssh_remove", { place: { host, folder } }, true));
-  li.append(row, remove);
-  return li;
+  return remoteItem(computer, identity(folderName(folder), `${host}:${folder}`), waiting, `${folder} on ${host}`,
+    () => connectSsh(host, folder), () => act("ssh_remove", { place: { host, folder } }, true));
+}
+
+/** The last part of a path on another computer. @param {string} folder */
+function folderName(folder) {
+  return folder.split("/").filter(Boolean).at(-1) ?? folder;
 }
 
 /** The dialog of the person's own check. @param {UpdateView["status"]} status @param {string} release @param {string} installed */
@@ -228,8 +223,8 @@ function renderUpdateDialog(status, release, installed) {
 }
 
 /** The dialog shows the person's own check. The card shows an update that the app found, and each install.
- *  @param {RecentList["update"]} update @param {string} installed */
-function renderUpdate(update, installed) {
+ *  @param {RecentList["update"]} update @param {string} installed @param {boolean} inFoot The app has no menu for the check. */
+function renderUpdate(update, installed, inFoot) {
   const { status, version, actions, asked } = update ?? { status: "disabled", version: null, actions: [], asked: null };
   const release = version ? `Collab ${version}` : "Collab";
   updateAsked = asked;
@@ -257,7 +252,8 @@ function renderUpdate(update, installed) {
   if (updateDetail.textContent !== message) updateDetail.textContent = message;
   if (updateCurrent.textContent !== current) updateCurrent.textContent = current;
   // Behind the dialog, the foot row's button stays: the focus goes back to it.
-  for (const button of updateButtons) button.hidden = !(actions.includes(updateAction(button)) || (asked !== null && help.contains(button)));
+  for (const button of updateButtons) button.hidden = button === checkUpdates
+    ? !inFoot || (asked === null && !actions.includes("check")) : !actions.includes(updateAction(button));
   const focused = updateButtons.find(button => button === active);
   if (focused && (focused.hidden || (updateCard.hidden && updateCard.contains(focused)))) {
     (updateCard.hidden ? open : updateButtons.find(button => !button.hidden) ?? open).focus();
@@ -306,22 +302,22 @@ function renderProjects() {
 
 async function refresh() {
   const { projects, addresses, address_waiting, ssh: hosts, version, show_quit, show_help, terminal_cli, update } = await invoke("recent_list");
-  renderUpdate(update, version);
+  renderUpdate(update, version, show_help);
   cli = terminal_cli;
   renderCli();
   recentProjects = projects;
   renderProjects();
   element("app-version").textContent = `v${version}`;
   quit.hidden = !show_quit;
-  help.hidden = !show_help;
+  help.hidden = releases.hidden = !show_help;
   element("address-rows").replaceChildren(...addresses.map(address => addressItem(address, address_waiting?.[address])));
   element("saved-addresses").hidden = addresses.length === 0;
   element("open-ssh").hidden = !hosts;
   element("host-rows").replaceChildren(...(hosts?.places ?? []).map(hostItem));
   element("saved-hosts").hidden = !hosts?.places.length;
   if (hosts?.again) connectSsh(hosts.again.host, hosts.again.folder, true);
-  const [title, intro] = projects.length ? ["Your projects", "Continue a recent project or open another folder."]
-    : hosts?.places.length ?["Open a project", "Choose a folder, or open a group you used before."]
+  const [title, intro] = projects.length ? ["Projects", "Continue a project or open another folder."]
+    : hosts?.places.length ? ["Open a project", "Choose a folder, or open a group you used before."]
     : addresses.length ? ["Open a project", "Choose a folder, or open a saved address."]
     : ["Open your first project", "Choose the folder you want to work in."];
   element("projects-title").textContent = title;
@@ -374,8 +370,8 @@ projectsToggle.addEventListener("click", () => {
   renderProjects();
 });
 quit.addEventListener("click", () => act("quit_app"));
-element("open-help").addEventListener("click", () => act("start_help"));
-element("open-releases").addEventListener("click", () => act("start_releases"));
+help.addEventListener("click", () => act("start_help"));
+releases.addEventListener("click", () => act("start_releases"));
 for (const button of updateButtons) {
   button.addEventListener("click", () => act("desktop_update", { action: updateAction(button) }));
 }
@@ -506,17 +502,14 @@ function answerSsh(answer) {
 function groupItem({ id, folder, web, connected, why }) {
   const li = document.createElement("li");
   const row = node(web ? "button" : "div", "project-row");
-  const name = folder.split("/").filter(Boolean).at(-1) ?? folder;
-  const text = identity(name, folder);
+  const text = identity(folderName(folder), folder);
   const note = web ? connected && "Another window is connected. Opening it here disconnects that one." : why || "It cannot open in a window.";
   if (note) text.append(node("span", "group-note", note));
   row.append(text);
   if (web) {
     (/** @type {HTMLButtonElement} */ (row)).type = "button";
     row.addEventListener("click", () => openGroup(id, folder));
-    const arrow = node("span", "project-arrow");
-    arrow.append(lineIcon(forward));
-    row.append(arrow);
+    row.append(arrow());
   }
   li.append(row);
   return li;

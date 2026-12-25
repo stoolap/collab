@@ -311,7 +311,7 @@ fn check_start_screen(app: &tauri::AppHandle, running: &Webview, dir: &Path) {
         &start,
         "start-actions",
         "document.getElementById('app-version').textContent.startsWith('v') && document.querySelector('.stop-project')
-         && document.querySelector('#start-help:not([hidden]) > #open-releases + [data-update=check][hidden] + #quit-collab:last-child:not([hidden])')
+         && [...document.querySelectorAll('.projects-foot button:not([hidden])')].map(button => button.id).join() === 'open-help,open-releases,quit-collab'
          && [...document.querySelectorAll('.projects-intro button')].map(button => button.id || button.className).join() === 'open-address,open-ssh,open-folder'",
     );
     fits_every_width(&start);
@@ -330,7 +330,7 @@ fn check_start_screen(app: &tauri::AppHandle, running: &Webview, dir: &Path) {
         fs::write(data.join("name"), "Paper Kite").unwrap();
         app.run_on_main_thread(move || target.state::<Projects>().rename(&target, Some("Paper Kite".into()))).unwrap();
     }
-    let pending = "document.querySelector('.project-status')?.textContent === '2 waiting' && [...document.querySelectorAll('.project-path')].some(path => path.textContent.startsWith('~/'))";
+    let pending = "document.querySelector('.project-status')?.textContent === '2 waiting for you' && [...document.querySelectorAll('.project-path')].some(path => path.textContent.startsWith('~/'))";
     let target = running.clone();
     app.run_on_main_thread(move || {
         let waiting = [WaitKind::Permission, WaitKind::Question].map(|kind| Waiting { kind, key: 1, member: "alice".into(), text: "Fixture".into() });
@@ -359,8 +359,10 @@ fn check_start_screen(app: &tauri::AppHandle, running: &Webview, dir: &Path) {
     page_shows(running, "worker-shown-again", &format!("document.querySelector('.tsp-surface')?.shadowRoot?.textContent.includes({post})"));
 
     let start = new_list(app, "list-again");
-    page_shows(&start, "stopped-row", "document.querySelector('[data-state=stopped]')");
-    start.eval("[...document.querySelectorAll('button.project-row')].find(row => row.querySelector('[data-state=stopped]')).click()").unwrap();
+    // A stopped project's row shows no state.
+    let stopped = "[...document.querySelectorAll('button.project-row')].find(row => !row.querySelector('.project-status'))";
+    page_shows(&start, "stopped-row", stopped);
+    start.eval(format!("{stopped}.click()")).unwrap();
     let root = Paths::for_dir(&idle).unwrap().root;
     until(|| app.state::<Projects>().project_window(app, &root).is_some_and(|new| new.is_front()));
     let new = app.state::<Projects>().project_window(app, &root).unwrap();

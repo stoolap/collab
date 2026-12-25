@@ -2,19 +2,19 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Collab — Your projects</title>
+<title>Collab — Projects</title>
 <script src="/assets/theme-preference.js"></script>
 <!-- live-styles -->
 <link rel="stylesheet" href="/shell.css">
 <link rel="stylesheet" href="/projects.css">
 <script defer src="/projects.js"></script>
-<header class="projects-bar"><button id="show-tabs" type="button" aria-label="Show tabs" title="Show tabs"></button><span class="projects-mark" aria-hidden="true"><!-- collab-logo --></span><span>Collab</span><span class="projects-version"><span id="update-current" role="status"></span><span id="app-version"></span></span></header>
+<header class="projects-bar"><button id="show-tabs" type="button" aria-label="Show tabs" title="Show tabs"></button><span class="projects-mark" aria-hidden="true"><!-- collab-logo --></span><span>Collab</span></header>
 <div class="projects-scroll">
 <main class="projects">
   <div class="projects-intro">
     <div>
-      <h1 id="projects-title">Your projects</h1>
-      <p id="projects-intro">Continue a recent project or open another folder.</p>
+      <h1 id="projects-title">Projects</h1>
+      <p id="projects-intro">Continue a project or open another folder.</p>
     </div>
     <div class="project-actions">
       <button id="open-address" type="button">Open Address…</button>
@@ -36,7 +36,7 @@
   <div class="project-lists">
     <section aria-labelledby="recent-title">
       <div class="projects-section-head">
-        <h2 id="recent-title">Recent projects</h2>
+        <h2 id="recent-title">On this computer</h2>
         <span id="projects-count" hidden></span>
       </div>
       <ul id="project-rows" class="start-rows" hidden></ul>
@@ -49,7 +49,7 @@
     </section>
     <div class="remote-lists">
       <section id="saved-hosts" aria-labelledby="hosts-title" hidden>
-        <h2 id="hosts-title">Groups over SSH</h2>
+        <h2 id="hosts-title">Over SSH</h2>
         <ul id="host-rows" class="start-rows"></ul>
       </section>
       <section id="saved-addresses" aria-labelledby="saved-title" hidden>
@@ -69,12 +69,16 @@
     </div>
     <p id="terminal-cli-detail" hidden></p>
   </section>
-  <button id="terminal-cli-show" type="button" hidden>Terminal command…</button>
-  <footer id="start-help" hidden>
-    <button id="open-help" type="button">Help</button>
-    <button id="open-releases" type="button">What's New</button>
-    <button type="button" data-update="check" hidden>Check for Updates…</button>
-    <button id="quit-collab" type="button" hidden>Quit Collab</button>
+  <footer class="projects-foot">
+    <span class="projects-mark" aria-hidden="true"><!-- collab-logo --></span>
+    <p><b>Collab</b> <span id="app-version"></span><span id="update-current" role="status"></span></p>
+    <div>
+      <button id="check-updates" type="button" data-update="check" hidden>Check for Updates…</button>
+      <button id="terminal-cli-show" type="button" hidden>Terminal command…</button>
+      <button id="open-help" type="button" hidden>Help</button>
+      <button id="open-releases" type="button" hidden>What's New</button>
+      <button id="quit-collab" type="button" hidden>Quit Collab</button>
+    </div>
   </footer>
 </main>
 </div>

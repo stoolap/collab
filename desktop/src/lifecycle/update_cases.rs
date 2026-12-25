@@ -212,7 +212,7 @@ fn exercise(app: &tauri::AppHandle, window: &Webview) {
         (3, Status::Failed, None, "update-dialog-failed", "Could not check for updates", "Close,Try again", "idle"),
         (4, Status::Ready, Some("1.2.3"), "update-dialog-ready", "Collab 1.2.3 is ready to install", "Later,Restart to update", "ready"),
     ] {
-        window.eval("document.querySelector('#start-help [data-update=check]').focus()").unwrap();
+        window.eval("document.getElementById('check-updates').focus()").unwrap();
         // The first check runs when the page draws it. The others have ended before.
         Updates::show_fixture(app, ended, version, Some(asked));
         let shown = format!(
@@ -241,7 +241,7 @@ fn exercise(app: &tauri::AppHandle, window: &Webview) {
 fn nothing_to_do(beside: &str) -> String {
     format!(
         "document.getElementById('desktop-update').hidden && document.getElementById('update-current').textContent === '{beside}'
-         && document.querySelector('#start-help [data-update=check]').offsetWidth > 0"
+         && document.getElementById('check-updates').offsetWidth > 0"
     )
 }
 

@@ -64,7 +64,7 @@ async function updatePage(help = true) {
     document, calls, answer, set, show, card, dialog,
     shown: () => [...dialog.querySelectorAll("h2, p, button")].filter(part => !part.hidden).map(part => part.textContent),
     next: document.getElementById("update-next"),
-    foot: document.querySelector("#start-help [data-update=check]"),
+    foot: document.getElementById("check-updates"),
     open: document.querySelector(".open-folder"),
     detail: () => document.getElementById("update-detail").textContent,
     current: () => document.getElementById("update-current").textContent,
@@ -105,18 +105,40 @@ for (const [status, version, text, buttons] of [
   });
 }
 
-test("the foot row has the update check only where the app allows it", async () => {
-  const { show, foot, card, document } = await updatePage();
-  const help = document.getElementById("start-help");
+test("the foot row has the version and only the actions that the app allows", async () => {
+  const { show, card, document } = await updatePage();
+  const actions = document => [...document.querySelectorAll(".projects-foot button:not([hidden])")].map(button => button.textContent);
+  const about = document => document.querySelector(".projects-foot p").textContent;
   await show("disabled");
-  assert.deepEqual([help.hidden, foot.hidden, card.hidden], [false, true, true]);
+  assert.deepEqual([actions(document), card.hidden], [["Help", "What's New"], true]);
   await show("idle");
-  assert.equal(foot.hidden, false);
-  assert.equal(foot.tabIndex, 0);
-  assert.equal(foot.previousElementSibling.id, "open-releases");
+  assert.deepEqual(actions(document), [CHECK, "Help", "What's New"]);
+  assert.equal(about(document), "Collab v1");
+  // The macOS app has these actions in its menu.
   const mac = await updatePage(false);
-  await mac.show("idle");
-  assert.equal(mac.document.getElementById("start-help").hidden, true);
+  for (const asked of [null, 1]) {
+    await mac.show("current", null, asked);
+    assert.deepEqual(actions(mac.document), []);
+    assert.equal(about(mac.document), "Collab v1Up to date");
+  }
+});
+
+test("a row has a state only when it says something, and a remote row has its folder first", async () => {
+  const { window, answer, list } = await page(trialProjects(12), ["http://127.0.0.1:48123"]);
+  const texts = selector => [...window.document.querySelectorAll(selector)].map(part => part.textContent);
+  list.projects[0] = { ...list.projects[0], state: "attention", status: "2 waiting" };
+  list.ssh.places = [{ host: "trial", folder: "/groups/Star", waiting: 1 }, { host: "trial", folder: "/" }];
+  list.address_waiting = { "http://127.0.0.1:48123": 3 };
+  window.dispatchEvent(new window.Event("focus"));
+  await answer("recent_list");
+  assert.deepEqual(texts("#project-rows .project-status"), ["2 waiting for you", "running"]);
+  assert.deepEqual(texts("#host-rows .project-name"), ["Star", "/"]);
+  assert.deepEqual(texts("#host-rows .project-path"), ["trial:/groups/Star", "trial:/"]);
+  assert.deepEqual(texts("#host-rows .project-status"), ["1 waiting for you"]);
+  assert.deepEqual(texts("#address-rows .project-identity > span"), ["127.0.0.1:48123", "http://127.0.0.1:48123"]);
+  assert.deepEqual(texts("#address-rows .project-status"), ["3 waiting for you"]);
+  const names = [...window.document.querySelectorAll(".remote-lists .remove-project")].map(button => button.getAttribute("aria-label"));
+  assert.deepEqual(names, ["Remove /groups/Star on trial from the list", "Remove / on trial from the list", "Remove http://127.0.0.1:48123 from the list"]);
 });
 
 const results = [

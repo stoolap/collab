@@ -338,7 +338,7 @@ fn rows_show(start: &Webview, marker: &str, addresses: &[&str]) {
     page_shows(
         start,
         marker,
-        &format!("JSON.stringify([...document.querySelectorAll('#address-rows .project-name')].map(name => name.textContent)) === JSON.stringify({names})"),
+        &format!("JSON.stringify([...document.querySelectorAll('#address-rows .project-path')].map(name => name.textContent)) === JSON.stringify({names})"),
     );
 }
 
@@ -359,7 +359,7 @@ fn saved_case(app: &tauri::AppHandle, start: &Webview) {
     write([(&live, 1), (&gone, 2)]);
     rows_show(start, "saved-rows", &[&gone, &live]);
     let only = "document.getElementById('projects-title').textContent === 'Open a project' && !document.getElementById('project-empty').hidden
-        && [...document.querySelectorAll('#address-rows .project-status')].every(status => status.textContent === 'Address' && !status.dataset.state)";
+        && !document.querySelector('#address-rows .project-status')";
     page_shows(start, "saved-only", only);
     screenshot(start, "saved-only", only);
 
@@ -370,7 +370,7 @@ fn saved_case(app: &tauri::AppHandle, start: &Webview) {
         fs::write(data.join("root"), format!("{}\n", root.display())).unwrap();
     }
     transport::recent_changed(app);
-    let both = "document.querySelectorAll('#project-rows li').length === 2 && document.getElementById('projects-title').textContent === 'Your projects'";
+    let both = "document.querySelectorAll('#project-rows li').length === 2 && document.getElementById('projects-title').textContent === 'Projects'";
     page_shows(start, "saved-both", both);
     screenshot(start, "saved-both", both);
 

@@ -96,7 +96,7 @@ fn context_menu_case(app: &tauri::AppHandle, start: &Webview) {
 
 /// Show every button of the start page. The page's own code shows some of them only in states that need a project, an update or a second CLI.
 const SETUP: &str = r##"
-document.querySelectorAll('.projects [hidden], #terminal-cli-show').forEach(part => { part.hidden = false; });
+document.querySelectorAll('.projects [hidden]').forEach(part => { part.hidden = false; });
 document.getElementById('address-rows').innerHTML = '<li><button class="project-row">Row</button><button class="remove-project">Remove</button></li>'
     + '<li><button class="project-row">Row</button><button class="stop-project">Stop</button></li>';
 document.getElementById('ssh-groups').innerHTML = '<li><button class="project-row" type="button">Row</button></li><li><button class="project-row" type="button">Row</button></li>';
@@ -184,14 +184,14 @@ fn start_help_opens_only_the_two_fixed_addresses_after_a_click() {
 
 fn help_case(app: &tauri::AppHandle, start: &Webview) {
     let result = PathBuf::from(std::env::var_os("COLLAB_DESKTOP_TEST_DIR").unwrap()).join("opened-url");
-    let visible = "!document.getElementById('start-help').hidden";
+    let visible = "!document.getElementById('open-help').hidden && !document.getElementById('open-releases').hidden";
     page_shows(start, "help-ready", visible);
     assert!(!result.exists(), "the start page opened a browser before a click");
     if std::env::var("COLLAB_DESKTOP_SHOT_THEME").as_deref() == Ok("dark") {
         start.eval("for (let i = 0; i < 3 && !collabTheme.snapshot().dark; i++) collabTheme.advance()").unwrap();
         page_shows(start, "help-dark", "collabTheme.snapshot().dark");
     }
-    start.eval("document.getElementById('start-help').scrollIntoView({block: 'end'})").unwrap();
+    start.eval("document.querySelector('.projects-foot').scrollIntoView({block: 'end'})").unwrap();
     screenshot(start, "start-footer-help", visible);
     start.eval("document.getElementById('open-help').focus({focusVisible: true})").unwrap();
     screenshot(start, "start-footer-help-focus", "document.getElementById('open-help').matches(':focus-visible')");
@@ -304,7 +304,7 @@ fn pick(start: &Webview, part: usize, index: usize) -> Option<(i32, i32)> {
 }
 
 /// Move the real pointer to a point of the page.
-fn point(start: &Webview, x: i32, y: i32) {
+pub(super) fn point(start: &Webview, x: i32, y: i32) {
     let window = start.clone();
     start
         .run_on_main_thread(move || {

@@ -183,16 +183,14 @@ fn ssh_ends_with_its_dialog_and_with_the_projects_tab() {
 #[test]
 fn the_start_page_keeps_its_bar_and_names_the_host_it_waits_for() {
     run_ssh("lifecycle::tests::ssh_cases::the_start_page_keeps_its_bar_and_names_the_host_it_waits_for", |app, start, _| {
-        // The mark, the name and the version, after the button of a hidden row. An empty inline block sits on its line's baseline.
-        const NAMED: &str =
-            "(() => { const bar = document.querySelector('.projects-bar'), [show, mark, name, version] = bar.children, box = part => part.getBoundingClientRect();
-            const baseline = part => { const probe = document.createElement('i'); probe.style.display = 'inline-block'; part.append(probe);
-                const { bottom } = box(probe); probe.remove(); return bottom; };
+        // The tab row names the app's page, so the bar shows only without that row: its button, the mark and the name.
+        page_shows(start, "start-no-bar", "!document.querySelector('.projects-bar').offsetHeight");
+        start.eval("document.documentElement.toggleAttribute('data-tabs-hidden', true)").unwrap();
+        const NAMED: &str = "(() => { const bar = document.querySelector('.projects-bar'), [show, mark, name] = bar.children, box = part => part.getBoundingClientRect();
             const middle = part => (box(part).top + box(part).bottom) / 2, svg = mark.querySelector('svg');
-            return bar.children.length === 4 && !show.offsetWidth && bar.querySelectorAll('svg').length === 1 && svg.querySelectorAll('circle').length === 29
-                && box(svg).width === 20 && name.textContent === 'Collab' && version.lastElementChild.id === 'app-version' && box(bar).height === 44
-                && box(svg).left === 20 && box(name).left === box(svg).right + 8 && box(version).right === innerWidth - 20
-                && Math.abs(middle(svg) - middle(name)) < 1 && Math.abs(baseline(name) - baseline(version)) < 1; })()";
+            return bar.children.length === 3 && box(show).left === 12 && bar.querySelectorAll('svg').length === 1 && svg.querySelectorAll('circle').length === 29
+                && box(svg).width === 20 && name.textContent === 'Collab' && box(bar).height === 44
+                && box(svg).left === box(show).right + 8 && box(name).left === box(svg).right + 8 && Math.abs(middle(svg) - middle(name)) < 1; })()";
         page_shows(start, "start-named", NAMED);
         // The page's own rows. The bar and the scrolled list never share a line.
         start

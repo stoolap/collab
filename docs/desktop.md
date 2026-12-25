@@ -5,7 +5,7 @@ title: Desktop app
 
 ## Open a project
 
-On the **Your projects** screen, choose a recent project or select **Open Folder…**. If the folder is new to Collab, set up the group in its project tab. Use **Help** for the README or **What's New** for the release notes.
+On the **Projects** screen, choose a recent project or select **Open Folder…**. If the folder is new to Collab, set up the group in its project tab. Use **Help** for the README or **What's New** for the release notes.
 
 Each local project runs separately. You can stop or restart one project without quitting the app. Collab saves the window's position and size, not the open tabs or their order. On macOS, use the application menu or menu bar to reach the app. On Linux, **Quit Collab** is available on the projects screen.
 
@@ -43,7 +43,8 @@ needs Collab 0.9.0 or later and a running group, for example from
 `collab web serve DIR`. On the start screen, select **Connect over SSH…**
 and type the host as for `ssh`: a name from your SSH settings,
 `user@host` or `ssh://user@host:port`. Then select the group. It stays in
-the list of the start screen. **Remove** deletes only that entry.
+the list of the start screen. The **×** at the end of its row deletes only
+that entry. It shows when you point at the row or move the focus to it.
 
 - The app starts the `ssh` of your system: `/usr/bin/ssh`, or on Windows
   `%SystemRoot%\System32\OpenSSH\ssh.exe`. Your keys and SSH settings apply.
@@ -74,7 +75,7 @@ the list of the start screen. **Remove** deletes only that entry.
 The desktop app can also open a running group's address in a tab. On the start screen,
 select **Open Address…** and enter `http://127.0.0.1:48123` or the group's
 HTTPS address. Then enter the code from the terminal of the group. The
-address stays under **Saved addresses**. **Remove** deletes only that entry.
+address stays under **Saved addresses**. The **×** at the end of its row deletes only that entry.
 Closing the tab does not stop the group.
 
 - For an address, the app does not start the SSH forward. Keep `ssh` running.
