@@ -518,6 +518,9 @@ fn a_start_in_a_terminal_or_in_tern_has_no_stage() {
 #[ignore = "started by a_restart_with_no_terminal_keeps_the_port_and_the_page"]
 fn restarting_program() {
     let kite = Kite::at(std::env::var_os("COLLAB_TEST_KITE").unwrap().into());
+    if kite.opened("restarted") {
+        kite.open("new-process");
+    }
     let mut instance = kite.prepared().start_terminal(None, options(true, false), &NO_TERMINAL).unwrap();
     if !kite.opened("restarted") {
         until("the test wants the restart", || kite.opened("restart"));
@@ -561,9 +564,9 @@ fn a_restart_with_no_terminal_keeps_the_port_and_the_page() {
     kite.open(GIT);
     until("the group runs", || kite.runs());
 
-    let old = kite.paths.sock.metadata().unwrap().ino();
     kite.open("restart");
-    until("the new process listens", || kite.paths.sock.metadata().is_ok_and(|sock| sock.ino() != old));
+    // The old process is gone by its mark, so what listens is the new one.
+    until("the new process listens", || kite.opened("new-process") && ipc::has_listener(&kite.paths.sock).unwrap_or(false));
     assert_eq!(kite.ask("status"), "error: This group is starting. Try again when it runs.");
     assert_eq!(kite.port(), Some(tab.port), "before its page is built");
     let waiting = kite.asked("pair");
