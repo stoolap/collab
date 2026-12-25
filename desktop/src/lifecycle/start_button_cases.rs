@@ -102,9 +102,11 @@ document.getElementById('address-rows').innerHTML = '<li><button class="project-
 document.getElementById('ssh-groups').innerHTML = '<li><button class="project-row" type="button">Row</button></li><li><button class="project-row" type="button">Row</button></li>';
 document.getElementById('ssh-next').textContent = 'Connect';
 document.getElementById('terminal-cli-action').textContent = 'Undo';
+document.getElementById('update-close').textContent = 'Close';
+document.getElementById('update-next').textContent = 'Try again';
 document.documentElement.style.scrollBehavior = 'auto';
 window.checks = {
-    parts: ['.projects button', '#address-dialog button', '#stop-dialog button', '#ssh-dialog button'],
+    parts: ['.projects button', '#address-dialog button', '#stop-dialog button', '#ssh-dialog button', '#update-dialog button'],
     pick(part, index) {
         document.querySelector('dialog[open]')?.close();
         document.activeElement?.blur();
@@ -149,7 +151,7 @@ fn buttons_case(app: &tauri::AppHandle, start: &Webview) {
         start.eval(format!("for (let i = 0; i < 3 && collabTheme.snapshot().dark !== {dark}; i++) collabTheme.advance()")).unwrap();
         page_shows(start, &format!("dark-{dark}"), &format!("collabTheme.snapshot().dark === {dark}"));
         let mut seen = 0;
-        for part in 0..4 {
+        for part in 0..5 {
             for index in 0.. {
                 let Some((x, y)) = pick(start, part, index) else { break };
                 seen += 1;
@@ -161,7 +163,7 @@ fn buttons_case(app: &tauri::AppHandle, start: &Webview) {
                 page_shows(start, &format!("ringed-{name}"), "checks.ringed()");
             }
         }
-        assert_eq!(seen, 28, "the page has other buttons than this test knows");
+        assert_eq!(seen, 30, "the page has other buttons than this test knows");
     }
     // A disabled button stays as it is.
     start.eval("document.getElementById('address-open').disabled = true").unwrap();

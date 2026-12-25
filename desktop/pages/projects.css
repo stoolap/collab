@@ -209,8 +209,10 @@ body:has(.projects) {
 .start-dialog input:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
 :is(#address-forms, #ssh-forms, #ssh-more) { color: var(--theme-muted); font-size: var(--theme-detail-size); line-height: var(--theme-detail-line); }
 :is(#address-error, #ssh-error) { color: var(--theme-error-on-tint); overflow-wrap: anywhere; }
-.start-dialog button:is(#address-open, #ssh-next) { color: var(--theme-on-accent); background-color: var(--theme-accent-fill); }
+.start-dialog button:is(#address-open, #ssh-next, #update-next) { color: var(--theme-on-accent); background-color: var(--theme-accent-fill); }
 .start-dialog #address-open:disabled { opacity: .6; }
+/* The result does not change the width. */
+#update-dialog { width: 420px; }
 /* The width of a SHA256 fingerprint in one line. */
 #ssh-dialog { width: 484px; max-width: min(484px, calc(100% - 40px)); }
 .ssh-head { --connection-logo-size: var(--theme-space-20); display: flex; align-items: center; gap: var(--theme-space-10); }

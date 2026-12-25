@@ -60,13 +60,15 @@ impl Updates {
         self.state().flow = Flow::new(true);
     }
 
+    /// `asked` is the number of the person's own check.
     #[cfg(all(test, target_os = "linux"))]
-    pub fn show_fixture(app: &AppHandle, status: Status, version: &str) {
+    pub fn show_fixture(app: &AppHandle, status: Status, version: Option<&str>, asked: Option<u64>) {
         {
             let updates = app.state::<Self>();
             let mut state = updates.state();
             state.flow.status = status;
-            state.flow.version = Some(version.into());
+            state.flow.version = version.map(Into::into);
+            state.flow.asked = asked;
         }
         refresh(app);
     }
@@ -116,7 +118,7 @@ impl Updates {
         let updates = app.state::<Self>();
         let mut state = updates.state();
         let projects = app.state::<Projects>();
-        if projects.quitting() || !state.flow.actions().contains(&action) {
+        if projects.quitting() || !(action == Action::Close || state.flow.actions().contains(&action)) {
             return;
         }
         match action {
@@ -126,7 +128,10 @@ impl Updates {
                 return;
             }
             Action::Cancel => {
-                if state.flow.cancel()
+                state.flow.cancel();
+            }
+            Action::Close => {
+                if state.flow.close()
                     && let Some(check) = state.check.take()
                 {
                     check.abort();

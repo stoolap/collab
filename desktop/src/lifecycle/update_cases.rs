@@ -154,8 +154,19 @@ fn check_without_a_click(app: &tauri::AppHandle, server: &FakeRelease) {
     thread::sleep(EVERY * 5);
     assert_eq!((asked("/package"), Notifications::update_notice(app)), (3, Some(1)), "a second notice for one version");
 
+    // Closing the dialog keeps the update. Closing it during a check stops the check.
+    act(Action::Close);
     act(Action::Cancel);
+    until(|| status() == "cancelled");
+    server.set(Answer::HeldPackage(VERSION));
+    act(Action::Check);
+    until(|| asked("/package") == 4);
+    assert_eq!(status(), "checking");
+    act(Action::Close);
+    until(|| status() == "idle");
+    server.set(Answer::Release(VERSION, PACKAGE));
     more_checks();
+    assert_eq!(status(), "idle");
     app.state::<Updates>().stop();
     thread::sleep(EVERY * 3);
     let checks = asked("/update");
@@ -168,19 +179,18 @@ fn exercise(app: &tauri::AppHandle, window: &Webview) {
     if std::env::var("COLLAB_DESKTOP_SHOT_THEME").as_deref() == Ok("dark") {
         window.eval("for (let i = 0; i < 3 && !collabTheme.snapshot().dark; i++) collabTheme.advance()").unwrap();
     }
-    Updates::show_fixture(app, Status::Idle, "1.2.3");
+    Updates::show_fixture(app, Status::Idle, None, None);
     let idle = nothing_to_do("");
     page_shows(window, "update-idle", &idle);
     screenshot(window, "update-idle", &idle);
     for (status, scene, text, actions) in [
-        (Status::Checking, "update-checking", "Checking for", "cancel"),
         (Status::Ready, "update-ready", "Collab 1.2.3 is ready", "install,cancel"),
         (Status::WaitingForProjects, "update-wait-projects", "Stop running projects", "install,cancel"),
         (Status::WaitingForTerminal, "update-wait-terminal", "Close terminal sessions", "install,cancel"),
         (Status::Failed, "update-failed", "Could not install Collab 1.2.3", "check"),
         (Status::Ready, "update-ready-again", "Collab 1.2.3 is ready", "install,cancel"),
     ] {
-        Updates::show_fixture(app, status, "1.2.3");
+        Updates::show_fixture(app, status, Some("1.2.3"), None);
         let condition = visible(text, actions);
         page_shows(window, scene, &condition);
         if scene == "update-ready-again" {
@@ -194,14 +204,37 @@ fn exercise(app: &tauri::AppHandle, window: &Webview) {
     page_shows(window, "update-cancelled", &cancelled);
     screenshot(window, "update-cancelled", &cancelled);
 
-    // The person's own check that ends with nothing new.
-    Updates::show_fixture(app, Status::Checking, "1.2.3");
-    page_shows(window, "update-checking-again", &visible("Checking for", "cancel"));
-    window.eval("document.querySelector('[data-update=cancel]').focus()").unwrap();
-    Updates::show_fixture(app, Status::Current, "1.2.3");
-    let current = format!("{} && document.activeElement === open", nothing_to_do("Up to date"));
-    page_shows(window, "update-current", &current);
-    screenshot(window, "update-current", &current);
+    // The person's own check, with each way that it ends. A new number opens the dialog again.
+    let status = || serde_json::to_value(app.state::<Updates>().view()).unwrap()["status"].as_str().unwrap().to_owned();
+    for (asked, ended, version, scene, title, buttons, closed) in [
+        (1, Status::Checking, None, "update-dialog-checking", "Checking for updates…", "Cancel", "idle"),
+        (2, Status::Current, None, "update-dialog-current", "Collab is up to date", "Close", "current"),
+        (3, Status::Failed, None, "update-dialog-failed", "Could not check for updates", "Close,Try again", "idle"),
+        (4, Status::Ready, Some("1.2.3"), "update-dialog-ready", "Collab 1.2.3 is ready to install", "Later,Restart to update", "ready"),
+    ] {
+        window.eval("document.querySelector('#start-help [data-update=check]').focus()").unwrap();
+        // The first check runs when the page draws it. The others have ended before.
+        Updates::show_fixture(app, ended, version, Some(asked));
+        let shown = format!(
+            "document.getElementById('desktop-update').hidden && document.querySelector('#update-dialog:modal #update-dialog-title')?.textContent === '{title}'
+             && document.activeElement.id === 'update-close'
+             && Array.from(document.querySelectorAll('#update-dialog button:not([hidden])'), button => button.textContent).join(',') === '{buttons}'"
+        );
+        page_shows(window, scene, &shown);
+        screenshot(window, scene, &shown);
+        window.eval("document.activeElement.click()").unwrap();
+        until(|| status() == closed);
+        let after = match ended {
+            Status::Ready => format!("{} && document.activeElement.dataset.update === 'install'", visible("Collab 1.2.3 is ready", "install,cancel")),
+            Status::Current => format!("{} && document.activeElement.dataset.update === 'check'", nothing_to_do("Up to date")),
+            _ => format!("{} && document.activeElement.dataset.update === 'check'", nothing_to_do("")),
+        };
+        let after = format!("!document.querySelector('dialog[open]') && {after}");
+        page_shows(window, &format!("{scene}-closed"), &after);
+        if ended == Status::Current {
+            screenshot(window, "update-current", &after);
+        }
+    }
 }
 
 /// No card, `beside` next to the version, and the button of the foot row.

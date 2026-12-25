@@ -43,6 +43,8 @@ pub enum Action {
     Check,
     Install,
     Cancel,
+    /// Close the dialog of the person's own check. No status lists it.
+    Close,
     #[cfg(target_os = "macos")]
     Relaunch,
 }
@@ -52,6 +54,7 @@ pub struct View {
     status: Status,
     version: Option<String>,
     actions: &'static [Action],
+    asked: Option<u64>,
 }
 
 struct Flow<P> {
@@ -61,6 +64,9 @@ struct Flow<P> {
     check: u64,
     /// The timer's check runs. `status` does not tell it.
     quiet: bool,
+    /// The check that the person asked for, until they close its dialog or install its update.
+    /// A check can end before the page draws, so `status` alone does not open the dialog.
+    asked: Option<u64>,
     /// The versions that the person cancelled in this run. Only their own check offers one again.
     declined: HashSet<String>,
 }
@@ -68,22 +74,21 @@ struct Flow<P> {
 impl<P> Flow<P> {
     fn new(enabled: bool) -> Self {
         let status = if enabled { Status::Idle } else { Status::Disabled };
-        Self { status, package: None, version: None, check: 0, quiet: false, declined: HashSet::new() }
+        Self { status, package: None, version: None, check: 0, quiet: false, asked: None, declined: HashSet::new() }
     }
 
     fn actions(&self) -> &'static [Action] {
         match self.status {
             Status::Idle | Status::Current | Status::Cancelled | Status::Failed => &[Action::Check],
-            Status::Checking => &[Action::Cancel],
             Status::Ready | Status::WaitingForProjects | Status::WaitingForTerminal => &[Action::Install, Action::Cancel],
             #[cfg(target_os = "macos")]
             Status::RelaunchFailed => &[Action::Relaunch],
-            Status::Disabled | Status::Installing | Status::Relaunching => &[],
+            Status::Disabled | Status::Checking | Status::Installing | Status::Relaunching => &[],
         }
     }
 
     fn view(&self) -> View {
-        View { status: self.status, version: self.version.clone(), actions: self.actions() }
+        View { status: self.status, version: self.version.clone(), actions: self.actions(), asked: self.asked }
     }
 
     /// The number of the check to run now, if one must start. A person who asks during a quiet check sees that check instead.
@@ -92,15 +97,25 @@ impl<P> Flow<P> {
             return None;
         }
         let running = std::mem::replace(&mut self.quiet, quiet);
+        if !running {
+            self.check = self.check.wrapping_add(1);
+        }
         if !quiet {
             self.status = Status::Checking;
             self.version = None;
+            self.asked = Some(self.check);
         }
-        if running {
-            return None;
+        (!running).then_some(self.check)
+    }
+
+    /// End the person's own check. Return whether it still ran. An update that is ready stays.
+    fn close(&mut self) -> bool {
+        let checking = self.status == Status::Checking;
+        // An install ends `asked`, so this failure is the check's own.
+        if self.asked.take().is_some() && (checking || self.status == Status::Failed) {
+            self.status = Status::Idle;
         }
-        self.check = self.check.wrapping_add(1);
-        Some(self.check)
+        checking
     }
 
     /// Whether to download `version`. A quiet check ends here if the person cancelled this version.
@@ -145,6 +160,7 @@ impl<P> Flow<P> {
         if !self.actions().contains(&Action::Install) {
             return None;
         }
+        self.asked = None;
         if projects {
             self.status = Status::WaitingForProjects;
             return None;
@@ -239,7 +255,9 @@ mod tests {
         assert_eq!(disabled.view().actions, &[]);
         let mut flow = Flow::new(true);
         let stale = flow.start_check(false).unwrap();
-        assert!(flow.cancel());
+        assert!(!flow.cancel(), "only an update can be cancelled");
+        assert!(flow.close());
+        assert_eq!((flow.view().status, flow.view().asked), (Status::Idle, None));
         let current = flow.start_check(false).unwrap();
         flow.checked(stale, Ok(Some(("1.0.0".into(), "stale"))));
         assert_eq!(flow.view().status, Status::Checking);
@@ -292,9 +310,42 @@ mod tests {
         assert_eq!(flow.view().status, Status::Failed);
         let check = flow.start_check(true).unwrap();
         assert!(flow.start_check(false).is_none());
-        assert!(flow.cancel());
+        assert!(flow.close());
         assert!(!flow.checked(check, found("1.1.0")));
-        assert_eq!(flow.view().status, Status::Cancelled);
+        assert_eq!(flow.view().status, Status::Idle);
+    }
+
+    #[test]
+    fn the_persons_check_stays_asked_until_they_close_it_or_install() {
+        let found = || Ok(Some(("1.0.0".to_owned(), "verified")));
+        for (result, ended, closed) in
+            [(Ok(None), Status::Current, Status::Current), (Err(()), Status::Failed, Status::Idle), (found(), Status::Ready, Status::Ready)]
+        {
+            let mut flow = Flow::new(true);
+            let check = flow.start_check(false).unwrap();
+            assert_eq!(flow.view().asked, Some(check));
+            assert!(flow.checked(check, result));
+            assert_eq!((flow.view().status, flow.view().asked), (ended, Some(check)));
+            assert!(!flow.close());
+            assert_eq!((flow.view().status, flow.view().asked), (closed, None));
+        }
+
+        // The app's own check is not asked for, but one that the person joins is, under a new number.
+        let mut flow = Flow::new(true);
+        let first = flow.start_check(true).unwrap();
+        assert_eq!(flow.view().asked, None);
+        assert!(flow.start_check(false).is_none());
+        assert_eq!(flow.view().asked, Some(first));
+        assert!(flow.close());
+        let second = flow.start_check(false).unwrap();
+        assert_ne!(first, second);
+        assert!(flow.checked(second, found()));
+
+        // The card shows the install. Its failure stays there.
+        assert!(flow.take_install(false, || Err(io::Error::other("no lock"))).is_none());
+        assert_eq!((flow.view().status, flow.view().asked), (Status::Failed, None));
+        assert!(!flow.close());
+        assert_eq!(flow.view().status, Status::Failed);
     }
 
     #[test]

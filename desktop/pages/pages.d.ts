@@ -17,12 +17,14 @@ type SshGroups = { step: "groups"; groups: SshGroup[]; more: number };
 type SshStep = SshQuestion | SshGroups | { step: "opened" } | { step: "failed"; text: string; detail: string };
 type CliAction = "undo" | "set_up";
 type CliCard = { key: string | null; title: string; lines: string[]; code: string | null; detail: string | null; action: CliAction | null };
-type UpdateAction = "check" | "install" | "cancel" | "relaunch";
+type UpdateAction = "check" | "install" | "cancel" | "close" | "relaunch";
 type UpdateView = {
   status: "disabled" | "idle" | "checking" | "current" | "ready" | "waiting_for_projects" | "waiting_for_terminal"
     | "cancelled" | "failed" | "installing" | "relaunching" | "relaunch_failed";
   version: string | null;
   actions: UpdateAction[];
+  /** The number of the person's own check while its dialog is open. */
+  asked: number | null;
 };
 type RecentList = {
   projects: RecentProject[];

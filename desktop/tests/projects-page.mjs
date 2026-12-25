@@ -34,17 +34,36 @@ async function updatePage(help = true) {
   const { window, calls, answer, list } = await page();
   const { document } = window;
   const card = document.getElementById("desktop-update");
+  const dialog = document.getElementById("update-dialog");
+  // jsdom has no modal dialogs. The focus and the late `close` event are as in a browser.
+  let before;
+  dialog.showModal = () => {
+    before = document.activeElement;
+    dialog.open = true;
+    document.getElementById("update-close").focus();
+  };
+  dialog.close = () => {
+    if (!dialog.open) return;
+    dialog.open = false;
+    before.focus();
+    setImmediate(() => dialog.dispatchEvent(new window.Event("close")));
+  };
   list.show_help = help;
-  async function show(status, version = null) {
+  function set(status, version = null, asked = null) {
     const check = ["idle", "current", "cancelled", "failed"].includes(status);
-    const actions = check ? ["check"] : status === "checking" ? ["cancel"] : status === "relaunch_failed" ? ["relaunch"]
+    const actions = check ? ["check"] : status === "relaunch_failed" ? ["relaunch"]
       : ["ready", "waiting_for_projects", "waiting_for_terminal"].includes(status) ? ["install", "cancel"] : [];
-    list.update = { status, version, actions };
+    list.update = { status, version, actions, asked };
+  }
+  async function show(...state) {
+    set(...state);
     window.dispatchEvent(new window.Event("focus"));
     await answer("recent_list");
   }
   return {
-    document, calls, answer, list, show, card,
+    document, calls, answer, set, show, card, dialog,
+    shown: () => [...dialog.querySelectorAll("h2, p, button")].filter(part => !part.hidden).map(part => part.textContent),
+    next: document.getElementById("update-next"),
     foot: document.querySelector("#start-help [data-update=check]"),
     open: document.querySelector(".open-folder"),
     detail: () => document.getElementById("update-detail").textContent,
@@ -100,35 +119,76 @@ test("the foot row has the update check only where the app allows it", async () 
   assert.equal(mac.document.getElementById("start-help").hidden, true);
 });
 
-for (const [status, version, end] of [["current", null, "nothing new"], ["failed", null, "a failure"], ["ready", "1.2.3", "an update"]]) {
-  test(`a person's check that ends with ${end}`, async () => {
-    const { document, calls, answer, list, show, card, foot, open, detail, buttons, current } = await updatePage();
+const results = [
+  ["current", null, ["Collab is up to date", "Version 1", "Close"], "current"],
+  ["failed", null, ["Could not check for updates", "Check your internet connection, then try again.", "Close", "Try again"], "idle"],
+  ["ready", "1.2.3", ["Collab 1.2.3 is ready to install", "Later", INSTALL], "ready"],
+];
+for (const [status, version, texts, closed] of results) {
+  test(`the dialog shows a person's check that ends as ${status}`, async () => {
+    const { document, calls, answer, set, show, card, dialog, shown, foot, buttons, current } = await updatePage();
     await show("idle");
     foot.focus();
     foot.click();
-    list.update = { status: "checking", version: null, actions: ["cancel"] };
+    set("checking", null, 1);
     await answer("desktop_update");
     await answer("recent_list");
-    assert.equal(card.hidden, false);
-    assert.equal(detail(), "Checking for and verifying an update…");
-    assert.deepEqual(buttons(), [CANCEL]);
-    assert.equal(document.activeElement.textContent, CANCEL);
+    assert.deepEqual([dialog.open, card.hidden], [true, true]);
+    assert.deepEqual(shown(), ["Checking for updates…", "Cancel"]);
 
-    await show(status, version);
-    assert.equal(card.hidden, status === "current");
+    await show(status, version, 1);
+    assert.deepEqual([dialog.open, card.hidden], [true, true]);
+    assert.deepEqual(shown(), texts);
+    assert.equal(document.activeElement.id, "update-close");
+
+    // A list from before the close does not open the dialog again.
+    dialog.close();
+    await show(status, version, 1);
+    assert.equal(dialog.open, false);
+    await answer("desktop_update");
+    await show(closed, version);
+    assert.equal(card.hidden, status !== "ready");
+    if (status === "ready") assert.deepEqual(buttons(), [INSTALL, CANCEL]);
     assert.equal(current(), status === "current" ? "Up to date" : "");
-    if (status === "current") assert.equal(document.activeElement, open);
-    if (status === "failed") {
-      assert.equal(detail(), "Could not check for an update. Try again.");
-      assert.deepEqual(buttons(), [CHECK]);
-      assert.equal(card.contains(document.activeElement), true);
-    }
-    // The text goes with the next change of the state.
-    await show("checking");
-    assert.equal(current(), "");
+    assert.equal(document.activeElement.dataset.update, status === "ready" ? "install" : "check");
     assert.deepEqual(calls, []);
   });
+
+  test(`the dialog opens for a check that ended as ${status} before the page drew it`, async () => {
+    const { show, dialog, shown } = await updatePage();
+    await show(status, version, 1);
+    assert.equal(dialog.open, true);
+    assert.deepEqual(shown(), texts);
+  });
+
+  test(`the app's own check that ends as ${status} opens no dialog`, async () => {
+    const { show, dialog } = await updatePage();
+    await show(status === "failed" ? "idle" : status, version);
+    assert.equal(dialog.open, false);
+  });
 }
+
+test("the dialog tries a failed check again and gives an install to the card", async () => {
+  const { calls, answer, set, show, card, dialog, shown, next, detail } = await updatePage();
+  await show("failed", null, 1);
+  next.focus();
+  next.click();
+  set("checking", null, 2);
+  await answer("desktop_update");
+  await answer("recent_list");
+  assert.deepEqual(shown(), ["Checking for updates…", "Cancel"]);
+  assert.equal(dialog.contains(dialog.ownerDocument.activeElement), true);
+  await show("ready", "1.2.3", 2);
+  next.click();
+  set("waiting_for_projects", "1.2.3");
+  await answer("desktop_update");
+  await answer("recent_list");
+  await settled();
+  assert.deepEqual([dialog.open, card.hidden], [false, false]);
+  assert.match(detail(), /^Stop running projects/);
+  // The app closed the dialog, so the page sends nothing.
+  assert.deepEqual(calls, []);
+});
 
 const trialProjects = count => Array.from({ length: count }, (_, i) => {
   const state = i === 7 ? "running" : i === 6 ? "missing" : "stopped";

@@ -40,6 +40,13 @@ const updateCurrent = element("update-current");
 const updateButtons = Array.from(/** @type {NodeListOf<HTMLButtonElement>} */ (document.querySelectorAll("[data-update]")));
 /** @param {HTMLButtonElement} button */
 const updateAction = button => /** @type {UpdateAction} */ (button.dataset.update);
+const updateDialog = /** @type {HTMLDialogElement} */ (element("update-dialog"));
+const updateClose = element("update-close");
+const updateNext = element("update-next");
+/** The person's own check that the app shows now. @type {number | null} */
+let updateAsked = null;
+/** The last one that opened the dialog. A list from before its close must not open it again. @type {number | null} */
+let updateShown = null;
 const cliPreference = "collab.desktop.dismissed-cli";
 const cliActions = { undo: "Undo", set_up: "Set up again" };
 /** @type {CliCard | null | undefined} */
@@ -192,34 +199,65 @@ function hostItem({ host, folder, waiting }) {
   return li;
 }
 
-/** The timer's check keeps the status until it finds an update, so `checking`, `current` and a failed check are the person's own.
- *  @param {RecentList["update"]} update */
-function renderUpdate(update) {
-  const active = document.activeElement;
-  const { status, version, actions } = update ?? { status: "disabled", version: null, actions: [] };
+/** The dialog of the person's own check. @param {UpdateView["status"]} status @param {string} release @param {string} installed */
+function renderUpdateDialog(status, release, installed) {
+  /** @type {Partial<Record<UpdateView["status"], { title: string, detail?: string, close: string, next?: string }>>} */
+  const steps = {
+    checking: { title: "Checking for updates…", close: "Cancel" },
+    current: { title: "Collab is up to date", detail: `Version ${installed}`, close: "Close" },
+    ready: { title: `${release} is ready to install`, close: "Later", next: "Restart to update" },
+    failed: { title: "Could not check for updates", detail: "Check your internet connection, then try again.", close: "Close", next: "Try again" },
+  };
+  const step = steps[status];
+  if (updateAsked === null || !step) {
+    if (updateDialog.open) updateDialog.close();
+    return;
+  }
+  const { title, detail = "", close, next = "" } = step;
+  /** @type {[HTMLElement, string][]} */
+  const texts = [[element("update-dialog-title"), title], [element("update-dialog-detail"), detail], [updateClose, close], [updateNext, next]];
+  // The window reads a changed text aloud, so keep an equal one.
+  for (const [part, text] of texts) {
+    if (part.textContent !== text) part.textContent = text;
+    part.hidden = !text;
+  }
+  updateNext.dataset.action = status === "failed" ? "check" : "install";
+  if (updateShown !== updateAsked && !updateDialog.open) updateDialog.showModal();
+  updateShown = updateAsked;
+  if (updateDialog.open && updateNext.hidden) updateClose.focus();
+}
+
+/** The dialog shows the person's own check. The card shows an update that the app found, and each install.
+ *  @param {RecentList["update"]} update @param {string} installed */
+function renderUpdate(update, installed) {
+  const { status, version, actions, asked } = update ?? { status: "disabled", version: null, actions: [], asked: null };
   const release = version ? `Collab ${version}` : "Collab";
+  updateAsked = asked;
+  renderUpdateDialog(status, release, installed);
+  const active = document.activeElement;
   // A status with no text shows no card.
   const messages = {
     disabled: "",
     idle: "",
-    checking: "Checking for and verifying an update…",
+    checking: "",
     current: "",
     ready: `${release} is ready to install.`,
     waiting_for_projects: `Stop running projects before installing ${release}, then try again.`,
     waiting_for_terminal: `Close terminal sessions using the packaged Collab CLI before installing ${release}, then try again.`,
     cancelled: "Update cancelled. Nothing was installed.",
-    failed: version ? `Could not install ${release}. Check for an update to try again.` : "Could not check for an update. Try again.",
+    failed: `Could not install ${release}. Check for an update to try again.`,
     installing: `Installing ${release}…`,
     relaunching: `Reopening ${release}…`,
     relaunch_failed: `${release} was installed but could not reopen.`,
   };
-  const message = messages[status];
+  const message = asked === null ? messages[status] : "";
   const current = status === "current" ? "Up to date" : "";
   updateCard.hidden = !message;
   // The window reads a changed text aloud, so keep an equal one.
   if (updateDetail.textContent !== message) updateDetail.textContent = message;
   if (updateCurrent.textContent !== current) updateCurrent.textContent = current;
-  for (const button of updateButtons) button.hidden = !actions.includes(updateAction(button));
+  // Behind the dialog, the foot row's button stays: the focus goes back to it.
+  for (const button of updateButtons) button.hidden = !(actions.includes(updateAction(button)) || (asked !== null && help.contains(button)));
   const focused = updateButtons.find(button => button === active);
   if (focused && (focused.hidden || (updateCard.hidden && updateCard.contains(focused)))) {
     (updateCard.hidden ? open : updateButtons.find(button => !button.hidden) ?? open).focus();
@@ -268,7 +306,7 @@ function renderProjects() {
 
 async function refresh() {
   const { projects, addresses, address_waiting, ssh: hosts, version, show_quit, show_help, terminal_cli, update } = await invoke("recent_list");
-  renderUpdate(update);
+  renderUpdate(update, version);
   cli = terminal_cli;
   renderCli();
   recentProjects = projects;
@@ -341,6 +379,14 @@ element("open-releases").addEventListener("click", () => act("start_releases"));
 for (const button of updateButtons) {
   button.addEventListener("click", () => act("desktop_update", { action: updateAction(button) }));
 }
+updateNext.addEventListener("click", () => act("desktop_update", { action: /** @type {UpdateAction} */ (updateNext.dataset.action) }));
+// The button and Escape both close the dialog. The app cancels a check that still runs.
+updateDialog.addEventListener("close", () => {
+  if (updateDialog.open) return;
+  // The button that had the focus can be gone.
+  if (document.activeElement === document.body) open.focus();
+  if (updateAsked !== null) invoke("desktop_update", { action: "close" }).catch(showProblem);
+});
 stopDialog.addEventListener("close", () => {
   if (stopDialog.returnValue === "stop") void act("recent_stop", { id: /** @type {string} */ (stopDialog.dataset.id) });
 });
