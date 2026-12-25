@@ -324,11 +324,47 @@ pub(super) fn unspecified_capability(why: &str) -> bool {
     why.strip_prefix(UNSUPPORTED).and_then(|part| part.split_once(':')).is_some_and(|(part, _)| part == NO_PART)
 }
 
-/// `param` when it is a path in the request, as `input[3].type`: prose is
-/// never written to the log.
+/// The field names of a request and of its items that a path in the log can
+/// have.
+const FIELDS: &[&str] = &[
+    "model",
+    "service_tier",
+    "input",
+    "tools",
+    "tool_choice",
+    "parallel_tool_calls",
+    "reasoning",
+    "store",
+    "stream",
+    "include",
+    "prompt_cache_key",
+    "max_output_tokens",
+    "effort",
+    "summary",
+    "type",
+    "role",
+    "content",
+    "text",
+    "image_url",
+    "detail",
+    "output",
+    "arguments",
+    "name",
+    "parameters",
+    "call_id",
+    "id",
+    "encrypted_content",
+];
+
+/// `param` when it is a path in the request, as `input[3].type`: known
+/// field names and indexes. The log gets no other text of the service.
 fn param_path(param: &str) -> Option<&str> {
-    let plain = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_.[]".contains(&b);
-    (!param.is_empty() && param.len() <= 64 && param.bytes().all(plain)).then_some(param)
+    let known = |part: &str| {
+        let (name, index) = part.split_once('[').map_or((part, None), |(name, index)| (name, Some(index)));
+        let number = |index: &str| index.strip_suffix(']').is_some_and(|n| (1..=4).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()));
+        FIELDS.contains(&name) && index.is_none_or(number)
+    };
+    (param.len() <= 64 && param.split('.').all(known)).then_some(param)
 }
 
 /// Whether a 400 that says `why` (its meaning) is for the web search

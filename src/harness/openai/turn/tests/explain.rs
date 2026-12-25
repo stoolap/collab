@@ -11,7 +11,7 @@ struct Failed {
     badge: Option<u16>,
     retry: TurnRetry,
     tries: usize,
-    /// The openai_requests rows and the log's lines, as written.
+    /// The openai_requests rows, the error log's lines and collab.log's.
     kept: String,
     /// The lines the front ends get: the failure's, and those of a retry
     /// or a notice.
@@ -28,11 +28,16 @@ fn failed(plan: bool, reply: &str) -> Failed {
         Box::new(super::super::super::api_key::ApiKey::parse("sk-test".into()).unwrap())
     };
     let store = db();
+    let log = home.path().join("collab.log");
+    let target = crate::platform::log::Target::open(&log).unwrap();
+    let scope = target.enter();
     let run = turn_with_login("s1", Vec::new(), false, &url, home.path(), &store, "auto", &AtomicBool::new(false), &Live::default(), &mut *login, |_| {});
+    drop(scope);
     let Some(AgentEvent::TurnEnd { is_error: true, error, retry, .. }) = run.events.last() else { panic!("the turn did not fail") };
     let path = super::super::super::failures::path().unwrap();
     let mut kept = requests(&store).join("\n");
     kept.push_str(&std::fs::read_to_string(&path).unwrap_or_default());
+    kept.push_str(&std::fs::read_to_string(&log).unwrap());
     let said = error.replace(&path.display().to_string(), "LOG");
     let badge = run.events.iter().rev().find_map(|e| if let AgentEvent::FailStatus(s) = e { Some(*s) } else { None });
     let tries = seen.lock().unwrap().len();
@@ -225,8 +230,9 @@ fn each_failed_request_says_what_happened_and_what_to_do() {
 #[test]
 fn the_service_s_own_words_reach_no_screen_log_or_row() {
     const SECRET: &str = "fixture_secret_9f31";
-    let body = |code: &str, kind: &str| format!(r#"{{"error":{{"code":"{code}","type":"{kind}","message":"{SECRET}","param":"{SECRET} x"}}}}"#);
+    let body = |code: &str, kind: &str| format!(r#"{{"error":{{"code":"{code}","type":"{kind}","message":"{SECRET}","param":"{SECRET}"}}}}"#);
     let replies = [
+        http(400, &body("subscription_sharing_unsupported_capability", "")),
         http(400, &body(SECRET, SECRET)),
         http(400, &body("", SECRET)),
         http(400, &body(&format!("web_search_{SECRET}"), "")),

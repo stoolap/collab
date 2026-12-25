@@ -431,7 +431,17 @@ fn a_plan_refusal_ends_the_turn_and_its_path_is_in_the_log() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("collab.log");
     let long = "a".repeat(65);
-    for (param, logged) in [("input", true), ("input[3].type", true), ("the user's text", false), ("Input", false), ("", false), (&long, false)] {
+    for (param, logged) in [
+        ("input", true),
+        ("input[3].type", true),
+        ("the user's text", false),
+        ("fixture_secret_9f31", false),
+        ("input[3].fixture_secret_9f31", false),
+        ("input[fixture_secret_9f31]", false),
+        ("Input", false),
+        ("", false),
+        (&long, false),
+    ] {
         let _ = std::fs::remove_file(&file);
         let scope = crate::platform::log::Target::open(&file).unwrap();
         let _scope = scope.enter();
