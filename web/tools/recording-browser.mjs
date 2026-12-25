@@ -472,13 +472,14 @@ export async function captureRecordings({ corpus, shots, kinds, capture, evaluat
 }
 
 export async function verifyContent(evaluate) {
-  const contentProbe = async css => {
+  const contentProbe = async (css, prepare = "undefined") => {
     const records = [
       { dir: "out", verb: "o", body: { id: "test" } },
       { dir: "out", verb: "s", body: { sf: "test", name: "test", css } },
       { dir: "out", verb: "f", body: { sf: "test", s: 1, ops: [["add", "main", "test", null, {
         id: "main", k: "col", c: [
           { id: "probe", k: "button", p: { text: "Visible button" } },
+          { id: "link", k: "button", p: { text: "Open page", href: "https://example.invalid", actions: { click: "open" } } },
           { id: "hidden", k: "button", p: { text: "Intentionally hidden", hidden: true } },
           { id: "receipt", k: "row", p: { role: "collab.view.fleet.receipt", status: "done" }, c: [
             { id: "head", k: "row", c: [
@@ -496,10 +497,27 @@ export async function verifyContent(evaluate) {
         ],
       }]] } },
     ];
-    const drawn = await evaluate(`window.drawRecording(${JSON.stringify(records)}, ${JSON.stringify(css)})`);
+    const drawn = await evaluate(`window.drawRecording(${JSON.stringify(records)}, ${JSON.stringify(css)}, false, false, { prepare: ${prepare} })`);
     return drawn.content;
   };
   assert.deepEqual(await contentProbe(""), []);
+  for (const change of ["link.removeAttribute('href')", "link.href = 'https://wrong.invalid/'", "link.replaceWith(button)"]) {
+    assert.deepEqual(await contentProbe("", `root => {
+      const link = root.querySelector('[data-id="link"]');
+      const button = document.createElement('button');
+      button.dataset.id = link.dataset.id;
+      button.textContent = link.textContent;
+      ${change};
+    }`), [{ id: "link", kind: "button", wrongLink: true }]);
+  }
+  assert.deepEqual(await contentProbe("", `root => {
+    const button = root.querySelector('[data-id="probe"]');
+    const link = document.createElement('a');
+    link.href = 'https://example.invalid/';
+    link.dataset.id = button.dataset.id;
+    link.textContent = button.textContent;
+    button.replaceWith(link);
+  }`), [{ id: "probe", kind: "button", notAButton: true }]);
   assert.deepEqual(await contentProbe('[data-id="probe"] { display: none }'), [
     { id: "probe", kind: "button", hidden: true, label: "Visible button" },
   ]);
@@ -608,7 +626,7 @@ export async function installRecordingPage(evaluate) {
         return value.map(span => typeof span === 'string' ? span
           : !span || /(?:^|\\s)(?:hide|key|icon)(?:\\s|$)/.test(span.s) ? '' : span.t ?? '').join('');
       }
-      function inspectLabel(element, id, kind, label) {
+      function inspectLabel(element, id, kind, label, props) {
         if (!element) {
           errors.push({ id, kind, missing: true, label });
           return;
@@ -629,7 +647,13 @@ export async function installRecordingPage(evaluate) {
           const closeX = kind === 'button' && tidy(label) === 'esc' && !!element.querySelector('svg')
             && element.getAttribute('aria-label') === 'Close';
           if (!closeX && !rendered.includes(tidy(label))) errors.push({ id, kind, label, rendered });
-          if (kind === 'button' && !element.matches('button, [role="button"]')) errors.push({ id, kind, notAButton: true });
+          if (kind === 'button') {
+            const href = props?.actions?.click === 'open' && !props.disabled && props.busy !== true
+              && typeof props.href === 'string' && URL.canParse(props.href) ? new URL(props.href) : null;
+            if (href?.hostname && (href.protocol === 'http:' || href.protocol === 'https:')) {
+              if (!element.matches('a[href]') || element.href !== href.href) errors.push({ id, kind, wrongLink: true });
+            } else if (!element.matches('button, [role="button"]')) errors.push({ id, kind, notAButton: true });
+          }
         }
         if (reveal && root.activeElement === element) {
           element.blur();
@@ -687,7 +711,7 @@ export async function installRecordingPage(evaluate) {
         // The closing log uses this hidden text to size its column. Keep checking its child order.
         const measurement = node.kind === 'text' && node.props.role === 'collab.close.sizing'
           && element?.parentElement?.matches('[data-role="collab.close.log"]') && getComputedStyle(element).visibility === 'hidden';
-        if (label.trim() && !node.props.truncate && !node.props.clip && !measurement) inspectLabel(element, id, node.kind, label);
+        if (label.trim() && !node.props.truncate && !node.props.clip && !measurement) inspectLabel(element, id, node.kind, label, node.props);
         const { avatar, end, foot, head, headStart, role } = node.props;
         // A review card draws the title, note and shot first, with the actions at the foot of its detail box.
         const review = node.kind === 'card' && ['collab.view.review.handover', 'collab.view.review.sent-back'].includes(role);

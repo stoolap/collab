@@ -75,13 +75,14 @@ export async function verifyRoleLayouts({ corpus, send, evaluate, capture }) {
         } else if (${JSON.stringify(scene)} === 'browser-task-diff') {
           const panel = role('review.task');
           const find = selector => panel.querySelector(selector);
-          const subject = find(${width} === 390 ? '.cb-review-subject-body' : '.cb-review-subject');
+          const subject = find('.cb-review-subject-body');
           const capsule = find('.cb-review-state'), close = find('.cb-review-head button');
           const noted = find('[data-diff-row="note"]');
           const added = find('[data-diff-row="line"].add'), code = added.querySelector('.cb-dt');
           const target = find('.cb-review-target');
           const approve = find('[data-id="layer.diff.body.acts.ok"]'), back = find('[data-id="layer.diff.body.acts.back"]');
-          checked.reviewHead = visible(subject) && capsule.textContent === 'In review · finch' && box(capsule).right <= box(close).left;
+          checked.reviewSubject = visible(subject);
+          checked.reviewHead = capsule.textContent === 'In review · finch' && box(capsule).right <= box(close).left;
           checked.reviewFiles = find('.cb-review-files-head').textContent === 'Files 3' && visible(find('.cb-review-file-dot'));
           if (${width} === 390) {
             const rows = [...panel.querySelectorAll('.cb-review-files [role="option"]')];
