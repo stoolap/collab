@@ -105,20 +105,21 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
         "worker-setup-fills",
         &format!(
             "{} && document.documentElement.scrollHeight === document.documentElement.clientHeight",
-            fills(&format!("{shadow}?.querySelector('.cb-surface:has([data-role=\"collab.setup\"])')"))
+            fills(&format!("{shadow}?.querySelector('.cb-surface:has([data-role=\"collab.setup.dialog\"])')"))
         ),
     );
     first.eval("document.body.dataset.oldPage = '1'; location.reload()").unwrap();
     page_shows(&first, "worker-setup-reloaded", &format!("!document.body.dataset.oldPage && ({setup})"));
     for (window, paths) in [(&first, &projects[0]), (&second, &projects[1])] {
         tabs::raise(window);
-        for (step, suffix) in [("setup", "row-1"), ("first-commit", "actions.shared"), ("trust", "actions.skip")] {
+        for (step, suffix) in [("setup", "row-1"), ("provider", "actions.main"), ("first-commit", "actions.shared"), ("trust", "actions.skip")] {
             let button = format!(r#"document.querySelector('.tsp-surface')?.shadowRoot?.querySelector('[data-id$="{suffix}"]')"#);
             let name = serde_json::json!(paths.root);
             let condition = match step {
                 "setup" => format!(
-                    "({button})?.textContent.includes('Claude Code: Ready') && document.querySelector('.tsp-surface')?.shadowRoot?.textContent.includes({name})"
+                    "({button})?.textContent.startsWith('Claude CodeReady') && document.querySelector('.tsp-surface')?.shadowRoot?.textContent.includes({name})"
                 ),
+                "provider" => format!("{shadow}?.querySelector('[data-id$=\"row-1\"]')?.ariaPressed === 'true' && ({button})"),
                 "first-commit" => button.clone(),
                 _ => format!("({button}) && document.querySelector('.tsp-surface')?.shadowRoot?.textContent.includes({name})"),
             };
