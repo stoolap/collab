@@ -16,6 +16,20 @@
 
 use super::*;
 
+/// What a list with no row says, the same in the terminal, in Tern and on
+/// the Web. The Web's own scripts have the texts of Rewind, Tasks and Tape.
+pub(crate) mod empty {
+    pub(crate) const MEMBERS: &str = "No members yet";
+    pub(crate) const SESSIONS: &str = "No sessions yet";
+    pub(crate) const REWIND: &str = "No messages yet";
+    pub(crate) const TASKS: &str = "No open tasks";
+    pub(crate) const MESSAGES: &str = "Nothing for you yet";
+    pub(crate) const COPY: &str = "Nothing to copy yet";
+    pub(crate) const BRANCHES: &str = "No branch history yet";
+    pub(crate) const TAPE: &str = "Nothing ran yet";
+    pub(crate) const DIFF: &str = "No change against the main checkout";
+}
+
 /// How many changed lines an edit shows in the stream.
 pub(crate) const DIFF_LINES: usize = 10;
 

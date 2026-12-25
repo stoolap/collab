@@ -819,11 +819,10 @@ impl App {
             .on_action_with("scope", |a| Msg::Crew(a.value.as_ref().and_then(|v| v.as_str()).unwrap_or_default().to_owned()))
             .on_action("close", Msg::ClosePanel);
         let Some((i, a, _)) = picked else {
-            return if self.surface.browser {
-                picker.preview(ui::PickerPreview::None).empty("No members yet").into()
-            } else {
-                picker.empty("no members").into()
-            };
+            if self.surface.browser {
+                picker = picker.preview(ui::PickerPreview::None);
+            }
+            return picker.empty(crate::app::empty::MEMBERS).into();
         };
         let model = a.model.as_deref().unwrap_or("default");
         let effort = a.effort.as_deref().unwrap_or("default");
@@ -978,13 +977,20 @@ impl App {
             PickerColumn { id: "id".into(), format: Some(ui::ColumnFormat::Dim), priority: Some(1.0), min: Some(8), ..Default::default() },
             PickerColumn { id: "changed".into(), format: Some(ui::ColumnFormat::Dim), priority: Some(2.0), min: Some(7), ..Default::default() },
         ];
+        // the page filters the rows it has: with any, no row left is a
+        // search with no match
+        let empty = match &pick.rows {
+            None => "Reading…",
+            Some(rows) if rows.is_empty() => crate::app::empty::SESSIONS,
+            Some(_) => "No session has this text",
+        };
         let picker = ui::picker()
             .key("sessions")
             .role("collab.sessions")
             .size(ui::PickerSize::Lg)
             .preview(ui::PickerPreview::None)
             .columns(columns)
-            .empty(if pick.rows.is_none() { "Reading…" } else { "No session has this text" })
+            .empty(empty)
             .title(pick.title())
             .subtitle(pick.subtitle().to_owned())
             .icon("history")
@@ -1010,11 +1016,10 @@ impl App {
             })
             .collect();
         let picked = self.rewind_pick.parse::<usize>().ok().filter(|&k| k < a.turns.len()).or(a.turns.len().checked_sub(1));
-        let preview: Node<Msg> = match picked {
-            Some(k) => ui::code(a.turns[k].text.clone()).key("text").into(),
-            None => ui::empty("no message to go back to").key("none").into(),
+        let mut picker = match picked {
+            Some(k) => ui::picker().preview(ui::PickerPreview::Side).child(ui::code(a.turns[k].text.clone()).key("text")),
+            None => ui::picker().preview(ui::PickerPreview::None).empty(crate::app::empty::REWIND),
         };
-        let mut picker = ui::picker();
         // a click picks a row, opening one asks: going back cuts the
         // conversation
         if let Some((k, _)) = self.rewind_ask {
@@ -1027,7 +1032,6 @@ impl App {
             .key("rewind")
             .role("collab.rewind")
             .size(ui::PickerSize::Lg)
-            .preview(ui::PickerPreview::Side)
             .title(format!("Rewind @{}", a.name))
             .subtitle("Back to before a message; files stay as they are".to_owned())
             .icon("history")
@@ -1037,7 +1041,6 @@ impl App {
             .on_select(|id| Msg::RewindPick(id.to_owned()))
             .on_activate(|id| Msg::RewindAsk(id.to_owned()))
             .on_action("close", Msg::ClosePanel)
-            .child(preview)
             .into()
     }
 }

@@ -99,7 +99,8 @@ impl TerminalApp {
         // line, the rule, the message line and a row of the stream leave
         // them, its head, ❯, "… more" and keys
         let h = f.area().height;
-        let cards = (self.ask_lines(f.area().width).len() + self.ballot_lines(f.area().width).len()) as u16;
+        let (ask_card, ballot_card) = (self.ask_lines(f.area().width), self.ballot_lines(f.area().width));
+        let cards = (ask_card.len() + ballot_card.len()) as u16;
         let ask_h = cards.min(h.saturating_sub(8).max(h.saturating_sub(input_h + 3).min(5)));
         // what is left past the status line, the stream's row and the rule,
         // for the list, the blank rows, the work, the board and the queue
@@ -193,7 +194,7 @@ impl TerminalApp {
             }
         }
         f.render_widget(Paragraph::new(queue.into_iter().map(|(l, _)| l).collect::<Vec<_>>()), queued);
-        let decision = self.draw_ask(f, ask);
+        let decision = self.draw_ask(f, ask, ask_card, ballot_card);
         self.layout.shell.draw(f, shell_area, shell, |r, m| self.hit(r, m));
         // the longest name sets the column, two spaces after it, so a
         // description never reads as part of a name
@@ -320,7 +321,7 @@ impl TerminalApp {
                     // an edit numbered and whole, as its card opened
                     let lang = crate::text::syntax::lang(tsp::tool_line(&e.text).target);
                     let mut lines = term::edit_lines(&e.diff, w, lang, usize::MAX, true, self.light).0;
-                    lines.extend(body.lines().map(|l| Line::raw(l.to_owned())));
+                    lines.extend(record::lines(body, w));
                     lines.into()
                 }
             };
@@ -332,19 +333,17 @@ impl TerminalApp {
                 }
                 _ => String::new(),
             };
-            let p = Paragraph::new(text.clone()).wrap(Wrap { trim: false }).block(key_lines::window(
-                &format!("{} · {}{call}", e.at, e.who),
-                key_lines::SCROLLS,
-                area.width,
-            ));
+            let p = Paragraph::new(text.clone()).wrap(Wrap { trim: false });
             // as tall as what it holds, wrapped as drawn (borders in), up to
             // the screen; it scrolls no further than its last line
-            let need = p.line_count(area.width).min(u16::MAX as usize) as u16;
+            let need = (p.line_count(w as u16) + 2).min(u16::MAX as usize) as u16;
             let area = Rect { height: area.height.min(need), ..area };
             let end = need.saturating_sub(area.height);
             self.navigation.detail_end.set(end);
+            let keys = if end > 0 { key_lines::SCROLLS } else { key_lines::NOTHING };
+            let block = key_lines::window(&format!("{} · {}{call}", e.at, e.who), keys, area.width);
             f.render_widget(Clear, area);
-            f.render_widget(p.scroll((scroll.min(end), 0)), area);
+            f.render_widget(p.block(block).scroll((scroll.min(end), 0)), area);
             let inner = area.inner(ratatui::layout::Margin { horizontal: 1, vertical: 1 });
             self.record_panel_lines(f, &text.lines, inner, scroll.min(end), true);
         }
@@ -355,9 +354,23 @@ impl TerminalApp {
         self.layout.overlay_selection.borrow_mut().next().record(f, area, displayed);
     }
 
+    /// A window with no row to pick: `text` says so between two blank rows.
+    pub(super) fn draw_empty(&self, f: &mut Frame, area: Rect, title: &str, text: &str, keys: &[key_lines::Key<'static>]) {
+        let area = Rect { height: area.height.min(5), ..area };
+        f.render_widget(Clear, area);
+        let text = Line::styled(format!("  {text}"), Style::default().fg(Color::DarkGray));
+        self.paint_panel(f, area, vec![Line::default(), text, Line::default()], Some(key_lines::window(title, keys, area.width)), 0, false);
+    }
+
+    /// A line with no room for all of it ends in "…", unless it wraps.
     pub(super) fn paint_panel<'a>(&self, f: &mut Frame, area: Rect, text: impl Into<Text<'a>>, block: Option<Block<'a>>, scroll: u16, wrap: bool) {
-        let text = text.into();
+        let mut text = text.into();
         let inner = block.as_ref().map_or(area, |b| b.inner(area));
+        if !wrap {
+            for line in text.lines.iter_mut().skip(scroll.into()).take(inner.height.into()) {
+                shorten(line, inner.width.into());
+            }
+        }
         let mut p = Paragraph::new(text.clone()).scroll((scroll, 0));
         if let Some(block) = block {
             p = p.block(block);
@@ -406,6 +419,10 @@ impl TerminalApp {
         // it takes every click over it, as tern's modal does
         self.hit(area, tsp::Msg::Tape(true));
         let (start, now, lanes) = self.tape_lanes();
+        if lanes.is_empty() {
+            f.render_widget(Clear, area);
+            return self.draw_empty(f, area, "Work Tape", empty::TAPE, key_lines::NOTHING);
+        }
         // the lanes that fit under the borders and the time row, two rows
         // each, from the first scrolled to; the last stays at the bottom
         let fit = (area.height.saturating_sub(3) / 2).max(1) as usize;

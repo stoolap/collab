@@ -106,8 +106,7 @@ impl App {
             && self.panel.is_none()
             && self.searching.is_none()
             && !self.tern
-            && self.input.is_empty()
-            && (self.permission_key(k, now) || self.poll_key(k, now))
+            && (self.ask_text_key(k) || self.input.is_empty() && (self.permission_key(k, now) || self.poll_key(k, now)))
         {
             return;
         }
@@ -126,6 +125,24 @@ impl App {
             }
         }
         self.key_rest(k, now)
+    }
+
+    /// PgUp and PgDn scroll a permission ask's text that the terminal could
+    /// not show whole, with a draft too: they answer nothing. A page keeps
+    /// one row of the last.
+    fn ask_text_key(&mut self, k: KeyEvent) -> bool {
+        let shown = self.navigation.ask_text.get();
+        if shown.end == 0 || self.ask_serial() != Some(shown.ask) {
+            return false;
+        }
+        let page = shown.rows.saturating_sub(1).max(1);
+        let top = match k.code {
+            KeyCode::PageUp => shown.top.saturating_sub(page),
+            KeyCode::PageDown => (shown.top + page).min(shown.end),
+            _ => return false,
+        };
+        self.navigation.ask_text.set(super::AskText { top, ..shown });
+        true
     }
 
     fn permission_key(&mut self, k: KeyEvent, now: Instant) -> bool {

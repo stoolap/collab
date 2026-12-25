@@ -499,18 +499,14 @@ pub(super) fn name_color(name: &str) -> Color {
     COLORS[h % COLORS.len()]
 }
 
+/// A row of a question's card, with the option it is of (from 1).
+pub(crate) type CardLine = (Line<'static>, Option<usize>);
+
 /// A question's card as Claude Code's, a poll's or a permission ask's: a
 /// rule, its head, its text, each option numbered and written
 /// whole, wrapped under its number, ❯ on the one at `at`, and its key
 /// line; each row with the option it is of (from 1), for its click.
-pub(super) fn picker(
-    head: Line<'static>,
-    text: &str,
-    options: &[impl AsRef<str>],
-    at: usize,
-    keys: Line<'static>,
-    width: u16,
-) -> Vec<(Line<'static>, Option<usize>)> {
+pub(super) fn picker(head: Line<'static>, text: &str, options: &[impl AsRef<str>], at: usize, keys: Line<'static>, width: u16) -> Vec<CardLine> {
     let dim = Style::default().fg(Color::DarkGray);
     let width = (width as usize).max(12);
     // a rule over it, in the composer's room, and blank rows setting the
@@ -540,12 +536,76 @@ pub(super) fn picker(
     lines
 }
 
+/// A permission ask's lines in `h` rows. Its answers and its keys all show;
+/// a text too long for the rows left is a window from its row `top`, over a
+/// row that says how much more there is. Gives the window's rows and how
+/// far it scrolls, both 0 where the text fits. A terminal too short for a
+/// row of the text shows what `fit` leaves.
+pub(crate) fn fit_text(mut lines: Vec<CardLine>, h: usize, top: usize) -> (Vec<CardLine>, usize, usize) {
+    /// Fewer rows of the text than this take the two blank rows too.
+    const LEAST: usize = 4;
+    // the text is between the rule with the head and the answers' blank row
+    let text = lines.iter().position(|l| l.1.is_some()).map_or(0, |first| first.saturating_sub(3));
+    // the rows of the rest, with the one that says how much more there is
+    let rest = lines.len() - text + 1;
+    let blanks = h >= rest + LEAST;
+    let rows = h.saturating_sub(if blanks { rest } else { rest - 2 });
+    if lines.len() - 2 <= h || rows == 0 {
+        return (fit(lines, h), 0, 0);
+    }
+    if !blanks {
+        lines.remove(lines.len() - 2);
+        lines.remove(2 + text);
+    }
+    let end = text - rows;
+    let top = top.min(end);
+    let plural = |n: usize| if n == 1 { "" } else { "s" };
+    let more = match (top, end - top) {
+        (0, b) => format!(" … {b} more line{}", plural(b)),
+        (a, 0) => format!(" … {a} more line{} above", plural(a)),
+        (a, b) => format!(" … {a} more line{} above, {b} below", plural(a)),
+    };
+    let more = (Line::styled(more, Style::default().fg(Color::DarkGray)), None);
+    lines.splice(2 + top + rows..2 + text, [more]);
+    lines.drain(2..2 + top);
+    (lines, rows, end)
+}
+
+/// `line` in `w` cells: one that has more to show ends in "…".
+pub(crate) fn shorten(line: &mut Line<'_>, w: usize) {
+    let mut over = line.width().saturating_sub(w);
+    if over == 0 || w == 0 {
+        return;
+    }
+    // blanks past the edge are nothing to show
+    for span in line.spans.iter().rev() {
+        let text = span.content.trim_end();
+        over = over.saturating_sub(span.width() - text.width());
+        if !text.is_empty() || over == 0 {
+            break;
+        }
+    }
+    if over == 0 {
+        return;
+    }
+    let mut room = w - 1;
+    for (n, span) in line.spans.iter_mut().enumerate() {
+        match room.checked_sub(span.width()) {
+            Some(left) => room = left,
+            None => {
+                span.content = cut(&span.content, room).into();
+                return line.spans.truncate(n + 1);
+            }
+        }
+    }
+}
+
 /// A picker's lines in `h` rows: past them, the options' rows are cut to
 /// those around the ❯ and a "… N more" row, so its head and its keys stay
 /// (on a short terminal the keys were cut). Its blank rows go
 /// first, and where even one option and its "… more" do not fit, the
 /// question's later rows, a row saying so in their place, then the rule.
-pub(crate) fn fit(mut lines: Vec<(Line<'static>, Option<usize>)>, h: usize) -> Vec<(Line<'static>, Option<usize>)> {
+pub(crate) fn fit(mut lines: Vec<CardLine>, h: usize) -> Vec<CardLine> {
     while lines.len() > h
         && let Some(b) = lines.iter().rposition(|l| l.1.is_none() && l.0.width() == 0)
     {

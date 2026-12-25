@@ -75,6 +75,10 @@ impl TerminalApp {
                     (" Members ", key_lines::SCROLLS)
                 }
             };
+            if lines.is_empty() {
+                let text = if open == Panel::Tasks { empty::TASKS } else { empty::MESSAGES };
+                return self.draw_empty(f, area, title, text, key_lines::NOTHING);
+            }
             let block = key_lines::window(title, keys, area.width);
             let p = Paragraph::new(lines.clone()).wrap(Wrap { trim: false }).block(block);
             // as high as the lines need, wrapped as drawn (borders in), up
@@ -138,21 +142,17 @@ impl TerminalApp {
             let narrow = detail.width() + a.name.width() + 5 > w;
             let value = Span::raw(if narrow { usage.map_or_else(|| "Unmeasured".into(), MemberUsage::compact) } else { detail.clone() });
             let route = self.spend_member_value(a);
-            let left = if self.uses_api(a) {
+            let mut left = if self.uses_api(a) {
                 format!("{mark}@{} · {}", a.name, spend_context(a))
             } else {
                 format!("{mark}@{} · {} · {route}", a.name, spend_context(a))
             };
-            let mut room = w.saturating_sub(value.width() + 1);
-            let mut cut = left.len();
-            for (n, ch) in left.char_indices() {
-                let Some(rest) = room.checked_sub(ch.width().unwrap_or(0)) else {
-                    cut = n;
-                    break;
-                };
-                room = rest;
+            let room = w.saturating_sub(value.width() + 1);
+            if left.width() > room {
+                left = cut(&left, room.saturating_sub(1));
             }
-            lines.push(Line::from(vec![Span::styled(left[..cut].to_owned(), bold), Span::raw(" ".repeat(room + 1)), value]));
+            let gap = room.saturating_sub(left.width()) + 1;
+            lines.push(Line::from(vec![Span::styled(left, bold), Span::raw(" ".repeat(gap)), value]));
             spend_hits.push(has_tokens.then_some(tsp::Msg::SpendDetail(i)));
             let estimate = self.uses_api(a).then(|| format!("OpenAI API estimate · {route}"));
             for text in [narrow.then_some(detail), estimate].into_iter().flatten() {
@@ -345,10 +345,6 @@ impl TerminalApp {
             lines.push(Line::from(head));
             lines.push(Line::styled(format!("    {}", cut(&row.first, area.width.saturating_sub(8) as usize)), dim));
         }
-        if lines.is_empty() {
-            lines.push(Line::raw("Nothing for you yet"));
-            lines.push(Line::styled("Posts that mention you show here.", dim));
-        }
     }
 
     fn conversation_panel_lines(&self, i: usize, area: Rect, board: &str, lines: &mut Vec<Line<'_>>) {
@@ -422,9 +418,6 @@ impl TerminalApp {
             ]));
             lines.push(Line::raw(format!("  {question}")));
             lines.push(Line::raw(""));
-        }
-        if lines.is_empty() {
-            lines.push(Line::raw("no open tasks"));
         }
         key_lines::tasks(board.lines().filter_map(board_item).any(|(_, _, title)| task_wait_question(title).is_some()))
     }

@@ -257,7 +257,12 @@ impl App {
             let members: Vec<usize> = (0..self.agents.len()).filter(|&i| !self.agents[i].removed).collect();
             let picked = members.iter().position(|&i| Some(&self.agents[i].name) == self.crew.as_ref()).unwrap_or(0);
             let Some(&i) = members.get(picked) else {
-                self.panel = None;
+                match k.code {
+                    KeyCode::Char('t') if ctrl => self.panel = Some((Panel::Tasks, 0)),
+                    KeyCode::Char('o') if ctrl => self.panel = None,
+                    KeyCode::Esc | KeyCode::Char('q') => self.panel = None,
+                    _ => {}
+                }
                 return true;
             };
             let efforts = self.efforts_of(i);

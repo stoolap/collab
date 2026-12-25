@@ -216,7 +216,7 @@ function TasksPanel({ node, attrs, emit, canAct, children }: NodeView) {
     })}</nav>}
     <div ref={scroll} className="cb-tasks-scroll">
       {selected === undefined ? <>
-        {!active.length && !polls.length && <p>no open tasks</p>}
+        {!active.length && !polls.length && <p>No open tasks</p>}
         {(needy.length > 0 || planChildren.length > 0) && <section><h3>Needs you</h3>{needy.map(item => renderRow(item))}{planChildren}</section>}
         {ordered.length > 0 && <section><h3>In progress</h3>{ordered.map(item => renderRow(item, item.parent != null))}</section>}
         {polls.length > 0 && <section><h3>Polls</h3>{polls.map(poll => <div className="cb-task-poll" key={text(poll.id)}><span>poll {text(poll.id)}</span> {text(poll.question)}<small>{text(poll.voted)} voted</small></div>)}</section>}

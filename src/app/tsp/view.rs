@@ -647,7 +647,7 @@ impl App {
                 );
                 rows.extend(self.plan_approval(board));
                 if rows.is_empty() {
-                    rows.push(ui::text("no open tasks").key("none").into());
+                    rows.push(ui::text(crate::app::empty::TASKS).key("none").into());
                 }
                 layer.push(sheet("board", "Tasks", rows));
             }
@@ -840,7 +840,7 @@ impl App {
                     })
                     .collect();
                 let body: Node<Msg> = if mine.is_empty() {
-                    let empty = ui::empty("Nothing for you yet").key("none").prop("icon", "inbox");
+                    let empty = ui::empty(crate::app::empty::MESSAGES).key("none").prop("icon", "inbox");
                     if web { empty.into() } else { empty.text("Posts that mention you show here.").into() }
                 } else {
                     let list = ui::list().key("posts").selected(picked).children(mine);

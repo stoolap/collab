@@ -378,11 +378,11 @@ mod tests {
         let mut app = App::offline(&["ann"]);
         let (id, rx) = open(&mut app, single(&["Storage"]));
         draw(&app, 80, 24);
-        assert_eq!(keys_line(&app), "Enter  Choose    s  Send    ↑↓  Pick    Esc  Close");
+        assert_eq!(keys_line(&app), "Enter  Choose    s  Send    ↑↓  Pick    Esc  Dismiss");
         press(&mut app, KeyCode::Down);
         press(&mut app, KeyCode::Enter);
         assert_eq!(app.question_drafts.drafts[&id].answers[0].selected, [1]);
-        assert_eq!(keys_line(&app), "Enter  Send    ↑↓  Pick    Esc  Close");
+        assert_eq!(keys_line(&app), "Enter  Send    ↑↓  Pick    Esc  Dismiss");
         assert!(rx.try_recv().is_err());
         // Enter on the chosen row never takes it back: it sends
         press(&mut app, KeyCode::Enter);
@@ -395,13 +395,13 @@ mod tests {
         let mut app = App::offline(&["ann"]);
         let (id, rx) = open(&mut app, single(&["First", "Second", "Third"]));
         draw(&app, 80, 24);
-        assert_eq!(keys_line(&app), "Enter  Choose    s  Send    ←→  Question    ↑↓  Pick    Esc  Close");
+        assert_eq!(keys_line(&app), "Enter  Choose    s  Send    ←→  Question    ↑↓  Pick    Esc  Dismiss");
         // answer the second first; Enter on the first then skips it
         press(&mut app, KeyCode::Right);
         press(&mut app, KeyCode::Enter);
         press(&mut app, KeyCode::Left);
         press(&mut app, KeyCode::Enter);
-        assert_eq!(keys_line(&app), "Enter  Next question    s  Send    ←→  Question    ↑↓  Pick    Esc  Close");
+        assert_eq!(keys_line(&app), "Enter  Next question    s  Send    ←→  Question    ↑↓  Pick    Esc  Dismiss");
         press(&mut app, KeyCode::Enter);
         assert_eq!(app.question_drafts.drafts[&id].page, 2);
         press(&mut app, KeyCode::Enter);
@@ -418,7 +418,7 @@ mod tests {
         let mut app = App::offline(&["ann"]);
         let (id, rx) = card(&mut app);
         press(&mut app, KeyCode::Right);
-        assert_eq!(keys_line(&app), "Enter  Choose    s  Send    ←→  Question    ↑↓  Pick    Esc  Close");
+        assert_eq!(keys_line(&app), "Enter  Choose    s  Send    ←→  Question    ↑↓  Pick    Esc  Dismiss");
         for _ in 0..3 {
             press(&mut app, KeyCode::Enter);
         }
@@ -435,7 +435,7 @@ mod tests {
         let (id, rx) = open(&mut app, single(&["First", "Second"]));
         draw(&app, 80, 24);
         press(&mut app, KeyCode::Up);
-        assert_eq!(keys_line(&app), "Enter  Write answer    s  Send    ←→  Question    ↑↓  Pick    Esc  Close");
+        assert_eq!(keys_line(&app), "Enter  Write answer    s  Send    ←→  Question    ↑↓  Pick    Esc  Dismiss");
         press(&mut app, KeyCode::Enter);
         app.handle(Ev::Paste("Both".into()));
         press(&mut app, KeyCode::Enter);
@@ -446,7 +446,7 @@ mod tests {
         press(&mut app, KeyCode::Right);
         press(&mut app, KeyCode::Enter);
         // the first has its answer in Other, so the next Enter sends
-        assert_eq!(keys_line(&app), "Enter  Send    ←→  Question    ↑↓  Pick    Esc  Close");
+        assert_eq!(keys_line(&app), "Enter  Send    ←→  Question    ↑↓  Pick    Esc  Dismiss");
         press(&mut app, KeyCode::Enter);
         assert_eq!(rx.try_recv().unwrap().body, format!("The user answered question #{id}.\nFirst:\n- Other:\nBoth\nSecond:\n- Text files"));
     }
@@ -506,10 +506,10 @@ mod tests {
         let mut app = App::offline(&["ann", "bob"]);
         open(&mut app, single(&["First", "Second"]));
         open_by(&mut app, "bob", single(&["Next card"]));
-        assert_eq!(keys_line(&app), "Enter  Choose    s  Send    ←→  Question    Tab  Card    ↑↓  Pick    Esc  Close");
+        assert_eq!(keys_line(&app), "Enter  Choose    s  Send    ←→  Question    Tab  Card    ↑↓  Pick    Esc  Dismiss");
         for (w, keys) in [
-            (100, "└ Enter  Choose    s  Send    ←→  Question    Tab  Card    Esc  Close ─"),
-            (60, "└ Enter  Choose    s  Send    ←→  Question    Esc  Close ─"),
+            (100, "└ Enter  Choose    s  Send    ←→  Question    Tab  Card    Esc  Dismiss ─"),
+            (60, "└ Enter  Choose    s  Send    ←→  Question    Esc  Dismiss ┘"),
         ] {
             let text = draw(&app, w, 24);
             assert!(text.contains(keys), "{text}");
@@ -624,7 +624,7 @@ mod tests {
         click(&mut app, |a| matches!(a, Action::Go(1)));
         for (w, h) in [(26, 18), (12, 6)] {
             let text = draw(&app, w, h);
-            assert!(["Prev", "Next", "Send", "Close"].iter().all(|label| text.contains(label)), "{text}");
+            assert!(["Prev", "Next", "Send", "Dismiss"].iter().all(|label| text.contains(label)), "{text}");
         }
         click(&mut app, |a| matches!(a, Action::Go(0)));
         draw(&app, 26, 18);

@@ -460,6 +460,19 @@ fn effort_sets_how_hard_a_member_thinks_from_a_picker() {
 }
 
 #[test]
+fn a_session_list_with_no_row_says_why() {
+    let mut app = app();
+    app.session_pick = Some(crate::app::claude_sessions::tests::made_up());
+    let text = |app: &App| app.sessions_picker(0).unwrap().to_json()["p"]["empty"].clone();
+    // with rows, the page shows its sentence only for a search with no match
+    assert_eq!(text(&app), "No session has this text");
+    app.session_pick.as_mut().unwrap().rows = Some(Vec::new());
+    assert_eq!(text(&app), "No sessions yet");
+    app.session_pick.as_mut().unwrap().rows = None;
+    assert_eq!(text(&app), "Reading…");
+}
+
+#[test]
 fn fast_mode_shows_beside_the_effort_on_the_card_and_in_the_members_window() {
     let mut app = app();
     let shown = |app: &App| (tray_card(&app.agents[0], None, "").to_json().to_string(), app.members_picker().to_json().to_string());

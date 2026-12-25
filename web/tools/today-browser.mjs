@@ -480,7 +480,7 @@ async function checkFirstRail(base, browser, corpus, shots) {
   const recording = await readFile(join(corpus, "paper-kite-rail-first.tsp"));
   const { sf, s } = firstFrame(recording);
   const doors = [
-    ["unread", "inbox", "Nothing for you yet"], ["tasks", "board", "no open tasks"],
+    ["unread", "inbox", "Nothing for you yet"], ["tasks", "board", "No open tasks"],
     ["crew", "members", "No members yet"], ["head", "branch-screen", "No branch history yet"],
     ["tape", "tape", "No task moved in this range"], ["spend", "spend", "0 active days · longest streak 0 days"], ["keys", "keys", "Help"],
   ];

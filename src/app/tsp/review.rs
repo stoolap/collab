@@ -1083,7 +1083,7 @@ impl App {
         };
         let web = self.surface.browser;
         let body: Node<Msg> = if web && rows == 0 && !searching {
-            ui::empty(if reading { "Reading changes…" } else { "No branch history yet" }).key("none").into()
+            ui::empty(if reading { "Reading changes…" } else { crate::app::empty::BRANCHES }).key("none").into()
         } else {
             let detail = ui::scroll().key(self.branch_scroll_key()).grow(1.0).child(self.branch_preview());
             ui::split()
@@ -1269,7 +1269,7 @@ impl App {
                 ui::scroll().key("patch").prop("grow", true).child(ui::diff().key("d").text(patch.clone()).path(path.clone())).into()
             }
             (None, _) => {
-                let empty = ui::empty("No change against the main checkout").key("none");
+                let empty = ui::empty(crate::app::empty::DIFF).key("none");
                 if web_task.is_some() { empty.prop("icon", "diff").into() } else { empty.into() }
             }
         };

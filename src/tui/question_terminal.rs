@@ -62,14 +62,14 @@ impl TerminalApp {
         }
         let compact = room < 14;
         let footer = if editing.is_some() {
-            [Some(("Save", Action::SaveOther)), Some(("Back", Action::BackOther)), None, None]
+            [Some(("Save", Action::SaveOther)), Some(("Cancel", Action::BackOther)), None, None]
         } else {
-            let [prev, next, send, close] = if compact { ["Prev", "Next", "Send", "Close"] } else { ["← Prev", "Next →", "Send", "Close"] };
+            let [prev, next] = if compact { ["Prev", "Next"] } else { ["← Prev", "Next →"] };
             [
                 page.checked_sub(1).map(|at| (prev, Action::Go(at))),
                 (page + 1 < card.questions.len()).then_some((next, Action::Go(page + 1))),
-                Some((send, Action::Send)),
-                Some((close, Action::Close)),
+                Some(("Send", Action::Send)),
+                Some(("Dismiss", Action::Close)),
             ]
         };
         let (mut x, mut y) = (0, 0);

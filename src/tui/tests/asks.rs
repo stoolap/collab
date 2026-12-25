@@ -976,12 +976,90 @@ fn a_long_write_s_ask_on_a_short_terminal_says_its_rows_are_cut() {
     let content = (1..=60).map(|n| format!("line {n}")).collect::<Vec<_>>().join("\n");
     let input = serde_json::json!({"file_path": "/d/check", "content": content});
     app.agent_event(0, AgentEvent::RuleAsk { request_id: "q1".into(), tool: "Write".into(), input, rule: "collab's rule: no".into() });
-    let card: Vec<String> = super::render::fit(app.ask_lines(40), 12).iter().map(|(line, _)| line.to_string()).collect();
-    assert_eq!(card.len(), 12, "{card:#?}");
+    let shown = |top| {
+        let (card, rows, end) = super::render::fit_text(app.ask_lines(40), 12, top);
+        let card: Vec<String> = card.iter().map(|(line, _)| line.to_string()).collect();
+        assert_eq!(card.len(), 12, "{card:#?}");
+        assert!(card.iter().any(|l| l.contains("Allow once")) && card.iter().any(|l| l.contains("Deny")), "{card:#?}");
+        (card, rows, end)
+    };
     // its later rows are cut, and a row says so above the answers
-    assert!(!card.iter().any(|l| l.contains("line 60")), "{card:#?}");
-    assert!(card.iter().any(|l| l.contains("more rows of it not shown")), "{card:#?}");
-    assert!(card.iter().any(|l| l.contains("Allow once")) && card.iter().any(|l| l.contains("Deny")), "{card:#?}");
+    let (card, rows, end) = shown(0);
+    assert!(!card.iter().any(|l| l.contains("line 60")) && card.contains(&format!(" … {end} more lines")), "{card:#?}");
+    let (card, ..) = shown(1);
+    assert!(card.contains(&format!(" … 1 more line above, {} below", end - 1)), "{card:#?}");
+    // no further than its last row, whatever row is asked for
+    let (card, last, _) = shown(1000);
+    assert!(card.iter().any(|l| l.contains("line 60")) && card.contains(&format!(" … {end} more lines above")), "{card:#?}");
+    assert_eq!(last, rows);
+    // where the text has no row left, the card is cut as a poll's
+    let (card, rows, end) = super::render::fit_text(app.ask_lines(40), 5, 0);
+    assert_eq!((card.len(), rows, end), (5, 0, 0));
+    assert!(card.iter().any(|l| l.0.to_string().contains("❯ 1. Allow once")), "{card:#?}");
+}
+
+#[test]
+fn a_long_ask_shows_every_answer_and_page_keys_scroll_its_text() {
+    use crate::app::decision::Decision;
+    let mut app = app();
+    for n in 0..30 {
+        app.entry("bob", Some(1), Kind::Text, format!("note {n}"), String::new());
+    }
+    let command: String = (1..=120).map(|n| format!("--option-{n:03} value{n:03} ")).collect();
+    app.agent_event(
+        0,
+        AgentEvent::Ask {
+            request_id: "long".into(),
+            tool: "Bash".into(),
+            input: serde_json::json!({ "command": command }),
+            suggestions: Value::Null,
+            why: String::new(),
+        },
+    );
+    let serial = app.ask_serial().unwrap();
+    let draw = |app: &App, h| {
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, h)).unwrap();
+        term.draw(|f| app.draw(f)).unwrap();
+        buffer_text(term.backend().buffer(), false)
+    };
+    let answers = |s: &str| ["1. Allow once", "2. Always allow, every member", "3. Deny"].iter().all(|a| s.contains(a));
+    let press = |app: &mut App, key| app.key_at(KeyEvent::from(key), Instant::now() + Duration::from_secs(1));
+    let s = draw(&app, 30);
+    assert!(command.len() > 2048 && answers(&s) && s.contains("--option-001") && !s.contains("--option-120"), "{s}");
+    assert!(s.contains("↑↓/1–3  Pick    Enter  Allow once    PgUp/PgDn  Scroll    Esc  Deny"), "{s}");
+    // ↑↓ and the digits still pick the answer
+    press(&mut app, KeyCode::Down);
+    assert!(draw(&app, 30).contains("❯ 2. Always allow"));
+    press(&mut app, KeyCode::Char('3'));
+    assert!(draw(&app, 30).contains("❯ 3. Deny"));
+    // every option is seen on the way down, and the last page is the end
+    let mut seen = String::new();
+    for _ in 0..12 {
+        seen += &draw(&app, 30);
+        press(&mut app, KeyCode::PageDown);
+        assert!(answers(&draw(&app, 30)));
+    }
+    assert!((1..=120).all(|n| seen.contains(&format!("--option-{n:03}"))), "{seen}");
+    assert!(seen.contains(" more lines above") && app.sel.is_none());
+    // with a draft too, which the keys leave as it is
+    app.input.set("wait".into());
+    press(&mut app, KeyCode::PageUp);
+    let s = draw(&app, 30);
+    assert!(s.contains("above, ") && s.contains("Always allow    PgUp/PgDn  Scroll") && app.input.text() == "wait", "{s}");
+    app.input.clear();
+    // on a terminal that shows it whole they pick in the stream, as before
+    let s = draw(&app, 60);
+    assert!(answers(&s) && s.contains("--option-120") && !s.contains("PgUp/PgDn"), "{s}");
+    press(&mut app, KeyCode::PageUp);
+    assert!(app.sel.is_some() && app.asks.len() == 1);
+    // nor do they scroll once the ask is answered
+    app.sel = None;
+    draw(&app, 30);
+    assert!(app.decision_is_ready(Decision::Ask(serial), Instant::now() + Duration::from_secs(1)));
+    press(&mut app, KeyCode::Esc);
+    assert!(app.asks.is_empty());
+    press(&mut app, KeyCode::PageUp);
+    assert!(app.sel.is_some());
 }
 
 #[test]

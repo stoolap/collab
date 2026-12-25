@@ -24,7 +24,7 @@ impl TerminalApp {
     /// tabs, its question, each option numbered and written whole, ❯ on
     /// the one ↑↓ moved to, and its keys; each row with the option it is
     /// of, for its click. None of these, picked, has its why written in it.
-    pub(super) fn ballot_lines(&self, width: u16) -> Vec<(Line<'static>, Option<usize>)> {
+    pub(super) fn ballot_lines(&self, width: u16) -> Vec<CardLine> {
         let Some((id, voted, question, mut options, tabs)) = self.ballot() else { return Vec::new() };
         let dim = Style::default().fg(Color::DarkGray);
         let at = if self.poll_at.0 == id { self.poll_at.1.min(options.len() - 1) } else { 0 };
@@ -69,24 +69,13 @@ impl TerminalApp {
     /// who asks, its call, the answers numbered with ❯ on
     /// the one ↑↓ moved to, and its keys; each row with the answer it is
     /// of (from 1), for its click. With something written, Ctrl's keys.
-    pub(crate) fn ask_lines(&self, width: u16) -> Vec<(Line<'static>, Option<usize>)> {
+    pub(crate) fn ask_lines(&self, width: u16) -> Vec<CardLine> {
         let Some(&ix) = self.asks.front() else { return Vec::new() };
         let e = &self.entries[ix];
         let more = if self.asks.len() > 1 { format!(" (+{} more)", self.asks.len() - 1) } else { String::new() };
         let head = Line::from(vec![Span::raw(" "), Span::styled(format!(" @{} asks{more} ", e.who), Style::default().fg(Color::Black).bg(Color::Magenta))]);
-        let at = if self.navigation.ask_at.0 == e.serial { self.navigation.ask_at.1 } else { 0 };
         let answers = self.answers();
-        let once_only = answers.len() < ANSWERS.len();
-        let focus = if self.panel.is_some() || self.searching.is_some() {
-            Focus::Window
-        } else if self.input.is_empty() {
-            Focus::Card
-        } else {
-            Focus::Draft
-        };
-        // a draft's Ctrl keys answer the card, so it needs no note
-        let note = if focus == Focus::Draft { "" } else { focus.note() };
-        let keys = key_lines::card(&key_lines::ask(focus, once_only, (answers[at].1, answers[at].2)), note, width);
+        let (at, keys) = (self.answer_at(e.serial), self.ask_keys(e.serial, false, width));
         let text = if e.detail.starts_with(&format!("{}\n\n", e.text)) { &e.detail } else { &e.text };
         let labels: Vec<&str> = answers.iter().map(|a| a.0).collect();
         if e.ask.as_ref().is_some_and(|a| a.group_commands) {
@@ -101,15 +90,36 @@ impl TerminalApp {
         }
         picker(head, text, &labels, at, keys, width)
     }
+
+    /// The answer ❯ is on.
+    fn answer_at(&self, serial: u64) -> usize {
+        if self.navigation.ask_at.0 == serial { self.navigation.ask_at.1 } else { 0 }
+    }
+
+    /// The ask's key line; `scrolls`: its text has more rows than show.
+    fn ask_keys(&self, serial: u64, scrolls: bool, width: u16) -> Line<'static> {
+        let focus = if self.panel.is_some() || self.searching.is_some() {
+            Focus::Window
+        } else if self.input.is_empty() {
+            Focus::Card
+        } else {
+            Focus::Draft
+        };
+        // a draft's Ctrl keys answer the card, so it needs no note
+        let note = if focus == Focus::Draft { "" } else { focus.note() };
+        let answers = self.answers();
+        let (_, allow, always) = answers[self.answer_at(serial)];
+        key_lines::card(&key_lines::ask(focus, answers.len() < ANSWERS.len(), (allow, always), scrolls), note, width)
+    }
 }
 
 impl TerminalApp {
-    /// The poll card (ballot_lines), each option's rows a click voting it
-    /// (a Mac's Option is no Alt in most terminals), each tab
+    /// The poll card's `lines` (ballot_lines), each option's rows a click
+    /// voting it (a Mac's Option is no Alt in most terminals), each tab
     /// a click going to its poll; the cursor after a why being written.
-    fn draw_ballot(&self, f: &mut Frame, area: Rect) -> Option<Decision> {
+    fn draw_ballot(&self, f: &mut Frame, area: Rect, lines: Vec<CardLine>) -> Option<Decision> {
         let (id, ..) = self.ballot()?;
-        let lines = fit(self.ballot_lines(area.width), area.height as usize);
+        let lines = fit(lines, area.height as usize);
         let mut x = area.x;
         // the head's row: the second, or the first once fit took the rule
         let head = usize::from(!lines.first().is_some_and(|l| l.0.spans.iter().any(|s| s.content.starts_with(" ☐ poll "))));
@@ -137,17 +147,25 @@ impl TerminalApp {
         shown
     }
 
-    /// The oldest permission ask (ask_lines), each answer's rows a click
-    /// answering with it; the poll under it (behind the ask it was never
-    /// seen).
-    pub(super) fn draw_ask(&self, f: &mut Frame, area: Rect) -> Option<Decision> {
-        let Some(&ix) = self.asks.front() else { return self.draw_ballot(f, area) };
-        let lines = fit(self.ask_lines(area.width), area.height as usize);
+    /// The oldest permission ask's `lines` (ask_lines), each answer's rows a
+    /// click answering with it; the poll's `ballot` under it (behind the ask
+    /// it was never seen).
+    pub(super) fn draw_ask(&self, f: &mut Frame, area: Rect, lines: Vec<CardLine>, ballot: Vec<CardLine>) -> Option<Decision> {
+        let Some(&ix) = self.asks.front() else { return self.draw_ballot(f, area, ballot) };
+        let serial = self.entries[ix].serial;
+        let was = self.navigation.ask_text.get();
+        let top = if was.ask == serial { was.top } else { 0 };
+        let (mut lines, rows, end) = fit_text(lines, area.height as usize, top);
+        self.navigation.ask_text.set(AskText { ask: serial, top: top.min(end), end, rows });
+        if end > 0
+            && let Some(keys) = lines.last_mut()
+        {
+            keys.0 = self.ask_keys(serial, true, area.width);
+        }
         let [area, poll] = Layout::vertical([Constraint::Length(lines.len() as u16), Constraint::Min(0)]).areas(area);
-        self.draw_ballot(f, poll);
+        self.draw_ballot(f, poll, ballot);
         let mut rows = Vec::new();
         let mut shown = None;
-        let serial = self.entries[ix].serial;
         for (y, (line, n)) in lines.into_iter().enumerate() {
             if let Some((_, allow, always)) = n.filter(|_| (y as u16) < area.height).map(|n| self.answers()[n - 1]) {
                 shown = Some(Decision::Ask(serial));
@@ -169,6 +187,9 @@ impl TerminalApp {
         let notes = id.map_or(0, |id| self.notes.iter().filter(|x| x.task == id).count());
         let title = format!("{head} · {} file{}{}", files.len(), if files.len() == 1 { "" } else { "s" }, with_notes(notes));
         let noting = id.is_some() && self.noting.is_some();
+        if files.is_empty() && !noting {
+            return self.draw_empty(f, area, &title, empty::DIFF, key_lines::no_diff(id.is_some()));
+        }
         let block = window(&title, key_lines::diff(id.is_some(), noting), area.width);
         f.render_widget(Clear, area);
         let inner = block.inner(area);
@@ -204,9 +225,7 @@ impl TerminalApp {
         self.paint_panel(f, left, names, Some(Block::default().borders(Borders::RIGHT).border_style(dim)), 0, false);
         // a click on a file shows it, as ←→ do
         self.hit_rows(left, skip, 1, (0..files.len()).map(|n| Some(tsp::Msg::DiffFile(n))));
-        let Some((path, patch, _)) = files.get(*pick) else {
-            return self.paint_panel(f, right, Line::styled(" No change against the main checkout", dim), None, 0, false);
-        };
+        let Some((path, patch, _)) = files.get(*pick) else { return };
         // the picked file's lines, each its number; a task's picked one marked
         let mut lines = Vec::new();
         let mut at = 0;
@@ -466,13 +485,16 @@ impl TerminalApp {
         let dim = Style::default().fg(Color::DarkGray);
         let head = self.log.as_ref().map_or(self.head.as_str(), |l| l.2.as_str());
         let ready = self.branch_pick.strip_prefix("m:").is_some_and(|n| self.hub.ready().iter().any(|(r, _)| r == n));
+        let rows = self.branch_rows();
+        if rows.iter().all(|(id, _)| id.is_none()) {
+            return self.draw_empty(f, area, head, if self.branch_reading() { "Reading changes…" } else { empty::BRANCHES }, key_lines::NOTHING);
+        }
         let reading = if self.branch_reading() { " · Reading changes…" } else { "" };
         let block = window(&format!("{head}{reading}"), key_lines::branch(ready), area.width);
         f.render_widget(Clear, area);
         let inner = block.inner(area);
         f.render_widget(block, area);
         let [left, right] = Layout::horizontal([Constraint::Percentage(42), Constraint::Percentage(58)]).areas(inner);
-        let rows = self.branch_rows();
         let at = rows.iter().position(|(id, _)| id.as_deref() == Some(self.branch_pick.as_str())).unwrap_or(0);
         // a row wider than its column cuts its longest part, the title,
         // with "…", so who and when stay on it (the border takes a cell)
@@ -480,10 +502,7 @@ impl TerminalApp {
         let fit = |mut l: Line<'static>| {
             let over = l.width().saturating_sub(room);
             if let Some(s) = l.spans.iter_mut().max_by_key(|s| s.width()).filter(|_| over > 0) {
-                // by cells, so a wide character counts its two
-                let mut keep = s.width().saturating_sub(over + 1);
-                let head: String = s.content.chars().take_while(|c| keep.checked_sub(c.width().unwrap_or(0)).map(|k| keep = k).is_some()).collect();
-                s.content = format!("{head}…").into();
+                s.content = cut(&s.content, s.width().saturating_sub(over + 1)).into();
             }
             l
         };
@@ -871,7 +890,7 @@ impl TerminalApp {
         let dim = Style::default().fg(Color::DarkGray);
         let members: Vec<(usize, &Agent)> = self.agents.iter().enumerate().filter(|(_, a)| !a.removed).collect();
         let picked = members.iter().position(|(_, a)| Some(&a.name) == self.crew.as_ref()).unwrap_or(0);
-        let Some(&(i, a)) = members.get(picked) else { return };
+        let Some(&(i, a)) = members.get(picked) else { return self.draw_empty(f, area, "Members", empty::MEMBERS, key_lines::NOTHING) };
         let model = a.model.as_deref().unwrap_or("default");
         let effort = a.effort.as_deref().unwrap_or("default");
         let speed = a.speed.map_or(String::new(), |s| format!(" · {}", s.name()));
@@ -1077,6 +1096,9 @@ impl TerminalApp {
                 (format!(" Rewind @{} ", a.name), sub, rows)
             }
         };
+        if rows.is_empty() {
+            return self.draw_empty(f, area, &title, empty::REWIND, key_lines::NOTHING);
+        }
         let ask = matches!(open, Panel::Rewind(_)) && self.rewind_ask.is_some();
         let keys = match open {
             _ if ask => key_lines::REWIND_ASK,
@@ -1097,9 +1119,6 @@ impl TerminalApp {
             }
             _ => (body, None),
         };
-        if rows.is_empty() {
-            return self.paint_panel(f, list, Line::styled("no message to go back to", dim), None, 0, false);
-        }
         let rows: Vec<Line> = rows.into_iter().enumerate().map(|(n, l)| if n == at { l.patch_style(Modifier::REVERSED) } else { l }).collect();
         let top = at.saturating_sub(list.height.saturating_sub(1) as usize);
         let border = if preview.is_some() { Borders::RIGHT } else { Borders::NONE };
@@ -1116,6 +1135,11 @@ impl TerminalApp {
     /// changed, the start of its id and its title. `at` is the row picked.
     pub(super) fn draw_sessions(&self, f: &mut Frame, area: Rect, at: usize) {
         let Some(pick) = &self.session_pick else { return };
+        let rows = pick.rows.as_deref().unwrap_or_default();
+        if rows.is_empty() {
+            let text = if pick.rows.is_none() { pick.subtitle() } else { empty::SESSIONS };
+            return self.draw_empty(f, area, &pick.title(), text, key_lines::NOTHING);
+        }
         let dim = Style::default().fg(Color::DarkGray);
         let block = window(&pick.title(), key_lines::SESSIONS, area.width);
         f.render_widget(Clear, area);
@@ -1123,7 +1147,6 @@ impl TerminalApp {
         f.render_widget(block, area);
         let [sub, _, list] = Layout::vertical([Constraint::Length(1), Constraint::Length(1), Constraint::Min(1)]).areas(inner);
         self.paint_panel(f, sub, Line::styled(pick.subtitle(), dim), None, 0, false);
-        let rows = pick.rows.as_deref().unwrap_or_default();
         let width = usize::from(list.width).saturating_sub(20);
         let lines: Vec<Line> = rows
             .iter()
@@ -1146,14 +1169,15 @@ impl TerminalApp {
     /// commands, each followed by the code blocks, links and shas in it;
     /// the picked one whole at the right, `scroll` lines down.
     pub(super) fn draw_copy(&self, f: &mut Frame, area: Rect, scroll: u16) {
+        let rows = self.copy_rows();
+        let at = rows.iter().position(|r| r.0 == self.copy_pick).unwrap_or(0);
+        let Some((.., text)) = rows.get(at) else { return self.draw_empty(f, area, "Copy", empty::COPY, key_lines::NOTHING) };
         let dim = Style::default().fg(Color::DarkGray);
         let block = window("Copy", key_lines::COPY, area.width);
         f.render_widget(Clear, area);
         let inner = block.inner(area);
         f.render_widget(block, area);
         let [left, right] = Layout::horizontal([Constraint::Percentage(45), Constraint::Percentage(55)]).areas(inner);
-        let rows = self.copy_rows();
-        let at = rows.iter().position(|r| r.0 == self.copy_pick).unwrap_or(0);
         let w = left.width.saturating_sub(5) as usize;
         let lines: Vec<Line> = rows
             .iter()
@@ -1176,30 +1200,26 @@ impl TerminalApp {
         // a click picks a row, as ↑↓ do
         self.hit_rows(left, top, 1, rows.iter().map(|r| Some(tsp::Msg::CopyPick(r.0.clone()))));
         let right = right.inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 });
-        let (text, wrap): (Text<'_>, _) = match rows.get(at) {
-            Some((.., text)) => (Text::from(text.as_str()), true),
-            None => (Text::from(Line::styled("nothing to copy yet", dim)), false),
-        };
-        let preview = Paragraph::new(text.clone());
-        let preview = if wrap { preview.wrap(Wrap { trim: false }) } else { preview };
+        let preview = Paragraph::new(text.as_str()).wrap(Wrap { trim: false });
         // PgDn and the wheel scroll it as far as its last line
         let end = preview.line_count(right.width).saturating_sub(right.height as usize).min(u16::MAX as usize) as u16;
         self.panel_end.set(end);
-        self.paint_panel(f, right, text, None, scroll.min(end), wrap);
+        self.paint_panel(f, right, text.as_str(), None, scroll.min(end), true);
     }
 
     /// The Context picker, as tern's: the members, each with how full its
     /// context is and whether its /context was asked; the picked one's last
     /// table, brought to now, a row and a bar a category.
     pub(super) fn draw_context(&self, f: &mut Frame, area: Rect) {
+        let members: Vec<&Agent> = self.agents.iter().filter(|a| !a.removed).collect();
+        let picked = members.iter().position(|a| a.name == self.context_pick).unwrap_or(0);
+        let Some(a) = members.get(picked) else { return self.draw_empty(f, area, "Context", empty::MEMBERS, key_lines::NOTHING) };
         let dim = Style::default().fg(Color::DarkGray);
         let block = window("Context", key_lines::CONTEXT, area.width);
         f.render_widget(Clear, area);
         let inner = block.inner(area);
         f.render_widget(block, area);
         let [left, right] = Layout::horizontal([Constraint::Percentage(34), Constraint::Percentage(66)]).areas(inner);
-        let members: Vec<&Agent> = self.agents.iter().filter(|a| !a.removed).collect();
-        let picked = members.iter().position(|a| a.name == self.context_pick).unwrap_or(0);
         let rows: Vec<Line> = members
             .iter()
             .enumerate()
@@ -1216,14 +1236,14 @@ impl TerminalApp {
             })
             .collect();
         self.paint_panel(f, left, rows, Some(Block::default().borders(Borders::RIGHT).border_style(dim)), 0, false);
-        let Some(a) = members.get(picked) else { return };
         // an OpenAI member's: its last request's tokens
         let requested = requested(a, self.route(a));
         let total_only = a.harness.features().context_total_only.is_some();
         let saved = self.usages.get(&a.name).filter(|_| !total_only).or(requested.as_ref());
+        let right = right.inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 });
         let mut lines = Vec::new();
         if let Some(w) = context_wait(a, saved.is_some()) {
-            lines.push(Line::styled(w, dim));
+            lines.extend(wrap(&w, right.width.into()).into_iter().map(|row| Line::styled(row, dim)));
             lines.push(Line::raw(""));
         }
         if let Some(u) = saved.map(|u| live(u, a.context)) {
@@ -1251,11 +1271,6 @@ impl TerminalApp {
                 ]));
             }
         }
-        let paragraph = Paragraph::new(lines.clone());
-        let paragraph = if total_only { paragraph.wrap(ratatui::widgets::Wrap { trim: true }) } else { paragraph };
-        let area = right.inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 });
-        f.render_widget(paragraph, area);
-        let displayed = selection::Displayed::paragraph(&lines, 0, area, f.buffer_mut(), total_only.then_some(Wrap { trim: true }));
-        self.layout.overlay_selection.borrow_mut().next().record(f, area, displayed);
+        self.paint_panel(f, right, lines, None, 0, false);
     }
 }

@@ -1033,6 +1033,21 @@ pub(crate) struct Navigation {
     pub(crate) poll_why: Option<(i64, String)>,
     /// Permission request serial and selected answer.
     pub(crate) ask_at: (u64, usize),
+    /// The permission ask's text, where the terminal could not show it whole.
+    pub(crate) ask_text: std::cell::Cell<AskText>,
+}
+
+/// A permission ask's text as the terminal last drew it.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct AskText {
+    /// The request's serial.
+    pub(crate) ask: u64,
+    /// The first row shown, and the last one that can be first: 0 where
+    /// the text fits.
+    pub(crate) top: usize,
+    pub(crate) end: usize,
+    /// How many rows show.
+    pub(crate) rows: usize,
 }
 
 const MAX_ENTRIES: usize = 20_000;

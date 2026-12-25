@@ -120,6 +120,8 @@ const PAGE: Key = ("PgUp/PgDn", "Scroll");
 const FILE: Key = ("←→", "File");
 const NOTE: Key = ("Enter", "Add note");
 
+/// Nothing to pick or scroll: a list with no row, or a text that fits.
+pub(super) const NOTHING: Keys = &[CLOSE];
 pub(super) const SCROLLS: Keys = &[SCROLL, CLOSE];
 pub(super) const SHEET: Keys = &[("↑↓/PgUp/PgDn", "Scroll"), CLOSE];
 pub(super) const USAGE: Keys = &[SCROLL, ("←→", "Show details"), ("Enter", "Hide details"), ("Click", "Filter chart"), CLOSE];
@@ -133,6 +135,7 @@ pub(super) const COPY: Keys = &[PICK, ("Enter", "Copy"), PAGE, CLOSE];
 pub(super) const CONTEXT: Keys = &[PICK, ("Enter", "Ask again"), CLOSE];
 pub(super) const INBOX: Keys = &[PICK, ("Enter", "Open"), CLOSE];
 pub(super) const PLAN_CANCEL: Keys = &[("Enter", "Cancel plan"), ("Esc", "Keep plan")];
+pub(super) const CLOSE_QUESTION: Keys = &[("Ctrl+D", "Close Collab"), CANCEL];
 
 const ADD_NOTE: Keys = &[NOTE, CANCEL];
 
@@ -161,6 +164,11 @@ pub(super) fn member_command(action: Action) -> Keys {
         Action::Compact => &[PICK, ("Enter", "Compact"), CLOSE],
         Action::Rewind => &[PICK, ("Enter", "Open messages"), CLOSE],
     }
+}
+
+/// Of a change with no file, the task's verdict is all there is to give.
+pub(super) fn no_diff(task: bool) -> Keys {
+    if task { &[("a", "Approve"), ("b", "Send back"), CLOSE] } else { NOTHING }
 }
 
 pub(super) fn diff(task: bool, noting: bool) -> Keys {
@@ -215,20 +223,24 @@ impl Focus {
 }
 
 /// A permission ask's keys, with ❯ on `answer`: whether it allows, and
-/// whether always.
-pub(super) fn ask(focus: Focus, once_only: bool, (allow, always): (bool, bool)) -> Vec<Key<'static>> {
+/// whether always. `scrolls`: its text has more rows than show.
+pub(super) fn ask(focus: Focus, once_only: bool, (allow, always): (bool, bool), scrolls: bool) -> Vec<Key<'static>> {
     const DENY: Key = (deny_shortcut!("", ""), "Deny");
     let label = match (allow, always) {
         (false, _) => "Deny",
         (true, false) => "Allow once",
         (true, true) => "Always allow",
     };
-    match focus {
-        Focus::Window | Focus::Ask => vec![("Click", "Answer")],
+    let mut keys = match focus {
+        Focus::Window | Focus::Ask => return vec![("Click", "Answer")],
         Focus::Draft if once_only => vec![("Ctrl+Y", "Allow once"), DENY],
         Focus::Draft => vec![("Ctrl+Y", "Allow once"), ("Ctrl+A", "Always allow"), DENY],
         Focus::Card => vec![(if once_only { "↑↓/1–2" } else { "↑↓/1–3" }, "Pick"), ("Enter", label), ("Esc", "Deny")],
+    };
+    if scrolls {
+        keys.insert(keys.len() - 1, PAGE);
     }
+    keys
 }
 
 pub(super) const POLL_WHY: Keys = &[("Enter", "Vote"), BACK];
@@ -247,7 +259,7 @@ pub(super) fn poll(focus: Focus, options: usize, polls: usize) -> Vec<Key<'stati
     keys
 }
 
-pub(super) const QUESTION_OTHER: Keys = &[("Enter", "Save"), BACK];
+pub(super) const QUESTION_OTHER: Keys = &[("Enter", "Save"), CANCEL];
 
 /// The rarer keys come last, so a narrow card drops those.
 pub(crate) fn question(enter: Enter, questions: usize, cards: usize, scrolls: bool) -> Vec<Key<'static>> {
@@ -272,7 +284,8 @@ pub(crate) fn question(enter: Enter, questions: usize, cards: usize, scrolls: bo
     if scrolls {
         keys.push(("PgDn", "Scroll"));
     }
-    keys.push(CLOSE);
+    // a final answer: the question does not come back
+    keys.push(("Esc", "Dismiss"));
     keys
 }
 

@@ -209,7 +209,7 @@ fn enter_opens_an_edit_numbered_in_its_box() {
     app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     let s = text(&app);
     assert!(app.detail == Some((w, 0)) && s.contains(" 1 + let x1 = 1;") && s.contains("15 + let x15 = 15;"), "{s}");
-    assert!(s.contains("· Write /x/a.rs ─") && s.contains("└ ↑↓  Scroll    Esc  Close ─") && !s.contains("@@"), "{s}");
+    assert!(s.contains("· Write /x/a.rs ─") && s.contains("└ Esc  Close ─") && !s.contains("@@"), "{s}");
     // the wheel is the box's, the selection behind stays; it all
     // fits, so it does not scroll
     app.handle(Ev::Scroll(1));

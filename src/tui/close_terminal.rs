@@ -11,19 +11,14 @@ impl App {
             return;
         }
         let summary = self.close_summary();
-        let mut lines = vec![
-            Line::styled(QUESTION, Style::default().add_modifier(Modifier::BOLD)),
-            Line::styled(summary.working_line(), Style::default().add_modifier(Modifier::DIM)),
-            Line::default(),
-        ];
+        let mut lines = vec![Line::styled(summary.working_line(), Style::default().add_modifier(Modifier::DIM)), Line::default()];
         lines.extend(summary.usage.into_iter().map(Line::from));
-        lines.extend([Line::default(), key_hints(&[("Ctrl+D", "Close Collab"), ("Esc", "Cancel")])]);
         let body = Paragraph::new(lines).wrap(Wrap { trim: false });
         let height = available.height.min(body.line_count(available.width - 2) as u16 + 2);
         let area = Rect { y: available.y + (available.height - height) / 2, height, ..available };
         // The whole rows: a cut time or diff mark beside the frame says nothing.
         f.render_widget(Clear, Rect { x: f.area().x, width: f.area().width, ..area });
-        f.render_widget(body.block(Block::default().borders(Borders::ALL)), area);
+        f.render_widget(body.block(key_lines::window(QUESTION, key_lines::CLOSE_QUESTION, area.width)), area);
     }
 }
 

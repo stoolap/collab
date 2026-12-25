@@ -50,6 +50,7 @@ pub(crate) mod nocommit_terminal;
 mod panels;
 mod project_check_terminal;
 mod question_terminal;
+mod record;
 pub(crate) mod render;
 pub(crate) mod selection;
 pub(crate) mod setup_terminal;

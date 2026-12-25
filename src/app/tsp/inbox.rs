@@ -602,15 +602,16 @@ impl App {
                 item
             })
             .collect();
-        let preview: Node<Msg> = match picked {
+        let picker = match picked {
             // tern copies a click on it itself, with no OSC 52 permission
-            Some((_, _, _, text)) => Node::from(ui::code(text.clone()).key("text")).prop("actions", serde_json::json!({"click": "copy", "dblclick": "copy"})),
-            None => ui::empty("nothing to copy yet").key("none").into(),
+            Some((_, _, _, text)) => ui::picker()
+                .preview(ui::PickerPreview::Side)
+                .child(Node::from(ui::code(text.clone()).key("text")).prop("actions", serde_json::json!({"click": "copy", "dblclick": "copy"}))),
+            None => ui::picker().preview(ui::PickerPreview::None).empty(crate::app::empty::COPY),
         };
-        ui::picker()
+        picker
             .key("copy")
             .size(ui::PickerSize::Lg)
-            .preview(ui::PickerPreview::Side)
             .title("Copy".to_owned())
             .subtitle("Click the preview to copy it".to_owned())
             .icon("copy")
@@ -620,7 +621,6 @@ impl App {
             .on_select(|id| Msg::CopyPick(id.to_owned()))
             .on_activate(|id| Msg::Copy(id.to_owned()))
             .on_action("close", Msg::ClosePanel)
-            .child(preview)
             .into()
     }
 
