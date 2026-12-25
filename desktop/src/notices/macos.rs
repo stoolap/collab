@@ -165,7 +165,7 @@ fn request_permission(app: &AppHandle, native: &UNUserNotificationCenter) {
 
 fn show(app: &AppHandle, native: &UNUserNotificationCenter, notices: Vec<Notice>) {
     for notice in notices {
-        if !Notifications::is_update(app, notice.id) && !Notifications::window(app, notice.id).is_some_and(|window| !crate::tabs::in_front(&window)) {
+        if !Notifications::is_own(app, notice.id) && !Notifications::window(app, notice.id).is_some_and(|window| !crate::tabs::in_front(&window)) {
             continue;
         }
         let content = UNMutableNotificationContent::new();

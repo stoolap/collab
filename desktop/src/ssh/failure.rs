@@ -30,8 +30,10 @@ pub enum Failure {
     Answer,
     /// What the host's collab says.
     Refused(String),
+    /// The same: another relay has the port in the container.
+    PortInUse(String),
     Lost,
-    /// ssh's last line.
+    /// The last line of ssh, or of `exec`.
     Ssh(String),
     Local(String),
 }
@@ -40,6 +42,10 @@ impl From<io::Error> for Failure {
     fn from(error: io::Error) -> Self {
         Self::Local(error.to_string())
     }
+}
+
+fn last_line(said: &str) -> String {
+    said.lines().map(|line| plain(line, DETAIL)).rfind(|line| !line.is_empty()).unwrap_or_default()
 }
 
 impl Failure {
@@ -69,7 +75,12 @@ impl Failure {
         if let Some((_, failure)) = texts.into_iter().find(|(text, _)| said.contains(text)) {
             return failure;
         }
-        Self::Ssh(said.lines().map(|line| plain(line, DETAIL)).rfind(|line| !line.is_empty()).unwrap_or_default())
+        Self::Ssh(last_line(said))
+    }
+
+    /// What the end of `exec` means. The container's own state says more.
+    pub(super) fn of_exec(said: &str) -> Self {
+        Self::Ssh(last_line(said))
     }
 
     /// A short text with the host's name, which marks code with backticks, and
@@ -77,7 +88,7 @@ impl Failure {
     /// person cancelled.
     pub fn text(&self, host: &str) -> Option<(String, String)> {
         let detail = match self {
-            Self::Refused(text) | Self::Ssh(text) | Self::Local(text) => text.clone(),
+            Self::Refused(text) | Self::PortInUse(text) | Self::Ssh(text) | Self::Local(text) => text.clone(),
             _ => String::new(),
         };
         let text = match self {
@@ -106,7 +117,7 @@ impl Failure {
             Self::NoGroup => format!("No group runs on {host}. Start one there with `collab web serve DIR`, then try again."),
             Self::PortTaken => "Another program took each local port that Collab picked. Try again.".into(),
             Self::Answer => format!("Collab could not read the answer of {host}. Try again."),
-            Self::Refused(_) => format!("Collab on {host} could not do this: "),
+            Self::Refused(_) | Self::PortInUse(_) => format!("Collab on {host} could not do this: "),
             Self::Lost => format!("The connection to {host} ended."),
             Self::Ssh(text) if text.is_empty() => format!("`ssh` could not connect to {host}."),
             Self::Ssh(_) => format!("`ssh` could not connect to {host}: "),

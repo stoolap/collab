@@ -14,7 +14,6 @@ use tauri::{AppHandle, Manager, Url, Webview, WebviewUrl};
 
 use crate::notices::{self, Notifications};
 use crate::projects::Projects;
-use crate::remote::{self, Place};
 use crate::ssh::Hosts;
 use crate::{files, page_requests, tabs, transport};
 
@@ -86,7 +85,7 @@ fn open(start: &Webview, address: &str, attempt: u64) -> Loaded {
         return Err(format!("Nothing answers at {origin}. Start the SSH forward or the group, then try again."));
     }
     let name = url.as_str().trim_start_matches("https://").trim_start_matches("http://").trim_end_matches('/').to_owned();
-    let page = load(app, Site { home: url.clone(), name, ssh: None, rule: |_, _, _| None })?;
+    let page = load(app, Site { home: url.clone(), name, title: None, forwarded: false, rule: |_, _, _| None })?;
     if cancelled() {
         tabs::close(&page);
         return Ok(());
@@ -97,13 +96,18 @@ fn open(start: &Webview, address: &str, attempt: u64) -> Loaded {
     Ok(())
 }
 
+/// The title of the page `label` that calls its project so. None when the last title stays.
+type Titled = Box<dyn Fn(&AppHandle, &str, Option<&str>) -> Option<String> + Send>;
+
 /// What a remote page shows.
 pub(crate) struct Site {
     pub home: Url,
     /// The site's name in notifications.
     pub name: String,
-    /// The group of an SSH page. Its title ends with the host as saved, not with the forward's address.
-    pub ssh: Option<Place>,
+    /// Its first title and the later ones, when they do not end with the address.
+    pub title: Option<(String, Titled)>,
+    /// `home` is this tab's own forward and ends with it.
+    pub forwarded: bool,
     /// Whether the tab may go to a page, or None when only the page's site decides.
     pub rule: fn(&AppHandle, &str, &Url) -> Option<bool>,
 }
@@ -195,7 +199,7 @@ fn open_link(app: &AppHandle, forward: Option<u16>, url: Url) {
 }
 
 pub(crate) fn page(app: &AppHandle, label: &str, site: Site, load: Sender<Loaded>) -> tauri::Result<Webview> {
-    let Site { home, name, ssh, rule } = site;
+    let Site { home, name, title, forwarded, rule } = site;
     let host = match (home.host_str(), home.port_or_known_default()) {
         (Some(host), Some(port)) => format!("{host}:{port}"),
         _ => name.clone(),
@@ -203,8 +207,8 @@ pub(crate) fn page(app: &AppHandle, label: &str, site: Site, load: Sender<Loaded
     let mut config = transport::window_config(app);
     config.label = label.to_owned();
     config.url = WebviewUrl::External(home.clone());
-    let first_title = ssh.as_ref().map_or_else(|| host.clone(), |place| place.title(None));
-    let (opener, forward) = (app.clone(), ssh.as_ref().and_then(|_| home.port()));
+    let (first_title, titled) = title.map_or_else(|| (host.clone(), None), |(first, titled)| (first, Some(titled)));
+    let (opener, forward) = (app.clone(), home.port().filter(|_| forwarded));
     let title_home = home.clone();
     let (denied, origin, page) = (load.clone(), home.clone(), home);
     let (ui, own) = (app.clone(), label.to_owned());
@@ -260,8 +264,8 @@ pub(crate) fn page(app: &AppHandle, label: &str, site: Site, load: Sender<Loaded
             if !page.url().is_ok_and(|url| same_site(&url, &title_home)) {
                 return;
             }
-            let title = match &ssh {
-                Some(place) => remote::named(page.app_handle(), page.label(), place, page_name(&title).as_deref()),
+            let title = match &titled {
+                Some(titled) => titled(page.app_handle(), page.label(), page_name(&title).as_deref()),
                 None => Some(address_title(&host, &title)),
             };
             if let Some(title) = title {

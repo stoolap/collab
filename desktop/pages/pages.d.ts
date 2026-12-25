@@ -32,11 +32,31 @@ type UpdateView = {
   /** The number of the person's own check while its dialog is open. */
   asked: number | null;
 };
+// src/docker.rs and src/docker/projects.rs.
+type DockerReason = "cancelled" | "other_folder" | "inside_repository" | "characters" | "link" | "runs_here" | "folder" | "no_engine"
+  | "not_running" | "remote" | "build" | "run" | "unprotected" | "still_starting" | "other_engine" | "ended" | "stop";
+type DockerTrouble = { reason: DockerReason; detail: string };
+type DockerProject = {
+  project: string;
+  name: string;
+  path: string;
+  /** Null when it does not run. */
+  state: "starting" | "running" | "stopping" | null;
+  waiting: number;
+  /** The part of the repository that its container can write now. */
+  replaced: string | null;
+  trouble: DockerTrouble | null;
+};
+type DockerPicked = { folder: string; name: string; trouble: DockerTrouble | null };
+type DockerTarget = { folder: string } | { project: string };
+type DockerStep = { step: "building"; line: string } | { step: "starting" } | { step: "opened" } | ({ step: "failed" } & DockerTrouble);
 type RecentList = {
   projects: RecentProject[];
   addresses: string[];
   address_waiting?: Record<string, number>;
   ssh: { places: (SshPlace & { waiting?: number })[]; again: SshPlace | null };
+  /** Not on Windows. */
+  docker?: { projects: DockerProject[] };
   version: string;
   show_quit: boolean;
   show_help: boolean;
@@ -81,6 +101,14 @@ type NativeArgs = {
   ssh_start_retry: { attempt: number };
   ssh_answer: { attempt: number; question: number; answer: string | boolean };
   ssh_remove: { place: SshPlace };
+  // src/docker.rs. A failure of the first, the second and the last is a DockerTrouble.
+  docker_check: undefined;
+  docker_pick: undefined;
+  docker_start: { target: DockerTarget; attempt: number; steps: string };
+  docker_cancel: { attempt: number };
+  docker_stop: { project: string };
+  docker_restart: { project: string };
+  docker_remove: { project: string; volume: boolean };
   // src/tabs.rs and src/switcher.rs
   tab_drag: undefined;
   tab_list: undefined;
@@ -96,7 +124,7 @@ type NativeArgs = {
   // Tauri's window plugin.
   "plugin:window|set_theme": { value: Exclude<ThemeChoice, "system"> | null };
 };
-type NativeResult = { startup_view: string | null; recent_list: RecentList; tab_list: TabSnapshot };
+type NativeResult = { startup_view: string | null; recent_list: RecentList; tab_list: TabSnapshot; docker_pick: DockerPicked | null; docker_remove: string[] };
 type NativeCall<K extends keyof NativeArgs> = K extends keyof NativeArgs
   ? NativeArgs[K] extends undefined ? [command: K, args?: undefined] : [command: K, args: NativeArgs[K]]
   : never;

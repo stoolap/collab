@@ -509,92 +509,7 @@ done' relay "$@""#
     }
 
     pub(crate) fn group_in(&self, name: &str, body: &str, web: Value) -> Fake {
-        let home = self.trial.dir.path().canonicalize().unwrap().join("data");
-        let root = home.join("projects").join(name);
-        fs::create_dir_all(&root).unwrap();
-        // SAFETY: nextest runs each test in its own process, and no thread reads the environment now.
-        unsafe { std::env::set_var("COLLAB_HOME", &home) };
-        let paths = Paths::for_dir(&root).unwrap();
-        paths.make_data().unwrap();
-        fs::write(paths.data.join("root"), format!("{}\n", paths.root.display())).unwrap();
-        let page = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = page.local_addr().unwrap().port();
-        let state = FakeState { web, port, code: CODE.into(), body: body.into(), requests: 0, sign_in: Vec::new(), late: Duration::ZERO, opened: None };
-        let state = Arc::new(Mutex::new(state));
-        let served = state.clone();
-        thread::spawn(move || {
-            for stream in page.incoming() {
-                let mut stream = stream.unwrap();
-                let mut request = [0; 4096];
-                let length = stream.read(&mut request).unwrap_or(0);
-                if request.starts_with(b"GET /auth/") {
-                    let served = served.clone();
-                    // The group holds the connection until Desktop leaves.
-                    thread::spawn(move || {
-                        let index = {
-                            let mut state = lock(&served);
-                            state.sign_in.push(String::new());
-                            state.sign_in.len() - 1
-                        };
-                        let mut length = length;
-                        while length > 0 {
-                            lock(&served).sign_in[index].push_str(&String::from_utf8_lossy(&request[..length]));
-                            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
-                            length = stream.read(&mut request).unwrap_or(0);
-                        }
-                    });
-                    continue;
-                }
-                let (kind, body) = if request[..length].starts_with(b"GET /late.js ") {
-                    thread::sleep(Duration::from_millis(300));
-                    ("text/javascript", LATE.to_owned())
-                } else {
-                    ("text/html", lock(&served).body.clone())
-                };
-                if length > 0 {
-                    lock(&served).requests += 1;
-                }
-                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
-            }
-        });
-        let socket = UnixListener::bind(&paths.sock).unwrap();
-        let answers = state.clone();
-        thread::spawn(move || {
-            for stream in socket.incoming() {
-                let mut stream = stream.unwrap();
-                let mut line = String::new();
-                let _ = BufReader::new(&stream).read_line(&mut line);
-                let (answer, late) = {
-                    let mut state = lock(&answers);
-                    let port = state.port;
-                    match line.split(' ').nth(2) {
-                        Some("web") => {
-                            let mut web = state.web.clone();
-                            web["port"] = port.into();
-                            (web, std::mem::take(&mut state.late))
-                        }
-                        Some("pair") => {
-                            if let Some(opened) = state.opened.take() {
-                                let _ = opened.send(());
-                            }
-                            (json!({ "code": state.code, "port": port }), Duration::ZERO)
-                        }
-                        _ => continue,
-                    }
-                };
-                thread::spawn(move || {
-                    thread::sleep(late);
-                    let _ = stream.write_all(answer.to_string().as_bytes());
-                });
-            }
-        });
-        Fake {
-            root: paths.root,
-            #[cfg(target_os = "linux")]
-            sock: paths.sock,
-            #[cfg(target_os = "linux")]
-            state,
-        }
+        group_at(&self.trial.dir.path().canonicalize().unwrap().join("data"), name, body, web)
     }
 
     /// The folders in `/tmp` that this trial's ssh forwards to.
@@ -646,6 +561,95 @@ done' relay "$@""#
         let folders = self.folders();
         end();
         self.nothing_left(&folders);
+    }
+}
+
+/// A group whose data is in `home`, which becomes this process's own too.
+pub(crate) fn group_at(home: &Path, name: &str, body: &str, web: Value) -> Fake {
+    let root = home.join("projects").join(name);
+    fs::create_dir_all(&root).unwrap();
+    // SAFETY: nextest runs each test in its own process, and no thread reads the environment now.
+    unsafe { std::env::set_var("COLLAB_HOME", home) };
+    let paths = Paths::for_dir(&root).unwrap();
+    paths.make_data().unwrap();
+    fs::write(paths.data.join("root"), format!("{}\n", paths.root.display())).unwrap();
+    let page = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = page.local_addr().unwrap().port();
+    let state = FakeState { web, port, code: CODE.into(), body: body.into(), requests: 0, sign_in: Vec::new(), late: Duration::ZERO, opened: None };
+    let state = Arc::new(Mutex::new(state));
+    let served = state.clone();
+    thread::spawn(move || {
+        for stream in page.incoming() {
+            let mut stream = stream.unwrap();
+            let mut request = [0; 4096];
+            let length = stream.read(&mut request).unwrap_or(0);
+            if request.starts_with(b"GET /auth/") {
+                let served = served.clone();
+                // The group holds the connection until Desktop leaves.
+                thread::spawn(move || {
+                    let index = {
+                        let mut state = lock(&served);
+                        state.sign_in.push(String::new());
+                        state.sign_in.len() - 1
+                    };
+                    let mut length = length;
+                    while length > 0 {
+                        lock(&served).sign_in[index].push_str(&String::from_utf8_lossy(&request[..length]));
+                        let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+                        length = stream.read(&mut request).unwrap_or(0);
+                    }
+                });
+                continue;
+            }
+            let (kind, body) = if request[..length].starts_with(b"GET /late.js ") {
+                thread::sleep(Duration::from_millis(300));
+                ("text/javascript", LATE.to_owned())
+            } else {
+                ("text/html", lock(&served).body.clone())
+            };
+            if length > 0 {
+                lock(&served).requests += 1;
+            }
+            let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        }
+    });
+    let socket = UnixListener::bind(&paths.sock).unwrap();
+    let answers = state.clone();
+    thread::spawn(move || {
+        for stream in socket.incoming() {
+            let mut stream = stream.unwrap();
+            let mut line = String::new();
+            let _ = BufReader::new(&stream).read_line(&mut line);
+            let (answer, late) = {
+                let mut state = lock(&answers);
+                let port = state.port;
+                match line.split(' ').nth(2) {
+                    Some("web") => {
+                        let mut web = state.web.clone();
+                        web["port"] = port.into();
+                        (web, std::mem::take(&mut state.late))
+                    }
+                    Some("pair") => {
+                        if let Some(opened) = state.opened.take() {
+                            let _ = opened.send(());
+                        }
+                        (json!({ "code": state.code, "port": port }), Duration::ZERO)
+                    }
+                    _ => continue,
+                }
+            };
+            thread::spawn(move || {
+                thread::sleep(late);
+                let _ = stream.write_all(answer.to_string().as_bytes());
+            });
+        }
+    });
+    Fake {
+        root: paths.root,
+        #[cfg(target_os = "linux")]
+        sock: paths.sock,
+        #[cfg(target_os = "linux")]
+        state,
     }
 }
 

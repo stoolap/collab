@@ -161,18 +161,8 @@ impl Lifecycle {
 
     fn ask_close(&self, window: &Webview, projects: &Projects) {
         let generation = self.lock().generation;
-        match projects.begin_hide(window.label()) {
-            HideWarning::Accepted => tabs::hide(window),
-            HideWarning::Open => {}
-            HideWarning::Needed => {
-                tabs::raise(window);
-                let target = window.clone();
-                let lifecycle = self.clone();
-                close_dialog(window, CLOSE_TITLE, TAB_CLOSED, &[DialogChoice::KeepRunning, DialogChoice::Stop], move |choice| {
-                    lifecycle.finish_close(&target, generation, choice);
-                });
-            }
-        }
+        let lifecycle = self.clone();
+        ask_close(window, projects, tabs::hide, move |window, choice| lifecycle.finish_close(window, generation, choice));
     }
 
     fn finish_close(&self, window: &Webview, generation: u64, choice: DialogChoice) {
@@ -205,14 +195,9 @@ impl Lifecycle {
             }
             state.force_dialog = true;
         }
-        tabs::raise(window);
         let lifecycle = self.clone();
         let project = window.try_state::<Projects>().and_then(|projects| projects.project_name(window.label()));
-        let (title, message) = project.map_or_else(
-            || (FORCE_TITLE.to_owned(), FORCE_MESSAGE.to_owned()),
-            |name| (format!("Force stop {name}?"), format!("Project: {name}\n\n{FORCE_MESSAGE}")),
-        );
-        close_dialog(window, &title, &message, &[DialogChoice::Force], move |choice| {
+        ask_force(window, project, FORCE_MESSAGE, move |choice| {
             if let Some(worker) = lifecycle.finish_force_dialog(choice) {
                 worker.force();
             }
@@ -485,6 +470,26 @@ pub(crate) const STOP_DETAIL: &str = "Collab will stop this project’s members 
 const FORCE_TITLE: &str = "Force stop this project?";
 const FORCE_MESSAGE: &str = "Collab will give this project up to five seconds to stop. It will then end the project and its child processes.";
 
+/// Asks whether the running project of this tab goes on without it. `keep` takes the tab away.
+pub(crate) fn ask_close(page: &Webview, projects: &Projects, keep: fn(&Webview), finish: impl FnOnce(&Webview, DialogChoice) + Send + 'static) {
+    match projects.begin_hide(page.label()) {
+        HideWarning::Accepted => keep(page),
+        HideWarning::Open => {}
+        HideWarning::Needed => {
+            tabs::raise(page);
+            let target = page.clone();
+            close_dialog(page, CLOSE_TITLE, TAB_CLOSED, &[DialogChoice::KeepRunning, DialogChoice::Stop], move |choice| finish(&target, choice));
+        }
+    }
+}
+
+pub(crate) fn ask_force(page: &Webview, project: Option<String>, message: &str, finish: impl FnOnce(DialogChoice) + Send + 'static) {
+    tabs::raise(page);
+    let (title, message) =
+        project.map_or_else(|| (FORCE_TITLE.to_owned(), message.to_owned()), |name| (format!("Force stop {name}?"), format!("Project: {name}\n\n{message}")));
+    close_dialog(page, &title, &message, &[DialogChoice::Force], finish);
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DialogChoice {
     Cancel,
@@ -659,6 +664,12 @@ pub fn project_argument() -> io::Result<Option<PathBuf>> {
 
 pub fn prepare_runtime() -> io::Result<()> {
     collab::platform::proc::own_ui_children()
+}
+
+/// The PATH of every program that a project uses. None once `stopped`.
+#[cfg(unix)]
+pub(crate) fn search_path(stopped: impl Fn() -> bool) -> Option<&'static std::ffi::OsStr> {
+    child::search_path(stopped)
 }
 
 pub fn find_search_path(app: &tauri::AppHandle) -> io::Result<Search> {

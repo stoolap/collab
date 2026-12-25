@@ -11,6 +11,8 @@ use super::*;
 
 #[path = "address_cases.rs"]
 mod address_cases;
+#[path = "docker_cases.rs"]
+mod docker_cases;
 mod file_cases;
 #[path = "file_menu_cases.rs"]
 mod file_menu_cases;
@@ -269,6 +271,7 @@ fn run_window_test(test: &str, case_dir: &Path, home: &Path, tools: &Path, proje
         .env_remove("ANTHROPIC_API_KEY")
         .env_remove("ANTHROPIC_AUTH_TOKEN")
         .env_remove("OPENAI_API_KEY")
+        .env_remove("DOCKER_HOST")
         .spawn()
         .unwrap();
     // Each wait in the test has its own limit. This one is for the whole test: the longest takes 23 s here and twice that on a hosted runner.
@@ -377,7 +380,8 @@ fn screenshot_pixels(directory: std::ffi::OsString, scene: &str) {
     let theme = std::env::var("COLLAB_DESKTOP_SHOT_THEME").unwrap_or_else(|_| "light".into());
     let path = PathBuf::from(directory).join(format!("{scene}-{theme}.png"));
     let size = std::env::var("COLLAB_DESKTOP_SHOT_SIZE").unwrap_or_else(|_| "1000x700".into());
-    thread::sleep(Duration::from_millis(350));
+    // WebKit shows the old site's last frame for a while after a page of another site has loaded.
+    thread::sleep(Duration::from_millis(1500));
     let status = Command::new("ffmpeg")
         .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "x11grab", "-draw_mouse", "0", "-video_size", &size, "-i"])
         .arg(std::env::var_os("DISPLAY").unwrap())

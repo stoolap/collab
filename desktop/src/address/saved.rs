@@ -7,7 +7,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use collab::platform::paths::{collab_home, write_secret};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 const FILE: &str = "desktop-addresses.json";
 
@@ -32,6 +32,12 @@ pub(crate) fn rows<T: serde::de::DeserializeOwned>(home: &Path, file: &str) -> i
     };
     let rows: Vec<serde_json::Value> = serde_json::from_slice(&bytes).unwrap_or_default();
     Ok(rows.into_iter().filter_map(|row| serde_json::from_value(row).ok()).collect())
+}
+
+/// Another value than a port leaves the row without one.
+pub(crate) fn port<'de, D: Deserializer<'de>>(value: D) -> Result<Option<u16>, D::Error> {
+    let value = serde_json::Value::deserialize(value)?;
+    Ok(value.as_u64().and_then(|port| u16::try_from(port).ok()).filter(|port| *port >= 1024))
 }
 
 pub(crate) fn now() -> u64 {

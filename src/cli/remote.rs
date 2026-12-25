@@ -282,22 +282,13 @@ impl Remote {
     }
 }
 
-/// The group of this folder, when it runs. An SSH session can have another
-/// environment than the terminal that started the group, so its socket can
-/// be in either place that `Paths::for_dir` uses.
+/// The group of this folder, when it runs.
 fn running(root: &Path, data: &Path) -> Option<Paths> {
-    let mut paths = Paths::for_dir(root).ok()?;
+    let paths = Paths::for_dir(root).ok()?;
     if paths::canonical(&paths.data).ok()? != paths::canonical(data).ok()? {
         return None;
     }
-    let mut sockets = vec![paths.sock.clone()];
-    if std::env::var_os("COLLAB_HOME").is_none() {
-        // SAFETY: getuid only returns a number.
-        let user = unsafe { libc::getuid() };
-        sockets.extend([paths.data.join(paths::DATA_SOCKET), paths::runtime_socket(Path::new(&format!("/run/user/{user}")), &paths.root)]);
-    }
-    paths.sock = sockets.into_iter().find(|socket| ipc::has_listener(socket).unwrap_or(false))?;
-    Some(paths)
+    paths.running()
 }
 
 #[derive(Deserialize)]

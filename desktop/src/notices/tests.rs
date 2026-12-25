@@ -23,6 +23,23 @@ fn an_update_notifies_once_per_version_only_without_a_visible_chooser() {
     assert_eq!(notices.update, None);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_lost_protection_has_one_notice_that_is_the_apps_own() {
+    let mut notices = Notices::default();
+    let first = notices.unprotected("one", "kite");
+    let notice = &first.show[0];
+    assert_eq!((notice.project.as_str(), notice.text.as_str()), ("kite’s Git settings are not protected", "Restart kite in Collab to protect them again."));
+    assert!(first.badge.is_none() && notices.is_own(notice.id) && notices.target(notice.id).is_none());
+    let other = notices.unprotected("two", "website");
+    assert!(other.close.is_empty());
+    let next = notices.unprotected("one", "kite");
+    assert_eq!(next.close, [notice.id]);
+    let mut close = notices.clear().close;
+    close.sort_unstable();
+    assert_eq!(close, [other.show[0].id, next.show[0].id]);
+}
+
 #[test]
 fn notices_follow_two_projects_without_replaying_focused_or_answered_items() {
     let mut notices = Notices::default();

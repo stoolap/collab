@@ -188,9 +188,35 @@ impl Notifications {
         }
     }
 
-    #[cfg(not(target_os = "linux"))]
-    fn is_update(app: &AppHandle, id: u64) -> bool {
-        app.state::<Self>().notices.lock().unwrap_or_else(PoisonError::into_inner).update == Some(id)
+    /// Whether the notice is the app's own one. Its click shows the Projects tab.
+    fn is_own(app: &AppHandle, id: u64) -> bool {
+        app.state::<Self>().notices.lock().unwrap_or_else(PoisonError::into_inner).is_own(id)
+    }
+
+    /// The container of a Docker project can write the repository's settings now. The project's own page does not
+    /// say it, so the notice shows also over that page.
+    #[cfg(unix)]
+    pub fn unprotected(app: &AppHandle, project: &str, name: &str) {
+        let projects = app.state::<Projects>();
+        if projects.quitting() || projects.chooser(app).is_some_and(|start| tabs::visible(&start)) {
+            return;
+        }
+        let state = app.state::<Self>();
+        let changes = state.notices.lock().unwrap_or_else(PoisonError::into_inner).unprotected(project, name);
+        state.apply(app, changes);
+    }
+
+    #[cfg(unix)]
+    pub fn protected(app: &AppHandle, project: &str) {
+        let state = app.state::<Self>();
+        let close = state.notices.lock().unwrap_or_else(PoisonError::into_inner).unprotected.remove(project);
+        state.apply(app, Changes { close: close.into_iter().collect(), ..Changes::default() });
+    }
+
+    /// The open notice of a Docker project that lost its protection.
+    #[cfg(all(test, target_os = "linux"))]
+    pub fn unprotected_notice(app: &AppHandle, project: &str) -> Option<u64> {
+        app.state::<Self>().notices.lock().unwrap_or_else(PoisonError::into_inner).unprotected.get(project).copied()
     }
 
     pub fn retire(app: &AppHandle, label: &str) {
@@ -238,8 +264,7 @@ impl Notifications {
 
     /// Does what a click on the notice `id` asks for.
     pub(crate) fn activate(app: &AppHandle, id: u64) {
-        #[cfg(not(target_os = "linux"))]
-        if Self::is_update(app, id) {
+        if Self::is_own(app, id) {
             crate::show_projects(app);
             return;
         }
@@ -296,6 +321,9 @@ pub(super) struct Notices {
     announced_updates: HashSet<String>,
     #[cfg(any(test, not(target_os = "linux")))]
     update: Option<u64>,
+    /// By the id of the Docker project.
+    #[cfg(unix)]
+    unprotected: HashMap<String, u64>,
 }
 
 struct Project {
@@ -337,6 +365,31 @@ impl Notices {
             close: self.update.replace(id).into_iter().collect(),
             badge: None,
         }
+    }
+
+    #[cfg(windows)]
+    fn is_own(&self, id: u64) -> bool {
+        self.update == Some(id)
+    }
+
+    #[cfg(unix)]
+    fn is_own(&self, id: u64) -> bool {
+        #[cfg(any(test, not(target_os = "linux")))]
+        if self.update == Some(id) {
+            return true;
+        }
+        self.unprotected.values().any(|open| *open == id)
+    }
+
+    #[cfg(unix)]
+    fn unprotected(&mut self, project: &str, name: &str) -> Changes {
+        self.next += 1;
+        let notice = Notice {
+            id: self.next,
+            project: format!("{name}’s Git settings are not protected"),
+            text: format!("Restart {name} in Collab to protect them again."),
+        };
+        Changes { close: self.unprotected.insert(project.to_owned(), notice.id).into_iter().collect(), show: vec![notice], badge: None }
     }
 
     fn waiting(&self, label: &str, generation: u64) -> usize {
@@ -451,6 +504,8 @@ impl Notices {
         let close = close.chain(self.pages.drain().filter_map(|(_, page)| page.open));
         #[cfg(any(test, not(target_os = "linux")))]
         let close = close.chain(self.update.take());
+        #[cfg(unix)]
+        let close = close.chain(self.unprotected.drain().map(|(_, id)| id));
         Changes { show: Vec::new(), close: close.collect(), badge }
     }
 

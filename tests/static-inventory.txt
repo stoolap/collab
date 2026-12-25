@@ -1,6 +1,7 @@
 # app: one CLI or desktop application owner, not a project
 app desktop/src/address/saved.rs:RECORD
 app desktop/src/caption.rs:ZOOMED
+app desktop/src/docker/saved.rs:RECORD
 app desktop/src/lifecycle/child.rs:SEARCH_PATH
 app desktop/src/recent.rs:RECORD
 app desktop/src/remote/saved.rs:RECORD
@@ -49,6 +50,7 @@ shared src/tui/render.rs:DOTS
 shared src/tui/render.rs:SPACES
 
 # test: allocator instrumentation, fixtures, and fault injection
+test desktop/src/lifecycle/docker_cases.rs:CASE
 test desktop/src/lifecycle/ssh_cases.rs:CASE
 test desktop/src/lifecycle/ssh_cases.rs:MARKERS
 test src/harness/claude.rs:FAIL_IO_SPAWN

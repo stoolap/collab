@@ -6,10 +6,10 @@ use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 
 use collab::platform::paths::write_secret;
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 
 use super::Place;
-use crate::address::saved::{now, rows};
+use crate::address::saved::{now, port, rows};
 use crate::ssh::{Host, Ports};
 
 const FILE: &str = "desktop-hosts.json";
@@ -25,12 +25,6 @@ struct Saved {
     /// The local port of the host's first connection: the pages keep their settings by it.
     #[serde(default, deserialize_with = "port", skip_serializing_if = "Option::is_none")]
     port: Option<u16>,
-}
-
-/// Another value than a port leaves the row without one.
-fn port<'de, D: Deserializer<'de>>(value: D) -> Result<Option<u16>, D::Error> {
-    let value = serde_json::Value::deserialize(value)?;
-    Ok(value.as_u64().and_then(|port| u16::try_from(port).ok()).filter(|port| *port >= 1024))
 }
 
 /// The last opened group comes first.

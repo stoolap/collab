@@ -96,6 +96,22 @@ impl Paths {
         Ok(Paths { root, data, dsn, sock })
     }
 
+    /// The same with the socket that the group listens on, None when it does
+    /// not run. An SSH session or an app can have another environment than the
+    /// terminal that started the group, so its socket can be in either place
+    /// that `for_dir` uses.
+    #[cfg(unix)]
+    pub fn running(mut self) -> Option<Paths> {
+        let mut sockets = vec![self.sock.clone()];
+        if std::env::var_os("COLLAB_HOME").is_none() {
+            // SAFETY: getuid only returns a number.
+            let user = unsafe { libc::getuid() };
+            sockets.extend([self.data.join(DATA_SOCKET), runtime_socket(Path::new(&format!("/run/user/{user}")), &self.root)]);
+        }
+        self.sock = sockets.into_iter().find(|socket| super::ipc::has_listener(socket).unwrap_or(false))?;
+        Some(self)
+    }
+
     /// The group for a command from the shell in `dir`: the group that owns
     /// its managed worktree, else the nearest ancestor with a group database,
     /// else `dir`'s.
@@ -432,7 +448,7 @@ fn home_data(root: &Path) -> io::Result<PathBuf> {
 }
 
 /// The full identity of a group from its canonical root.
-pub(crate) fn project_id(root: &Path) -> u64 {
+pub fn project_id(root: &Path) -> u64 {
     fnv1a(root.as_os_str().as_encoded_bytes())
 }
 

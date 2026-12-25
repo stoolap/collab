@@ -554,6 +554,8 @@ pub fn recent_changed(app: &tauri::AppHandle) {
 pub fn recent_shown(window: &Webview) {
     if let Some(recent) = workspace(window).and_then(|workspace| workspace.recent.clone()) {
         notify_recent(&recent, true);
+        #[cfg(unix)]
+        crate::docker::look(window.app_handle());
     }
 }
 
@@ -581,6 +583,8 @@ struct RecentList {
     addresses: Vec<String>,
     address_waiting: HashMap<String, usize>,
     ssh: crate::remote::List,
+    #[cfg(unix)]
+    docker: crate::docker::List,
     version: &'static str,
     show_quit: bool,
     show_help: bool,
@@ -599,6 +603,12 @@ fn recent_watch(window: Webview, updates: Channel<()>) -> Result<(), &'static st
         start
     };
     window.state::<crate::remote::Remote>().page_started();
+    #[cfg(unix)]
+    {
+        // A page that loads knows no start.
+        window.state::<crate::docker::Docker>().cancel(None);
+        crate::docker::look(window.app_handle());
+    }
     if let Some(action) = start {
         let start = window.clone();
         window
@@ -636,6 +646,8 @@ fn recent_list(window: Webview) -> Result<RecentList, String> {
         addresses,
         address_waiting,
         ssh: crate::remote::list(app),
+        #[cfg(unix)]
+        docker: crate::docker::list(app),
         version: env!("CARGO_PKG_VERSION"),
         show_quit: SHOW_QUIT,
         show_help: !cfg!(target_os = "macos"),
@@ -750,7 +762,7 @@ fn quit_app(window: Webview) -> Result<(), &'static str> {
 type FolderChoice = std::io::Result<Option<std::path::PathBuf>>;
 
 #[cfg(target_os = "linux")]
-fn pick_folder(window: &Webview, chosen: impl FnOnce(&Webview, FolderChoice)) {
+pub(crate) fn pick_folder(window: &Webview, chosen: impl FnOnce(&Webview, FolderChoice)) {
     use gtk::prelude::*;
 
     let result = window.window().gtk_window().map_err(std::io::Error::other).map(|parent| {
@@ -762,7 +774,7 @@ fn pick_folder(window: &Webview, chosen: impl FnOnce(&Webview, FolderChoice)) {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn pick_folder(window: &Webview, chosen: impl FnOnce(&Webview, FolderChoice) + Send + 'static) {
+pub(crate) fn pick_folder(window: &Webview, chosen: impl FnOnce(&Webview, FolderChoice) + Send + 'static) {
     use tauri_plugin_dialog::DialogExt;
 
     let app = window.app_handle().clone();
@@ -779,6 +791,8 @@ fn pick_folder(window: &Webview, chosen: impl FnOnce(&Webview, FolderChoice) + S
 }
 
 pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
+    #[cfg(unix)]
+    let builder = builder.manage(crate::docker::Docker::default());
     builder
         .manage(crate::remote::Remote::default())
         .manage(Windows::default())
@@ -804,6 +818,20 @@ pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
             crate::remote::ssh_start_retry,
             crate::remote::ssh_cancel,
             crate::remote::ssh_remove,
+            #[cfg(unix)]
+            crate::docker::docker_check,
+            #[cfg(unix)]
+            crate::docker::docker_pick,
+            #[cfg(unix)]
+            crate::docker::docker_start,
+            #[cfg(unix)]
+            crate::docker::docker_cancel,
+            #[cfg(unix)]
+            crate::docker::docker_stop,
+            #[cfg(unix)]
+            crate::docker::docker_restart,
+            #[cfg(unix)]
+            crate::docker::docker_remove,
             crate::switcher::tab_menu,
             tabs::tab_list,
             tabs::tip::tab_tip,

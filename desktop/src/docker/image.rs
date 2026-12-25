@@ -1,0 +1,183 @@
+//! The image of this version, built on the person's computer from the app's
+//! own Dockerfile and the release's Linux `collab`, whose signature the app checks.
+
+use std::fs;
+use std::io::{self, BufRead, BufReader, Read};
+use std::os::unix::fs::DirBuilderExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Stdio};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use collab::platform::proc;
+use collab::text::plain;
+use collab::update;
+
+use super::engine::{Engine, ended, is_error};
+use super::{Reason, Trouble};
+
+const DOCKERFILE: &str = include_str!("../../../docker/Dockerfile");
+const NAME: &str = "collab-desktop";
+const LINE_BYTES: u64 = 64 << 10;
+const LINE_CHARS: usize = 200;
+/// How long podman has to clean up after a cancel.
+const CLEAN_UP: Duration = Duration::from_secs(30);
+
+/// Puts the Linux collab of this version for an architecture into a folder.
+pub(super) type Fetch = fn(&str, &Path, &dyn Fn() -> bool) -> Result<PathBuf, String>;
+
+pub(super) fn release(arch: &str, folder: &Path, stopped: &dyn Fn() -> bool) -> Result<PathBuf, String> {
+    update::linux_binary(update::current(), arch, folder, stopped)
+}
+
+/// Another user of the same engine has another image: the ids in it are this user's.
+pub(super) fn tag(engine: &Engine) -> String {
+    format!("{NAME}:{}{}", update::shown(update::current()), user_part(engine))
+}
+
+fn user_part(engine: &Engine) -> String {
+    format!("-{}-{}", engine.user, engine.group)
+}
+
+/// Podman writes its own name before the one of a local image.
+pub(super) fn plain_tag(image: &str) -> &str {
+    image.strip_prefix("localhost/").unwrap_or(image)
+}
+
+/// Builds the image when the engine has none of this version. `line` gets what the build says.
+pub(super) fn ready(engine: &Engine, fetch: Fetch, line: &dyn Fn(String), stopped: &dyn Fn() -> bool) -> Result<(), Trouble> {
+    let tag = tag(engine);
+    if !engine.ask(Reason::Build, &["images", "--quiet", &tag], stopped)?.is_empty() {
+        return Ok(());
+    }
+    line(String::new());
+    let failed = |error: io::Error| Reason::Build.with(error.to_string());
+    let folder = Context::new().map_err(failed)?;
+    fs::write(folder.0.join("Dockerfile"), DOCKERFILE).map_err(failed)?;
+    let fetched = fetch(engine.arch, &folder.0, stopped);
+    if stopped() {
+        return Err(Reason::Cancelled.into());
+    }
+    fetched.map_err(|error| Reason::Build.with(format!("collab · {}", plain(&error, LINE_CHARS))))?;
+    build(engine, &tag, &folder.0, line, stopped)?;
+    remove_older(engine, &tag, stopped);
+    Ok(())
+}
+
+/// The build's folder: the engine gets no other file.
+struct Context(PathBuf);
+
+impl Context {
+    fn new() -> io::Result<Self> {
+        let folder = std::env::temp_dir().join(format!("collab-image-{}", crate::ssh::random_name()?));
+        fs::DirBuilder::new().mode(0o700).create(&folder)?;
+        Ok(Self(folder))
+    }
+}
+
+impl Drop for Context {
+    fn drop(&mut self) {
+        if let Err(error) = fs::remove_dir_all(&self.0) {
+            eprintln!("Could not remove {}: {error}", self.0.display());
+        }
+    }
+}
+
+fn build(engine: &Engine, tag: &str, folder: &Path, line: &dyn Fn(String), stopped: &dyn Fn() -> bool) -> Result<(), Trouble> {
+    let failed = |error: io::Error| Reason::Build.with(error.to_string());
+    let mut command = engine.command();
+    command.args(["build", "--tag", tag, "--label", "collab.image=1"]);
+    command.args(["--build-arg", &format!("UID={}", engine.user), "--build-arg", &format!("GID={}", engine.group)]).arg(folder);
+    command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = proc::spawn_group(&mut command).map_err(failed)?;
+    let lines = lines(&mut child);
+    // After the base image podman has a container for its steps.
+    let mut works = false;
+    let (mut error, mut last) = (None, String::new());
+    let status = loop {
+        if stopped() {
+            let left = cancel(engine, &mut child, &lines, works);
+            return Err(left.map_or(Reason::Cancelled.into(), |text| Reason::Build.with(text)));
+        }
+        match lines.recv_timeout(Duration::from_millis(50)) {
+            Ok(text) => {
+                works |= text.starts_with("STEP 2");
+                if error.is_none() && is_error(&text) {
+                    error = Some(text.clone());
+                }
+                last.clone_from(&text);
+                line(text);
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break child.wait(),
+        }
+    };
+    if proc::group_left(child.id()) {
+        let _ = proc::kill_group(child.id());
+    }
+    proc::ended(child.id());
+    let status = status.map_err(failed)?;
+    if status.success() { Ok(()) } else { Err(Reason::Build.with(ended("build", status, &error.unwrap_or(last)))) }
+}
+
+/// Docker's engine stops a build whose client ended. Podman is the builder
+/// itself: killed, it leaves a container that nothing names. So only the step
+/// that runs is killed, and podman removes its container. Returns what the
+/// person must know.
+fn cancel(engine: &Engine, child: &mut Child, lines: &Receiver<String>, works: bool) -> Option<String> {
+    let limit = Instant::now() + CLEAN_UP;
+    let mut left = None;
+    if engine.podman && works {
+        while child.try_wait().is_ok_and(|status| status.is_none()) {
+            if Instant::now() >= limit {
+                left = Some("The build was ended by force. `podman ps --all --external` shows a container if one is left.".to_owned());
+                break;
+            }
+            #[cfg(target_os = "linux")]
+            proc::kill_sessions_below(child.id());
+            // A step can end by itself, and then the next one starts.
+            while lines.try_recv().is_ok() {}
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+    let _ = proc::kill_group(child.id());
+    let _ = child.wait();
+    proc::ended(child.id());
+    left
+}
+
+/// The lines of both outputs as they come. The channel closes when both ended.
+fn lines(child: &mut Child) -> Receiver<String> {
+    let (send, lines) = channel();
+    let output = child.stdout.take().map(|output| Box::new(output) as Box<dyn Read + Send>);
+    let errors = child.stderr.take().map(|errors| Box::new(errors) as Box<dyn Read + Send>);
+    for output in [output, errors].into_iter().flatten() {
+        let send = send.clone();
+        thread::spawn(move || {
+            let (mut output, mut line) = (BufReader::new(output), Vec::new());
+            while let Ok(1..) = output.by_ref().take(LINE_BYTES).read_until(b'\n', &mut line) {
+                // A progress bar draws over itself.
+                let text = String::from_utf8_lossy(&line);
+                let text = plain(text.trim_end().rsplit('\r').next().unwrap_or_default(), LINE_CHARS);
+                line.clear();
+                if !text.is_empty() && send.send(text).is_err() {
+                    return;
+                }
+            }
+        });
+    }
+    lines
+}
+
+/// This user's images of other versions. One that a container uses stays: the engine refuses it.
+fn remove_older(engine: &Engine, tag: &str, stopped: &dyn Fn() -> bool) {
+    let args = ["images", "--filter", "label=collab.image=1", "--format", "{{.Repository}}:{{.Tag}}"];
+    let Ok(images) = engine.ask(Reason::Build, &args, stopped) else { return };
+    for image in images.lines().map(str::trim) {
+        let own = plain_tag(image);
+        if own != tag && own.starts_with(&format!("{NAME}:")) && own.ends_with(&user_part(engine)) {
+            let _ = engine.ask(Reason::Build, &["rmi", image], stopped);
+        }
+    }
+}

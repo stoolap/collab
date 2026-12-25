@@ -9,11 +9,12 @@ ARG GID=1000
 
 # The tools that most projects need to build. Members have no root here: they
 # install languages and provider tools in their home, which is a volume.
+# Collab Desktop checks each new container with the unshare of util-linux.
 # Git keeps the records of worktrees that this container cannot see.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       build-essential ca-certificates curl file git jq less patch pkg-config \
-      procps python3 python3-venv ripgrep unzip xz-utils zip \
+      procps python3 python3-venv ripgrep unzip util-linux xz-utils zip \
  && rm -rf /var/lib/apt/lists/* \
  && git config --system gc.worktreePruneExpire never \
  && git config --system safe.directory '/work/*' \

@@ -285,6 +285,23 @@ fn a_group_runs_without_a_lock_file_and_without_a_repository() {
     assert!(in_container(|| RepositorySide::acquire(&r.paths.root)).unwrap().is_none());
 }
 
+/// The desktop writes this file into the repository of a project in Docker,
+/// and a crash leaves it there.
+#[test]
+fn a_group_works_in_a_repository_whose_commondir_names_itself() {
+    let r = Repository::new();
+    fs::write(r.paths.root.join(".git/commondir"), ".\n").unwrap();
+    let (hub, server) = server::start(&r.paths).unwrap();
+    assert!(r.paths.root.join(".git/collab.lock").is_file());
+    let alice = workdir(&r.paths, "alice");
+    assert_eq!((r.at(&alice, &["branch", "--show-current"]), alice.join(".git").is_file()), ("collab/alice".into(), true));
+    let commit = r.commit(&alice, "parser");
+    hub.set_ready("alice", &commit);
+    assert!(matches!(server::merge(&hub, &r.paths, "alice", None), server::Merged::Done { .. }));
+    assert_eq!(r.git(&["rev-parse", "main"]), commit);
+    server.close().unwrap();
+}
+
 /// The other side can write in the git folder: a link there must not make a
 /// file elsewhere.
 #[cfg(unix)]

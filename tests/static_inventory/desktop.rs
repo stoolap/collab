@@ -4,6 +4,7 @@ use syn::{Ident, UseTree};
 
 const ALLOWED: &[(&str, &str)] = &[
     ("app::FailedMember", "unseen failure contents"),
+    ("app::Outcome", "exit code of a group that asks to start again"),
     ("app::ProjectStatus", "project status record"),
     ("app::StatusEvent", "project status and task records"),
     ("app::WaitKind", "notification category"),
@@ -20,8 +21,10 @@ const ALLOWED: &[(&str, &str)] = &[
     ("platform::search_path", "desktop tool search and child PATH"),
     ("platform::terminal_command", "the terminal's link to the packaged CLI"),
     ("runtime::askpass", "password questions of the app's ssh"),
+    ("runtime::worktree", "lock reason of a Docker group's worktrees"),
     ("text::plain", "text of a remote page or host"),
     ("text::window_name", "name of a project's window and rows"),
+    ("update", "verified Linux CLI for a Docker image"),
     ("web::FileOperation", "file operation sent to the worker"),
     ("web::address", "address forms the Web server accepts"),
 ];

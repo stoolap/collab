@@ -3,6 +3,8 @@
 mod address;
 #[cfg(target_os = "macos")]
 mod caption;
+#[cfg(unix)]
+mod docker;
 #[cfg(any(all(test, target_os = "linux"), target_os = "macos"))]
 mod file_menu;
 mod files;

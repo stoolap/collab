@@ -55,7 +55,7 @@ impl Drop for RepositorySide {
 
 /// Why a container's worktrees are locked, as `git worktree list` shows it
 /// on the computer: Collab Desktop finds their records by it.
-const LOCKED: &str = "Collab in Docker";
+pub const LOCKED: &str = "Collab in Docker";
 
 /// `git worktree add`, up to its own options. The computer cannot see a
 /// container's folders, so a `git worktree prune` there would remove their

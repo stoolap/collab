@@ -65,6 +65,9 @@ const OPTIONS: [&str; 14] = [
 /// How long the host has for an answer. Its own limit for the list is 3 s.
 const ANSWER: Duration = Duration::from_secs(20);
 const PROOF: Duration = Duration::from_secs(10);
+/// How long the relay's port in a container can still have another one.
+#[cfg(unix)]
+const PORT_FREE: Duration = Duration::from_secs(30);
 /// How long a cancel can wait for the local port.
 const STEP: Duration = Duration::from_millis(100);
 /// How long ssh has to end, and its last words to arrive, after its output ended.
@@ -174,7 +177,7 @@ impl Hosts {
         Ok(Self::with(windows::client()?, std::env::current_exe()?))
     }
 
-    fn with(ssh: PathBuf, #[cfg(unix)] folder: PathBuf, helper: PathBuf) -> Self {
+    pub(crate) fn with(ssh: PathBuf, #[cfg(unix)] folder: PathBuf, helper: PathBuf) -> Self {
         Self {
             ssh,
             #[cfg(unix)]
@@ -231,17 +234,9 @@ impl Hosts {
         windows::prepare(&mut command, &self.ssh)?;
         // On Windows the questions end when the person is signed in.
         let (askpass, _questions) = self.questions(&mut command)?;
-        let ssh = attempt.start(&askpass, &mut command, move |question| asked(question.into()))?;
-        let mut connection = Connection {
-            input: ssh.input,
-            answers: answers(ssh.output, attempt, ssh.pid),
-            said: said(ssh.errors),
-            attempt: attempt.clone(),
-            pid: ssh.pid,
-            port,
-            listed: Vec::new(),
-        };
-        connection.hello()?;
+        let ssh = attempt.start(Some(&askpass), || askpass.start_hidden(&mut command, move |question| asked(question.into())))?;
+        let mut connection = Connection::new(ssh, attempt, port, false);
+        connection.hello(None)?;
         connection.prove(&name)?;
         Ok(connection)
     }
@@ -329,7 +324,7 @@ impl Drop for Hosts {
     }
 }
 
-fn random_name() -> io::Result<String> {
+pub(crate) fn random_name() -> io::Result<String> {
     let mut bytes = [0; 16];
     #[cfg(unix)]
     std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
@@ -381,7 +376,29 @@ impl Drop for Questions {
     }
 }
 
-/// One `ssh` process, or the wish for none.
+/// Connects to a group in a container of this computer: `command` runs collab's
+/// relay there, whose port `listen` is `port` here. It asks nothing.
+#[cfg(unix)]
+pub(crate) fn attach(command: &mut Command, port: u16, listen: u16, attempt: &Arc<Attempt>) -> Result<Connection, Failure> {
+    command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let relay = attempt.start(None, || proc::spawn_group(command))?;
+    let mut connection = Connection::new(relay, attempt, port, true);
+    connection.hello(Some(ANSWER))?;
+    let end = Instant::now() + PORT_FREE;
+    let proof = loop {
+        match connection.ask(json!({ "v": wire::PROTOCOL, "do": "listen", "port": listen })) {
+            // The relay of an earlier connection still ends.
+            Err(Failure::PortInUse(_)) if Instant::now() < end => thread::sleep(STEP),
+            answer => break wire::proof(&answer?).ok_or(Failure::Answer)?,
+        }
+    };
+    if connection.proves(&proof) {
+        return Ok(connection);
+    }
+    Err(if attempt.runs(connection.pid) { Failure::PortTaken } else { connection.ended(true) })
+}
+
+/// One `ssh` or `exec` process, or the wish for none.
 #[derive(Default)]
 pub struct Attempt(Mutex<State>);
 
@@ -389,20 +406,23 @@ pub struct Attempt(Mutex<State>);
 struct State {
     cancelled: bool,
     running: Option<Running>,
-    /// ssh's exit code, None when a signal ended it.
+    /// Its exit code, None when a signal ended it.
     exit: Option<i32>,
 }
 
 struct Running {
     child: Child,
-    askpass: Arc<Askpass>,
+    /// Where `ssh` asks.
+    askpass: Option<Arc<Askpass>>,
 }
 
 impl Running {
     /// ssh is waited for. A `ProxyCommand` of the person can still run in its group.
     fn ended(self) {
         let pid = self.child.id();
-        self.askpass.end(pid);
+        if let Some(askpass) = self.askpass {
+            askpass.end(pid);
+        }
         if proc::group_left(pid) {
             let _ = proc::kill_group(pid);
         }
@@ -422,6 +442,11 @@ impl Attempt {
         let mut state = lock(&self.0);
         state.cancelled = true;
         Self::end(&mut state);
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn cancelled(&self) -> bool {
+        lock(&self.0).cancelled
     }
 
     /// Whether the `ssh` that was started as `pid` was neither ended nor cancelled.
@@ -445,18 +470,18 @@ impl Attempt {
         }
     }
 
-    fn start(&self, askpass: &Arc<Askpass>, command: &mut Command, ask: impl Fn(Question) + Send + Sync + 'static) -> Result<Started, Failure> {
+    fn start(&self, askpass: Option<&Arc<Askpass>>, spawn: impl FnOnce() -> io::Result<Child>) -> Result<Started, Failure> {
         let mut state = lock(&self.0);
         if state.cancelled {
             return Err(Failure::Cancelled);
         }
         state.exit = None;
-        let mut child = askpass.start_hidden(command, ask)?;
+        let mut child = spawn()?;
         let (pid, pipes) = (child.id(), (child.stdin.take(), child.stdout.take(), child.stderr.take()));
-        state.running = Some(Running { child, askpass: askpass.clone() });
+        state.running = Some(Running { child, askpass: askpass.cloned() });
         let (Some(input), Some(output), Some(errors)) = pipes else {
             Self::end(&mut state);
-            return Err(io::Error::other("ssh has no input or output").into());
+            return Err(io::Error::other("the connection has no input or output").into());
         };
         Ok(Started { pid, input, output, errors })
     }
@@ -575,9 +600,10 @@ fn first_words(port: u16, limit: usize, end: Instant, goes_on: impl Fn() -> bool
     None
 }
 
-/// A host that the person is signed in to. Its end is the end of ssh, of
-/// the forward and of the command on the host.
+/// A host that the person is signed in to, or a container of this computer.
+/// Its end is the end of ssh, of the forward and of the command on the host.
 pub struct Connection {
+    container: bool,
     input: ChildStdin,
     answers: Receiver<Option<Vec<u8>>>,
     said: Arc<Said>,
@@ -588,6 +614,19 @@ pub struct Connection {
 }
 
 impl Connection {
+    fn new(process: Started, attempt: &Arc<Attempt>, port: u16, container: bool) -> Self {
+        Self {
+            container,
+            input: process.input,
+            answers: answers(process.output, attempt, process.pid),
+            said: said(process.errors),
+            attempt: attempt.clone(),
+            pid: process.pid,
+            port,
+            listed: Vec::new(),
+        }
+    }
+
     /// Where the group's page is, after `open` gave a code.
     pub fn origin(&self) -> String {
         format!("http://127.0.0.1:{}", self.port)
@@ -631,14 +670,16 @@ impl Connection {
     }
 
     /// A login script can write before collab does: those lines are left out.
-    /// The person can be asked meanwhile, so it has no time limit.
-    fn hello(&mut self) -> Result<(), Failure> {
+    /// While the person can be asked it has no time limit.
+    fn hello(&mut self, limit: Option<Duration>) -> Result<(), Failure> {
         let mut before = 0;
         loop {
-            let line = match self.answers.recv() {
+            let line = limit.map_or_else(|| self.answers.recv().map_err(|_| RecvTimeoutError::Disconnected), |limit| self.answers.recv_timeout(limit));
+            let line = match line {
                 Ok(Some(line)) => line,
                 Ok(None) => return Err(Failure::Answer),
-                Err(_) => return Err(self.ended(false)),
+                Err(RecvTimeoutError::Timeout) => return Err(Failure::TimedOut),
+                Err(RecvTimeoutError::Disconnected) => return Err(self.ended(false)),
             };
             if let Some(hello) = wire::hello(&line) {
                 return hello;
@@ -653,11 +694,11 @@ impl Connection {
     /// Only the forward of this `ssh` gives the value that the host just made.
     fn prove(&mut self, name: &str) -> Result<(), Failure> {
         let proof = wire::proof(&self.ask(json!({ "v": wire::PROTOCOL, "do": "listen", "name": name }))?).ok_or(Failure::Answer)?;
-        // ssh listens before it starts the command. This sends nothing.
-        let runs = || self.attempt.runs(self.pid);
-        if first_words(self.port, proof.len(), Instant::now() + PROOF, runs).is_some_and(|words| words == proof.as_bytes()) {
+        // ssh listens before it starts the command.
+        if self.proves(&proof) {
             return Ok(());
         }
+        let runs = || self.attempt.runs(self.pid);
         let refused = |said: &Said| said.text().contains("open failed");
         self.said.wait(|said| refused(said) || said.ended());
         match () {
@@ -665,6 +706,12 @@ impl Connection {
             () if refused(&self.said) => Err(Failure::ForwardRefused),
             () => Err(Failure::PortTaken),
         }
+    }
+
+    /// Whether the local port gives `proof`. This sends nothing there.
+    fn proves(&self, proof: &str) -> bool {
+        let words = first_words(self.port, proof.len(), Instant::now() + PROOF, || self.attempt.runs(self.pid));
+        words.is_some_and(|words| words == proof.as_bytes())
     }
 
     fn ask(&mut self, request: Value) -> Result<Value, Failure> {
@@ -684,7 +731,11 @@ impl Connection {
     fn ended(&self, signed_in: bool) -> Failure {
         self.said.wait(Said::ended);
         let state = lock(&self.attempt.0);
-        if state.cancelled { Failure::Cancelled } else { Failure::of_ssh(state.exit, &self.said.text(), signed_in) }
+        match () {
+            () if state.cancelled => Failure::Cancelled,
+            () if self.container => Failure::of_exec(&self.said.text()),
+            () => Failure::of_ssh(state.exit, &self.said.text(), signed_in),
+        }
     }
 }
 

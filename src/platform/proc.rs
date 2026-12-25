@@ -425,6 +425,11 @@ pub fn with_update_installer<T>(install: impl FnOnce() -> T) -> io::Result<T> {
 
 #[cfg(target_os = "linux")]
 fn exit_descendants() -> Vec<i32> {
+    linux_descendants(std::process::id())
+}
+
+#[cfg(target_os = "linux")]
+fn linux_descendants(pid: u32) -> Vec<i32> {
     let Ok(procs) = std::fs::read_dir("/proc") else { return Vec::new() };
     let pairs = procs.filter_map(|entry| {
         let entry = entry.ok()?;
@@ -432,7 +437,28 @@ fn exit_descendants() -> Vec<i32> {
         let (_, parent) = linux_stat(&std::fs::read(entry.path().join("stat")).ok()?)?;
         Some((pid, parent))
     });
-    tree(std::process::id() as i32, &pairs.collect::<Vec<_>>())
+    tree(pid as i32, &pairs.collect::<Vec<_>>())
+}
+
+/// Kills what `pid`, a group that `spawn_group` started, runs in sessions of
+/// their own: the containers of a `podman build`, which then ends and cleans
+/// up by itself. Returns whether there was one.
+#[cfg(target_os = "linux")]
+pub fn kill_sessions_below(pid: u32) -> bool {
+    let started = linux_descendants(pid).into_iter().map(|below| (below, started_at(below as u32)));
+    // The second look comes after each has its start time: a number that
+    // another program got since is not below `pid`, or started later.
+    let started: Vec<_> = started.collect();
+    let below = linux_descendants(pid);
+    let mut killed = false;
+    for (process, start) in started {
+        let id = process as u32;
+        if start.is_some() && below.contains(&process) && session_of(id).is_some_and(|session| session != pid) && started_at(id) == start {
+            signal_pid(process);
+            killed = true;
+        }
+    }
+    killed
 }
 
 #[cfg(target_os = "macos")]
@@ -870,17 +896,53 @@ pub(crate) fn run_command_capped(
     interval: std::time::Duration,
     limit: usize,
 ) -> io::Result<Option<(crate::platform::capture::Output, std::process::ExitStatus)>> {
+    Ok(run_piped(cmd.stdout(Stdio::piped()), cancelled, interval, limit)?.map(|(out, _, status)| (out, status)))
+}
+
+/// What a command wrote and how it ended.
+pub struct Ran {
+    pub out: Vec<u8>,
+    pub errors: Vec<u8>,
+    pub status: std::process::ExitStatus,
+}
+
+/// The same with stderr too, at most `limit` bytes of each.
+pub fn run_with_errors(cmd: &mut Command, cancelled: &dyn Fn() -> bool, limit: usize) -> io::Result<Option<Ran>> {
+    run_errors(cmd.stdout(Stdio::piped()), cancelled, limit)
+}
+
+/// The same for a command whose stdout nobody may read: `out` is empty.
+pub fn run_only_errors(cmd: &mut Command, cancelled: &dyn Fn() -> bool, limit: usize) -> io::Result<Option<Ran>> {
+    run_errors(cmd.stdout(Stdio::null()), cancelled, limit)
+}
+
+fn run_errors(cmd: &mut Command, cancelled: &dyn Fn() -> bool, limit: usize) -> io::Result<Option<Ran>> {
+    let ran = run_piped(cmd.stderr(Stdio::piped()), cancelled, std::time::Duration::from_millis(5), limit)?;
+    Ok(ran.map(|(out, errors, status)| Ran { out: out.kept, errors: errors.kept, status }))
+}
+
+/// Its stdout, then its stderr, each empty unless `cmd` pipes it.
+fn run_piped(
+    cmd: &mut Command,
+    cancelled: &dyn Fn() -> bool,
+    interval: std::time::Duration,
+    limit: usize,
+) -> io::Result<Option<(super::capture::Output, super::capture::Output, std::process::ExitStatus)>> {
     use super::capture::Capture;
 
     if cancelled() {
         return Ok(None);
     }
-    let mut child = spawn_group(cmd.stdin(Stdio::null()).stdout(Stdio::piped()))?;
+    let mut child = spawn_group(cmd.stdin(Stdio::null()))?;
     let pid = child.id();
-    let capture = child.stdout.take().ok_or_else(|| io::Error::other("no stdout")).and_then(|stdout| Capture::start(stdout, limit));
-    // The command and its stdout both end, or the stop comes: a
-    // process it left behind can hold the pipe after it exits.
-    let status = if let Ok(capture) = &capture {
+    let capture = (|| {
+        let out = child.stdout.take().map(|stdout| Capture::start(stdout, limit)).transpose()?;
+        io::Result::Ok((out, child.stderr.take().map(|stderr| Capture::start(stderr, limit)).transpose()?))
+    })();
+    let finished = |capture: &Option<Capture>| capture.as_ref().is_none_or(Capture::is_finished);
+    // The command and its pipes all end, or the stop comes: a
+    // process it left behind can hold a pipe after it exits.
+    let status = if let Ok((out, errors)) = &capture {
         let mut status = None;
         loop {
             if cancelled() {
@@ -892,7 +954,7 @@ pub(crate) fn run_command_capped(
                     Err(e) => break Err(e),
                 }
             }
-            if status.is_some() && capture.is_finished() {
+            if status.is_some() && finished(out) && finished(errors) {
                 break Ok(status);
             }
             std::thread::sleep(interval);
@@ -906,10 +968,11 @@ pub(crate) fn run_command_capped(
     }
     let _ = child.wait();
     ended(pid);
-    let out = capture?.finish();
+    let (out, errors) = capture?;
+    let (out, errors) = (out.map(Capture::finish).transpose(), errors.map(Capture::finish).transpose());
     let Some(status) = status? else { return Ok(None) };
     // Success requires is_finished above, before finish can cut capture short.
-    Ok(Some((out?, status)))
+    Ok(Some((out?.unwrap_or_default(), errors?.unwrap_or_default(), status)))
 }
 
 #[cfg(all(test, unix))]
@@ -1043,6 +1106,40 @@ pub(super) mod tests {
             left
         });
         assert_eq!(left, [0, 0], "of 320 commands each ran on after SIGTERM and SIGKILL");
+    }
+
+    #[test]
+    fn a_command_s_errors_are_kept_apart_from_its_output() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "echo code; echo why >&2; exit 76"]);
+        let ran = run_with_errors(&mut cmd, &|| false, 3).unwrap().unwrap();
+        assert_eq!((&ran.out[..], &ran.errors[..], ran.status.code()), (&b"cod"[..], &b"why"[..], Some(76)));
+        let ran = run_only_errors(&mut cmd, &|| false, 100).unwrap().unwrap();
+        assert_eq!((&ran.out[..], &ran.errors[..], ran.status.code()), (&b""[..], &b"why\n"[..], Some(76)));
+        assert!(run_with_errors(Command::new("sleep").arg("30"), &|| true, 1).unwrap().is_none());
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn only_the_sessions_below_a_command_are_killed() {
+        // its first line is the pid of a process in another session, the second of one in its own
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "setsid sh -c 'echo $$; exec sleep 30' & sleep 30 & sleep 0.2; echo $!; wait"]);
+        let mut child = spawn_group(cmd.stdout(Stdio::piped())).unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        let mut pid = || lines.next().unwrap().unwrap().parse::<u32>().unwrap();
+        let (apart, own) = (pid(), pid());
+        assert!(kill_sessions_below(child.id()));
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while linux_state(apart).is_some() && std::time::Instant::now() < end {
+            thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(linux_state(apart), None, "it was killed and waited for");
+        assert!(linux_state(own).is_some_and(|state| state != 'Z') && child.try_wait().unwrap().is_none());
+        assert!(!kill_sessions_below(child.id()));
+        kill_group(child.id()).unwrap();
+        child.wait().unwrap();
+        ended(child.id());
     }
 
     #[test]

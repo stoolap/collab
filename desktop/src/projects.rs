@@ -27,6 +27,8 @@ struct State {
     chooser: Option<String>,
     // Keep a claim until the runtime cleans up, independently of the page's end.
     pages: Vec<(PathBuf, String)>,
+    /// The projects that run in Docker. They count as local ones, also without a page.
+    containers: HashSet<String>,
     /// The person's `/rename` name of a project, by its page's label.
     names: HashMap<String, String>,
     /// Each address that is on screen and its page's label.
@@ -38,6 +40,19 @@ struct State {
     warning: Option<String>,
     warned: bool,
     exit_code: Option<i32>,
+}
+
+impl State {
+    fn running(&self) -> usize {
+        self.pages.len() + self.containers.len()
+    }
+
+    /// The app's exit code when `change` ended the last project that a quit waits for.
+    fn end(&mut self, change: impl FnOnce(&mut Self)) -> Option<i32> {
+        let had_projects = self.running() != 0;
+        change(self);
+        self.exit_code.filter(|_| had_projects && self.running() == 0)
+    }
 }
 
 pub enum HideWarning {
@@ -179,7 +194,26 @@ impl Projects {
     }
 
     pub fn has_projects(&self) -> bool {
-        !self.state().pages.is_empty()
+        self.state().running() != 0
+    }
+
+    /// False when the app quits: then the container must not start.
+    #[cfg(unix)]
+    pub fn hold_container(&self, project: &str) -> bool {
+        let mut state = self.state();
+        state.exit_code.is_none() && {
+            state.containers.insert(project.to_owned());
+            true
+        }
+    }
+
+    #[cfg(unix)]
+    pub fn release_container(&self, app: &AppHandle, project: &str) {
+        let code = self.state().end(|state| _ = state.containers.remove(project));
+        transport::recent_changed(app);
+        if let Some(code) = code {
+            app.exit(code);
+        }
     }
 
     pub fn chooser(&self, app: &AppHandle) -> Option<Webview> {
@@ -259,13 +293,10 @@ impl Projects {
     }
 
     pub fn release(&self, window: &Webview) {
-        let code = {
-            let mut state = self.state();
-            let had_projects = !state.pages.is_empty();
+        let code = self.state().end(|state| {
             state.pages.retain(|(_, label)| label != window.label());
             state.names.remove(window.label());
-            state.exit_code.filter(|_| had_projects && state.pages.is_empty())
-        };
+        });
         transport::recent_changed(window.app_handle());
         if let Some(code) = code {
             window.app_handle().exit(code);
@@ -307,6 +338,10 @@ impl Projects {
                 tabs::close(page);
             }
         } else if page.label().starts_with(ADDRESS) {
+            #[cfg(unix)]
+            if crate::docker::close_tab(page) {
+                return;
+            }
             let target = page.clone();
             unsaved::guard(app, page.label(), vec![page.clone()], move || tabs::close(&target));
         } else if let Some(workspace) = transport::workspace(page) {
@@ -316,7 +351,7 @@ impl Projects {
 
     /// The person closes the window. With no local project in it that is a quit.
     pub fn close_window(&self, app: &AppHandle) {
-        let running = self.state().pages.len();
+        let running = self.state().running();
         if running == 0 || self.quitting() {
             return Self::quit(app);
         }
@@ -378,17 +413,18 @@ impl Projects {
             };
             let repeat = state.exit_code.is_some();
             let first = *state.exit_code.get_or_insert(code);
-            if state.pages.is_empty() && first == code {
+            if state.running() == 0 && first == code {
                 return;
             }
             api.prevent_exit();
             repeat
         };
-        let windows = tabs::pages(app);
         if repeat {
-            windows.into_iter().any(|window| transport::workspace(&window).is_some_and(|workspace| workspace.lifecycle.request_force(&window)));
+            request_force(app);
         } else {
-            for window in windows {
+            #[cfg(unix)]
+            crate::docker::stop_all(app);
+            for window in tabs::pages(app) {
                 if let Some(workspace) = transport::workspace(&window) {
                     workspace.lifecycle.stop(&window);
                 }
@@ -397,16 +433,23 @@ impl Projects {
             if let Err(error) = std::thread::Builder::new().name("quit-grace".into()).spawn(move || {
                 std::thread::sleep(collab::platform::proc::PROJECT_FORCE_GRACE);
                 let target = app.clone();
-                let _ = app.run_on_main_thread(move || {
-                    tabs::pages(&target)
-                        .into_iter()
-                        .any(|window| transport::workspace(&window).is_some_and(|workspace| workspace.lifecycle.request_force(&window)));
-                });
+                let _ = app.run_on_main_thread(move || request_force(&target));
             }) {
                 eprintln!("Could not schedule the Collab force stop prompt: {error}");
             }
         }
     }
+}
+
+/// Asks to end by force the first project that still stops.
+fn request_force(app: &AppHandle) {
+    let asked = tabs::pages(app).into_iter().any(|window| transport::workspace(&window).is_some_and(|workspace| workspace.lifecycle.request_force(&window)));
+    #[cfg(unix)]
+    if !asked {
+        crate::docker::request_force(app, None);
+    }
+    #[cfg(windows)]
+    let _ = asked;
 }
 
 /// What the app calls the project in `root`: its `/rename` name, else its folder.

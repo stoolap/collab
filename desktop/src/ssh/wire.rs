@@ -85,6 +85,7 @@ pub(super) fn answer(line: &[u8]) -> Result<Value, Failure> {
     let answer: Value = serde_json::from_slice(line).map_err(|_| Failure::Answer)?;
     match (&answer["error"], &answer["text"]) {
         (Value::Null, _) => Ok(answer),
+        (Value::String(kind), Value::String(text)) if kind == "port_in_use" => Err(Failure::PortInUse(plain(text, TEXT_CHARS))),
         (Value::String(_), Value::String(text)) => Err(Failure::Refused(plain(text, TEXT_CHARS))),
         _ => Err(Failure::Answer),
     }

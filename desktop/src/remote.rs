@@ -276,10 +276,11 @@ struct Shown {
     state: State,
 }
 
+/// What a tab with a group's page shows.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum State {
+pub(crate) enum State {
     Connected,
-    /// ssh ended, and the page stays because it has unsaved text.
+    /// The connection ended, and the page stays because it has unsaved text.
     Kept,
     /// The app's own page is there.
     Lost,
@@ -328,6 +329,7 @@ pub(crate) fn list(app: &AppHandle) -> List {
     List { places, again }
 }
 
+/// The label, the title and the state of each tab over SSH or in Docker.
 pub(crate) fn open_windows(app: &AppHandle) -> Vec<(String, String, &'static str)> {
     let remote = app.state::<Remote>();
     let inner = remote.lock();
@@ -335,11 +337,15 @@ pub(crate) fn open_windows(app: &AppHandle) -> Vec<(String, String, &'static str
         let status = if shown.state == State::Connected { "Connected" } else { "Disconnected" };
         (label.clone(), inner.title(label, &shown.place), status)
     };
-    inner.windows.iter().map(row).collect()
+    #[cfg_attr(windows, expect(unused_mut, reason = "only Unix has the tabs of Docker projects"))]
+    let mut rows: Vec<_> = inner.windows.iter().map(row).collect();
+    #[cfg(unix)]
+    rows.extend(crate::docker::open_windows(app));
+    rows
 }
 
 /// The new title of a window whose page calls its project `name`. None after ssh ended: the last title stays.
-pub(crate) fn named(app: &AppHandle, label: &str, place: &Place, name: Option<&str>) -> Option<String> {
+fn named(app: &AppHandle, label: &str, place: &Place, name: Option<&str>) -> Option<String> {
     let remote = app.state::<Remote>();
     let mut inner = remote.lock();
     if inner.windows.get(label).is_some_and(|shown| shown.state != State::Connected) {
@@ -362,6 +368,8 @@ pub(crate) fn closed(app: &AppHandle, label: &str) {
         remote.lock().again.clear();
         remote.cancel(None);
     }
+    #[cfg(unix)]
+    crate::docker::closed(app, label);
     if let Some(hosts) = app.try_state::<Hosts>() {
         hosts.closed(label);
     }
@@ -765,7 +773,12 @@ fn open(app: &AppHandle, number: u64, mut connection: Connection, id: &str, plac
     }
     let code = connection.open(id).map_err(|failure| failure.text(&place.host))?;
     let home = Url::parse(&connection.origin()).map_err(|error| detail(error.to_string()))?;
-    let site = address::Site { home: home.clone(), name: format!("{} · {}", place.host, place.folder_name()), ssh: Some(place.clone()), rule: goes };
+    let titled = {
+        let place = place.clone();
+        Box::new(move |app: &AppHandle, label: &str, name: Option<&str>| named(app, label, &place, name))
+    };
+    let name = format!("{} · {}", place.host, place.folder_name());
+    let site = address::Site { home: home.clone(), name, title: Some((place.title(None), titled)), forwarded: true, rule: goes };
     let window = address::load(app, site).map_err(detail)?;
     // The code goes to no page that the person does not want any more.
     let Some(dialog) = remote.finish(number) else {
@@ -788,7 +801,7 @@ fn open(app: &AppHandle, number: u64, mut connection: Connection, id: &str, plac
 
 /// Gives the page its code, once. A page of another origin gets none.
 /// WebKit names a page finished before its modules ran, so the script waits for the page's own `load`.
-fn pair(window: &Webview, home: &Url, code: &Code) {
+pub(crate) fn pair(window: &Webview, home: &Url, code: &Code) {
     let origin = home.origin().ascii_serialization();
     if window.url().is_ok_and(|url| url.origin() == home.origin()) {
         let _ = window.eval(format!(
@@ -802,7 +815,7 @@ fn pair(window: &Webview, home: &Url, code: &Code) {
 }
 
 /// `goes` stops only navigations. This policy stops what the page itself sends to its old port or runs from it.
-const CUT: &str = "{
+pub(crate) const CUT: &str = "{
     const policy = document.createElement('meta');
     policy.httpEquiv = 'Content-Security-Policy';
     policy.content = \"default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; form-action 'none'\";
@@ -823,16 +836,24 @@ fn ended(app: &AppHandle, label: &str) {
         place.map(|place| inner.title(label, &place))
     };
     let (Some(title), Some(window)) = (title, tabs::page(app, label)) else { return };
-    #[cfg(not(target_os = "linux"))]
-    crate::notices::Notifications::projects_changed(app);
-    let _ = window.eval(CUT);
-    tabs::retitle(&window, &format!("{title} (Disconnected)"));
-    tabs::remote_lost(&window);
-    if unsaved::unsaved(vec![window.clone()]).is_empty() {
+    if cut(&window, &format!("{title} (Disconnected)")) {
         lose(app, &window);
-    } else {
+    }
+}
+
+/// Cuts a page off from its ended connection. False when it stays there, because it has unsaved text.
+/// It waits for the page, so not on the app thread.
+pub(crate) fn cut(window: &Webview, title: &str) -> bool {
+    #[cfg(not(target_os = "linux"))]
+    crate::notices::Notifications::projects_changed(window.app_handle());
+    let _ = window.eval(CUT);
+    tabs::retitle(window, title);
+    tabs::remote_lost(window);
+    let leaves = unsaved::unsaved(vec![window.clone()]).is_empty();
+    if !leaves {
         let _ = window.eval(KEEP);
     }
+    leaves
 }
 
 /// Puts the app's own page in the window.
@@ -844,11 +865,16 @@ fn lose(app: &AppHandle, window: &Webview) {
         shown.state = State::Lost;
         shown.place.clone()
     };
+    show_lost(window, &[("host", &place.host), ("folder", &place.folder)]);
+}
+
+/// The page reads what it says from `about`.
+pub(crate) fn show_lost(window: &Webview, about: &[(&str, &str)]) {
     // The person has answered already, so the page must not ask too.
     let _ = window.eval("window.__collabLeave()");
-    let page = Url::parse_with_params(&format!("{}{LOST_PAGE}", transport::APP_ORIGIN), [("host", place.host), ("folder", place.folder)]);
+    let page = Url::parse_with_params(&format!("{}{LOST_PAGE}", transport::APP_ORIGIN), about);
     if let Err(error) = page.map_err(|error| error.to_string()).and_then(|page| window.navigate(page).map_err(|error| error.to_string())) {
-        eprintln!("Could not show that an SSH connection ended: {error}");
+        eprintln!("Could not show that a connection ended: {error}");
     }
 }
 
@@ -860,22 +886,22 @@ fn goes(app: &AppHandle, label: &str, url: &Url) -> Option<bool> {
         let shown = inner.windows.get(label).filter(|shown| shown.state != State::Connected)?;
         (shown.place.clone(), shown.state)
     };
-    let own = transport::is_app(url, transport::APP_ORIGIN) && url.path() == LOST_PAGE;
-    match state {
-        // A kept page stays next to the new window, so its text can go there.
-        _ if url.scheme() == RECONNECT => reconnect(app, place),
-        State::Kept => ask(app, label),
-        _ => {}
-    }
-    Some(own && state == State::Lost)
+    Some(leaves(app, label, url, state, || reconnect(app, place), lose))
 }
 
-/// The page with unsaved text wants to load again.
-fn ask(app: &AppHandle, label: &str) {
-    if let Some(window) = tabs::page(app, label) {
+/// Where a page may go after its connection ended. `lose` puts the app's own page there.
+pub(crate) fn leaves(app: &AppHandle, label: &str, url: &Url, state: State, reconnect: impl FnOnce(), lose: fn(&AppHandle, &Webview)) -> bool {
+    if url.scheme() == RECONNECT {
+        // A kept page stays next to the new tab, so its text can go there.
+        reconnect();
+    } else if state == State::Kept
+        && let Some(window) = tabs::page(app, label)
+    {
+        // The page with unsaved text wants to load again.
         let ui = app.clone();
         unsaved::guard(app, label, vec![window.clone()], move || lose(&ui, &window));
     }
+    state == State::Lost && transport::is_app(url, transport::APP_ORIGIN) && url.path() == LOST_PAGE
 }
 
 /// The start page does it: ssh can ask for the password again. An attempt that runs goes on, and this group

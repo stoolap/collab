@@ -210,6 +210,8 @@ fn the_image_has_what_the_desktop_relies_on() {
     ] {
         assert!(run.split(" && ").any(|got| got == step), "no {step:?} in {run}");
     }
+    let install = run.split(" && ").find(|step| step.starts_with("apt-get install ")).unwrap();
+    assert!(install.split(' ').any(|package| package == "util-linux"), "no unshare in {install}");
     let rest: Vec<_> = lines.iter().filter(|line| *line != run).map(String::as_str).collect();
     assert_eq!(
         rest,
