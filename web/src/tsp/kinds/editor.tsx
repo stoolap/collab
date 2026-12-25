@@ -144,6 +144,7 @@ function useLocal(store: ViewStore, id: string) {
 
 // A part that acts: pointer-only, so a press never takes the keys from the program (Tern elements/input).
 const pointerOnly = { onPointerDown: (e: ReactPointerEvent) => { e.preventDefault(); e.stopPropagation(); } };
+const noUpload = () => () => {};
 
 type Button = { act: string; text?: string; icon?: string; variant: string; keys: string[]; title?: string; disabled: boolean; reason?: string; busy: boolean };
 const readButtons = (value: unknown): Button[] => Array.isArray(value) ? value.flatMap(b => object(b) && text(b.act) ? [{
@@ -191,6 +192,11 @@ function Field({ node, attrs, emit, canAct }: NodeView) {
     p.stepper === true || secret || buttons.length);
   const variant = pick(p.variant, ["well", "field"]) ?? (addons || !input && buttons.length ? "field" : "well");
   const live = canAct();
+  const uploads = !input && store.files?.accepts(node.id, p.ref) ? store.files.upload : undefined;
+  const upload = useSyncExternalStore(uploads?.subscribe ?? noUpload, () => {
+    const current = uploads?.uploading();
+    return current?.field === node.id ? current : undefined;
+  });
 
   const atCaret = <span key="caret" style={{ display: "contents" }}>
     {preedit && <span className="cb-ed-preedit" data-o={cursor} data-pt="">{(secret ? hidden : keyed) ? dots(preedit) : preedit}</span>}
@@ -323,6 +329,15 @@ function Field({ node, attrs, emit, canAct }: NodeView) {
     {input && text(p.prefix) && <span className="cb-in-pre cb-in-well">{text(p.prefix)}</span>}
     {input && text(p.icon) && <span className="cb-in-ic" aria-hidden="true"><Icon name={p.icon} /></span>}
     {reviewTarget && <ReviewTarget target={reviewTarget} />}
+    {upload && <div className="cb-ed-upload">
+      <span className="cb-ed-upload-status" role="status">
+        <span className="cb-orbit" aria-hidden="true"><i /></span>
+        <span>{upload.total === 1 ? "Uploading…" : `Uploading ${upload.index} of ${upload.total} ·`}</span>
+        <bdi className="cb-ed-upload-name" title={upload.name}>{upload.name}</bdi>
+      </span>
+      <button type="button" className="cb-button cb-in-act" data-variant="quiet" data-size="sm" {...pointerOnly}
+        onClick={() => { uploads?.cancel(); store.keys?.(); }}>Cancel</button>
+    </div>}
     <div className="cb-ed-scroll" ref={scroller} style={maxLines ? { ["--cb-ed-lines" as string]: maxLines } : undefined}>
       <div className="cb-ed-text" id={textId}>{body}</div>
     </div>

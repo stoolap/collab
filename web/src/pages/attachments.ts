@@ -1,11 +1,22 @@
 import type { AttachmentAccess } from "../link/live";
 import { filePost } from "../link/local-post";
+import type { FileUpload } from "../tsp/input/fields";
 import AttachmentWorker from "./attachment-worker?worker";
 
 export class Attachments {
   #batch?: { field: string; stop: AbortController };
+  #upload?: FileUpload;
+  #watchers = new Set<() => void>();
 
   constructor(private readonly grant: AttachmentAccess | undefined, private readonly notice: (text: string) => void) {}
+
+  subscribe = (notify: () => void) => { this.#watchers.add(notify); return () => { this.#watchers.delete(notify); }; };
+  uploading = () => this.#upload;
+
+  #show(upload?: FileUpload) {
+    this.#upload = upload;
+    for (const notify of this.#watchers) notify();
+  }
 
   pending(field: string) { return this.#batch?.field === field; }
 
@@ -20,6 +31,7 @@ export class Attachments {
     const { stop } = this.#batch;
     this.#batch = undefined;
     stop.abort();
+    this.#show();
     if (message) this.notice(message);
     return true;
   }
@@ -38,8 +50,10 @@ export class Attachments {
       return false;
     };
     try {
-      for (const file of files) {
+      for (const [i, file] of files.entries()) {
         if (!valid()) break;
+        const name = file.name || "Pasted image";
+        this.#show({ field, name, index: i + 1, total: files.length });
         try {
           const image = await prepare(file, grant.max_bytes, signal);
           if (!valid()) break;
@@ -64,11 +78,14 @@ export class Attachments {
           if (!placed) break;
         } catch (error) {
           if (signal.aborted) break;
-          this.notice(`${file.name || "Pasted image"}: ${error instanceof Error ? error.message : "Could not attach the image."}`);
+          this.notice(`${name}: ${error instanceof Error ? error.message : "Could not attach the image."}`);
         }
       }
     } finally {
-      if (this.#batch === batch) this.#batch = undefined;
+      if (this.#batch === batch) {
+        this.#batch = undefined;
+        this.#show();
+      }
     }
   }
 }

@@ -17,6 +17,7 @@ import { verifyDockMotion } from "./dock-browser.mjs";
 import { verifyDockEdges } from "./dock-edge-browser.mjs";
 import { verifyProjectFiles } from "./file-browser.mjs";
 import { verifyFileOrigins } from "./file-origin-browser.mjs";
+import { uploadFixture, verifyUploads } from "./upload-browser.mjs";
 import { verifyInboxSearch, verifyInboxSearchKeys, verifyWebKitInboxGeometry } from "./inbox-search-browser.mjs";
 import { verifyComposerActions, verifyEditing, verifyFlow } from "./input-browser.mjs";
 import { installKindPage } from "./kind-browser.mjs";
@@ -105,12 +106,18 @@ async function runChecks({ family, address: base, corpus, shots, kinds }) {
   process.env.CHROMIUM = chromiumPath(chromium.executablePath(), caller);
   console.log(`Chromium: ${process.env.CHROMIUM}`);
   const dock = family === "webkit" ? await dockBrowsers() : [];
+  const upload = family === "uploads" ? uploadFixture() : undefined;
+  assert.ok(!upload || !base, "The upload checks need their own Vite server.");
   if (!base) {
     const { createServer } = await import("vite");
-    vite = await createServer({ clearScreen: false, server: { host: "127.0.0.1", port: 0 } });
+    vite = await createServer({ clearScreen: false, server: { host: "127.0.0.1", port: 0 }, plugins: upload ? [upload.plugin] : [] });
     await vite.listen();
     base = `http://127.0.0.1:${vite.httpServer.address().port}`;
   }
+  if (upload) return check(family, async () => {
+    browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
+    await verifyUploads(base, browser, upload, corpus, shots, stop.signal);
+  });
   if (vite && (family === "today" || dock.length)) console.log(`Vite: ${base}`);
   if (family === "today") {
     return check(family, () => todayChecks({ base, corpus, shots, kinds, chromium }));

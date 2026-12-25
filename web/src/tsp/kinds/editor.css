@@ -107,6 +107,16 @@
 .cb-editor:has(.cb-ed-btns) { padding-bottom: var(--theme-editor-actions-room); }
 .cb-ed-btns .cb-in-seg { box-shadow: none; padding: 0 var(--theme-space-6); height: 24px; border-radius: var(--theme-radius-small); }
 .cb-ed-btns .cb-button[data-size="sm"] { height: 24px; }
+.cb-editor:has(> .cb-ed-upload) { flex-direction: column; align-items: stretch; }
+.cb-ed-upload + .cb-ed-scroll { flex: none; }
+.cb-ed-upload, .cb-ed-upload-status { display: flex; align-items: center; gap: var(--theme-space-6); min-width: 0; }
+.cb-ed-upload {
+  justify-content: space-between; margin-bottom: var(--theme-space-4);
+  color: var(--theme-muted); font: var(--theme-detail-size) / var(--theme-ui-line) var(--cb-sans); cursor: default;
+}
+.cb-ed-upload-status { white-space: nowrap; }
+.cb-ed-upload-name { overflow: hidden; text-overflow: ellipsis; }
+.cb-ed-upload > .cb-button { flex: none; }
 .cb-editor[data-file-drop] {
   outline: 2px dashed var(--cb-c-accent);
   outline-offset: -2px;

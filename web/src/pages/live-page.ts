@@ -343,6 +343,7 @@ const link = liveLink(endpoint, saved, {
       imagePath: preview ? (path, signal) => readImagePreview(preview, path, signal) : undefined,
       fileView: provider && { folder: projectFolderNode, provider, ending },
       files: {
+        upload: access ? images : undefined,
         accepts: (field, ref) => (!access || typeof ref === "string") && (field === composer || field === reply || field === answer),
         add(target, files) {
           void images.add(target.id, files, target.current, path => {

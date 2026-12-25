@@ -117,11 +117,18 @@ export interface FileTarget {
   insert(text: string): boolean;
 }
 
+export type FileUpload = Readonly<{ field: string; name: string; index: number; total: number }>;
+
 /** Optional page-owned file handling. The library does not read or upload the files. */
 export interface FieldFiles {
   accepts(id: string, reference: unknown): boolean;
   add(target: FileTarget, files: readonly File[]): void;
   wait(id: string): boolean;
+  upload?: {
+    subscribe(notify: () => void): () => void;
+    uploading(): FileUpload | undefined;
+    cancel(): boolean;
+  };
 }
 
 /**

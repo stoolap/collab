@@ -76,6 +76,8 @@ test("the next image waits until the draft shows the previous one", async () => 
   vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({ path: "/private/a/image.png" }) })));
   const notices = vi.fn();
   const images = new Attachments({ token: "fixture", max_bytes: 1024 }, notices);
+  const progress = vi.fn(() => images.uploading());
+  const unsubscribe = images.subscribe(progress);
   let shown = false;
   const insert = vi.fn(() => {
     if (!shown) return false;
@@ -83,11 +85,14 @@ test("the next image waits until the draft shows the previous one", async () => 
     return true;
   });
   const done = images.add("main", [file, file], () => true, insert);
+  expect(images.uploading()).toEqual({ field: "main", name: "fixture.png", index: 1, total: 2 });
   await vi.waitFor(() => expect(insert).toHaveBeenCalled());
   shown = true;
   await vi.waitFor(() => expect(insert).toHaveReturnedWith(true));
   shown = true;
   await done;
   expect(insert.mock.results.filter(result => result.value === true)).toHaveLength(2);
+  expect(progress.mock.results.map(result => result.value?.index)).toEqual([1, 2, undefined]);
+  unsubscribe();
   expect(notices).not.toHaveBeenCalled();
 });
