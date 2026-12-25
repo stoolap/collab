@@ -1146,7 +1146,7 @@ impl App {
                 }
                 group_visible = shown;
             }
-            self.seen_at(web_screen::seen(web.as_ref(), tern.is_some() && visible, tern_pressed_at));
+            skip &= !self.seen_at(web_screen::seen(web.as_ref(), tern.is_some() && visible, tern_pressed_at));
             let was_signing_in = self.secret_window();
             self.poll_sign_in();
             self.poll_askpass();
@@ -1433,7 +1433,7 @@ impl App {
                 watch.resumed(resumed);
                 stop_return_until = (!ignore_stop).then_some(resumed + STOP_RETURN_GRACE);
             }
-            self.seen_at(web_screen::seen(web.as_ref(), tern.is_some() && visible, tern_pressed_at));
+            drawn |= self.seen_at(web_screen::seen(web.as_ref(), tern.is_some() && visible, tern_pressed_at));
             while let Ok(ev) = events.try_recv() {
                 drawn |= self.handle_drawn(ev);
             }

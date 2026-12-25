@@ -162,11 +162,13 @@ impl App {
     }
 
     /// Where the person is now. Back at the open conversation, they read
-    /// what came there while they were away.
-    pub(super) fn seen_at(&mut self, seen: Seen) {
+    /// what came there while they were away: true if that changed the count.
+    pub(super) fn seen_at(&mut self, seen: Seen) -> bool {
+        let unread = self.unread.len();
         if std::mem::replace(&mut self.news.seen, seen) != seen {
             self.read_open();
         }
+        self.unread.len() != unread
     }
 
     /// The messages of the open conversation are read while the person is there.

@@ -164,6 +164,25 @@ fn a_mention_reaches_the_page_while_an_ask_a_plan_or_a_failed_turn_waits() {
     }
 }
 
+/// The page's focus alone is no input that draws: the count must not wait
+/// for the next one.
+#[test]
+fn a_message_read_as_the_page_gets_the_focus_leaves_the_count_at_once() {
+    let mut app = app();
+    open_conversation(&mut app);
+    let inbox = WebScreenInbox::default();
+    let web = attach(&inbox);
+    play(&mut app, None, inbox, move |tx| {
+        web.until(|s| s.starts_with("\x1b]7501;state=idle"));
+        web.event(json!({"ev":"here","here":false}));
+        thread::sleep(Duration::from_millis(100));
+        tx.send(answer(8, "The new one.")).unwrap();
+        web.frame_with("messages · 1 new");
+        web.event(json!({"ev":"here","here":true}));
+        web.until(|s| s.starts_with("\x1b_tsp;f;") && s.contains("messages") && !s.contains("messages · 1 new"));
+    });
+}
+
 #[test]
 fn a_message_in_the_open_conversation_stays_unread_while_the_page_is_hidden() {
     let mut app = app();
