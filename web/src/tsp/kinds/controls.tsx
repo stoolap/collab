@@ -12,7 +12,15 @@ const sizes = ["sm", "md"];
 const action = (node: Node, gesture: "click" | "dblclick") => object(node.props.actions) ? text(node.props.actions[gesture]) || undefined : undefined;
 const reviewLink = (target: EventTarget) => target instanceof Element && !!target.closest('a, [role="link"]');
 
-function Button({ node, attrs, useNodeValue, press, emit }: NodeView) {
+function webAddress(href: unknown) {
+  if (typeof href !== "string") return;
+  try {
+    const url = new URL(href);
+    if ((url.protocol === "https:" || url.protocol === "http:") && url.hostname) return url.href;
+  } catch { /* Keep the button's action for addresses that are not web links. */ }
+}
+
+function Button({ node, attrs, useNodeValue, canAct, press, emit }: NodeView) {
   const p = node.props;
   // A `buttons` group's size wins over the button's own.
   const groupSize = useNodeValue(node.parent, parent => parent?.kind === "buttons" ? pick(parent.props.size, sizes) : undefined);
@@ -34,16 +42,24 @@ function Button({ node, attrs, useNodeValue, press, emit }: NodeView) {
   const help = reason ?? (!close ? attrs.title : undefined);
   const description = help && help !== (name ?? label) ? help : keys.length > caps.length ? "Esc" : undefined;
   const descriptionId = useId();
-  return <button type="button" {...attrs} {...handlers} aria-label={name}
-    className={classes(attrs.className, !disabled && !busy && "cb-act", p.on === true && "on", disabled && "disabled", busy && "busy", !label && !!icon && "only-ic")}
-    data-variant={close ? "quiet" : pick(p.variant, ["primary", "quiet", "danger"]) ?? "default"} data-size={close ? "md" : groupSize ?? pick(p.size, sizes) ?? "md"}
-    title={tip ? "" : undefined} data-tip={tip} aria-describedby={description ? descriptionId : undefined}
-    aria-pressed={p.on === true ? true : undefined} aria-disabled={disabled || undefined} aria-busy={busy || undefined}>
+  const appearance = {
+    ...attrs, "aria-label": name,
+    className: classes(attrs.className, !disabled && !busy && "cb-act", p.on === true && "on", disabled && "disabled", busy && "busy", !label && !!icon && "only-ic"),
+    "data-variant": close ? "quiet" : pick(p.variant, ["primary", "quiet", "danger"]) ?? "default", "data-size": close ? "md" : groupSize ?? pick(p.size, sizes) ?? "md",
+    title: tip ? "" : undefined, "data-tip": tip, "aria-describedby": description ? descriptionId : undefined,
+  };
+  const content = <>
     {busy ? <span className="cb-btn-ic"><span className="cb-orbit"><i /></span></span> : icon && <span className="cb-btn-ic"><Icon name={icon} /></span>}
     {label && <span className="cb-btn-label">{label}</span>}
     {caps.length > 0 && <Keys keys={caps} attrs={{ className: "cb-kbd" }} />}
     {description && <span id={descriptionId} hidden>{description}</span>}
-  </button>;
+  </>;
+  const href = !disabled && !busy && action(node, "click") === "open" && webAddress(p.href);
+  // Like a prose link, a native anchor reaches the viewer's opener without a group event.
+  if (href && canAct()) return <a {...appearance} {...ownClick({})} href={href} target="_blank" rel="noopener noreferrer"
+    onKeyDown={event => { if (event.key === "Enter") event.stopPropagation(); }}>{content}</a>;
+  return <button type="button" {...appearance} {...handlers}
+    aria-pressed={p.on === true ? true : undefined} aria-disabled={disabled || undefined} aria-busy={busy || undefined}>{content}</button>;
 }
 
 function ComposerAction({ node, attrs, press, emit }: NodeView) {

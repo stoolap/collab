@@ -165,6 +165,50 @@ test("a control inside a row with an action sends only its own event, by mouse, 
   view.done();
 });
 
+test("an open button with a web address opens on the viewer, not in the group", async () => {
+  const view = mount();
+  const url = "https://example.invalid/sign-in";
+  const button = (id: string, href: string, props = {}) => ({ id, k: "button", p: { text: id, href, actions: { click: "open" }, ...props } });
+  act(() => {
+    view.tsp.accept(out("o", { id: "s" }));
+    view.tsp.accept(out("f", { sf: "s", s: 1, ops: [add("main", "s", "col", {}, [
+      button("open", url), button("mail", "mailto:fixture@example.invalid"), button("no-host", "https://"),
+      button("copy", url, { actions: { click: "copy" } }), button("disabled", url, { disabled: "Not ready" }),
+      button("busy", url, { busy: true }),
+    ])] }));
+  });
+  // The packaged viewer also observes this native click in capture, before the controls' handlers.
+  const opened: string[] = [];
+  view.shadow().addEventListener("click", event => {
+    const anchor = event.composedPath().find(node => node instanceof HTMLAnchorElement);
+    if (!anchor || anchor.target !== "_blank" || event.defaultPrevented) return;
+    opened.push(anchor.href);
+    event.preventDefault();
+  }, true);
+  const user = userEvent.setup();
+  try {
+    const link = view.node("open");
+    expect(link.tabIndex).toBe(0);
+    act(() => link.focus());
+    expect(view.shadow().activeElement).toBe(link);
+    await user.keyboard("{Enter}");
+    expect(view.sent).toEqual([]);
+    expect(opened).toEqual([url]);
+    await user.click(link);
+    expect(view.sent).toEqual([]);
+    expect(opened).toEqual([url, url]);
+    for (const id of ["disabled", "busy", "mail", "no-host", "copy"]) await user.click(view.node(id));
+    expect(opened).toEqual([url, url]);
+    expect(view.sent).toEqual([
+      { ev: "action", id: "mail", act: "open", sf: "s" },
+      { ev: "action", id: "no-host", act: "open", sf: "s" },
+      { ev: "action", id: "copy", act: "copy", sf: "s" },
+    ]);
+  } finally {
+    view.done();
+  }
+});
+
 test("an unknown prop leaves a button's action on, and an unknown kind turns its controls' off, as in Tern", async () => {
   const view = mount();
   const recording = [...parseRecording(readFileSync("fixtures/unknown-prop.jsonl", "utf8"))];

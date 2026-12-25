@@ -37,6 +37,7 @@
   background: color-mix(in srgb, var(--t1) 6%, transparent);
   transition: scale var(--theme-motion-standard), background-color var(--theme-motion-quick);
 }
+a.cb-button { text-decoration: none; }
 .cb-row > .cb-button { align-self: center; }
 .cb-button[data-size="sm"], :where(button.cb-el.sm) { height: auto; min-height: var(--theme-button-small-height); padding: var(--theme-space-2) var(--theme-space-8); gap: var(--theme-space-5); border-radius: var(--theme-radius-small); font-size: var(--theme-detail-size); line-height: var(--theme-button-small-line); }
 @media (any-pointer: coarse) {
