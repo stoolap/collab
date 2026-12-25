@@ -96,7 +96,7 @@ body:has(.projects) {
 .project-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--theme-space-8); }
 /* In a narrow window the last button, Open Folder…, goes to the top line. */
 .projects-intro .project-actions { flex-wrap: wrap-reverse; }
-.open-folder, .remove-project, .stop-project, #open-address, #open-ssh {
+.open-folder, .remove-project, .stop-project, #open-address, #open-ssh, #open-docker {
   align-items: center;
   gap: var(--theme-space-8);
   padding: var(--theme-space-8) var(--theme-space-14);
@@ -175,9 +175,9 @@ body:has(.projects) {
   stroke-linejoin: round;
   vertical-align: middle;
 }
-#open-address, #open-ssh { color: var(--theme-text); background-color: var(--theme-inline-code-fill); }
+#open-address, #open-ssh, #open-docker { color: var(--theme-text); background-color: var(--theme-inline-code-fill); }
 .projects .open-folder { padding-block: var(--theme-space-6); border: 1px solid transparent; }
-#open-address, #open-ssh { padding-block: var(--theme-space-6); border: 1px solid var(--theme-border); }
+#open-address, #open-ssh, #open-docker { padding-block: var(--theme-space-6); border: 1px solid var(--theme-border); }
 .projects :is(.remove-project, .stop-project) {
   padding: var(--theme-space-2) var(--theme-space-8);
   border: 1px solid var(--theme-border);
@@ -189,6 +189,7 @@ body:has(.projects) {
 }
 .projects .project-row { padding: var(--theme-space-7) var(--theme-space-12); }
 .stop-project { flex: none; margin-inline-end: var(--theme-space-12); }
+#docker-rows .stop-project + .stop-project { margin-inline-start: calc(-1 * var(--theme-space-6)); }
 .project-arrow { color: var(--theme-muted); }
 /* A remote row's button is over the row, before its arrow. The row keeps the place free, so nothing moves when they show. */
 .projects li > .remove-project {
@@ -265,6 +266,29 @@ body:has(.projects) {
 .way-out::after { content: "Esc"; content: "Esc" / ""; }
 #address-open:enabled::after, #ssh-dialog:is([data-step="host"], [data-step="secret"], [data-step="folder"]) #ssh-next::after { content: "⏎"; content: "⏎" / ""; color: var(--theme-on-accent-key); }
 #ssh-dialog[data-step="start_waiting"] #ssh-notice { --notice-ink: var(--theme-warning); }
+#docker-notice[data-tone="warning"] { --notice-ink: var(--theme-warning); }
+#docker-place { color: var(--theme-muted); font: var(--theme-detail-size)/var(--theme-detail-line) var(--theme-mono); overflow-wrap: anywhere; }
+#docker-limits {
+  margin: var(--theme-space-12) 0 0; padding: var(--theme-space-10) 0 0; border-top: 1px solid var(--theme-border);
+  list-style: none; display: grid; gap: var(--theme-space-6);
+  color: var(--theme-muted); font-size: var(--theme-detail-size); line-height: var(--theme-detail-line);
+}
+#docker-limits b { color: var(--theme-text); font-weight: var(--theme-semibold); }
+#docker-lines {
+  margin: var(--theme-space-10) 0 0; padding: var(--theme-space-8) var(--theme-space-10);
+  height: 54px; box-sizing: content-box; border-radius: var(--theme-radius-small);
+  box-shadow: inset 0 0 0 1px var(--theme-border); color: var(--theme-muted); font: 12px/18px var(--theme-mono);
+}
+#docker-lines span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+#docker-volume-choice {
+  display: grid; grid-template-columns: 16px 1fr; align-items: start; gap: 2px var(--theme-space-8);
+  margin-top: var(--theme-space-12); font-size: var(--theme-ui-size); font-weight: var(--theme-regular); line-height: var(--theme-space-20);
+}
+#docker-dialog [hidden] { display: none; }
+#docker-volume { all: revert; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--theme-accent-fill); }
+#docker-volume-choice span { grid-column: 2; color: var(--theme-muted); font-size: var(--theme-detail-size); line-height: var(--theme-detail-line); }
+#docker-left { padding-inline-start: var(--theme-space-20); overflow-wrap: anywhere; font: var(--theme-detail-size)/var(--theme-detail-line) var(--theme-mono); -webkit-user-select: text; user-select: text; }
+#docker-left code { display: block; white-space: pre-wrap; }
 .notice-detail { margin-top: var(--theme-space-4); color: var(--theme-muted); font: var(--theme-badge-size)/var(--theme-space-16) var(--theme-mono); }
 .dialog-head { --connection-logo-size: var(--theme-space-20); display: flex; align-items: center; gap: var(--theme-space-10); }
 /* Lit and turning, as on the group's page while it checks a code. */

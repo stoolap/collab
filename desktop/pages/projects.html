@@ -19,6 +19,7 @@
     <div class="project-actions">
       <button id="open-address" type="button">Open Address…</button>
       <button id="open-ssh" type="button" hidden>Connect over SSH…</button>
+      <button id="open-docker" type="button" hidden>Start in Docker…</button>
       <button class="open-folder" type="button">Open Folder…</button>
     </div>
   </div>
@@ -48,6 +49,10 @@
       </div>
     </section>
     <div class="remote-lists">
+      <section id="docker-projects" aria-labelledby="docker-projects-title" hidden>
+        <h2 id="docker-projects-title">In Docker</h2>
+        <ul id="docker-rows" class="start-rows"></ul>
+      </section>
       <section id="saved-hosts" aria-labelledby="hosts-title" hidden>
         <h2 id="hosts-title">Over SSH</h2>
         <ul id="host-rows" class="start-rows"></ul>
@@ -120,6 +125,33 @@
       <button type="submit" id="ssh-next" class="main-action" data-steps="host secret host_key confirm groups folder start_waiting"></button>
       <button type="button" id="ssh-start-group" class="other-action" data-steps="groups start_waiting">Start a group…</button>
       <button type="button" id="ssh-cancel" class="way-out">Cancel</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="docker-dialog" class="start-dialog" aria-labelledby="docker-title" aria-describedby="docker-place docker-detail docker-notice">
+  <form method="dialog">
+    <div class="dialog-head">
+      <div class="connection-logo" data-turn data-docker-steps="checking building starting" aria-hidden="true" hidden><!-- collab-logo --></div>
+      <h2 id="docker-title"></h2>
+    </div>
+    <p id="docker-place" hidden></p>
+    <p id="docker-detail" hidden></p>
+    <div id="docker-notice" class="dialog-notice" role="alert" hidden></div>
+    <ul id="docker-limits" data-docker-steps="confirm failed" hidden>
+      <li><b>Agents see this folder only.</b> Docker shows them no other folder of yours.</li>
+      <li><b>Their files are on your computer.</b> If you run a file they wrote, it runs on your computer.</li>
+      <li><b>The network stays open.</b></li>
+    </ul>
+    <pre id="docker-lines" data-docker-steps="building" hidden></pre>
+    <p data-docker-steps="restart" hidden>Collab will stop this project’s members, start a new container and protect the file again. Its files and sign-ins stay.</p>
+    <label id="docker-volume-choice" data-docker-steps="remove" hidden>
+      <input id="docker-volume" type="checkbox"> Also delete its Docker volume
+      <span>The volume holds this project’s sign-ins, the group’s history and members’ work that is not merged.</span>
+    </label>
+    <ul id="docker-left" data-docker-steps="removed" hidden></ul>
+    <div class="project-actions">
+      <button type="submit" id="docker-next" class="main-action" hidden></button>
+      <button type="button" id="docker-cancel" class="way-out">Cancel</button>
     </div>
   </form>
 </dialog>

@@ -100,13 +100,17 @@ document.querySelectorAll('.projects [hidden]').forEach(part => { part.hidden = 
 document.getElementById('address-rows').innerHTML = '<li><button class="project-row">Row</button><button class="remove-project">Remove</button></li>'
     + '<li><button class="project-row">Row</button><button class="stop-project">Stop</button></li>';
 document.getElementById('ssh-groups').innerHTML = '<li><button class="project-row" type="button">Row</button></li><li><button class="project-row" type="button">Row</button></li>';
+document.getElementById('docker-rows').replaceChildren(dockerItem({ name: 'kite', path: '/trial/kite', project: 'kite', state: 'running' }),
+    dockerItem({ name: 'moss', path: '/trial/moss', project: 'moss' }));
+document.getElementById('docker-next').hidden = false;
+document.getElementById('docker-next').textContent = 'Start';
 document.getElementById('ssh-next').textContent = 'Connect';
 document.getElementById('terminal-cli-action').textContent = 'Undo';
 document.getElementById('update-close').textContent = 'Close';
 document.getElementById('update-next').textContent = 'Try again';
 document.documentElement.style.scrollBehavior = 'auto';
 window.checks = {
-    parts: ['.projects button', '#address-dialog button', '#stop-dialog button', '#ssh-dialog button', '#update-dialog button'],
+    parts: ['.projects button', '#address-dialog button', '#stop-dialog button', '#ssh-dialog button', '#update-dialog button', '#docker-dialog button'],
     pick(part, index) {
         document.querySelector('dialog[open]')?.close();
         document.activeElement?.blur();
@@ -151,7 +155,7 @@ fn buttons_case(app: &tauri::AppHandle, start: &Webview) {
         start.eval(format!("for (let i = 0; i < 3 && collabTheme.snapshot().dark !== {dark}; i++) collabTheme.advance()")).unwrap();
         page_shows(start, &format!("dark-{dark}"), &format!("collabTheme.snapshot().dark === {dark}"));
         let mut seen = 0;
-        for part in 0..5 {
+        for part in 0..6 {
             for index in 0.. {
                 let Some((x, y)) = pick(start, part, index) else { break };
                 seen += 1;
@@ -163,7 +167,7 @@ fn buttons_case(app: &tauri::AppHandle, start: &Webview) {
                 page_shows(start, &format!("ringed-{name}"), "checks.ringed()");
             }
         }
-        assert_eq!(seen, 31, "the page has other buttons than this test knows");
+        assert_eq!(seen, 38, "the page has other buttons than this test knows");
     }
     // A disabled button stays as it is.
     start.eval("document.getElementById('address-open').disabled = true").unwrap();
@@ -224,6 +228,8 @@ rows.replaceChildren(...[['orders', 'running'], ['billing', 'stopped'], ['docs',
 rows.hidden = false;
 empty.hidden = true;
 document.getElementById('open-ssh').hidden = false;
+document.getElementById('docker-projects').hidden = false;
+document.getElementById('docker-rows').replaceChildren(dockerItem({ name: 'kite', path: '/trial/kite', project: 'kite' }));
 cliAsked = true;
 cli = { title: 'Move Collab to Applications', lines: ['Collab runs from a folder that can go away. Move it to Applications, then open it again.'] };
 renderCli();
@@ -240,9 +246,12 @@ fn backdrop_case(app: &tauri::AppHandle, start: &Webview) {
         }
     };
     let (enter, escape) = ((gtk::gdk::keys::constants::Return, 36), (gtk::gdk::keys::constants::Escape, 9));
-    for (name, button, focus) in
-        [("address", "#open-address", "#address-field"), ("ssh", "#open-ssh", "#ssh-host"), ("stop", ".stop-project", "[value=cancel]")]
-    {
+    for (name, button, focus) in [
+        ("address", "#open-address", "#address-field"),
+        ("ssh", "#open-ssh", "#ssh-host"),
+        ("stop", ".stop-project", "[value=cancel]"),
+        ("docker", "#docker-rows .remove-project", "#docker-cancel"),
+    ] {
         // The page's own refresh can take the rows away.
         start.eval(format!("{FULL} document.querySelector('{button}').click()")).unwrap();
         let open = format!("document.getElementById('{name}-dialog').open");
@@ -263,6 +272,9 @@ fn backdrop_case(app: &tauri::AppHandle, start: &Webview) {
         press(enter);
         if name == "stop" {
             page_shows(start, "enter-stop", "!stopDialog.open && stopDialog.returnValue === 'cancel'");
+            start.eval(format!("document.querySelector('{button}').click()")).unwrap();
+        } else if name == "docker" {
+            page_shows(start, "enter-docker", "!dockerDialog.open");
             start.eval(format!("document.querySelector('{button}').click()")).unwrap();
         } else {
             let error = format!("{open} && !document.getElementById('{name}-error').hidden && document.activeElement.matches('{focus}[aria-invalid=true]')");
@@ -335,14 +347,27 @@ fn error_case(app: &tauri::AppHandle, start: &Webview) {
 fn pick(start: &Webview, part: usize, index: usize) -> Option<(i32, i32)> {
     start.eval(format!("checks.pick({part}, {index})")).unwrap();
     let (prefix, none) = (format!("at/{part}/{index}/"), format!("none/{part}/{index}"));
+    point_from_page(start, &prefix, &none)
+}
+
+fn point_from_page(start: &Webview, prefix: &str, none: &str) -> Option<(i32, i32)> {
     let mut point = None;
     until(|| {
         let url = start.url().unwrap();
         let hash = url.fragment().unwrap_or_default();
-        point = hash.strip_prefix(&prefix).and_then(|at| at.split_once('/')).map(|(x, y)| (x.parse().unwrap(), y.parse().unwrap()));
+        point = hash.strip_prefix(prefix).and_then(|at| at.split_once('/')).map(|(x, y)| (x.parse().unwrap(), y.parse().unwrap()));
         point.is_some() || hash == none
     });
     point
+}
+
+pub(super) fn point_at(start: &Webview, selector: &str) {
+    start.eval(format!(
+        "const target = document.querySelector({}).getBoundingClientRect(); location.hash = `target/${{Math.round(target.x + target.width / 2)}}/${{Math.round(target.y + target.height / 2)}}`",
+        serde_json::json!(selector)
+    )).unwrap();
+    let (x, y) = point_from_page(start, "target/", "").unwrap();
+    point(start, x, y);
 }
 
 /// Move the real pointer to a point of the page.

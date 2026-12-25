@@ -17,7 +17,7 @@ use tauri::{AppHandle, Manager, Url, Webview};
 use super::container::{self, Found};
 use super::engine::{self, Engine};
 use super::folder::{Folder, Part};
-use super::{Reason, Trouble, image, profile, saved};
+use super::{LeftWorktree, Reason, Trouble, image, profile, saved};
 use crate::address::saved::readable;
 use crate::lifecycle::{self, DialogChoice};
 use crate::notices::Notifications;
@@ -880,7 +880,7 @@ fn goes(app: &AppHandle, label: &str, url: &Url) -> Option<bool> {
 
 /// Removes a stopped project from the list with its container, never its folder. `volume` deletes its sign-ins,
 /// its history and the members' worktrees too. Returns the worktrees that git still names, when no git is here.
-pub(super) fn remove(app: &AppHandle, project: &str, volume: bool) -> Result<Vec<String>, Trouble> {
+pub(super) fn remove(app: &AppHandle, project: &str, volume: bool) -> Result<Vec<LeftWorktree>, Trouble> {
     let docker = app.state::<Docker>();
     let failed = |error: std::io::Error| Reason::Folder.with(error.to_string());
     let home = collab_home().map_err(failed)?;

@@ -124,7 +124,7 @@ type NativeArgs = {
   // Tauri's window plugin.
   "plugin:window|set_theme": { value: Exclude<ThemeChoice, "system"> | null };
 };
-type NativeResult = { startup_view: string | null; recent_list: RecentList; tab_list: TabSnapshot; docker_pick: DockerPicked | null; docker_remove: string[] };
+type NativeResult = { startup_view: string | null; recent_list: RecentList; tab_list: TabSnapshot; docker_pick: DockerPicked | null; docker_remove: { path: string; command: string }[] };
 type NativeCall<K extends keyof NativeArgs> = K extends keyof NativeArgs
   ? NativeArgs[K] extends undefined ? [command: K, args?: undefined] : [command: K, args: NativeArgs[K]]
   : never;

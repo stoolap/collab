@@ -1286,8 +1286,8 @@ fn the_projects_page_keeps_its_rows_quiet_and_its_foot_at_the_end() {
         page_shows(start, "quiet-focus", &focused);
         screenshot(start, "projects-page-focus", &focused);
         start.eval("document.activeElement.blur()").unwrap();
-        // The third row of each list.
-        point(start, 200, 270);
+        // Point to the third row even when the actions use two lines.
+        super::start_button_cases::point_at(start, "#project-rows li:nth-child(3) .project-row");
         let pointed = format!("{} && {}", shown(".project-arrow", "Jade"), shown(".remove-project", ""));
         page_shows(start, "quiet-pointer", &pointed);
         screenshot(start, "projects-page-pointer", &pointed);

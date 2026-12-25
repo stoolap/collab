@@ -14,14 +14,14 @@ async function page(projects = [], addresses = []) {
   const calls = [], channels = [];
   window.__TAURI_INTERNALS__ = {
     transformCallback: channel => channels.push(channel),
-    invoke: (command, args) => new Promise(resolve => { calls.push({ command, args, resolve }); }),
+    invoke: (command, args) => new Promise((resolve, reject) => { calls.push({ command, args, resolve, reject }); }),
   };
   window.eval(read("projects.js"));
   const list = { projects, addresses, ssh: { places: [{ host: "trial", folder: "/work" }] }, version: "1" };
-  async function answer(command) {
+  async function answer(command, value = null) {
     const call = calls.shift();
     assert.equal(call?.command, command);
-    call.resolve(command === "recent_list" ? list : null);
+    call.resolve(command === "recent_list" ? list : value);
     await settled();
   }
   await answer("recent_watch");
@@ -380,6 +380,214 @@ test("starting another folder leaves the old Reconnect behind if SSH ends", asyn
   assert.deepEqual(await next(), NO_GROUP);
   step({ step: "groups", groups: [group("moss")], more: 0, missing: null });
   assert.deepEqual(calls, []);
+});
+
+const dockerFolder = { folder: "/work/kite", name: "kite", trouble: null };
+const dockerRow = (name, more) => ({ name, path: `/work/${name}`, project: name, waiting: 0, state: null, replaced: null, trouble: null, ...more });
+
+async function dockerPage(projects = []) {
+  const { window, list, answer, calls, step } = await page();
+  const { document } = window;
+  const el = id => document.getElementById(id);
+  const dialog = el("docker-dialog"), open = el("open-docker"), next = el("docker-next"), cancel = el("docker-cancel");
+  let opens = 0;
+  dialog.showModal = () => { opens++; dialog.open = true; };
+  dialog.close = () => {
+    if (!dialog.open) return;
+    dialog.open = false;
+    setImmediate(() => dialog.dispatchEvent(new window.Event("close")));
+  };
+  const select = async () => {
+    open.click();
+    await answer("docker_check");
+  };
+  assert(open.hidden, "Windows does not offer Docker");
+  const refresh = async rows => {
+    list.docker = { projects: rows };
+    window.dispatchEvent(new window.Event("focus"));
+    await answer("recent_list");
+  };
+  await refresh(projects);
+  assert(!open.hidden);
+  return { document, window, el, dialog, open, next, cancel, answer, calls, step, select, refresh, opens: () => opens };
+}
+
+test("checking Docker waits 300 ms and a late answer after Cancel opens no picker", async () => {
+  const ui = await dockerPage();
+  ui.open.click();
+  await new Promise(resolve => setTimeout(resolve, 330));
+  assert.equal(ui.dialog.dataset.step, "checking");
+  assert(ui.dialog.open);
+  assert.equal(ui.document.activeElement, ui.cancel);
+  ui.dialog.dispatchEvent(new ui.window.Event("cancel", { cancelable: true }));
+  await ui.answer("docker_check");
+  assert.equal(ui.dialog.open, false);
+  assert.deepEqual(ui.calls, []);
+
+  await ui.select();
+  assert.equal(ui.opens(), 1, "a fast engine opens no dialog");
+  assert(ui.open.disabled);
+  ui.open.click();
+  await ui.answer("docker_pick");
+  assert.deepEqual(ui.calls, [], "one native picker at a time");
+  assert.equal(ui.dialog.open, false);
+  assert(!ui.open.disabled);
+});
+
+test("Docker engine failures name the remedy and never open a folder picker", async () => {
+  const ui = await dockerPage();
+  for (const [reason, text, detail] of [
+    ["no_engine", "Docker was not found", ""],
+    ["not_running", "Docker is not running", "Cannot connect to the Docker daemon.\nNot another line."],
+    ["remote", "Docker here points to another computer", "DOCKER_HOST"],
+  ]) {
+    ui.open.click();
+    assert.equal(ui.calls[0].command, "docker_check");
+    ui.calls.shift().reject({ reason, detail });
+    await settled();
+    assert.equal(ui.dialog.dataset.step, "engine");
+    assert.equal(ui.el("docker-notice").firstChild.textContent, text);
+    assert.equal(ui.el("docker-notice").querySelector(".notice-detail")?.textContent, detail.split("\n")[0] || undefined);
+    assert.equal(ui.document.activeElement, ui.next);
+    assert.deepEqual(ui.calls, []);
+    ui.cancel.click();
+    await settled();
+  }
+});
+
+test("folder refusal and start errors stay in Docker and one cancel ends the build attempt", async () => {
+  const ui = await dockerPage();
+  await ui.select();
+  for (const [reason, text, detail] of [
+    ["inside_repository", "kite is inside a repository", "/work"],
+    ["other_folder", "kite’s repository is in another folder", ""],
+    ["characters", "Docker cannot mount this folder", ""],
+    ["link", "kite’s repository uses a link", ".git/hooks"],
+    ["runs_here", "kite is running on this computer", ""],
+    ["folder", "Collab cannot read kite", "<b>denied</b>"],
+  ]) {
+    await ui.answer("docker_pick", { ...dockerFolder, trouble: { reason, detail } });
+    assert.equal(ui.dialog.dataset.step, "folder_error");
+    assert.equal(ui.el("docker-notice").firstChild.textContent, text);
+    assert(!ui.el("docker-notice").querySelector("b b"));
+    assert.equal(ui.document.activeElement, ui.next);
+    ui.next.click();
+    assert(!ui.dialog.open, "the system picker has no modal behind it");
+  }
+  await ui.answer("docker_pick", dockerFolder);
+  assert.equal(ui.dialog.dataset.step, "confirm");
+  assert(!ui.el("docker-limits").hidden);
+  assert.equal(ui.document.activeElement, ui.next);
+  ui.next.click();
+  assert.deepEqual({ ...ui.calls[0].args.target }, { folder: "/work/kite" });
+  await ui.answer("docker_start");
+  for (const line of ["one", "two", "three", "four"]) ui.step({ step: "building", line });
+  assert.deepEqual(Array.from(ui.el("docker-lines").children, line => line.textContent), ["two", "three", "four"]);
+  assert.equal(ui.dialog.dataset.step, "building");
+  assert.equal(ui.document.activeElement, ui.cancel);
+  ui.step({ step: "failed", reason: "build", detail: "build · exit 1 · No network" });
+  assert.equal(ui.dialog.dataset.step, "failed");
+  assert.equal(ui.el("docker-notice").firstChild.textContent, "The image did not build");
+  ui.next.click();
+  const { attempt } = ui.calls[0].args;
+  await ui.answer("docker_start");
+  ui.step({ step: "building", line: "once" });
+  ui.cancel.click();
+  assert.equal(ui.calls[0].args.attempt, attempt);
+  await ui.answer("docker_cancel");
+  ui.step({ step: "starting" });
+  assert.equal(ui.dialog.open, false, "a cancelled build cannot reopen the dialog");
+  assert(ui.el("docker-projects").hidden);
+});
+
+test("Docker confirms Stop, Restart and Remove and keeps the volume by default", async () => {
+  const ui = await dockerPage([dockerRow("kite", { state: "running", replaced: ".git/config" }), dockerRow("moss")]);
+  const button = name => ui.el("docker-rows").querySelector(`button[aria-label="${name}"]`);
+  assert.equal(ui.el("docker-rows").querySelector(".project-status").textContent, "Not protected");
+  assert.deepEqual(Array.from(ui.el("docker-rows").querySelectorAll("li:first-child .stop-project"), button => button.textContent), ["Restart", "Stop"]);
+  button("Restart kite").click();
+  assert.equal(ui.document.activeElement, ui.cancel);
+  assert.equal(ui.el("docker-detail").querySelector("code").textContent, ".git/config");
+  ui.cancel.click();
+  await settled();
+  assert.deepEqual(ui.calls, []);
+  await ui.refresh([dockerRow("kite", { state: "running", replaced: ".git/config.worktree" }), dockerRow("moss")]);
+  button("Restart kite").click();
+  assert.equal(ui.el("docker-detail").querySelector("code").textContent, ".git/config.worktree");
+  ui.next.click();
+  assert.equal(ui.calls[0].args.project, "kite");
+  await ui.answer("docker_restart");
+  await ui.answer("recent_list");
+  await ui.refresh([dockerRow("kite", { state: "running" }), dockerRow("moss")]);
+  assert.equal(ui.el("docker-rows").querySelector(".project-status").textContent, "Running");
+  button("Stop kite").click();
+  assert.equal(ui.document.activeElement, ui.cancel);
+  assert.equal(ui.next.textContent, "Stop project");
+  ui.next.click();
+  assert.equal(ui.calls[0].args.project, "kite");
+  await ui.answer("docker_stop");
+  await ui.answer("recent_list");
+
+  for (const volume of [false, true]) {
+    button("Remove moss from the list").click();
+    const box = ui.el("docker-volume");
+    assert.equal(ui.document.activeElement, ui.cancel);
+    assert(!box.checked);
+    if (volume) box.click();
+    assert.equal(ui.next.textContent, volume ? "Remove and delete" : "Remove");
+    assert.equal(ui.next.classList.contains("danger"), volume);
+    ui.next.click();
+    assert.deepEqual({ ...ui.calls[0].args }, { project: "moss", volume });
+    await ui.answer("docker_remove", []);
+    await ui.answer("recent_list");
+  }
+  ui.el("docker-rows").querySelector("li:last-child .project-row").click();
+  assert.deepEqual({ ...ui.calls[0].args.target }, { project: "moss" });
+  await ui.answer("docker_start");
+  ui.step({ step: "opened" });
+  assert.equal(ui.dialog.open, false);
+  assert.deepEqual(ui.calls, []);
+});
+
+test("Docker displays remaining worktree paths and commands as text", async () => {
+  const ui = await dockerPage([dockerRow("moss")]);
+  ui.el("docker-rows").querySelector(".remove-project").click();
+  ui.next.click();
+  const path = "/home/collab/<b>worktree</b>";
+  const command = `git worktree remove --force --force -- '${path}'`;
+  await ui.answer("docker_remove", [{ path, command }]);
+  await ui.answer("recent_list");
+  assert.equal(ui.dialog.dataset.step, "removed");
+  assert.equal(ui.cancel.textContent, "Close");
+  assert.equal(ui.el("docker-notice").dataset.tone, "warning");
+  assert.match(ui.el("docker-notice").textContent, /Run these in a terminal on this computer:/);
+  const row = ui.el("docker-left").firstElementChild;
+  assert.equal(row.firstChild.textContent, path);
+  assert.equal(row.querySelector("code").textContent, command);
+  assert(!row.querySelector("a, b, button"));
+  assert.deepEqual(ui.calls, []);
+});
+
+test("Docker remove errors give a remedy and only let the person close the result", async () => {
+  const ui = await dockerPage([dockerRow("moss")]);
+  for (const [reason, title, remedy] of [
+    ["not_running", "Docker is not running", "Start Docker, then try again."],
+    ["other_engine", "moss was started on another Docker engine", "Switch Docker back to that engine, or remove moss without deleting its Docker volume."],
+    ["stop", "The project is still in the list", "Remove it again."],
+  ]) {
+    ui.el("docker-rows").querySelector(".remove-project").click();
+    ui.next.click();
+    ui.calls.shift().reject({ reason, detail: "One line\nA second line" });
+    await settled();
+    await ui.answer("recent_list");
+    assert.equal(ui.dialog.dataset.step, "remove_error");
+    assert.equal(ui.cancel.textContent, "Close");
+    assert.equal(ui.el("docker-notice").firstChild.textContent, title);
+    assert.equal(ui.el("docker-notice").children[1].textContent, remedy);
+    assert.equal(ui.el("docker-notice").querySelector(".notice-detail").textContent, "One line");
+    ui.cancel.click();
+    await settled();
+  }
 });
 
 const trialProjects = count => Array.from({ length: count }, (_, i) => {

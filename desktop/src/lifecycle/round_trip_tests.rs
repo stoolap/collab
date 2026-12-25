@@ -312,7 +312,7 @@ fn check_start_screen(app: &tauri::AppHandle, running: &Webview, dir: &Path) {
         "start-actions",
         "document.getElementById('app-version').textContent.startsWith('v') && document.querySelector('.stop-project')
          && [...document.querySelectorAll('.projects-foot button:not([hidden])')].map(button => button.id).join() === 'open-help,open-releases,quit-collab'
-         && [...document.querySelectorAll('.projects-intro button')].map(button => button.id || button.className).join() === 'open-address,open-ssh,open-folder'",
+         && [...document.querySelectorAll('.projects-intro button')].map(button => button.id || button.className).join() === 'open-address,open-ssh,open-docker,open-folder'",
     );
     fits_every_width(&start);
     // The open list follows a changed name, and the row's path stays. A hidden project has no page to type /rename in.

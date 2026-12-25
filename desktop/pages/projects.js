@@ -32,6 +32,11 @@ const sshError = element("ssh-error");
 const sshNotice = element("ssh-notice");
 const sshNext = /** @type {HTMLButtonElement} */ (element("ssh-next"));
 const sshCancel = element("ssh-cancel");
+const dockerOpen = /** @type {HTMLButtonElement} */ (element("open-docker"));
+const dockerDialog = /** @type {HTMLDialogElement} */ (element("docker-dialog"));
+const dockerNext = /** @type {HTMLButtonElement} */ (element("docker-next"));
+const dockerCancel = element("docker-cancel");
+const dockerVolume = /** @type {HTMLInputElement} */ (element("docker-volume"));
 const cliNotice = element("terminal-cli");
 const cliHelp = element("terminal-cli-help");
 const cliDetail = element("terminal-cli-detail");
@@ -62,6 +67,7 @@ let dismissedCli;
 try { dismissedCli = localStorage.getItem(cliPreference); } catch { /* The notice still works in this window. */ }
 const forward = "M4 12h15m-6-6 6 6-6 6";
 const computer = "M3 5h18v11H3zM9 20h6m-3-4v4";
+const container = "M12 3 4 7.5v9L12 21l8-4.5v-9Zm0 0v9m0 0 8-4.5M12 12 4 7.5";
 const cross = "m7 7 10 10M17 7 7 17";
 const globe = "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM2 12h20M12 2c5 5.5 5 14.5 0 20M12 2c-5 5.5-5 14.5 0 20";
 let busy = false;
@@ -130,7 +136,7 @@ function arrow() {
 
 /** @param {RecentProject["state"]} state @param {string} text */
 function projectStatus(state, text) {
-  const status = node("span", "project-status", state === "attention" ? `${text} for you` : text);
+  const status = node("span", "project-status", text);
   status.dataset.state = state;
   return status;
 }
@@ -144,7 +150,7 @@ function item({ id, name, path, state, status: text, can_stop }) {
   tile.append(icon.cloneNode(true));
   row.append(tile, identity(name, path));
   // Most projects are stopped, so that state has no text.
-  if (state !== "stopped") row.append(projectStatus(state, text));
+  if (state !== "stopped") row.append(projectStatus(state, state === "attention" ? `${text} for you` : text));
   if (missing) {
     const remove = node("button", "remove-project", "Remove");
     remove.type = "button";
@@ -182,7 +188,7 @@ function remoteItem(outline, label, waiting, named, open, forget) {
   const tile = node("span", "project-tile");
   tile.append(lineIcon(outline));
   row.append(tile, label);
-  if (waiting) row.append(projectStatus("attention", `${waiting} waiting`));
+  if (waiting) row.append(projectStatus("attention", `${waiting} waiting for you`));
   row.append(arrow());
   const remove = node("button", "remove-project");
   remove.type = "button";
@@ -216,6 +222,47 @@ function hostItem({ waiting, ...place }) {
   const { host, folder } = place;
   return remoteItem(computer, identity(folderName(folder), `${host}:${folder}`), waiting, `${folder} on ${host}`,
     () => connectSaved(place), () => act("ssh_remove", { place }, true));
+}
+
+/** @param {DockerProject} data */
+function dockerItem(data) {
+  const { name, path, state, project, waiting, replaced } = data;
+  const row = node("button", "project-row");
+  const li = document.createElement("li");
+  const tile = node("span", "project-tile");
+  tile.append(lineIcon(container));
+  row.type = "button";
+  row.append(tile, identity(name, path));
+  row.disabled = state === "stopping";
+  row.addEventListener("click", () => beginDocker({ project }, name, path));
+  li.append(row);
+  if (replaced && state === "running") {
+    row.append(projectStatus("attention", "Not protected"));
+    dockerRowAction(li, "Restart", name, () => dockerConfirm(data, "restart"));
+  } else if (waiting && state === "running") row.append(projectStatus("attention", `${waiting} waiting for you`));
+  else if (state === "running") row.append(projectStatus("running", "Running"));
+  else if (state) row.append(projectStatus("attention", state === "starting" ? "Starting…" : "Stopping…"));
+  else row.append(arrow());
+  if (state === "running") dockerRowAction(li, "Stop", name, () => dockerConfirm(data, "stop"));
+  if (!state) {
+    const remove = node("button", "remove-project");
+    remove.type = "button";
+    remove.append(lineIcon(cross));
+    remove.setAttribute("aria-label", `Remove ${name} from the list`);
+    remove.title = "Remove from the list";
+    remove.addEventListener("click", () => dockerConfirm(data, "remove"));
+    li.append(remove);
+  }
+  return li;
+}
+
+/** @param {HTMLLIElement} li @param {string} text @param {string} name @param {() => void} run */
+function dockerRowAction(li, text, name, run) {
+  const button = node("button", "stop-project", text);
+  button.type = "button";
+  button.setAttribute("aria-label", `${text} ${name}`);
+  button.addEventListener("click", run);
+  li.append(button);
 }
 
 /** The last part of a path on another computer. @param {string} folder */
@@ -336,7 +383,7 @@ function renderProjects() {
 }
 
 async function refresh() {
-  const { projects, addresses, address_waiting, ssh: hosts, version, show_quit, show_help, terminal_cli, update } = await invoke("recent_list");
+  const { projects, addresses, address_waiting, ssh: hosts, docker, version, show_quit, show_help, terminal_cli, update } = await invoke("recent_list");
   renderUpdate(update, version, show_help);
   cli = terminal_cli;
   renderCli();
@@ -350,9 +397,12 @@ async function refresh() {
   element("open-ssh").hidden = !hosts;
   element("host-rows").replaceChildren(...(hosts?.places ?? []).map(hostItem));
   element("saved-hosts").hidden = !hosts?.places.length;
+  dockerOpen.hidden = !docker;
+  element("docker-rows").replaceChildren(...(docker?.projects ?? []).map(dockerItem));
+  element("docker-projects").hidden = !docker?.projects.length;
   if (hosts?.again) connectSsh(hosts.again.host, hosts.again, true);
   const [title, intro] = projects.length ? ["Projects", "Continue a project or open another folder."]
-    : hosts?.places.length ? ["Open a project", "Choose a folder, or open a group you used before."]
+    : hosts?.places.length || docker?.projects.length ? ["Open a project", "Choose a folder, or open a group you used before."]
     : addresses.length ? ["Open a project", "Choose a folder, or open a saved address."]
     : ["Open your first project", "Choose the folder you want to work in."];
   element("projects-title").textContent = title;
@@ -372,7 +422,7 @@ function showProblem(problem) {
 }
 
 /** @typedef {"recent_open" | "recent_remove" | "recent_stop" | "recent_pick" | "recent_watch" | "quit_app"
- *  | "start_help" | "start_releases" | "desktop_update" | "terminal_command" | "address_remove" | "ssh_remove"} ProjectCommand
+ *  | "start_help" | "start_releases" | "desktop_update" | "terminal_command" | "address_remove" | "ssh_remove" | "docker_stop" | "docker_restart"} ProjectCommand
  */
 /** @param {[] | [...NativeCall<ProjectCommand>, focusAfter?: boolean]} call */
 async function act(...call) {
@@ -742,6 +792,244 @@ sshForm.addEventListener("submit", event => {
     showSsh("starting");
     void invoke("ssh_start_retry", { attempt }).catch(problem => failSsh(attempt, String(problem)));
   }
+});
+
+/** @typedef {{ attempt?: number, picking?: boolean }} DockerFlow */
+/** @typedef {{ step: string, title: string, place?: string, detail?: string, next?: string,
+ *  act?: () => void, danger?: boolean, safeFocus?: boolean }} DockerView */
+/** @type {DockerFlow | undefined} */
+let dockerFlow;
+/** @type {(() => void) | undefined} */
+let dockerSubmit;
+let dockerNumber = Date.now();
+
+/** @param {DockerView} view */
+function showDocker({ step, title, place = "", detail = "", next = "", act, danger = false, safeFocus = false }) {
+  dockerDialog.dataset.step = step;
+  for (const part of /** @type {NodeListOf<HTMLElement>} */ (dockerDialog.querySelectorAll("[data-docker-steps]"))) {
+    part.hidden = !part.dataset.dockerSteps?.split(" ").includes(step);
+  }
+  element("docker-title").textContent = title;
+  const where = element("docker-place"), why = element("docker-detail"), notice = element("docker-notice");
+  where.textContent = where.title = place;
+  where.hidden = !place;
+  why.textContent = detail;
+  why.hidden = !detail;
+  notice.hidden = true;
+  notice.dataset.tone = "";
+  dockerNext.hidden = !next;
+  dockerNext.textContent = next;
+  dockerCancel.textContent = step === "removed" || step === "remove_error" ? "Close" : "Cancel";
+  dockerNext.classList.toggle("danger", danger);
+  dockerSubmit = act;
+  if (!dockerDialog.open) dockerDialog.showModal();
+  (next && !safeFocus ? dockerNext : dockerCancel).focus();
+}
+
+function closeDocker() {
+  const attempt = dockerFlow?.attempt;
+  dockerFlow = undefined;
+  dockerSubmit = undefined;
+  dockerOpen.disabled = false;
+  if (attempt !== undefined) void invoke("docker_cancel", { attempt }).catch(showProblem);
+  if (dockerDialog.open) dockerDialog.close();
+}
+
+/** @param {DockerReason} reason @param {string} name @returns {[string, string]} */
+function dockerText(reason, name) {
+  switch (reason) {
+    case "other_folder": return [`${name}’s repository is in another folder`, "Choose the repository’s own folder."];
+    case "inside_repository": return [`${name} is inside a repository`, "Choose the repository’s top folder."];
+    case "characters": return ["Docker cannot mount this folder", "Its path has a comma, a quote or a line break. Rename it, then start again."];
+    case "link": return [`${name}’s repository uses a link`, "Collab cannot protect a link. Put the real file or folder there, then start again."];
+    case "runs_here": return [`${name} is running on this computer`, "Stop it, then start it in Docker."];
+    case "folder": return [`Collab cannot read ${name}`, "Check the folder, then choose it again."];
+    case "no_engine": return ["Docker was not found", "Install Docker or Podman, then try again."];
+    case "not_running": return ["Docker is not running", "Start Docker, then try again."];
+    case "remote": return ["Docker here points to another computer", "Collab starts containers on this computer only."];
+    case "build": return ["The image did not build", "Check your network, then start again."];
+    case "unprotected": return [`Collab could not protect ${name}`, `Collab could not turn on the container’s protection, so it did not start ${name}.`];
+    case "still_starting": return [`${name} is still starting in Docker`, "Wait a moment, then start it again."];
+    case "other_engine": return [`${name} was started on another Docker engine`, `Switch Docker back to that engine, or remove ${name} from the list.`];
+    default: return [`${name} did not start in Docker`, "Start it again."];
+  }
+}
+
+/** @param {DockerTrouble} trouble @param {string} name */
+function dockerNotice({ reason, detail }, name) {
+  const [title, next] = dockerText(reason, name);
+  const notice = element("docker-notice");
+  notice.dataset.tone = reason === "still_starting" ? "warning" : "";
+  drawNotice(notice, [title], [next], detail.split(/\r?\n/, 1)[0].slice(0, 200));
+}
+
+/** @param {DockerTrouble} trouble */
+function dockerEngineError(trouble) {
+  showDocker({ step: "engine", title: "Start in Docker", next: "Try again", act: checkDocker });
+  dockerNotice(trouble, "the folder");
+}
+
+async function checkDocker() {
+  const flow = dockerFlow = {};
+  dockerOpen.disabled = true;
+  const wait = setTimeout(() => {
+    if (dockerFlow === flow) showDocker({ step: "checking", title: "Checking Docker…" });
+  }, 300);
+  try {
+    await invoke("docker_check");
+  } catch (problem) {
+    if (dockerFlow === flow) dockerEngineError(/** @type {DockerTrouble} */ (problem));
+    return;
+  } finally {
+    clearTimeout(wait);
+  }
+  if (dockerFlow === flow) void pickDocker(flow);
+}
+
+/** @param {DockerFlow} flow */
+async function pickDocker(flow) {
+  flow.picking = true;
+  dockerOpen.disabled = true;
+  if (dockerDialog.open) dockerDialog.close();
+  try {
+    const picked = await invoke("docker_pick");
+    if (dockerFlow !== flow) return;
+    if (!picked) return closeDocker();
+    const { folder, name, trouble } = picked;
+    if (trouble) showDockerFolderError(flow, trouble, name, folder);
+    else showDocker({ step: "confirm", title: `Start ${name} in Docker?`, place: folder,
+      detail: "Collab builds an image, starts a container for this folder and opens the group here.", next: "Start",
+      act: () => beginDocker({ folder }, name, folder) });
+  } catch (problem) {
+    if (dockerFlow === flow) showDockerFolderError(flow, /** @type {DockerTrouble} */ (problem), "the folder", "");
+  } finally {
+    flow.picking = false;
+  }
+}
+
+/** @param {DockerFlow} flow @param {DockerTrouble} trouble @param {string} name @param {string} place */
+function showDockerFolderError(flow, trouble, name, place) {
+  showDocker({ step: "folder_error", title: "Start in Docker", place, next: "Choose another folder…", act: () => pickDocker(flow) });
+  dockerNotice(trouble, name);
+}
+
+/** @param {DockerTarget} target @param {string} name @param {string} place */
+function beginDocker(target, name, place) {
+  const attempt = ++dockerNumber;
+  /** @type {DockerFlow} */
+  const flow = dockerFlow = { attempt };
+  const starting = () => showDocker({ step: "starting", title: "Starting…", place });
+  const lines = element("docker-lines");
+  /** @type {string[]} */
+  const output = [];
+  /** @param {DockerTrouble} trouble */
+  const failed = trouble => {
+    delete flow.attempt;
+    if (trouble.reason === "cancelled") return closeDocker();
+    if (["no_engine", "not_running", "remote"].includes(trouble.reason)) return dockerEngineError(trouble);
+    if (["other_folder", "inside_repository", "characters", "link", "runs_here", "folder"].includes(trouble.reason)) {
+      return showDockerFolderError(flow, trouble, name, place);
+    }
+    showDocker({ step: "failed", title: `Start ${name} in Docker?`, place, next: "Start", act: () => beginDocker(target, name, place) });
+    dockerNotice(trouble, name);
+  };
+  const steps = `__CHANNEL__:${transformCallback(/** @param {ChannelMessage<DockerStep>} payload */ ({ message, end }) => {
+    if (end || dockerFlow !== flow) return;
+    if (message.step === "opened") {
+      delete flow.attempt;
+      return closeDocker();
+    }
+    if (message.step === "starting") return starting();
+    if (message.step === "failed") return failed(message);
+    if (dockerDialog.dataset.step !== "building") {
+      lines.textContent = "";
+      showDocker({ step: "building", title: "Building the image…", place, detail: "The first start takes a few minutes. Later starts use the same image." });
+    }
+    if (message.line) {
+      output.push(message.line);
+      if (output.length > 3) output.shift();
+      lines.replaceChildren(...output.map(line => node("span", "", line)));
+    }
+  })}`;
+  starting();
+  void invoke("docker_start", { target, attempt, steps }).catch(problem => {
+    if (dockerFlow === flow) failed({ reason: "run", detail: String(problem) });
+  });
+}
+
+/** @param {DockerProject} row @param {"stop" | "restart" | "remove"} action */
+function dockerConfirm({ name, project, replaced }, action) {
+  dockerFlow = {};
+  if (action === "stop") {
+    return showDocker({ step: action, title: `Stop ${name}?`,
+      detail: "Collab will stop this project’s members, close its tab and stop its container. Its files and sign-ins stay.",
+      next: "Stop project", danger: true, safeFocus: true, act: () => { closeDocker(); void act("docker_stop", { project }); } });
+  }
+  if (action === "restart") {
+    showDocker({ step: action, title: `Restart ${name}?`, next: "Restart", safeFocus: true,
+      act: () => { closeDocker(); void act("docker_restart", { project }); } });
+    const detail = element("docker-detail");
+    detail.replaceChildren("A Git command on this computer replaced ", node("code", "", replaced ?? ""), ", so the agents in the container can write it now.");
+    detail.hidden = false;
+    return;
+  }
+  dockerVolume.checked = false;
+  showDocker({ step: action, title: `Remove ${name} from the list?`, detail: "The folder stays as it is.", next: "Remove", safeFocus: true,
+    act: () => removeDocker(project, name, dockerVolume.checked) });
+}
+
+/** @param {string} project @param {string} name @param {boolean} volume */
+async function removeDocker(project, name, volume) {
+  dockerSubmit = undefined;
+  dockerCancel.textContent = "Close";
+  dockerNext.disabled = dockerVolume.disabled = true;
+  const flow = dockerFlow;
+  try {
+    const left = await invoke("docker_remove", { project, volume });
+    if (dockerFlow !== flow) return;
+    if (!left.length) return closeDocker();
+    dockerRemoved(name, left);
+  } catch (problem) {
+    if (dockerFlow !== flow) return;
+    dockerRemoveError(name, /** @type {DockerTrouble} */ (problem));
+  } finally {
+    dockerNext.disabled = dockerVolume.disabled = false;
+    requestRefresh();
+  }
+}
+
+/** @param {string} name @param {{ path: string, command: string }[]} left */
+function dockerRemoved(name, left) {
+  showDocker({ step: "removed", title: `Removed ${name} from the list` });
+  const notice = element("docker-notice");
+  notice.dataset.tone = "warning";
+  drawNotice(notice, ["Git still lists these worktrees:"], ["Install Git if needed. Run these in a terminal on this computer:"], "");
+  element("docker-left").replaceChildren(...left.map(({ path, command }) => {
+    const row = node("li", "", path);
+    row.append(node("code", "", command));
+    return row;
+  }));
+}
+
+/** @param {string} name @param {DockerTrouble} problem */
+function dockerRemoveError(name, problem) {
+  showDocker({ step: "remove_error", title: `Could not remove ${name} from the list` });
+  const { reason, detail } = problem;
+  if (["no_engine", "not_running", "remote"].includes(reason)) return dockerNotice(problem, name);
+  const [title, next] = reason === "other_engine" ? [`${name} was started on another Docker engine`,
+    `Switch Docker back to that engine, or remove ${name} without deleting its Docker volume.`]
+    : ["The project is still in the list", "Remove it again."];
+  drawNotice(element("docker-notice"), [title], [next], (detail ?? String(problem)).split(/\r?\n/, 1)[0].slice(0, 200));
+}
+
+dockerOpen.addEventListener("click", checkDocker);
+dockerCancel.addEventListener("click", closeDocker);
+dockerDialog.addEventListener("cancel", event => { event.preventDefault(); closeDocker(); });
+dockerDialog.addEventListener("close", () => { if (!dockerDialog.open && !dockerFlow?.picking) closeDocker(); });
+dockerDialog.querySelector("form")?.addEventListener("submit", event => { event.preventDefault(); dockerSubmit?.(); });
+dockerVolume.addEventListener("change", () => {
+  dockerNext.textContent = dockerVolume.checked ? "Remove and delete" : "Remove";
+  dockerNext.classList.toggle("danger", dockerVolume.checked);
 });
 window.addEventListener("focus", requestRefresh);
 cliHelp.addEventListener("click", () => {

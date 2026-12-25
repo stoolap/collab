@@ -14,7 +14,7 @@ use collab::platform::proc;
 use collab::runtime::worktree::LOCKED;
 use serde::{Deserialize, Serialize};
 
-use super::{Reason, Trouble, engine};
+use super::{LeftWorktree, Reason, Trouble, engine};
 
 /// Git reads its config and hooks from the folder that this file names. With
 /// this content that is the folder itself, and in a read-only file it stays so.
@@ -25,6 +25,26 @@ const WORKTREES: &str = ".git/worktrees";
 const INSIDE: [&str; 2] = ["/work/", "/home/collab/"];
 const NAME_CHARS: usize = 40;
 const GIT: Duration = Duration::from_secs(20);
+
+/// The second `--force` is for the lock. Nothing that an agent wrote runs here.
+fn remove_worktree_args<'a>(folder: &'a str, place: &'a str) -> [&'a str; 12] {
+    ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-C", folder, "worktree", "remove", "--force", "--force", "--", place]
+}
+
+fn remove_worktree_command(args: &[&str]) -> String {
+    let mut command = "git".to_owned();
+    for arg in args {
+        command.push(' ');
+        if !arg.is_empty() && arg.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_=./".contains(&byte)) {
+            command.push_str(arg);
+        } else {
+            command.push('\'');
+            command.push_str(&arg.replace('\'', "'\\''"));
+            command.push('\'');
+        }
+    }
+    command
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Folder {
@@ -252,7 +272,7 @@ impl Folder {
 
     /// Removes the records of the group's own worktrees, whose files were in the volume. Their branches stay.
     /// Returns the ones that are still there, because no `git` is on `path`. Another repository in its place is not touched.
-    pub(super) fn drop_worktrees(&self, path: &OsStr) -> io::Result<Vec<String>> {
+    pub(super) fn drop_worktrees(&self, path: &OsStr) -> io::Result<Vec<LeftWorktree>> {
         let mut left = Vec::new();
         if self.check().is_err() {
             return Ok(left);
@@ -265,15 +285,16 @@ impl Folder {
                 continue;
             }
             let mut git = Command::new("git");
-            // The second `--force` is for the lock. Nothing that an agent wrote runs here.
-            git.env("PATH", path).args(["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-C", &self.path]);
-            git.args(["worktree", "remove", "--force", "--force", "--", place]);
+            let args = remove_worktree_args(&self.path, place);
+            git.env("PATH", path).args(args);
             let end = Instant::now() + GIT;
             match proc::run_with_errors(&mut git, &|| Instant::now() >= end, 64 << 10) {
                 Ok(Some(ran)) if ran.status.success() => {}
                 Ok(Some(ran)) => return Err(io::Error::other(format!("git · {}", engine::first_error(&String::from_utf8_lossy(&ran.errors))))),
                 Ok(None) => return Err(io::Error::other("git gave no answer")),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => left.push(place.to_owned()),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    left.push(LeftWorktree { path: place.to_owned(), command: remove_worktree_command(&args) })
+                }
                 Err(error) => return Err(error),
             }
         }
@@ -503,12 +524,30 @@ mod tests {
 
         let folder = trial.check().unwrap();
         let nowhere = trial.0.path().join("no-git");
-        assert_eq!(folder.drop_worktrees(nowhere.as_os_str()).unwrap(), ["/home/collab/.collab/kite/worktrees/opus"]);
+        assert_eq!(folder.drop_worktrees(nowhere.as_os_str()).unwrap()[0].path, "/home/collab/.collab/kite/worktrees/opus");
         assert_eq!(folder.worktrees().unwrap().len(), 3);
         let path = std::env::var_os("PATH").unwrap();
-        assert_eq!(folder.drop_worktrees(&path).unwrap(), Vec::<String>::new());
+        assert!(folder.drop_worktrees(&path).unwrap().is_empty());
         assert_eq!(folder.worktrees().unwrap(), [".git/worktrees/disk", ".git/worktrees/side"]);
         assert_eq!(git(&["branch", "--list", "--format=%(refname:short)", "collab-docker/*"]).lines().count(), 3);
+    }
+
+    #[test]
+    fn the_worktree_command_for_the_person_keeps_each_argument() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let trial = Trial::new();
+        let git = trial.0.path().join("git");
+        fs::write(&git, "#!/bin/sh\nprintf '%s\\0' \"$@\"\n").unwrap();
+        fs::set_permissions(&git, fs::Permissions::from_mode(0o700)).unwrap();
+        let folder = "/work/kite's $HOME";
+        let place = "/home/collab/branch '$HOME'";
+        let args = remove_worktree_args(folder, place);
+        let direct = Command::new(&git).args(args).output().unwrap();
+        let displayed = Command::new("/bin/sh").env("PATH", git.parent().unwrap()).args(["-c", &remove_worktree_command(&args)]).output().unwrap();
+        assert!(direct.status.success() && displayed.status.success(), "{direct:?} {displayed:?}");
+        assert_eq!(direct.stdout, displayed.stdout);
+        assert_eq!(displayed.stdout.split(|byte| *byte == 0).nth(11), Some(place.as_bytes()));
     }
 
     #[test]

@@ -190,6 +190,146 @@ fn a_project_opens_in_docker_and_goes_on_without_its_tab() {
     });
 }
 
+#[test]
+fn the_projects_page_starts_stops_and_removes_its_docker_group() {
+    run_docker("lifecycle::tests::docker_cases::the_projects_page_starts_stops_and_removes_its_docker_group", 0, |app, list, trial| {
+        if std::env::var_os("COLLAB_DESKTOP_SHOTS").is_some() {
+            additional_docker_scenes(list);
+        }
+        trial.says("fail-info", "Cannot connect to the Docker daemon.\n");
+        click(list, "#open-docker");
+        docker_scene(list, "C-engine-not-running", "engine", "docker-next");
+        trial.quiet("fail-info");
+        click(list, "#docker-next");
+        docker_pick(list, &trial.path("kite"));
+        docker_scene(list, "A-confirm", "confirm", "docker-next");
+
+        trial.says("build-waits", "");
+        trial.says("warn-build", "Get:1 https://mirror.example.invalid/debian trixie/main amd64 git amd64 1:2.47.3-0+deb13u1 [8912 kB]\n");
+        click(list, "#docker-next");
+        shows(
+            list,
+            "element('docker-lines').children.length === 3 && element('docker-lines').scrollHeight === element('docker-lines').clientHeight && [...element('docker-lines').children].some(line => line.scrollWidth > line.clientWidth)",
+        );
+        docker_scene(list, "D-building", "building", "docker-cancel");
+        until(|| trial.path("state/build").exists());
+        click(list, "#docker-cancel");
+        until(|| !app.state::<Projects>().has_projects());
+        assert!(rows(app).is_empty() && is_gone(trial) && trial.has("volume").is_empty());
+        trial.quiet("build-waits");
+        trial.quiet("warn-build");
+
+        click(list, "#open-docker");
+        docker_pick(list, &trial.path("kite"));
+        docker_scene(list, "A-confirm", "confirm", "docker-next");
+        trial.says("build-error", "Error: curl: (6) Could not resolve host\n");
+        click(list, "#docker-next");
+        docker_scene(list, "F-build", "failed", "docker-next");
+        trial.quiet("build-error");
+        trial.says("wait-run", "");
+        click(list, "#docker-next");
+        docker_scene(list, "E-starting", "starting", "docker-cancel");
+        trial.quiet("wait-run");
+        let page = opened(app);
+        paired(&page);
+        until(|| app.state::<Projects>().chooser(app).is_none());
+
+        let list = &new_list(app, "docker-ui-running");
+        click(list, "#docker-rows .stop-project");
+        docker_scene(list, "G-stop", "stop", "docker-cancel");
+        click(list, "#docker-next");
+        until(|| addresses(app).is_empty() && is_gone(trial));
+        click(list, "#docker-rows .remove-project");
+        docker_scene(list, "H-keep-volume", "remove", "docker-cancel");
+        click(list, "#docker-volume");
+        shows(list, "document.getElementById('docker-next').textContent === 'Remove and delete'");
+        screenshot(list, "docker-I-delete-volume", "document.getElementById('docker-volume').checked");
+        click(list, "#docker-volume");
+        click(list, "#docker-next");
+        until(|| rows(app).is_empty());
+        assert!(trial.path("kite").is_dir() && trial.has("volume").len() == 1);
+        app.exit(0);
+    });
+}
+
+/// Draw the answers that are hard to get at will, in the same Projects window.
+fn additional_docker_scenes(list: &Webview) {
+    list.eval("element('docker-projects').hidden = false; element('docker-rows').replaceChildren(...[{ name: 'kite', project: 'kite', path: '/tmp/trial/kite', state: 'running' }, { name: 'moss', project: 'moss', path: '/tmp/trial/moss' }].map(dockerItem))").unwrap();
+    screenshot(list, "docker-P-projects", "document.querySelectorAll('#docker-rows li').length === 2");
+    list.eval(
+        "element('docker-projects').hidden = true; element('docker-rows').replaceChildren(); showDocker({ step: 'checking', title: 'Checking Docker…' })",
+    )
+    .unwrap();
+    docker_scene(list, "checking", "checking", "docker-cancel");
+    for (reason, detail) in [("no_engine", ""), ("remote", "DOCKER_HOST")] {
+        list.eval(format!("dockerEngineError({{ reason: '{reason}', detail: {} }})", json!(detail))).unwrap();
+        docker_scene(list, &format!("C-{reason}"), "engine", "docker-next");
+    }
+    for (reason, detail, name, place) in [
+        ("inside_repository", "/tmp/trial", "kite", "/tmp/trial/kite"),
+        ("other_folder", "", "kite", "/tmp/trial/kite"),
+        ("characters", "", "kite,", "/tmp/trial/kite,"),
+        ("link", ".git/hooks", "kite", "/tmp/trial/kite"),
+        ("runs_here", "", "kite", "/tmp/trial/kite"),
+        ("folder", "Permission denied", "kite", "/tmp/trial/kite"),
+        ("folder", "Could not open the folder picker", "the folder", ""),
+    ] {
+        list.eval(format!("showDockerFolderError({{}}, {{ reason: '{reason}', detail: {} }}, {}, {})", json!(detail), json!(name), json!(place))).unwrap();
+        docker_scene(list, &format!("B-{reason}-{}", if place.is_empty() { "picker" } else { "folder" }), "folder_error", "docker-next");
+    }
+    for (reason, detail) in
+        [("unprotected", "User namespaces are open"), ("run", "run · exit 1 · Port is in use"), ("still_starting", ""), ("other_engine", "")]
+    {
+        list.eval(format!("showDocker({{ step: 'failed', title: 'Start kite in Docker?', place: '/tmp/trial/kite', next: 'Start' }}); dockerNotice({{ reason: '{reason}', detail: {} }}, 'kite')", json!(detail))).unwrap();
+        docker_scene(list, &format!("F-{reason}"), "failed", "docker-next");
+    }
+    list.eval("dockerRemoved('moss', [{ path: '/home/collab/trial/mira', command: 'git -c core.fsmonitor=false -c core.hooksPath=/dev/null -C /tmp/trial/moss worktree remove --force --force -- /home/collab/trial/mira' }])").unwrap();
+    docker_scene(list, "removed-worktrees", "removed", "docker-cancel");
+    list.eval("dockerRemoveError('moss', { reason: 'stop', detail: 'The Docker engine did not remove the volume.' })").unwrap();
+    docker_scene(list, "remove-error", "remove_error", "docker-cancel");
+    list.eval("closeDocker()").unwrap();
+    shows(list, "!document.getElementById('docker-dialog').open");
+}
+
+fn click(page: &Webview, selector: &str) {
+    let part = format!("document.querySelector({})", json!(selector));
+    shows(page, &format!("{part}?.checkVisibility() && !{part}.disabled"));
+    page.eval(format!("{part}.click()")).unwrap();
+}
+
+fn docker_scene(page: &Webview, scene: &str, step: &str, focus: &str) {
+    let drawn = format!(
+        "document.getElementById('docker-dialog').open && document.getElementById('docker-dialog').dataset.step === '{step}' && document.activeElement.id === '{focus}'"
+    );
+    shows(page, &drawn);
+    screenshot(page, &format!("docker-{scene}"), &drawn);
+}
+
+fn docker_pick(page: &Webview, folder: &Path) {
+    until(|| {
+        let (send, receive) = channel();
+        let folder = folder.to_owned();
+        let page = page.clone();
+        gtk::glib::MainContext::default().invoke_with_priority(gtk::glib::Priority::DEFAULT, move || {
+            let parent = page.window().gtk_window().unwrap().upcast::<gtk::Window>();
+            let picker = gtk::Window::list_toplevels()
+                .into_iter()
+                .filter_map(|window| window.downcast::<gtk::FileChooserDialog>().ok())
+                .find(|dialog| dialog.is_visible() && dialog.transient_for().as_ref() == Some(&parent));
+            if let Some(picker) = &picker {
+                if picker.filename().as_deref() == Some(folder.as_path()) {
+                    picker.response(gtk::ResponseType::Accept);
+                    send.send(true).unwrap();
+                    return;
+                }
+                picker.set_filename(&folder);
+            }
+            send.send(false).unwrap();
+        });
+        receive.recv_timeout(LIMIT).unwrap()
+    });
+}
+
 /// A command whose second word is the container's name.
 fn with_name(trial: &Trial, start: &str) -> String {
     let name = &trial.has("volume")[0];
@@ -261,9 +401,9 @@ fn a_start_that_fails_says_why_and_a_cancelled_one_leaves_nothing() {
         invoke(list, "docker_check", &json!({}));
         shows(list, "answer && 'ok' in answer");
 
-        trial.says("build-error", "curl: (6) Could not resolve host\n");
+        trial.says("build-error", "Error: curl: (6) Could not resolve host\n");
         start(list, &folder(trial));
-        failed(list, "build", "build · exit 100 · curl: (6) Could not resolve host");
+        failed(list, "build", "build · exit 100 · Error: curl: (6) Could not resolve host");
         shows(list, "steps.some(({ step, line }) => step === 'building' && line === 'STEP 2/3: RUN apt-get')");
         trial.quiet("build-error");
         assert!(rows(app).is_empty() && trial.has("volume").is_empty());
@@ -371,8 +511,18 @@ fn a_lost_protection_shows_once_and_restart_brings_it_back() {
         assert_eq!(trial.changes(), Vec::<String>::new(), "a container was stopped by itself");
 
         let list = &new_list(app, "docker-unprotected");
+        let warning = "document.querySelector('#docker-rows .project-status')?.textContent === 'Not protected'";
+        shows(list, warning);
+        screenshot(list, "docker-J-not-protected", warning);
         trial.log();
-        invoke(list, "docker_restart", &project);
+        click(list, "#docker-rows button[aria-label='Restart kite']");
+        docker_scene(list, "K-restart", "restart", "docker-cancel");
+        shows(list, "document.querySelector('#docker-detail code')?.textContent === '.git/config'");
+        click(list, "#docker-cancel");
+        shows(list, "!document.getElementById('docker-dialog').open");
+        assert!(trial.changes().is_empty(), "Cancel did not restart the container");
+        click(list, "#docker-rows button[aria-label='Restart kite']");
+        click(list, "#docker-next");
         let page = again(app, &page);
         let log = trial.log();
         let changes: Vec<_> =
@@ -380,6 +530,7 @@ fn a_lost_protection_shows_once_and_restart_brings_it_back() {
         assert_eq!(changes, ["stop", "rm", "network rm", "network create", "run"]);
         assert!(log.iter().any(|line| line.contains(".git/config,readonly")));
         until(|| row(app)["replaced"].is_null() && notice().is_none());
+        shows(list, "document.querySelector('#docker-rows .project-status')?.textContent === 'Running'");
         assert!(list.is_front(), "a restart from the list took the front");
         // Its next start sees a change that nobody told it: the container is not used again.
         close_tab(&page);
@@ -438,8 +589,17 @@ fn a_removed_project_keeps_its_folder_and_only_its_own_engine_deletes() {
         invoke(list, "docker_remove", &json!({ "project": id, "volume": true }));
         shows(list, "answer?.failed?.reason === 'other_engine'");
         assert_eq!((trial.changes(), rows(app).len()), (Vec::<String>::new(), 1));
+        invoke(list, "docker_remove", &json!({ "project": id, "volume": false }));
+        shows(list, "answer?.ok?.length === 0");
+        assert!(rows(app).is_empty() && trial.changes().is_empty());
         fs::remove_dir(trial.path("state/volume")).unwrap();
         fs::rename(trial.path("state/away"), trial.path("state/volume")).unwrap();
+        assert_eq!(trial.has("volume").len(), 1);
+        start(list, &folder(trial));
+        paired(&opened(app));
+        let list = &new_list(app, "docker-remove-restored");
+        invoke(list, "docker_stop", &project);
+        until(|| addresses(app).is_empty() && row(app)["state"].is_null());
 
         invoke(list, "docker_remove", &json!({ "project": id, "volume": true }));
         shows(list, "answer?.ok?.length === 0");

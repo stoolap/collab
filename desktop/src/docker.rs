@@ -97,6 +97,13 @@ pub(crate) struct Picked {
     trouble: Option<Trouble>,
 }
 
+/// One worktree that the person must remove with Git on this computer.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct LeftWorktree {
+    path: String,
+    command: String,
+}
+
 /// Not on the app thread: the engine can take seconds to answer.
 async fn aside<T: Send + 'static>(window: &Webview, work: impl FnOnce(&AppHandle) -> Result<T, Trouble> + Send + 'static) -> Result<T, Trouble> {
     let failed = |error: String| Reason::NotRunning.with(error);
@@ -162,6 +169,6 @@ pub(crate) fn docker_restart(window: Webview, project: String) -> Result<(), &'s
 
 /// Returns the folders that git still lists as worktrees, when no git is here to remove them.
 #[tauri::command]
-pub(crate) async fn docker_remove(window: Webview, project: String, volume: bool) -> Result<Vec<String>, Trouble> {
+pub(crate) async fn docker_remove(window: Webview, project: String, volume: bool) -> Result<Vec<LeftWorktree>, Trouble> {
     aside(&window, move |app| projects::remove(app, &project, volume)).await
 }
