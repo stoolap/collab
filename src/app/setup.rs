@@ -28,6 +28,7 @@ use super::key::{KeyCode, KeyEvent, KeyModifiers};
 use super::tsp::{Head, Msg, StartInput, StartScreen};
 use super::{other_endpoints, signin};
 use crate::harness::claude::{ClaudeStatus, probe_claude};
+use crate::harness::notice::ErrorText;
 use crate::harness::sign_in::Model;
 use crate::harness::{Kind, antigravity::INSTALL_URL as AGY_INSTALL_URL, provider::Access};
 use crate::runtime::hub::Role;
@@ -337,7 +338,7 @@ impl Drop for Probe {
 
 pub(crate) struct Fetch {
     stop: Arc<AtomicBool>,
-    result: std::sync::mpsc::Receiver<Result<Start, String>>,
+    result: std::sync::mpsc::Receiver<Result<Start, ErrorText>>,
 }
 
 impl Fetch {
@@ -366,7 +367,7 @@ pub(crate) enum Step {
     SignIn(signin::Window),
     Endpoints(other_endpoints::Window),
     Loading(Catalog, Fetch),
-    Error(Retry, String),
+    Error(Retry, ErrorText),
 }
 
 pub(crate) enum External {
@@ -412,7 +413,7 @@ pub(crate) enum Catalog {
 }
 
 impl Catalog {
-    fn refresh(self, stop: &AtomicBool) -> Result<Start, String> {
+    fn refresh(self, stop: &AtomicBool) -> Result<Start, ErrorText> {
         match self {
             Self::Provider(p) => plan_model(p, &p.refresh_models(stop)?).ok_or_else(|| "No models are available. Retry to check again.".into()),
             // `agy models` lists IDs and labels, without a default marker.
@@ -630,7 +631,7 @@ fn api_start(provider: Provider, ids: Option<&[String]>) -> ControlFlow<Start, S
 }
 
 fn load(p: Catalog) -> Step {
-    Fetch::start(p).map_or_else(|e| Step::Error(Retry::Models(p), format!("Could not start the model check: {e}")), |fetch| Step::Loading(p, fetch))
+    Fetch::start(p).map_or_else(|e| Step::Error(Retry::Models(p), format!("Could not start the model check: {e}").into()), |fetch| Step::Loading(p, fetch))
 }
 
 /// Explanations can widen a brand block only up to this many cells.

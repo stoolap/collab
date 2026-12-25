@@ -21,6 +21,7 @@ pub mod acp;
 pub mod antigravity;
 pub mod claude;
 pub mod native;
+pub mod notice;
 pub mod openai;
 pub mod others;
 pub mod provider;

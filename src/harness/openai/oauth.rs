@@ -31,6 +31,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use crate::harness::notice::{Action, Detail, ErrorText, Notice};
 use crate::harness::sign_in::{AUTHORIZE, BadAddress, CALLBACK, PastedAddress, SignInEvent};
 use crate::platform::browser::opener;
 
@@ -266,21 +267,21 @@ fn begin(store: &Store, rec: &Record, port: u16) -> Result<Attempt, String> {
 
 /// The sign-in `query` answers, checked and kept: its code exchanged, its
 /// ID token's signature and claims checked against `a`.
-fn finish(store: &Store, mut rec: Record, a: &Attempt, query: &str, stop: &AtomicBool) -> Result<Record, String> {
+fn finish(store: &Store, mut rec: Record, a: &Attempt, query: &str, stop: &AtomicBool) -> Result<Record, ErrorText> {
     let p = params(query);
     let get = |k: &str| p.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
     if get("state") != Some(a.state.as_str()) {
-        return Err(format!("the sign-in's answer is not this attempt's: {AGAIN}"));
+        return Err(uncompleted(None, Some("callback_state_mismatch")));
     }
     if let Some(e) = get("error") {
-        return Err(format!("the sign-in ended with {}: nothing is kept", code(e)));
+        return Err(callback_error(e, get("error_description")));
     }
-    let given = get("code").ok_or("the sign-in's answer has no code")?;
+    let given = get("code").ok_or_else(|| uncompleted(None, Some("callback_missing_code")))?;
     let client = match (&rec.client_id, get("client_id")) {
-        (Some(kept), Some(c)) if c != kept => return Err("the sign-in came back with another client than collab's: nothing is kept".into()),
+        (Some(kept), Some(c)) if c != kept => return Err(uncompleted(None, Some("callback_client_mismatch"))),
         (Some(kept), _) => kept.clone(),
         (None, Some(c)) if c != DYNAMIC => c.to_owned(),
-        (None, _) => return Err(format!("the registration is not complete: the answer has no client; {AGAIN}")),
+        (None, _) => return Err(uncompleted(None, Some("callback_missing_client"))),
     };
     let body = form(&[
         ("grant_type", "authorization_code"),
@@ -290,32 +291,39 @@ fn finish(store: &Store, mut rec: Record, a: &Attempt, query: &str, stop: &Atomi
         ("redirect_uri", &a.redirect),
         ("resource", RESOURCE),
     ]);
-    let (status, text) = call(http::post_form(&store.url("/api/accounts/oauth/token"), body.as_bytes(), stop, IDLE))?;
+    let (status, text) = call(http::post_form(&store.url("/api/accounts/oauth/token"), body.as_bytes(), stop, IDLE)).map_err(sign_in_transport)?;
     if status != 200 {
-        // the server may echo the code and verifier, as given or as sent
-        let sent = [given, a.verifier.as_str()].map(|s| {
-            let mut e = String::new();
-            enc(&mut e, s);
-            e
+        let code = error_code(&text, ["invalid_grant", "invalid_client"]);
+        return Err(match code {
+            Some("invalid_grant") => rejection(
+                "The sign-in code was not accepted",
+                "Start a new sign-in and use the return address from that attempt.",
+                Some(status),
+                code,
+                Action::SignInAgain,
+            ),
+            Some("invalid_client") => client_refused(status, "Update Collab, then sign in again.", Action::SignInAgain),
+            _ if status >= 500 => service_unavailable(Some(status), code),
+            _ => uncompleted(Some(status), code),
         });
-        let secrets = [given, &a.verifier, &sent[0], &sent[1]];
-        let c = error_code(&text);
-        let c = if secrets.iter().any(|s| !s.is_empty() && c.contains(s)) { code("") } else { c };
-        let why = error_reason(&text, &secrets).map(|r| format!(": {r}")).unwrap_or_default();
-        let again = if c == "invalid_grant" { format!(": {AGAIN}") } else { String::new() };
-        return Err(format!("the sign-in's code was refused (HTTP {status}, {c}{why}){again}"));
     }
-    let g: Granted = serde_json::from_str(&text).map_err(|_| "the token answer is not as OpenAI's page has it")?;
-    let id = g.id_token.as_deref().ok_or("the token answer has no ID token")?;
-    let (_, jwks) = call(http::get(&store.url("/.well-known/jwks.json"), &[], stop, IDLE))?;
-    let jwks: Value = serde_json::from_str(&jwks).map_err(|_| "the authorization server's keys are not JSON")?;
-    let who = verify(id, &jwks, &store.issuer, &client, &a.nonce, chrono::Utc::now().timestamp())?;
+    let g: Granted = serde_json::from_str(&text).map_err(|_| uncompleted(Some(status), Some("token_response_format")))?;
+    let id = g.id_token.as_deref().ok_or_else(|| unverifiable(Some(status), "id_token_missing"))?;
+    let (key_status, jwks) = call(http::get(&store.url("/.well-known/jwks.json"), &[], stop, IDLE)).map_err(sign_in_transport)?;
+    let jwks: Value = serde_json::from_str(&jwks).map_err(|_| unverifiable(Some(key_status), "issuer_keys_format"))?;
+    let who = verify(id, &jwks, &store.issuer, &client, &a.nonce, chrono::Utc::now().timestamp()).map_err(|code| unverifiable(Some(status), code))?;
     if rec.subject.as_ref().is_some_and(|s| *s != who.sub) {
-        return Err(format!("this is another ChatGPT account than the one collab registered: remove {FILE} in collab's home to register it"));
+        return Err(rejection(
+            "This is not the ChatGPT account registered with Collab",
+            "Sign in with the previously registered account.",
+            Some(status),
+            Some("account_mismatch"),
+            Action::SignInAgain,
+        ));
     }
     let _lock = store.lock(stop)?;
     if stop.load(Ordering::Relaxed) {
-        return Err(http::Error::Stopped.to_string());
+        return Err(http::Error::Stopped.to_string().into());
     }
     if rec.client_id.is_none() {
         let kept = store.read()?;
@@ -338,40 +346,87 @@ fn finish(store: &Store, mut rec: Record, a: &Attempt, query: &str, stop: &Atomi
 }
 
 /// An answer's status and text; a body over BODY_MAX is an error.
-fn call(res: Result<http::Response<'_>, http::Error>) -> Result<(u16, String), String> {
-    let mut res = res.map_err(|e| format!("the authorization server: {e}"))?;
-    let text = res.text(BODY_MAX).map_err(|e| format!("the authorization server: {e}"))?;
+fn call(res: Result<http::Response<'_>, http::Error>) -> Result<(u16, String), http::Error> {
+    let mut res = res?;
+    let text = res.text(BODY_MAX)?;
     Ok((res.status, text))
 }
 
-/// An OAuth error's code, `error` or `error.code`, as a name; nothing else
-/// of the body, which may echo what was sent.
-fn error_code(body: &str) -> String {
+const UNKNOWN_CODE: &str = "unrecognized code";
+
+/// Return a name from the caller's fixed list, not from the response body.
+fn error_code(body: &str, known: impl IntoIterator<Item = &'static str>) -> Option<&'static str> {
     let v: Value = serde_json::from_str(body).unwrap_or(Value::Null);
-    let e = v.get("error");
-    code(e.and_then(|e| e.as_str().or_else(|| e.get("code")?.as_str())).unwrap_or(""))
+    let error = v.get("error")?;
+    let code = error.as_str().or_else(|| error.get("code")?.as_str())?;
+    Some(known.into_iter().find(|&name| name == code).unwrap_or(UNKNOWN_CODE))
 }
 
-/// An OAuth error's `error_description`, as one short line with each of
-/// `secrets` taken out: the server may echo what was sent.
-fn error_reason(body: &str, secrets: &[&str]) -> Option<String> {
-    const MAX: usize = 160;
-    let v: Value = serde_json::from_str(body).ok()?;
-    let mut s = v.get("error_description")?.as_str()?.to_owned();
-    for secret in secrets.iter().filter(|s| !s.is_empty()) {
-        s = s.replace(secret, "…");
+fn callback_error(code: &str, description: Option<&str>) -> ErrorText {
+    if code == "access_denied" && description == Some("missing_codex_entitlement") {
+        return rejection(
+            "Codex is not enabled for this workspace",
+            "Choose a workspace with access, or ask its administrator to enable it.",
+            None,
+            Some("missing_codex_entitlement"),
+            Action::SignInAgain,
+        );
     }
-    let mut out: String = s.split_whitespace().collect::<Vec<_>>().join(" ").chars().filter(|c| !c.is_control()).take(MAX + 1).collect();
-    if out.chars().count() > MAX {
-        out = out.chars().take(MAX - 1).chain(['…']).collect();
-    }
-    (!out.is_empty()).then_some(out)
+    uncompleted(None, Some(if code == "access_denied" { "access_denied" } else { UNKNOWN_CODE }))
 }
 
-/// `s` when it is a code's name, else a word that says it is not.
-fn code(s: &str) -> String {
-    let name = !s.is_empty() && s.len() <= 64 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.');
-    if name { s.to_owned() } else { "an unnamed error".to_owned() }
+fn rejection(title: &'static str, next: &'static str, status: Option<u16>, code: Option<&'static str>, action: Action) -> ErrorText {
+    Notice::new(title, next, Detail { stage: "sign-in", status, code }, Some(action)).into()
+}
+
+const NEW_ATTEMPT: &str = "Start a new sign-in. If it fails again, copy the details for a report.";
+
+fn uncompleted(status: Option<u16>, code: Option<&'static str>) -> ErrorText {
+    rejection("Collab could not complete the sign-in", NEW_ATTEMPT, status, code, Action::SignInAgain)
+}
+
+fn unverifiable(status: Option<u16>, code: &'static str) -> ErrorText {
+    rejection("Collab could not verify the sign-in", NEW_ATTEMPT, status, Some(code), Action::SignInAgain)
+}
+
+fn client_refused(status: u16, next: &'static str, action: Action) -> ErrorText {
+    rejection("OpenAI refused Collab's sign-in client", next, Some(status), Some("invalid_client"), action)
+}
+
+fn service_unavailable(status: Option<u16>, code: Option<&'static str>) -> ErrorText {
+    rejection("OpenAI's sign-in service did not answer", "Wait a moment, then try again.", status, code, Action::TryAgain)
+}
+
+fn plan_not_granted() -> ErrorText {
+    rejection(
+        "ChatGPT plan use is not enabled in Collab",
+        "Sign in again and allow Collab to use your plan, or choose an API key with separate billing.",
+        None,
+        Some("plan_scope_missing"),
+        Action::SignInAgain,
+    )
+}
+
+fn renew_failed(status: Option<u16>, code: Option<&'static str>) -> ErrorText {
+    rejection("OpenAI could not renew your sign-in", "Your sign-in is still saved. Try again in a moment.", status, code, Action::TryAgain)
+}
+
+fn ended(status: Option<u16>, code: Option<&'static str>) -> Failure {
+    Failure::SignIn(rejection(
+        "Your saved sign-in no longer works",
+        "Sign in with ChatGPT again, or sign out of ChatGPT in Collab to use an API key.",
+        status,
+        code,
+        Action::SignInAgain,
+    ))
+}
+
+fn sign_in_transport(error: http::Error) -> ErrorText {
+    match error {
+        http::Error::Stopped => error.to_string().into(),
+        http::Error::Status(status, _) => service_unavailable(Some(status), None),
+        _ => service_unavailable(None, None),
+    }
 }
 
 /// An ID token's claims, the part read here.
@@ -395,41 +450,41 @@ enum Audience {
 /// The ID token `jwt`'s claims, when it is RS256 signed by a key of
 /// `jwks` its `kid` names, from `issuer` to `client`, unexpired at `now`,
 /// and of this attempt's `nonce`.
-fn verify(jwt: &str, jwks: &Value, issuer: &str, client: &str, nonce: &str, now: i64) -> Result<IdClaims, String> {
+fn verify(jwt: &str, jwks: &Value, issuer: &str, client: &str, nonce: &str, now: i64) -> Result<IdClaims, &'static str> {
     let mut parts = jwt.split('.');
     let (Some(head), Some(body), Some(sig), None) = (parts.next(), parts.next(), parts.next(), parts.next()) else {
-        return Err("the ID token is not a JWT".into());
+        return Err("id_token_format");
     };
     let signed = &jwt[..head.len() + 1 + body.len()];
-    let head: Value = base64url(head).and_then(|h| serde_json::from_slice(&h).ok()).ok_or("the ID token's header is not JSON")?;
+    let head: Value = base64url(head).and_then(|h| serde_json::from_slice(&h).ok()).ok_or("id_token_header")?;
     if head.get("alg").and_then(Value::as_str) != Some("RS256") {
-        return Err("the ID token is not signed with RS256".into());
+        return Err("id_token_algorithm");
     }
-    let kid = head.get("kid").and_then(Value::as_str).ok_or("the ID token names no key")?;
+    let kid = head.get("kid").and_then(Value::as_str).ok_or("id_token_key_missing")?;
     let keys = jwks.get("keys").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
     let key = keys.iter().find(|k| k.get("kid").and_then(Value::as_str) == Some(kid) && k.get("kty").and_then(Value::as_str) == Some("RSA"));
-    let key = key.ok_or("the ID token's key is not one of the authorization server's")?;
-    let part = |name: &str| key.get(name).and_then(Value::as_str).and_then(base64url).ok_or("the authorization server's key is not as RS256 has it");
+    let key = key.ok_or("id_token_key_unknown")?;
+    let part = |name: &str| key.get(name).and_then(Value::as_str).and_then(base64url).ok_or("issuer_key_format");
     let rsa = ring::signature::RsaPublicKeyComponents { n: part("n")?, e: part("e")? };
-    let sig = base64url(sig).ok_or("the ID token's signature is not base64url")?;
-    rsa.verify(&ring::signature::RSA_PKCS1_2048_8192_SHA256, signed.as_bytes(), &sig).map_err(|_| "the ID token's signature does not verify")?;
-    let c: IdClaims = base64url(body).and_then(|b| serde_json::from_slice(&b).ok()).ok_or("the ID token's claims are not as OpenAI's page has them")?;
+    let sig = base64url(sig).ok_or("id_token_signature_format")?;
+    rsa.verify(&ring::signature::RSA_PKCS1_2048_8192_SHA256, signed.as_bytes(), &sig).map_err(|_| "id_token_signature")?;
+    let c: IdClaims = base64url(body).and_then(|b| serde_json::from_slice(&b).ok()).ok_or("id_token_claims")?;
     let aud = match &c.aud {
         Audience::One(a) => a == client,
         Audience::Many(a) => a.iter().any(|a| a == client),
     };
     let fail = if c.iss != issuer {
-        "the ID token is from another issuer"
+        "id_token_issuer"
     } else if !aud {
-        "the ID token is for another client"
+        "id_token_audience"
     } else if c.exp <= now {
-        "the ID token has expired"
+        "id_token_expired"
     } else if c.nonce.as_deref() != Some(nonce) {
-        "the ID token is not this attempt's (nonce)"
+        "id_token_nonce"
     } else {
         return Ok(c);
     };
-    Err(fail.into())
+    Err(fail)
 }
 
 /// Wait for a return address for this attempt, from the browser or pasted.
@@ -715,7 +770,7 @@ fn list_models(store: &Store, stop: &AtomicBool) -> Result<Option<String>, Strin
 fn list_models_with(
     store: &Store,
     stop: &AtomicBool,
-    list: impl FnOnce() -> Result<std::sync::Arc<[super::models::Model]>, String>,
+    list: impl FnOnce() -> Result<std::sync::Arc<[super::models::Model]>, ErrorText>,
 ) -> Result<Option<String>, String> {
     if stop.load(Ordering::Relaxed) {
         return Err(http::Error::Stopped.to_string());
@@ -746,34 +801,42 @@ pub(in crate::harness) fn interactive(
     paste: &mpsc::Receiver<String>,
     stop: &AtomicBool,
     fetch_models: bool,
-    mut show: impl FnMut(SignInEvent<'_>),
-) -> Result<String, String> {
+    show: impl FnMut(SignInEvent<'_>),
+) -> Result<String, ErrorText> {
     let store = Store::here()?;
-    let (said, allowed) = sign_in_with(&store, &listener(PORT)?, paste, stop, |event| {
+    interactive_at(&store, &listener(PORT)?, paste, stop, fetch_models, show)
+}
+
+fn interactive_at(
+    store: &Store,
+    listener: &TcpListener,
+    paste: &mpsc::Receiver<String>,
+    stop: &AtomicBool,
+    fetch_models: bool,
+    mut show: impl FnMut(SignInEvent<'_>),
+) -> Result<String, ErrorText> {
+    let (said, allowed) = sign_in_with(store, listener, paste, stop, |event| {
         show(event);
         Ok(())
     })
-    .map_err(|e| in_window(&e))?;
+    .map_err(|e| match e {
+        ErrorText::Plain(text) => text.replace(AGAIN, "press Enter to try again").into(),
+        notice => notice,
+    })?;
     if stop.load(Ordering::Relaxed) {
-        return Err(http::Error::Stopped.to_string());
+        return Err(http::Error::Stopped.to_string().into());
     }
     if !allowed {
-        return Err("Sign in again and allow Collab to use your ChatGPT plan.".into());
+        return Err(plan_not_granted());
     }
     if fetch_models {
-        let _ = list_models(&store, stop)?;
+        let _ = list_models(store, stop)?;
     }
     Ok(said)
 }
 
 /// What to do next after a failed attempt, in the CLI.
 const AGAIN: &str = "run `collab login openai` again";
-
-/// A sign-in error `e` as the sign-in window says it: Enter there starts a
-/// new attempt.
-fn in_window(e: &str) -> String {
-    e.replace(AGAIN, "press Enter to try again")
-}
 
 /// The sign-in on `l` or `paste`, its steps written to `out`; `open`
 /// opens the browser at an address, true when it could.
@@ -794,6 +857,7 @@ fn sign_in_at(
         SignInEvent::InvalidAddress(why) => writeln!(out, "{}", why.says(at)).map_err(|e| e.to_string()),
     })
     .map(|(said, _)| said)
+    .map_err(String::from)
 }
 
 fn sign_in_with(
@@ -802,13 +866,13 @@ fn sign_in_with(
     paste: &mpsc::Receiver<String>,
     stop: &AtomicBool,
     mut show: impl FnMut(SignInEvent<'_>) -> Result<(), String>,
-) -> Result<(String, bool), String> {
+) -> Result<(String, bool), ErrorText> {
     // a new host's ID is kept before its first attempt: it stays the same
     // whatever comes of it
     let rec = {
         let _lock = store.lock(stop)?;
         if stop.load(Ordering::Relaxed) {
-            return Err(http::Error::Stopped.to_string());
+            return Err(http::Error::Stopped.to_string().into());
         }
         match store.read()? {
             Some(r) => r,
@@ -980,7 +1044,7 @@ impl Signed {
     fn before_api_at(store: Store) -> Result<Option<Self>, Failure> {
         match store.read()? {
             Some(rec) if rec.access_token.is_some() => Ok(Some(Self { store, rec })),
-            Some(rec) if rec.signed_out_at.is_none() => Err(Failure::SignIn(format!("OpenAI: the ChatGPT sign-in ended. {ENDED}"))),
+            Some(rec) if rec.signed_out_at.is_none() => Err(ended(None, None)),
             _ => Ok(None),
         }
     }
@@ -1010,11 +1074,15 @@ impl Signed {
         let client = self.rec.client_id.clone().unwrap_or_default();
         let token = self.rec.refresh_token.clone().unwrap_or_default();
         let body = form(&[("grant_type", "refresh_token"), ("client_id", &client), ("refresh_token", &token), ("resource", RESOURCE)]);
-        let (status, text) = call(http::post_form(&self.store.url("/api/accounts/oauth/token"), body.as_bytes(), stop, IDLE))
-            .map_err(|e| format!("{e}; the sign-in is kept"))?;
+        let (status, text) = call(http::post_form(&self.store.url("/api/accounts/oauth/token"), body.as_bytes(), stop, IDLE)).map_err(|error| {
+            Failure::Other(match error {
+                http::Error::Stopped => error.to_string().into(),
+                http::Error::Status(status, _) => renew_failed(Some(status), None),
+                _ => renew_failed(None, None),
+            })
+        })?;
         if status != 200 {
-            let c = error_code(&text);
-            const AGAIN: [&str; 7] = [
+            const UNUSABLE: [&str; 7] = [
                 "invalid_grant",
                 "invalid_refresh_token",
                 "token_expired",
@@ -1023,33 +1091,21 @@ impl Signed {
                 "refresh_token_reused",
                 "unauthorized",
             ];
-            if (400..500).contains(&status) && AGAIN.contains(&c.as_str()) {
+            let code = error_code(&text, UNUSABLE.into_iter().chain(["invalid_client", "temporarily_unavailable"]));
+            if (400..500).contains(&status) && code.is_some_and(|c| UNUSABLE.contains(&c)) {
                 self.rec.sign_out();
                 self.store.write(&self.rec)?;
-                return Err(Failure::SignIn(format!("OpenAI: the ChatGPT sign-in ended ({c}). {ENDED}")));
+                return Err(ended(Some(status), code));
             }
-            if c == "invalid_client" {
-                return Err("OpenAI: OpenAI refused collab's client (invalid_client); the sign-in is kept".into());
+            if code == Some("invalid_client") {
+                return Err(Failure::Other(client_refused(status, "Your sign-in is still saved. Update Collab, then try again.", Action::TryAgain)));
             }
-            let c = if AGAIN.contains(&c.as_str()) || c == "temporarily_unavailable" { &c } else { "an unnamed error" };
-            return Err(format!("OpenAI: the token refresh failed (HTTP {status}, {c}); the sign-in is kept").into());
+            return Err(Failure::Other(renew_failed(Some(status), code)));
         }
-        let g: Granted = serde_json::from_str(&text).map_err(|_| "the token answer is not as OpenAI's page has it; the sign-in is kept")?;
+        let g: Granted = serde_json::from_str(&text).map_err(|_| Failure::Other(renew_failed(Some(status), Some("token_response_format"))))?;
         self.rec.take(g, now);
         Ok(self.store.write(&self.rec)?)
     }
-}
-
-const ENDED: &str = "Run `collab login openai` to sign in again, or `collab logout openai --chatgpt` to use an API key.";
-
-/// Use the app's actions in the turn failure's copy of this guidance.
-pub(crate) fn ended_in_app(error: String) -> String {
-    if error.starts_with("OpenAI: the ChatGPT sign-in ended")
-        && let Some(reason) = error.strip_suffix(ENDED)
-    {
-        return format!("{reason}Sign in again, or enter /logout openai --chatgpt to use an API key.");
-    }
-    error
 }
 
 fn missing() -> Failure {
@@ -1064,7 +1120,7 @@ impl Login for Signed {
             self.refresh(None, stop)?;
         }
         if !self.rec.scopes.iter().any(|s| s == DIRECT) {
-            return Err(Failure::SignIn("OpenAI: the ChatGPT sign-in does not allow the plan's use; run `collab login openai` and allow it".into()));
+            return Err(Failure::SignIn(plan_not_granted()));
         }
         self.rec.access_token.clone().ok_or_else(missing)
     }

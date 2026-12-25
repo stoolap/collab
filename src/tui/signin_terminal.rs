@@ -30,7 +30,7 @@ impl Window {
             } else {
                 ("Preparing sign-in…".chars().count(), CANCEL.len())
             };
-            let failure = self.failure.as_deref().map_or(0, |s| s.lines().map(|line| Span::raw(line).width()).max().unwrap_or(0));
+            let failure = self.failure.as_ref().map_or(0, |s| s.as_str().lines().map(|line| Span::raw(line).width()).max().unwrap_or(0));
             let width = brand_block_width(text.max(failure), controls);
             brand_column(frame.area(), width + 2).inner(Margin::new(0, 1))
         } else {
@@ -38,7 +38,7 @@ impl Window {
         };
         // a failure's lines past its first add to the window: it ends in what to do
         let width = available.width.saturating_sub(2);
-        let more = self.failure.as_deref().map_or(0, |f| Paragraph::new(f).wrap(Wrap { trim: false }).line_count(width).saturating_sub(1)) as u16;
+        let more = self.failure.as_ref().map_or(0, |f| Paragraph::new(f.as_str()).wrap(Wrap { trim: false }).line_count(width).saturating_sub(1)) as u16;
         let height = available.height.min(if self.address.is_some() { 22 } else { 12 + more });
         let area = Rect { y: available.y + (available.height - height) / 2, height, ..available };
         if area.width < 4 || area.height < 4 {
@@ -97,7 +97,7 @@ impl Window {
                 row(Line::styled(" Save API key [Enter] ", link), Some(Action::Submit));
             }
             if let Some(failure) = &self.failure {
-                row(Line::styled(failure, Style::default().fg(Color::Red)), None);
+                row(Line::styled(failure.as_str(), Style::default().fg(Color::Red)), None);
             }
         } else if let Some((_, port)) = &self.address {
             let [first, second, tunnel, left] = self.steps(*port);
@@ -130,7 +130,7 @@ impl Window {
             row(Line::styled(BEGIN, link), Some(Action::Begin));
             row(Line::styled(" Use an API key [Ctrl+K] ", link), Some(Action::ApiKey));
             if let Some(failure) = &self.failure {
-                row(Line::styled(failure, Style::default().fg(Color::Red)), None);
+                row(Line::styled(failure.as_str(), Style::default().fg(Color::Red)), None);
             }
         }
         selection.record(frame, inner, displayed);

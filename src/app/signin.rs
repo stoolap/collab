@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 
 use super::key::{KeyCode, KeyEvent, KeyModifiers};
 use super::prompt::typed;
+use crate::harness::notice::ErrorText;
 use crate::harness::sign_in::{BadAddress, PastedAddress, SignInEvent, unwrapped};
 use crate::runtime::member::sign_in::{Need, Provider};
 
@@ -57,7 +58,7 @@ pub(crate) enum Action {
 enum Event {
     Address(String, u16),
     Invalid(BadAddress),
-    End(Result<String, String>),
+    End(Result<String, ErrorText>),
 }
 
 struct Worker {
@@ -86,7 +87,7 @@ pub(crate) struct Window {
     pub(crate) api_key: bool,
     pub(crate) submitted: bool,
     invalid: Option<BadAddress>,
-    pub(crate) failure: Option<String>,
+    pub(crate) failure: Option<ErrorText>,
     /// The terminal's Open: whether the browser opened, when it is known.
     opening: Option<mpsc::Receiver<bool>>,
     /// The terminal's Open did not open a browser on this machine.
@@ -196,7 +197,7 @@ impl Window {
         self.end = Instant::now();
     }
 
-    pub(super) fn poll(&mut self) -> Option<Result<String, String>> {
+    pub(super) fn poll(&mut self) -> Option<Result<String, ErrorText>> {
         if !self.api_key && Instant::now() >= self.end {
             self.worker = None;
             return Some(Err("Sign-in timed out.".into()));
@@ -277,7 +278,7 @@ impl Window {
             KeyCode::Enter => Some(Action::Submit),
             KeyCode::Backspace => {
                 if self.input.pop().is_some() {
-                    if self.api_key && self.failure.as_deref() == Some(API_TOO_LONG) {
+                    if self.api_key && self.failure.as_ref().map(ErrorText::as_str) == Some(API_TOO_LONG) {
                         self.failure = None;
                     }
                     self.revision += 1;
@@ -286,12 +287,12 @@ impl Window {
             }
             KeyCode::Char(c) if (self.address.is_some() || self.api_key) && !self.submitted && typed(key.modifiers) => {
                 if self.input.len() + c.len_utf8() <= MAX_ADDRESS {
-                    if self.api_key && self.input.is_empty() && self.failure.as_deref() == Some(API_TOO_LONG) {
+                    if self.api_key && self.input.is_empty() && self.failure.as_ref().map(ErrorText::as_str) == Some(API_TOO_LONG) {
                         self.failure = None;
                     }
                     self.input.push(c);
                     self.revision += 1;
-                } else if self.api_key && self.failure.as_deref() != Some(API_TOO_LONG) {
+                } else if self.api_key && self.failure.as_ref().map(ErrorText::as_str) != Some(API_TOO_LONG) {
                     self.failure = Some(API_TOO_LONG.into());
                     self.revision += 1;
                 }
@@ -321,7 +322,7 @@ impl Window {
                 self.revision += 1;
             }
             Action::Begin if self.worker.is_none() && !self.api_key => {
-                self.failure = self.begin().err();
+                self.failure = self.begin().err().map(ErrorText::from);
                 self.revision += 1;
             }
             Action::Open => {
@@ -334,7 +335,7 @@ impl Window {
             }
             Action::Copy => return self.address.as_ref().map(|(url, _)| url.as_str()),
             Action::Submit if self.api_key && self.can_save_key() => {
-                self.failure = self.check_key().err();
+                self.failure = self.check_key().err().map(ErrorText::from);
                 self.revision += 1;
             }
             Action::Submit if self.address.is_some() && !self.submitted => {
@@ -387,7 +388,7 @@ impl Window {
         let stopped = Arc::clone(&stop);
         let provider = self.provider;
         let worker = crate::platform::log::spawn(thread::Builder::new().name("openai-key-check".into()), move || {
-            let _ = output.send(Event::End(provider.save_key(input, &stopped)));
+            let _ = output.send(Event::End(provider.save_key(input, &stopped).map_err(ErrorText::from)));
         })
         .map_err(|_| "Collab could not start the API key check.")?;
         self.worker = Some(Worker { paste: mpsc::channel().0, events, stop, threads: vec![worker] });
@@ -396,7 +397,7 @@ impl Window {
     }
 
     pub(crate) fn can_save_key(&self) -> bool {
-        !self.input.is_empty() && !self.submitted && self.failure.as_deref() != Some(API_TOO_LONG)
+        !self.input.is_empty() && !self.submitted && self.failure.as_ref().map(ErrorText::as_str) != Some(API_TOO_LONG)
     }
 
     /// The input as the field shows it: a return address's start
@@ -521,7 +522,7 @@ impl Window {
                 body = body.child(ui::text("Checking the API key…").key("verdict"));
             }
             if let Some(failure) = &self.failure {
-                body = body.child(ui::text(ui::span(failure.clone()).style(ui::Token::Error)).key("failure"));
+                body = body.child(ui::text(ui::span(failure.as_str().to_owned()).style(ui::Token::Error)).key("failure"));
             }
         } else if let Some((url, port)) = &self.address {
             let [first, second, tunnel, left] = self.steps(*port);
@@ -568,7 +569,7 @@ impl Window {
             let [why, then] = self.before(waiting);
             body = body.child(ui::text(why).key("why")).child(ui::text(then).key("then"));
             if let Some(failure) = &self.failure {
-                body = body.child(ui::text(ui::span(failure.clone()).style(ui::Token::Error)).key("failure"));
+                body = body.child(ui::text(ui::span(failure.as_str().to_owned()).style(ui::Token::Error)).key("failure"));
             }
             body = body
                 .child(ui::button("Sign in with ChatGPT").key("begin").variant(ui::ButtonVariant::Primary).keys(["enter"]).on_click(msg(Action::Begin)))
@@ -610,3 +611,5 @@ fn open(provider: Provider, url: String, stop: Arc<AtomicBool>) -> (mpsc::Receiv
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::assert_safe_refusal;

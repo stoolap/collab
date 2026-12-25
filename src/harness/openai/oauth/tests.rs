@@ -296,7 +296,7 @@ fn a_later_sign_in_goes_with_the_kept_client_and_its_hints() {
 
     // another client in the answer: nothing is exchanged
     let other = format!("code=C1&state={}&client_id=oaiapp_other", a.state);
-    assert!(finish(&store, rec.clone(), &a, &other, &stop).unwrap_err().contains("another client"));
+    assert!(finish(&store, rec.clone(), &a, &other, &stop).unwrap_err().as_str().contains("callback_client_mismatch"));
     assert!(f.sent(TOKEN).is_empty());
 
     // no client in the answer: the kept one; another account is refused
@@ -306,7 +306,7 @@ fn a_later_sign_in_goes_with_the_kept_client_and_its_hints() {
     g["id_token"] = jwt(json!({"alg": "RS256", "kid": "k1"}), c).into();
     f.answer_token(200, g);
     let err = finish(&store, rec.clone(), &a, &format!("code=C1&state={}", a.state), &stop).unwrap_err();
-    assert!(err.contains("another ChatGPT account"), "{err}");
+    assert!(err.as_str().contains("This is not the ChatGPT account registered with Collab"), "{err}");
     assert_eq!(pair(&f.sent(TOKEN)[0], "client_id"), Some(CLIENT));
     assert!(store.read().unwrap().is_none());
 }
@@ -329,11 +329,11 @@ fn a_wrong_state_or_a_refusal_exchanges_nothing() {
     let a = begin(&store, &rec, 1).unwrap();
     let stop = AtomicBool::new(false);
     let err = finish(&store, rec.clone(), &a, &format!("code=C&state=x&client_id={CLIENT}"), &stop).unwrap_err();
-    assert!(err.contains("not this attempt's"), "{err}");
+    assert!(err.as_str().contains("callback_state_mismatch"), "{err}");
     let err = finish(&store, rec.clone(), &a, &format!("error=access_denied&state={}", a.state), &stop).unwrap_err();
-    assert!(err.contains("access_denied"), "{err}");
+    assert!(err.as_str().contains("access_denied"), "{err}");
     let err = finish(&store, rec, &a, &format!("code=C&state={}&client_id={DYNAMIC}", a.state), &stop).unwrap_err();
-    assert!(err.contains("not complete"), "{err}");
+    assert!(err.as_str().contains("callback_missing_client"), "{err}");
     assert!(f.log.lock().unwrap().is_empty());
 }
 
@@ -351,45 +351,168 @@ fn an_id_token_is_checked_before_anything_is_kept() {
     let (h, rest) = good.split_once('.').unwrap();
     let tampered = format!("{h}.{}.{}", b64(claims(iss, "n1").to_string().replace("user-1", "user-9").as_bytes()), rest.split_once('.').unwrap().1);
     for (t, why) in [
-        (jwt(json!({"alg": "none", "kid": "k1"}), claims(iss, "n1")), "RS256"),
-        (jwt(json!({"alg": "HS256", "kid": "k1"}), claims(iss, "n1")), "RS256"),
-        (jwt(json!({"alg": "RS256", "kid": "k2"}), claims(iss, "n1")), "key"),
-        (jwt(json!({"alg": "RS256"}), claims(iss, "n1")), "names no key"),
-        (tampered, "signature"),
-        (with("iss", "https://other.example".into()), "issuer"),
-        (with("aud", "oaiapp_other".into()), "client"),
-        (with("exp", (now() - 1).into()), "expired"),
-        (with("nonce", "n2".into()), "nonce"),
-        ("a.b".into(), "JWT"),
+        (jwt(json!({"alg": "none", "kid": "k1"}), claims(iss, "n1")), "id_token_algorithm"),
+        (jwt(json!({"alg": "HS256", "kid": "k1"}), claims(iss, "n1")), "id_token_algorithm"),
+        (jwt(json!({"alg": "RS256", "kid": "k2"}), claims(iss, "n1")), "id_token_key_unknown"),
+        (jwt(json!({"alg": "RS256"}), claims(iss, "n1")), "id_token_key_missing"),
+        (tampered, "id_token_signature"),
+        (with("iss", "https://other.example".into()), "id_token_issuer"),
+        (with("aud", "oaiapp_other".into()), "id_token_audience"),
+        (with("exp", (now() - 1).into()), "id_token_expired"),
+        (with("nonce", "n2".into()), "id_token_nonce"),
+        ("a.b".into(), "id_token_format"),
     ] {
         let err = check(&t).unwrap_err();
-        assert!(err.contains(why), "{why}: {err}");
+        assert_eq!(err, why);
     }
     assert!(check(&with("aud", json!(["x", CLIENT]))).is_ok());
 }
 
 #[test]
-fn a_refused_code_says_its_code_and_no_secret() {
+fn a_refused_code_never_copies_provider_text_into_a_notice_or_log() {
     let f = Fake::start();
     let dir = tempfile::tempdir().unwrap();
     let store = f.store(&dir);
     let rec = Record { host_id: "h".into(), ..Record::default() };
     let a = begin(&store, &rec, 1).unwrap();
-    let echoed = format!("code SECRET+CODE as sent SECRET%2BCODE and\nverifier {} echoed {}", a.verifier, "x".repeat(400));
-    f.answer_token(400, json!({"error": "invalid_grant", "error_description": echoed}));
+    super::super::models::HOME.set(Some(dir.path().to_owned()));
+    let log = super::super::failures::path().unwrap();
+    std::fs::write(&log, "fixture: existing request log").unwrap();
+    const SECRET: &str = "FIXTURE_ACCESS_KEY.valid_code_chars";
+    const SENTENCE: &str = "Private fixture sentence returned from the issuer.";
+    let echoed = format!("{SENTENCE} SECRET%2BCODE {}", a.verifier);
     let stop = AtomicBool::new(false);
     let query = format!("code=SECRET%2BCODE&state={}&client_id={CLIENT}", a.state);
-    let err = finish(&store, rec.clone(), &a, &query, &stop).unwrap_err();
-    assert!(err.contains("invalid_grant: code … as sent … and verifier … echoed x") && err.contains("collab login openai"), "{err}");
-    assert!(err.len() < 300 && !err.contains('\n'), "{err}");
-    assert_eq!(in_window(&err).matches("press Enter to try again").count(), 1, "{err}");
-    assert!(!in_window(&err).contains("collab login"), "{err}");
-    assert!(!err.contains("SECRET") && !err.contains(&a.verifier), "{err}");
-    // an error code that echoes the code is no name
-    f.answer_token(400, json!({"error": {"code": "SECRET_CODE"}}));
-    let err = finish(&store, rec, &a, &format!("code=SECRET_CODE&state={}&client_id={CLIENT}", a.state), &stop).unwrap_err();
-    assert!(err.contains("an unnamed error") && !err.contains("SECRET"), "{err}");
+    // Every body here is synthetic, including the secret made of valid code characters.
+    for code in [json!("invalid_grant"), json!(SECRET), json!({"code": SECRET})] {
+        let expected = if code == "invalid_grant" { "invalid_grant" } else { "unrecognized code" };
+        f.answer_token(400, json!({"error": code, "error_description": echoed}));
+        let err = finish(&store, rec.clone(), &a, &query, &stop).unwrap_err();
+        let ErrorText::Notice(notice) = &err else { panic!("expected notice: {err}") };
+        assert_eq!(notice.detail.code, Some(expected));
+        assert!(notice.detail.to_string().contains(expected));
+        for secret in [SECRET, SENTENCE, "SECRET", &a.verifier, &a.state] {
+            assert!(!err.as_str().contains(secret));
+            assert!(!notice.detail.to_string().contains(secret));
+        }
+        crate::app::signin::assert_safe_refusal(err, expected, &[SECRET, SENTENCE, &a.verifier, &a.state]);
+    }
+    assert_eq!(std::fs::read_to_string(log).unwrap(), "fixture: existing request log");
     assert!(store.read().unwrap().is_none());
+}
+
+#[test]
+fn synthetic_token_refusals_have_fixed_sign_in_text_and_actions() {
+    let f = Fake::start();
+    let home = tempfile::tempdir().unwrap();
+    let store = f.store(&home);
+    let rec = signed(0);
+    let a = begin(&store, &rec, 1455).unwrap();
+    let query = form(&[("state", &a.state), ("code", "fixture-code")]);
+    let stop = AtomicBool::new(false);
+    let refused = "The sign-in code was not accepted. Start a new sign-in and use the return address from that attempt. (sign-in, HTTP 400, invalid_grant)";
+    let unknown = "Collab could not complete the sign-in. Start a new sign-in. If it fails again, copy the details for a report.";
+    let verify = "Collab could not verify the sign-in. Start a new sign-in. If it fails again, copy the details for a report.";
+    for (case, status, body, expected, action) in [
+        ("code-grant", 400, r#"{"error":"invalid_grant"}"#, refused.to_owned(), Action::SignInAgain),
+        ("code-nested", 400, r#"{"error":{"code":"invalid_grant","message":"fixture message"}}"#, refused.to_owned(), Action::SignInAgain),
+        ("code-description", 400, r#"{"error":"invalid_grant","error_description":"{\"fixture\":true}"}"#, refused.to_owned(), Action::SignInAgain),
+        (
+            "code-client",
+            401,
+            r#"{"error":"invalid_client"}"#,
+            "OpenAI refused Collab's sign-in client. Update Collab, then sign in again. (sign-in, HTTP 401, invalid_client)".into(),
+            Action::SignInAgain,
+        ),
+        ("code-unknown", 400, r#"{"error":"fixture_unknown"}"#, format!("{unknown} (sign-in, HTTP 400, unrecognized code)"), Action::SignInAgain),
+        ("code-no-name", 400, r#"{"detail":"fixture message"}"#, format!("{unknown} (sign-in, HTTP 400)"), Action::SignInAgain),
+        (
+            "code-not-json",
+            502,
+            "fixture gateway error",
+            "OpenAI's sign-in service did not answer. Wait a moment, then try again. (sign-in, HTTP 502)".into(),
+            Action::TryAgain,
+        ),
+        ("code-unreadable", 200, r#"{"access_token":22}"#, format!("{unknown} (sign-in, HTTP 200, token_response_format)"), Action::SignInAgain),
+        ("code-no-id", 200, r#"{"access_token":"fixture-access"}"#, format!("{verify} (sign-in, HTTP 200, id_token_missing)"), Action::SignInAgain),
+        (
+            "code-id-format",
+            200,
+            r#"{"access_token":"fixture-access","id_token":"fixture-id"}"#,
+            format!("{verify} (sign-in, HTTP 200, id_token_format)"),
+            Action::SignInAgain,
+        ),
+    ] {
+        f.token.lock().unwrap().push_back((status, body.into()));
+        let err = finish(&store, rec.clone(), &a, &query, &stop).unwrap_err();
+        assert_eq!(err.as_str(), expected, "{case}");
+        assert!(matches!(err, ErrorText::Notice(notice) if notice.action == Some(action)), "{case}");
+    }
+    assert_eq!(f.sent(TOKEN).len(), 10, "no failed exchange is retried in place");
+    assert!(store.read().unwrap().is_none());
+}
+
+#[test]
+fn issuer_validation_has_one_title_and_keeps_local_detail() {
+    let f = Fake::start();
+    let dir = tempfile::tempdir().unwrap();
+    let store = f.store(&dir);
+    let record = signed(0);
+    let a = begin(&store, &record, 1455).unwrap();
+    let stop = AtomicBool::new(false);
+    let query = form(&[("state", &a.state), ("code", "fixture-code")]);
+    for code in ["id_token_algorithm", "id_token_key_unknown", "id_token_issuer", "id_token_audience", "id_token_expired", "id_token_nonce", "account_mismatch"]
+    {
+        let mut h = json!({"alg": "RS256", "kid": "k1"});
+        let mut c = claims(&f.url, &a.nonce);
+        match code {
+            "id_token_algorithm" => h["alg"] = "fixture-alg".into(),
+            "id_token_key_unknown" => h["kid"] = "fixture-unknown-key".into(),
+            "id_token_issuer" => c["iss"] = "http://127.0.0.1:1".into(),
+            "id_token_audience" => c["aud"] = "fixture-other-client".into(),
+            "id_token_expired" => c["exp"] = 1.into(),
+            "id_token_nonce" => c["nonce"] = "fixture-other-nonce".into(),
+            "account_mismatch" => c["sub"] = "fixture-other-account".into(),
+            _ => unreachable!(),
+        }
+        let mut g = granted("fixture-token", "fixture-refresh");
+        g["id_token"] = jwt(h, c).into();
+        f.answer_token(200, g);
+        let ErrorText::Notice(notice) = finish(&store, record.clone(), &a, &query, &stop).unwrap_err() else { panic!("expected notice for {code}") };
+        let title = if code == "account_mismatch" { "This is not the ChatGPT account registered with Collab" } else { "Collab could not verify the sign-in" };
+        assert_eq!((notice.title, notice.detail.code, notice.action), (title, Some(code), Some(Action::SignInAgain)));
+    }
+    assert!(store.read().unwrap().is_none());
+}
+
+#[test]
+fn callback_uses_only_the_exact_entitlement_name() {
+    let f = Fake::start();
+    let dir = tempfile::tempdir().unwrap();
+    let store = f.store(&dir);
+    let rec = Record { host_id: "fixture".into(), ..Default::default() };
+    let a = begin(&store, &rec, 1455).unwrap();
+    let stop = AtomicBool::new(false);
+    let unknown = "Collab could not complete the sign-in";
+    for (mut fields, title, code) in [
+        (
+            vec![("error", "access_denied"), ("error_description", "missing_codex_entitlement")],
+            "Codex is not enabled for this workspace",
+            "missing_codex_entitlement",
+        ),
+        (vec![("error", "access_denied"), ("error_description", "missing_codex_entitlement suffix")], unknown, "access_denied"),
+        (vec![("error", "fixture_unknown"), ("error_description", "missing_codex_entitlement")], unknown, "unrecognized code"),
+        (vec![], unknown, "callback_missing_code"),
+        (vec![("code", "fixture-code")], unknown, "callback_missing_client"),
+    ] {
+        fields.push(("state", &a.state));
+        let ErrorText::Notice(notice) = finish(&store, rec.clone(), &a, &form(&fields), &stop).unwrap_err() else { panic!("expected notice for {code}") };
+        assert_eq!((notice.title, notice.detail.status, notice.detail.code, notice.action), (title, None, Some(code), Some(Action::SignInAgain)));
+        if code == "missing_codex_entitlement" {
+            assert_eq!(notice.next, "Choose a workspace with access, or ask its administrator to enable it.");
+        }
+    }
+    assert!(f.log.lock().unwrap().is_empty(), "a refused callback exchanges nothing");
 }
 
 /// A request line sent to `addr`, and the answer.
@@ -538,6 +661,33 @@ fn browserless(f: &Fake, dir: &tempfile::TempDir) -> (String, mpsc::Sender<Strin
 }
 
 #[test]
+fn a_sign_in_without_plan_consent_is_kept_but_shows_a_notice() {
+    let f = Fake::start();
+    let dir = tempfile::tempdir().unwrap();
+    let store = f.store(&dir);
+    let (paste, input) = mpsc::channel();
+    let stop = AtomicBool::new(false);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let error = interactive_at(&store, &listener, &input, &stop, false, |event| {
+        if let SignInEvent::Address { url, .. } = event {
+            let query = params(url.split_once('?').unwrap().1);
+            let (state, nonce, redirect) = (pair(&query, "state").unwrap(), pair(&query, "nonce").unwrap(), pair(&query, "redirect_uri").unwrap());
+            let mut body = granted("fixture-access", "fixture-refresh");
+            body["scope"] = "openid".into();
+            body["id_token"] = id_token(&f.url, nonce).into();
+            f.answer_token(200, body);
+            paste.send(format!("{redirect}?code=fixture-code&state={state}&client_id={CLIENT}")).unwrap();
+        }
+    })
+    .unwrap_err();
+    let ErrorText::Notice(notice) = error else { panic!("expected a plan consent notice") };
+    assert_eq!((notice.title, notice.action), ("ChatGPT plan use is not enabled in Collab", Some(Action::SignInAgain)));
+    let kept = store.read().unwrap().unwrap();
+    assert!(kept.access_token.is_some());
+    assert_eq!(kept.scopes, ["openid"]);
+}
+
+#[test]
 fn with_no_browser_a_pasted_address_alone_signs_in() {
     let f = Fake::start();
     let dir = tempfile::tempdir().unwrap();
@@ -639,7 +789,7 @@ fn with_no_browser_a_pasted_address_of_another_attempt_is_refused() {
     })
     .unwrap_err();
     assert!(rejected);
-    assert_eq!(err, http::Error::Stopped.to_string());
+    assert_eq!(err.as_str(), "stopped");
     assert!(f.log.lock().unwrap().is_empty());
     // the host's ID alone is kept, for the next attempt
     let left = f.store(&dir).read().unwrap().unwrap();
@@ -767,7 +917,7 @@ fn stop_ends_a_wait_for_the_lock() {
     let (dir, mut s) = kept(&f, &signed(now() + 60));
     let _held = f.store(&dir).lock(&AtomicBool::new(false)).unwrap();
     let t = Instant::now();
-    assert_eq!(s.access(&AtomicBool::new(true)).unwrap_err(), Failure::Other(http::Error::Stopped.to_string()));
+    assert_eq!(s.access(&AtomicBool::new(true)).unwrap_err(), Failure::Other(http::Error::Stopped.to_string().into()));
     assert!(t.elapsed() < Duration::from_millis(500));
     assert!(f.log.lock().unwrap().is_empty());
 }
@@ -818,8 +968,8 @@ fn a_terminal_refresh_error_signs_out_and_a_passing_one_keeps_the_sign_in() {
         assert_eq!(on_disk.refresh_token.is_none(), ends, "{code}");
         // no sign-out of the person's: its members open the window
         assert!(on_disk.signed_out_at.is_none(), "{code}");
-        assert_eq!(err.contains("Run `collab login openai`"), ends, "{code}: {err}");
-        assert_eq!(err.contains("`collab logout openai --chatgpt`"), ends, "{code}: {err}");
+        assert_eq!(err.contains("Your saved sign-in no longer works"), ends, "{code}: {err}");
+        assert_eq!(err.contains("sign out of ChatGPT in Collab to use an API key"), ends, "{code}: {err}");
         assert_eq!(on_disk.client_id.as_deref(), Some(CLIENT), "the client is kept for the next sign-in");
         if ends {
             assert_eq!(Signed::at(f.store(&dir)).err(), Some(missing()));
@@ -834,7 +984,35 @@ fn refresh_does_not_show_an_unrecognized_error_code_or_account_fields() {
     let (_dir, mut login) = kept(&f, &signed(now() + 60));
     f.answer_token(400, json!({"error":"account_marker","error_description":"a@example.com at-1 rt-1"}));
     let err = login.access(&AtomicBool::new(false)).unwrap_err();
-    assert_eq!(err, Failure::Other("OpenAI: the token refresh failed (HTTP 400, an unnamed error); the sign-in is kept".into()));
+    assert_eq!(
+        err.to_string(),
+        "OpenAI could not renew your sign-in. Your sign-in is still saved. Try again in a moment. (sign-in, HTTP 400, unrecognized code)"
+    );
+}
+
+#[test]
+fn synthetic_refresh_refusals_say_why_and_keep_the_saved_sign_in() {
+    let f = Fake::start();
+    let retry = "OpenAI could not renew your sign-in. Your sign-in is still saved. Try again in a moment.";
+    for (id, status, body, text) in [
+        ("refresh-retry", 503, json!({"error":"temporarily_unavailable"}), format!("{retry} (sign-in, HTTP 503, temporarily_unavailable)")),
+        ("refresh-format", 200, json!({"access_token":22}), format!("{retry} (sign-in, HTTP 200, token_response_format)")),
+        (
+            "refresh-client",
+            401,
+            json!({"error":"invalid_client"}),
+            "OpenAI refused Collab's sign-in client. Your sign-in is still saved. Update Collab, then try again. (sign-in, HTTP 401, invalid_client)".into(),
+        ),
+    ] {
+        let (dir, mut login) = kept(&f, &signed(now() + 60));
+        let before = f.store(&dir).read().unwrap().unwrap();
+        f.answer_token(status, body);
+        let err = super::super::models::refresh_in(dir.path(), &f.url, &mut login, &AtomicBool::new(false)).unwrap_err();
+        assert_eq!(err.as_str(), text, "{id}");
+        assert!(matches!(err, ErrorText::Notice(notice) if notice.action == Some(Action::TryAgain)), "{id}");
+        assert_eq!(f.store(&dir).read().unwrap().unwrap(), before, "{id}");
+    }
+    assert_eq!(f.sent(TOKEN).len(), 3, "one exchange per failure");
 }
 
 #[test]
@@ -849,7 +1027,7 @@ fn logout_after_a_permanent_refresh_rejection_explicitly_allows_api_use() {
     drop(login);
     let choose = || credential_in(dir.path(), Signed::before_api_at(f.store(&dir)), || Ok("fake-api-key".into()));
     let Err(Failure::SignIn(err)) = choose() else { panic!("reloading the record must not switch to billed use") };
-    assert_eq!(ended_in_app(err), "OpenAI: the ChatGPT sign-in ended. Sign in again, or enter /logout openai --chatgpt to use an API key.");
+    assert_eq!(err.as_str(), "Your saved sign-in no longer works. Sign in with ChatGPT again, or sign out of ChatGPT in Collab to use an API key. (sign-in)");
     let store = f.store(&dir);
     assert!(store.read().unwrap().unwrap().refresh_token.is_none());
     assert_eq!(sign_out_at(&store, &stop, Duration::ZERO).unwrap(), "The ChatGPT sign-in had already ended. Signed out here.");
@@ -875,7 +1053,7 @@ fn a_refresh_the_network_cuts_keeps_the_sign_in() {
     store.write(&signed(now() + 60)).unwrap();
     let mut s = Signed::at(Store { dir: dir.path().to_owned(), issuer: store.issuer.clone() }).unwrap();
     let err = s.access(&AtomicBool::new(false)).unwrap_err();
-    assert!(matches!(&err, Failure::Other(message) if message.contains("the sign-in is kept")), "{err:?}");
+    assert!(matches!(&err, Failure::Other(message) if message.as_str().contains("Your sign-in is still saved")), "{err:?}");
     assert!(store.read().unwrap().unwrap().refresh_token.is_some());
 }
 
@@ -886,7 +1064,7 @@ fn without_the_plan_s_scope_the_sign_in_is_kept_but_sends_nothing() {
     rec.scopes.retain(|s| s != DIRECT);
     let (_dir, mut s) = kept(&f, &rec);
     let err = String::from(s.access(&AtomicBool::new(false)).unwrap_err());
-    assert!(err.contains("does not allow the plan's use"), "{err}");
+    assert!(err.contains("ChatGPT plan use is not enabled in Collab"), "{err}");
 }
 
 #[test]
@@ -913,7 +1091,7 @@ fn a_new_sign_in_without_the_plan_s_scope_keeps_none_of_the_old_one() {
     assert_eq!((on_disk.access_token.as_deref(), on_disk.scopes.len()), (Some("at-2"), 0));
     assert!(!listed.exists());
     let err = String::from(Signed::at(f.store(&dir)).unwrap().access(&AtomicBool::new(false)).unwrap_err());
-    assert!(err.contains("does not allow the plan's use"), "{err}");
+    assert!(err.contains("ChatGPT plan use is not enabled in Collab"), "{err}");
 }
 
 #[test]
@@ -924,7 +1102,7 @@ fn a_refresh_that_narrows_the_scope_returns_no_token() {
     g["scope"] = "openid offline_access".into();
     f.answer_token(200, g);
     let err = String::from(s.access(&AtomicBool::new(false)).unwrap_err());
-    assert!(err.contains("does not allow the plan's use"), "{err}");
+    assert!(err.contains("ChatGPT plan use is not enabled in Collab"), "{err}");
     assert_eq!(f.sent(TOKEN).len(), 1);
 }
 
@@ -969,7 +1147,7 @@ fn the_first_completed_registration_keeps_its_account_and_tokens() {
     let Err(err) = finish(&store, second, &b, &format!("code=C2&state={}&client_id=second-client", b.state), &stop) else {
         panic!("second sign-in overwrote first");
     };
-    assert_eq!(err, "Another sign-in finished first. collab kept that sign-in.");
+    assert_eq!(err.as_str(), "Another sign-in finished first. collab kept that sign-in.");
     assert!(store.read().unwrap().unwrap() == kept);
 }
 
@@ -1180,7 +1358,7 @@ fn a_sign_in_keeps_the_list_of_the_same_person_only() {
     f.store(&dir).write(&Record { access_token: Some("at-2".into()), refresh_token: Some("rt-2".into()), ..signed(now() + 3600) }).unwrap();
     let (url, go) = models_later(503);
     go.send(()).unwrap();
-    assert!(refresh_in(dir.path(), &url, &mut s, &AtomicBool::new(false)).unwrap_err().contains("HTTP 503"));
+    assert!(refresh_in(dir.path(), &url, &mut s, &AtomicBool::new(false)).unwrap_err().as_str().contains("HTTP 503"));
     assert_eq!(std::fs::read_to_string(&listed).unwrap(), "[]");
     f.store(&dir).write(&Record { subject: Some("user-2".into()), ..signed(now() + 3600) }).unwrap();
     assert!(!listed.exists());
@@ -1214,7 +1392,7 @@ fn a_models_list_outlived_by_its_sign_in_is_not_kept() {
             assert_eq!(got.unwrap().len(), 1);
             assert!(listed.exists());
         } else {
-            assert!(got.unwrap_err().contains("ended or changed"), "{end}");
+            assert!(got.unwrap_err().as_str().contains("ended or changed"), "{end}");
             assert!(!listed.exists(), "{end}");
         }
     }

@@ -19,6 +19,7 @@
 use std::ffi::OsString;
 use std::sync::atomic::AtomicBool;
 
+use crate::harness::notice::ErrorText;
 use crate::http;
 pub use crate::openai_accounting::Route;
 use crate::openai_accounting::Selection;
@@ -34,29 +35,29 @@ pub const NOT_SIGNED_IN: &str =
 /// Whether a failed token operation needs a new sign-in, rather than a retry.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Failure {
-    SignIn(String),
-    Other(String),
+    SignIn(ErrorText),
+    Other(ErrorText),
 }
 
 impl Failure {
     /// Why a member that failed so asks the user to sign in.
     pub fn need(&self) -> crate::runtime::member::sign_in::Need {
         use crate::runtime::member::sign_in::Need;
-        if matches!(self, Self::SignIn(m) if m == NOT_SIGNED_IN) { Need::Missing } else { Need::Ended }
+        if matches!(self, Self::SignIn(m) if m.as_str() == NOT_SIGNED_IN) { Need::Missing } else { Need::Ended }
     }
 }
 
 impl std::fmt::Display for Failure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::SignIn(message) | Self::Other(message) => f.write_str(message),
+            Self::SignIn(message) | Self::Other(message) => message.fmt(f),
         }
     }
 }
 
 impl From<String> for Failure {
     fn from(message: String) -> Self {
-        Self::Other(message)
+        Self::Other(message.into())
     }
 }
 
@@ -67,6 +68,12 @@ impl From<&str> for Failure {
 }
 
 impl From<Failure> for String {
+    fn from(failure: Failure) -> Self {
+        ErrorText::from(failure).into()
+    }
+}
+
+impl From<Failure> for ErrorText {
     fn from(failure: Failure) -> Self {
         match failure {
             Failure::SignIn(message) | Failure::Other(message) => message,
@@ -158,7 +165,7 @@ pub(super) fn credential_in(
         Err(std::env::VarError::NotUnicode(_)) => return Err("OPENAI_API_KEY is not valid text.".into()),
         Err(std::env::VarError::NotPresent) => (),
     }
-    let saved = Saved::read(home)?.ok_or_else(|| Failure::SignIn(NOT_SIGNED_IN.to_owned()))?;
+    let saved = Saved::read(home)?.ok_or_else(|| Failure::SignIn(NOT_SIGNED_IN.into()))?;
     Ok(Credential::Api { key: saved.key, models: saved.models, from_env: false })
 }
 
@@ -196,7 +203,7 @@ pub(crate) fn api_catalog() -> Option<Vec<String>> {
 /// URL_VAR for a test's fake service or the pilot's proxy; the signed-in
 /// login, or TOKEN_VAR for a fake service. That url is on this machine
 /// only, so the token goes nowhere else.
-pub fn login() -> Result<(String, Box<dyn Login>), String> {
+pub fn login() -> Result<(String, Box<dyn Login>), ErrorText> {
     let (url, login) = locate()?;
     Ok((url, login?))
 }
@@ -581,7 +588,7 @@ mod tests {
     fn a_test_never_reads_the_users_api_key() {
         const MARKER: &str = "fake-user-key-marker";
         if std::env::var_os("COLLAB_TEST_USER_KEY").is_some() {
-            assert!(matches!(credential(), Err(Failure::Other(m)) if m == "A test sets no collab home."));
+            assert!(matches!(credential(), Err(Failure::Other(m)) if m.as_str() == "A test sets no collab home."));
             assert!(api_catalog().is_none());
             assert!(super::super::api_key::configured().is_err());
             let home = tempfile::tempdir().unwrap();

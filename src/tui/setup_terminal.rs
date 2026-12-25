@@ -53,7 +53,7 @@ pub(crate) fn terminal_body(routes: &[Route], list: &List, checking: bool, step:
         }
         Step::SignIn(_) | Step::Endpoints(_) => {}
         Step::Loading(..) => lines.extend([Line::from("Checking models…").centered(), Line::from("Esc  Back").centered()]),
-        Step::Error(_, error) => lines.extend([error.clone().into(), Line::from("(R) Retry    Esc  Back").centered()]),
+        Step::Error(_, error) => lines.extend([error.as_str().to_owned().into(), Line::from("(R) Retry    Esc  Back").centered()]),
     }
     Brand { lines, lit: close_screen::Dissolve::ALL, stable_width: None }
 }

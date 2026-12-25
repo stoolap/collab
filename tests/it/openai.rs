@@ -269,13 +269,13 @@ fn an_openai_member_runs_with_the_hub_a_fake_service_and_a_restart() {
         std::env::set_var(renamed[1], "ignored-fake-token");
     }
     let not = collab::harness::openai::auth::login().err();
-    assert_eq!(not.as_deref(), Some(collab::harness::openai::auth::NOT_SIGNED_IN));
+    assert_eq!(not.as_ref().map(|error| error.as_str()), Some(collab::harness::openai::auth::NOT_SIGNED_IN));
     let chatgpt = Provider::Codex;
     assert!(chatgpt.signed_out() && chatgpt.ready() == Ok(false));
     // a local url with no token (the pilot's proxy) takes the login too
     unsafe { std::env::set_var("COLLAB_OPENAI_URL", &fake.url) };
     let not = collab::harness::openai::auth::login().err();
-    assert_eq!(not.as_deref(), Some(collab::harness::openai::auth::NOT_SIGNED_IN));
+    assert_eq!(not.as_ref().map(|error| error.as_str()), Some(collab::harness::openai::auth::NOT_SIGNED_IN));
     assert!(chatgpt.signed_out() && chatgpt.ready() == Ok(false));
     // a fake token whose requests go to the fake service: the screen
     // neither holds a message for a sign-in nor opens its window

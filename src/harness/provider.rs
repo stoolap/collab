@@ -25,6 +25,7 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
+use super::notice::ErrorText;
 use super::openai;
 use super::sign_in::{Model, PastedAddress, SignInEvent};
 pub use crate::openai_accounting::ApiLimits;
@@ -553,7 +554,7 @@ impl Provider {
 
     /// Read and keep the models for the current sign-in. The caller owns
     /// cancellation and starts this only after an explicit user action.
-    pub fn refresh_models(self, stop: &AtomicBool) -> Result<Arc<[Model]>, String> {
+    pub fn refresh_models(self, stop: &AtomicBool) -> Result<Arc<[Model]>, ErrorText> {
         match self {
             Self::Codex => {
                 let (url, mut login) = openai::auth::login()?;
@@ -564,7 +565,7 @@ impl Provider {
 
     /// Run off the UI thread. The UI owns the paste channel and sets stop
     /// when the user cancels. Open only the URL from `SignInEvent::Address`.
-    pub fn sign_in(self, paste: &Receiver<String>, stop: &AtomicBool, fetch_models: bool, show: impl FnMut(SignInEvent<'_>)) -> Result<String, String> {
+    pub fn sign_in(self, paste: &Receiver<String>, stop: &AtomicBool, fetch_models: bool, show: impl FnMut(SignInEvent<'_>)) -> Result<String, ErrorText> {
         match self {
             Self::Codex => openai::oauth::interactive(paste, stop, fetch_models, show),
         }

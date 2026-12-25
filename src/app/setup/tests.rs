@@ -435,7 +435,7 @@ fn drive(check: fn(&AtomicBool) -> Vec<Route>, actions: Vec<Action>) -> (Start, 
                 Step::Routes => format!("routes {:?} {:?}", list.chosen, list.note),
                 Step::Next(text) => text.clone(),
                 Step::SignIn(_) => "sign-in".to_owned(),
-                Step::Error(_, error) => error.clone(),
+                Step::Error(_, error) => error.as_str().to_owned(),
                 Step::Loading(..) | Step::Endpoints(_) | Step::External(..) => "other".to_owned(),
             });
             Ok(())
@@ -510,7 +510,7 @@ fn timed_out_sign_in_retries_sign_in_not_models() {
     // Only a successful poll returns a provider to the model loader.
     assert_eq!(frame.poll(&mut step), (true, None));
     let Step::Error(retry, message) = &step else { panic!("expected sign-in timeout") };
-    assert_eq!(message, "Sign-in timed out.");
+    assert_eq!(message.as_str(), "Sign-in timed out.");
     step = retry.start(false);
     assert!(matches!(step, Step::SignIn(_)));
     assert_eq!(frame.poll(&mut step), (true, None));

@@ -985,7 +985,7 @@ fn signing_in_with_an_api_key_does_not_resume_a_waiting_plan_request() {
     hub.openai_selection.lock().unwrap().test_api =
         Some(crate::openai_accounting::TestApi { url: "http://127.0.0.1:1/v1".into(), home: home.path().to_owned(), env: Some("test-api-key".into()) });
     reply.send(()).unwrap();
-    assert!(matches!(pending.access(&stop), Err(Failure::Other(message)) if message.contains("Send the request again")));
+    assert!(matches!(pending.access(&stop), Err(Failure::Other(message)) if message.as_str().contains("Send the request again")));
     assert_eq!(pending.route(), auth::Route::Plan);
     pending.prepare().unwrap();
     assert_eq!(pending.route(), auth::Route::Api);

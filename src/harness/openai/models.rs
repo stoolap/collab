@@ -26,6 +26,7 @@ use std::time::{Duration, SystemTime};
 use serde::{Deserialize, Serialize};
 
 use super::auth::{Login, Route};
+use crate::harness::notice::ErrorText;
 use crate::harness::{NoSpeed, Speed};
 use crate::http;
 use crate::openai_accounting::{Tier, pricing::multiplier};
@@ -216,14 +217,14 @@ fn parse(text: &str) -> Result<Vec<Model>, String> {
 
 /// Reads the list from the service at `url` with `login`'s token, once,
 /// and keeps it. A failure keeps the old list: no request is tried again.
-pub fn refresh(url: &str, login: &mut dyn Login, stop: &AtomicBool) -> Result<Arc<[Model]>, String> {
+pub fn refresh(url: &str, login: &mut dyn Login, stop: &AtomicBool) -> Result<Arc<[Model]>, ErrorText> {
     let home = crate::platform::paths::collab_home().map_err(|e| format!("OpenAI: no home for collab: {e}"))?;
     refresh_in(&home, url, login, stop)
 }
 
 /// `refresh`, the list kept in `home`: only while the sign-in it was read
 /// with stays (a sign-out meanwhile removes it, and it is not made again).
-pub(super) fn refresh_in(home: &Path, url: &str, login: &mut dyn Login, stop: &AtomicBool) -> Result<Arc<[Model]>, String> {
+pub(super) fn refresh_in(home: &Path, url: &str, login: &mut dyn Login, stop: &AtomicBool) -> Result<Arc<[Model]>, ErrorText> {
     let token = login.access(stop)?;
     let bearer = format!("Bearer {token}");
     let fail = |e: http::Error| format!("OpenAI: the models list: {e}");
@@ -240,10 +241,11 @@ pub(super) fn refresh_in(home: &Path, url: &str, login: &mut dyn Login, stop: &A
             403 => Some("The service denied access to the ChatGPT model list."),
             _ => None,
         });
-        return Err(match reason {
+        let text = match reason {
             Some(reason) => format!("Could not check models (HTTP {status}): {reason}"),
             None => format!("Could not check models (HTTP {status})."),
-        });
+        };
+        return Err(text.into());
     }
     let list: Arc<[Model]> = parse(&res.text(MAX).map_err(fail)?)?.into();
     // written whole or not at all
@@ -414,7 +416,7 @@ mod tests {
         // a refusal keeps the list before and is not tried again
         let (url, head) = serve(401, "{}".into());
         let why = refresh_in(home.path(), &url, &mut super::super::auth::Token("fake-token".into()), &stop).unwrap_err();
-        assert!(why.contains("HTTP 401"), "{why}");
+        assert!(why.as_str().contains("HTTP 401"), "{why}");
         head.recv().unwrap();
         assert_eq!(*kept_at(&home.path().join(FILE)), *list);
     }

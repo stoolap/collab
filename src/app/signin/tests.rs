@@ -44,6 +44,27 @@ fn attach(app: &mut App) -> (Arc<AtomicBool>, mpsc::Sender<Event>, mpsc::Receive
     (stop, send, returned)
 }
 
+pub(crate) fn assert_safe_refusal(error: ErrorText, code: &str, secrets: &[&str]) {
+    let mut app = App::offline(&["ann"]);
+    app.open_sign_in(Provider::Codex);
+    let (_, send, _) = attach(&mut app);
+    send.send(Event::Address("http://127.0.0.1:1455/authorize?state=fixture".into(), 1455)).unwrap();
+    send.send(Event::End(Err(error))).unwrap();
+    app.poll_sign_in();
+    let window = &mut app.sign_in.as_mut().unwrap().window;
+    let view = serde_json::to_string(&window.tern(&[], |_| ()).to_json()).unwrap();
+    assert!(window.act(Action::Copy).is_none());
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let frame = crate::tui::buffer_text(term.backend().buffer(), false).split_whitespace().collect::<Vec<_>>().join(" ");
+    for text in [&view, &frame] {
+        assert!(text.contains(code), "{text}");
+        for secret in secrets {
+            assert!(!text.contains(secret));
+        }
+    }
+}
+
 #[test]
 fn the_api_key_stays_in_the_sign_in_window_and_a_refusal_keeps_it_open() {
     let mut app = App::offline(&["ann"]);
@@ -154,7 +175,7 @@ fn the_api_key_reports_the_limit_and_does_not_submit_truncated_input() {
 
     window.key(KeyEvent::from(KeyCode::Char('x')));
     assert_eq!(window.input.len(), MAX_ADDRESS);
-    assert_eq!(window.failure.as_deref(), Some(API_TOO_LONG));
+    assert_eq!(window.failure.as_ref().map(ErrorText::as_str), Some(API_TOO_LONG));
     assert!(!window.can_save_key());
     window.act(Action::Submit);
     assert!(window.worker.is_none());
@@ -180,7 +201,7 @@ fn the_api_key_reports_the_limit_and_does_not_submit_truncated_input() {
     window.key(KeyEvent::from(KeyCode::Backspace));
     assert!(window.can_save_key());
     window.paste("x".repeat(MAX_ADDRESS + 1));
-    assert_eq!(window.failure.as_deref(), Some(API_TOO_LONG));
+    assert_eq!(window.failure.as_ref().map(ErrorText::as_str), Some(API_TOO_LONG));
     assert!(window.shown().is_none() && !window.can_save_key());
     window.key(KeyEvent::from(KeyCode::Char('x')));
     assert!(window.can_save_key());
@@ -305,17 +326,27 @@ fn the_tunnel_and_the_time_left_fit_in_80_by_24() {
 }
 
 #[test]
-fn a_long_refusal_shows_whole_with_what_to_do_in_80_by_24() {
+fn a_sign_in_refusal_shows_whole_with_what_to_do_in_80_by_24() {
     let (mut app, _replies) = waiting();
     let (_, send, _) = attach(&mut app);
-    let reason = format!("{}…", "r".repeat(159));
-    send.send(Event::End(Err(format!("the sign-in's code was refused (HTTP 400, invalid_grant: {reason}): press Enter to try again")))).unwrap();
+    use crate::harness::notice::{Action, Detail, Notice};
+    let error: ErrorText = Notice::new(
+        "The sign-in code was not accepted",
+        "Start a new sign-in and use the return address from that attempt.",
+        Detail { stage: "sign-in", status: Some(400), code: Some("invalid_grant") },
+        Some(Action::SignInAgain),
+    )
+    .into();
+    send.send(Event::End(Err(error.clone()))).unwrap();
     app.poll_sign_in();
+    let window = &mut app.sign_in.as_mut().unwrap().window;
+    let view = serde_json::to_string(&window.tern(&[], |_| ()).to_json()).unwrap();
+    assert!(view.contains(error.as_str()));
+    assert!(window.act(super::Action::Copy).is_none(), "a failed attempt no longer has a link to copy");
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
     term.draw(|f| app.draw(f)).unwrap();
     let frame = crate::tui::buffer_text(term.backend().buffer(), false);
-    // the reason's end and the step after it are on the screen
-    assert!(frame.contains("Use an API key") && frame.contains("r…)") && frame.contains("again"), "{frame}");
+    assert!(frame.contains("Use an API key") && frame.contains("Start a new sign-in") && frame.contains("invalid_grant)"), "{frame}");
 }
 
 #[test]

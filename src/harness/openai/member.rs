@@ -394,7 +394,7 @@ fn prompt(
 pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Result<Started> {
     let (url, login) = auth::effective(l.hub).map_err(io::Error::other)?;
     let login = match login {
-        Err(Failure::Other(error)) => return Err(io::Error::other(error)),
+        Err(Failure::Other(error)) => return Err(io::Error::other(String::from(error))),
         login => login,
     };
     let home = rollout::home().ok_or_else(|| io::Error::other("no home directory for codex's threads"))?;
