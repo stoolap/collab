@@ -179,7 +179,10 @@ pub(crate) fn page(app: &AppHandle, label: &str, site: Site, load: Sender<Loaded
     let (denied, origin, page) = (load.clone(), home.clone(), home);
     let (ui, own) = (app.clone(), label.to_owned());
     let blank = tabs::window::blank(&tabs::window::get(app)?);
-    let builder = WebviewBuilder::from_config(&config)
+    let builder = WebviewBuilder::from_config(&config);
+    #[cfg(target_os = "macos")]
+    let builder = builder.initialization_script(include_str!("../pages/address-link.js"));
+    let builder = builder
         .background_color(blank)
         .initialization_script_for_all_frames(transport::context_menu_script())
         .initialization_script(page_requests::SCRIPT)

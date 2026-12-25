@@ -15,7 +15,7 @@ desktop=$PWD
 sh tests/measure/check.sh
 cargo fmt --check
 cargo clippy -q --all-targets -- -D warnings
-node --test tests/window-theme.mjs tests/window-buttons.mjs tests/address-notice.mjs tests/page-requests.mjs tests/tab-tip.mjs tests/verify-update.mjs
+node --test tests/window-theme.mjs tests/window-buttons.mjs tests/address-notice.mjs tests/address-link.mjs tests/page-requests.mjs tests/tab-tip.mjs tests/verify-update.mjs
 case $(uname -s) in
     MINGW*|MSYS*) powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/windows-nsis-stage.ps1 ;;
 esac
