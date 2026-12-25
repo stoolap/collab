@@ -1711,6 +1711,8 @@ fn sdk_web_screen_corpus() {
     let i = app.entry("cedar", Some(0), Kind::Info, "Retry the report".into(), "The fake provider is busy".into());
     app.entries[i].topic = "failed".into();
     app.entries[i].code = Some(529);
+    let i = app.entry("cedar", Some(0), Kind::Info, "Retry the report".into(), "The fake provider closed the connection".into());
+    app.entries[i].topic = "failed".into();
     let i = app.entry("cedar", Some(0), Kind::Info, "The report is ready".into(), "1 tool call\nchanged report.txt".into());
     app.entries[i].topic = "receipt".into();
     let i = app.entry("cedar", Some(0), Kind::Info, "The saved report is ready to read.".into(), String::new());

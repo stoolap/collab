@@ -34,7 +34,7 @@
     "picker": ["actions","columns","current","empty","icon","items","key","noun","order","placeholder","preview","query","role","scope","scopes","search","selected","size","subtitle","title"],
     "progress": ["key","max","value"],
     "questions": ["answers","hint","items","key","step","submit","variant"],
-    "row": ["actions","align","chatPart","gap","justify","key","label","min","ref","role","shrink","state","status","t0","t1","target","title","tone","tool","wrap"],
+    "row": ["actions","align","chatPart","gap","grow","justify","key","label","min","ref","role","shrink","state","status","t0","t1","target","title","tone","tool","wrap"],
     "rule": ["chatPart","key","label","time"],
     "scroll": ["gap","grow","key","max","role","stick"],
     "section": ["actor","chatPart","collapsed","collapsible","head","key","live","role","took"],

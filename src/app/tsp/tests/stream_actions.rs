@@ -390,6 +390,8 @@ fn a_failed_turn_shows_its_status_and_copy_error_copies_the_row() {
     };
     let row = |app: &App, i: usize| app.node(i, false, false).to_json();
     let badges = |row: &Value| row["c"].as_array().unwrap().iter().filter(|c| c["k"] == "badge").map(|c| c["p"]["text"].clone()).collect::<Vec<_>>();
+    let keys = |v: &Value| v["c"].as_array().unwrap().iter().map(|c| c["p"]["key"].as_str().unwrap_or_default().to_owned()).collect::<Vec<_>>();
+    let owned = |k: &[&str]| k.iter().map(|k| k.to_string()).collect::<Vec<_>>();
     let copy = |app: &mut App, i: usize| {
         let fx = app.on_msg(Msg::Entry(app.entries[i].serial, EntryAction::CopyError));
         let text = app.surface.copied.as_ref().unwrap().1.clone();
@@ -412,7 +414,11 @@ fn a_failed_turn_shows_its_status_and_copy_error_copies_the_row() {
 
     // a later failure with no status: no badge, whatever its text says
     let second = fail(&mut app, None, "API Error: 529 Overloaded");
-    assert!(badges(&row(&app, second)).is_empty());
+    let r = row(&app, second);
+    assert!(badges(&r).is_empty());
+    // the icon stays beside who when a long why wraps the row
+    assert_eq!((keys(&r), keys(&r["c"][0])), (owned(&["line", "retry", "copy-error"]), owned(&["icon", "head"])), "{r}");
+    assert_ne!(r["c"][0]["p"]["wrap"], true, "{r}");
     assert_eq!(copy(&mut app, second), "@alice's turn failed: API Error: 529 Overloaded");
     // the first is retried now: its badge and Copy error stay
     assert_eq!(app.entries[first].topic, "retried");
@@ -424,8 +430,6 @@ fn a_failed_turn_shows_its_status_and_copy_error_copies_the_row() {
     // a phone: why takes the whole width under the badge, the buttons a
     // line of their own; a row with no badge keeps why beside who
     app.surface.cols = 48;
-    let keys = |v: &Value| v["c"].as_array().unwrap().iter().map(|c| c["p"]["key"].as_str().unwrap_or_default().to_owned()).collect::<Vec<_>>();
-    let owned = |k: &[&str]| k.iter().map(|k| k.to_string()).collect::<Vec<_>>();
     let r = row(&app, first);
     assert_eq!((r["k"].as_str(), keys(&r)), (Some("col"), owned(&["line", "head", "acts"])), "{r}");
     assert_eq!((keys(&r["c"][0]), keys(&r["c"][2])), (owned(&["icon", "who", "code"]), owned(&["retried", "copy-error"])));

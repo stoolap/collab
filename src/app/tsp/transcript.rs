@@ -863,6 +863,10 @@ impl App {
                 } else {
                     head.insert(0, who);
                     line = line.child(ui::text(head).key("head").prop("grow", 1));
+                    // the wide row wraps: a long why would go under the icon
+                    if !narrow {
+                        line = ui::row().gap(ui::Gap::Sm).prop("align", "start").child(line.key("line").prop("grow", 1));
+                    }
                 }
                 let retry = || ui::button("Retry").key("retry").on_click(Msg::Entry(e.serial, EntryAction::Retry));
                 let mut acts: Vec<Node<Msg>> = match e.topic.as_str() {
