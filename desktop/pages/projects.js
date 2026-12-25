@@ -89,10 +89,15 @@ function coded(text) {
 function showNotice(box, text, detail = "") {
   // A colon at the end leads to the detail, which has its own line.
   const [, happened = "", next = ""] = /^(.*?)(?:\. (.*)|\.|: )?$/s.exec(text) ?? [];
-  const title = node("b", "", text ? "" : detail), rest = node("span", "");
-  title.append(...coded(happened));
-  rest.append(...coded(next));
-  box.replaceChildren(...[title, rest, node("span", "notice-detail", text && detail)].filter(part => part.textContent));
+  drawNotice(box, text ? coded(happened) : [detail], coded(next), text && detail);
+}
+
+/** @param {HTMLElement} box @param {(Node | string)[]} happened @param {(Node | string)[]} next @param {string} detail */
+function drawNotice(box, happened, next, detail) {
+  const title = node("b", ""), rest = node("span", "");
+  title.append(...happened);
+  rest.append(...next);
+  box.replaceChildren(...[title, rest, node("span", "notice-detail", detail)].filter(part => part.textContent));
   box.hidden = false;
 }
 
@@ -483,7 +488,15 @@ const sshSteps = {
   secret: { title: () => `Sign in to ${ssh?.host}`, detail: "SSH asks this. Collab gives the answer to SSH and does not save it.", next: "Continue", focus: sshSecret },
   host_key: { title: () => `Trust ${ssh?.host}?`, detail: "SSH does not know this computer yet. Compare the fingerprint with one that you trust.", next: "Trust and connect", focus: sshCancel },
   confirm: { title: () => `SSH asks about ${ssh?.host}`, detail: "", next: "Allow", focus: sshCancel },
-  groups: { title: () => `Groups on ${ssh?.host}`, detail: "" },
+  groups: { title: () => `Groups on ${ssh?.host}`, detail: "", next: "Try again" },
+};
+/** What happened to the wanted group, and what to do. @type {Record<SshMissing["reason"], (name: string, host: string) => [string, string]>} */
+const missingTexts = {
+  not_running: (name, host) => [`${name} is not running on ${host}`, "Start it there, then try again."],
+  no_answer: (name, host) => [`${name} did not answer on ${host} in time`, "It is running. Wait a moment, then try again."],
+  no_room: (name, host) => [`${name} is not in the list from ${host}`, `Not all groups fit in the list. If ${name} runs there, stop a group that you do not need, then try again.`],
+  unknown: (name, host) => [`${name} is not in the list from ${host}`, "Check that it runs there, then try again."],
+  no_web: (name, host) => [`${name} cannot open in a window`, `Check it on ${host}, then try again.`],
 };
 
 /** @param {SshDialogStep} name */
@@ -557,12 +570,20 @@ function openGroup(id, folder) {
 }
 
 /** @param {SshGroups} result */
-function showGroups({ groups, more }) {
+function showGroups({ groups, more, missing }) {
   const items = groups.map(groupItem);
   element("ssh-groups").replaceChildren(...items);
   element("ssh-more").textContent = more ? `${more} more ${more === 1 ? "group is" : "groups are"} not in this list.` : "";
   showSsh("groups");
+  element("ssh-groups").hidden = !items.length;
+  sshNext.hidden = !missing;
   // The wanted group did not open, and Enter must not open another one: two groups can look the same.
+  if (missing && ssh) {
+    // The name can have any character, so it is only text here.
+    const [happened, next] = missingTexts[missing.reason](missing.name, ssh.host);
+    drawNotice(sshNotice, [happened], [next], missing.why ?? "");
+    return sshNext.focus();
+  }
   const first = ssh?.wanted ? undefined : items.map(item => item.querySelector("button")).find(Boolean);
   (first ?? sshCancel).focus();
 }
@@ -646,6 +667,7 @@ sshForm.addEventListener("submit", event => {
     connectSsh(host, failed?.wanted, failed?.again);
   } else if (step === "secret") answerSsh(sshSecret.value);
   else if (step === "host_key" || step === "confirm") answerSsh(true);
+  else if (step === "groups" && ssh) connectSsh(ssh.host, ssh.wanted, ssh.again);
 });
 window.addEventListener("focus", requestRefresh);
 cliHelp.addEventListener("click", () => {

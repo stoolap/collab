@@ -371,6 +371,27 @@ fn a_late_answer_of_the_wanted_group_is_in_the_list() {
     assert!(started.elapsed() < Duration::from_secs(3), "nobody waits for a group that does not run");
 }
 
+/// The desktop tells the person why the wanted group is not in the list.
+#[test]
+fn the_list_says_why_the_wanted_group_is_not_in_it() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = group(home.path(), "kite");
+    let answers = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let answer = answers.clone();
+    // Without an answer, it closes the connection at once.
+    serve(&paths, move |_| Some(if answer.load(std::sync::atomic::Ordering::Relaxed) { OPEN.into() } else { String::new() }));
+    let mut remote = Remote::start(home.path());
+    let id = remote.groups()["groups"][0]["id"].clone();
+    let mut list = || remote.ask(json!({ "v": 1, "do": "groups", "id": id }));
+    let here = list();
+    assert!(here["groups"][0]["id"] == id && here.get("missing").is_none(), "{here}");
+    answers.store(false, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(list(), json!({ "groups": [], "more": 0, "missing": "no_answer" }));
+    std::fs::remove_file(&paths.sock).unwrap();
+    assert_eq!(list(), json!({ "groups": [], "more": 0, "missing": "not_running" }));
+    assert_eq!(remote.groups(), json!({ "groups": [], "more": 0 }), "no group was wanted");
+}
+
 /// A connection reaches the picked group or nothing, whoever has its old port.
 #[test]
 fn a_port_that_is_no_longer_the_group_s_gets_no_byte_and_ends_the_connection() {

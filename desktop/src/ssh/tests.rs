@@ -307,6 +307,7 @@ const LATE: &str = "window.codes = []; addEventListener('collab-pair', event => 
 /// A group of the host. A test changes what it answers while it runs.
 pub(crate) struct Fake {
     pub(crate) root: PathBuf,
+    sock: PathBuf,
     state: Arc<Mutex<FakeState>>,
 }
 
@@ -329,6 +330,13 @@ pub(crate) struct FakeState {
 impl Fake {
     pub(crate) fn state(&self) -> MutexGuard<'_, FakeState> {
         lock(&self.state)
+    }
+
+    /// A stopped group has no socket. It is the same one when it runs again.
+    pub(crate) fn run(&self, runs: bool) {
+        let away = self.sock.with_extension("away");
+        let (from, to) = if runs { (&away, &self.sock) } else { (&self.sock, &away) };
+        fs::rename(from, to).unwrap();
     }
 }
 
@@ -472,7 +480,7 @@ impl Server {
                 });
             }
         });
-        Fake { root: paths.root, state }
+        Fake { root: paths.root, sock: paths.sock, state }
     }
 
     /// The folders in `/tmp` that this trial's ssh forwards to.
@@ -601,7 +609,8 @@ fn each_login_shell_reads_the_command() {
         let Some(server) = Server::start(shell, "") else { return };
         server.known();
         let hosts = server.hosts();
-        assert_eq!(connect(&hosts, "trial").unwrap_or_else(|failure| panic!("{shell}: {failure:?}")).groups(None), Err(Failure::NoGroup));
+        let groups = connect(&hosts, "trial").unwrap_or_else(|failure| panic!("{shell}: {failure:?}")).groups(None).unwrap();
+        assert!(groups.rows.is_empty(), "{shell}");
 
         // Without collab, and with one that does not know the command.
         let collab = server.trial.path("home/.local/bin/collab");

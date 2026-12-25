@@ -17,7 +17,7 @@ use tauri::{AppHandle, Manager, Url, Webview};
 
 use crate::address::saved::readable;
 use crate::projects::Projects;
-use crate::ssh::{Attempt, Code, Connection, Failure, Group, Groups, Host, Hosts, Prompt, is_id};
+use crate::ssh::{Attempt, Code, Connection, Failure, Group, Groups, Host, Hosts, Missing, Prompt, is_id};
 use crate::{address, tabs, transport, unsaved};
 
 pub(crate) mod saved;
@@ -64,7 +64,28 @@ impl Place {
     /// `name` is what the group's page calls its project. The host is always the saved one, whole and last.
     pub(crate) fn title(&self, name: Option<&str>) -> String {
         let folder = || plain(self.folder_name(), usize::MAX).replace('\n', " ");
-        format!("{} — {}", name.map_or_else(folder, str::to_owned), self.host)
+        format!("{}{}", name.map_or_else(folder, str::to_owned), self.title_end())
+    }
+
+    fn title_end(&self) -> String {
+        format!(" — {}", self.host)
+    }
+
+    /// Why this group cannot open, with the host's own words. None when it can, or when more than one has its text.
+    fn missing(&self, groups: &Groups) -> Option<(Reason, Option<String>)> {
+        if let Some(group) = self.find(&groups.rows) {
+            return (!group.web).then(|| (Reason::NoWeb, group.why.clone()));
+        }
+        if self.id.is_none() && groups.rows.iter().any(|group| group.folder == self.folder) {
+            return None;
+        }
+        let reason = match groups.missing {
+            Some(Missing::NotRunning) => Reason::NotRunning,
+            Some(Missing::NoAnswer) => Reason::NoAnswer,
+            None if groups.more > 0 => Reason::NoRoom,
+            None => Reason::Unknown,
+        };
+        Some((reason, None))
     }
 
     /// The folder's name, the host and the whole folder.
@@ -96,6 +117,30 @@ fn a_place_finds_its_own_group_and_never_one_with_the_same_text() {
     assert_eq!(old("/tmp/moss").find(&groups), Some(&groups[2]));
 }
 
+#[cfg(test)]
+#[test]
+fn a_place_that_cannot_open_has_its_reason() {
+    let group = |id: char, web: bool| Group {
+        id: id.to_string().repeat(16),
+        folder: "/tmp/kite".to_owned(),
+        web,
+        connected: false,
+        why: (!web).then(|| "No Web.".to_owned()),
+    };
+    let list = |rows: &[char], more, missing| Groups { rows: rows.iter().map(|id| group(*id, *id != 'n')).collect(), more, missing };
+    let place = |id: Option<char>| Place { host: "trial".to_owned(), folder: "/tmp/kite".to_owned(), id: id.map(|id| id.to_string().repeat(16)) };
+    let own = place(Some('a'));
+    assert_eq!(own.missing(&list(&['a', 'b'], 0, None)), None);
+    assert_eq!(own.missing(&list(&['b'], 0, Some(Missing::NotRunning))), Some((Reason::NotRunning, None)));
+    assert_eq!(own.missing(&list(&['b'], 1, Some(Missing::NoAnswer))), Some((Reason::NoAnswer, None)));
+    assert_eq!(own.missing(&list(&['b'], 1, None)), Some((Reason::NoRoom, None)));
+    assert_eq!(own.missing(&list(&[], 0, None)), Some((Reason::Unknown, None)));
+    assert_eq!(place(Some('n')).missing(&list(&['n'], 0, None)), Some((Reason::NoWeb, Some("No Web.".to_owned()))));
+    // Without an id: the person picks from two that look the same.
+    assert_eq!(place(None).missing(&list(&['a', 'b'], 0, None)), None);
+    assert_eq!(place(None).missing(&list(&[], 0, None)), Some((Reason::Unknown, None)));
+}
+
 /// What the start page shows next. A question has the text of ssh, which is only data there.
 #[derive(Clone, Serialize)]
 #[serde(tag = "step", rename_all = "snake_case")]
@@ -116,6 +161,7 @@ pub(crate) enum Step {
     Groups {
         groups: Vec<Row>,
         more: u64,
+        missing: Option<NotThere>,
     },
     /// The wanted group is there.
     Opening,
@@ -134,6 +180,28 @@ pub(crate) struct Row {
     web: bool,
     connected: bool,
     why: Option<String>,
+}
+
+/// The wanted group, which cannot open. The page has the words for each reason.
+#[derive(Clone, Serialize)]
+pub(crate) struct NotThere {
+    /// As in the title of its tab.
+    name: String,
+    reason: Reason,
+    /// The host's own words.
+    why: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Reason {
+    NotRunning,
+    NoAnswer,
+    /// The host's list is full.
+    NoRoom,
+    /// An older host does not say it.
+    Unknown,
+    NoWeb,
 }
 
 /// Has no `Debug`: it can be a password.
@@ -256,6 +324,16 @@ pub(crate) fn closed(app: &AppHandle, label: &str) {
 impl Inner {
     fn title(&self, label: &str, place: &Place) -> String {
         self.titles.get(label).cloned().unwrap_or_else(|| place.title(None))
+    }
+
+    /// The project's name in the title of its tab, or the folder's name when it has no tab.
+    fn name(&self, place: &Place) -> String {
+        let tab = self.windows.iter().find(|(_, shown)| shown.place == *place);
+        let mut name = tab.map_or_else(|| place.title(None), |(label, _)| self.title(label, place));
+        if let Some(name_only) = name.strip_suffix(&place.title_end()) {
+            name.truncate(name_only.len());
+        }
+        name
     }
 }
 
@@ -401,6 +479,9 @@ fn connect(
 ) -> Result<(), Option<(String, String)>> {
     let id = wanted.and_then(|place| place.id.as_deref());
     let (connection, groups) = sign_in(app, number, host, id, attempt, steps).map_err(|failure| failure.text(host.as_str()))?;
+    if groups.rows.is_empty() && wanted.is_none() {
+        return Err(Failure::NoGroup.text(host.as_str()));
+    }
     // After a lost connection the host can still count this app's own window.
     let group = wanted.and_then(|place| place.find(&groups.rows)).filter(|group| group.web && (again || !group.connected));
     if let Some(group) = group {
@@ -414,7 +495,11 @@ fn connect(
         connected: group.connected,
         why: group.why.clone(),
     });
-    let step = Step::Groups { groups: rows.collect(), more: groups.more };
+    let missing = wanted.and_then(|place| {
+        let (reason, why) = place.missing(&groups)?;
+        Some(NotThere { name: app.state::<Remote>().lock().name(place), reason, why })
+    });
+    let step = Step::Groups { groups: rows.collect(), more: groups.more, missing };
     if app.state::<Remote>().with(number, |dialog| dialog.connection = Some((connection, groups.rows))).is_some() {
         let _ = steps.send(step);
     }

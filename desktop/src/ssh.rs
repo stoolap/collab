@@ -32,7 +32,7 @@ mod wire;
 
 pub use failure::Failure;
 pub use host::Host;
-pub use wire::{Code, Group, Groups, is_id};
+pub use wire::{Code, Group, Groups, Missing, is_id};
 
 /// The host's login shell reads this, fish too: no backslash and no single
 /// quote inside. An SSH command's PATH often has no `~/.local/bin`, where
@@ -601,7 +601,7 @@ impl Connection {
         }
         let groups = Groups::read(&self.ask(request)?).ok_or(Failure::Answer)?;
         self.listed = groups.rows.iter().map(|group| group.id.clone()).collect();
-        if groups.rows.is_empty() { Err(Failure::NoGroup) } else { Ok(groups) }
+        Ok(groups)
     }
 
     /// A new pairing code of a listed group. It ends the group's older window.

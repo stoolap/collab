@@ -273,6 +273,23 @@ fn person_picks(start: &Webview, groups: usize) {
     page_shows(start, &marker("cancel"), &cancel);
 }
 
+/// The dialog says why the wanted group did not open, and Enter is `Try again`.
+#[track_caller]
+fn not_there(start: &Webview, groups: usize, notice: &[&str]) {
+    let shown = format!(
+        "document.getElementById('ssh-dialog').dataset.step === 'groups' && document.activeElement.id === 'ssh-next' && document.activeElement.textContent === 'Try again'
+            && document.querySelectorAll('#ssh-groups button').length === {groups} && document.getElementById('ssh-groups').hidden === ({groups} === 0)
+            && JSON.stringify([...document.getElementById('ssh-notice').children].map(part => part.textContent)) === JSON.stringify({})",
+        json!(notice)
+    );
+    page_shows(start, &marker("missing"), &shown);
+}
+
+/// What Enter does on the button that has the focus.
+fn enter(start: &Webview) {
+    start.eval("document.activeElement.click()").unwrap();
+}
+
 fn cancel(start: &Webview) {
     start.eval("document.getElementById('ssh-cancel').click()").unwrap();
     page_shows(start, &marker("cancelled"), CLOSED);
@@ -291,10 +308,15 @@ fn a_tab_and_a_saved_row_take_no_group_that_only_looks_the_same() {
         lost(&tab);
         press(&tab);
         let start = list(app);
-        person_picks(&start, 1);
+        // The tab's title has the page's name, not the folder's.
+        let notice = ["own cannot open in a window", "Check it on trial, then try again."];
+        not_there(&start, 1, &notice);
+        enter(&start);
+        step(&start, "busy");
+        not_there(&start, 1, &notice);
         cancel(&start);
         click_saved(&start);
-        person_picks(&start, 1);
+        not_there(&start, 1, &notice);
         assert_eq!(addresses(app).len(), 1);
 
         web(&own, true);
@@ -366,6 +388,38 @@ fn a_tab_that_an_error_took_from_the_queue_reconnects_later() {
 }
 
 #[test]
+fn a_stopped_group_is_named_and_try_again_opens_it() {
+    run_ssh("lifecycle::tests::reconnect_cases::a_stopped_group_is_named_and_try_again_opens_it", |app, _, server| {
+        let [kite, moss, reed] = three(server);
+        let tab = kite.open(app);
+        let (send, asked) = channel();
+        moss.fake.state().opened = Some(send);
+        server.kill_ssh();
+        lost(&tab);
+        kite.fake.run(false);
+        press(&tab);
+        let start = list(app);
+        let notice = ["kite is not running on trial", "Start it there, then try again."];
+        not_there(&start, 2, &notice);
+        screenshot(&start, "ssh-reconnect-not-running", "true");
+        // Also when nothing runs there.
+        moss.fake.run(false);
+        reed.fake.run(false);
+        enter(&start);
+        not_there(&start, 0, &notice);
+        screenshot(&start, "ssh-reconnect-none-running", "true");
+
+        [&moss, &reed, &kite].iter().for_each(|group| group.fake.run(true));
+        enter(&start);
+        let page = kite.connected(app);
+        until(|| page.is_front() && no_list(app));
+        assert!(asked.try_recv().is_err(), "another group was asked for a code");
+        assert_eq!(addresses(app).len(), 1);
+        app.exit(0);
+    });
+}
+
+#[test]
 fn a_reconnect_opens_no_other_group_when_its_own_is_not_there() {
     run_ssh("lifecycle::tests::reconnect_cases::a_reconnect_opens_no_other_group_when_its_own_is_not_there", |app, _, server| {
         let [kite, moss, _] = three(server);
@@ -375,7 +429,7 @@ fn a_reconnect_opens_no_other_group_when_its_own_is_not_there() {
         kite.fake.state().web = json!({ "web": false, "connected": false, "why": "This group runs in a terminal without Web." });
         press(&tabs[0]);
         let start = list(app);
-        person_picks(&start, 2);
+        not_there(&start, 2, &["kite cannot open in a window", "Check it on trial, then try again.", "This group runs in a terminal without Web."]);
         screenshot(&start, "ssh-reconnect-not-there", "true");
         assert_eq!(addresses(app).len(), 2);
         // The list waits for a choice, and Moss does not wait for the list.

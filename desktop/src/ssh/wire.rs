@@ -89,8 +89,18 @@ pub struct Group {
 #[derive(Debug, PartialEq, Eq)]
 pub struct Groups {
     pub rows: Vec<Group>,
-    /// How many groups are not in the list.
+    /// How many groups are not in the list, because it is full.
     pub more: u64,
+    /// Why the wanted group is not in the list. None too when the host does not say it, or says it in another way.
+    pub missing: Option<Missing>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Missing {
+    NotRunning,
+    /// It runs, but it did not answer in time.
+    NoAnswer,
 }
 
 impl Groups {
@@ -105,7 +115,11 @@ impl Groups {
                 why: if row["why"].is_null() { None } else { Some(plain(row["why"].as_str()?, TEXT_CHARS)) },
             })
         };
-        Some(Self { rows: rows.iter().map(row).collect::<Option<_>>()?, more: answer["more"].as_u64()? })
+        Some(Self {
+            rows: rows.iter().map(row).collect::<Option<_>>()?,
+            more: answer["more"].as_u64()?,
+            missing: Missing::deserialize(&answer["missing"]).ok(),
+        })
     }
 }
 
@@ -147,6 +161,13 @@ mod tests {
         }
         assert_eq!(Groups::read(&json!({ "groups": vec![row; GROUPS_MAX + 1], "more": 0 })), None);
         assert_eq!(Groups::read(&json!({ "groups": [] })), None);
+
+        let missing = |why: Value| Groups::read(&json!({ "groups": [], "more": 0, "missing": why })).unwrap().missing;
+        assert_eq!([missing(json!("not_running")), missing(json!("no_answer"))], [Some(Missing::NotRunning), Some(Missing::NoAnswer)]);
+        for other in [json!("<b>"), json!(null), json!(1), json!({ "not_running": 1 })] {
+            assert_eq!(missing(other.clone()), None, "{other}");
+        }
+        assert_eq!(groups.missing, None);
 
         assert_eq!(Code::read(&json!({ "code": "012345" })).unwrap().digits(), "012345");
         for code in [json!("12345"), json!("1234567"), json!("12345a"), json!("１２"), json!(123456), json!("12345\n")] {

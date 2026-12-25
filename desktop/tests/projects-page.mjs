@@ -321,6 +321,30 @@ test("Enter in the list opens no other group than the wanted one", async () => {
   assert.deepEqual(calls, []);
 });
 
+test("a wanted group that did not open has its reason, and Try again is for the same group", async () => {
+  const { document, step, group, attempt, calls } = await sshPage();
+  const box = document.getElementById("ssh-notice"), next = document.getElementById("ssh-next");
+  // The name comes from another machine: it is no code and no sentence of the app.
+  const name = "a. `b` <i>";
+  for (const [reason, why, happened, advice] of [
+    ["not_running", null, "is not running on trial", "Start it there, then try again."],
+    ["no_answer", null, "did not answer on trial in time", "It is running. Wait a moment, then try again."],
+    ["no_room", null, "is not in the list from trial", `Not all groups fit in the list. If ${name} runs there, stop a group that you do not need, then try again.`],
+    ["unknown", null, "is not in the list from trial", "Check that it runs there, then try again."],
+    ["no_web", "No `Web`. Stop.", "cannot open in a window", "Check it on trial, then try again."],
+  ]) {
+    step({ step: "groups", groups: [group("kite")], more: 0, missing: { name, reason, why } });
+    assert.deepEqual(Array.from(box.children, part => part.textContent), [`${name} ${happened}`, advice, why].filter(Boolean));
+    assert.deepEqual([box.hidden, box.querySelector("code, i"), next.hidden, next.textContent], [false, null, false, "Try again"]);
+    assert.equal(document.activeElement, next);
+    next.click();
+    assert.deepEqual(await attempt(), { host: "trial", wanted: MOSS, again: true });
+  }
+  step({ step: "groups", groups: [group("kite")], more: 0, missing: null });
+  assert.deepEqual([box.hidden, next.hidden, document.activeElement.id], [true, true, "ssh-cancel"]);
+  assert.deepEqual(calls, []);
+});
+
 const trialProjects = count => Array.from({ length: count }, (_, i) => {
   const state = i === 7 ? "running" : i === 6 ? "missing" : "stopped";
   return { id: `${i}`, name: `Trial ${i + 1}`, path: `/trial/${i + 1}`, state, status: state };

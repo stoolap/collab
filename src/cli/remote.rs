@@ -152,12 +152,14 @@ impl Remote {
     }
 
     /// Reads only: it gives no code and starts no server. `wanted` is an id of an earlier list, or empty.
+    /// `missing` in the answer says why that group is not in it.
     fn groups(&mut self, wanted: &str) -> io::Result<Value> {
         let mut running: Vec<_> = paths::groups(&paths::collab_home()?)?.into_iter().filter_map(|(root, data)| running(&root, &data)).collect();
         let is_wanted = |paths: &Paths| id(paths) == wanted;
         running.sort_unstable_by(|a, b| is_wanted(b).cmp(&is_wanted(a)).then_with(|| a.root.cmp(&b.root)));
         let mut more = running.len().saturating_sub(GROUPS_MAX);
         running.truncate(GROUPS_MAX);
+        let named = !wanted.is_empty();
         let wanted = running.first().is_some_and(is_wanted);
 
         let started = Instant::now();
@@ -189,8 +191,15 @@ impl Remote {
 
         self.listed.clear();
         let mut rows = Vec::new();
-        // the line without its groups, with the most digits `more` can have, and its end
-        let mut bytes = json!({ "groups": [], "more": more + running.len() }).to_string().len() + 1;
+        // the line without its groups, with the most digits `more` can have
+        let mut list = json!({ "groups": [], "more": more + running.len() });
+        if named && !wanted {
+            list["missing"] = "not_running".into();
+        } else if wanted && answers[0].is_none() {
+            list["missing"] = "no_answer".into();
+        }
+        // and its end
+        let mut bytes = list.to_string().len() + 1;
         for (paths, state) in running.into_iter().zip(answers) {
             let Some(WebState { web, connected, why, .. }) = state else { continue };
             let id = id(&paths);
@@ -204,7 +213,8 @@ impl Remote {
             rows.push(row);
             self.listed.push((id, paths));
         }
-        Ok(json!({ "groups": rows, "more": more }))
+        (list["groups"], list["more"]) = (rows.into(), more.into());
+        Ok(list)
     }
 
     /// Again for the same group, it gives a new code. A connection never
