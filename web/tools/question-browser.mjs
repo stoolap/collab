@@ -80,7 +80,7 @@ export async function verifyQuestionCard({ corpus, evaluate, send, shots, captur
       })()`);
       assert.deepEqual([got.head, got.avatar, got.progress, got.status, got.tone, got.lastRow],
         ["@alice", 20, kind === "second" ? "2 of 2" : null, "Needs your answer", "blue", "Other…"], label);
-      assert.equal(got.disabled, ["single", "second"].includes(kind) ? "true" : null, label);
+      assert.equal(got.disabled, null, label);
       assert.equal(got.secondLine, width === 390, label);
       assert.equal(got.multi, ["multi", "second"].includes(kind), label);
       assert.equal(got.editor, kind === "other" ? "q-choices" : null, label);
@@ -113,6 +113,36 @@ export async function verifyQuestionCard({ corpus, evaluate, send, shots, captur
       }
     }
     console.log("Chromium: the blue Ask band, inline Other, focus, Enter, contrast and narrow wrapping passed in both themes");
+    for (const [width, height] of [[1000, 700], [390, 844]]) for (const dark of [false, true]) {
+      const label = `decision-ask-error-${width}-${dark ? "dark" : "light"}`;
+      await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+      // The recording holds the page's event and collab's answer to it. Press the button, compare the event, then show the answer.
+      const records = corpusScene(corpus, "browser-question-error");
+      const pressed = records.findIndex(record => record.dir === "in" && record.verb === "e");
+      assert.notEqual(pressed, -1, `${label}: the recording has the press`);
+      const answer = records.slice(pressed + 1).filter(record => record.dir === "out");
+      await evaluate(`window.drawRecording(${JSON.stringify(records.slice(0, pressed))}, null, ${dark}, true)`);
+      const { sent, ...point } = await evaluate(`(() => {
+        const r = ${card}.querySelector('.cb-decision-band [data-variant="primary"]').getBoundingClientRect();
+        return { sent: window.recordingSent.length, x: r.x + r.width / 2, y: r.y + r.height / 2 };
+      })()`);
+      for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, ...point, button: "left", clickCount: 1 });
+      assert.deepEqual(await evaluate(`window.recordingSent.slice(${sent}).filter(m => m.body.ev === 'action').map(m => m.body)`), [records[pressed].body], label);
+      await evaluate(`(async () => {
+        for (const record of ${JSON.stringify(answer)}) window.recording.accept(record);
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      })()`);
+      await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 0, y: 0 });
+      const got = await evaluate(`(() => {
+        const card = ${card}, body = card.querySelector('.cb-decision-body'), error = card.querySelector('[role="alert"]'), at = ${seen};
+        const { low } = (${visibleContrast})(${root}, '[data-role="collab.view.ask"] [role="alert"] *');
+        return { text: error?.textContent, error: at(card, error), send: at(card, card.querySelector('.cb-decision-band [data-variant="primary"]')),
+          prompt: at(card, card.querySelector('.q-prompt')), scrolls: body.scrollHeight > body.clientHeight, top: body.scrollTop, low };
+      })()`);
+      if (shots) await capture(label);
+      assert.deepEqual(got, { text: "Answer each question before you send.", error: "whole", send: "whole", prompt: "whole", scrolls: true, top: 0, low: [] }, label);
+    }
+    console.log("Chromium: the Ask card shows a failed send's error whole without a scroll, at 1000 and 390 pixels in both themes");
   }
   for (const [width, height] of [[1100, 760], [768, 760], [360, 640]]) for (const [name, items, step] of [["one"], ["many", many, 2]]) {
     for (const dark of [false, true]) {

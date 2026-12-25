@@ -169,6 +169,8 @@
 }
 .cb-decision-body { overflow: auto; min-height: 0; max-height: var(--theme-decision-body-cap); padding: var(--theme-space-10) var(--theme-space-14) var(--theme-space-12); }
 .cb-decision-body:empty { display: none; }
+/* The body scrolls. The error stays in view between it and the actions. */
+.cb-decision-error { flex: none; padding: var(--theme-space-8) var(--theme-space-14); border-block-start: 1px solid var(--theme-line); overflow-wrap: anywhere; }
 .cb-decision-literal {
   white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; padding: var(--theme-space-8) var(--theme-space-10);
   border-radius: var(--theme-decision-button-radius); background: var(--theme-inline-code-fill);

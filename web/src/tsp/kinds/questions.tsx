@@ -26,11 +26,12 @@ function AskCard(view: NodeView) {
     if (Array.isArray(items) && items.length > 1) return `${stepOf(n?.props.step, items.length) + 1} of ${items.length}`;
   });
   const other = body?.find(id => id === `${node.id}.body.other`);
+  const error = body?.find(id => id === `${node.id}.body.error`);
   const foot = node.children.find(id => id === `${node.id}.foot`);
   return <DecisionCard view={view} member={member} request="asks you" more={more} status="Needs your answer" tone="blue"
-    actionHost={setActions} actions={foot && child(foot)}>
+    error={error && child(error)} actionHost={setActions} actions={foot && child(foot)}>
     <questionDecision.Provider value={{ actions, other }}>
-      {body?.map(id => id !== other && child(id))}
+      {body?.map(id => id !== other && id !== error && child(id))}
     </questionDecision.Provider>
   </DecisionCard>;
 }
@@ -174,7 +175,8 @@ export function Questions(view: NodeView) {
     setLocal({ ...state, edits, step: stepOf(step + (act === "back" ? -1 : 1), items.length) });
     emit({ ev: "action", act, item: current.id });
   });
-  const submit = () => footButton("submit", text(p.submit) || "Submit", valid, true, () => {
+  // The program answers an incomplete send with an error on the decision card, so its button is never off there.
+  const submit = () => footButton("submit", text(p.submit) || "Submit", valid || decision !== null, true, () => {
     if (!canAct()) return;
     const values = { ...sent, ...Object.fromEntries(state.edits) };
     emit({ ev: "action", act: "submit", value: values });

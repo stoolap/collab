@@ -69,7 +69,7 @@ function projectsWeights(evaluate) {
 export async function verifyDisabledHover({ corpus, evaluate, send, shots, capture }) {
   if (!corpus) return;
   const cases = [
-    ["send-answers", "browser-question-single", '.cb-decision-actions button[data-variant="primary"]'],
+    ["next-question", "browser-question-first",'.cb-decision-actions button[data-variant="primary"]'],
     ["vote", null, '[data-id="dock.ballot.foot.vote1"]'],
     ["question-choice", "browser-question-other", ".q-choice:disabled"],
     ["modal-save-key", "sign-in-form", '[data-id="layer.sign-in.body.submit"]'],

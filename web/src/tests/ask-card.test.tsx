@@ -26,8 +26,8 @@ function ask(step = 0, total = 1) {
   return { ...f, id, view: within(f.node(card)), band: within(f.node(card).querySelector(".cb-decision-band") as HTMLElement) };
 }
 
-test("Ask takes its author from the avatar and sends only a valid single answer", async () => {
-  const { node, id, view, band, sent } = ask();
+test("Ask takes its author from the avatar, and a send with no answer shows collab's error above the actions", async () => {
+  const { node, id, view, band, frame, sent } = ask();
   const user = userEvent.setup();
   const send = band.getByRole("button", { name: "Send answers" });
   const from = sent.length;
@@ -36,13 +36,19 @@ test("Ask takes its author from the avatar and sends only a valid single answer"
   expect(view.getByText("Needs your answer")).toBeTruthy();
   expect(view.getByText("Easy to inspect")).toBeTruthy();
   expect(view.queryByText("Skip")).toBeNull();
-  expect(send.getAttribute("aria-disabled")).toBe("true");
-  await user.click(send);
-  expect(sent).toHaveLength(from);
-  await user.click(view.getByRole("radio", { name: /Disk/ }));
   expect(send.hasAttribute("aria-disabled")).toBe(false);
   await user.click(send);
+  frame(3, [["add", `${body}.error`, body, null, { id: `${body}.error`, k: "text", p: { text: "Answer each question before you send." } }]]);
+  const alert = view.getByRole("alert");
+  expect(alert.textContent).toBe("Answer each question before you send.");
+  expect(alert.previousElementSibling?.className).toBe("cb-decision-body");
+  expect(alert.nextElementSibling?.className).toBe("cb-decision-band");
+  await user.click(view.getByRole("radio", { name: /Disk/ }));
+  frame(4, [["del", `${body}.error`]]);
+  expect(view.queryByRole("alert")).toBeNull();
+  await user.click(send);
   expect(sent.slice(from)).toEqual([
+    { verb: "e", body: { sf: "s1", ev: "action", id, act: "submit", value: {} } },
     { verb: "e", body: { sf: "s1", ev: "change", id, item: "0", value: "0" } },
     { verb: "e", body: { sf: "s1", ev: "action", id, act: "submit", value: { "0": "0" } } },
   ]);
@@ -65,7 +71,6 @@ test("Other opens in place and leaves Save and Cancel on their existing routes",
   const other = view.getByRole("radio", { name: "Other…" });
   await user.click(other);
   expect(sent.at(-1)).toEqual({ verb: "e", body: { sf: "s1", ev: "change", id, item: "0", value: "other" } });
-  expect(band.getByRole("button", { name: "Send answers" }).getAttribute("aria-disabled")).toBe("true");
   frame(3, [
     ["add", `${body}.other`, body, null, { id: `${body}.other`, k: "editor", p: { placeholder: "Write your own answer" } }],
     ["del", `${foot}.dismiss`],

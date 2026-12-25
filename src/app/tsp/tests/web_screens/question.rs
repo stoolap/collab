@@ -10,6 +10,7 @@ pub(super) fn scene(kind: &str) -> App {
     let pending = &mut app.questions[0];
     let id = pending.id;
     match kind {
+        "first" => {}
         "single" => pending.questions.truncate(1),
         "multi" => {
             pending.questions.remove(0);
@@ -24,9 +25,74 @@ pub(super) fn scene(kind: &str) -> App {
             app.on_msg(Msg::Question(id, 0, Action::Toggle(0)));
             app.on_msg(Msg::Question(id, 0, Action::Go(1)));
         }
+        // one question whose list is longer than the card, as collab stores it
+        "long" => {
+            app.on_msg(Msg::Question(id, 0, Action::Close));
+            let questions =
+                serde_json::from_value::<Vec<_>>(json!([{"header": "Storage", "question": "Where should the build write its results?", "options": [
+                    {"label": "Text files", "description": "Easy to inspect and compare. Each run writes one file beside the source it measured."},
+                    {"label": "Database", "description": "Keep structured results for later analysis. Each run adds rows to one table."},
+                    {"label": "Standard output", "description": "Print the results and store nothing. The caller can save them."},
+                    {"label": "Report page", "description": "Write one page with a chart for each result. It opens in a browser."},
+                ]}]))
+                .unwrap();
+            app.hub.open_question("alice", &questions, || false).unwrap();
+            app.refresh_questions();
+        }
         _ => unreachable!(),
     }
     app
+}
+
+/// Draws the card, then takes the page's own events one by one: the frame
+/// after each one is collab's answer to it.
+fn record_events(path: &Path, app: &mut App, events: &[Value]) -> String {
+    app.tern = true;
+    app.surface.browser = true;
+    app.paths.data = "demo/.collab".into();
+    let terminal = peer();
+    let input = terminal.0.clone();
+    let mut session = session(path, terminal);
+    let surface = session.open(SurfaceOptions::inline()).unwrap();
+    session.stylesheet(surface, "collab", Some(SHEET)).unwrap();
+    session.render(surface, app.view()).unwrap();
+    for event in events {
+        input.borrow_mut().input.push_back(format!("\x1b_tsp;e;{event}\x1b\\").into_bytes());
+        let Some(Input::Msg(msg, _)) = session.next(Some(Duration::from_millis(30))).unwrap() else { panic!("no route for {event}") };
+        app.on_msg(msg);
+        session.render(surface, app.view()).unwrap();
+    }
+    session.close_surface(surface, false).unwrap();
+    session.close().unwrap();
+    normalized(path)
+}
+
+fn send_with_no_answer() -> Value {
+    json!({"ev":"action", "sf":"s1", "id":"dock.question.body.options0", "act":"submit", "value":{}})
+}
+
+/// The Web page presses `Send answers` with no answer.
+pub(super) fn record_error(path: &Path) -> String {
+    record_events(path, &mut scene("long"), &[send_with_no_answer()])
+}
+
+#[test]
+fn a_web_send_with_no_answer_is_refused_with_one_error_until_an_answer_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = scene("long");
+    let id = app.questions[0].id;
+    record_events(&dir.path().join("twice.jsonl"), &mut app, &[send_with_no_answer(), send_with_no_answer()]);
+    let card = |app: &App| app.question_card().unwrap().to_json().to_string();
+    assert_eq!(card(&app).matches("Answer each question before you send.").count(), 1);
+    // the question stays open and has no answer
+    assert_eq!(app.questions[0].id, id);
+    assert!(app.hub.read(|store| store.pending_question(id)).unwrap().is_some());
+    let change = json!({"ev":"change", "sf":"s1", "id":"dock.question.body.options0", "item":"0", "value":"0"});
+    record_events(&dir.path().join("change.jsonl"), &mut app, &[change]);
+    assert!(!card(&app).contains("Answer each question before you send."));
+    // only the missing answer stopped it
+    record_events(&dir.path().join("answered.jsonl"), &mut app, &[send_with_no_answer()]);
+    assert!(app.questions.is_empty() && app.hub.read(|store| store.pending_question(id)).unwrap().is_none());
 }
 
 #[test]

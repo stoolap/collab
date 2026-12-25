@@ -1586,12 +1586,14 @@ fn sdk_web_screen_corpus() {
         app.surface.browser = true;
         save(name, record_as(&temp.path().join(name), &mut app, SurfaceOptions::inline()), "\"permission\":");
     }
-    for kind in ["single", "multi", "other", "second"] {
+    for kind in ["first", "single", "multi", "other", "second"] {
         let name = format!("browser-question-{kind}");
         let mut app = question::scene(kind);
         app.surface.browser = true;
         save(&name, record_as(&temp.path().join(&name), &mut app, SurfaceOptions::inline()), "dock.question");
     }
+    let name = "browser-question-error";
+    save(name, question::record_error(&temp.path().join(name)), "Answer each question before you send.");
     for state in ["working", "waiting", "idle"] {
         for (width, cols) in [(1440, 144), (390, 48)] {
             let name = format!("browser-member-sheet-{state}-{width}");
