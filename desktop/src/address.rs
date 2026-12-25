@@ -6,6 +6,7 @@ use std::sync::mpsc::{Sender, channel};
 use std::thread;
 use std::time::Duration;
 
+use collab::harness::sign_in::DesktopReturn;
 use collab::platform::paths::collab_home;
 use collab::text::plain;
 use tauri::webview::{NewWindowResponse, PageLoadEvent, WebviewBuilder};
@@ -14,6 +15,7 @@ use tauri::{AppHandle, Manager, Url, Webview, WebviewUrl};
 use crate::notices::{self, Notifications};
 use crate::projects::Projects;
 use crate::remote::{self, Place};
+use crate::ssh::Hosts;
 use crate::{files, page_requests, tabs, transport};
 
 pub(crate) mod saved;
@@ -165,6 +167,33 @@ fn address_title(host: &str, title: &str) -> String {
     page_name(title).map_or_else(|| host.to_owned(), |project| format!("{project} — {host}"))
 }
 
+/// The log line for a link that did not open. The system's error can repeat the
+/// link, and a query or a fragment can hold a secret, as a sign-in's state.
+fn not_opened(url: &Url, error: &str) -> String {
+    if url.query().is_some() || url.fragment().is_some() {
+        return "Could not open a link from a Collab address in the browser.".into();
+    }
+    format!("Could not open a link from a Collab address: {error}")
+}
+
+/// Open a page's link in the person's browser. `forward` is the port of an SSH
+/// tab's group: its ChatGPT sign-in returns to this computer, so the app first
+/// listens for that.
+fn open_link(app: &AppHandle, forward: Option<u16>, url: Url) {
+    let browse = move |url: &Url| {
+        if let Err(error) = files::browse(url.as_str()) {
+            eprintln!("{}", not_opened(url, &error));
+        }
+    };
+    let Some(port) = forward.filter(|_| DesktopReturn::takes(url.as_str())) else { return browse(&url) };
+    let app = app.clone();
+    // The group's answer can take a moment, and the app must not wait for it.
+    thread::spawn(move || {
+        app.state::<Hosts>().sign_in_return.listen(url.as_str(), port);
+        let _ = app.run_on_main_thread(move || browse(&url));
+    });
+}
+
 pub(crate) fn page(app: &AppHandle, label: &str, site: Site, load: Sender<Loaded>) -> tauri::Result<Webview> {
     let Site { home, name, ssh, rule } = site;
     let host = match (home.host_str(), home.port_or_known_default()) {
@@ -175,6 +204,7 @@ pub(crate) fn page(app: &AppHandle, label: &str, site: Site, load: Sender<Loaded
     config.label = label.to_owned();
     config.url = WebviewUrl::External(home.clone());
     let first_title = ssh.as_ref().map_or_else(|| host.clone(), |place| place.title(None));
+    let (opener, forward) = (app.clone(), ssh.as_ref().and_then(|_| home.port()));
     let title_home = home.clone();
     let (denied, origin, page) = (load.clone(), home.clone(), home);
     let (ui, own) = (app.clone(), label.to_owned());
@@ -211,10 +241,8 @@ pub(crate) fn page(app: &AppHandle, label: &str, site: Site, load: Sender<Loaded
             }
             stays
         })
-        .on_new_window(|url, _| {
-            if let Err(error) = files::browse(url.as_str()) {
-                eprintln!("Could not open a link from a Collab address: {error}");
-            }
+        .on_new_window(move |url, _| {
+            open_link(&opener, forward, url);
             NewWindowResponse::Deny
         })
         .on_download(|_, _| false)
@@ -247,7 +275,18 @@ pub(crate) fn page(app: &AppHandle, label: &str, site: Site, load: Sender<Loaded
 
 #[cfg(test)]
 mod tests {
-    use super::address_title;
+    use tauri::Url;
+
+    use super::{address_title, not_opened};
+
+    #[test]
+    fn a_link_that_does_not_open_puts_no_state_in_the_log() {
+        let error = |link: &str| not_opened(&Url::parse(link).unwrap(), &format!("no program for {link}"));
+        for link in ["https://auth.openai.com/api/accounts/authorize?state=SECRET", "https://example.invalid/#state=SECRET"] {
+            assert_eq!(error(link), "Could not open a link from a Collab address in the browser.");
+        }
+        assert!(error("https://example.invalid/page").ends_with(": no program for https://example.invalid/page"));
+    }
 
     #[test]
     fn an_address_shows_only_the_project_and_host() {

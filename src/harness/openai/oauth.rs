@@ -35,6 +35,7 @@ use crate::harness::notice::{Action, Detail, ErrorText, Notice, UNKNOWN_CODE};
 use crate::harness::sign_in::{AUTHORIZE, BadAddress, CALLBACK, PastedAddress, SignInEvent};
 use crate::platform::browser::opener;
 
+use self::returns::Waiting;
 use super::auth::{Failure, Login, NOT_SIGNED_IN, local};
 use crate::http;
 use crate::platform::paths::make_dir;
@@ -495,12 +496,17 @@ fn wait(
     paste: &mpsc::Receiver<String>,
     until: Instant,
     stop: &AtomicBool,
-    a: &Attempt,
-    mut invalid: impl FnMut(BadAddress) -> Result<(), String>,
+    a: &Waiting,
+    mut show: impl FnMut(SignInEvent<'_>) -> Result<(), String>,
 ) -> Result<String, String> {
     l.set_nonblocking(true).map_err(|e| e.to_string())?;
     let port = l.local_addr().map_err(|e| e.to_string())?.port();
+    let mut desktop = false;
     loop {
+        if a.desktop_listens() != desktop {
+            desktop = !desktop;
+            show(SignInEvent::DesktopListens(desktop))?;
+        }
         if stop.load(Ordering::Relaxed) {
             return Err(http::Error::Stopped.to_string());
         }
@@ -511,7 +517,7 @@ fn wait(
             Ok((s, _)) => match answer(s, until, stop, &a.state) {
                 Some(Ok(q)) => return Ok(q),
                 // the browser came back with another attempt's state
-                Some(Err(())) => invalid(BadAddress::Attempt)?,
+                Some(Err(())) => show(SignInEvent::InvalidAddress(BadAddress::Attempt))?,
                 None => {}
             },
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
@@ -520,7 +526,7 @@ fn wait(
         if let Ok(line) = paste.try_recv() {
             match pasted_query(&line, port, &a.state) {
                 Ok(query) => return Ok(query.to_owned()),
-                Err(why) => invalid(why)?,
+                Err(why) => show(SignInEvent::InvalidAddress(why))?,
             }
         }
         std::thread::sleep(TICK);
@@ -610,14 +616,14 @@ p { margin: 0; }
 
 /// Read only the first line. A slow browser cannot block cancellation or
 /// hold the listener beyond the attempt's deadline.
-fn answer(mut s: TcpStream, until: Instant, stop: &AtomicBool, state: &str) -> Option<Result<String, ()>> {
+fn first_line(s: &mut TcpStream, until: Instant, stop: &AtomicBool) -> Option<String> {
     s.set_nonblocking(false).ok()?;
     s.set_read_timeout(Some(TICK)).ok()?;
     s.set_write_timeout(Some(TICK)).ok()?;
     let mut bytes = [0; 8 << 10];
     let mut used = 0;
     let until = until.min(Instant::now() + Duration::from_secs(2));
-    let line = loop {
+    loop {
         if used == bytes.len() || stop.load(Ordering::Relaxed) || Instant::now() >= until {
             return None;
         }
@@ -625,29 +631,41 @@ fn answer(mut s: TcpStream, until: Instant, stop: &AtomicBool, state: &str) -> O
             Ok(0) => return None,
             Ok(n) => {
                 if let Some(end) = bytes[used..used + n].iter().position(|b| *b == b'\n') {
-                    break std::str::from_utf8(&bytes[..used + end]).ok()?;
+                    return std::str::from_utf8(&bytes[..used + end]).ok().map(str::to_owned);
                 }
                 used += n;
             }
             Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted) => {}
             Err(_) => return None,
         }
-    };
-    let target = line.strip_prefix("GET ").and_then(|l| l.split_ascii_whitespace().next()).unwrap_or("");
-    let query = target.strip_prefix(CALLBACK).and_then(|q| q.strip_prefix('?')).map(|q| if state_matches(q, state) { Ok(q.to_owned()) } else { Err(()) });
+    }
+}
+
+/// The query of a request for the callback, from the request's first line.
+fn callback_query(line: &str) -> Option<&str> {
+    line.strip_prefix("GET ")?.split_ascii_whitespace().next()?.strip_prefix(CALLBACK)?.strip_prefix('?')
+}
+
+fn answer(mut s: TcpStream, until: Instant, stop: &AtomicBool, state: &str) -> Option<Result<String, ()>> {
+    let line = first_line(&mut s, until, stop)?;
+    let query = callback_query(&line).map(|q| if state_matches(q, state) { Ok(q.to_owned()) } else { Err(()) });
     let (status, message, next) = match &query {
         Some(Ok(_)) => ("200 OK", "Sign-in response received.", "Return to collab to see the result."),
         Some(Err(())) => ("400 Bad Request", "This response does not match the current sign-in attempt.", "Return to collab for the current sign-in link."),
         None => ("404 Not Found", "This is not a sign-in callback.", "Return to collab to start or retry sign-in."),
     };
+    let _ = s.write_all(page(status, message, next).as_bytes());
+    query
+}
+
+/// The response that shows `CALLBACK_PAGE` with these texts.
+fn page(status: &str, message: &str, next: &str) -> String {
     let page = format!("{CALLBACK_PAGE}<p class=\"title\">{message}</p>\n<p class=\"note\">{next}</p>\n</main>\n</body>\n</html>\n");
-    let reply = format!(
+    format!(
         "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\
          Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'\r\n\r\n{page}",
         page.len()
-    );
-    let _ = s.write_all(reply.as_bytes());
-    query
+    )
 }
 
 /// `collab login openai [--no-browser]`: signs in through a browser, on
@@ -674,7 +692,7 @@ pub fn sign_in(out: &mut dyn Write, browser: bool, stop: &AtomicBool) -> Result<
 }
 
 fn listener(port: u16) -> Result<TcpListener, String> {
-    TcpListener::bind(("127.0.0.1", port)).or_else(|_| TcpListener::bind(("127.0.0.1", 0))).map_err(|e| e.to_string())
+    TcpListener::bind(("127.0.0.1", port)).or_else(|_| returns::free_listener()).map_err(|e| e.to_string())
 }
 
 /// Where the sign-in is kept: a test's own collab home, as models::kept:
@@ -857,6 +875,8 @@ fn sign_in_at(
             out.write_all(steps(url, port, open.take().is_some_and(|open| open(url))).as_bytes()).map_err(|e| e.to_string())
         }
         SignInEvent::InvalidAddress(why) => writeln!(out, "{}", why.says(at)).map_err(|e| e.to_string()),
+        // Desktop asks a group's Web port, and this command has none.
+        SignInEvent::DesktopListens(_) => Ok(()),
     })
     .map(|(said, _)| said)
     .map_err(String::from)
@@ -888,8 +908,10 @@ fn sign_in_with(
     let first_plan_use = rec.access_token.is_none() || !rec.scopes.iter().any(|s| s == DIRECT);
     let port = l.local_addr().map_err(|e| e.to_string())?.port();
     let a = begin(store, &rec, port)?;
+    let waiting = Waiting::new(&a.state, port);
     show(SignInEvent::Address { url: &a.url, port })?;
-    let query = wait(l, paste, Instant::now() + LISTEN, stop, &a, |why| show(SignInEvent::InvalidAddress(why)))?;
+    let query = wait(l, paste, Instant::now() + LISTEN, stop, &waiting, &mut show)?;
+    drop(waiting);
     let rec = finish(store, rec, &a, &query, stop)?;
     let who = rec.email.as_deref().unwrap_or("your ChatGPT account");
     let allowed = rec.scopes.iter().any(|s| s == DIRECT);
@@ -1287,5 +1309,6 @@ fn base64url(s: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+pub(in crate::harness) mod returns;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

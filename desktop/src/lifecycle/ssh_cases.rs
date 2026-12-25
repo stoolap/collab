@@ -1,11 +1,13 @@
 //! `Connect over SSH…` through its own dialog, with a real `ssh` and a private `sshd`.
 
+use std::io::{Read, Write};
+
 use gtk::prelude::ObjectExt;
 use serde_json::json;
 
 use super::address_cases::{addresses, opened, run};
 use super::*;
-use crate::ssh::tests::{CODE, PHRASE, Server};
+use crate::ssh::tests::{CODE, Fake, PHRASE, Server};
 
 /// Like the real page, it listens for the code from a module that comes after the page's text.
 const PAGE: &str = "<!doctype html><meta charset=utf-8><title>collab · collab</title><p id=remote>A group's own page<script type=module src=/late.js></script>";
@@ -429,6 +431,61 @@ fn a_lost_connection_keeps_unsaved_text_and_loads_nothing() {
     });
 }
 
+/// The return of a sign-in on the host reaches it from the browser of this
+/// computer, through the tab's own forward. The port ends with the tab.
+#[test]
+fn a_sign_in_on_the_host_returns_through_the_tab() {
+    if let Some(dir) = std::env::var_os("COLLAB_DESKTOP_TEST_DIR") {
+        let dir = PathBuf::from(dir);
+        file_cases::fake_browser(&dir, &dir.join("home"));
+    }
+    run_ssh("lifecycle::tests::ssh_cases::a_sign_in_on_the_host_returns_through_the_tab", |app, start, server| {
+        let (window, group) = remote_group(app, start, server);
+        let browser = PathBuf::from(std::env::var_os("COLLAB_DESKTOP_TEST_DIR").unwrap()).join("opened-url");
+        let click = |link: &str| {
+            let link = json!(link);
+            window
+                .eval(format!(
+                    "{{ const a = document.createElement('a'); a.href = {link}; a.target = '_blank'; document.body.append(a); a.click(); a.remove(); }}"
+                ))
+                .unwrap();
+            until(|| fs::read_to_string(&browser).is_ok_and(|opened| json!(opened.trim_end()) == link));
+        };
+        let port = std::iter::repeat_with(|| std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()).find(|&port| port >= 32768);
+        let port = port.unwrap();
+        let link = |state: &str| {
+            format!("https://auth.openai.com/api/accounts/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A{port}%2Fauth%2Fcallback&state={state}")
+        };
+        let connect = || std::net::TcpStream::connect(("127.0.0.1", port));
+
+        click("https://example.invalid/?state=one");
+        assert!(group.state().sign_in.is_empty(), "another link asks nothing");
+
+        click(&link("SECRET-STATE"));
+        // The browser opens only after the port does.
+        let mut returned = connect().unwrap();
+        returned.write_all(b"GET /auth/callback?code=SECRET-CODE&state=SECRET-STATE HTTP/1.1\r\nCookie: LOCAL\r\n\r\n").unwrap();
+        let mut page = String::new();
+        returned.read_to_string(&mut page).unwrap();
+        assert!(page.contains("Sign-in response received."), "{page}");
+        let requests = std::mem::take(&mut group.state().sign_in);
+        let [connection] = &requests[..] else { panic!("one connection brings both: {requests:?}") };
+        let lines: Vec<_> = connection.lines().filter(|line| line.starts_with("GET ")).collect();
+        assert_eq!(lines, ["GET /auth/wait?state=SECRET-STATE HTTP/1.1", "GET /auth/callback?code=SECRET-CODE&state=SECRET-STATE HTTP/1.1"]);
+        assert!(!connection.contains("LOCAL"));
+        until(|| connect().is_err());
+
+        click(&link("SECRET-TWO"));
+        assert!(connect().is_ok());
+        server.ends(|| close_tab(&window));
+        until(|| connect().is_err());
+        // Of the app's home and its web data, only the stand-in browser's own file names a sign-in.
+        let kept = Command::new("grep").args(["-rlaF", "SECRET-"]).arg(browser.parent().unwrap()).output().unwrap();
+        assert_eq!(String::from_utf8(kept.stdout).unwrap().trim_end(), browser.to_str().unwrap());
+        app.exit(0);
+    });
+}
+
 #[test]
 fn ssh_ends_with_its_tab() {
     run_ssh("lifecycle::tests::ssh_cases::ssh_ends_with_its_tab", |app, start, server| {
@@ -597,14 +654,18 @@ fn failed(start: &Webview, marker: &str, field: bool, text: &str) {
 
 /// The group's page in the place of the list, through the dialog.
 fn remote_window(app: &tauri::AppHandle, start: &Webview, server: &Server) -> Webview {
+    remote_group(app, start, server).0
+}
+
+fn remote_group(app: &tauri::AppHandle, start: &Webview, server: &Server) -> (Webview, Fake) {
     server.known();
-    server.group_in("first", PAGE, json!({ "web": true, "connected": false }));
+    let group = server.group_in("first", PAGE, json!({ "web": true, "connected": false }));
     type_host(start, "trial");
     step(start, "groups");
     start.eval("document.querySelector('#ssh-groups button').click()").unwrap();
     let window = opened(app);
     until(|| app.state::<Projects>().chooser(app).is_none());
-    window
+    (window, group)
 }
 
 /// The rows of `desktop-hosts.json`.

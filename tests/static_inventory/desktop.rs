@@ -8,6 +8,7 @@ const ALLOWED: &[(&str, &str)] = &[
     ("app::StatusEvent", "project status and task records"),
     ("app::WaitKind", "notification category"),
     ("app::Waiting", "notification contents"),
+    ("harness::sign_in", "return of a remote group's sign-in"),
     ("platform::ipc::bind", "socket of the ssh password helper"),
     ("platform::ipc::desktop", "single desktop instance and launch forwarding"),
     ("platform::ipc::next", "questions of the ssh password helper"),

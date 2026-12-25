@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 use std::fs;
-use std::io::{self, BufReader};
+use std::io::{self, BufRead, BufReader, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddrV4, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -12,6 +12,8 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use serde_json::json;
 use tern_sdk::term::Terminal;
+
+use crate::harness::sign_in;
 
 mod assets;
 mod attachment;
@@ -384,6 +386,12 @@ fn handle(socket: TcpStream, shared: &Shared, id: u64) -> io::Result<()> {
             _ => preview::receive(&mut input, shared, id, &request, length),
         };
     }
+    if wire::loopback_host(&request.host)
+        && let Some((sign_in::WAIT, query)) = request.path.split_once('?')
+        && let Some(listening) = sign_in::Listening::start(query)
+    {
+        return hold_sign_in(&mut input, shared, id, &listening);
+    }
     let assets = shared.lock().assets.clone();
     if request.path != "/live" {
         // Before pairing, only a loopback address tells the project's name.
@@ -439,6 +447,33 @@ fn handle(socket: TcpStream, shared: &Shared, id: u64) -> io::Result<()> {
     #[cfg(all(windows, test))]
     eprintln!("web connection {id}: writer stopped");
     result
+}
+
+/// Answer Collab Desktop, then keep the connection until the sign-in ends or
+/// Desktop stops listening. The next request on it brings the return; any
+/// other one ends the connection, and the sign-in still waits for a paste.
+fn hold_sign_in(input: &mut BufReader<TcpStream>, shared: &Shared, id: u64, listening: &sign_in::Listening) -> io::Result<()> {
+    // `wire::response` says that the connection closes.
+    input.get_mut().write_all(b"HTTP/1.1 200 OK\r\nCache-Control: no-store\r\nContent-Length: 0\r\n\r\n")?;
+    // New connections must not push this one out.
+    shared.lock().waiting.retain(|(n, _)| *n != id);
+    while !listening.ended() && !shared.lock().stopped {
+        match input.fill_buf() {
+            Ok([]) => break,
+            Ok(_) => {
+                let request = wire::read_request(input, shared.allowed.as_ref())?;
+                if let Some((sign_in::CALLBACK, query)) = request.path.split_once('?')
+                    && let Some(response) = listening.deliver(query)
+                {
+                    input.get_mut().write_all(&response)?;
+                }
+                break;
+            }
+            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
 }
 
 struct FileAccess {

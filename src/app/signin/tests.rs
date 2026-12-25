@@ -544,6 +544,29 @@ fn a_page_s_window_starts_no_opener() {
     }
 }
 
+/// While Desktop listens the window says that the browser comes back, and the
+/// paste stays. A new attempt starts with today's text.
+#[test]
+fn the_window_says_that_the_browser_returns_only_while_desktop_listens() {
+    let mut app = App::offline(&["ann"]);
+    app.unattended = true;
+    app.submit("/login openai");
+    let (_, send, returned) = attach(&mut app);
+    send.send(Event::Address("http://127.0.0.1:55444/authorize?state=s".into(), 1455)).unwrap();
+    for listens in [false, true, false, true] {
+        send.send(Event::DesktopListens(listens)).unwrap();
+        app.poll_sign_in();
+        let page = app.sign_in.as_ref().unwrap().window.tern(&[], |_| (), true).to_json().to_string();
+        assert_eq!(page.contains("returns to Collab by itself"), listens, "{page}");
+        assert_eq!(page.contains("goes to 127.0.0.1:1455"), !listens, "{page}");
+        assert_eq!(page.contains("ssh -L 1455"), !listens, "{page}");
+        assert!(page.contains("Paste return address") && page.contains("ends in 10 min"), "{page}");
+    }
+    app.sign_in.as_mut().unwrap().window.paste("http://127.0.0.1:1455/auth/callback?code=c&state=s".into());
+    app.key(KeyEvent::from(KeyCode::Enter));
+    assert!(returned.try_recv().is_ok(), "the paste still works");
+}
+
 /// With every line the address step can show, its two ways out and the
 /// time left still fit in 80 by 24, in both front ends.
 #[test]

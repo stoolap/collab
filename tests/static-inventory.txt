@@ -28,6 +28,7 @@ resource src/http.rs:CONNECTING
 resource src/harness/openai.rs:QUOTAS
 resource src/harness/openai/failures.rs:LOCK
 resource src/harness/openai/models.rs:KEPT
+resource src/harness/openai/oauth/returns.rs:WAITING
 resource src/mcp_tools/revocations.rs:BLOCKED
 
 # thread: weak destination scoped to a project's work on that thread

@@ -63,6 +63,12 @@ that entry. It shows when you point at the row or move the focus to it.
   the file editor stays there, so you can copy it. The app notices a network
   that is cut after about a minute. You can reconnect before the host
   notices it too.
+- When you select **Open sign-in page** for ChatGPT in the tab, the browser
+  returns to an address on your computer. The app listens there, only on
+  `127.0.0.1` and only while that sign-in waits, for at most 10 minutes. It
+  gives the return to the group on the host. If the sign-in window still
+  tells you to copy the address, paste it there: the port is in use, Collab
+  on the host is older, or you used **Copy sign-in link**.
 - If your SSH settings have a `LocalForward` for this host, the app's `ssh`
   holds that port too while the tab is open.
 - The SSH server must allow the forward to a Unix socket. These settings

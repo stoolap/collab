@@ -16,11 +16,18 @@
 
 use super::openai;
 pub use openai::models::Model;
+pub use openai::oauth::returns::DesktopReturn;
+pub(crate) use openai::oauth::returns::{Listening, WAIT};
 
 /// Progress from the sign-in worker. No return address or tokens leave it.
 pub enum SignInEvent<'a> {
-    Address { url: &'a str, port: u16 },
+    Address {
+        url: &'a str,
+        port: u16,
+    },
     InvalidAddress(BadAddress),
+    /// Whether Collab Desktop listens for the return on the browser's computer.
+    DesktopListens(bool),
 }
 /// Why a pasted return address was refused.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -50,7 +57,7 @@ impl BadAddress {
     }
 }
 
-pub(super) const CALLBACK: &str = "/auth/callback";
+pub(crate) const CALLBACK: &str = "/auth/callback";
 pub(super) const AUTHORIZE: &str = "/api/accounts/authorize";
 pub(crate) const CLOSED_ADDRESS: &str = "This sign-in attempt is closed. Run /login openai to start a new attempt.";
 

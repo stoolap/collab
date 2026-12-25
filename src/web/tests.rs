@@ -4,6 +4,7 @@ use std::sync::mpsc;
 use ring::hmac;
 
 use super::*;
+use crate::harness::openai::oauth::tests::Remote;
 
 type Attached = (u64, Box<dyn Terminal + Send>);
 const FIRST: &[u8] = b"\x1b_tsp;r;{\"r\":\"hello\",\"v\":1,\"term\":\"collab-web\"}\x1b\\";
@@ -1459,6 +1460,130 @@ fn a_chosen_port_is_bound_kept_and_never_replaced() {
 
     // a later start without the option takes it
     assert_eq!(bind_saved(Some(data.path()), None).unwrap().local_addr().unwrap().port(), chosen);
+}
+
+const SECOND: Duration = Duration::from_secs(1);
+
+/// Desktop's question for a sign-in, and the head of the answer.
+fn sign_in_wait(port: u16, host: &str, state: &str) -> (TcpStream, String) {
+    let mut stream = tcp(port);
+    let head = next_on(&mut stream, host, &format!("/auth/wait?state={state}"));
+    (stream, head)
+}
+
+/// One more request on a connection that stays open, and the head of the answer.
+fn next_on(stream: &mut TcpStream, host: &str, path: &str) -> String {
+    write!(stream, "GET {path} HTTP/1.1\r\nHost: {host}\r\n\r\n").unwrap();
+    let (mut head, mut byte) = (Vec::new(), [0]);
+    while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte).unwrap() == 1 {
+        head.push(byte[0]);
+    }
+    String::from_utf8(head).unwrap()
+}
+
+#[test]
+fn the_sign_in_routes_answer_one_desktop_and_only_while_the_sign_in_waits() {
+    let (server, _) = https_server(Path::new("/test"));
+    let port = server.port().unwrap();
+    let local = format!("127.0.0.1:{port}");
+    let nothing = get(port, "/nothing");
+    assert!(nothing.0.starts_with("HTTP/1.1 404 "));
+    let closed = |state: &str| {
+        assert_eq!(get(port, &format!("/auth/wait?state={state}")), nothing);
+        assert_eq!(get(port, &format!("/auth/callback?code=SECRET&state={state}")), nothing);
+    };
+    closed("none");
+    let remote = Remote::start(Remote::listener());
+    closed("wrong");
+    assert_eq!(get(port, "/auth/wait"), nothing);
+    assert!(sign_in_wait(port, HTTPS_HOST, &remote.state).1.starts_with("HTTP/1.1 404 "), "only through a loopback address");
+
+    let (first, head) = sign_in_wait(port, &local, &remote.state);
+    assert!(head.starts_with("HTTP/1.1 200 "), "{head}");
+    assert_eq!(remote.desktop.recv_timeout(5 * SECOND), Ok(true));
+    assert_eq!(get(port, &format!("/auth/wait?state={}", remote.state)), nothing, "one Desktop listens");
+    // many waiting pages do not push it out
+    let _pages: Vec<_> = (0..WAITING_LIMIT + 2).map(|_| tcp(port)).collect();
+    assert_eq!(remote.desktop.recv_timeout(SECOND), Err(mpsc::RecvTimeoutError::Timeout));
+    // the return comes only on the held connection
+    assert_eq!(get(port, &remote.target), nothing);
+    drop(first);
+    assert_eq!(remote.desktop.recv_timeout(5 * SECOND), Ok(false));
+    // another request there ends it, and the sign-in still waits
+    for path in ["/", "/auth/callback?code=SECRET&state=wrong"] {
+        let (mut other, _) = sign_in_wait(port, &local, &remote.state);
+        assert_eq!(remote.desktop.recv_timeout(5 * SECOND), Ok(true));
+        assert_eq!(next_on(&mut other, &local, path), "");
+        assert_eq!(remote.desktop.recv_timeout(5 * SECOND), Ok(false));
+    }
+    assert!(!remote.end.is_finished(), "the paste still works");
+    // on the person's own computer the sign-in itself has the port
+    assert!(!sign_in::DesktopReturn::default().listen(&remote.link, port));
+
+    // Cancel and /stop end the connection
+    let (mut second, head) = sign_in_wait(port, &local, &remote.state);
+    assert!(head.starts_with("HTTP/1.1 200 "), "{head}");
+    remote.stop.store(true, std::sync::atomic::Ordering::Release);
+    assert_eq!(second.read(&mut [0]).unwrap(), 0);
+    assert_eq!(remote.end.join().unwrap().unwrap_err(), "stopped");
+    closed(&remote.state);
+
+    // so does the return, also after more idle time than a request may take
+    let remote = Remote::start(Remote::listener());
+    let (mut third, _) = sign_in_wait(port, &local, &remote.state);
+    thread::sleep(6 * SECOND);
+    let head = next_on(&mut third, &local, &remote.target);
+    assert!(head.starts_with("HTTP/1.1 200 "), "{head}");
+    let mut page = String::new();
+    third.read_to_string(&mut page).unwrap();
+    assert!(page.contains("Sign-in response received.") && !page.contains("SECRET-CODE"), "{page}");
+    assert!(remote.end.join().unwrap().unwrap().1);
+    closed(&remote.state);
+
+    // and the group's end
+    let remote = Remote::start(Remote::listener());
+    let (_fourth, head) = sign_in_wait(port, &local, &remote.state);
+    assert!(head.starts_with("HTTP/1.1 200 "), "{head}");
+    stop_server(server);
+    remote.stop.store(true, std::sync::atomic::Ordering::Release);
+}
+
+/// The host's listener and Desktop's have the same port, so Desktop's is on
+/// another loopback address here. Only Linux has more than one.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_browser_on_another_computer_signs_in_through_desktop_with_no_paste() {
+    const DESKTOP: Ipv4Addr = Ipv4Addr::new(127, 0, 0, 2);
+    let (server, _) = test_server();
+    let web = server.port().unwrap();
+    let desktop = sign_in::DesktopReturn::default();
+    let browse = |port: u16, target: &str| {
+        let mut stream = TcpStream::connect((DESKTOP, port)).unwrap();
+        write!(stream, "GET {target} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n").unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        response
+    };
+    let listener = Remote::listener();
+    let port = listener.local_addr().unwrap().port();
+
+    // a canceled sign-in, then a new one on the same port
+    let canceled = Remote::start(listener.try_clone().unwrap());
+    assert!(desktop.listen_at(DESKTOP, &canceled.link, web));
+    assert_eq!(canceled.desktop.recv_timeout(5 * SECOND), Ok(true));
+    canceled.stop.store(true, std::sync::atomic::Ordering::Release);
+    canceled.end.join().unwrap().unwrap_err();
+
+    let remote = Remote::start(listener);
+    assert!(desktop.listen_at(DESKTOP, &remote.link, web));
+    assert_eq!(remote.desktop.recv_timeout(5 * SECOND), Ok(true));
+    assert!(browse(port, &canceled.target).starts_with("HTTP/1.1 404 "));
+    let page = browse(port, &remote.target);
+    assert!(page.starts_with("HTTP/1.1 200 OK") && page.contains("Sign-in response received."), "{page}");
+    assert!(!page.contains("SECRET-CODE") && !page.contains(&remote.state));
+    let (said, allowed) = remote.end.join().unwrap().unwrap();
+    assert!(allowed && said.contains("Signed in as a@example.com."), "{said}");
+    assert!(TcpStream::connect((DESKTOP, port)).is_err(), "the port is closed");
 }
 
 #[test]

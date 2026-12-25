@@ -67,6 +67,7 @@ pub(crate) enum Action {
 enum Event {
     Address(String, u16),
     Invalid(BadAddress),
+    DesktopListens(bool),
     End(Result<String, ErrorText>),
 }
 
@@ -102,6 +103,8 @@ pub(crate) struct Window {
     /// The terminal's Open did not open a browser on this machine.
     pub(crate) unopened: bool,
     other_computer: bool,
+    /// Collab Desktop listens for the return on the browser's computer.
+    desktop_listens: bool,
     /// The sign-in page opens on collab's machine as it is known: in the
     /// terminal; Tern's Open opens it on Tern's machine.
     opens_here: bool,
@@ -186,6 +189,7 @@ impl Window {
             opening: None,
             unopened: false,
             other_computer: false,
+            desktop_listens: false,
             // Tern can run on another machine. It opens the sign-in page there.
             opens_here: !in_tern,
             page: false,
@@ -239,6 +243,10 @@ impl Window {
                     self.invalid = Some(why);
                     self.other_computer = true;
                     self.submitted = false;
+                    self.revision += 1;
+                }
+                Ok(Event::DesktopListens(listens)) => {
+                    self.desktop_listens = listens;
                     self.revision += 1;
                 }
                 Ok(Event::End(result)) => break result,
@@ -433,6 +441,9 @@ impl Window {
                 SignInEvent::InvalidAddress(why) => {
                     let _ = output.send(Event::Invalid(why));
                 }
+                SignInEvent::DesktopListens(listens) => {
+                    let _ = output.send(Event::DesktopListens(listens));
+                }
             });
             if let Some(worker) = opener {
                 let _ = worker.join();
@@ -443,6 +454,7 @@ impl Window {
         self.opening = opens_here.then_some(opening);
         self.unopened = false;
         self.other_computer = false;
+        self.desktop_listens = false;
         self.worker = Some(Worker { paste, events, stop, threads: vec![worker] });
         Ok(())
     }
@@ -586,7 +598,16 @@ impl Window {
 
     /// The steps once the sign-in page is known, the tunnel command that
     /// spares a browser elsewhere the paste (after TUNNEL), and the time left.
+    /// No tunnel while Desktop listens: the browser comes back without one.
     pub(crate) fn steps(&self, port: u16) -> [String; 4] {
+        if self.desktop_listens {
+            return [
+                "1. Sign in in the browser.".into(),
+                "2. The browser then returns to Collab by itself. If that page does not open, copy its address from the address bar and paste it here.".into(),
+                String::new(),
+                self.time_left(),
+            ];
+        }
         [
             if self.opens_here {
                 "1. Sign in in the browser. You can also open the sign-in link."
@@ -674,7 +695,9 @@ impl Window {
                 }
                 content.push(field.into());
                 content.extend(checking);
-                content.push(ui::text(format!("{TUNNEL} {tunnel}")).key("tunnel").into());
+                if !tunnel.is_empty() {
+                    content.push(ui::text(format!("{TUNNEL} {tunnel}")).key("tunnel").into());
+                }
                 main =
                     Some(ui::button("Submit return address").key("submit").disabled(!self.can_submit_address()).keys(["enter"]).on_click(msg(Action::Submit)));
             } else {

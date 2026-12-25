@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use collab::harness::sign_in::DesktopReturn;
 #[cfg(unix)]
 use collab::platform::ipc::desktop::endpoint;
 use collab::platform::ipc::{bind, next, wake};
@@ -133,6 +134,8 @@ pub struct Hosts {
     listener: Mutex<Option<Questions>>,
     attempts: Mutex<Vec<Weak<Attempt>>>,
     windows: Arc<Mutex<HashMap<String, Connection>>>,
+    /// The app listens for one sign-in at a time, whatever tab it is in.
+    pub(crate) sign_in_return: DesktopReturn,
     stopped: AtomicBool,
 }
 
@@ -183,6 +186,7 @@ impl Hosts {
             listener: Mutex::default(),
             attempts: Mutex::default(),
             windows: Arc::default(),
+            sign_in_return: DesktopReturn::default(),
             stopped: AtomicBool::new(false),
         }
     }

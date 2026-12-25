@@ -39,11 +39,12 @@ Do not share these files.
 When collab runs on another computer than your browser, the browser
 cannot open the return page at the end of sign-in. This is expected.
 Copy the address from the address bar and paste it into the sign-in
-window. Or connect with `ssh -L 1455:127.0.0.1:1455 HOST` before you
-open the sign-in link: the browser then comes back to collab, with no
-paste. You can also sign in on your own computer and copy
-`~/.collab/codex-login.json` to the same place on the host over SSH,
-with mode 0600.
+window. In an [SSH tab of the desktop app](desktop.md#connect-over-ssh)
+you need no paste: select **Open sign-in page** and sign in. Or connect
+with `ssh -L 1455:127.0.0.1:1455 HOST` before you open the sign-in link:
+the browser then comes back to collab, with no paste. You can also sign
+in on your own computer and copy `~/.collab/codex-login.json` to the same
+place on the host over SSH, with mode 0600.
 
 An OpenAI member sends its instructions, with your `~/.claude/CLAUDE.md`,
 and the repository content that it reads to OpenAI. If the response

@@ -323,6 +323,8 @@ pub(crate) struct FakeState {
     pub(crate) body: String,
     /// The requests that the first port got.
     pub(crate) requests: usize,
+    /// The requests for a sign-in, whole, each connection's in one text.
+    pub(crate) sign_in: Vec<String>,
     /// How long it waits before it answers the next `web`.
     pub(crate) late: Duration,
     /// Told once when the group is asked for a code.
@@ -517,13 +519,32 @@ done' relay "$@""#
         fs::write(paths.data.join("root"), format!("{}\n", paths.root.display())).unwrap();
         let page = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = page.local_addr().unwrap().port();
-        let state = Arc::new(Mutex::new(FakeState { web, port, code: CODE.into(), body: body.into(), requests: 0, late: Duration::ZERO, opened: None }));
+        let state = FakeState { web, port, code: CODE.into(), body: body.into(), requests: 0, sign_in: Vec::new(), late: Duration::ZERO, opened: None };
+        let state = Arc::new(Mutex::new(state));
         let served = state.clone();
         thread::spawn(move || {
             for stream in page.incoming() {
                 let mut stream = stream.unwrap();
                 let mut request = [0; 4096];
                 let length = stream.read(&mut request).unwrap_or(0);
+                if request.starts_with(b"GET /auth/") {
+                    let served = served.clone();
+                    // The group holds the connection until Desktop leaves.
+                    thread::spawn(move || {
+                        let index = {
+                            let mut state = lock(&served);
+                            state.sign_in.push(String::new());
+                            state.sign_in.len() - 1
+                        };
+                        let mut length = length;
+                        while length > 0 {
+                            lock(&served).sign_in[index].push_str(&String::from_utf8_lossy(&request[..length]));
+                            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+                            length = stream.read(&mut request).unwrap_or(0);
+                        }
+                    });
+                    continue;
+                }
                 let (kind, body) = if request[..length].starts_with(b"GET /late.js ") {
                     thread::sleep(Duration::from_millis(300));
                     ("text/javascript", LATE.to_owned())
