@@ -86,6 +86,9 @@ impl TerminalApp {
     fn stream_rows(&self, height: usize, width: usize, ranges: &mut Vec<selection::Range>) -> Drawn {
         ranges.clear();
         if self.first_screen() {
+            if self.secret_window() || matches!(self.panel, Some((Panel::Model(_), _))) {
+                return Default::default();
+            }
             return (self.welcome_lines(height, width), Vec::new(), false);
         }
         let who_w = self.agents.iter().map(|a| a.name.len()).chain([self.opts.human.len(), SYSTEM.len()]).max().unwrap_or(6);

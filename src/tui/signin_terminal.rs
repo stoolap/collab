@@ -1,4 +1,4 @@
-use super::{field_bar, key_lines::key_hints, selection, setup_terminal};
+use super::{field_bar, key_lines, selection, setup_terminal};
 use crate::app::signin::*;
 
 impl Window {
@@ -13,7 +13,7 @@ impl Window {
             layout::{Margin, Rect},
             style::{Color, Modifier, Style},
             text::{Line, Span},
-            widgets::{Block, Borders, Clear, Paragraph, Wrap},
+            widgets::{Clear, Paragraph, Wrap},
         };
         let available =
             if self.first_member { setup_terminal::brand_column(frame.area(), setup_terminal::START_WIDTH) } else { frame.area().inner(Margin::new(2, 1)) };
@@ -30,8 +30,8 @@ impl Window {
         if self.first_member {
             lines.push(setup_terminal::start_brand());
             lines.push(Line::default());
+            lines.push(Line::styled(self.title(), bold));
         }
-        lines.push(Line::styled(self.title(), bold));
         let [why, then] = self.before(waiting);
         lines.push(Line::styled(why, muted));
         lines.push(Line::default());
@@ -98,22 +98,32 @@ impl Window {
             }
         }
         actions.push(("Esc", self.exit_label(), Action::Cancel));
-        lines.push(Line::default());
+        let (body_actions, edge_actions, edge_keys) = if self.first_member {
+            (&actions[..], &actions[..0], Vec::new())
+        } else {
+            let mut keys: Vec<_> = actions.iter().map(|&(key, label, _)| (key, label)).collect();
+            let start = key_lines::edge_start(&keys, available.width);
+            keys.drain(..start);
+            (&actions[..start], &actions[start..], keys)
+        };
         let mut clicks = Vec::new();
-        let mut row = Line::default();
-        for (key, label, action) in actions {
-            let hint = key_hints(&[(key, label)]);
-            if !row.spans.is_empty() {
-                if row.width() + 4 + hint.width() > usize::from(width) {
-                    lines.push(std::mem::take(&mut row));
-                } else {
-                    row.spans.push(Span::raw("    "));
+        if !body_actions.is_empty() {
+            lines.push(Line::default());
+            let mut row = Line::default();
+            for &(key, label, action) in body_actions {
+                let hint = key_lines::key_hints(&[(key, label)]);
+                if !row.spans.is_empty() {
+                    if row.width() + 4 + hint.width() > usize::from(width) {
+                        lines.push(std::mem::take(&mut row));
+                    } else {
+                        row.spans.push(Span::raw("    "));
+                    }
                 }
+                clicks.push((lines.len(), row.width() as u16, hint.width() as u16, action));
+                row.spans.extend(hint.spans);
             }
-            clicks.push((lines.len(), row.width() as u16, hint.width() as u16, action));
-            row.spans.extend(hint.spans);
+            lines.push(row);
         }
-        lines.push(row);
         lines.extend(foot);
         let lines: Vec<_> = lines
             .into_iter()
@@ -130,9 +140,12 @@ impl Window {
         let inner = if self.first_member {
             area
         } else {
-            let block = Block::default().borders(Borders::ALL);
+            let block = key_lines::window(self.title(), &edge_keys, area.width);
             let inner = block.inner(area);
             frame.render_widget(block, area);
+            for (rect, &(_, _, action)) in key_lines::edge_hits(&edge_keys, area).into_iter().zip(edge_actions) {
+                hit(rect, action);
+            }
             inner
         };
         let mut y = inner.y;

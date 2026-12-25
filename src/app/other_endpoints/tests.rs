@@ -378,7 +378,21 @@ fn the_terminal_window_is_a_box_in_a_session_and_the_start_column_in_setup() {
         let (field, name) = (at(&rows, "› API base URL: not an address"), at(&rows, "  Endpoint name:"));
         assert!(name > field + 1, "the reason stands under its field: {rows:#?}");
         let x = rows[field].chars().position(|c| c == '›').unwrap() as u16;
-        assert_eq!(buf[(x, field as u16 + 1)].fg, ratatui::style::Color::Red);
+        let indent = if project.is_none() { 2 } else { 0 };
+        assert_eq!(buf[(x + indent, field as u16 + 1)].fg, ratatui::style::Color::Red);
+        if project.is_none() {
+            for y in field as u16 + 1..name as u16 {
+                assert_eq!(buf[(x + 1, y)].symbol(), " ");
+                assert_eq!(buf[(x + 2, y)].fg, ratatui::style::Color::Red);
+            }
+            let top = at(&rows, "┌ Saved endpoints ");
+            let bottom = at(&rows, "└ Enter  Save endpoint");
+            let right = rows[top].chars().position(|c| c == '┐').unwrap() as u16;
+            for y in top as u16 + 1..bottom as u16 {
+                assert_eq!(buf[(x - 1, y)].symbol(), "│");
+                assert_eq!(buf[(right, y)].symbol(), "│");
+            }
+        }
         let keys = at(&rows, "Enter  Save endpoint    Tab  Next    Esc  Back");
         for (label, action) in [("Enter", Action::Save), ("Esc", Action::Back)] {
             let x = rows[keys][..rows[keys].find(label).unwrap()].chars().count() as u16;

@@ -441,6 +441,33 @@ fn a_return_address_pasted_as_keys_arrives_whole() {
 }
 
 #[test]
+fn terminal_signin_wraps_actions_without_losing_their_clicks() {
+    for (scene, extra) in [
+        ("browser-wait", (Action::OtherComputer, "R  The browser is on another computer")),
+        ("return-address", (Action::Submit, "Enter  Submit return address")),
+    ] {
+        let mut window = Window::new(Provider::Codex, false);
+        fixture(&mut window, scene);
+        for (w, h) in [(100, 30), (80, 24)] {
+            let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
+            let mut hits = Vec::new();
+            term.draw(|f| window.terminal(&[], f, &mut Default::default(), |rect, action| hits.push((rect, action)))).unwrap();
+            let buf = term.backend().buffer();
+            let text = crate::tui::buffer_text(buf, false);
+            assert_eq!(hits.len(), 4, "{scene} at {w}×{h}: {text}");
+            for (action, label) in
+                [(Action::Open, "Ctrl+O  Open sign-in page"), (Action::Copy, "Ctrl+C  Copy sign-in link"), extra, (Action::Cancel, "Esc  Cancel")]
+            {
+                let (rect, _) = hits.iter().find(|(_, hit)| *hit == action).unwrap_or_else(|| panic!("{label} at {w}×{h}: {text}"));
+                let drawn: String = (rect.x..rect.right()).map(|x| buf[(x, rect.y)].symbol()).collect();
+                assert_eq!(drawn, label, "{scene} at {w}×{h}: {text}");
+            }
+            assert!(text.lines().any(|row| row.contains('└') && row.contains("Esc  Cancel")), "{text}");
+        }
+    }
+}
+
+#[test]
 fn first_member_signin_keeps_the_choices_and_form_near_the_center() {
     for width in [40, 200] {
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 30)).unwrap();

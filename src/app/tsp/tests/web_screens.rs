@@ -1481,6 +1481,76 @@ impl Inventory {
 }
 
 #[test]
+fn terminal_windows_over_an_empty_session() {
+    use crate::app::other_endpoints::{Action as EndpointAction, Window};
+    use ratatui::backend::{Backend, CrosstermBackend, TestBackend};
+    use ratatui::style::Modifier;
+    let home = tempfile::tempdir().unwrap();
+    for (scene, title, keys) in [
+        ("endpoints-list", "Saved endpoints", "Esc  Close"),
+        ("endpoints-error", "Saved endpoints", "Esc  Back"),
+        ("api-key", "Use an OpenAI API key", "Esc  Cancel"),
+        ("password", "Password for your command", "Esc  Stop the command"),
+        ("close", "Close Collab", "Esc  Cancel"),
+        ("model", "Model · @ada", "Esc  Close"),
+    ] {
+        let mut app = crate::tui::TerminalApp::new(App::offline(&["ada"]));
+        app.tern = false;
+        assert!(app.first_screen());
+        assert!(app.stream_lines(24, 80).iter().any(|line| line.width() > 0));
+        match scene {
+            "endpoints-list" | "endpoints-error" => {
+                let mut window = Window::new(home.path().into(), false);
+                if scene == "endpoints-error" {
+                    window.act(EndpointAction::Add);
+                    window.paste("not an address");
+                    window.act(EndpointAction::Save);
+                }
+                app.other_endpoints = Some(window);
+            }
+            "api-key" => {
+                app.open_sign_in(crate::runtime::member::sign_in::Provider::Codex);
+                app.on_msg(Msg::SignInAction(crate::app::signin::Action::ApiKey));
+            }
+            "password" => {
+                let shell = 7;
+                app.shells.push(shell);
+                let caller = crate::platform::proc::Caller { name: "ssh".into(), root: false };
+                let prompt = "ada@workshop.example's password:".into();
+                let question = crate::runtime::askpass::Question { shell, caller: Some(caller), prompt, confirm: false, answer: std::sync::mpsc::channel().0 };
+                app.handle(Ev::Askpass(question, "ssh ada@workshop.example uptime".into()));
+            }
+            "close" => app.close_screen.confirming = true,
+            "model" => app.panel = Some((crate::app::Panel::Model(0), 0)),
+            _ => unreachable!(),
+        }
+        for (w, h) in [(100, 30), (80, 24)] {
+            assert!(app.stream_lines(h.into(), w.into()).is_empty(), "splash under {scene} at {w}×{h}");
+            let mut terminal = ratatui::Terminal::new(TestBackend::new(w, h)).unwrap();
+            terminal.draw(|frame| app.draw(frame)).unwrap();
+            let buf = terminal.backend().buffer();
+            let text = crate::tui::buffer_text(buf, false);
+            let (y, row) = text.lines().enumerate().find(|(_, row)| row.contains('┌') && row.contains(title)).unwrap_or_else(|| panic!("{scene}: {text}"));
+            let x = row.chars().position(|c| c == '┌').unwrap() as u16;
+            assert!(buf[(x + 2, y as u16)].modifier.contains(Modifier::BOLD));
+            assert!(text.lines().any(|row| row.contains('└') && row.contains(keys)), "{scene}: {text}");
+            if scene == "model" {
+                let note = text.lines().find(|row| row.contains("Runs on")).unwrap_or_else(|| panic!("{text}"));
+                assert_eq!(note.chars().skip(x.into()).take(3).collect::<String>(), "│ R", "{note}");
+                assert!(note.contains("…│"), "{note}");
+            }
+            if w == 100
+                && let Some(dir) = std::env::var_os("COLLAB_TERMINAL_WINDOW_SHOTS")
+            {
+                let file = std::fs::File::create(Path::new(&dir).join(format!("{scene}.ansi"))).unwrap();
+                let mut backend = CrosstermBackend::new(file);
+                backend.draw(buf.content.iter().enumerate().map(|(i, cell)| ((i % usize::from(w)) as u16, (i / usize::from(w)) as u16, cell))).unwrap();
+            }
+        }
+    }
+}
+
+#[test]
 fn sdk_web_screen_corpus() {
     let temp = tempfile::tempdir().unwrap();
     let export = std::env::var_os("COLLAB_WEB_SCREENS_DIR").map(|dir| {

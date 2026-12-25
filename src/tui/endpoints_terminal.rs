@@ -5,6 +5,10 @@ use unicode_width::UnicodeWidthStr;
 /// A line of the window: its click, and the cell of the caret in it.
 type Row = (Line<'static>, Option<Action>, Option<usize>);
 
+fn inset_notice(text: &str, style: Style, width: usize) -> impl Iterator<Item = Line<'static>> {
+    wrap(text, width.saturating_sub(2)).into_iter().map(move |row| Line::from(vec![Span::raw("  "), Span::styled(row, style)]))
+}
+
 impl Window {
     /// With a `project` the first setup's column, else a box over the session.
     pub(crate) fn terminal(&self, project: Option<&str>, frame: &mut Frame, selection: &mut selection::Region, mut hit: impl FnMut(Rect, Action)) {
@@ -44,7 +48,7 @@ impl Window {
         let used = setup_terminal::wrapped_rows(&rows, width) + if project.is_some() { 2 } else { 0 };
         let room = usize::from(available.height - border).saturating_sub(used);
         let mut rows: Vec<Row> = rows.drain(..).map(|line| (line, None, None)).collect();
-        rows.extend(self.fields_or_list(usize::from(width), room));
+        rows.extend(self.fields_or_list(usize::from(width), room, project.is_none()));
         if project.is_some() {
             rows.extend([(Line::default(), None, None), (key_lines::key_hints(&shown), None, None)]);
         }
@@ -121,7 +125,14 @@ impl Window {
             ]);
         }
         if let Some((title, next)) = self.problem() {
-            lines.extend(setup_terminal::notice_lines(title, next, None));
+            let notice = setup_terminal::notice_lines(title, next, None);
+            if project.is_none() {
+                for span in notice.into_iter().flat_map(|line| line.spans) {
+                    lines.extend(inset_notice(&span.content, span.style, width));
+                }
+            } else {
+                lines.extend(notice);
+            }
             lines.push(Line::default());
         }
         if let Some(note) = self.message() {
@@ -136,17 +147,26 @@ impl Window {
         lines
     }
 
-    fn fields_or_list(&self, width: usize, room: usize) -> Vec<Row> {
+    fn fields_or_list(&self, width: usize, room: usize, boxed: bool) -> Vec<Row> {
         let mut rows = Vec::new();
         if self.busy() {
             return rows;
         }
-        let error = |i| self.invalid.filter(|&(at, _)| at == i).map(|(_, reason)| (Line::styled(reason, Style::default().fg(Color::Red)), None, None));
+        let error = |rows: &mut Vec<Row>, i| {
+            if let Some((_, reason)) = self.invalid.filter(|&(at, _)| at == i) {
+                let red = Style::default().fg(Color::Red);
+                if boxed && matches!(self.page, Page::Add { .. }) {
+                    rows.extend(inset_notice(reason, red, width).map(|line| (line, None, None)));
+                } else {
+                    rows.push((Line::styled(reason, red), None, None));
+                }
+            }
+        };
         if let Page::Window { input, .. } = &self.page {
             let label = format!("{WINDOW_LABEL}: ");
             let caret = label.width() + input.text()[..input.cursor()].width();
             rows.push((Line::from(format!("{label}{}", input.text())), None, Some(caret)));
-            rows.extend(error(0));
+            error(&mut rows, 0);
             rows.push((Line::styled(WINDOW_HINT, Style::default().add_modifier(Modifier::DIM)), None, None));
         }
         for (i, row) in self.shown_rows(room.clamp(1, 8)) {
@@ -165,7 +185,7 @@ impl Window {
             }
             let style = if picked { Style::default().fg(Color::Cyan) } else { Style::default() };
             rows.push((Line::styled(format!("{} {text}", if picked { "›" } else { " " }), style), Some(row.action), caret));
-            rows.extend(error(i));
+            error(&mut rows, i);
         }
         rows
     }

@@ -52,6 +52,19 @@ fn width(key: &Key) -> usize {
     key.0.width() + INNER.len() + key.1.width()
 }
 
+/// Start of the final key row when earlier keys can wrap into the box.
+pub(super) fn edge_start(keys: &[Key], w: u16) -> usize {
+    let room = usize::from(w).saturating_sub(4);
+    let mut used = 0;
+    for (i, key) in keys.iter().enumerate().rev() {
+        used += width(key) + if i + 1 == keys.len() { 0 } else { GAP.len() };
+        if used > room {
+            return (i + 1).min(keys.len().saturating_sub(1));
+        }
+    }
+    0
+}
+
 /// The keys that fit in `room` cells. The last key is the way out, so it
 /// stays; the others go whole, from the one before it.
 fn fitting<'k, 'a>(keys: &'k [Key<'a>], room: usize) -> impl Iterator<Item = &'k Key<'a>> + use<'k, 'a> {

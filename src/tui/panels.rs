@@ -1134,8 +1134,10 @@ impl TerminalApp {
         let inner = block.inner(area);
         f.render_widget(block, area);
         let [sub_area, _, mut body] = Layout::vertical([Constraint::Length(1), Constraint::Length(1), Constraint::Min(1)]).areas(inner);
+        let mut sub = sub;
         if matches!(open, Panel::Model(_)) {
             body = self.paint_models_notice(f, body, self.models_notice_lines(inner.width));
+            sub.insert(0, ' ');
         }
         self.paint_panel(f, sub_area, Line::styled(sub, if ask { Style::default().fg(Color::Red) } else { dim }), None, 0, false);
         let (list, preview) = match open {
