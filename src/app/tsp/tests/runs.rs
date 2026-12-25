@@ -343,6 +343,106 @@ fn a_background_job_s_pull_request_is_read_once_in_the_folder_of_the_call() {
     assert!(app.job_ci("alice/b1").is_some(), "the job keeps the last answer");
 }
 
+/// Two background jobs wait for one CI run: one query and one job list. The
+/// job that lives on goes on with both. `reported` is false as on Windows,
+/// where only the jobs' commands name the run.
+#[test]
+fn two_background_jobs_that_wait_for_one_ci_run_share_its_query() {
+    for reported in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = app();
+        app.live_runs.reported = reported;
+        app.live_runs.gh = fake_gh(dir.path(), &ci_answer("in_progress")).into();
+        let (tx, rx) = mpsc::channel();
+        app.tx = Some(tx);
+        app.entry("robin", None, Kind::Mine, "hi".into(), String::new());
+        let command = "gh run view 5 -R o/r";
+        let first = Call::new(&dir.path().join("first"));
+        let second = Call::new(&dir.path().join("second"));
+        let job = |id: &str, call: &Call| {
+            let source = JobSource { command: command.into(), path: "/nonexistent".into(), session: call.0.id(), lock: None };
+            NativeJob { id: id.into(), label: format!("Wait {id}"), source }
+        };
+        app.agent_event(0, AgentEvent::NativeJobs(vec![job("n1", &first), job("n2", &second)]));
+        for (key, call) in [("alice/n1", &first), ("alice/n2", &second)] {
+            if reported {
+                app.hub.runs.keep(call.run(What::GhRunView, Some(5), 4)).unwrap();
+            } else {
+                app.watch_command(key, "alice", command);
+            }
+            app.handle_drawn(Ev::Runs(false));
+        }
+        until(&mut app, &rx, "the run is read", |app| app.job_ci("alice/n1").is_some());
+        let look = |app: &mut App| {
+            // two of the looks that come each second, while there is a query
+            for _ in 0..2 {
+                let Ok(ev) = rx.recv_timeout(Duration::from_millis(1200)) else { break };
+                app.handle_drawn(ev);
+            }
+        };
+        look(&mut app);
+        assert_eq!((app.live_runs.queries(), calls(dir.path()).len()), (1, 1), "reported: {reported}");
+        // One row shows the run's jobs, and both jobs keep their Stop. A job
+        // with no run and no progress has no row in the dock.
+        assert!(app.job_ci("alice/n2").is_none());
+        let rows = dock(&app);
+        assert!(rows.len() == 1 + usize::from(reported) && rows.iter().filter(|row| row.contains("1/2")).count() == 1, "{rows:?}");
+        for key in ["alice/n1", "alice/n2"] {
+            app.peek = Some(key.into());
+            let peek = app.view().regions()[1].unwrap().to_json().to_string();
+            assert!(peek.contains(r#""text":"Stop""#), "{key}: {peek}");
+        }
+
+        // The first job ends: the other has the jobs at once, and gh is
+        // asked again only when the time between two queries has passed.
+        drop(first);
+        app.agent_event(0, AgentEvent::NativeJobs(vec![job("n2", &second)]));
+        assert_eq!((app.live_runs.queries(), app.job_ci("alice/n2").map(<[_]>::len)), (1, Some(2)));
+        look(&mut app);
+        assert_eq!(calls(dir.path()).len(), 1, "reported: {reported}");
+        app.live_runs.make_due();
+        app.handle_drawn(Ev::Runs(false));
+        until(&mut app, &rx, "the run is read again", |_| calls(dir.path()).len() == 2);
+
+        // The last job ends: no query stays.
+        drop(second);
+        app.agent_event(0, AgentEvent::NativeJobs(Vec::new()));
+        look(&mut app);
+        assert_eq!((app.live_runs.queries(), app.watched.len(), calls(dir.path()).len()), (0, 0, 2), "reported: {reported}");
+    }
+}
+
+/// The answer that the run has ended is for both jobs.
+#[test]
+fn a_ci_run_that_ended_is_not_read_again_for_the_second_job() {
+    for reported in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = app();
+        app.live_runs.reported = reported;
+        app.live_runs.gh = fake_gh(dir.path(), &ci_answer("completed")).into();
+        let (tx, rx) = mpsc::channel();
+        app.tx = Some(tx);
+        let command = "gh run view 5 -R o/r";
+        let both = [("n1", Call::new(&dir.path().join("n1"))), ("n2", Call::new(&dir.path().join("n2")))];
+        let jobs = both.iter().map(|(id, call)| {
+            let source = JobSource { command: command.into(), path: "/nonexistent".into(), session: call.0.id(), lock: None };
+            NativeJob { id: (*id).into(), label: format!("Wait {id}"), source }
+        });
+        app.agent_event(0, AgentEvent::NativeJobs(jobs.collect()));
+        for (id, call) in &both {
+            if reported {
+                app.hub.runs.keep(call.run(What::GhRunView, Some(5), 4)).unwrap();
+            } else {
+                app.watch_command(&format!("alice/{id}"), "alice", command);
+            }
+        }
+        app.handle_drawn(Ev::Runs(false));
+        until(&mut app, &rx, "the run is read", |app| app.job_ci("alice/n1").is_some());
+        app.handle_drawn(Ev::Runs(false));
+        assert_eq!((app.live_runs.queries(), calls(dir.path()).len()), (0, 1), "reported: {reported}");
+    }
+}
+
 #[test]
 fn a_gh_that_does_not_answer_ends_with_the_call_that_asked() {
     use std::os::unix::fs::PermissionsExt;

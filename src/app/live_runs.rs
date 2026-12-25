@@ -46,12 +46,55 @@ impl LiveRuns {
     pub(crate) fn queries(&self) -> usize {
         self.views.values().filter(|view| view.query.is_some()).count()
     }
+
+    /// As if the time between two queries had passed.
+    pub(crate) fn make_due(&mut self) {
+        self.views.values_mut().filter_map(|view| view.query.as_mut()).for_each(|query| query.due = Some(Instant::now()));
+    }
 }
 
 #[derive(Default)]
 struct View {
     tests: Option<nextest::Progress>,
+    ask: Option<Ask>,
+    /// Of the member's views that ask for one CI run, one has the query.
     query: Option<Query>,
+}
+
+impl View {
+    /// Asks for nothing from now on. Its query is `free` for another view,
+    /// with the `jobs` that it read last.
+    fn leave(&mut self, jobs: Option<&Vec<ci::Job>>, free: &mut Vec<Free>) {
+        if let (Some(ask), Some(query)) = (self.ask.take(), self.query.take()) {
+            free.push(Free { ask, due: query.due, jobs: jobs.cloned() });
+        }
+    }
+}
+
+/// What a query leaves for the view that goes on with it.
+struct Free {
+    ask: Ask,
+    due: Option<Instant>,
+    jobs: Option<Vec<ci::Job>>,
+}
+
+/// A CI run or pull request, and how gh reads it.
+struct Ask {
+    member: String,
+    ci: Ci,
+    args: Vec<String>,
+    /// None: the project's folder.
+    folder: Option<PathBuf>,
+}
+
+impl Ask {
+    fn new(member: &str, ci: Ci, repo: Option<&str>, folder: Option<PathBuf>) -> Self {
+        Self { member: member.to_owned(), args: ci::query(&ci, repo), ci, folder }
+    }
+
+    fn is(&self, other: &Ask) -> bool {
+        self.member == other.member && self.ci == other.ci
+    }
 }
 
 /// Its end stops the gh that reads for the query.
@@ -65,22 +108,9 @@ impl Drop for Left {
 }
 
 struct Query {
-    member: String,
-    ci: Ci,
-    args: Vec<String>,
-    /// None: the project's folder.
-    folder: Option<PathBuf>,
     /// When gh reads it next; none while gh reads it.
     due: Option<Instant>,
     left: Left,
-}
-
-impl Query {
-    fn new(member: &str, ci: Ci, repo: Option<&str>, folder: Option<PathBuf>) -> Self {
-        let args = ci::query(&ci, repo);
-        // the look that follows is at this time or later
-        Self { member: member.to_owned(), ci, args, folder, due: Some(Instant::now()), left: Left::default() }
-    }
 }
 
 fn is_of(run: &Run, job: &Job) -> bool {
@@ -141,39 +171,41 @@ impl App {
         }
 
         let mut before = std::mem::take(&mut self.live_runs.views);
+        let mut free = Vec::new();
         for (key, run) in wanted {
             let mut view = before.remove(&key).unwrap_or_default();
             let tests = run.progress.map(|Progress::Testing { done, total, failed }| nextest::Progress { done, total, failed });
             changed |= view.tests != tests;
             view.tests = tests;
-            match run.ci().filter(|_| !run.over) {
-                Some(ci) if view.query.as_ref().is_some_and(|query| query.ci == ci) => {}
-                Some(ci) => {
-                    self.watched.insert(key.clone(), None);
-                    view.query = Some(Query::new(&run.report.member, ci, run.report.repo.as_deref(), run.folder.clone()));
-                }
-                None => view.query = None,
+            let ci = run.ci().filter(|_| !run.over);
+            if view.ask.as_ref().map(|ask| &ask.ci) != ci.as_ref() {
+                view.leave(self.watched.get(&key).and_then(Option::as_ref), &mut free);
+                view.ask = ci.map(|ci| Ask::new(&run.report.member, ci, run.report.repo.as_deref(), run.folder.clone()));
             }
             self.live_runs.views.insert(key, view);
         }
         // a job keeps what its runs showed last until it ends
         for (key, mut view) in before {
-            if self.agents.iter().any(|a| !a.removed && a.jobs.iter().any(|job| job_ref(a, job) == key)) {
-                view.query = view.query.filter(|_| !self.live_runs.reported);
+            let lives = self.agents.iter().any(|a| !a.removed && a.jobs.iter().any(|job| job_ref(a, job) == key));
+            if !lives || self.live_runs.reported {
+                view.leave(self.watched.get(&key).and_then(Option::as_ref), &mut free);
+            }
+            if lives {
                 self.live_runs.views.insert(key, view);
             } else {
                 self.watched.remove(&key);
             }
         }
+        changed |= self.share_queries(free, now);
 
         let mut due = Vec::new();
         for (key, view) in &mut self.live_runs.views {
-            let Some(query) = &mut view.query else { continue };
+            let (Some(ask), Some(query)) = (&view.ask, &mut view.query) else { continue };
             sooner(&mut next, now + LOOK_EVERY);
             match query.due {
                 Some(at) if at <= now => {
                     query.due = None;
-                    due.push((key.clone(), query.args.clone(), query.folder.clone(), query.left.0.clone()));
+                    due.push((key.clone(), ask.args.clone(), ask.folder.clone(), query.left.0.clone()));
                 }
                 Some(at) => sooner(&mut next, at),
                 None => {}
@@ -185,6 +217,34 @@ impl App {
         if let (Some(next), Some(tx), false) = (next, &self.tx, self.live_runs.timed) {
             let delay = next.saturating_duration_since(now);
             self.live_runs.timed = self.event_workers.after_event("runs", delay, tx.clone(), Ev::Runs(true)).is_ok();
+        }
+        changed
+    }
+
+    /// Gives each CI run that views ask for one query. The view that has it
+    /// keeps it; the next one goes on with a `free` one, at its time and with
+    /// its jobs. True when a row shows a difference.
+    fn share_queries(&mut self, mut free: Vec<Free>, now: Instant) -> bool {
+        let views = &mut self.live_runs.views;
+        let mut asking: Vec<(&String, &mut View)> = views.iter_mut().filter(|(_, view)| view.ask.is_some()).collect();
+        asking.sort_unstable_by(|(a, x), (b, y)| (x.query.is_none(), a).cmp(&(y.query.is_none(), b)));
+        let mut changed = false;
+        let mut read: Vec<&Ask> = Vec::new();
+        for (key, view) in asking {
+            let View { ask: Some(ask), query, .. } = view else { continue };
+            if read.iter().any(|other| other.is(ask)) {
+                // what it showed is of a run that it asked for before
+                changed |= self.watched.remove(key).is_some();
+                continue;
+            }
+            if query.is_none() {
+                let left = free.iter().position(|left| left.ask.is(ask)).map(|at| free.swap_remove(at));
+                let (due, jobs) = left.map_or((None, None), |left| (left.due, left.jobs));
+                changed |= jobs.is_some();
+                self.watched.insert(key.clone(), jobs);
+                *query = Some(Query { due: Some(due.unwrap_or(now)), left: Left::default() });
+            }
+            read.push(ask);
         }
         changed
     }
@@ -202,9 +262,8 @@ impl App {
             return;
         }
         let Some((ci, repo)) = ci::watched(command) else { return };
-        self.watched.insert(key.to_owned(), None);
-        let query = Some(Query::new(member, ci, repo.as_deref(), None));
-        self.live_runs.views.insert(key.to_owned(), View { query, ..View::default() });
+        let ask = Some(Ask::new(member, ci, repo.as_deref(), None));
+        self.live_runs.views.insert(key.to_owned(), View { ask, ..View::default() });
     }
 
     /// Has gh read what `args` name for the row `key`, until `left`.
@@ -229,12 +288,20 @@ impl App {
     /// Takes what gh read for the row `key`, unless the row has left the run.
     pub(super) fn run_answer(&mut self, key: String, args: &[String], answer: Option<(Vec<ci::Job>, bool)>) {
         let Some(view) = self.live_runs.views.get_mut(&key) else { return };
-        let Some(query) = view.query.as_mut().filter(|query| query.args == args) else { return };
+        let (Some(ask), Some(query)) = (&view.ask, &mut view.query) else { return };
+        if ask.args != args {
+            return;
+        }
         query.due = Some(Instant::now() + RUN_EVERY);
         let Some((jobs, ended)) = answer else { return };
         if ended {
-            self.hub.runs.end_ci(&query.member, &query.ci);
+            self.hub.runs.end_ci(&ask.member, &ask.ci);
             view.query = None;
+            let ask = view.ask.take();
+            // no other view reads it again
+            for view in self.live_runs.views.values_mut() {
+                view.ask.take_if(|other| ask.as_ref().is_some_and(|ask| ask.is(other)));
+            }
         }
         self.watched.insert(key, Some(jobs));
         self.update_runs();
