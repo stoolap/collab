@@ -51,7 +51,10 @@ body { margin: 0; background-color: var(--page); }
   box-shadow: var(--theme-raised-surface-shadow);
 }
 #reconnect { outline: none; } /* The modal holds focus while it reports status. It has no actions. */
-#slow-connection { position: fixed; inset: 50% auto auto 50%; translate: -50% -50%; z-index: 10; }
+#slow-connection {
+  position: fixed; inset: var(--flow-top, 0px) auto auto var(--flow-center, 50%); translate: -50% 0; z-index: 10;
+  max-width: min(calc(100% - 40px), var(--flow-width, 100%));
+}
 #slow-connection[data-level="very-slow"] { --notice-ink: var(--theme-error); }
 #slow-connection :is(.connection-card-value, .connection-logo circle) { color: var(--notice-ink); }
 #slow-connection .connection-logo circle { fill: currentColor; }

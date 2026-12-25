@@ -58,8 +58,11 @@ const slowCard = document.querySelector<HTMLElement>("#slow-connection")!;
 slowCard.querySelector(".connection-logo")!.append(connectionSvg.cloneNode(true));
 const toggleSlowNotice = slowConnection(slowCard, quality, () =>
   !!document.querySelector("dialog[open], .connection-status-card:not(dialog, #slow-connection, [hidden])") ||
-  Array.from(displayed?.host.querySelectorAll(".tsp-surface") ?? []).some(host =>
-    !!host.shadowRoot?.querySelector("dialog[open], .cb-overlay.at-center:not(.cb-hidden, .cb-sheet-exit)")));
+  Array.from(displayed?.host.querySelectorAll(".tsp-surface") ?? []).some(host => !!host.shadowRoot?.querySelector(`
+    dialog[open], .cb-overlay.at-center:not(.cb-hidden, .cb-sheet-exit),
+    .cb-main :is([data-role="collab.setup.dialog"], [data-role="collab.setup.dialog.wide"]):not(.cb-hidden, [hidden]),
+    .cb-picker-sheet[aria-modal="true"]`)),
+  () => displayed?.host.querySelector(".tsp-surface")?.shadowRoot);
 const ConnectionSwitch = connectionSwitch(quality, toggleSlowNotice);
 const theme = window.collabTheme;
 theme.subscribe(() => {
@@ -200,7 +203,6 @@ function updateWaiting(next: number | undefined) {
 }
 
 function stopTransport() {
-  quality.stop();
   const interrupted = attachments?.close();
   attachments = undefined;
   wire = undefined;
@@ -240,6 +242,7 @@ function unlockSurface() {
 }
 
 function closeSurface() {
+  quality.stop();
   const interrupted = stopTransport();
   disposeView(displayed);
   displayed = undefined;
@@ -292,6 +295,7 @@ const ending = {
 addEventListener("collab-lost", () => {
   over = true;
   link.dispose();
+  quality.stop();
   stopTransport();
   if (reconnect.open) unlockSurface();
   hideOffer();
@@ -333,6 +337,7 @@ const link = liveLink(endpoint, saved, {
     roles[projectFolderRole] = pairedTitle(folder);
     const term = mountTsp(host, { position, reader: true, roles, css: programCss, dark: theme.snapshot().dark,
       firstDraw: replacing || measures ? () => {
+        if (view !== next) return;
         if (replacing) {
           disposeView(displayed);
           displayed = next;

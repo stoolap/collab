@@ -232,6 +232,29 @@ async function verifySlowConnection(base, browser, recording, shots) {
       await reply(latency);
       await page.clock.fastForward(2000);
       await reply(latency);
+      if (width === 1000 && colorScheme === "dark") {
+        const id = "test.centered";
+        const frame = (s, op) => peer.send(Buffer.from(`\x1b_tsp;f;${JSON.stringify({ sf: "s1", s, ops: [op] })}\x1b\\`));
+        const centered = reader.locator(`[data-id="${id}"]`);
+        frame(2, ["add", id, "main", null, { id, k: "col", p: { role: "collab.setup.dialog" },
+          c: [{ id: `${id}.label`, k: "text", p: { text: "Another card" } }] }]);
+        await centered.waitFor();
+        await page.clock.fastForward(2000);
+        await reply(latency);
+        await slot.getByRole("button", { name: "Slow connection · 640 ms" }).waitFor();
+        assert.equal(await card.isVisible(), false, "a centered card takes precedence");
+        frame(3, ["del", id]);
+        await centered.waitFor({ state: "detached" });
+        for (let n = 0; n < 6; n++) {
+          await page.clock.fastForward(2000);
+          await reply(1);
+        }
+        await slot.locator("button").waitFor({ state: "detached" });
+        await page.clock.fastForward(30_000);
+        await reply(latency);
+        await page.clock.fastForward(2000);
+        await reply(latency);
+      }
       await page.clock.fastForward(2000);
       await reply(latency);
       await card.waitFor();
@@ -241,6 +264,10 @@ async function verifySlowConnection(base, browser, recording, shots) {
       await icon.waitFor();
       assert.equal(await icon.getAttribute("title"), label);
       assert.deepEqual(await neighbors(), idle, `the connection slot keeps adjacent controls fixed at ${width}px`);
+      const [{ y, height }, permission, flow, dock] = await Promise.all([card.boundingBox(), reader.locator(".cb-decision-card").boundingBox(),
+        reader.locator(".cb-main-viewport").boundingBox(), reader.locator(".cb-dock").boundingBox()]);
+      assert.ok(y + height <= permission.y, `the card clears the permission at ${width}px`);
+      assert.ok(Math.abs(y + height / 2 - (flow.y + dock.y) / 2) <= 1, `the card is centered above the dock at ${width}px`);
       assert.equal(await card.getAttribute("role"), "status");
       assert.equal(await page.locator("#surface").evaluate(element => element.inert), false);
       assert.equal(await reader.locator("textarea.cb-ime:focus").count(), 1);
@@ -419,6 +446,7 @@ export async function verifyPairedTitle(base, browser) {
 async function verifyKeepsClosing(base, browser, recording, shots, colorScheme, width) {
   const page = await browser.newPage({ viewport: { width, height: 720 }, colorScheme, reducedMotion: "reduce" });
   const key = "a".repeat(64), nonce = "b".repeat(64), version = "c".repeat(64);
+  const checkLost = width === 1000 && colorScheme === "light";
   let last, opened = 0, stays = false;
   try {
     page.setDefaultTimeout(8000);
@@ -430,14 +458,14 @@ async function verifyKeepsClosing(base, browser, recording, shots, colorScheme, 
         if (typeof data !== "string") return;
         const message = JSON.parse(data);
         if (message.t === "code") {
-          reply({ t: "open", key });
+          reply({ t: "open", key, ...(checkLost && { latency: true }) });
           socket.send(recording);
         } else if (message.t === "resume") {
           const mac = createHmac("sha256", Buffer.from(key, "hex")).update("collab-web.1 server\0")
             .update(Buffer.from(message.c + nonce, "hex")).update(new URL(base).host).update(Buffer.from(version, "hex")).digest("hex");
           reply({ t: "proof", s: nonce, mac });
         } else if (message.t === "answer") {
-          reply({ t: "open" });
+          reply({ t: "open", ...(checkLost && { latency: true }) });
           opened++;
           if (!stays) void socket.close({ code: 4005 });
         }
@@ -456,6 +484,7 @@ async function verifyKeepsClosing(base, browser, recording, shots, colorScheme, 
     await page.screenshot({ path: join(shots, `connection-lost-${width}-${colorScheme}.png`) });
     await notice.waitFor();
     assert.equal(opened, 2, "the first connection and two retries were short");
+    if (checkLost) await page.locator('.cb-connection-slot > button[aria-label="Connection lost"]').waitFor();
     assert.equal(await notice.locator("b").innerText(), "The connection keeps closing.");
     assert.equal(await notice.locator("span").innerText(), "The group answers, but the connection closes again after a few seconds. A slow or unstable network can cause this.");
     const { left, right, clipped } = await reconnect.evaluate(el => {

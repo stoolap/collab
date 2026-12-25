@@ -15,9 +15,10 @@ export function connectionSwitch(quality: LinkQuality, activate: () => void) {
   };
 }
 
-export function slowConnection(card: HTMLElement, quality: LinkQuality, blocked: () => boolean) {
+export function slowConnection(card: HTMLElement, quality: LinkQuality, blocked: () => boolean, root: () => ShadowRoot | null | undefined) {
   const delay = card.querySelector(".connection-card-value")!;
   let closeTimer: ReturnType<typeof setTimeout> | undefined;
+  let layout: ResizeObserver | undefined;
   let before = quality.snapshot().level;
   card.addEventListener("mousedown", event => event.preventDefault());
 
@@ -26,11 +27,29 @@ export function slowConnection(card: HTMLElement, quality: LinkQuality, blocked:
   }
   function close() {
     clearTimeout(closeTimer);
+    layout?.disconnect();
+    layout = undefined;
     card.hidden = true;
     document.removeEventListener("click", closeOutsideIcon, true);
   }
   function show(automatic: boolean) {
+    const shadow = root();
+    const view = shadow?.querySelector(".cb-main-viewport");
+    const dock = shadow?.querySelector(".cb-reader > .cb-dock");
+    if (!view) return;
+    const place = () => {
+      const { top, left, bottom, width } = view.getBoundingClientRect();
+      const end = Math.min(bottom, dock?.getBoundingClientRect().top ?? bottom);
+      card.style.setProperty("--flow-width", `${Math.max(0, width - 16)}px`);
+      card.style.setProperty("--flow-center", `${left + width / 2}px`);
+      card.style.setProperty("--flow-top", `${Math.max(top, (top + end - card.offsetHeight) / 2)}px`);
+    };
     card.hidden = false;
+    place();
+    layout = new ResizeObserver(place);
+    layout.observe(view);
+    if (dock) layout.observe(dock);
+    layout.observe(card);
     document.addEventListener("click", closeOutsideIcon, true);
     if (automatic) closeTimer = setTimeout(close, 5000);
   }
