@@ -2160,7 +2160,8 @@ async function verifyDecisionPermission({ corpus, evaluate, send, shots, capture
         const buttons = [...band.querySelectorAll('button')], samples = [];
         const { low } = (${visibleContrast})(root, '.cb-decision-band *', samples);
         return { fill: getComputedStyle(band).backgroundColor, radius: getComputedStyle(card).borderRadius,
-          status: status.textContent, key: band.querySelector('.kbd')?.textContent, count: card.querySelector('small')?.textContent ?? null,
+          status: status.textContent, key: band.querySelector('.kbd')?.textContent ?? null, rows: new Set(buttons.map(b => box(b).top)).size,
+          inView: buttons.every(b => box(b).left >= 0 && box(b).right <= innerWidth && box(b).bottom <= innerHeight), count: card.querySelector('small')?.textContent ?? null,
           avatar: box(card.querySelector('.cb-avatar')).width, aligned: [box(card).left - box(composer).left, box(card).right - box(composer).right],
           below: box(composer).top >= box(card).bottom, flush: box(card).bottom === box(band).bottom,
           secondLine: box(actions).top >= box(status).bottom, right: box(band).right - box(actions).right,
@@ -2175,11 +2176,13 @@ async function verifyDecisionPermission({ corpus, evaluate, send, shots, capture
       assert.ok(got.aligned.every(delta => Math.abs(delta) < 1) && got.below && got.flush, `${name}: card and band edges`);
       assert.ok(got.overflow <= 1 && got.right === 14, `${name}: fits and aligns right`);
       assert.equal(got.secondLine, width <= 390, name);
+      assert.equal(got.key, null, `${name}: Enter in the composer does not press Allow once`);
+      if (width >= 390) assert.deepEqual([got.rows, got.inView], [1, true], `${name}: the answers stay on one line in view`);
       assert.equal(got.scroll, kind === "mcp", `${name}: only long content scrolls`);
       if (kind === "once") assert.match(got.rule, /"file_path": "notes.txt"/, `${name}: the once-only rule keeps its formatted detail`);
       assert.deepEqual(got.low, [], name);
       const ratios = Object.fromEntries(got.samples);
-      for (const label of [got.status, ...labels, got.key]) assert.ok(ratios[label] >= 4.5, `${name}: ${label}: ${JSON.stringify(ratios)}`);
+      for (const label of [got.status, ...labels]) assert.ok(ratios[label] >= 4.5, `${name}: ${label}: ${JSON.stringify(ratios)}`);
       console.log(`Chromium: ${name}: ${JSON.stringify(ratios)}`);
       if (shots) await capture(name);
     }

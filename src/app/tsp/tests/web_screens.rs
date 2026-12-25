@@ -1586,7 +1586,7 @@ fn sdk_web_screen_corpus() {
         app.surface.browser = true;
         save(name, record_as(&temp.path().join(name), &mut app, SurfaceOptions::inline()), "\"permission\":");
     }
-    for kind in ["first", "single", "multi", "other", "second"] {
+    for kind in ["first", "single", "multi", "other", "second", "saved"] {
         let name = format!("browser-question-{kind}");
         let mut app = question::scene(kind);
         app.surface.browser = true;

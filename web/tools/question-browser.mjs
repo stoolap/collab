@@ -61,7 +61,7 @@ export async function verifyQuestionCard({ corpus, evaluate, send, shots, captur
     .map(({ body: { ev, item, act, value } }) => ({ ev, item, act, value }))));
   if (corpus) {
     const card = `${root}.querySelector('[data-role="collab.view.ask"]')`;
-    for (const width of [1440, 390]) for (const dark of [false, true]) for (const kind of ["single", "multi", "other", "second"]) {
+    for (const width of [1440, 390]) for (const dark of [false, true]) for (const kind of ["single", "multi", "other", "second", "saved"]) {
       const label = `decision-ask-${kind}-${width}-${dark ? "dark" : "light"}`;
       await send("Emulation.setDeviceMetricsOverride", { width, height: 800, deviceScaleFactor: 1, mobile: false });
       await evaluate(`window.drawRecording(${JSON.stringify(corpusScene(corpus, `browser-question-${kind}`))}, null, ${dark}, true)`);
@@ -69,22 +69,31 @@ export async function verifyQuestionCard({ corpus, evaluate, send, shots, captur
         const card = ${card}, editor = card.querySelector('[data-id="dock.question.body.other"]');
         if (editor) card.querySelector('.cb-decision-body').scrollTop = editor.offsetTop;
         const band = card.querySelector('.cb-decision-band'), status = band.firstElementChild, actions = band.lastElementChild;
-        const box = el => el.getBoundingClientRect(), primary = actions.querySelector('[data-variant="primary"]'), samples = [];
+        const at = ${seen}, box = el => el.getBoundingClientRect(), primary = actions.querySelector('[data-variant="primary"]'), samples = [];
         const { low } = (${visibleContrast})(${root}, '[data-role="collab.view.ask"] .cb-decision-band *', samples);
         return { head: card.querySelector('strong').textContent, avatar: box(card.querySelector('.cb-avatar')).width,
           progress: card.querySelector('small')?.textContent ?? null, status: status.textContent, tone: band.dataset.tone,
           secondLine: box(actions).top >= box(status).bottom, lastRow: [...card.querySelectorAll('.q-label')].at(-1).textContent,
           multi: card.querySelectorAll('[role="checkbox"]').length > 0, editor: editor?.previousElementSibling.className ?? null,
           overflow: Math.max(...[card, band, card.querySelector('.cb-decision-body')].map(el => el.scrollWidth - el.clientWidth)),
+          rows: new Set([...actions.querySelectorAll('button')].map(b => box(b).top)).size, answers: [...actions.querySelectorAll('button')].map(b => [b.textContent, at(card, b)]),
+          tools: [...card.querySelectorAll('.q-tools button')].map(b => [b.textContent, at(card, b)]),
           disabled: primary.getAttribute('aria-disabled'), primary: primary.textContent, low, samples };
       })()`);
       assert.deepEqual([got.head, got.avatar, got.progress, got.status, got.tone, got.lastRow],
-        ["@alice", 20, kind === "second" ? "2 of 2" : null, "Needs your answer", "blue", "Other…"], label);
+        ["@alice", 20, ["second", "saved"].includes(kind) ? "2 of 2" : null, "Needs your answer", "blue",
+          kind === "saved" ? "Other: Beside the source file." : "Other…"], label);
+      assert.deepEqual(got.answers.map(([, place]) => place), got.answers.map(() => "whole"), `${label}: each answer is in view`);
+      assert.equal(got.rows, 1, `${label}: the answers stay on one line: ${JSON.stringify(got.answers)}`);
+      if (kind === "saved") {
+        assert.deepEqual(got.answers.map(([text]) => text), ["Dismiss", "Back", "Send answers"], label);
+        assert.deepEqual(got.tools, [["Clear choice", "whole"], ["Edit other answer", "whole"]], label);
+      }
       assert.equal(got.disabled, null, label);
       assert.equal(got.secondLine, width === 390, label);
       assert.equal(got.multi, ["multi", "second"].includes(kind), label);
       assert.equal(got.editor, kind === "other" ? "q-choices" : null, label);
-      assert.match(got.primary, kind === "other" ? /Save answer.*⏎/ : /Send answers.*⏎/, label);
+      assert.match(got.primary, kind === "other" ? /^Save answer.*⏎/ : /^Send answers$/, label); // Enter in the composer sends nothing here.
       assert.ok(got.overflow <= 1 && !got.low.length && Object.fromEntries(got.samples)[got.status] >= 4.5, JSON.stringify({ label, got }));
       if (kind === "single" || kind === "multi") {
         const row = `${card}.querySelector('.q-choice[aria-checked="false"]')`;

@@ -23,7 +23,7 @@ function fixture(permission?: NotificationPermission, answer: NotificationPermis
   return { toggle, local, FakeNotice, enabled, description: () => document.getElementById(toggle.getAttribute("aria-describedby")!)! };
 }
 
-test("the bell enables notifications after Not now and turns them off by keyboard", async () => {
+test("the bell enables notifications after Later and turns them off by keyboard", async () => {
   const { toggle, local, enabled, FakeNotice, description } = fixture("default");
   const user = userEvent.setup();
   expect(FakeNotice.requestPermission).not.toHaveBeenCalled();

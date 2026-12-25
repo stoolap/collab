@@ -1833,9 +1833,10 @@ async function capturePoll(base, browser, corpus, shots) {
             const actions = el.querySelector(".cb-decision-actions").getBoundingClientRect();
             return { avatar: el.querySelector(".cb-avatar").getBoundingClientRect().width,
               overflow: [el, ...el.querySelectorAll(".cb-decision-head, .cb-decision-body, .cb-decision-band")].some(n => n.scrollWidth > n.clientWidth),
+              rows: new Set([...el.querySelectorAll(".cb-decision-actions button")].map(b => b.getBoundingClientRect().top)).size,
               wrapped: actions.top >= status.bottom };
           });
-          assert.deepEqual(layout, { avatar: 20, overflow: false, wrapped: viewport.width === 390 });
+          assert.deepEqual(layout, { avatar: 20, overflow: false, rows: 1, wrapped: viewport.width === 390 });
           await pollContrast(band);
           if (scene === "picked") {
             const row = card.getByRole("radio", { checked: false }).first();

@@ -268,6 +268,15 @@
 .q-foot [aria-disabled="true"] { opacity: .45; cursor: not-allowed; }
 
 .cb-decision-card .cb-questions { padding: 0; border: 0; background: none; }
+/* The tools share the description's line, so a pick does not move the choices. */
+.q-head:has(> .q-tools) { display: flex; flex-wrap: wrap; align-items: center; }
+.q-head:has(> .q-tools) > .q-prompt { flex-basis: 100%; }
+.q-tools { display: flex; gap: var(--theme-space-4); margin-inline-start: auto; margin-block: calc(-1 * var(--theme-space-2)); }
+.q-tools .cb-button {
+  height: 24px; min-height: 24px; padding: 0 var(--theme-space-5); box-shadow: none;
+  color: var(--theme-accent-on-tint); font-size: var(--theme-detail-size);
+}
+.q-tools .cb-button:not(:hover, :active) { background: transparent; }
 .cb-decision-card[data-role="collab.view.ask"] .cb-decision-body:has(.cb-editor) { max-height: min(42vh, 320px); }
 .cb-decision-card[data-role="collab.view.poll"] .cb-editor { margin-block-start: var(--theme-space-8); }
 .cb-decision-card .q-choice { border-color: transparent; }

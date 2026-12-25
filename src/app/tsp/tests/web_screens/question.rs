@@ -25,6 +25,13 @@ pub(super) fn scene(kind: &str) -> App {
             app.on_msg(Msg::Question(id, 0, Action::Toggle(0)));
             app.on_msg(Msg::Question(id, 0, Action::Go(1)));
         }
+        // every button of the card at once: the last question has a saved Other answer
+        "saved" => {
+            pending.questions.reverse();
+            app.on_msg(Msg::Question(id, 0, Action::Toggle(0)));
+            app.on_msg(Msg::Question(id, 0, Action::Go(1)));
+            app.on_msg(Msg::Question(id, 1, Action::Other("Beside the source file.".into())));
+        }
         // one question whose list is longer than the card, as collab stores it
         "long" => {
             app.on_msg(Msg::Question(id, 0, Action::Close));
@@ -109,7 +116,7 @@ fn web_question_card_uses_the_asking_avatar_and_keeps_editor_routes() {
     assert!(!dock.contains("@alice asks"));
     assert!(dock.contains("Write the report next to the source file."));
     let foot = &card.child_nodes()[2];
-    assert_eq!(foot.child_nodes()[0].props()["text"], "Cancel edit");
+    assert_eq!(foot.child_nodes()[0].props()["text"], "Cancel");
     assert_eq!(foot.child_nodes()[1].props()["keys"], json!(["enter"]));
     let doc = Doc::from_view(view).unwrap();
     let wire = serde_json::to_string(&Doc::new().ops(&doc, "s1")).unwrap();

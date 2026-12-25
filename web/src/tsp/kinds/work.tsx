@@ -80,10 +80,11 @@ function approvalButton(view: NodeView, look: string, act: string, label: string
     return JSON.stringify([act, current.scope, current.scopes, current[act], current.text, node.props.command, node.props.target, node.props.permission]);
   };
   const handlers = view.press(resolve, () => view.emit({ ev: "action", act, ...(scope !== undefined && { value: scope }) }));
+  // The decision card gives a tip that names the key. Enter in the composer does not press its button, so it shows no ⏎.
   return <button type="button" className="cb-button cb-tool-ask-btn" data-variant={act === "allow" ? "primary" : act === "deny" ? "quiet" : title ? "default" : undefined}
     data-size={look === "strip" ? "sm" : undefined} title={title ? "" : undefined} data-tip={title} aria-description={title}
     {...ownClick({ ...handlers, onPointerDown: e => { e.preventDefault(); handlers.onPointerDown(e); } })}>
-    <span className="cb-btn-label">{label}</span>{act === "allow" && look !== "strip" && <span aria-hidden="true"><Keys keys="enter" attrs={{ className: "cb-kbd" }} /></span>}</button>;
+    <span className="cb-btn-label">{label}</span>{act === "allow" && look !== "strip" && !title && <span aria-hidden="true"><Keys keys="enter" attrs={{ className: "cb-kbd" }} /></span>}</button>;
 }
 
 export function DecisionCard({ view, member, request, more, status, tone, children, error, actions, actionHost }: { view: NodeView; member: string; request: string;
@@ -110,7 +111,7 @@ function Permission(view: NodeView, permission: Record<string, unknown>) {
     more={more > 0 ? `+${more} more` : undefined} status="Needs your permission" tone="yellow" actions={<>
       {approvalButton(view, "card", "deny", "Deny", undefined, denyTitle)}
       {ask.always === true && approvalButton(view, "card", "always", "Always allow", undefined, "Always allow (Ctrl+A)")}
-      {approvalButton(view, "card", "allow", "Allow once", undefined, "Allow once (Ctrl+Y or Enter)")}
+      {approvalButton(view, "card", "allow", "Allow once", undefined, "Allow once (Ctrl+Y)")}
     </>}>
     {literal && <pre className="cb-decision-literal">{literal}</pre>}
     {detail && <PermissionDetail detail={detail} />}

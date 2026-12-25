@@ -1,6 +1,6 @@
 import type { ProgramStatus } from "../link/terminal";
 
-/** The person's choice: "on", "off", or "never" (Not now). It outlives the tab, per address and port. */
+/** The person's choice: "on", "off", or "never" (Later). It outlives the tab, per address and port. */
 const choiceKey = "collab-web.1 notifications";
 /** The last status this tab saw, so a reconnect, reload or restart does not notify of it again. */
 const seenKey = "collab-web.1 status";

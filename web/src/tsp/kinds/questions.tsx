@@ -1,4 +1,4 @@
-import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { object, type Node, type Props } from "../../engine";
 import { classes, number, ownClick, pick, text, type NodeView, type Renderers, type Roles } from "../common";
@@ -8,7 +8,7 @@ import { DecisionCard } from "./work";
 type Answer = string | string[];
 type Choice = { value: string; label: string; detail?: string };
 type Question = { id: string; prompt: string; description?: string; choices: Choice[]; multi: boolean; required: boolean; other: boolean };
-const questionDecision = createContext<{ actions: HTMLElement | null; other?: string } | null>(null);
+const questionDecision = createContext<{ actions: HTMLElement | null; other?: string; tools?: ReactNode } | null>(null);
 const pollDecision = { actions: null };
 
 function useDecisionMember({ node, useNodeValue }: NodeView) {
@@ -27,10 +27,14 @@ function AskCard(view: NodeView) {
   });
   const other = body?.find(id => id === `${node.id}.body.other`);
   const error = body?.find(id => id === `${node.id}.body.error`);
-  const foot = node.children.find(id => id === `${node.id}.foot`);
+  const foot = `${node.id}.foot`;
+  const buttons = useNodeValue(foot, n => n?.children) ?? [];
+  // These change the picked choice and do not answer the card: they sit beside the question, so the answers fit one line on a phone.
+  const tools = buttons.filter(id => id === `${foot}.clear` || id === `${foot}.edit`);
   return <DecisionCard view={view} member={member} request="asks you" more={more} status="Needs your answer" tone="blue"
-    error={error && child(error)} actionHost={setActions} actions={foot && child(foot)}>
-    <questionDecision.Provider value={{ actions, other }}>
+    error={error && child(error)} actionHost={setActions}
+    actions={<div className="cb-row">{buttons.filter(id => !tools.includes(id)).map(id => child(id))}</div>}>
+    <questionDecision.Provider value={{ actions, other, tools: tools.length > 0 && tools.map(id => child(id)) }}>
       {body?.map(id => id !== other && id !== error && child(id))}
     </questionDecision.Provider>
   </DecisionCard>;
@@ -164,11 +168,11 @@ export function Questions(view: NodeView) {
   const heading = (item: Question) => <div className="q-head"><span className="q-prompt">
     {variant === "inline" && !inlineDecision && <span className="q-spark"><Icon name="sparkle" /></span>}{item.prompt}{item.required && !decision && <span className="q-req" aria-label="required">*</span>}
     {variant === "inline" && items.length > 1 && <span className="q-count">{step + 1}/{items.length}</span>}</span>
-    {item.description && <span className="q-desc">{item.description}</span>}</div>;
+    {item.description && <span className="q-desc">{item.description}</span>}{decision?.tools && <span className="q-tools">{decision.tools}</span>}</div>;
   const footButton = (act: string, label: string, allowed: boolean, primary: boolean, run: () => void) => <button type="button" className="cb-button"
     data-variant={primary ? "primary" : "quiet"} aria-disabled={!allowed || undefined}
     {...control(n => allowed && readQuestion(n, current.id) ? JSON.stringify([act, n.props.step, n.props.answers, current.id]) : undefined, run)}>
-    {label}{decision && primary && <span aria-hidden="true"><Keys keys="enter" attrs={{ className: "cb-kbd" }} /></span>}</button>;
+    {label}</button>;
   const stepButton = (act: "back" | "skip" | "next", label: string, allowed = true) => footButton(act, label, allowed, act === "next", () => {
     const edits = new Map(state.edits);
     if (act === "skip") edits.set(current.id, current.multi ? [] : "");

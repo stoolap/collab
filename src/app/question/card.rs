@@ -75,7 +75,7 @@ impl App {
             if web {
                 save = save.keys(["enter"]);
             }
-            let foot = choice_footer().child(ui::button("Cancel edit").key("cancel").on_click(msg(Action::BackOther))).child(save);
+            let foot = choice_footer().child(ui::button("Cancel").key("cancel").on_click(msg(Action::BackOther))).child(save);
             if !web {
                 return Some(card.child(body.child(ui::text(question.question.as_str()).key("prompt")).child(editor)).child(foot).into());
             }

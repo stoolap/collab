@@ -75,12 +75,27 @@ test("Other opens in place and leaves Save and Cancel on their existing routes",
     ["add", `${body}.other`, body, null, { id: `${body}.other`, k: "editor", p: { placeholder: "Write your own answer" } }],
     ["del", `${foot}.dismiss`],
     ...["cancel", "save"].map((key, i) => ["add", `${foot}.${key}`, foot, null,
-      { id: `${foot}.${key}`, k: "button", p: { text: i ? "Save answer" : "Cancel edit", actions: { click: "click" } } }]),
+      { id: `${foot}.${key}`, k: "button", p: { text: i ? "Save answer" : "Cancel", actions: { click: "click" } } }]),
   ]);
   expect(other.closest(".q-choices")?.nextElementSibling).toBe(node(`${body}.other`));
   expect(band.queryByRole("button", { name: "Send answers" })).toBeNull();
   await user.click(band.getByRole("button", { name: "Save answer" }));
   expect(sent.at(-1)).toEqual({ verb: "e", body: { sf: "s1", ev: "action", id: `${foot}.save`, act: "click" } });
-  await user.click(band.getByRole("button", { name: "Cancel edit" }));
+  await user.click(band.getByRole("button", { name: "Cancel" }));
   expect(sent.at(-1)).toEqual({ verb: "e", body: { sf: "s1", ev: "action", id: `${foot}.cancel`, act: "click" } });
+  frame(4, [["del", `${body}.other`], ["del", `${foot}.cancel`], ["del", `${foot}.save`],
+    ["add", `${foot}.dismiss`, foot, null, { id: `${foot}.dismiss`, k: "button", p: { text: "Dismiss", actions: { click: "click" } } }]]);
+  expect(band.getAllByRole("button").map(button => button.textContent)).toEqual(["Dismiss", "Send answers"]);
+});
+
+test("the buttons that change a pick sit beside the question, and the band holds only the answers", async () => {
+  const { view, band, frame, sent } = ask(1, 2);
+  frame(3, [["clear", "Clear choice"], ["edit", "Edit other answer"]].map(([key, label]) =>
+    ["add", `${foot}.${key}`, foot, `${foot}.dismiss`, { id: `${foot}.${key}`, k: "button", p: { text: label, actions: { click: "click" } } }]));
+  expect(band.getAllByRole("button").map(button => button.textContent)).toEqual(["Dismiss", "Back", "Send answers"]);
+  const user = userEvent.setup();
+  for (const [key, name] of [["clear", "Clear choice"], ["edit", "Edit other answer"]]) {
+    await user.click(view.getByRole("button", { name }));
+    expect(sent.at(-1)).toEqual({ verb: "e", body: { sf: "s1", ev: "action", id: `${foot}.${key}`, act: "click" } });
+  }
 });
