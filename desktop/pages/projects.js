@@ -35,7 +35,9 @@ const cliDismiss = element("terminal-cli-dismiss");
 const cliShow = element("terminal-cli-show");
 const updateCard = element("desktop-update");
 const updateDetail = element("update-detail");
-const updateButtons = Array.from(/** @type {NodeListOf<HTMLButtonElement>} */ (updateCard.querySelectorAll("[data-update]")));
+const updateCurrent = element("update-current");
+// The card's buttons, then the one of the foot row.
+const updateButtons = Array.from(/** @type {NodeListOf<HTMLButtonElement>} */ (document.querySelectorAll("[data-update]")));
 /** @param {HTMLButtonElement} button */
 const updateAction = button => /** @type {UpdateAction} */ (button.dataset.update);
 const cliPreference = "collab.desktop.dismissed-cli";
@@ -190,30 +192,37 @@ function hostItem({ host, folder, waiting }) {
   return li;
 }
 
-/** @param {RecentList["update"]} update */
+/** The timer's check keeps the status until it finds an update, so `checking`, `current` and a failed check are the person's own.
+ *  @param {RecentList["update"]} update */
 function renderUpdate(update) {
   const active = document.activeElement;
-  updateCard.hidden = !update || update.status === "disabled";
-  if (!update || update.status === "disabled") return;
-  const release = update.version ? `Collab ${update.version}` : "Collab";
+  const { status, version, actions } = update ?? { status: "disabled", version: null, actions: [] };
+  const release = version ? `Collab ${version}` : "Collab";
+  // A status with no text shows no card.
   const messages = {
-    idle: "Check whether a new version of Collab is available.",
+    disabled: "",
+    idle: "",
     checking: "Checking for and verifying an update…",
-    current: "Collab is up to date.",
+    current: "",
     ready: `${release} is ready to install.`,
     waiting_for_projects: `Stop running projects before installing ${release}, then try again.`,
     waiting_for_terminal: `Close terminal sessions using the packaged Collab CLI before installing ${release}, then try again.`,
     cancelled: "Update cancelled. Nothing was installed.",
-    failed: update.version ? `Could not install ${release}. Check for an update to try again.` : "Could not check for an update. Try again.",
+    failed: version ? `Could not install ${release}. Check for an update to try again.` : "Could not check for an update. Try again.",
     installing: `Installing ${release}…`,
     relaunching: `Reopening ${release}…`,
     relaunch_failed: `${release} was installed but could not reopen.`,
   };
-  const message = messages[update.status];
+  const message = messages[status];
+  const current = status === "current" ? "Up to date" : "";
+  updateCard.hidden = !message;
+  // The window reads a changed text aloud, so keep an equal one.
   if (updateDetail.textContent !== message) updateDetail.textContent = message;
-  for (const button of updateButtons) button.hidden = !update.actions.includes(updateAction(button));
-  if (updateButtons.find(button => button === active)?.hidden) {
-    (updateButtons.find(button => !button.hidden) ?? open).focus();
+  if (updateCurrent.textContent !== current) updateCurrent.textContent = current;
+  for (const button of updateButtons) button.hidden = !actions.includes(updateAction(button));
+  const focused = updateButtons.find(button => button === active);
+  if (focused && (focused.hidden || (updateCard.hidden && updateCard.contains(focused)))) {
+    (updateCard.hidden ? open : updateButtons.find(button => !button.hidden) ?? open).focus();
   }
 }
 

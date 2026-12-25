@@ -168,7 +168,12 @@ fn exercise(app: &tauri::AppHandle, window: &Webview) {
     if std::env::var("COLLAB_DESKTOP_SHOT_THEME").as_deref() == Ok("dark") {
         window.eval("for (let i = 0; i < 3 && !collabTheme.snapshot().dark; i++) collabTheme.advance()").unwrap();
     }
+    Updates::show_fixture(app, Status::Idle, "1.2.3");
+    let idle = nothing_to_do("");
+    page_shows(window, "update-idle", &idle);
+    screenshot(window, "update-idle", &idle);
     for (status, scene, text, actions) in [
+        (Status::Checking, "update-checking", "Checking for", "cancel"),
         (Status::Ready, "update-ready", "Collab 1.2.3 is ready", "install,cancel"),
         (Status::WaitingForProjects, "update-wait-projects", "Stop running projects", "install,cancel"),
         (Status::WaitingForTerminal, "update-wait-terminal", "Close terminal sessions", "install,cancel"),
@@ -188,11 +193,28 @@ fn exercise(app: &tauri::AppHandle, window: &Webview) {
     let cancelled = visible("Update cancelled", "check");
     page_shows(window, "update-cancelled", &cancelled);
     screenshot(window, "update-cancelled", &cancelled);
+
+    // The person's own check that ends with nothing new.
+    Updates::show_fixture(app, Status::Checking, "1.2.3");
+    page_shows(window, "update-checking-again", &visible("Checking for", "cancel"));
+    window.eval("document.querySelector('[data-update=cancel]').focus()").unwrap();
+    Updates::show_fixture(app, Status::Current, "1.2.3");
+    let current = format!("{} && document.activeElement === open", nothing_to_do("Up to date"));
+    page_shows(window, "update-current", &current);
+    screenshot(window, "update-current", &current);
+}
+
+/// No card, `beside` next to the version, and the button of the foot row.
+fn nothing_to_do(beside: &str) -> String {
+    format!(
+        "document.getElementById('desktop-update').hidden && document.getElementById('update-current').textContent === '{beside}'
+         && document.querySelector('#start-help [data-update=check]').offsetWidth > 0"
+    )
 }
 
 fn visible(text: &str, actions: &str) -> String {
     format!(
         "!document.getElementById('desktop-update').hidden && document.getElementById('update-detail').textContent.includes('{text}')
-         && Array.from(document.querySelectorAll('[data-update]:not([hidden])'), button => button.dataset.update).join(',') === '{actions}'"
+         && Array.from(document.querySelectorAll('#desktop-update [data-update]:not([hidden])'), button => button.dataset.update).join(',') === '{actions}'"
     )
 }

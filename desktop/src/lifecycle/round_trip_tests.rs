@@ -311,7 +311,7 @@ fn check_start_screen(app: &tauri::AppHandle, running: &Webview, dir: &Path) {
         &start,
         "start-actions",
         "document.getElementById('app-version').textContent.startsWith('v') && document.querySelector('.stop-project')
-         && document.querySelector('#start-help:not([hidden]) > #open-releases + #quit-collab:last-child:not([hidden])')
+         && document.querySelector('#start-help:not([hidden]) > #open-releases + [data-update=check][hidden] + #quit-collab:last-child:not([hidden])')
          && [...document.querySelectorAll('.projects-intro button')].map(button => button.id || button.className).join() === 'open-address,open-ssh,open-folder'",
     );
     fits_every_width(&start);

@@ -8,7 +8,7 @@
 <link rel="stylesheet" href="/shell.css">
 <link rel="stylesheet" href="/projects.css">
 <script defer src="/projects.js"></script>
-<header class="projects-bar"><button id="show-tabs" type="button" aria-label="Show tabs" title="Show tabs"></button><span class="projects-mark" aria-hidden="true"><!-- collab-logo --></span><span>Collab</span><span id="app-version"></span></header>
+<header class="projects-bar"><button id="show-tabs" type="button" aria-label="Show tabs" title="Show tabs"></button><span class="projects-mark" aria-hidden="true"><!-- collab-logo --></span><span>Collab</span><span class="projects-version"><span id="update-current" role="status"></span><span id="app-version"></span></span></header>
 <div class="projects-scroll">
 <main class="projects">
   <div class="projects-intro">
@@ -73,6 +73,7 @@
   <footer id="start-help" hidden>
     <button id="open-help" type="button">Help</button>
     <button id="open-releases" type="button">What's New</button>
+    <button type="button" data-update="check" hidden>Check for Updates…</button>
     <button id="quit-collab" type="button" hidden>Quit Collab</button>
   </footer>
 </main>

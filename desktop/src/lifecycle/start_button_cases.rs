@@ -161,7 +161,7 @@ fn buttons_case(app: &tauri::AppHandle, start: &Webview) {
                 page_shows(start, &format!("ringed-{name}"), "checks.ringed()");
             }
         }
-        assert_eq!(seen, 27, "the page has other buttons than this test knows");
+        assert_eq!(seen, 28, "the page has other buttons than this test knows");
     }
     // A disabled button stays as it is.
     start.eval("document.getElementById('address-open').disabled = true").unwrap();

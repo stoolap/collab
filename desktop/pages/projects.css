@@ -58,10 +58,9 @@ body:has(.projects) {
 }
 .projects-mark { align-self: center; color: var(--theme-brand); }
 .projects-mark svg { display: block; width: 20px; height: auto; }
-#app-version {
-  color: var(--theme-muted);
-  font: var(--theme-detail-size)/var(--theme-detail-line) var(--theme-mono);
-}
+.projects-version { color: var(--theme-muted); font: var(--theme-detail-size)/var(--theme-detail-line) var(--theme-sans); }
+#update-current:not(:empty) { margin-inline-end: var(--theme-space-12); }
+#app-version { font-family: var(--theme-mono); }
 .projects {
   width: min(880px, calc(100% - clamp(24px, 8vw, 72px)));
   margin-inline: auto;

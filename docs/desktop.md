@@ -113,7 +113,7 @@ There is no desktop package for Intel Macs or for Linux on ARM64. Use the [stand
 
 On macOS and Windows, the app finds updates and installs them when you agree:
 
-1. The app asks GitHub for a new release a few seconds after it starts and every 4 hours while it runs. This check shows nothing unless there is an update. To check at once and see the result, select **Check for Updates…** on the start screen, or in the application menu on macOS.
+1. The app asks GitHub for a new release a few seconds after it starts and every 4 hours while it runs. This check shows nothing unless there is an update. To check at once and see the result, select **Check for Updates…** at the bottom of the start screen on Windows, or in the application menu on macOS. If there is no newer release, **Up to date** shows next to the version at the top of the start screen.
 2. If there is a newer release, the app downloads it and verifies its update signature and version. This signature is separate from the ones in the table. The app does not install a package that fails this check, or an older release. The start screen then shows that the update is ready. If it is not in view, a system notification can tell you.
 3. Select **Restart to update** to install it and reopen Collab, or **Cancel update** to drop it. If projects still run, or a terminal session uses the bundled CLI, the app asks you to stop them first. After **Cancel update**, the app does not offer that version by itself again until you restart Collab.
 

@@ -26,7 +26,108 @@ async function page(projects = [], addresses = []) {
   }
   await answer("recent_watch");
   await answer("recent_list");
-  return { window, calls, answer, remove: () => window.document.querySelector("#host-rows .remove-project").click() };
+  return { window, calls, answer, list, remove: () => window.document.querySelector("#host-rows .remove-project").click() };
+}
+
+/** The page of an app with the updater and the foot row. `show` gives it a new state, as the app does. */
+async function updatePage(help = true) {
+  const { window, calls, answer, list } = await page();
+  const { document } = window;
+  const card = document.getElementById("desktop-update");
+  list.show_help = help;
+  async function show(status, version = null) {
+    const check = ["idle", "current", "cancelled", "failed"].includes(status);
+    const actions = check ? ["check"] : status === "checking" ? ["cancel"] : status === "relaunch_failed" ? ["relaunch"]
+      : ["ready", "waiting_for_projects", "waiting_for_terminal"].includes(status) ? ["install", "cancel"] : [];
+    list.update = { status, version, actions };
+    window.dispatchEvent(new window.Event("focus"));
+    await answer("recent_list");
+  }
+  return {
+    document, calls, answer, list, show, card,
+    foot: document.querySelector("#start-help [data-update=check]"),
+    open: document.querySelector(".open-folder"),
+    detail: () => document.getElementById("update-detail").textContent,
+    current: () => document.getElementById("update-current").textContent,
+    buttons: () => [...card.querySelectorAll("[data-update]:not([hidden])")].map(button => button.textContent),
+  };
+}
+const CHECK = "Check for Updates…", CANCEL = "Cancel update", INSTALL = "Restart to update";
+
+// The app keeps `idle` during and after its own check, also when that check fails.
+for (const [status, beside] of [["idle", ""], ["current", "Up to date"]]) {
+  test(`the update state ${status} shows no card`, async () => {
+    const { show, card, foot, current } = await updatePage();
+    await show(status);
+    assert.equal(card.hidden, true);
+    assert.equal(current(), beside);
+    assert.equal(foot.hidden, false);
+  });
+}
+
+for (const [status, version, text, buttons] of [
+  ["ready", "1.2.3", "Collab 1.2.3 is ready to install.", [INSTALL, CANCEL]],
+  ["waiting_for_projects", "1.2.3", "Stop running projects before installing Collab 1.2.3, then try again.", [INSTALL, CANCEL]],
+  ["waiting_for_terminal", "1.2.3", "Close terminal sessions using the packaged Collab CLI before installing Collab 1.2.3, then try again.", [INSTALL, CANCEL]],
+  ["installing", "1.2.3", "Installing Collab 1.2.3…", []],
+  ["relaunching", "1.2.3", "Reopening Collab 1.2.3…", []],
+  ["relaunch_failed", "1.2.3", "Collab 1.2.3 was installed but could not reopen.", ["Reopen Collab"]],
+  ["failed", "1.2.3", "Could not install Collab 1.2.3. Check for an update to try again.", [CHECK]],
+  ["cancelled", "1.2.3", "Update cancelled. Nothing was installed.", [CHECK]],
+]) {
+  test(`the update state ${status} shows its card`, async () => {
+    const page = await updatePage();
+    await page.show(status, version);
+    assert.equal(page.card.hidden, false);
+    assert.equal(page.detail(), text);
+    assert.deepEqual(page.buttons(), buttons);
+    assert.equal(page.current(), "");
+    assert.equal(page.foot.hidden, !buttons.includes(CHECK));
+  });
+}
+
+test("the foot row has the update check only where the app allows it", async () => {
+  const { show, foot, card, document } = await updatePage();
+  const help = document.getElementById("start-help");
+  await show("disabled");
+  assert.deepEqual([help.hidden, foot.hidden, card.hidden], [false, true, true]);
+  await show("idle");
+  assert.equal(foot.hidden, false);
+  assert.equal(foot.tabIndex, 0);
+  assert.equal(foot.previousElementSibling.id, "open-releases");
+  const mac = await updatePage(false);
+  await mac.show("idle");
+  assert.equal(mac.document.getElementById("start-help").hidden, true);
+});
+
+for (const [status, version, end] of [["current", null, "nothing new"], ["failed", null, "a failure"], ["ready", "1.2.3", "an update"]]) {
+  test(`a person's check that ends with ${end}`, async () => {
+    const { document, calls, answer, list, show, card, foot, open, detail, buttons, current } = await updatePage();
+    await show("idle");
+    foot.focus();
+    foot.click();
+    list.update = { status: "checking", version: null, actions: ["cancel"] };
+    await answer("desktop_update");
+    await answer("recent_list");
+    assert.equal(card.hidden, false);
+    assert.equal(detail(), "Checking for and verifying an update…");
+    assert.deepEqual(buttons(), [CANCEL]);
+    assert.equal(document.activeElement.textContent, CANCEL);
+
+    await show(status, version);
+    assert.equal(card.hidden, status === "current");
+    assert.equal(current(), status === "current" ? "Up to date" : "");
+    if (status === "current") assert.equal(document.activeElement, open);
+    if (status === "failed") {
+      assert.equal(detail(), "Could not check for an update. Try again.");
+      assert.deepEqual(buttons(), [CHECK]);
+      assert.equal(card.contains(document.activeElement), true);
+    }
+    // The text goes with the next change of the state.
+    await show("checking");
+    assert.equal(current(), "");
+    assert.deepEqual(calls, []);
+  });
 }
 
 const trialProjects = count => Array.from({ length: count }, (_, i) => {
