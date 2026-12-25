@@ -9,7 +9,7 @@ fn setup_releases_only_a_click_and_preserves_shift_bypass() {
     use event::{KeyModifiers, MouseButton::Left, MouseEvent, MouseEventKind::*};
     let mut step = Step::Routes;
     let mut pointer = mouse::Mouse::default();
-    let route = Action::Open(Row::Claude);
+    let route = Action::Select(Row::Claude);
     let hits = [(Rect::new(2, 3, 12, 1), route)];
     let mut input = |kind, column, modifiers| {
         terminal_action(
@@ -74,6 +74,22 @@ pub(in crate::app) fn record_setup(session: &mut tern_sdk::Session<Msg>) {
     assert!(matches!(show_offline(StartScreen::tern(session, TITLE).with_project(root)).unwrap(), Start::Exit));
 }
 
+pub(in crate::app) fn record_provider_choice(session: &mut tern_sdk::Session<Msg>, selected: usize, project: &str, claude_sign_in: bool) -> Vec<u8> {
+    use ratatui::backend::{Backend, CrosstermBackend};
+
+    let claude = if claude_sign_in { ClaudeStatus::SignInRequired } else { ClaudeStatus::Ready };
+    let routes = routes(AgyStatus::Missing, claude, Access::Unavailable);
+    let mut list = checked(&routes);
+    list.chosen = Some(selected);
+    let root = std::path::Path::new(project);
+    draw(&mut StartScreen::tern(session, TITLE).with_project(root), &routes, &list, false, &Step::Routes).unwrap();
+    let (_, buffer) = screen(&routes, &list, 100, 30, project);
+    let mut ansi = Vec::new();
+    let mut backend = CrosstermBackend::new(&mut ansi);
+    backend.draw(buffer.content.iter().enumerate().map(|(i, cell)| ((i % 100) as u16, (i / 100) as u16, cell))).unwrap();
+    ansi
+}
+
 /// The API key's field, before a key is typed.
 pub(in crate::app) fn record_api_key(session: &mut tern_sdk::Session<Msg>) {
     let mut window = signin::Window::first_member(Provider::Codex, false);
@@ -122,7 +138,7 @@ fn external_scene(session: &mut tern_sdk::Session<Msg>, operation: Operation, st
     draw(&mut screen, &[], &list, false, &step).unwrap();
     let area = Rect::new(0, 0, 80, 24);
     let mut buf = Buffer::empty(area);
-    terminal_body(&[], &list, false, &step, area).render(area, &mut buf);
+    terminal_body(&[], &list, false, &step, area, "").render(area, &mut buf);
     (0..area.height).map(|y| (0..area.width).map(|x| buf[(x, y)].symbol()).collect::<String>().trim_end().to_owned() + "\n").collect()
 }
 
@@ -188,9 +204,14 @@ fn installer_starts_only_on_request_and_checks_status_after_exit() {
             LoginAccess { allowed: true, stop: Some(&stop), command: Some(&command) },
             check,
             Duration::ZERO,
-            |_, _, _, step| {
+            |_, list, _, step| {
                 action.set(match step {
-                    Step::Routes if !opened.replace(true) => Some(Action::Open(Row::Claude)),
+                    Step::Routes if !opened.get() => Some(if list.chosen == Some(1) {
+                        opened.set(true);
+                        Action::Enter
+                    } else {
+                        Action::Select(Row::Claude)
+                    }),
                     Step::Routes => {
                         assert_eq!(interrupt, Some("cancel"));
                         done.set(true);
@@ -267,50 +288,68 @@ fn checked(routes: &[Route]) -> List {
 }
 
 /// The screen's rows as text.
-fn screen(routes: &[Route], list: &List, width: u16, height: u16) -> (Vec<String>, Buffer) {
+fn screen(routes: &[Route], list: &List, width: u16, height: u16, project: &str) -> (Vec<String>, Buffer) {
     let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
-    let frame = terminal.draw(|f| f.render_widget(terminal_body(routes, list, false, &Step::Routes, f.area()), f.area())).unwrap();
+    let frame = terminal.draw(|f| f.render_widget(terminal_body(routes, list, false, &Step::Routes, f.area(), project), f.area())).unwrap();
     let rows = frame.buffer.content.chunks(usize::from(width)).map(|row| row.iter().map(|cell| cell.symbol()).collect()).collect();
     (rows, frame.buffer.clone())
 }
 
 #[test]
-fn setup_fits_every_row_and_the_keys_whole_in_80_by_24_and_60_columns() {
+fn setup_fits_every_row_and_the_keys_in_a_100_by_30_terminal() {
     let api = || routes(AgyStatus::Unknown, ClaudeStatus::SignInRequired, Access::Api(None));
     let unusable = || routes(AgyStatus::SignInRequired, ClaudeStatus::Unknown, Access::Unavailable);
-    for (width, height) in [(80, 24), (60, 24)] {
+    for (width, height) in [(100, 30), (80, 24), (60, 24)] {
         for routes in [none_ready(), one_ready(), two_ready(), api(), unusable()] {
-            let list = checked(&routes);
-            let (rows, buf) = screen(&routes, &list, width, height);
+            let mut list = checked(&routes);
+            list.chosen = Some(2);
+            let project = "/work/demo/warehouse";
+            let (rows, buf) = screen(&routes, &list, width, height, project);
             let version = concat!("v", env!("CARGO_PKG_VERSION"));
-            let v = rows.iter().position(|row| row.trim() == version).unwrap();
-            assert!(rows[..v].iter().any(|row| row.contains('█')), "{rows:#?}");
+            let v = rows.iter().position(|row| row.trim() == format!("collab {version}")).unwrap();
             let question = rows.iter().position(|row| row.trim() == QUESTION).unwrap();
+            assert!(v < question);
+            assert_eq!(rows[question + 1].trim(), project);
             // alphabetical, Others last, each row whole on one line
             let column = |row: &str, text: &str| row[..row.find(text).unwrap()].chars().count();
-            let first = column(&rows[question + 1], routes[0].title());
+            let first = column(&rows[question + 3], routes[0].title());
             for (i, route) in routes.iter().enumerate() {
-                let row = &rows[question + 1 + i];
-                let marker = if list.chosen == Some(i) { "❯ " } else { "  " };
-                assert_eq!(row.trim_end().trim_start_matches(' ').trim_start_matches('❯').trim(), route.text(), "{rows:#?}");
-                assert!(row.contains(&format!("{marker}{}", route.title())), "{rows:#?}");
+                let row = &rows[question + 3 + i];
+                let marker = if list.chosen == Some(i) { "▌ " } else { "  " };
+                assert!(row.contains(&format!("{marker}{}  {}", route.row().letter(), route.title())), "{rows:#?}");
+                assert!(row.trim_end().ends_with(route.state().label()), "{rows:#?}");
                 // a chosen row's name and state stay in the others' columns
                 assert_eq!(column(row, route.title()), first, "{rows:#?}");
-                assert_eq!(column(row, route.status()), first + TITLE_WIDTH, "{rows:#?}");
+                assert_eq!(column(row, route.state().label()), first + 16, "{rows:#?}");
             }
-            let keys = format!("{} · R checks again · Esc exits", list.keys(&routes));
-            assert!(rows.iter().any(|row| row.trim() == keys), "{rows:#?}");
-            assert!(rows.iter().any(|row| row.trim() == START_NOTE), "{rows:#?}");
+            let (label, explanation) = routes[2].offer();
+            let explanation = rows.iter().position(|row| row.trim() == explanation).unwrap();
+            let keys = format!("Enter  {label}    R  Check again    Esc  Exit");
+            assert_eq!(rows[explanation + 2].trim(), keys, "{rows:#?}");
+            let after_keys: Vec<_> = rows[explanation + 3..].iter().map(|row| row.trim()).filter(|row| !row.is_empty()).collect();
+            assert_eq!(after_keys.join(" "), START_NOTE, "{rows:#?}");
             assert!(rows.iter().all(|row| !row.contains('…') || row.contains("Checking")), "{rows:#?}");
-            // a click on a row opens that row
+            // A click selects the row without opening it.
             let hits = row_hits(&buf, &routes);
             assert_eq!(
                 hits.iter().map(|(_, a)| format!("{a:?}")).collect::<Vec<_>>(),
-                routes.iter().map(|r| format!("{:?}", Action::Open(r.row()))).collect::<Vec<_>>()
+                routes.iter().map(|r| format!("{:?}", Action::Select(r.row()))).collect::<Vec<_>>()
             );
-            assert_eq!(hits[0].0.y as usize, question + 1);
+            assert_eq!(hits[0].0.y as usize, question + 3);
         }
     }
+}
+
+#[test]
+fn setup_keeps_the_end_of_a_long_path_and_the_full_install_action() {
+    let routes = none_ready();
+    let mut list = checked(&routes);
+    list.chosen = Some(0);
+    let project = format!("/work/{}/warehouse-inventory-service", "東".repeat(60));
+    let (rows, _) = screen(&routes, &list, 100, 30, &project);
+    let path = rows.iter().find(|row| row.trim().starts_with('…')).unwrap().trim();
+    assert!(path.contains('東') && path.ends_with("/warehouse-inventory-service"), "{path}");
+    assert!(rows.iter().any(|row| row.trim() == "Enter  Show installation instructions    R  Check again    Esc  Exit"), "{rows:#?}");
 }
 
 #[test]
@@ -319,9 +358,9 @@ fn no_provider_is_chosen_unless_exactly_one_is_ready() {
     assert_eq!(checked(&none_ready()).chosen, None);
     assert_eq!(checked(&one_ready()).chosen, Some(1));
     assert_eq!(checked(&two_ready()).chosen, None);
-    let (rows, _) = screen(&two_ready(), &checked(&two_ready()), 80, 24);
-    assert!(rows.iter().all(|row| !row.contains('❯')), "{rows:#?}");
-    assert!(rows.iter().any(|row| row.trim() == "↑↓ pick · R checks again · Esc exits"), "{rows:#?}");
+    let (rows, _) = screen(&two_ready(), &checked(&two_ready()), 80, 24, "/work/demo/warehouse");
+    assert!(rows.iter().all(|row| !row.contains('▌')), "{rows:#?}");
+    assert!(rows.iter().any(|row| row.trim() == "R  Check again    Esc  Exit"), "{rows:#?}");
     // Enter with no row chosen says what to do
     let mut list = checked(&two_ready());
     let later = list.quiet + GUARD;
@@ -344,42 +383,32 @@ fn no_provider_is_chosen_unless_exactly_one_is_ready() {
     assert_eq!((list.chosen, list.note.as_deref()), (None, Some("Checked: none ready.")));
     list.checked(&one_ready(), true, now);
     assert_eq!(list.chosen, Some(1));
-    assert_eq!(list.keys(&one_ready()), "↑↓ pick · Enter starts");
-    assert_eq!(list.keys(&routes(AgyStatus::Missing, ClaudeStatus::SignInRequired, Access::Missing)), "↑↓ pick · Enter sets up");
+    assert_eq!(list.selected(&one_ready()).map(Route::offer).map(|(label, _)| label), Some("Start with Claude Code"));
 }
 
 #[test]
-fn enter_or_a_letter_held_or_typed_ahead_starts_nothing() {
+fn only_enter_opens_the_selection_and_a_held_or_early_enter_starts_nothing() {
     let t0 = Instant::now();
     let at = |ms| t0 + Duration::from_millis(ms);
     let routes = one_ready();
-    for press in [Action::Enter, Action::Typed(Row::Claude)] {
-        let mut list = List::new(t0);
-        // typed while the check runs
-        assert_eq!(list.act(press, &routes, true, at(5_000), GUARD), None);
-        list.checked(&routes, false, at(5_000));
-        // held down: the terminal sends a press each 40 ms, for a second
-        for ms in (5_040..6_040).step_by(40) {
-            assert_eq!(list.act(press, &routes, false, at(ms), GUARD), None, "{ms}");
-        }
-        // released: the next press 300 ms after the last opens the row
-        assert_eq!(list.act(press, &routes, false, at(6_000 + 299), GUARD), None);
-        assert_eq!(list.act(press, &routes, false, at(6_299 + 300), GUARD), Some(1));
-    }
-    // arrows and a click act at once, but a click not while a check runs
     let mut list = List::new(t0);
-    list.checked(&routes, false, t0);
-    assert_eq!(list.act(Action::Open(Row::Others), &routes, true, t0, GUARD), None);
-    assert_eq!(list.act(Action::Move(true), &routes, false, t0, GUARD), None);
-    assert_eq!(list.chosen, Some(2));
-    assert_eq!(list.act(Action::Open(Row::Others), &routes, false, t0, GUARD), Some(3));
+    assert_eq!(list.act(Action::Enter, &routes, true, at(5_000), GUARD), None);
+    list.checked(&routes, false, at(5_000));
+    // A held key repeats every 40 ms.
+    for ms in (5_040..6_040).step_by(40) {
+        assert_eq!(list.act(Action::Enter, &routes, false, at(ms), GUARD), None, "{ms}");
+    }
+    assert_eq!(list.act(Action::Enter, &routes, false, at(6_299), GUARD), None);
+    assert_eq!(list.act(Action::Select(Row::Others), &routes, false, at(6_300), GUARD), None);
+    assert_eq!(list.chosen, Some(3));
+    assert_eq!(list.act(Action::Enter, &routes, false, at(6_599), GUARD), Some(3));
 }
 
 #[test]
 fn each_key_does_what_its_row_or_button_says() {
     let key = KeyEvent::from;
     let error = || Step::Error(Retry::Models(Catalog::Provider(Provider::Codex)), "HTTP 403".into());
-    let mut pairs: Vec<(Step, KeyEvent, Action)> = two_ready().iter().map(|r| (Step::Routes, letter(r.row().letter()), Action::Typed(r.row()))).collect();
+    let mut pairs: Vec<(Step, KeyEvent, Action)> = two_ready().iter().map(|r| (Step::Routes, letter(r.row().letter()), Action::Select(r.row()))).collect();
     pairs.extend([
         (Step::Routes, letter('R'), Action::Recheck),
         (Step::Routes, key(KeyCode::Char('R')), Action::Recheck),
@@ -460,7 +489,7 @@ fn is_exit(start: &Start) -> bool {
 fn first_start_with_no_provider_ready_asks_to_choose() {
     let (start, shown) = drive(|_| none_ready(), vec![Action::Enter]);
     assert!(is_exit(&start));
-    assert_eq!(shown, ["routes None None", "routes None Some(\"Pick a provider with ↑↓.\")"]);
+    assert_eq!(shown, ["routes None None", &format!("routes None Some({CHOOSE:?})")]);
 }
 
 #[test]
@@ -480,9 +509,12 @@ fn first_start_with_two_ready_starts_the_chosen_one() {
 #[test]
 fn claude_code_signed_out_says_how_to_sign_in_then_checks_again() {
     let check = |_: &AtomicBool| routes(AgyStatus::Missing, ClaudeStatus::SignInRequired, Access::Missing);
-    let (start, shown) = drive(check, vec![Action::Typed(Row::Claude), Action::Recheck]);
+    let (start, shown) = drive(check, vec![Action::Select(Row::Claude), Action::Enter, Action::Recheck]);
     assert!(is_exit(&start));
-    assert_eq!(shown, ["routes None None", "Run claude auth login in another terminal.", "checking", "routes Some(1) Some(\"Checked: none ready.\")"]);
+    assert_eq!(
+        shown,
+        ["routes None None", "routes Some(1) None", "Run claude auth login in another terminal.", "checking", "routes Some(1) Some(\"Checked: none ready.\")"]
+    );
 }
 
 #[test]
@@ -590,7 +622,7 @@ fn setup_selects_the_catalog_of_the_local_credential() {
     // a sign-in with that key ends: it starts, and the rows learn the key
     let mut rows = none_ready();
     assert!(matches!(after_sign_in(provider, true, Some(&mut rows), false), Break(Start::Model(m)) if m == provider.member_model(&picker[0])));
-    assert!(rows[2].ready(), "{}", rows[2].status());
+    assert!(rows[2].ready(), "{}", rows[2].state().label());
     TEST_ENV.set(Some("test-env-key".to_owned()));
     assert!(matches!(provider.access().start(provider, false), Continue(Step::Error(Retry::SignIn(_), _))));
     assert!(matches!(api_start(provider, Some(&[])), Continue(Step::Error(Retry::SignIn(_), _))));
@@ -660,9 +692,14 @@ fn external_sign_in_checks_status_and_stops_without_leaving_a_command() {
             LoginAccess { allowed: true, stop: Some(&stop), command: Some(&command) },
             check,
             Duration::ZERO,
-            |_, _, _, step| {
+            |_, list, _, step| {
                 action.set(match step {
-                    Step::Routes if !shown_routes.replace(true) => Some(Action::Open(if agy { Row::Antigravity } else { Row::Claude })),
+                    Step::Routes if !shown_routes.get() => Some(if list.chosen == Some(usize::from(!agy)) {
+                        shown_routes.set(true);
+                        Action::Enter
+                    } else {
+                        Action::Select(if agy { Row::Antigravity } else { Row::Claude })
+                    }),
                     Step::External(_, External::Offer) => {
                         if interrupt == Some("prestop") {
                             stop.store(true, Ordering::Release);

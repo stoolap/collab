@@ -16,7 +16,7 @@ pub struct BrowserOptions {
 type RunTerminal = fn(App, Receiver<Ev>, &mut Option<server::Server>, &mut bool) -> (App, io::Result<()>);
 
 pub(crate) struct TerminalDriver {
-    pub setup: fn() -> io::Result<SetupDecision>,
+    pub setup: fn(&Paths) -> io::Result<SetupDecision>,
     pub first_commit: fn(&Paths, FirstCommitMissing, nocommit::CommitMode) -> io::Result<nocommit::Next>,
     pub git_identity: fn(&Paths, bool) -> io::Result<bool>,
     pub trust: fn(&Paths, TrustReview) -> io::Result<bool>,

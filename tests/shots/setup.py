@@ -234,14 +234,16 @@ def shot(binary, out, front, choices_only):
             ctl(f"type {json.dumps(attempt['redirect_uri'][0] + '?' + query)}")
             ctl("key Return")
 
-        # Enter and the letters act only after the rows show for a while:
-        # a key typed ahead starts nothing
-        sign_in = [*pause(), "key o", *expect("Sign in ·"), "shot signin", "key Return", *pause()]
+        # A letter selects a row. Only Enter opens it after the rows settle.
+        def open_route(letter):
+            return [*pause(), f"key {letter}", "key Return"]
+
+        sign_in = [*open_route("o"), *expect("Sign in · OpenAI"), "shot signin", "key Return", *pause()]
         if not terminal:
             sign_in += [browse, *pause()]
         try:
             if choices_only:
-                home = run("cancel", [*expect("Not installed"), "shot choices", *pause(), "key o", *expect("Sign in ·"), "shot signin",
+                home = run("cancel", [*expect("Not installed"), "shot choices", *open_route("o"), *expect("Sign in · OpenAI"), "shot signin",
                                       "key Escape", *expect("Not installed"), "key Escape"])
                 pristine(home)
                 home.mkdir(exist_ok=True)
@@ -250,21 +252,21 @@ def shot(binary, out, front, choices_only):
                     "scopes": ["chatgpt.tokens.use.direct"],
                 }))
                 (home / "codex-models.json").write_text(json.dumps([{"slug": "gpt-1", "display_name": "Test model 1"}]))
-                run("openai-only", [*expect("Ready, ChatGPT plan"), "shot choices", "key Escape"])
+                run("openai-only", [*expect("OpenAI is ready with your ChatGPT plan."), "shot choices", "key Escape"])
                 claude(True)
-                run("both", [*expect("Claude Code  Ready"), "shot choices", "key r", *pause(), *expect("Checked: 2 ready."), "shot checked",
+                run("both", [*expect("Choose a provider"), "shot choices", "key r", *pause(), *expect("Checked: 2 ready."), "shot checked",
                              "key Escape"])
                 pristine(home)
                 assert not server.paths, server.paths
                 return
 
-            home = run("cancel", [*expect("Not installed"), "shot choices", *pause(), "key o", *expect("Sign in ·"), "key Escape",
+            home = run("cancel", [*expect("Not installed"), "shot choices", *open_route("o"), *expect("Sign in · OpenAI"), "key Escape",
                                   *expect("Not installed"), "shot back"])
             pristine(home)
             assert not server.paths, server.paths
             claude(False)
-            home = run("signin", [*expect("Not signed in"), "shot choices", *sign_in, *expect("No models are"),
-                                  "shot empty", "key r", *expect("Could not check"), "shot error", "key r", *expect("alice"), "shot first"])
+            home = run("signin", [*expect("Choose a provider"), "shot choices", *sign_in, *expect("No models were listed"),
+                                  "shot empty", "key r", *expect("ChatGPT plan use is unavailable"), "shot error", "key r", *expect("alice"), "shot first"])
             group(home, "openai/gpt-2")
             assert server.exchanges == ["accept"], server.exchanges
             assert server.paths.count("/v1/models") == 3, server.paths
@@ -298,13 +300,13 @@ def shot(binary, out, front, choices_only):
             api = root / "api"
             api.mkdir()
             (api / "openai-api-key.json").write_text(json.dumps({"key": "fake-setup-key", "models": ["gpt-6.2-sol", "gpt-5.4-mini"]}))
-            run("api", [*expect("Ready, API key"), *pause(), "key o", *expect("alice"), "shot first"], "api")
+            run("api", [*expect("OpenAI is ready with an API key, billed separately."), *open_route("o"), *expect("alice"), "shot first"], "api")
             group(api, "openai/gpt-5.4-mini")
 
             before_slow = server.paths.count("/v1/models")
             server.models.append("slow")
-            slow = run("slow", [*expect("Not signed in"), *sign_in, *expect("Checking models"), "shot loading",
-                                "key Escape", *expect("Ready, ChatGPT plan"), "shot back"], "slow")
+            slow = run("slow", [*expect("Choose a provider"), *sign_in, *expect("Checking models"), "shot loading",
+                                "key Escape", *expect("OpenAI is ready with your ChatGPT plan."), "shot back"], "slow")
             pristine(slow)
             assert (slow / "codex-login.json").is_file()
             assert not (slow / "codex-models.json").exists()
@@ -312,11 +314,11 @@ def shot(binary, out, front, choices_only):
             agy = exe / "agy"
             agy.write_text('#!/bin/sh\ncase "$1" in\nlogin) exit 0;;\nmodels) printf "fixture-first\\tFirst\\nfixture-second\\tSecond\\n";;\n*) exit 1;;\nesac\n')
             agy.chmod(0o700)
-            google = run("google", [*expect("Antigravity  Ready"), *pause(), "key a", *expect("alice"), "shot first"], "google")
+            google = run("google", [*expect("Antigravity is installed and signed in."), *open_route("a"), *expect("alice"), "shot first"], "google")
             group(google, "google/fixture-first")
             agy.unlink()
             claude(True)
-            only = run("claude", [*expect("Claude Code  Ready"), *pause(), "key c", *expect("alice"), "shot first"], "claude")
+            only = run("claude", [*expect("Claude Code is installed and signed in."), *open_route("c"), *expect("alice"), "shot first"], "claude")
             assert [p.read_text() for p in only.rglob("members")] == ["alice,bob,carol"]
             explicit = run("explicit", [*expect("members"), "shot first"], "explicit", ("up", "--members", "ann,bob,cy"))
             assert [p.read_text() for p in explicit.rglob("members")] == ["ann,bob,cy"]

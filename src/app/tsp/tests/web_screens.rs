@@ -70,6 +70,28 @@ fn start_screen(path: &Path, run: impl FnOnce(&mut Session<Msg>)) -> String {
     normalized(path)
 }
 
+#[test]
+#[ignore = "export fake provider choice in Tern and at 100×30 for screenshot checks"]
+fn provider_choice_recording() {
+    let dir = Path::new(&std::env::var_os("COLLAB_PROVIDER_SHOTS").unwrap()).canonicalize().unwrap();
+    assert!(dir.starts_with(std::env::temp_dir()) && dir != std::env::temp_dir());
+    let raw = tempfile::tempdir().unwrap();
+    let project = "/work/demo/warehouse";
+    for (name, selected, marker, path, claude_sign_in) in [
+        ("not-installed", 0, "Show installation instructions", project, false),
+        ("ready", 1, "Start with Claude Code", project, false),
+        ("sign-in-again", 2, "Sign in to OpenAI", project, false),
+        ("narrow-claude", 1, "Sign in to Claude Code", project, true),
+        ("long-path", 1, "Start with Claude Code", "/work/customers/northwind/platform/services/warehouse-inventory-service", false),
+    ] {
+        let mut terminal = Vec::new();
+        let log = start_screen(&raw.path().join(name), |session| terminal = crate::app::setup::record_provider_choice(session, selected, path, claude_sign_in));
+        assert!(log.contains(marker) && String::from_utf8_lossy(&terminal).contains(marker));
+        std::fs::write(dir.join(format!("{name}.jsonl")), log).unwrap();
+        std::fs::write(dir.join(format!("{name}.ansi")), terminal).unwrap();
+    }
+}
+
 fn record(path: &Path, app: &mut App) -> String {
     record_as(path, app, SurfaceOptions::screen())
 }
@@ -1404,7 +1426,34 @@ fn sdk_web_screen_corpus() {
     )));
     let view = task.view_for_web(None, Instant::now(), &[]);
     save("browser-task-edited", record_view(&temp.path().join("browser-task-edited"), SurfaceOptions::inline(), view), "changeResult");
-    save("setup", start_screen(&temp.path().join("setup"), crate::app::setup::record_setup), "collab.setup.rows");
+    save("setup", start_screen(&temp.path().join("setup"), crate::app::setup::record_setup), "collab.view.dialog.choices");
+    let missing = start_screen(&temp.path().join("setup-not-installed"), |session| {
+        crate::app::setup::record_provider_choice(session, 0, "/work/demo/warehouse", false);
+    });
+    save("setup-not-installed", missing, "Show installation instructions");
+    let dialog = StartScreen::dialog(
+        None,
+        StartDialog {
+            title: "Check the project",
+            context: Some(ui::text("Example project").key("project").into()),
+            notice: Some(super::super::web_screen::StartNotice {
+                title: "The check did not run",
+                next: "Enter a command, then try again.",
+                detail: Some("No command"),
+            }),
+            content: vec![
+                ui::field("Command").key("command").prop("error", "Enter a command.").child(ui::input().key("input")).into(),
+                ui::code("git status --short").key("example").wrap(true).into(),
+                ui::button("Open guide").key("guide").href("https://example.invalid/guide").into(),
+            ],
+            main: Some(ui::button("Try again").key("retry")),
+            secondary: vec![],
+            exit: ui::button("Back").key("back").keys(["esc"]),
+            foot: Some("Nothing ran."),
+            wide: true,
+        },
+    );
+    save("start-dialog", record_view(&temp.path().join("start-dialog"), SurfaceOptions::screen(), dialog), "collab.setup.notice.detail");
     save("setup-api-key", start_screen(&temp.path().join("setup-api-key"), crate::app::setup::record_api_key), "API key");
     save("first-commit", start_screen(&temp.path().join("first-commit"), crate::app::nocommit::record_first_commit), "Work in the shared directory");
     save("missing-git", start_screen(&temp.path().join("missing-git"), crate::app::nocommit::record_missing_git), "Check again");

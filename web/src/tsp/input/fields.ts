@@ -390,7 +390,7 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
     if (/^F(?:[1-9]|1[0-2])$/.test(e.key) || e.metaKey && store.tape) return;
     if (!isBox(target) && target.matches("input, textarea, select, [contenteditable]")) return;
     if ((e.key === "ArrowUp" || e.key === "ArrowDown" || e.key === "Escape") && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey &&
-      root.querySelector('[data-role="collab.view.overlay.hotkeys"]:not(.cb-sheet-exit)')) {
+      root.querySelector('[data-role="collab.view.overlay.hotkeys"]:not(.cb-sheet-exit), [data-role="collab.view.dialog.choices"]')) {
       const data = encode(e, program.keys);
       if (data !== undefined) write(data);
       return e.preventDefault(), keys();
@@ -405,7 +405,9 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
         return;
       }
     }
-    if ((e.key === "Tab" || e.key === "Enter" || e.key === " ") && nativeControlKey(e, target, page(), root)) return;
+    // A provider row selects on click or Space. Enter runs the dialog's action.
+    const providerEnter = e.key === "Enter" && target.closest('[data-role="collab.view.dialog.choices"]');
+    if (!providerEnter && (e.key === "Tab" || e.key === "Enter" || e.key === " ") && nativeControlKey(e, target, page(), root)) return;
     if (store.tape?.(e)) return e.preventDefault(), keys();
     if (store.tray.key(e, blankDraft)) return e.preventDefault(), keys();
     const node = focused();

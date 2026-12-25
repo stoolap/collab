@@ -312,10 +312,36 @@ fn a_reload_draws_the_setup_whole_and_a_stop_ends_it() {
     let new = Page::open(&inbox);
     let again = new.frame_with("main.setup.step.rows");
     assert_eq!((&again["sf"], &again["ops"]), (&first["sf"], &first["ops"]));
-    old.click(&first, "main.setup.step.actions.back");
+    old.click(&first, "main.setup.step.actions.tail.back");
     new.ack(&again);
     thread::sleep(Duration::from_millis(300));
     assert!(!running.is_finished());
     stop.store(true, Ordering::Release);
     assert_eq!(running.join().unwrap().err().unwrap().kind(), io::ErrorKind::Interrupted);
+}
+
+#[test]
+fn setup_on_a_page_selects_a_route_then_runs_its_main_action() {
+    let inbox = WebScreenInbox::default();
+    let (_stop, running) = step(&inbox, "start.setup", setup::show_offline);
+    let page = Page::open(&inbox);
+    let first = page.frame_with("main.setup.step.rows");
+    assert_eq!(first["sf"], "start.setup");
+    page.ack(&first);
+    page.input.send(Some(b"c".to_vec())).unwrap();
+    let selected = page.frame_with("Install Claude Code");
+    page.ack(&selected);
+    page.input.send(Some(b"\x1b[B".to_vec())).unwrap();
+    let selected = page.frame_with("Sign in to OpenAI");
+    page.ack(&selected);
+    // The initial Enter guard has time to expire even on a fast runner.
+    thread::sleep(crate::app::setup::GUARD);
+    page.click(&selected, "main.setup.step.actions.main");
+    let sign_in = page.frame_with("Sign in with ChatGPT");
+    page.ack(&sign_in);
+    page.input.send(Some(b"\x1b[27u".to_vec())).unwrap();
+    let back = page.frame_with("Sign in to OpenAI");
+    page.ack(&back);
+    page.input.send(Some(b"\x1b[27u".to_vec())).unwrap();
+    assert!(matches!(running.join().unwrap().unwrap(), setup::Start::Exit));
 }

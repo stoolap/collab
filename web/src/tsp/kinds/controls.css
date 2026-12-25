@@ -63,6 +63,8 @@ a.cb-button { text-decoration: none; }
 /* An unknown icon name draws nothing and keeps no slot. */
 .cb-btn-ic:empty, .cb-item-ic:empty { display: none; }
 .cb-button[data-variant="primary"] .cb-kbd { color: var(--theme-on-accent-key); }
+[data-role="collab.view.dialog.choices"] { min-width: 0; }
+[data-role="collab.view.dialog.exit"] .cb-kbd { text-transform: capitalize; }
 .cb-reader .cb-button:is([data-role="collab.view.composer.stop"], [data-role="collab.view.composer.send"]) {
   --cb-composer-action-fill: var(--cb-c-accent-fill);
   width: var(--theme-composer-action-size); height: var(--theme-composer-action-size);

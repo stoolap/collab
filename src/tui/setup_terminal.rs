@@ -1,44 +1,111 @@
 use super::{KeyCode, close_screen, io, logo_mask, mouse, other_endpoints, render, selection, terminal_input::terminal_key};
 use crate::app::setup::*;
 use crate::app::trust::StopCommand;
+use crate::platform::paths::Paths;
 use crossterm::event::{self, Event, MouseEvent, MouseEventKind};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Alignment, Margin, Rect};
 use ratatui::style::{Color, Modifier, Style};
-use ratatui::text::Line;
+use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget, Wrap};
 use std::io::Write as _;
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
 
 /// Space for the brand and its centered key rows.
 pub(crate) const BRAND_WIDTH: u16 = 60;
+const ROUTES_WIDTH: u16 = 68;
 /// Under a step that needs work outside collab.
 const NEXT_KEYS: &str = "R checks again · Esc goes back";
-/// The rows' width: the widest row whole, in 60 columns too.
-const ROWS_WIDTH: u16 = 50;
 
-pub(crate) fn terminal_body(routes: &[Route], list: &List, checking: bool, step: &Step, area: Rect) -> Brand {
+/// The action row's keys, in the order the dialog uses them.
+pub(crate) fn key_hints(keys: &[(&str, &str)]) -> Line<'static> {
+    let mut spans = Vec::new();
+    for &(key, label) in keys {
+        if !spans.is_empty() {
+            spans.push(Span::raw("    "));
+        }
+        spans.push(Span::styled(key.to_owned(), Style::default().add_modifier(Modifier::BOLD)));
+        spans.push(Span::raw(format!("  {label}")));
+    }
+    Line::from(spans)
+}
+
+fn path_tail(path: &str, width: usize) -> String {
+    if width == 0 {
+        return String::new();
+    }
+    if path.width() <= width {
+        return path.to_owned();
+    }
+    let mut room = width - 1;
+    let from = path
+        .grapheme_indices(true)
+        .rev()
+        .take_while(|&(_, text)| {
+            let width = text.width();
+            if width > room {
+                return false;
+            }
+            room -= width;
+            true
+        })
+        .last()
+        .map_or(path.len(), |(i, _)| i);
+    format!("…{}", &path[from..])
+}
+
+pub(crate) fn terminal_body(routes: &[Route], list: &List, checking: bool, step: &Step, area: Rect, project: &str) -> Brand {
     let roomy = area.height > 26;
     let mut lines = Vec::new();
-    if roomy {
+    if roomy && !matches!(step, Step::Routes) {
         lines.push(Line::styled(TITLE, Style::default().add_modifier(Modifier::BOLD)).centered());
     }
-    let chosen = Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD);
     match step {
         Step::Routes => {
-            lines.push(Line::from(QUESTION));
+            let bold = Style::default().add_modifier(Modifier::BOLD);
+            let muted = Style::default().add_modifier(Modifier::DIM);
+            let accent = Style::default().fg(Color::Cyan);
+            lines.extend([
+                Line::from(vec![Span::styled("collab", accent), Span::styled(concat!(" v", env!("CARGO_PKG_VERSION")), muted)]),
+                Line::default(),
+                Line::styled(QUESTION, bold),
+                Line::styled(path_tail(project, usize::from(brand_column(area, ROUTES_WIDTH).width)), muted),
+                Line::default(),
+            ]);
             lines.extend(routes.iter().enumerate().map(|(i, route)| {
-                if list.chosen == Some(i) { Line::styled(format!("❯ {}", route.text()), chosen) } else { Line::from(format!("  {}", route.text())) }
+                let state = route.state();
+                let (mark, style) = match state {
+                    RouteState::Ready => ("● ", Style::default().fg(Color::Green)),
+                    RouteState::SignIn | RouteState::SignInAgain => ("● ", Style::default().fg(Color::Yellow)),
+                    RouteState::Unknown | RouteState::Missing => ("○ ", muted),
+                    RouteState::Endpoint => ("  ", muted),
+                };
+                let selected = list.chosen == Some(i);
+                Line::from(vec![
+                    Span::styled(if selected { "▌ " } else { "  " }, accent),
+                    Span::styled(format!("{}  {:<14}", route.row().letter(), route.title()), if selected { bold } else { Style::default() }),
+                    Span::styled(mark, style),
+                    Span::styled(state.label(), style),
+                ])
             }));
-            if let Some(note) = &list.note {
-                lines.push(Line::from(note.to_string()));
+            let selected = list.selected(routes).map(Route::offer);
+            let explanation = selected.map_or(CHOOSE, |(_, explanation)| explanation);
+            lines.extend([Line::default(), Line::from(explanation)]);
+            if let Some(note) = list.note.as_deref().filter(|&note| note != explanation) {
+                lines.push(Line::from(note.to_owned()));
             }
-            if roomy {
-                lines.push(Line::default());
+            lines.push(Line::default());
+            let mut keys = Vec::new();
+            if checking {
+                lines.push(Line::styled("Checking…", muted));
+            } else {
+                keys.extend(selected.map(|(label, _)| ("Enter", label)));
+                keys.push(("R", "Check again"));
             }
-            lines.push(Line::from(if checking { "Checking…".to_owned() } else { format!("{} · R checks again · Esc exits", list.keys(routes)) }).centered());
-            lines.push(Line::styled(START_NOTE, Style::default().add_modifier(Modifier::DIM)));
-            // the rows' width, not their text's: a row is never cut
-            return Brand { lines, lit: close_screen::Dissolve::ALL, stable_width: Some(ROWS_WIDTH) };
+            keys.push(("Esc", "Exit"));
+            lines.extend([key_hints(&keys), Line::default(), Line::styled(START_NOTE, muted)]);
+            return Brand { lines, lit: None, stable_width: Some(ROUTES_WIDTH) };
         }
         Step::Next(text) => lines.extend([Line::from(text.clone()), Line::from(NEXT_KEYS).centered()]),
         Step::External(operation, state) => {
@@ -55,7 +122,7 @@ pub(crate) fn terminal_body(routes: &[Route], list: &List, checking: bool, step:
         Step::Loading(..) => lines.extend([Line::from("Checking models…").centered(), Line::from("Esc  Back").centered()]),
         Step::Error(_, error) => lines.extend([error.as_str().to_owned().into(), Line::from("(R) Retry    Esc  Back").centered()]),
     }
-    Brand { lines, lit: close_screen::Dissolve::ALL, stable_width: None }
+    Brand { lines, lit: Some(close_screen::Dissolve::ALL), stable_width: None }
 }
 
 fn external_controls(operation: Operation, step: &External) -> &'static [(&'static str, Action)] {
@@ -84,9 +151,10 @@ pub(crate) fn row_hits(buf: &Buffer, routes: &[Route]) -> Vec<(Rect, Action)> {
     (area.top()..area.bottom())
         .filter_map(|y| {
             let text: String = (area.left()..area.right()).map(|x| buf[(x, y)].symbol()).collect();
-            let row = text.trim_start().trim_start_matches('❯').trim_start();
-            let route = routes.iter().find(|r| row.starts_with(&r.text()))?;
-            Some((Rect::new(area.x, y, area.width, 1), Action::Open(route.row())))
+            let row = text.trim_start().trim_start_matches('▌').trim_start();
+            let (letter, name) = row.split_once("  ")?;
+            let route = routes.iter().find(|r| letter.starts_with(r.row().letter()) && letter.len() == 1 && name.starts_with(r.title()))?;
+            Some((Rect::new(area.x, y, area.width, 1), Action::Select(route.row())))
         })
         .collect()
 }
@@ -101,12 +169,12 @@ pub(crate) fn branded(lines: Vec<Line<'static>>) -> impl Widget {
 }
 
 pub(in crate::tui) fn branded_mark(lines: Vec<Line<'static>>, lit: u32, stable_width: Option<u16>) -> impl Widget {
-    Brand { lines, lit, stable_width }
+    Brand { lines, lit: Some(lit), stable_width }
 }
 
 pub(crate) struct Brand {
     lines: Vec<Line<'static>>,
-    lit: u32,
+    lit: Option<u32>,
     stable_width: Option<u16>,
 }
 
@@ -152,9 +220,8 @@ impl Brand {
             sections.push((paragraph, Rect { height, ..area }, source));
         }
         let room = usize::from(wide.height).saturating_sub(rows + 5);
-        let mark = logo_mask(self.lit);
-        let brand = render::brand_mark(mark, room);
-        let gap = usize::from(rows + brand.len() < usize::from(wide.height));
+        let brand = self.lit.map_or_else(Vec::new, |lit| render::brand_mark(logo_mask(lit), room));
+        let gap = usize::from(self.lit.is_some() && rows + brand.len() < usize::from(wide.height));
         let padding = usize::from(wide.height).saturating_sub(rows + brand.len() + gap) / 2;
         let y = wide.y + padding as u16;
         let mark_height = brand.len() as u16;
@@ -172,8 +239,9 @@ impl Brand {
     }
 }
 
-pub(in crate::tui) fn run() -> io::Result<Start> {
+pub(in crate::tui) fn run(paths: &Paths) -> io::Result<Start> {
     let mut term = super::open_for_question(|| "This group has no provider yet. Start Collab in a terminal to choose one.".into())?;
+    let project = paths.root.to_string_lossy();
     let mut out = io::stdout();
     let capture = mouse::capture();
     let _ = crossterm::execute!(out, event::EnableBracketedPaste);
@@ -204,7 +272,7 @@ pub(in crate::tui) fn run() -> io::Result<Start> {
                     _ => {
                         let mut displayed = selection::Displayed::default();
                         let area = f.area();
-                        terminal_body(routes, list, checking, step, area).render_into(area, f.buffer_mut(), Some(&mut displayed));
+                        terminal_body(routes, list, checking, step, area, &project).render_into(area, f.buffer_mut(), Some(&mut displayed));
                         match step {
                             Step::Routes => *hits.borrow_mut() = row_hits(f.buffer_mut(), routes),
                             Step::External(operation, state) => *hits.borrow_mut() = external_hits(f.buffer_mut(), *operation, state),
@@ -300,7 +368,7 @@ pub(crate) fn terminal_action(
             setup_paste(step, stop, text)
         }
         Event::Mouse(m) => match pointer.update(m, hits.iter(), |a| {
-            !matches!(a, Action::Open(_) | Action::BeginExternal | Action::Install | Action::Endpoint(other_endpoints::Action::Pick(_)))
+            !matches!(a, Action::Select(_) | Action::BeginExternal | Action::Install | Action::Endpoint(other_endpoints::Action::Pick(_)))
         })? {
             Action::SignIn(a) => sign_in_action(step, a, copy),
             action => Some(action),

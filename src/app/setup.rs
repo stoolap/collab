@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 use tern_sdk::{Input, ui};
 
 use super::key::{KeyCode, KeyEvent, KeyModifiers};
-use super::tsp::{Head, Msg, StartInput, StartScreen};
+use super::tsp::{Head, Msg, StartDialog, StartInput, StartScreen};
 use super::{other_endpoints, signin};
 use crate::harness::claude::{ClaudeStatus, probe_claude};
 use crate::harness::notice::{self, ErrorText, Notice};
@@ -41,14 +41,13 @@ use external_login::{SetupProcess, Tool};
 
 pub(crate) const TICK: Duration = Duration::from_millis(50);
 pub(crate) const TITLE: &str = "Set up collab";
-pub(crate) const QUESTION: &str = "Which provider do you want to start with?";
+pub(crate) const QUESTION: &str = "Choose a provider";
 /// Under the routes: the choice is not final.
-pub(crate) const START_NOTE: &str = "3 members. Change or mix models with /model.";
-const CHOOSE: &str = "Pick a provider with ↑↓.";
-/// How long Enter and the letters wait for no press after the rows
-/// change: a key held down or typed ahead starts nothing.
+pub(crate) const START_NOTE: &str = "Collab starts 3 members. Change or mix models later with /model.";
+pub(crate) const CHOOSE: &str = "Pick a provider with ↑↓ or its letter.";
+/// How long Enter waits for no press after the rows change: a key held
+/// down or typed ahead starts nothing.
 pub(crate) const GUARD: Duration = Duration::from_millis(300);
-const TITLE_WIDTH: usize = 13;
 
 pub(super) fn antigravity_login_help() -> String {
     format!("Antigravity: install agy if needed ({AGY_INSTALL_URL}). Run `agy login` in a terminal, then use `/model` to select a Google model.")
@@ -71,10 +70,8 @@ pub(crate) enum Action {
     Move(bool),
     /// Enter: open the chosen row.
     Enter,
-    /// A row's letter: choose the row and open it.
-    Typed(Row),
-    /// A click on a row: choose the row and open it.
-    Open(Row),
+    /// A row's letter or click selects the row without opening it.
+    Select(Row),
     Retry,
     Back,
     BeginExternal,
@@ -112,6 +109,38 @@ pub(crate) enum Route {
     Others,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum RouteState {
+    Ready,
+    SignIn,
+    SignInAgain,
+    Missing,
+    Unknown,
+    Endpoint,
+}
+
+impl RouteState {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Ready => "Ready",
+            Self::SignIn => "Sign in",
+            Self::SignInAgain => "Sign in again",
+            Self::Missing => "Not installed",
+            Self::Unknown => "Status unknown",
+            Self::Endpoint => "Your own endpoint",
+        }
+    }
+
+    fn mark(self) -> &'static str {
+        match self {
+            Self::Ready => "ready",
+            Self::SignIn | Self::SignInAgain => "sign-in",
+            Self::Missing | Self::Unknown => "empty",
+            Self::Endpoint => "none",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AgyStatus {
     Ready,
@@ -142,8 +171,8 @@ impl Access {
 }
 
 impl Row {
-    /// The letter that opens the row.
-    fn letter(self) -> char {
+    /// The letter that selects the row.
+    pub(crate) fn letter(self) -> char {
         match self {
             Self::Antigravity => 'A',
             Self::Claude => 'C',
@@ -163,7 +192,7 @@ impl Route {
         }
     }
 
-    fn title(&self) -> &'static str {
+    pub(crate) fn title(&self) -> &'static str {
         match self {
             Self::Antigravity(_) => "Antigravity",
             Self::Claude(_) => "Claude Code",
@@ -172,29 +201,41 @@ impl Route {
         }
     }
 
-    /// The state, short: what to do comes on Enter.
-    fn status(&self) -> &'static str {
+    pub(crate) fn state(&self) -> RouteState {
         match self {
-            Self::Antigravity(AgyStatus::Ready) | Self::Claude(ClaudeStatus::Ready) => "Ready",
-            Self::Antigravity(AgyStatus::Missing) | Self::Claude(ClaudeStatus::Missing) => "Not installed",
-            Self::Antigravity(AgyStatus::SignInRequired) | Self::Claude(ClaudeStatus::SignInRequired) => "Not signed in",
-            Self::Antigravity(AgyStatus::Unknown) | Self::Claude(ClaudeStatus::Unknown) => "Cannot read the state",
-            Self::Provider(_, Access::Plan) => "Ready, ChatGPT plan",
-            Self::Provider(_, Access::Api(_)) => "Ready, API key, billed separately",
-            Self::Provider(_, Access::Missing) => "Sign in with ChatGPT or an API key",
-            Self::Provider(_, Access::Unavailable) => "Cannot use the saved sign-in",
-            Self::Others => "Your own OpenAI-compatible endpoint",
+            Self::Antigravity(AgyStatus::Ready) | Self::Claude(ClaudeStatus::Ready) | Self::Provider(_, Access::Plan | Access::Api(_)) => RouteState::Ready,
+            Self::Antigravity(AgyStatus::Missing) | Self::Claude(ClaudeStatus::Missing) => RouteState::Missing,
+            Self::Antigravity(AgyStatus::SignInRequired) | Self::Claude(ClaudeStatus::SignInRequired) | Self::Provider(_, Access::Missing) => {
+                RouteState::SignIn
+            }
+            Self::Antigravity(AgyStatus::Unknown) | Self::Claude(ClaudeStatus::Unknown) => RouteState::Unknown,
+            Self::Provider(_, Access::Unavailable) => RouteState::SignInAgain,
+            Self::Others => RouteState::Endpoint,
         }
     }
 
     /// Enter starts collab with it.
     fn ready(&self) -> bool {
-        matches!(self, Self::Antigravity(AgyStatus::Ready) | Self::Claude(ClaudeStatus::Ready) | Self::Provider(_, Access::Plan | Access::Api(_)))
+        matches!(self.state(), RouteState::Ready)
     }
 
-    /// The row as the terminal and Tern write it.
-    pub(crate) fn text(&self) -> String {
-        format!("{:TITLE_WIDTH$}{}", self.title(), self.status())
+    /// The main action and its explanation, without starting a new check.
+    pub(crate) fn offer(&self) -> (&'static str, &'static str) {
+        match self {
+            Self::Antigravity(AgyStatus::Ready) => ("Start with Antigravity", "Antigravity is installed and signed in."),
+            Self::Antigravity(AgyStatus::Missing) => ("Show installation instructions", "Antigravity is not installed on this computer."),
+            Self::Antigravity(AgyStatus::SignInRequired) => ("Sign in to Antigravity", "Antigravity is installed but not signed in."),
+            Self::Antigravity(AgyStatus::Unknown) => ("Check Antigravity", "Collab could not read the Antigravity sign-in status."),
+            Self::Claude(ClaudeStatus::Ready) => ("Start with Claude Code", "Claude Code is installed and signed in."),
+            Self::Claude(ClaudeStatus::Missing) => ("Install Claude Code", "Claude Code is not installed on this computer."),
+            Self::Claude(ClaudeStatus::SignInRequired) => ("Sign in to Claude Code", "Claude Code is installed but not signed in."),
+            Self::Claude(ClaudeStatus::Unknown) => ("Check Claude Code", "Collab could not read the Claude Code sign-in status."),
+            Self::Provider(_, Access::Plan) => ("Start with OpenAI", "OpenAI is ready with your ChatGPT plan."),
+            Self::Provider(_, Access::Api(_)) => ("Start with OpenAI", "OpenAI is ready with an API key, billed separately."),
+            Self::Provider(_, Access::Missing) => ("Sign in to OpenAI", "Sign in with a ChatGPT account or an API key."),
+            Self::Provider(_, Access::Unavailable) => ("Sign in to OpenAI", "The saved sign-in no longer works. Sign in again."),
+            Self::Others => ("Choose an endpoint", "Use your own OpenAI-compatible endpoint."),
+        }
     }
 
     /// What Enter on the row does, but for Others: start, or the next
@@ -247,11 +288,10 @@ impl List {
         self.note = again.then(|| if ready.is_empty() { "Checked: none ready.".into() } else { format!("Checked: {} ready.", ready.len()).into() });
     }
 
-    /// The row `action` opens, if any. Enter and a letter open one only
-    /// after `guard` with no such press and no check running.
+    /// The row Enter opens, if any, after `guard` with no such press and
+    /// no check running.
     fn act(&mut self, action: Action, routes: &[Route], checking: bool, now: Instant, guard: Duration) -> Option<usize> {
-        let index = |row: Row| routes.iter().position(|r| r.row() == row);
-        if matches!(action, Action::Enter | Action::Typed(_)) && (checking || now.duration_since(self.quiet) < guard) {
+        if action == Action::Enter && (checking || now.duration_since(self.quiet) < guard) {
             self.quiet = now;
             return None;
         }
@@ -273,23 +313,17 @@ impl List {
                 None
             }
             Action::Enter => self.chosen,
-            Action::Typed(row) | Action::Open(row) if !checking => {
-                let i = index(row)?;
+            Action::Select(row) => {
+                let i = routes.iter().position(|route| route.row() == row)?;
                 (self.chosen, self.moved, self.note) = (Some(i), true, None);
-                Some(i)
+                None
             }
             _ => None,
         }
     }
 
-    /// The keys for the rows: what Enter does on the chosen one. Tern
-    /// shows the other keys on its buttons.
-    pub(crate) fn keys(&self, routes: &[Route]) -> &'static str {
-        match self.chosen.and_then(|i| routes.get(i)).map(Route::ready) {
-            Some(true) => "↑↓ pick · Enter starts",
-            Some(false) => "↑↓ pick · Enter sets up",
-            None => "↑↓ pick",
-        }
+    pub(crate) fn selected<'a>(&self, routes: &'a [Route]) -> Option<&'a Route> {
+        self.chosen.and_then(|i| routes.get(i))
     }
 }
 
@@ -544,7 +578,7 @@ pub(crate) fn choose(
         match (action, &mut step) {
             (Action::Exit, _) | (Action::Back, Step::Routes) => return Ok(Start::Exit),
             (Action::Back | Action::SignIn(signin::Action::Cancel), _) => step = Step::Routes,
-            (Action::Move(_) | Action::Enter | Action::Typed(_) | Action::Open(_), Step::Routes) => {
+            (Action::Move(_) | Action::Enter | Action::Select(_), Step::Routes) => {
                 let Some(routes) = &report else { continue };
                 let Some(route) = list.act(action, routes, probe.is_some(), Instant::now(), guard).map(|i| &routes[i]) else { continue };
                 if let Route::Others = route {
@@ -673,10 +707,10 @@ pub(crate) fn key_action(step: &mut Step, key: KeyEvent, copy: impl FnOnce(&str)
     let routes = matches!(step, Step::Routes);
     match key.code {
         KeyCode::Esc => Some(Action::Back),
-        KeyCode::Char('a' | 'A') if routes => Some(Action::Typed(Row::Antigravity)),
-        KeyCode::Char('c' | 'C') if routes => Some(Action::Typed(Row::Claude)),
-        KeyCode::Char('o' | 'O') if routes => Provider::ALL.first().map(|p| Action::Typed(Row::Provider(*p))),
-        KeyCode::Char('e' | 'E') if routes => Some(Action::Typed(Row::Others)),
+        KeyCode::Char('a' | 'A') if routes => Some(Action::Select(Row::Antigravity)),
+        KeyCode::Char('c' | 'C') if routes => Some(Action::Select(Row::Claude)),
+        KeyCode::Char('o' | 'O') if routes => Provider::ALL.first().map(|p| Action::Select(Row::Provider(*p))),
+        KeyCode::Char('e' | 'E') if routes => Some(Action::Select(Row::Others)),
         KeyCode::Char('r' | 'R') => Some(if matches!(step, Step::Error(..)) { Action::Retry } else { Action::Recheck }),
         KeyCode::Up if routes => Some(Action::Move(false)),
         KeyCode::Down if routes => Some(Action::Move(true)),
@@ -759,6 +793,50 @@ fn show(screen: StartScreen<'_>, check: fn(&AtomicBool) -> Vec<Route>, recording
     result.and_then(|start| closed.map(|()| start))
 }
 
+fn routes_view(head: &Head, routes: &[Route], list: &List, checking: bool) -> ui::View<Msg> {
+    use super::tsp::keyed;
+    let mut rows = ui::col().key("rows").role("collab.view.dialog.choices");
+    for (i, route) in routes.iter().enumerate() {
+        let row = route.row();
+        let state = route.state();
+        let selected = list.chosen == Some(i);
+        rows = rows.child(
+            ui::html::el("button")
+                .key(format!("row-{i}"))
+                .role(if selected { "collab.setup.provider.selected" } else { "collab.setup.provider" })
+                .attr("aria-pressed", selected)
+                .on_click(Msg::Setup(Action::Select(row)))
+                .child(ui::html::span(route.title()).key("name").role("collab.setup.provider.name"))
+                .child(ui::html::span(state.label()).key("state").role("collab.setup.provider.state").attr("data-state", state.mark()))
+                .child(ui::kbd([row.letter().to_string()]).key("hint")),
+        );
+    }
+    let (label, explanation) = list.selected(routes).map_or((None, CHOOSE), |route| {
+        let (label, explanation) = route.offer();
+        (Some(label), explanation)
+    });
+    let mut content = vec![rows.into(), ui::text(explanation).key("explanation").role("collab.setup.provider.hint").into()];
+    if let Some(note) = list.note.as_deref().filter(|&note| note != explanation) {
+        content.push(ui::text(note).key("note").role("collab.setup.provider.hint").into());
+    }
+    let primary = label.filter(|_| !checking).map(|label| keyed(label, KeyEvent::from(KeyCode::Enter)).key("main").on_click(Msg::Setup(Action::Enter)));
+    let recheck = if checking { ui::button("Checking…").disabled(true) } else { keyed("Check again", letter('R')).on_click(Msg::Setup(Action::Recheck)) };
+    StartScreen::dialog(
+        Some(head),
+        StartDialog {
+            title: QUESTION,
+            context: head.project(),
+            notice: None,
+            content,
+            main: primary,
+            secondary: vec![recheck.key("recheck")],
+            exit: keyed("Exit", ESC).key("back").on_click(Msg::Setup(Action::Back)),
+            foot: Some(START_NOTE),
+            wide: false,
+        },
+    )
+}
+
 fn draw(screen: &mut StartScreen<'_>, routes: &[Route], list: &List, checking: bool, step: &Step) -> io::Result<()> {
     use super::tsp::{brand, buttons_row, keyed};
     let field = match step {
@@ -766,6 +844,7 @@ fn draw(screen: &mut StartScreen<'_>, routes: &[Route], list: &List, checking: b
         Step::Endpoints(window) => window.focus(),
         _ => None,
     };
+    let page = !screen.in_tern();
     let view = |head: &Head| {
         let brand = brand(ui::col().key("brand").role("collab.setup.brand"), head.logo.as_ref());
         let body = 'step: {
@@ -775,7 +854,7 @@ fn draw(screen: &mut StartScreen<'_>, routes: &[Route], list: &List, checking: b
                 .gap(ui::Gap::Sm)
                 .prop("align", "center")
                 .child(ui::text(TITLE).key("title").role("collab.setup.title"))
-                .children(head.project());
+                .children(page.then(|| head.project()).flatten());
             let mut buttons = buttons_row("actions").role("collab.setup.actions");
             match step {
                 Step::SignIn(window) => {
@@ -788,26 +867,7 @@ fn draw(screen: &mut StartScreen<'_>, routes: &[Route], list: &List, checking: b
                 Step::Endpoints(window) => {
                     return ui::View::new().layer(ui::col().child(window.tern()));
                 }
-                Step::Routes => {
-                    let mut rows = ui::col().key("rows").role("collab.setup.rows").gap(ui::Gap::Xs).child(ui::text(QUESTION).key("question"));
-                    for (i, route) in routes.iter().enumerate() {
-                        let row = route.row();
-                        // a button draws no column: a colon parts the title and state
-                        let text = format!("{}: {}", route.title(), route.status());
-                        let mut button = keyed(text, letter(row.letter())).key(format!("row-{i}")).on_click(Msg::Setup(Action::Open(row)));
-                        if list.chosen == Some(i) {
-                            button = button.variant(ui::ButtonVariant::Primary);
-                        }
-                        rows = rows.child(button);
-                    }
-                    if let Some(note) = &list.note {
-                        rows = rows.child(ui::text(note.to_string()).key("note"));
-                    }
-                    body = body.child(rows).child(ui::text(if checking { "Checking…" } else { list.keys(routes) }).key("keys"));
-                    if !checking {
-                        buttons = buttons.child(keyed("Check again", letter('R')).key("recheck").on_click(Msg::Setup(Action::Recheck)));
-                    }
-                }
+                Step::Routes => return routes_view(head, routes, list, checking),
                 Step::Next(text) => {
                     body = body.child(ui::text(text.as_str()).key("next"));
                     buttons = buttons.child(keyed("Check again", letter('R')).key("recheck").on_click(Msg::Setup(Action::Recheck)));
@@ -841,12 +901,10 @@ fn draw(screen: &mut StartScreen<'_>, routes: &[Route], list: &List, checking: b
                 }
             }
             let label = match step {
-                Step::Routes => "Exit",
                 Step::External(_, External::Waiting(_) | External::Checking(_)) => "Cancel",
                 _ => "Back",
             };
-            let body = body.child(buttons.child(keyed(label, ESC).key("back").on_click(Msg::Setup(Action::Back))));
-            if matches!(step, Step::Routes) { body.child(ui::text(START_NOTE).key("model-note").role("collab.setup.note")) } else { body }
+            body.child(buttons.child(keyed(label, ESC).key("back").on_click(Msg::Setup(Action::Back))))
         };
         // Tern flattens the main column. Keep the styled setup block inside it.
         ui::View::new().main(ui::col().child(ui::col().key("setup").role("collab.setup").child(brand).child(body)))
@@ -872,6 +930,6 @@ pub(crate) fn setup_paste(step: &mut Step, stop: &mut super::trust::StopCommand,
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-pub(super) use tests::{record_api_key, record_setup, show_offline};
+pub(super) use tests::{record_api_key, record_provider_choice, record_setup, show_offline};
 #[cfg(all(test, unix))]
 pub(super) use tests::{record_external, record_install};

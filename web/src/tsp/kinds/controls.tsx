@@ -35,8 +35,8 @@ function Button({ node, attrs, useNodeValue, canAct, press, emit }: NodeView) {
   const handlers = ownClick(press(current => current.props.disabled === true || text(current.props.disabled) || current.props.busy === true
     ? undefined : action(current, "click") ?? "click", act => emit({ ev: "action", act })));
   const keys = Array.isArray(p.keys) ? p.keys.map(text).filter(Boolean) : [];
-  // The page draws no esc key cap on a button: the title still names the key.
-  const caps = keys.filter(key => !/^esc(ape)?$/i.test(key!));
+  // The dialog's way out names Esc in the action row, not just in its title.
+  const caps = p.role === "collab.view.dialog.exit" ? keys : keys.filter(key => !/^esc(ape)?$/i.test(key!));
   const name = close ? "Close (Esc)" : attrs["aria-label"] ?? (!label && icon ? attrs.title : undefined);
   const tip = reason ?? (close ? "Close (Esc)" : attrs.title) ?? ((label || name) && keys.length ? `${label || name}  ${keys.join(" ")}` : name);
   const help = reason ?? (!close ? attrs.title : undefined);

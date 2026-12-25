@@ -42,8 +42,8 @@ impl Input<'_> {
         }
         match self {
             Self::Screen(terminal) => match session {
-                Some(session) => setup::run(StartScreen::tern(session, setup::TITLE), setup::LoginSite::Tern),
-                None => (terminal.setup)(),
+                Some(session) => setup::run(StartScreen::tern(session, setup::TITLE).with_project(&paths.root), setup::LoginSite::Tern),
+                None => (terminal.setup)(paths),
             },
             Self::Page { inbox, stop, pending } => {
                 pending.map_or(Ok(()), |notify| notify())?;

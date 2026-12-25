@@ -43,7 +43,7 @@ fn a_failure_after_opening_the_database_releases_project_ownership() {
 #[test]
 fn a_failed_screen_loop_keeps_its_error_and_still_closes_the_group() {
     const FAILING: TerminalDriver = TerminalDriver {
-        setup: || unreachable!(),
+        setup: |_| unreachable!(),
         first_commit: |_, _, _| unreachable!(),
         git_identity: |_, _| unreachable!(),
         trust: |_, _| unreachable!(),
@@ -209,7 +209,7 @@ fn a_stop_before_the_start_ends_it_before_any_decision() {
 }
 
 const SETUP_START: TerminalDriver = TerminalDriver {
-    setup: || Ok(SetupDecision::Claude),
+    setup: |_| Ok(SetupDecision::Claude),
     first_commit: |_, _, _| unreachable!(),
     git_identity: |_, _| Ok(true),
     trust: |_, _| unreachable!(),
@@ -217,8 +217,8 @@ const SETUP_START: TerminalDriver = TerminalDriver {
     title: |_| (),
     run: |_, _, _, _| unreachable!(),
 };
-const SETUP_SKIP: TerminalDriver = TerminalDriver { setup: || panic!("the group must skip setup"), ..SETUP_START };
-const SETUP_EXIT: TerminalDriver = TerminalDriver { setup: || Ok(SetupDecision::Exit), ..SETUP_START };
+const SETUP_SKIP: TerminalDriver = TerminalDriver { setup: |_| panic!("the group must skip setup"), ..SETUP_START };
+const SETUP_EXIT: TerminalDriver = TerminalDriver { setup: |_| Ok(SetupDecision::Exit), ..SETUP_START };
 
 fn setup_instance(paths: &Paths, names: &[&str], requested: bool, driver: &'static TerminalDriver) -> Instance<'static> {
     let control = Control::default();

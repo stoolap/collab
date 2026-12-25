@@ -71,14 +71,14 @@
   & > :where(:first-child) { margin-block-start: 0; }
   & > .cb-text { max-width: none; text-align: start; }
   & > .cb-row { justify-content: flex-start; }
-  & > :is([data-role="collab.setup.title"], [data-role="collab.setup.project"]) + :is(.cb-text, [data-role="collab.setup.rows"]) { margin-block-start: var(--theme-space-12); }
+  & > :is([data-role="collab.setup.title"], [data-role="collab.setup.project"]) + .cb-text { margin-block-start: var(--theme-space-12); }
   & > [data-role="collab.setup.title"] { margin-block-start: 0; font-size: var(--theme-start-title-size); line-height: var(--theme-compose-line); }
   & > [data-role="collab.setup.title"] + [data-role="collab.setup.project"] {
     margin-block-start: var(--theme-space-2);
     color: var(--theme-muted); font: var(--theme-detail-size)/var(--theme-detail-line) var(--theme-mono);
   }
   & > .cb-button { margin-block-start: var(--theme-space-20); }
-  & > [data-role="collab.setup.note"], & > [data-role="collab.setup.rows"] + .cb-text {
+  & > [data-role="collab.setup.note"] {
     margin-block-start: var(--theme-space-12);
     color: var(--theme-muted); font-size: var(--theme-detail-size); line-height: var(--theme-detail-line); opacity: 1;
   }
@@ -97,22 +97,6 @@
   height: auto; min-height: var(--theme-button-height); padding-block: var(--theme-space-4); text-align: start; white-space: normal;
   &:last-child { margin-inline-start: auto; color: var(--theme-muted); background: none; }
   &:last-child:hover { color: var(--theme-text); background: var(--theme-hover-fill); }
-}
-/* The providers: one bordered list. The bar marks the row that Enter opens. */
-.cb-host [data-role="collab.setup.rows"] {
-  gap: 0;
-  & > .cb-button {
-    align-self: stretch; justify-content: space-between; gap: var(--theme-space-12); height: auto; min-height: var(--theme-start-row-height);
-    padding: var(--theme-space-8) var(--theme-space-12); border: var(--theme-panel-divider); border-block-end-width: 0; border-radius: 0;
-    font: inherit; text-align: start; white-space: normal; color: var(--theme-text); background: none;
-    &:hover { background: var(--theme-hover-fill); }
-    &:active { scale: none; }
-    &[data-variant="primary"] { background: var(--theme-hover-fill); box-shadow: inset var(--theme-space-2) 0 0 var(--theme-accent); }
-    &[data-variant="primary"] .cb-kbd { color: var(--theme-muted); }
-  }
-  & > .cb-text + .cb-button { margin-block-start: var(--theme-space-16); border-start-start-radius: var(--theme-inbox-row-radius); border-start-end-radius: var(--theme-inbox-row-radius); }
-  & > .cb-button:not(:has(+ .cb-button)) { border-block-end-width: var(--theme-space-1);border-end-start-radius: var(--theme-inbox-row-radius); border-end-end-radius: var(--theme-inbox-row-radius); }
-  & > .cb-button + .cb-text { margin-block-start: var(--theme-space-12); }
 }
 .cb-host [data-role="collab.setup"] .cb-field {
   margin-block-start: var(--theme-space-14);
@@ -134,6 +118,22 @@
   & [data-role="collab.trust.place"] + .cb-text { margin-block-start: var(--theme-space-4); font: var(--theme-detail-size)/var(--theme-detail-line) var(--theme-mono); }
   & [data-role="collab.trust.place"] + .cb-text + [data-id$=".body.decline"] { margin-block-start: var(--theme-space-12); }
   & [data-role="collab.setup.actions"] { padding-block-start: var(--theme-space-12); border-block-start: var(--theme-panel-divider); }
+}
+
+/* Center the shared dialog and apply the browser palette. */
+.cb-host .cb-main-content:has(> .cb-main > :is([data-role="collab.setup.dialog"], [data-role="collab.setup.dialog.wide"])) { height: 100%; }
+.cb-host .cb-main:has(> :is([data-role="collab.setup.dialog"], [data-role="collab.setup.dialog.wide"])) { min-height: 0; }
+.cb-host :is([data-role="collab.setup.dialog"], [data-role="collab.setup.dialog.wide"]) {
+  --collab-start-inset: calc(var(--theme-space-24) - 2 * var(--cb-pane-inset));
+  --collab-start-edge: var(--theme-line);
+  --collab-start-fill: var(--theme-card-fill);
+  --collab-start-hover: var(--theme-hover-fill);
+  --collab-start-muted: var(--theme-muted);
+  --collab-start-error: var(--theme-error);
+  --collab-start-ready: var(--theme-success);
+  --collab-start-signin: var(--theme-warning);
+  font-family: var(--theme-sans);
+  &, & .cb { content-visibility: visible; }
 }
 
 /* collab.css tightens the effort steps for Tern's narrower preview. Here the Members preview beside the list is wider,

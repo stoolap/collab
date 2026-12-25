@@ -5,6 +5,7 @@ import { join } from "node:path";
 // Draw the same SDK scenes in both themes, then inspect the role layout, not its CSS text.
 export async function verifyRoleLayouts({ corpus, send, evaluate, capture }) {
   await verifyStartCards({ corpus, send, evaluate, capture });
+  await verifyStartActionRows({ corpus, send, evaluate });
   await verifyStartFields({ corpus, send, evaluate, capture });
   const scenes = ["activity", "commands", "group", "help", "help-members", "help-rules", "member-work", "diff", "browser-task-diff", "spend"];
   for (const scene of scenes) {
@@ -170,17 +171,18 @@ async function verifyStartCards({ corpus, send, evaluate, capture }) {
         // The page's first scene can still take the new window size.
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         const root = document.querySelector('main .tsp-surface').shadowRoot;
-        const setup = root.querySelector('[data-role="collab.setup"]'), body = setup.querySelector('[data-role="collab.brand.body"]');
+        const setup = root.querySelector('[data-role="collab.setup"], [data-role="collab.setup.dialog"]');
+        const body = setup.querySelector('[data-role="collab.brand.body"]') ?? setup.lastElementChild;
         const box = setup.getBoundingClientRect(), style = getComputedStyle(setup), surface = getComputedStyle(root.querySelector('.cb-surface'));
         const text = node => { const range = document.createRange(); range.selectNodeContents(node); return range.getBoundingClientRect(); };
         const seen = selector => [...body.querySelectorAll(selector)].find(node => node.checkVisibility());
         const lefts = {};
         for (const [name, node, edge] of [["title", seen('[data-role="collab.setup.title"]'), text], ["line", seen(':scope > .cb-text:not([data-role])'), text],
-          ["rows", seen('[data-role="collab.setup.rows"]'), node => node.getBoundingClientRect()], ["field", seen('.cb-input'), node => node.getBoundingClientRect()],
-          ["button", [...body.querySelectorAll('.cb-button')].find(node => !node.closest('[data-role="collab.setup.rows"]')), node => node.getBoundingClientRect()]]) {
+          ["rows", seen('[data-role="collab.view.dialog.choices"]'), node => node.getBoundingClientRect()], ["field", seen('.cb-input'), node => node.getBoundingClientRect()],
+          ["button", seen('.cb-button'), node => node.getBoundingClientRect()]]) {
           if (node) lefts[name] = edge(node).left - box.left;
         }
-        const buttons = [...body.querySelectorAll('.cb-button')].filter(node => !node.closest('[data-role="collab.setup.rows"]'));
+        const buttons = [...body.querySelectorAll('.cb-button')];
         const inside = rect => rect.left >= box.left && rect.right <= box.right && rect.bottom <= Math.min(box.bottom, innerHeight);
         // Nothing shows below actions that stick: a tall body scrolls behind them.
         const actions = body.querySelector('[data-role="collab.setup.actions"]'), scrolls = body.scrollHeight > body.clientHeight;
@@ -198,6 +200,33 @@ async function verifyStartCards({ corpus, send, evaluate, capture }) {
       assert.ok(card.stuck && (card.scrolls || scene !== "trust-details" || height > 420), said);
       assert.ok(card.whole &&!card.outside.length && card.opaque && !card.outer, said);
       assert.ok(card.filled <= (wide.includes(scene) ? 0 : 1), said);
+    }
+  }
+}
+
+// At a line break, secondary actions stay with the exit, not with the main action.
+async function verifyStartActionRows({ corpus, send, evaluate }) {
+  await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
+  for (const [scene, expected] of [
+    ["setup", { exitRight: true, secondaryWithExit: true, mainAbove: null, tailLeft: true }],
+    ["setup-not-installed", { exitRight: true, secondaryWithExit: true, mainAbove: true, tailLeft: true }],
+    ["start-dialog", { exitRight: true, secondaryWithExit: null, mainAbove: false, tailLeft: false }],
+  ]) {
+    const records = readFileSync(join(corpus, `${scene}.jsonl`), "utf8").trim().split("\n").map(JSON.parse).filter(record => record.verb !== "x");
+    for (const dark of [false, true]) {
+      const layout = await evaluate(`(async () => {
+        await window.drawRecording(${JSON.stringify(records)}, null, ${dark});
+        const root = document.querySelector('main .tsp-surface').shadowRoot;
+        const actions = root.querySelector('[data-role="collab.setup.actions"]');
+        const tail = actions.querySelector('[data-role="collab.setup.actions.tail"]');
+        const exit = tail.lastElementChild.getBoundingClientRect();
+        const second = tail.childElementCount > 1 ? tail.firstElementChild.getBoundingClientRect() : null;
+        const main = actions.querySelector('[data-variant="primary"]')?.getBoundingClientRect();
+        const bounds = actions.getBoundingClientRect();
+        return { exitRight: exit.right === bounds.right, secondaryWithExit: second && second.top === exit.top,
+          mainAbove: main ? main.bottom < exit.top : null, tailLeft: tail.getBoundingClientRect().left === bounds.left };
+      })()`);
+      assert.deepEqual(layout, expected, `${scene} action row, dark=${dark}`);
     }
   }
 }
