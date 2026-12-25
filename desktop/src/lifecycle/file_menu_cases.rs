@@ -6,11 +6,32 @@ use super::*;
 use crate::file_menu;
 use tauri::menu::{MenuItemKind, Submenu};
 
-fn rows(menu: &Submenu<tauri::Wry>) -> Vec<(String, bool)> {
+#[derive(Clone, Debug, PartialEq)]
+enum Row {
+    Item(String, bool),
+    Menu(String, bool),
+    /// Tauri gives no enabled state for it. A separator has no text.
+    Predefined(String),
+}
+
+fn on(text: &str) -> Row {
+    Row::Item(text.to_owned(), true)
+}
+
+fn off(text: &str) -> Row {
+    Row::Item(text.to_owned(), false)
+}
+
+fn separator() -> Row {
+    Row::Predefined(String::new())
+}
+
+fn rows(menu: &Submenu<tauri::Wry>) -> Vec<Row> {
     let row = |item| match item {
-        MenuItemKind::MenuItem(item) => (item.text().unwrap(), item.is_enabled().unwrap()),
-        MenuItemKind::Submenu(menu) => (menu.text().unwrap(), menu.is_enabled().unwrap()),
-        _ => ("-".to_owned(), true),
+        MenuItemKind::MenuItem(item) => Row::Item(item.text().unwrap(), item.is_enabled().unwrap()),
+        MenuItemKind::Submenu(menu) => Row::Menu(menu.text().unwrap(), menu.is_enabled().unwrap()),
+        MenuItemKind::Predefined(item) => Row::Predefined(item.text().unwrap()),
+        _ => panic!("the File menu has a check or icon item"),
     };
     menu.items().unwrap().into_iter().map(row).collect()
 }
@@ -40,8 +61,6 @@ fn open_recent_shows_headings_only_between_groups() {
             rows(&recent)
         };
         let ids = || -> Vec<String> { recent.items().unwrap().iter().map(|item| item.id().0.clone()).collect() };
-        let on = |text: &str| (text.to_owned(), true);
-        let off = |text: &str| (text.to_owned(), false);
         assert_eq!(shown(), []);
         assert!(!recent.is_enabled().unwrap());
 
@@ -55,10 +74,10 @@ fn open_recent_shows_headings_only_between_groups() {
         let grouped = [
             off("Projects"),
             on(&format!("orders — {path}")),
-            on("-"),
+            separator(),
             off("Groups over SSH"),
             on("site — robin@mac:/work/site"),
-            on("-"),
+            separator(),
             off("Saved addresses"),
             on("https://collab.example"),
         ];
@@ -92,15 +111,13 @@ fn the_file_menu_opens_a_tab_and_each_recent_project() {
             file_menu::refresh(app).unwrap();
             file
         });
-        let on = |text: &str| (text.to_owned(), true);
-        let off = |text: &str| (text.to_owned(), false);
         let mut wanted = [
             on("New Tab"),
             on("Open Folder…"),
             on("Open Address…"),
             on("Connect over SSH…"),
-            off("Open Recent"),
-            on("-"),
+            Row::Menu("Open Recent".to_owned(), false),
+            separator(),
             on("Close Tab"),
             on("Close Window"),
             off("Stop Project…"),
@@ -112,7 +129,7 @@ fn the_file_menu_opens_a_tab_and_each_recent_project() {
         }
         fs::remove_dir(collab::platform::paths::collab_home().unwrap().join("work/gone")).unwrap();
         on_main(app, |app| file_menu::refresh(app).unwrap());
-        wanted[4].1 = true;
+        wanted[4] = Row::Menu("Open Recent".to_owned(), true);
         assert_eq!(rows(&file), wanted);
         let recent = file.items().unwrap()[4].as_submenu().unwrap().clone();
         let row = |name: &str| {
@@ -172,7 +189,7 @@ fn the_file_menu_opens_a_tab_and_each_recent_project() {
         let saved = serde_json::json!([{ "address": dead, "last_opened": u32::MAX }, { "address": live, "last_opened": u32::MAX - 1 }]);
         fs::write(collab::platform::paths::collab_home().unwrap().join("desktop-addresses.json"), saved.to_string()).unwrap();
         on_main(app, |app| file_menu::refresh(app).unwrap());
-        let grouped = [off("Projects"), row("orders"), row("gone"), on("-"), off("Saved addresses"), on(&dead), on(&live)];
+        let grouped = [off("Projects"), row("orders"), row("gone"), separator(), off("Saved addresses"), on(&dead), on(&live)];
         assert_eq!(rows(&recent), grouped);
         let ids = row_ids().split_off(5);
         press(&ids[0]);
