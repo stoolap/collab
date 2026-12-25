@@ -43,7 +43,7 @@ fn inbox_detail(panel: ui::Overlay<Msg>, web: bool, portrait: Option<ui::Avatar<
         .prop("title", "Back")
         .prop("aria", "Back")
         .on_click(Msg::Read(None));
-    let close = close_x(false).key("x").prop("title", "Close").prop("aria", "Close");
+    let close = close_x(false).key("x");
     if web {
         let mut start = buttons_row("head-start").prop("align", "center").child(back);
         if let Some(portrait) = portrait {

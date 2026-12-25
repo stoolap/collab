@@ -150,9 +150,9 @@ pub(in crate::app) fn choice_footer() -> ui::Row<Msg> {
 /// The close button at a sheet's head end. Show `esc` where Escape closes
 /// the sheet and × where Escape goes back or drops a note.
 pub(super) fn close_x(esc: bool) -> ui::Button<Msg> {
-    let x = ui::button(if esc { "esc" } else { "" }).size(ui::ButtonSize::Sm).on_click(Msg::ClosePanel);
     // Tern hides key hints on phones. Use visible text for the label.
-    if esc { x.prop("title", "Close").prop("aria", "Close") } else { x.variant(ui::ButtonVariant::Quiet).icon("x") }
+    let x = ui::button(if esc { "esc" } else { "" }).size(ui::ButtonSize::Sm).prop("title", "Close").prop("aria", "Close").on_click(Msg::ClosePanel);
+    if esc { x } else { x.variant(ui::ButtonVariant::Quiet).icon("x") }
 }
 
 /// The color of a notice of collab's that moves the work: a review's

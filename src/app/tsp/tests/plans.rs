@@ -1,6 +1,15 @@
 use super::*;
 
 #[test]
+fn a_sheet_s_close_button_has_a_name_and_a_tip_in_both_forms() {
+    for esc in [true, false] {
+        let node = Node::from(super::super::cards::close_x(esc)).to_json();
+        assert_eq!((&node["p"]["aria"], &node["p"]["title"]), (&"Close".into(), &"Close".into()), "{node}");
+        assert_eq!(node["p"]["icon"] == "x", !esc, "{node}");
+    }
+}
+
+#[test]
 fn a_plan_is_noted_line_by_line_and_answered_in_one_post() {
     let body = "Two parts:\n\n1. the lexer\n```\nfn lex()\n\n```\n2. the parser";
     assert_eq!(plan_rows(body), ["Two parts:", "1. the lexer", "```\nfn lex()\n\n```", "2. the parser"]);
