@@ -240,10 +240,17 @@ fn a_member_s_shell_gets_its_own_group_s_folder_and_socket() {
 
     // A member's program, as Claude Code starts, has the same.
     std::fs::create_dir_all(data.join("env")).unwrap();
-    std::fs::write(data.join("env/ann"), "PATH=/own\nCOLLAB_RUN_WATCH=0\nCOLLAB_RUN_SOCKET=/other\n").unwrap();
-    let mut cmd = std::process::Command::new("true");
-    crate::harness::own_env(&mut cmd, &group.paths, "ann");
-    let got = |name: &str| cmd.get_envs().find(|(key, _)| *key == name).and_then(|(_, value)| value?.to_str());
-    assert_eq!(got("PATH"), Some(format!("{}:/own", dir.display()).as_str()));
-    assert_eq!((got(SOCKET), got(INSIDE), got(WATCH)), (group.paths.sock.to_str(), Some(""), Some("0")));
+    let started = |own: &str| {
+        std::fs::write(data.join("env/ann"), own).unwrap();
+        let mut cmd = std::process::Command::new("true");
+        crate::harness::own_env(&mut cmd, &group.paths, "ann");
+        let got = |name: &str| cmd.get_envs().find(|(key, _)| *key == name).and_then(|(_, value)| Some(value?.to_str()?.to_owned()));
+        [got("PATH"), got(SOCKET), got(INSIDE)].map(Option::unwrap)
+    };
+    let sock = group.paths.sock.to_str().unwrap();
+    assert_eq!(started("PATH=/own\nCOLLAB_RUN_SOCKET=/other\n"), [&format!("{}:/own", dir.display()), sock, ""]);
+    assert!(crate::harness::runs_watched(data, "ann"));
+    // One whose runs are not watched has its own PATH and no socket.
+    assert_eq!(started("PATH=/own\nCOLLAB_RUN_WATCH=0\nCOLLAB_RUN_SOCKET=/other\n"), ["/own", "", ""]);
+    assert!(!crate::harness::runs_watched(data, "ann"));
 }

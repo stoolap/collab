@@ -51,8 +51,10 @@ pub fn with_users(brief: &str, place: &str, users: Option<&str>) -> String {
     }
 }
 
-pub fn brief(name: &str) -> String {
-    use crate::runtime::mcp::{Brief, Idle};
+/// The brief of native member `name`; `watched`: collab watches its long runs.
+pub fn brief(name: &str, watched: bool) -> String {
+    use crate::runtime::mcp::{Brief, Idle, long_runs};
+    let jobs = format!("{}Then end your turn: collab wakes you when it ends. ", long_runs(watched, true));
     Brief {
         agents: "several coding agents",
         plan: "starts in plan mode: call `plan_mode` and end your turn, collab starts your next one in plan \
@@ -60,26 +62,21 @@ mode; read what it touches, write the plan, end the turn; collab posts it, a mem
 user approves it, and collab takes you out of plan mode.",
         edits: format_args!("apply_patch"),
         moves: true,
-        idle: Idle::EndTurn(JOBS),
+        idle: Idle::EndTurn(&jobs),
     }
     .render(name, true)
 }
 
-/// How a native member runs a long command: as Claude Code's brief says it.
-const JOBS: &str = "Start a CI watch or a long test run with run_in_background, as a plain command. Do not send its \
-output to /dev/null or a pipe: collab shows the user its progress from that output. Then end your turn: collab wakes \
-you when it ends. ";
-
-/// What member `name`'s model is told before its conversation: `base`,
-/// how the harness works; its place in the group, its worktree `dir`'s
+/// What a member's model is told before its conversation: `base`, how the
+/// harness works; its `brief`; its place in the group, its worktree `dir`'s
 /// AGENTS.md (else `root`'s) and the skills of the user (under `home`) and
 /// of the project.
-pub fn instructions_at(base: &str, name: &str, place: &str, dir: &Path, root: &Path, home: Option<&Path>) -> String {
-    instructions_with_skills(base, name, place, dir, root, super::skills::list(home, dir, root))
+pub fn instructions_at(base: &str, brief: &str, place: &str, dir: &Path, root: &Path, home: Option<&Path>) -> String {
+    instructions_with_skills(base, brief, place, dir, root, super::skills::list(home, dir, root))
 }
 
-pub(in crate::harness) fn instructions_with_skills(base: &str, name: &str, place: &str, dir: &Path, root: &Path, skills: Option<String>) -> String {
-    let mut instructions = format!("{base}\n\n{}", with_users(&brief(name), place, users().as_deref()));
+pub(in crate::harness) fn instructions_with_skills(base: &str, brief: &str, place: &str, dir: &Path, root: &Path, skills: Option<String>) -> String {
+    let mut instructions = format!("{base}\n\n{}", with_users(brief, place, users().as_deref()));
     if let Some(doc) = project_doc(dir, root) {
         instructions.push_str(AGENTS_HEAD);
         instructions.push_str(&doc);

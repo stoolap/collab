@@ -175,15 +175,14 @@ pub(crate) fn tools(set: Option<&str>) -> Option<&str> {
     }
 }
 
-pub(crate) fn brief(name: &str, personal_command: bool) -> String {
-    use crate::runtime::mcp::{Brief, Idle, JOINED};
-    // its background jobs show the user a progress readout, as a native
-    // member's do (native::prompt::brief)
-    const CLAUDE_CODE: &str = "Asked for what a Claude Code tool you lack does (a subagent, a monitor): say collab \
-starts members with a short list, and `COLLAB_TOOLS=default collab` gives the full set. Start a CI watch or a long \
-test run in the background as a plain command. Do not send its output to /dev/null or a pipe: collab shows the \
-user its progress from that output. ";
-    Brief { moves: true, idle: Idle::EndTurn(CLAUDE_CODE), ..JOINED }.render(name, personal_command)
+pub(crate) fn brief(name: &str, personal_command: bool, watched: bool) -> String {
+    use crate::runtime::mcp::{Brief, Idle, JOINED, long_runs};
+    let claude_code = format!(
+        "Asked for what a Claude Code tool you lack does (a subagent, a monitor): say collab \
+starts members with a short list, and `COLLAB_TOOLS=default collab` gives the full set. {}",
+        long_runs(watched, false)
+    );
+    Brief { moves: true, idle: Idle::EndTurn(&claude_code), ..JOINED }.render(name, personal_command)
 }
 
 /// Claude Code as member `l` runs: its collab server, the group's hook,
@@ -224,8 +223,12 @@ pub(crate) fn command(l: &Launch, server: &str) -> io::Result<(Command, String, 
     // the brief in the system prompt, where nothing cuts it, and not in
     // the server's instructions, which Claude Code cuts at 4096 chars
     // (16 KB came whole)
-    let personal_command = (l.session.is_none() && l.origin.is_none() && server != "--btw") || kept.contains(crate::runtime::mcp::PERSONAL_COMMAND);
-    let system = format!("{}\n\n{}", brief(l.name, personal_command), l.place);
+    let begins = l.session.is_none() && l.origin.is_none() && server != "--btw";
+    let personal_command = begins || kept.contains(crate::runtime::mcp::PERSONAL_COMMAND);
+    // a session that continues keeps its text, also when the watch is
+    // turned off after it began
+    let watched = if begins { super::runs_watched(&l.paths.data, l.name) } else { kept.contains(crate::runtime::mcp::WATCH_CI) };
+    let system = format!("{}\n\n{}", brief(l.name, personal_command, watched), l.place);
     let asked = std::env::var("COLLAB_TOOLS").ok();
     let tools = tools(asked.as_deref());
     let fresh_tools;
@@ -2308,18 +2311,73 @@ mod tests {
         assert_eq!(keys(Some(tree.path())), keys(None) + 1);
     }
 
+    const UNWATCHED: &str = "Start a CI watch or a long test run in the background as a plain command. Do not send its output \
+to /dev/null or a pipe: collab shows the user its progress from that output. ";
+    const WATCHED: &str = "Watch a CI run with `gh run watch ID --exit-status -i 30`. Watch a pull request's checks with \
+`gh pr checks N --watch -i 30`. Start it in the background. collab shows the user the progress of `gh`, `cargo` and `go` \
+runs that you start by name, also when you filter their output. Start any other long run in the background as a plain \
+command, with no pipe or redirect. ";
+
+    /// A new conversation is told of the watch where the member has one,
+    /// not on Windows. One that continues keeps its text.
+    #[test]
+    fn a_new_conversation_is_told_how_its_runs_are_watched() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = crate::platform::paths::Paths::new(root.path().to_owned(), root.path().join("sock"));
+        std::fs::create_dir_all(paths.data.join("env")).unwrap();
+        let system = |session| {
+            let l = Launch {
+                name: "ann",
+                dir: root.path(),
+                paths: &paths,
+                model: None,
+                effort: None,
+                speed: None,
+                session,
+                origin: None,
+                rewind_at: None,
+                place: "place",
+                mode: "auto",
+                edits: false,
+                group: None,
+                hub: None,
+            };
+            let (cmd, prompt, ..) = command(&l, "--managed").unwrap();
+            (cmd.get_args().skip_while(|a| *a != "--append-system-prompt").nth(1).unwrap().to_str().unwrap().to_owned(), prompt)
+        };
+        let told = |system: &str| {
+            assert_ne!(system.contains(WATCHED), system.contains(UNWATCHED));
+            system.contains(WATCHED)
+        };
+        assert!(!told(&system(None).0), "no folder");
+        crate::runtime::runs::install(&paths, Path::new("/fake/collab")).unwrap();
+        let (watched, prompt) = system(None);
+        assert_eq!(told(&watched), crate::runtime::runs::WATCHED);
+
+        std::fs::write(paths.data.join("env/ann"), "COLLAB_RUN_WATCH=0\n").unwrap();
+        let (off, off_prompt) = system(None);
+        assert!(!told(&off));
+        let kept = prompt_file(&paths, "ann");
+        std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+        std::fs::write(&kept, prompt).unwrap();
+        assert_eq!(system(Some("s")).0, watched);
+        std::fs::write(&kept, off_prompt).unwrap();
+        std::fs::remove_file(paths.data.join("env/ann")).unwrap();
+        assert_eq!(system(Some("s")).0, off);
+    }
+
     #[test]
     fn the_brief_names_the_default_edit_and_plan_tools() {
         use crate::runtime::mcp::tests::{check_managed_workflow, check_workflow};
-        check_workflow(|name| brief(name, false), "aef6b5cc30e0d6fc21f1dd7b3e258b068e26a7533f69354c3af2c784392541d9");
-        let b = check_managed_workflow(|name| brief(name, true), "5236d1b4577eca1de12591e0b2334e268cf37a7c4640a43d7fa8d059646d63ee");
+        check_workflow(|name| brief(name, false, false), "aef6b5cc30e0d6fc21f1dd7b3e258b068e26a7533f69354c3af2c784392541d9");
+        let b = check_managed_workflow(|name| brief(name, true, false), "5236d1b4577eca1de12591e0b2334e268cf37a7c4640a43d7fa8d059646d63ee");
         for tool in ["Edit", "Write", "EnterPlanMode", "ExitPlanMode"] {
             assert!(TOOLS.split(',').any(|t| t == tool) && b.contains(tool), "{tool}");
         }
         assert!(b.contains("COLLAB_TOOLS=default collab") && b.contains("`move_lines`"));
         assert!(b.contains("end your turn: collab sends you") && !b.contains("call `wait`") && !b.contains("plan_mode"));
-        // only Claude Code's background jobs show a progress readout
-        assert!(b.contains("Do not send its output to /dev/null or a pipe"));
+        assert!(b.contains(UNWATCHED));
+        assert_eq!(brief("ann", true, true), b.replace(UNWATCHED, WATCHED));
         // a plan's parts come after its approval, and need no plan of their own
         assert!(b.contains("Post a `plan`. After its approval, add its parts with `task`, `parent` and `from` (the plan's message)."));
         assert!(b.contains("A task from an approved plan needs no new plan unless its scope changes."));

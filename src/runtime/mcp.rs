@@ -113,13 +113,34 @@ pub(crate) struct Brief<'a> {
     pub plan: &'static str,
     pub edits: std::fmt::Arguments<'a>,
     pub moves: bool,
-    pub idle: Idle,
+    pub idle: Idle<'a>,
 }
 
-pub(crate) enum Idle {
+pub(crate) enum Idle<'a> {
     Wait,
     /// Collab wakes the member. Its harness can add a note on missing tools.
-    EndTurn(&'static str),
+    EndTurn(&'a str),
+}
+
+/// How a member whose runs collab watches ([`super::runs::watched`]) waits
+/// for CI. New managed conversations only, as [`PERSONAL_COMMAND`].
+pub(crate) const WATCH_CI: &str = "Watch a CI run with `gh run watch ID --exit-status -i 30`. \
+Watch a pull request's checks with `gh pr checks N --watch -i 30`. ";
+
+/// How a member starts a long run, so that the user sees its progress.
+/// A `native` member's shell tool has `run_in_background`.
+pub(crate) fn long_runs(watched: bool, native: bool) -> String {
+    let (how, comma) = if native { ("with run_in_background", ",") } else { ("in the background", "") };
+    if watched {
+        return format!(
+            "{WATCH_CI}Start it {how}. collab shows the user the progress of `gh`, `cargo` and `go` runs that you \
+start by name, also when you filter their output. Start any other long run {how} as a plain command, with no pipe or redirect. "
+        );
+    }
+    format!(
+        "Start a CI watch or a long test run {how}{comma} as a plain command. Do not send its output to /dev/null or a pipe: \
+collab shows the user its progress from that output. "
+    )
 }
 
 /// A Claude Code member that joins on its own gets server instructions

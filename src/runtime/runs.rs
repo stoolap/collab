@@ -397,6 +397,22 @@ pub(crate) fn install(paths: &Paths, collab: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// The socket and the PATH of a member whose runs are watched, from its own
+/// environment `vars`. None for a member whose runs are not: its shell
+/// and its brief both follow this.
+pub(crate) fn watched(data: &Path, vars: &[(String, String)]) -> Option<(String, String)> {
+    let var = |name: &str| match vars.iter().rfind(|(key, _)| key == name) {
+        Some((_, value)) => Some(value.clone()),
+        None => std::env::var(name).ok(),
+    };
+    if !WATCHED || var(WATCH).is_some_and(|watch| watch == "0") {
+        return None;
+    }
+    let dir = data.join(DIR);
+    let socket = std::fs::read_link(dir.join(SOCKET_LINK)).ok()?.into_os_string().into_string().ok()?;
+    Some((socket, format!("{}:{}", dir.to_str()?, var("PATH")?)))
+}
+
 /// What a member's shell has beside its own environment `vars`, to stand
 /// after it. The names are always set: a collab that a member starts for a
 /// trial must not pass on the socket and the mark of the group around it.
@@ -405,16 +421,7 @@ pub(crate) fn vars(data: &Path, vars: &[(String, String)]) -> Vec<(String, Strin
     if !WATCHED {
         return Vec::new();
     }
-    let dir = data.join(DIR);
-    let found = || {
-        let socket = std::fs::read_link(dir.join(SOCKET_LINK)).ok()?.into_os_string().into_string().ok()?;
-        let path = match vars.iter().rfind(|(key, _)| key == "PATH") {
-            Some((_, path)) => path.clone(),
-            None => std::env::var("PATH").ok()?,
-        };
-        Some((socket, format!("{}:{path}", dir.to_str()?)))
-    };
-    let (socket, path) = found().unzip();
+    let (socket, path) = watched(data, vars).unzip();
     let mut set = vec![(SOCKET.to_owned(), socket.unwrap_or_default()), (INSIDE.to_owned(), String::new())];
     set.extend(path.map(|path| ("PATH".to_owned(), path)));
     set

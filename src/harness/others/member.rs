@@ -39,7 +39,7 @@ use crate::harness::native::plan::{PLAN_ASK, proposed, unplanned};
 use crate::harness::native::prompt::{self, BASE, Collab, RETAINED, SUMMARIZE, SUMMARY, estimated_tokens};
 use crate::harness::native::run::{Answered, Live, Pending, Runner, error, unkept, unknown};
 use crate::harness::native::thread::{Cmd, ENDED, Handle};
-use crate::harness::{Features, Launch, Listed, Started};
+use crate::harness::{Features, Launch, Listed, Started, runs_watched};
 use crate::runtime::member::{AgentEvent, Preview, RequestState, TurnRetry};
 use crate::store::{self, Session};
 
@@ -218,7 +218,8 @@ fn start_in(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>, home: PathB
     let user = crate::platform::paths::user_home();
     let skills = crate::harness::native::skills::discover(user.as_deref(), l.dir, &l.paths.root);
     let (instructions, specs) = prompt_kept(&store, &session, || {
-        let fresh = prompt::instructions_with_skills(BASE, l.name, l.place, l.dir, &l.paths.root, skills.prompt());
+        let brief = prompt::brief(l.name, runs_watched(&l.paths.data, l.name));
+        let fresh = prompt::instructions_with_skills(BASE, &brief, l.place, l.dir, &l.paths.root, skills.prompt());
         Ok((fresh, tools(items.is_empty() && l.hub.is_some(), items.is_empty())?))
     })?;
     let questions = has_questions(&specs);

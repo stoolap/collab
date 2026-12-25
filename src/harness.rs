@@ -605,6 +605,11 @@ pub(crate) fn own_env(cmd: &mut Command, paths: &Paths, name: &str) {
     cmd.envs(vars).envs(runs);
 }
 
+/// Whether collab watches member `name`'s long runs: its brief says so.
+pub(crate) fn runs_watched(data: &Path, name: &str) -> bool {
+    crate::runtime::runs::watched(data, &vars_in(data, name)).is_some()
+}
+
 /// The pairs of member `name`'s own environment, in the order of its file.
 pub(crate) fn own_vars(paths: &Paths, name: &str) -> Vec<(String, String)> {
     vars_in(&paths.data, name)

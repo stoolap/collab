@@ -13,12 +13,36 @@ use crate::harness::{Harness, Turn};
 #[test]
 fn the_brief_names_the_edit_and_plan_tools() {
     use crate::runtime::mcp::tests::{check_managed_workflow, check_workflow};
-    check_workflow(|name| brief(name).replace(crate::runtime::mcp::PERSONAL_COMMAND, ""), "30f201e37b5b2fa263af1b43f538cef3c5316a3398cfbc7c4b38814d63564aed");
-    let b = check_managed_workflow(brief, "69bd704c830acdbf96bf8f917066286b2f12fcf14f0fdfe61db0797e26a240a3");
+    check_workflow(
+        |name| brief(name, false).replace(crate::runtime::mcp::PERSONAL_COMMAND, ""),
+        "30f201e37b5b2fa263af1b43f538cef3c5316a3398cfbc7c4b38814d63564aed",
+    );
+    let b = check_managed_workflow(|name| brief(name, false), "69bd704c830acdbf96bf8f917066286b2f12fcf14f0fdfe61db0797e26a240a3");
     assert!(b.contains("Change files with apply_patch,") && b.contains("call `plan_mode`"));
-    assert!(b.contains("long test run with run_in_background, as a plain command. Do not send its output to /dev/null or a pipe"));
+    const OLD: &str = "Start a CI watch or a long test run with run_in_background, as a plain command. Do not send its output \
+to /dev/null or a pipe: collab shows the user its progress from that output. Then end your turn: collab wakes you when it ends. ";
+    const WATCHED: &str = "Watch a CI run with `gh run watch ID --exit-status -i 30`. Watch a pull request's checks with \
+`gh pr checks N --watch -i 30`. Start it with run_in_background. collab shows the user the progress of `gh`, `cargo` and `go` \
+runs that you start by name, also when you filter their output. Start any other long run with run_in_background as a plain \
+command, with no pipe or redirect. Then end your turn: collab wakes you when it ends. ";
+    assert!(b.contains(OLD));
+    assert_eq!(brief("ann", true), b.replace(OLD, WATCHED));
     assert!(b.contains("several coding agents") && !b.contains("Codex"));
     assert!(b.contains("end your turn: collab sends you"));
+}
+
+/// The watch is told where the member has one, not on Windows.
+#[test]
+fn the_instructions_follow_the_watch_of_the_member_s_runs() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = crate::platform::paths::Paths::new(root.path().to_owned(), root.path().join("sock"));
+    std::fs::create_dir_all(paths.data.join("env")).unwrap();
+    let told = |watched| instructions("ann", &paths.data, "place", root.path(), root.path(), false, true).contains(&brief("ann", watched));
+    assert!(told(false) && !told(true), "no folder");
+    crate::runtime::runs::install(&paths, Path::new("/fake/collab")).unwrap();
+    assert!(told(crate::runtime::runs::WATCHED) && !told(!crate::runtime::runs::WATCHED));
+    std::fs::write(paths.data.join("env/ann"), "COLLAB_RUN_WATCH=0\n").unwrap();
+    assert!(told(false) && !told(true));
 }
 
 #[test]
@@ -26,7 +50,7 @@ fn a_session_saved_before_personal_commands_keeps_its_request_prefix() {
     use super::super::turn::tests::{answer, server_on};
     const SESSION: &str = "before-personal-commands";
     const PRIOR: &str = r#"{"type":"message","role":"user","content":[{"type":"input_text","text":"Check the tests."}]}"#;
-    let fresh = brief("ann");
+    let fresh = brief("ann", false);
     let legacy = fresh.replace(crate::runtime::mcp::PERSONAL_COMMAND, "");
     let specs = tools(true, false);
     let request = |available: &str| {
@@ -1412,7 +1436,8 @@ fn the_instructions_hold_the_project_s_agents_md() {
     // stays in the prompt cache
     let (dir, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let home = tempfile::tempdir().unwrap();
-    let now = || instructions_at("ann", "", dir.path(), root.path(), false, true, Some(home.path()));
+    let brief = brief("ann", false);
+    let now = || instructions_at(&brief, "", dir.path(), root.path(), false, true, Some(home.path()));
     assert!(!now().contains("AGENTS.md"));
     std::fs::write(dir.path().join("AGENTS.md"), "worktree rules").unwrap();
     let said = now();
@@ -1421,7 +1446,7 @@ fn the_instructions_hold_the_project_s_agents_md() {
     // the web line only with the web search, at BASE's end
     assert!(!said.contains("web_search"));
     assert!(!said.contains(WEB_SOURCES));
-    let web = instructions_at("ann", "", dir.path(), root.path(), true, true, Some(home.path()));
+    let web = instructions_at(&brief, "", dir.path(), root.path(), true, true, Some(home.path()));
     assert_eq!(web.replacen(&format!("{WEB}{WEB_SOURCES}"), "", 1), said);
     assert!(web.starts_with(&format!("{BASE}{WEB}{WEB_SOURCES}\n\n")));
     // the user's skills come after it
