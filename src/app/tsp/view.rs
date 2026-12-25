@@ -255,7 +255,7 @@ impl App {
         if let Some(window) = &self.other_endpoints {
             layer.push(window.tern(web));
         }
-        layer.extend(self.askpass_tern(Msg::AskpassAction));
+        layer.extend(self.askpass_tern(Msg::AskpassAction, web));
         let invite = link.and_then(|link| link.window.as_ref());
         if let Some(invite) = invite {
             layer.push(browser_invite(invite));

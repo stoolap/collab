@@ -1750,6 +1750,20 @@ fn sdk_web_screen_corpus() {
     app.other_endpoints = Some(endpoints);
     save("endpoint-window", record(&temp.path().join("endpoint-window"), &mut app), crate::app::other_endpoints::WINDOW_HINT);
     app.other_endpoints = None;
+    let shell = 7;
+    app.shells.push(shell);
+    // the second question follows a password, so it says that one may be wrong
+    for (scene, expected) in [("password", "Password for your command"), ("password-again", "The command asks again.")] {
+        let caller = crate::platform::proc::Caller { name: "ssh".into(), root: false };
+        let prompt = "ada@workshop.example's password:".into();
+        let question = crate::runtime::askpass::Question { shell, caller: Some(caller), prompt, confirm: false, answer: std::sync::mpsc::channel().0 };
+        app.handle(Ev::Askpass(question, "ssh ada@workshop.example uptime".into()));
+        save(scene, record(&temp.path().join(scene), &mut app), expected);
+        app.handle(Ev::Paste("fixture-password-canary".into()));
+        assert!(!record(&temp.path().join("password-typed"), &mut app).contains("password-canary"));
+        app.on_msg(Msg::AskpassAction(crate::app::askpass::Action::Send));
+    }
+    app.shells.clear();
     app.close_screen.confirming = true;
     save("close", record(&temp.path().join("close"), &mut app), "Closing stops");
 

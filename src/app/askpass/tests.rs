@@ -108,7 +108,7 @@ impl Group {
 
     /// The window as the Web and Tern get it.
     fn web(&self) -> String {
-        serde_json::to_string(&self.app.askpass_tern(|_| ()).unwrap().to_json()).unwrap()
+        serde_json::to_string(&self.app.askpass_tern(|_| (), true).unwrap().to_json()).unwrap()
     }
 
     fn screen(&self) -> String {
@@ -333,6 +333,42 @@ fn the_note_about_a_wrong_password_follows_the_line() {
             group.answer(answer);
             assert_eq!(got.try_recv().unwrap(), answer);
         }
+    }
+}
+
+/// Both screens show the command, who asks, the program's text, the field and
+/// its note in this order; a long text gives way to the field.
+#[test]
+fn the_window_keeps_its_order_and_a_long_text_leaves_the_field() {
+    let mut app = TerminalApp::offline(&["ann"]);
+    app.shells.push(7);
+    app.askpass.answered.push(7);
+    let long = (1..=40).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n");
+    for prompt in ["Passphrase for the key:", long.as_str(), ""] {
+        let question = Question { shell: 7, caller: None, prompt: prompt.into(), confirm: false, answer: mpsc::channel().0 };
+        app.askpass.line.push_back(Waiting { question, command: "word ".repeat(200), kind: Kind::Password });
+        app.askpass.input = "typed-pass".into();
+        for (width, height) in [(100, 30), (80, 24), (60, 14)] {
+            let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
+            term.draw(|f| app.draw(f)).unwrap();
+            let screen = crate::tui::buffer_text(term.backend().buffer(), false);
+            let rows: Vec<_> = screen.lines().collect();
+            let at = |text: &str| rows.iter().position(|row| row.contains(text)).unwrap_or_else(|| panic!("{text}: {screen}"));
+            // A program can ask with no text.
+            let first = prompt.lines().next().unwrap_or("Asked by:");
+            let order =
+                ["Password for your command", "$ word", "Asked by:", first, "10 characters", "The command asks again.", "stays hidden", "Enter  Send password"];
+            assert!(order.map(at).is_sorted(), "{screen}");
+            let last = |row: usize| rows[row].trim_end_matches([' ', '│']).ends_with('…');
+            assert!(last(at("Asked by:") - 1), "a cut command says so: {screen}");
+            assert_eq!(last(at("10 characters") - 1), prompt == long, "a cut text says so: {screen}");
+            assert!(!screen.contains("typed-pass"));
+        }
+        let web = serde_json::to_string(&app.askpass_tern(|_| (), true).unwrap().to_json()).unwrap();
+        let order = ["Password for your command", "$ word", "Asked by:", "\"prompt\"", "\"field\"", "Send password", "Stop the command", "stays hidden"];
+        assert!(order.map(|text| web.find(text).unwrap_or_else(|| panic!("{text}: {web}"))).is_sorted(), "{web}");
+        assert!(web.contains(r#""error":"The command asks again."#) && !web.contains("typed-pass"), "{web}");
+        app.askpass.line.clear();
     }
 }
 

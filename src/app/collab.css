@@ -147,6 +147,8 @@ box-shadow: 0 18px 48px rgb(from light-dark(var(--t1), var(--bg-2, var(--page)))
     color: var(--collab-start-muted); font-size: 13px; line-height: 18px; opacity: 1;
   }
   & [data-role='collab.setup.project'] { font: 13px/18px monospace; text-align: start; }
+  /* A program's own text, over the field that answers it. */
+  & > :last-child > [data-role='collab.setup.project'] { margin-block-start: 14px; }
   & :has(> [data-role='collab.trust.place']) {
     max-height: min(220px, 28vh); overflow-y: auto;
     & > * { flex: none; }
@@ -189,6 +191,12 @@ box-shadow: 0 18px 48px rgb(from light-dark(var(--t1), var(--bg-2, var(--page)))
   }
 }
 [data-role='collab.setup.dialog.wide'] { --collab-start-width: 640px; }
+/* On a phone the way out gives up its padding, to stay beside the main action.
+   A scrollbar in the card would narrow it, wrap the two and so keep itself. */
+@media (max-width: 420px) {
+  [data-role='collab.setup.actions.tail'] > :last-child { padding-inline: 4px 0; }
+  [data-role='collab.setup.dialog.overlay'] [data-role='collab.setup.dialog'] { scrollbar-width: none; }
+}
 /* Keep the modal backdrop and scrolling viewport, but draw only the shared card. */
 [data-role='collab.setup.dialog.overlay'] { --collab-start-plate: var(--bg-6); }
 [data-role='collab.setup.dialog.overlay'] > [role='dialog'] {

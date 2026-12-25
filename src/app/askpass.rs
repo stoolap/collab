@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use super::App;
 use super::key::{KeyCode, KeyEvent};
 use super::prompt::typed;
+use super::tsp::{StartDialog, StartScreen};
 use crate::platform::proc::Caller;
 use crate::runtime::askpass::{Kind, Question};
 
@@ -39,7 +40,7 @@ const HOST_KEY: Words = Words {
 const CONFIRM: Words = Words { foot: "What you type is visible. It goes only to this program.", ..HOST_KEY };
 const RECORDING: &str = "A `$` command asked for a password. This session records input, so Collab did not ask you. Open a session without TSP recording.";
 /// The Tern id of the window's field.
-pub(super) const FIELD_ID: &str = "layer.askpass.body.field.input";
+pub(super) const FIELD_ID: &str = "layer.askpass.setup.step.field.input";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Action {
@@ -217,45 +218,41 @@ impl App {
         })
     }
 
-    pub(super) fn askpass_tern<M: Clone + Send + Sync + 'static>(&self, msg: impl Fn(Action) -> M) -> Option<tern_sdk::Node<M>> {
+    pub(super) fn askpass_tern<M: Clone + Send + Sync + 'static>(&self, msg: impl Fn(Action) -> M, web: bool) -> Option<tern_sdk::Node<M>> {
         use tern_sdk::ui;
         let view = self.askpass_view()?;
-        let muted = |text: String| ui::text(ui::span(text).style(ui::Token::Muted));
-        let mut field = ui::input().key("input").readonly(true).mono(true).placeholder(view.words.input);
+        // The program's text stands over the field as its label.
+        let mut input =
+            ui::input().key("input").aria(view.words.field).variant(ui::InputVariant::Field).readonly(true).mono(true).placeholder(view.words.input);
         if let Some((text, count)) = &view.typed {
-            field = field.cursor(text.encode_utf16().count()).text(*text);
+            input = input.cursor(text.encode_utf16().count()).text(*text);
             if let Some(count) = count {
-                field = field.suffix(count.clone());
+                input = input.suffix(count.clone());
             }
         }
-        let mut body = ui::col()
-            .key("body")
-            .gap(ui::Gap::Sm)
-            .child(ui::text(ui::span(format!("$ {}", view.command)).style(ui::Token::Code)).key("command"))
-            .child(ui::text(format!("Asked by: {}", view.caller)).key("caller"))
-            .child(muted("The program's text:".into()).key("says"))
-            .child(ui::text(view.prompt.to_owned()).key("prompt"));
+        let mut field = ui::field("").key("field").role("collab.signin.field").child(input);
         if let Some(note) = view.note {
-            body = body.child(ui::text(ui::span(note).style(ui::Token::Error)).key("note"));
+            field = field.error(note);
         }
-        body = body
-            .child(ui::field(view.words.field).key("field").role("collab.signin.field").child(field))
-            .child(muted(view.words.foot.into()).key("hidden"))
-            .child(ui::button(view.words.send).key("send").disabled(!view.ready).keys(["enter"]).on_click(msg(Action::Send)));
-        if let Some(more) = view.more {
-            body = body.child(muted(more).key("more"));
-        }
-        Some(
-            ui::overlay()
-                .key("askpass")
-                .head(view.words.title)
-                .size(ui::OverlaySize::Md)
-                .modal(true)
-                .on_action("close", msg(Action::Cancel))
-                .child(body)
-                .end(ui::button("Stop the command").key("cancel").keys(["esc"]).on_click(msg(Action::Cancel)))
-                .into(),
-        )
+        let context = ui::col()
+            .key("asked")
+            .child(ui::text(format!("$ {}", view.command)).key("command").role("collab.setup.project"))
+            .child(ui::text(format!("Asked by: {}", view.caller)).key("caller"));
+        let mut content = vec![ui::text(view.prompt).key("prompt").role("collab.setup.project").into(), field.into()];
+        content.extend(view.more.map(|more| ui::text(ui::span(more).style(ui::Token::Muted)).key("more").into()));
+        let parts = StartDialog {
+            title: view.words.title,
+            context: Some(context.into()),
+            notice: None,
+            content,
+            main: Some(ui::button(view.words.send).key("send").disabled(!view.ready).keys(["enter"]).on_click(msg(Action::Send))),
+            danger: false,
+            secondary: Vec::new(),
+            exit: ui::button("Stop the command").key("cancel").keys(["esc"]).on_click(msg(Action::Cancel)),
+            foot: Some(view.words.foot),
+            wide: false,
+        };
+        Some(StartScreen::overlay("askpass", parts, msg(Action::Cancel), web))
     }
 }
 
