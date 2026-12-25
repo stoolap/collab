@@ -276,7 +276,8 @@ fn collab_can_still_read_the_caller_of_a_gh_call_that_has_ended() {
     let mut child = proc::spawn_group(cmd.stdout(Stdio::piped())).unwrap();
     // Neither gh nor the reader of its pipe waits for collab, which reads now.
     until("the calls must end", || trial.at("work/over").exists());
-    for number in [5, 6] {
+    let mut numbers = Vec::new();
+    for _ in 0..2 {
         let (stream, _) = listener.accept().unwrap();
         let peer = ipc::peer_pid(&stream).unwrap();
         assert_eq!(proc::session_of(peer), Some(child.id()));
@@ -284,17 +285,51 @@ fn collab_can_still_read_the_caller_of_a_gh_call_that_has_ended() {
         assert_eq!(std::fs::read_link(format!("/proc/{peer}/cwd")).unwrap(), trial.at("work").canonicalize().unwrap());
         let mut line = String::new();
         BufReader::new(&stream).read_line(&mut line).unwrap();
-        assert!(line.contains(&format!(r#""number":{number}"#)), "{line}");
+        numbers.extend([5, 6].into_iter().filter(|number| line.contains(&format!(r#""number":{number}"#))));
         assert!(lives(peer as i32));
         drop(stream);
         until("it must end with the connection", || !lives(peer as i32));
     }
+    // The two calls connect in any order.
+    numbers.sort();
+    assert_eq!(numbers, [5, 6]);
     std::fs::write(trial.at("work/go"), "").unwrap();
     let mut out = String::new();
     child.stdout.take().unwrap().read_to_string(&mut out).unwrap();
     assert_eq!(out, "ok\n");
     child.wait().unwrap();
     proc::ended(child.id());
+}
+
+#[test]
+fn a_gh_call_s_pipe_of_any_number_ends_before_collab_reads() {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::process::CommandExt;
+    let trial = Trial::new("echo ok");
+    let listener = UnixListener::bind(trial.at("sock")).unwrap();
+    let (mut reader, writer) = std::io::pipe().unwrap();
+    let end = writer.as_raw_fd();
+    let mut cmd = trial.shell("gh run view 5", true);
+    // SAFETY: the child makes only system calls between fork and exec.
+    unsafe {
+        cmd.pre_exec(move || {
+            let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+            // The highest number up to 4095 that this machine allows.
+            let ok = libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) == 0 && {
+                let count = limit.rlim_max.min(4096);
+                limit.rlim_cur = limit.rlim_cur.max(count);
+                libc::setrlimit(libc::RLIMIT_NOFILE, &limit) == 0 && libc::fcntl(end, libc::F_DUPFD, count as i32 - 1) >= 0
+            };
+            if ok { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+        });
+    }
+    let mut child = cmd.stdout(Stdio::null()).spawn().unwrap();
+    drop(writer);
+    let (stream, _) = listener.accept().unwrap();
+    assert!(child.wait().unwrap().success());
+    assert_eq!(reader.read(&mut [0]).unwrap(), 0);
+    // A process that ends closes its connection, a lower number, before the pipe.
+    (&stream).write_all(b"x").expect("the pipe ended only with the process that tells collab");
 }
 
 #[test]

@@ -46,10 +46,16 @@ pub(crate) fn apart(work: impl FnOnce()) {
         let between = libc::fork();
         if between == 0 {
             if libc::fork() == 0 {
-                // A pipe that stays open here would hold up its reader.
+                // A pipe that stays open here would hold up its reader, so there
+                // is no work if the open files cannot all be listed.
                 let null = libc::open(c"/dev/null".as_ptr(), libc::O_RDWR);
-                if (0..=2).all(|fd| libc::dup2(null, fd) == fd) {
-                    (3..1024).for_each(|fd| _ = libc::close(fd));
+                let number = |file: io::Result<std::fs::DirEntry>| {
+                    file?.file_name().to_str().and_then(|name| name.parse().ok()).ok_or(io::Error::from(io::ErrorKind::InvalidData))
+                };
+                if (0..=2).all(|fd| libc::dup2(null, fd) == fd)
+                    && let Ok(open) = std::fs::read_dir("/dev/fd").and_then(|dir| dir.map(number).collect::<io::Result<Vec<i32>>>())
+                {
+                    open.into_iter().filter(|fd| *fd > 2).for_each(|fd| _ = libc::close(fd));
                     work();
                 }
             }
