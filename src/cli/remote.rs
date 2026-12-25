@@ -2,11 +2,11 @@
 //! The desktop starts it through the person's `ssh` and writes one JSON
 //! request per line. It lists the groups that run here, gets a pairing code
 //! for one of them and relays the desktop's connections to that group's Web
-//! port. `ssh` forwards to a Unix socket, so no other user of this machine
-//! can reach the relay. The end of stdin ends it, whatever it waits for.
+//! port. `ssh` forwards to a private Unix socket. In a container the relay
+//! can also listen on an IPv4 port. The end of stdin ends either relay.
 
 use std::io::{self, BufRead, Read, Write};
-use std::net::{Ipv4Addr, Shutdown, TcpStream};
+use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
 use std::os::fd::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -46,11 +46,17 @@ struct Request {
     v: u32,
     #[serde(rename = "do", default)]
     what: String,
-    #[serde(default)]
-    name: String,
+    #[serde(default, deserialize_with = "present")]
+    name: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    port: Option<Value>,
     /// The group to `open`. `groups` waits longer for it and never leaves it out for the count.
     #[serde(default)]
     id: String,
+}
+
+fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(value: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(value).map(Some)
 }
 
 pub fn run() -> io::Result<()> {
@@ -119,7 +125,7 @@ struct Relay {
     /// That group and its port, None before `open`.
     target: Target,
     /// Its end starts `CLEAN_UP`.
-    _clean_up: ChildStdin,
+    _clean_up: Option<ChildStdin>,
 }
 
 type Target = Arc<Mutex<Option<(Arc<Paths>, u16)>>>;
@@ -137,18 +143,47 @@ impl Remote {
             return Err(("version", format!("Collab {version} on this host does not work with this Collab Desktop. Update the older one: `collab update`.")));
         }
         match request.what.as_str() {
-            "listen" if !is_hex(&request.name, 32) => Err(("request", "This is not a name for the socket folder.".into())),
-            "listen" if self.relay.is_some() => Err(("listen", "This connection already listens.".into())),
-            "listen" => {
-                let (relay, proof) = listen(&request.name).map_err(|error| ("listen", error.to_string()))?;
-                self.relay = Some(relay);
-                Ok(json!({ "proof": proof }))
-            }
+            "listen" => self.listen(request.name.as_deref(), request.port.as_ref()),
             "groups" => self.groups(&request.id).map_err(|error| ("group", error.to_string())),
             "open" if !is_hex(&request.id, 16) => Err(("request", "This is not a group's id.".into())),
             "open" => self.open(&request.id),
             _ => Err(("request", "Collab does not know this request.".into())),
         }
+    }
+
+    fn listen(&mut self, name: Option<&str>, port: Option<&Value>) -> Result<Value, Refused> {
+        let port = match (name, port) {
+            (None, Some(port)) => Some(
+                port.as_u64()
+                    .and_then(|port| u16::try_from(port).ok())
+                    .filter(|&port| port != 0)
+                    .ok_or_else(|| ("request", "The port must be an integer from 1 to 65535.".to_owned()))?,
+            ),
+            (Some(_), Some(_)) => return Err(("request", "Use either a socket folder name or a port, not both.".into())),
+            (Some(name), None) if is_hex(name, 32) => None,
+            _ => return Err(("request", "This is not a name for the socket folder.".into())),
+        };
+        if self.relay.is_some() {
+            return Err(("listen", "This connection already listens.".into()));
+        }
+        let (relay, proof) = if let Some(port) = port {
+            if std::env::var_os("COLLAB_CONTAINER").as_deref() != Some(std::ffi::OsStr::new("1")) {
+                return Err(("listen", "TCP relay is only available in a Collab container.".into()));
+            }
+            let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).map_err(|error| {
+                if error.kind() == io::ErrorKind::AddrInUse {
+                    ("port_in_use", format!("Port {port} in this container is in use."))
+                } else {
+                    ("listen", error.to_string())
+                }
+            })?;
+            start_relay(move || listener.accept().map(|(stream, _)| stream), None)
+        } else {
+            listen_unix(name.unwrap_or_default())
+        }
+        .map_err(|error| ("listen", error.to_string()))?;
+        self.relay = Some(relay);
+        Ok(json!({ "proof": proof }))
     }
 
     /// Reads only: it gives no code and starts no server. `wanted` is an id of an earlier list, or empty.
@@ -267,12 +302,8 @@ struct WebState {
     connected: bool,
     why: Option<String>,
     /// Outer None: an older group, which does not say it. Inner None: it serves no page.
-    #[serde(default, deserialize_with = "said")]
+    #[serde(default, deserialize_with = "present")]
     port: Option<Option<u16>>,
-}
-
-fn said<'de, D: Deserializer<'de>>(value: D) -> Result<Option<Option<u16>>, D::Error> {
-    Option::deserialize(value).map(Some)
 }
 
 fn web_state(socket: ipc::Stream) -> Option<WebState> {
@@ -289,7 +320,7 @@ fn web_state(socket: ipc::Stream) -> Option<WebState> {
 
 /// Whether `port` is still the Web port of this group. None when the group does not say it before `end`,
 /// or when `desktop` is closed.
-fn owns(paths: &Paths, port: u16, desktop: &UnixStream, end: Instant) -> Option<bool> {
+fn owns(paths: &Paths, port: u16, desktop: &impl AsRawFd, end: Instant) -> Option<bool> {
     let mut socket = ipc::connect_now(&paths.sock).ok()?;
     // For the answer, which the group writes at once. macOS refuses it after the group closed its side.
     socket.set_read_timeout(Some(GROUPS_WAIT)).ok()?;
@@ -304,12 +335,12 @@ fn owns(paths: &Paths, port: u16, desktop: &UnixStream, end: Instant) -> Option<
 }
 
 /// Whether the page left. An end of its writing alone is not one: macOS tells that apart only on the side that writes.
-fn closed(desktop: &UnixStream) -> bool {
+fn closed(desktop: &impl AsRawFd) -> bool {
     poll(desktop, libc::POLLOUT, Duration::ZERO) & (libc::POLLHUP | libc::POLLERR) != 0
 }
 
 /// What is ready on `stream` within `wait`; 0 for nothing.
-fn poll(stream: &UnixStream, events: libc::c_short, wait: Duration) -> libc::c_short {
+fn poll(stream: &impl AsRawFd, events: libc::c_short, wait: Duration) -> libc::c_short {
     let mut fd = libc::pollfd { fd: stream.as_raw_fd(), events, revents: 0 };
     // SAFETY: `fd` is one entry, and the borrowed stream keeps its descriptor open.
     let ready = unsafe { libc::poll(&mut fd, 1, wait.as_millis() as _) };
@@ -319,17 +350,24 @@ fn poll(stream: &UnixStream, events: libc::c_short, wait: Duration) -> libc::c_s
 /// Listens on `/tmp/collab-NAME/s`, in a new folder of the user alone. The
 /// first connection gets the value returned here: the desktop then knows
 /// that its local port is this `ssh`'s forward.
-fn listen(name: &str) -> io::Result<(Relay, String)> {
-    let proof = ring::rand::generate::<[u8; 16]>(&ring::rand::SystemRandom::new()).map_err(|_| io::Error::other("Cannot get random bytes."))?;
-    let proof = format!("{:032x}", u128::from_be_bytes(proof.expose()));
+fn listen_unix(name: &str) -> io::Result<(Relay, String)> {
     // `ssh` needs a short absolute path that the desktop knows beforehand.
     let folder = PathBuf::from(format!("/tmp/collab-{name}"));
     paths::make_private_dir(&folder, false)?;
     let clean_up = clean_up(&folder).inspect_err(|_| _ = std::fs::remove_dir(&folder))?;
     let listener = UnixListener::bind(folder.join("s"))?;
+    start_relay(move || listener.accept().map(|(stream, _)| stream), Some(clean_up))
+}
+
+fn start_relay<S: RelayStream>(next: impl Fn() -> io::Result<S> + Send + 'static, clean_up: Option<ChildStdin>) -> io::Result<(Relay, String)>
+where
+    for<'a> &'a S: Read + Write,
+{
+    let proof = ring::rand::generate::<[u8; 16]>(&ring::rand::SystemRandom::new()).map_err(|_| io::Error::other("Cannot get random bytes."))?;
+    let proof = format!("{:032x}", u128::from_be_bytes(proof.expose()));
     let target = Target::default();
     let (picked, value) = (target.clone(), proof.clone());
-    thread::Builder::new().name("remote relay".into()).spawn(move || accept(&listener, &value, &picked))?;
+    thread::Builder::new().name("remote relay".into()).spawn(move || accept(next, &value, &picked))?;
     Ok((Relay { picked: None, target, _clean_up: clean_up }, proof))
 }
 
@@ -341,11 +379,30 @@ fn clean_up(folder: &Path) -> io::Result<ChildStdin> {
     command.spawn()?.stdin.take().ok_or_else(|| io::Error::other("The clean-up process has no input."))
 }
 
-fn accept(listener: &UnixListener, proof: &str, target: &Target) {
+trait RelayStream: AsRawFd + Write + Send + Sync + 'static {
+    fn shutdown(&self, how: Shutdown) -> io::Result<()>;
+}
+
+impl RelayStream for UnixStream {
+    fn shutdown(&self, how: Shutdown) -> io::Result<()> {
+        UnixStream::shutdown(self, how)
+    }
+}
+
+impl RelayStream for TcpStream {
+    fn shutdown(&self, how: Shutdown) -> io::Result<()> {
+        TcpStream::shutdown(self, how)
+    }
+}
+
+fn accept<S: RelayStream>(next: impl Fn() -> io::Result<S>, proof: &str, target: &Target)
+where
+    for<'a> &'a S: Read + Write,
+{
     let mut proof = Some(proof);
-    for stream in listener.incoming() {
+    loop {
         // Without a free descriptor, accept fails at once each time.
-        let Ok(mut stream) = stream else {
+        let Ok(mut stream) = next() else {
             thread::sleep(Duration::from_millis(50));
             continue;
         };
@@ -360,7 +417,7 @@ fn accept(listener: &UnixListener, proof: &str, target: &Target) {
                 let group = TcpStream::connect((Ipv4Addr::LOCALHOST, port));
                 match still_there(&paths, port, &stream, group.is_ok()) {
                     Some(true) => connect(&stream, &group?),
-                    // The end of this process ends ssh, and the desktop then offers `Reconnect`.
+                    // The end of this process closes the relay. The desktop offers `Reconnect`.
                     Some(false) => std::process::exit(0),
                     None => Ok(()),
                 }
@@ -374,7 +431,7 @@ fn accept(listener: &UnixListener, proof: &str, target: &Target) {
 /// port by now. A group that starts again on another port has no key of the page any more, so the
 /// connection does not follow it. `listens`: something has the port, so a group that does not
 /// answer yet gets time to restart.
-fn still_there(paths: &Paths, port: u16, desktop: &UnixStream, listens: bool) -> Option<bool> {
+fn still_there(paths: &Paths, port: u16, desktop: &impl AsRawFd, listens: bool) -> Option<bool> {
     let end = Instant::now() + if listens { OWNER_WAIT } else { GROUPS_WAIT };
     loop {
         if let Some(own) = owns(paths, port, desktop, end) {
@@ -390,7 +447,10 @@ fn still_there(paths: &Paths, port: u16, desktop: &UnixStream, listens: bool) ->
     }
 }
 
-fn connect(desktop: &UnixStream, group: &TcpStream) -> io::Result<()> {
+fn connect<S: RelayStream>(desktop: &S, group: &TcpStream) -> io::Result<()>
+where
+    for<'a> &'a S: Read + Write,
+{
     group.set_nodelay(true)?;
     let close = || {
         let _ = desktop.shutdown(Shutdown::Both);

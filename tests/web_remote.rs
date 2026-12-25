@@ -3,7 +3,7 @@
 #![cfg(unix)]
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{Shutdown, TcpListener};
+use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -22,14 +22,18 @@ struct Remote {
 
 impl Remote {
     fn start(home: &Path) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_collab"))
-            .args(["web", "remote"])
-            .env("COLLAB_HOME", home)
-            .env_remove("COLLAB_MEMBER")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
+        Self::with_container(home, None)
+    }
+
+    fn with_container(home: &Path, container: Option<&str>) -> Self {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_collab"));
+        if let Some(value) = container {
+            command.env("COLLAB_CONTAINER", value);
+        } else {
+            command.env_remove("COLLAB_CONTAINER");
+        }
+        let mut child =
+            command.args(["web", "remote"]).env("COLLAB_HOME", home).env_remove("COLLAB_MEMBER").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
         let (input, output) = (child.stdin.take(), BufReader::new(child.stdout.take().unwrap()));
         let mut remote = Self { child, input, output };
         assert_eq!(remote.read(), json!({ "v": 1, "collab": env!("CARGO_PKG_VERSION") }));
@@ -110,7 +114,7 @@ impl Folder {
     }
 }
 
-fn read_all(mut stream: UnixStream) -> String {
+fn read_all(mut stream: impl Read) -> String {
     let mut text = String::new();
     stream.read_to_string(&mut text).unwrap();
     text
@@ -242,6 +246,124 @@ fn a_bad_request_gets_its_error_and_a_folder_that_exists_is_not_used() {
     remote.send(&"x".repeat(5000));
     assert_eq!(error(&remote.read()), "request");
     assert!(remote.child.wait().unwrap().success(), "a line over the cap ends it");
+}
+
+fn tcp_listen(port: u16) -> Value {
+    json!({ "v": 1, "do": "listen", "port": port })
+}
+
+fn tcp_connect(port: u16) -> TcpStream {
+    let stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    stream
+}
+
+/// Another test's ephemeral socket may get this port between the two binds.
+fn tcp_relay(remote: &mut Remote) -> (u16, String) {
+    for _ in 0..10 {
+        let port = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap().local_addr().unwrap().port();
+        let answer = remote.ask(tcp_listen(port));
+        if answer["error"] != "port_in_use" {
+            let proof = answer["proof"].as_str().unwrap_or_else(|| panic!("{answer}")).to_owned();
+            assert_eq!(proof.len(), 32);
+            assert!(proof.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)));
+            return (port, proof);
+        }
+    }
+    panic!("Could not reserve a port for the TCP relay");
+}
+
+#[test]
+fn tcp_listen_needs_the_container_flag_and_names_a_port_in_use() {
+    let home = tempfile::tempdir().unwrap();
+    let port = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap().local_addr().unwrap().port();
+    for flag in [None, Some("0"), Some("true")] {
+        let mut remote = Remote::with_container(home.path(), flag);
+        let answer = remote.ask(tcp_listen(port));
+        assert_eq!(error(&answer), "listen");
+        assert!(answer["text"].as_str().unwrap().contains("only available in a Collab container"));
+        assert!(TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).is_ok(), "no TCP socket was bound");
+    }
+
+    let mut remote = Remote::with_container(home.path(), Some("1"));
+    for invalid in [json!(0), json!(-1), json!(65536), json!(10.5), json!("12080"), Value::Null] {
+        assert_eq!(error(&remote.ask(json!({ "v": 1, "do": "listen", "port": invalid }))), "request");
+    }
+    assert_eq!(error(&remote.ask(json!({ "v": 1, "do": "listen", "port": port, "name": "0".repeat(32) }))), "request");
+    assert_eq!(error(&remote.ask(json!({ "v": 2, "do": "listen", "port": "a new shape" }))), "version");
+    let taken = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
+    let port = taken.local_addr().unwrap().port();
+    assert_eq!(remote.ask(tcp_listen(port)), json!({ "error": "port_in_use", "text": format!("Port {port} in this container is in use.") }));
+}
+
+#[test]
+fn tcp_relay_gives_the_proof_once_and_closes_when_input_ends() {
+    let home = tempfile::tempdir().unwrap();
+    let mut remote = Remote::with_container(home.path(), Some("1"));
+    let (port, proof) = tcp_relay(&mut remote);
+    assert_eq!(read_all(tcp_connect(port)), proof);
+    assert_eq!(read_all(tcp_connect(port)), "", "the next connection has no proof");
+    drop(remote.input.take());
+    assert!(remote.child.wait().unwrap().success());
+    assert_eq!(TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap_err().kind(), std::io::ErrorKind::ConnectionRefused);
+}
+
+#[test]
+fn tcp_relay_checks_that_a_restarted_group_still_owns_the_port() {
+    use std::sync::atomic::{AtomicU16, Ordering::Relaxed};
+    let home = tempfile::tempdir().unwrap();
+    let paths = group(home.path(), "kite");
+    let page = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = page.local_addr().unwrap().port();
+    let state = Arc::new(AtomicU16::new(port));
+    let said = state.clone();
+    let (restarting, asked) = std::sync::mpsc::channel();
+    serve(&paths, move |command| {
+        if command == "pair" {
+            Some(json!({ "code": "123456", "port": port }).to_string())
+        } else if said.load(Relaxed) == 0 {
+            restarting.send(()).unwrap();
+            Some(String::new())
+        } else {
+            Some(json!({ "web": true, "port": said.load(Relaxed) }).to_string())
+        }
+    });
+
+    let mut remote = Remote::with_container(home.path(), Some("1"));
+    let (relay, proof) = tcp_relay(&mut remote);
+    assert_eq!(read_all(tcp_connect(relay)), proof);
+    let id = remote.groups()["groups"][0]["id"].clone();
+    assert_eq!(remote.open(&id), json!({ "code": "123456" }));
+    let send = |text: &[u8]| {
+        let mut stream = tcp_connect(relay);
+        stream.write_all(text).unwrap();
+        stream.shutdown(Shutdown::Write).unwrap();
+        stream
+    };
+    state.store(0, Relaxed);
+    let desktop = send(b"first");
+    asked.recv_timeout(Duration::from_secs(5)).unwrap();
+    state.store(port, Relaxed);
+    let mut group = page.accept().unwrap().0;
+    group.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let mut got = String::new();
+    group.read_to_string(&mut got).unwrap();
+    assert_eq!(got, "first");
+    group.write_all(b"answer").unwrap();
+    drop(group);
+    assert_eq!(read_all(desktop), "answer");
+
+    state.store(port.wrapping_add(1), Relaxed);
+    let _desktop = send(b"no bytes to the old port");
+    let mut group = page.accept().unwrap().0;
+    group.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    // The relay exits. The old listener sees EOF or a reset, but no content.
+    match group.read(&mut [0; 32]) {
+        Ok(0) => (),
+        Err(error) if error.kind() == std::io::ErrorKind::ConnectionReset => (),
+        other => panic!("The old port must get no bytes: {other:?}"),
+    }
+    assert!(remote.child.wait().unwrap().success());
 }
 
 #[test]
