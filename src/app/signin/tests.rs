@@ -462,7 +462,11 @@ fn terminal_signin_wraps_actions_without_losing_their_clicks() {
                 let drawn: String = (rect.x..rect.right()).map(|x| buf[(x, rect.y)].symbol()).collect();
                 assert_eq!(drawn, label, "{scene} at {w}×{h}: {text}");
             }
-            assert!(text.lines().any(|row| row.contains('└') && row.contains("Esc  Cancel")), "{text}");
+            let edge = text.lines().position(|row| row.contains('└') && row.contains("Esc  Cancel")).expect(&text);
+            let note = text.lines().position(|row| row.contains("This sign-in attempt ends in")).expect(&text);
+            let wrapped = hits.iter().map(|(rect, _)| usize::from(rect.y)).filter(|&y| y < edge);
+            assert_eq!(wrapped.clone().min(), Some(note + 1), "{scene} at {w}×{h}: {text}");
+            assert_eq!(wrapped.max(), Some(edge - 1), "{scene} at {w}×{h}: {text}");
         }
     }
 }

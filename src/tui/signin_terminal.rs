@@ -109,6 +109,9 @@ impl Window {
         let mut clicks = Vec::new();
         if !body_actions.is_empty() {
             lines.push(Line::default());
+            if !self.first_member {
+                lines.extend(foot.take());
+            }
             let mut row = Line::default();
             for &(key, label, action) in body_actions {
                 let hint = key_lines::key_hints(&[(key, label)]);
