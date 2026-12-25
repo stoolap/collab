@@ -43,7 +43,7 @@ rmi) name=${2#localhost/}; say "used-$name" && fail "Error: image is in use"; rm
 build) for last; do :; done
   tag=$(option --tag "$@"); ls -A "$last" | tr '\n' ' ' > "$D/context"; cp "$last/collab" "$D/copied"
   echo "STEP 1/3: FROM debian"; echo "STEP 2/3: RUN apt-get"
-  say build-error && { cat "$D/say/build-error" >&2; exit 100; }
+  say build-error && { cat "$D/say/build-error" >&2; say build-later && { sleep 0.2; cat "$D/say/build-later"; }; exit 100; }
   if say build-waits; then
     echo $$ > "$D/build"
     if podman; then setsid sleep 60 & else sleep 60 & fi
@@ -335,6 +335,13 @@ fn a_failed_build_says_where_and_why() {
     assert_eq!(image::ready(&engine, fetch, &|_| (), &never), Err(Reason::Build.with("build · exit 100 · curl: (6) Could not resolve host")));
     trial.says("build-error", "Get:4 libgpg-error0\nError: building at STEP 2\nlater\n");
     assert_eq!(image::ready(&engine, fetch, &|_| (), &never), Err(Reason::Build.with("build · exit 100 · Error: building at STEP 2")));
+
+    // No line names an error: the last one of stderr, also when stdout is read after it.
+    trial.says("build-later", "STEP 3/3: COPY collab\n");
+    trial.says("build-error", "Get:4 libgpg-error0\ncurl: (6) Could not resolve host\n");
+    assert_eq!(image::ready(&engine, fetch, &|_| (), &never), Err(Reason::Build.with("build · exit 100 · curl: (6) Could not resolve host")));
+    trial.says("build-error", "");
+    assert_eq!(image::ready(&engine, fetch, &|_| (), &never), Err(Reason::Build.with("build · exit 100 · STEP 3/3: COPY collab")));
 }
 
 #[test]

@@ -94,19 +94,24 @@ fn build(engine: &Engine, tag: &str, folder: &Path, line: &dyn Fn(String), stopp
     let lines = lines(&mut child);
     // After the base image podman has a container for its steps.
     let mut works = false;
-    let (mut error, mut last) = (None, String::new());
+    // The outputs are read side by side: which line comes last says nothing.
+    let (mut error, mut last_error, mut last_output) = (None, None, None);
     let status = loop {
         if stopped() {
             let left = cancel(engine, &mut child, &lines, works);
             return Err(left.map_or(Reason::Cancelled.into(), |text| Reason::Build.with(text)));
         }
         match lines.recv_timeout(Duration::from_millis(50)) {
-            Ok(text) => {
+            Ok((from, text)) => {
                 works |= text.starts_with("STEP 2");
                 if error.is_none() && is_error(&text) {
                     error = Some(text.clone());
                 }
-                last.clone_from(&text);
+                let last = match from {
+                    Source::Output => &mut last_output,
+                    Source::Errors => &mut last_error,
+                };
+                *last = Some(text.clone());
                 line(text);
             }
             Err(RecvTimeoutError::Timeout) => {}
@@ -118,14 +123,18 @@ fn build(engine: &Engine, tag: &str, folder: &Path, line: &dyn Fn(String), stopp
     }
     proc::ended(child.id());
     let status = status.map_err(failed)?;
-    if status.success() { Ok(()) } else { Err(Reason::Build.with(ended("build", status, &error.unwrap_or(last)))) }
+    if status.success() {
+        return Ok(());
+    }
+    let why = error.or(last_error).or(last_output).unwrap_or_default();
+    Err(Reason::Build.with(ended("build", status, &why)))
 }
 
 /// Docker's engine stops a build whose client ended. Podman is the builder
 /// itself: killed, it leaves a container that nothing names. So only the step
 /// that runs is killed, and podman removes its container. Returns what the
 /// person must know.
-fn cancel(engine: &Engine, child: &mut Child, lines: &Receiver<String>, works: bool) -> Option<String> {
+fn cancel(engine: &Engine, child: &mut Child, lines: &Receiver<(Source, String)>, works: bool) -> Option<String> {
     let limit = Instant::now() + CLEAN_UP;
     let mut left = None;
     if engine.podman && works {
@@ -147,12 +156,18 @@ fn cancel(engine: &Engine, child: &mut Child, lines: &Receiver<String>, works: b
     left
 }
 
+#[derive(Clone, Copy)]
+enum Source {
+    Output,
+    Errors,
+}
+
 /// The lines of both outputs as they come. The channel closes when both ended.
-fn lines(child: &mut Child) -> Receiver<String> {
+fn lines(child: &mut Child) -> Receiver<(Source, String)> {
     let (send, lines) = channel();
-    let output = child.stdout.take().map(|output| Box::new(output) as Box<dyn Read + Send>);
-    let errors = child.stderr.take().map(|errors| Box::new(errors) as Box<dyn Read + Send>);
-    for output in [output, errors].into_iter().flatten() {
+    let output = child.stdout.take().map(|output| (Source::Output, Box::new(output) as Box<dyn Read + Send>));
+    let errors = child.stderr.take().map(|errors| (Source::Errors, Box::new(errors) as Box<dyn Read + Send>));
+    for (from, output) in [output, errors].into_iter().flatten() {
         let send = send.clone();
         thread::spawn(move || {
             let (mut output, mut line) = (BufReader::new(output), Vec::new());
@@ -161,7 +176,7 @@ fn lines(child: &mut Child) -> Receiver<String> {
                 let text = String::from_utf8_lossy(&line);
                 let text = plain(text.trim_end().rsplit('\r').next().unwrap_or_default(), LINE_CHARS);
                 line.clear();
-                if !text.is_empty() && send.send(text).is_err() {
+                if !text.is_empty() && send.send((from, text)).is_err() {
                     return;
                 }
             }
