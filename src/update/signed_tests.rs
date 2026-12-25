@@ -117,6 +117,115 @@ fn signed_updates_replace_only_the_verified_archive() {
 }
 
 #[test]
+fn a_linux_binary_passes_the_checks_of_an_update() {
+    let (valid, manifest) = (valid_signature(), sums());
+    let changed_manifest = manifest.replace(SHA, &"0".repeat(64));
+    let keys = update_keys(&format!("{OTHER_KEY}\n{TEST_KEY}")).unwrap();
+    for (v, arch, keys, sums, bytes, expected) in [
+        (VERSION, "x86_64", keys.as_slice(), &manifest, Some(b"abc"), ""),
+        (VERSION, "aarch64", &keys, &manifest, Some(b"abc"), ""),
+        (VERSION, "riscv64", &keys, &manifest, Some(b"abc"), "no Linux build for riscv64"),
+        (VERSION, "x86_64", &keys[..1], &manifest, Some(b"abc"), "invalid or untrusted update signature"),
+        (VERSION, "x86_64", &keys, &changed_manifest, Some(b"abc"), "invalid or untrusted update signature"),
+        (OLDER, "x86_64", &keys, &manifest, Some(b"abc"), "does not match the collab repository and release version"),
+        (VERSION, "x86_64", &keys, &manifest, Some(b"xbc"), "archive SHA-256 mismatch"),
+        (VERSION, "x86_64", &keys, &manifest, None, "not found"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let run = |cmd: &mut Command, _| {
+            let args: Vec<_> = cmd.get_args().collect();
+            if cmd.get_program() == "tar" {
+                assert!(expected.is_empty(), "extracted an archive that fails: {expected}");
+                fs::write(Path::new(args[3]).join("collab"), "linux").unwrap();
+                return Ok(Vec::new());
+            }
+            let url = args.last().unwrap().to_str().unwrap();
+            match url.strip_prefix(&format!("{REPO}/releases/download/v{}/", shown(v))).unwrap() {
+                "SHA256SUMS.minisig" => Ok(valid.as_bytes().to_vec()),
+                "SHA256SUMS" => Ok(sums.as_bytes().to_vec()),
+                name => {
+                    assert_eq!(name, format!("collab-{arch}-unknown-linux-gnu.tar.gz"));
+                    fs::write(Path::new(args[args.len() - 2]), bytes.ok_or("not found")?).unwrap();
+                    Ok(Vec::new())
+                }
+            }
+        };
+        let result = linux_binary_with(v, arch, dir.path(), keys, &|| false, run);
+        let to = dir.path().join("collab");
+        if expected.is_empty() {
+            assert_eq!(result, Ok(to.clone()));
+            assert_eq!(fs::read_to_string(&to).unwrap(), "linux");
+            let again = linux_binary_with(v, arch, dir.path(), keys, &|| false, |_, _| panic!("a request for a file that is there"));
+            assert!(again.unwrap_err().contains("already exists"));
+            fs::remove_file(to).unwrap();
+        } else {
+            let error = result.unwrap_err();
+            assert!(error.contains(expected), "expected {expected:?}, got {error:?}");
+        }
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_stop_ends_the_download_of_a_linux_binary() {
+    let dir = tempfile::tempdir().unwrap();
+    let partial = Cell::new(None);
+    let stopped = || {
+        let path: Option<std::path::PathBuf> = partial.take();
+        let stop = path.as_ref().is_some_and(|path| path.exists());
+        partial.set(path);
+        stop
+    };
+    let start = Instant::now();
+    let result = linux_binary_with(VERSION, "x86_64", dir.path(), &update_keys(TEST_KEY).unwrap(), &stopped, |cmd, timeout| {
+        let args: Vec<_> = cmd.get_args().collect();
+        match args.last().unwrap().to_str().unwrap().rsplit('/').next().unwrap() {
+            "SHA256SUMS.minisig" => Ok(valid_signature().into_bytes()),
+            "SHA256SUMS" => Ok(sums().into_bytes()),
+            _ => {
+                let path = args[args.len() - 2];
+                partial.set(Some(path.into()));
+                output(Command::new("/bin/sh").args(["-c", "printf partial > \"$0\"; exec sleep 10"]).arg(path), timeout, &stopped)
+            }
+        }
+    });
+    assert_eq!(result, Err("update cancelled".into()));
+    assert!(start.elapsed() < Duration::from_secs(5));
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn the_image_has_what_the_desktop_relies_on() {
+    let file = include_str!("../../docker/Dockerfile").replace("\r\n", "\n");
+    let code: Vec<_> = file.lines().filter(|line| !line.starts_with('#')).collect();
+    let code = code.join("\n").replace("\\\n", " ");
+    let lines: Vec<_> = code.lines().map(|line| line.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|line| !line.is_empty()).collect();
+    let run = lines.iter().find(|line| line.starts_with("RUN ")).unwrap();
+    for step in [
+        "git config --system gc.worktreePruneExpire never",
+        "groupadd -o -g \"$GID\" collab",
+        "useradd -o -u \"$UID\" -g collab -m -d /home/collab -s /bin/bash collab",
+    ] {
+        assert!(run.split(" && ").any(|got| got == step), "no {step:?} in {run}");
+    }
+    let rest: Vec<_> = lines.iter().filter(|line| *line != run).map(String::as_str).collect();
+    assert_eq!(
+        rest,
+        [
+            "FROM debian:trixie-slim",
+            "ARG UID=1000",
+            "ARG GID=1000",
+            "COPY collab /usr/local/bin/collab",
+            "ENV COLLAB_CONTAINER=1 LANG=C.UTF-8",
+            "USER collab",
+            "WORKDIR /work",
+            "CMD [\"collab\", \"web\", \"serve\"]",
+        ]
+    );
+}
+
+#[test]
 fn a_source_build_cannot_update_without_an_embedded_key() {
     assert!(update_keys("# No key\n").unwrap_err().contains("no collab update key"));
     assert!(update_keys("not a public key").unwrap_err().contains("invalid collab update key"));

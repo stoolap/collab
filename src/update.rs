@@ -122,6 +122,47 @@ fn install_release(
         return Err(format!("refusing older release v{}; this collab has v{}", shown(v), shown(floor)));
     }
     let (name, file) = archive();
+    fetch(exe, v, &name, file, keys, stopped, run)
+}
+
+/// Puts the Linux collab of release `v` for `arch` ("x86_64" or "aarch64")
+/// into the folder `dir`, which has none yet, and returns its path. It
+/// passes the checks of an update; the running file stays as it is.
+pub fn linux_binary(v: Version, arch: &str, dir: &std::path::Path, stopped: &dyn Fn() -> bool) -> Result<std::path::PathBuf, String> {
+    let keys = update_keys(UPDATE_KEYS)?;
+    linux_binary_with(v, arch, dir, &keys, stopped, |cmd, timeout| output_capped(cmd, timeout, stopped, METADATA_LIMIT))
+}
+
+fn linux_binary_with(
+    v: Version,
+    arch: &str,
+    dir: &std::path::Path,
+    keys: &[minisign_verify::PublicKey],
+    stopped: &dyn Fn() -> bool,
+    run: impl Fn(&mut Command, Duration) -> Result<Vec<u8>, String>,
+) -> Result<std::path::PathBuf, String> {
+    if !matches!(arch, "x86_64" | "aarch64") {
+        return Err(format!("collab has no Linux build for {arch}"));
+    }
+    let to = dir.join("collab");
+    if to.symlink_metadata().is_ok() {
+        return Err(format!("{} already exists", to.display()));
+    }
+    fetch(&to, v, &format!("collab-{arch}-unknown-linux-gnu.tar.gz"), "collab", keys, stopped, run)?;
+    Ok(to)
+}
+
+/// Downloads the archive `name` of release `v`, checks it against the signed
+/// checksums, and puts its `file` at `exe`.
+fn fetch(
+    exe: &std::path::Path,
+    v: Version,
+    name: &str,
+    file: &str,
+    keys: &[minisign_verify::PublicKey],
+    stopped: &dyn Fn() -> bool,
+    run: impl Fn(&mut Command, Duration) -> Result<Vec<u8>, String>,
+) -> Result<(), String> {
     let release_url = format!("{REPO}/releases/download/v{}", shown(v));
     let metadata = |asset: &str| {
         let mut cmd = curl();
@@ -130,12 +171,12 @@ fn install_release(
     };
     let signature = metadata("SHA256SUMS.minisig")?;
     let sums = metadata("SHA256SUMS")?;
-    let want = signed_hash(keys, &sums, &signature, v, &name)?;
+    let want = signed_hash(keys, &sums, &signature, v, name)?;
     let url = format!("{release_url}/{name}");
     // tar -m: the file's time is now, which the restart seg compares on macOS;
     // Windows' tar (bsdtar) reads the zip as it is
     install_at(exe, file, stopped, |tmp| {
-        let tgz = tmp.join(&name);
+        let tgz = tmp.join(name);
         run(curl().arg("-o").arg(&tgz).arg(&url), DOWNLOAD)?;
         matches(&tgz, &want)?;
         run(Command::new("tar").arg(if cfg!(windows) { "-xmf" } else { "-xzmf" }).arg(&tgz).arg("-C").arg(tmp).arg(file), DOWNLOAD)?;
