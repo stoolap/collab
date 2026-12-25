@@ -77,6 +77,8 @@ You need no terminal on the host. In **Connect over SSH…**, select
 app asks for the folder at once. Type a path that starts with `/` or `~/`,
 for example `~/projects/kite`, and select **Start**. The folder must exist
 on the host. If its group already runs, the app opens that group.
+If that group is connected in another window, the app shows the list
+instead. Select the group there to disconnect the other window.
 
 The desktop app and Collab on the host must both have this feature.
 Version 0.9.0 does not have it. If only the host is older, the app says
