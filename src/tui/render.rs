@@ -45,7 +45,7 @@ pub(super) type Seg = (Span<'static>, Option<tsp::Msg>);
 
 /// A bar `width` wide as tern's: its left segs, `fill` up to its right
 /// ones, each two apart; a seg that does something is a button.
-pub(super) fn bar(left: Vec<Seg>, fill: &str, right: Vec<Seg>, width: usize) -> Buttoned {
+pub(super) fn bar(left: Vec<Seg>, fill: &str, mut right: Vec<Seg>, width: usize) -> Buttoned {
     let dim = Style::default().fg(Color::DarkGray);
     let mut line: Buttoned = (Line::default(), Vec::new());
     let push = |line: &mut Buttoned, (span, m): Seg| {
@@ -55,7 +55,13 @@ pub(super) fn bar(left: Vec<Seg>, fill: &str, right: Vec<Seg>, width: usize) -> 
     };
     let sep = format!(" {fill} ");
     // the right segs and the space before each
-    let right_w: usize = right.iter().map(|(s, _)| s.width() + sep.chars().count()).sum::<usize>().saturating_sub(2);
+    let width_of = |right: &[Seg]| right.iter().map(|(s, _)| s.width() + sep.chars().count()).sum::<usize>().saturating_sub(2);
+    let mut right_w = width_of(&right);
+    // one cell of the fill starts the bar
+    if right_w + 1 > width {
+        fit_right(&mut right, sep.chars().count(), width.saturating_sub(1));
+        right_w = width_of(&right);
+    }
     // a narrow bar drops the last left segs, so the right ones stay on it
     let mut left = left;
     while !left.is_empty() && left.iter().map(|(s, _)| s.width() + sep.chars().count()).sum::<usize>() + right_w > width {
@@ -74,6 +80,28 @@ pub(super) fn bar(left: Vec<Seg>, fill: &str, right: Vec<Seg>, width: usize) -> 
         push(&mut line, seg);
     }
     line
+}
+
+/// Makes a bar's right segs fit `room`: the widest are cut with "…" first.
+/// Where that is not enough the first segs go, so the last one stays whole.
+fn fit_right(right: &mut Vec<Seg>, sep: usize, room: usize) {
+    /// The shortest cut: "poll 1 · vote…".
+    const LEAST: usize = 14;
+    loop {
+        let room = (room + 2).saturating_sub(right.len() * sep);
+        let fits = |most: usize| right.iter().map(|(s, _)| s.width().min(most)).sum::<usize>() <= room;
+        let widest = right.iter().map(|(s, _)| s.width()).max().unwrap_or(0);
+        if let Some(most) = (LEAST..=widest).rev().find(|&most| fits(most)) {
+            for (span, _) in right.iter_mut().filter(|(s, _)| s.width() > most) {
+                span.content = cut(&span.content, most - 1).into();
+            }
+            return;
+        }
+        if right.len() < 2 {
+            return;
+        }
+        right.remove(0);
+    }
 }
 
 /// The colour of a reference picked, from its tern style ("strong

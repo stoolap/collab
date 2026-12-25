@@ -222,7 +222,9 @@ impl TerminalApp {
             })
             .collect();
         if counted {
-            lines.push(Line::styled(format!("  {} of {} · ↑↓ for the rest", picked + 1, commands.len()), Style::default().fg(Color::DarkGray)));
+            let mut line = key_lines::key_hints(&[("↑↓", "Pick")]);
+            line.spans.insert(0, Span::styled(format!("  {} of {}    ", picked + 1, commands.len()), Style::default().fg(Color::DarkGray)));
+            lines.push(line);
         }
         f.render_widget(Paragraph::new(lines), list);
         for n in 0..(list_rows as u16).min(list.height) {

@@ -1052,6 +1052,35 @@ fn a_selected_post_stays_in_view_above_the_newer_line() {
 }
 
 #[test]
+fn open_polls_give_way_to_send_and_stop_on_the_composer_bar() {
+    let mut app = App::offline(&["alice", "bob"]);
+    app.info("first".into());
+    for (polls, question) in ["Where does the Tasks count come from?", "Which name does the preview get?", "When does the report start?"].iter().enumerate() {
+        app.submit(&format!("/poll {question} | yes | no"));
+        if polls == 0 {
+            continue;
+        }
+        for (status, last) in [(Status::Idle, "⏎ Send"), (Status::Working, "■ Stop all")] {
+            app.agents[0].status = status;
+            for width in [100, 80] {
+                let (line, buttons) = app.composer_line(width);
+                let text = line.to_string();
+                assert!(text.ends_with(&format!("─ Help ─ {last}")) && line.width() == width, "{width}: {text}");
+                for n in 1..=polls + 1 {
+                    assert!(text.contains(&format!("poll {n} · vote")), "{width}: {text}");
+                }
+                // The click is where the shown button is.
+                let (x, w, _) = buttons.last().unwrap();
+                assert_eq!(usize::from(x + w), width, "{text}");
+            }
+        }
+    }
+    // Where the polls do not fit even cut, the first ones go.
+    let text = app.composer_line(40).0.to_string();
+    assert!(text.ends_with("─ Help ─ ■ Stop all") && text.contains("poll 3 · vote") && !text.contains("poll 1") && text.chars().count() == 40, "{text}");
+}
+
+#[test]
 fn the_composer_and_status_bars_are_terns_and_their_segs_click() {
     let mut app = App::offline(&["alice", "bob"]);
     app.info("first".into());
@@ -1240,10 +1269,7 @@ fn a_scene_draws_the_screen_without_running_anyone() {
     // the queue's row over the list: the person's post waits for the busy members
     // the / list: LIST_ROWS of it and how many more, the stream keeping its room
     let text = screen("commands", 110, 34, false).unwrap();
-    assert!(
-        text.contains("› /help") && !text.contains("/task title") && text.contains(&format!("of {}", COMMANDS.len())) && text.contains("↑↓ for the rest"),
-        "{text}"
-    );
+    assert!(text.contains("› /help") && !text.contains("/task title") && text.contains(&format!("  1 of {}    ↑↓  Pick\n", COMMANDS.len())), "{text}");
     // 10 rows leave the composer none under its rule: no panic
     for w in [40, 80, 120] {
         screen("commands", w, 10, false).unwrap();
