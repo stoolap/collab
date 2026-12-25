@@ -90,8 +90,9 @@ box-shadow: 0 18px 48px rgb(from light-dark(var(--t1), var(--bg-2, var(--page)))
 [data-role='collab.setup.note'] { margin-top: 6px; font-size: var(--theme-detail-size, 13px); line-height: var(--theme-detail-line, inherit); }
 [data-role='collab.setup'] :is([data-role='collab.word'], [data-role='collab.version'], [data-role='collab.logo'], [data-role='collab.logo'] *) { animation: none; }
 
-/* Shared by the viewer and the browser. Leave the older setup cards alone. */
-:is([data-role='collab.setup.dialog'], [data-role='collab.setup.dialog.wide'], [data-role='collab.close']) {
+/* Shared by the viewer and the browser. Leave the older setup cards alone. A picker's notice is in no dialog. */
+:is([data-role='collab.setup.dialog'], [data-role='collab.setup.dialog.wide'], [data-role='collab.close']),
+[data-role='collab.setup.notice']:not(:is([data-role='collab.setup'], [data-role='collab.setup.dialog'], [data-role='collab.setup.dialog.wide'], [data-role='collab.close']) *) {
   --collab-start-width: 480px;
   --collab-start-inset: 24px;
   --collab-start-edge: color-mix(in srgb, var(--t1) 18%, transparent);
@@ -101,7 +102,7 @@ box-shadow: 0 18px 48px rgb(from light-dark(var(--t1), var(--bg-2, var(--page)))
   --collab-start-error: var(--sf-c-error);
   --collab-start-ready: var(--sf-c-success);
   --collab-start-signin: var(--sf-c-warning);
-  & [data-role='collab.setup.notice'] {
+  &[data-role='collab.setup.notice'], & [data-role='collab.setup.notice'] {
     margin-block-start: 14px; padding: 10px 12px; gap: 0; align-items: stretch;
     border: 1px solid color-mix(in srgb, var(--collab-start-error) 30%, var(--collab-start-fill)); border-radius: 8px;
     background: color-mix(in srgb, var(--collab-start-error) 7%, var(--collab-start-fill));

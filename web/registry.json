@@ -29,7 +29,7 @@
     "list": ["grow","key","max","role","selected"],
     "md": ["inboxMatch","key","role","stream","text"],
     "message": ["actions","approvalPending","author","avatar","chatPart","continued","forMe","key","replyHead","replyQuote","reveal","role","side","status","time","variant"],
-    "meter": ["key","label","max","role","shrink","size","style","thresholds","value"],
+    "meter": ["key","label","max","parts","role","shrink","size","style","thresholds","total","value"],
     "overlay": ["actions","actor","anchor","aria","end","foot","head","headStart","icon","initialTab","key","meta","modal","reviewState","reviewSubject","reviewTitle","reviewer","role","side","size","usageLayout"],
     "picker": ["actions","columns","current","empty","icon","items","key","noun","order","placeholder","preview","query","role","scope","scopes","search","selected","size","subtitle","title"],
     "progress": ["key","max","value"],

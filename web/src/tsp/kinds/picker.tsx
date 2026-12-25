@@ -101,6 +101,9 @@ function hitsOf(value: unknown): [number, number][] {
 
 function Picker({ node, attrs, child, emit, canAct }: NodeView) {
   const p = node.props;
+  // Tern has one slot, the preview. Here a child keyed `notice` stands over the rows it is about.
+  const notice = node.children.find(id => id === `${node.id}.notice`);
+  const previewed = node.children.filter(id => id !== notice);
   const root = useRef<HTMLDivElement>(null);
   const sheet = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -157,7 +160,7 @@ function Picker({ node, attrs, child, emit, canAct }: NodeView) {
       room += factWidth(i);
     }
   }
-  const narrow = width > 0 && width < 760, below = preview === "side" && width > 0 && !sideRoom, hide = width > 0 && width < 640;
+  const narrow = width > 0 && width < 760, below = preview === "side" && width > 0 && !sideRoom, phone = width > 0 && width < 640;
 
   // Rows: group headers and items. A `window` row is the item at its index, or a pending row.
   const entryAt = (i: number): Entry => {
@@ -358,7 +361,7 @@ function Picker({ node, attrs, child, emit, canAct }: NodeView) {
   </div>;
 
   return <div {...attrs} ref={root} className={classes(attrs.className, `sz-${size}`, `lay-${layout}`, `pv-${preview}`, current.size > 0 && "has-cur",
-    !title && "no-title", query === undefined && "no-query", state && `st-${state}`, narrow && "narrow", below && "pv-below-auto", hide && "pv-hide",
+    !title && "no-title", query === undefined && "no-query", state && `st-${state}`, narrow && "narrow", below && "pv-below-auto", phone && "phone",
     ...[...hidden].map(i => `h${i}`))}>
     {size !== "screen" && <div className="cb-picker-dim" aria-hidden="true" onClick={e => { e.stopPropagation(); action(escape); }} />}
     <div ref={sheet} className={`cb-picker-sheet f-${pick(p.focus, ["list", "scopes", "tabs", "strip", "preview"]) ?? "list"}`} role="dialog" aria-modal="true"
@@ -369,8 +372,8 @@ function Picker({ node, attrs, child, emit, canAct }: NodeView) {
         {scopes.length > 0 && <button type="button" className="cb-picker-scopebtn has cb-act" data-pk="menu" aria-expanded={menu}
           onClick={e => { e.stopPropagation(); setMenu(open => !open); }}><span className="lbl">{spans(active?.label)}</span><Icon name="chev" /></button>}
         {searchRow}
-        <span className="cb-picker-count">{state === "loading" ? "…" :
-          `${total !== undefined && total !== shown ? `${thousands(shown)} of ${thousands(total)}` : thousands(shown)} ${(total ?? shown) === 1 ? singular(noun) : noun}`}</span>
+        {(state === "loading" || !!query || (total ?? shown) > 0) && <span className="cb-picker-count">{state === "loading" ? "…" :
+          `${total !== undefined && total !== shown ? `${thousands(shown)} of ${thousands(total)}` : thousands(shown)} ${(total ?? shown) === 1 ? singular(noun) : noun}`}</span>}
         {headActions.length > 0 && <span className="cb-picker-hacts">{headActions.map(a => actionButton(a, "cb-picker-hact"))}</span>}
         {!actions.some(escapes) && <WindowClose escape={!confirm && !query} className="cb-picker-esc cb-act" data-pk="act" data-v={escape}
           data-picker-tab-close={query === undefined && !tabAction && !headActions.length && !scopes.length ? "" : undefined}
@@ -388,6 +391,7 @@ function Picker({ node, attrs, child, emit, canAct }: NodeView) {
               </button>)}
             </div></div>}
             {headless && searchRow}
+            {notice && <div className="cb-picker-notice">{child(notice)}</div>}
             {colhead && <div className="cb-picker-colhead"><span className="cb-picker-ch-fill" />{headFacts}{curSlot(false)}</div>}
             <div className={classes("cb-picker-list", (empty || !!state) && "cb-hidden")}>
               <div className="cb-picker-scroll" ref={scroller} onScroll={e => { const el = e.currentTarget; setView({ top: el.scrollTop, height: el.clientHeight }); }}>
@@ -408,8 +412,8 @@ function Picker({ node, attrs, child, emit, canAct }: NodeView) {
             </div>}
           </div>
           {preview !== "none" && <div className="cb-picker-pv">
-            {!node.children.length && <span className="cb-picker-pv-empty">Nothing to preview</span>}
-            <div className="cb-picker-pv-slot">{node.children.map(child)}</div>
+            {!previewed.length && <span className="cb-picker-pv-empty">Nothing to preview</span>}
+            <div className="cb-picker-pv-slot">{previewed.map(child)}</div>
           </div>}
         </div>
       </div>

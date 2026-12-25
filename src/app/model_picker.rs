@@ -25,6 +25,39 @@ mod tests;
 pub(crate) const EXTERNAL_STATUS: &str = "status:antigravity";
 pub(super) const MODEL_UNKNOWN: &str = "Its model is not known before its first turn. Pick one with /model first.";
 
+/// Why Antigravity's models could not be read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ExternalError {
+    NotInstalled,
+    Stopped,
+    TimedOut,
+    NoList,
+    NotStarted,
+}
+
+impl ExternalError {
+    /// The dim row of a state that is no failure: the person has no agy, or
+    /// stopped the query.
+    fn row(self) -> Option<&'static str> {
+        match self {
+            Self::NotInstalled => Some("Antigravity: agy is not installed"),
+            Self::Stopped => Some("Antigravity: model query stopped"),
+            Self::TimedOut | Self::NoList | Self::NotStarted => None,
+        }
+    }
+
+    /// The notice of a failure: what happened, what to do, the technical line.
+    fn notice(self) -> Option<[&'static str; 3]> {
+        let (next, detail) = match self {
+            Self::NotInstalled | Self::Stopped => return None,
+            Self::TimedOut => ("Open this list again.", "model query · timed out"),
+            Self::NoList => ("Run `agy` in a terminal to check that it works, then open this list again.", "model query · no model list"),
+            Self::NotStarted => ("Open this list again. If this happens again, restart Collab.", "model query · did not start"),
+        };
+        Some(["Collab could not read Antigravity's models", next, detail])
+    }
+}
+
 struct Choice {
     member: usize,
     name: String,
@@ -43,7 +76,8 @@ pub(crate) struct State {
     pub(super) api_stamp: Option<(std::time::SystemTime, u64)>,
     pub(super) api_catalog: Option<Vec<String>>,
     pub(super) external_models: Option<Vec<String>>,
-    pub(super) external_error: Option<&'static str>,
+    /// Why the last finished query failed; kept while the next one runs.
+    pub(super) external_error: Option<ExternalError>,
     pub(super) external_job: Option<Arc<AtomicBool>>,
     pub(super) external_worker: Option<thread::JoinHandle<()>>,
     /// Whose the kept sign-in was as last read (`account` of Provider).
@@ -184,7 +218,9 @@ impl App {
     }
 
     pub(super) fn query_external_models(&mut self) {
-        self.query_external_models_from(None);
+        // a test that opens a picker does not run the person's own agy
+        let exe = cfg!(test).then(|| std::ffi::OsStr::new("agy-of-no-test").into());
+        self.query_external_models_from(exe);
     }
 
     #[cfg(all(test, unix))]
@@ -194,17 +230,14 @@ impl App {
 
     fn query_external_models_from(&mut self, exe: Option<std::borrow::Cow<'static, std::ffi::OsStr>>) {
         let Some(tx) = self.tx.clone().filter(|_| self.picker.external_job.is_none()) else { return };
-        if self.picker.external_error == Some("Antigravity: model query stopped") {
-            self.picker.external_error = None;
-        }
         let stop = Arc::new(AtomicBool::new(false));
         self.picker.external_job = Some(stop.clone());
         let worker = crate::platform::log::spawn(thread::Builder::new().name("model-catalog".into()), move || {
             let result = harness::provider::antigravity_catalog(exe.as_deref(), &stop).map_err(|e| match e.kind() {
-                io::ErrorKind::NotFound => "Antigravity: agy is not installed",
-                io::ErrorKind::Interrupted => "Antigravity: model query stopped",
-                io::ErrorKind::TimedOut => "Antigravity: model query timed out",
-                _ => "Antigravity: agy could not list models",
+                io::ErrorKind::NotFound => ExternalError::NotInstalled,
+                io::ErrorKind::Interrupted => ExternalError::Stopped,
+                io::ErrorKind::TimedOut => ExternalError::TimedOut,
+                _ => ExternalError::NoList,
             });
             let _ = tx.send(Ev::ExternalModels(stop, result));
         });
@@ -212,12 +245,12 @@ impl App {
             Ok(worker) => self.picker.external_worker = Some(worker),
             Err(_) => {
                 self.picker.external_job = None;
-                self.picker.external_error = Some("Antigravity: could not start model query");
+                self.picker.external_error = Some(ExternalError::NotStarted);
             }
         }
     }
 
-    pub(super) fn external_models_ready(&mut self, job: Arc<AtomicBool>, result: Result<Vec<String>, &'static str>) {
+    pub(super) fn external_models_ready(&mut self, job: Arc<AtomicBool>, result: Result<Vec<String>, ExternalError>) {
         if self.picker.external_job.as_ref().is_some_and(|current| Arc::ptr_eq(current, &job)) {
             let panel = self.panel.filter(|(panel, _)| !self.tern && matches!(panel, Panel::Model(_) | Panel::Members));
             let picked = panel.and_then(|(_, at)| self.picker_models().nth(at as usize).map(|(model, _)| model));
@@ -225,7 +258,7 @@ impl App {
             if let Some(worker) = self.picker.external_worker.take() {
                 let _ = worker.join();
             }
-            let result = if job.load(Ordering::Acquire) { Err("Antigravity: model query stopped") } else { result };
+            let result = if job.load(Ordering::Acquire) { Err(ExternalError::Stopped) } else { result };
             match result {
                 Ok(models) => {
                     self.picker.external_models = Some(models);
@@ -832,8 +865,13 @@ impl App {
         let catalog: Vec<_> = api.into_iter().flatten().map(|m| (format!("openai/{m}"), String::new())).collect();
         let use_plan = ready && api.is_none();
         let external = self.picker.external_models.as_ref();
-        let external_status =
-            self.picker.external_error.or_else(|| (external.is_none() && self.picker.external_job.is_some()).then_some("Antigravity: reading models…"));
+        let failed = self.picker.external_error;
+        let external_status = if self.picker.external_job.is_some() {
+            // a refresh of a list that was read well says nothing
+            (external.is_none() || failed.is_some()).then_some("Antigravity: reading models…")
+        } else {
+            failed.and_then(ExternalError::row)
+        };
         model_rows(false)
             .filter(move |(m, _)| use_plan || Provider::for_model(m).is_none())
             .chain(catalog)
@@ -850,6 +888,13 @@ impl App {
                 };
                 (id.clone(), detail)
             }))
+    }
+
+    /// Why the model pickers lack a provider's models: what happened, what to
+    /// do, the technical line.
+    pub(crate) fn models_notice(&self) -> Option<[&'static str; 3]> {
+        // while the list is read again, its row says so in place of the old failure
+        self.picker.external_error.filter(|_| self.picker.external_job.is_none())?.notice()
     }
 
     /// Where model `m` is in the pickers' rows.

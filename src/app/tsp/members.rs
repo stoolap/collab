@@ -15,6 +15,7 @@
 //! The members in tern: the tray, a member's card and closer look, and
 //! the model, effort, members and rewind pickers.
 
+use super::web_screen::{StartNotice, StartScreen};
 use super::*;
 use crate::app::job_output::{Completed, Place, Readout};
 use crate::runtime::{member::JobOutcome, wake::COMPACTING};
@@ -744,6 +745,12 @@ impl App {
         item.detail = (!detail.is_empty()).then(|| detail.into());
     }
 
+    /// Why the model pickers lack a provider's models. The page draws it
+    /// over the rows, Tern in the preview.
+    fn models_notice_card(&self) -> Option<Node<Msg>> {
+        self.models_notice().map(|[title, next, detail]| StartScreen::notice(StartNotice { title, next, detail: Some(detail) }).into())
+    }
+
     /// The /model picker: the models member `i` can switch to, the one it
     /// is on picked and marked.
     pub(super) fn model_picker(&self, i: usize) -> Node<Msg> {
@@ -768,7 +775,12 @@ impl App {
                 item
             })
             .collect();
-        ui::picker()
+        let picker = match self.models_notice_card() {
+            Some(notice) if self.surface.browser => ui::picker().child(notice),
+            Some(notice) => ui::picker().preview(ui::PickerPreview::Below).child(notice),
+            None => ui::picker(),
+        };
+        picker
             .key("model")
             .size(ui::PickerSize::Md)
             .title(format!("Model · @{}", a.name))
@@ -819,10 +831,7 @@ impl App {
             .on_action_with("scope", |a| Msg::Crew(a.value.as_ref().and_then(|v| v.as_str()).unwrap_or_default().to_owned()))
             .on_action("close", Msg::ClosePanel);
         let Some((i, a, _)) = picked else {
-            if self.surface.browser {
-                picker = picker.preview(ui::PickerPreview::None);
-            }
-            return picker.empty(crate::app::empty::MEMBERS).into();
+            return picker.preview(ui::PickerPreview::None).empty(crate::app::empty::MEMBERS).into();
         };
         let model = a.model.as_deref().unwrap_or("default");
         let effort = a.effort.as_deref().unwrap_or("default");
@@ -901,6 +910,10 @@ impl App {
         } else {
             " · plan billing"
         };
+        let mut notice = self.models_notice_card();
+        if self.surface.browser {
+            picker = picker.children(notice.take());
+        }
         picker = picker
             .scope(a.name.clone())
             .subtitle(format!("@{}{route}", a.name))
@@ -908,7 +921,7 @@ impl App {
             .current(vec![model.to_owned()])
             .selected(model.to_owned())
             .on_select(move |m| Msg::SetModel(i, m.to_owned()))
-            .child(ui::col().key("member").gap(ui::Gap::Lg).child(effort_group).child(role_group).child(self.agent_row(a, &board)));
+            .child(ui::col().key("member").gap(ui::Gap::Lg).children(notice).child(effort_group).child(role_group).child(self.agent_row(a, &board)));
         picker.into()
     }
 
@@ -1017,7 +1030,10 @@ impl App {
             .collect();
         let picked = self.rewind_pick.parse::<usize>().ok().filter(|&k| k < a.turns.len()).or(a.turns.len().checked_sub(1));
         let mut picker = match picked {
-            Some(k) => ui::picker().preview(ui::PickerPreview::Side).child(ui::code(a.turns[k].text.clone()).key("text")),
+            Some(k) => ui::picker()
+                .preview(ui::PickerPreview::Side)
+                .subtitle("Back to before a message; files stay as they are".to_owned())
+                .child(ui::code(a.turns[k].text.clone()).key("text")),
             None => ui::picker().preview(ui::PickerPreview::None).empty(crate::app::empty::REWIND),
         };
         // a click picks a row, opening one asks: going back cuts the
@@ -1033,7 +1049,6 @@ impl App {
             .role("collab.rewind")
             .size(ui::PickerSize::Lg)
             .title(format!("Rewind @{}", a.name))
-            .subtitle("Back to before a message; files stay as they are".to_owned())
             .icon("history")
             .noun("messages")
             .items(items)

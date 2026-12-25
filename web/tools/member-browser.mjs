@@ -91,12 +91,12 @@ export async function verifyMemberHeader(evaluate) {
 }
 
 // The recorded panel has collab's own sheet and every effort step, `auto` too. 1060 px is close to the
-// narrowest window that keeps the preview beside the list, 720 px to the narrowest that shows it below.
-// A phone shows no preview. Rewind keeps the shared preview width.
+// narrowest window that keeps the preview beside the list, 720 px and a phone show it below.
+// Rewind keeps the shared preview width.
 export async function verifyMemberEfforts({ capture, corpus, evaluate, send, shots }) {
   if (!corpus) return;
   const records = corpusScene(corpus, "members");
-  for (const [width, place] of [[1440, "beside"], [1060, "beside"], [720, "below"], [390, "hidden"]]) for (const dark of [false, true]) {
+  for (const [width, place] of [[1440, "beside"], [1060, "beside"], [720, "below"], [390, "below"]]) for (const dark of [false, true]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
     await evaluate(`window.drawRecording(${JSON.stringify(records)}, null, ${dark}, true)`);
     const got = await evaluate(`(() => {
@@ -109,23 +109,80 @@ export async function verifyMemberEfforts({ capture, corpus, evaluate, send, sho
       });
       return { steps: buttons.map(button => button.textContent), side: Math.min(...sides),
         gaps: [box(buttons[0]).left - box(get('.cb-picker-pv-slot')).left, box(get('.cb-picker-pv-slot')).right - box(buttons.at(-1)).right],
-        place: getComputedStyle(preview).display === 'none' ? 'hidden'
-          : box(preview).left >= box(get('.cb-picker-main')).right - 1 ? 'beside' : 'below',
+        place: box(preview).left >= box(get('.cb-picker-main')).right - 1 ? 'beside' : 'below',
         spill: Math.max(...[preview, get('.cb-picker-sheet'), get('.cb-picker-scroll')].map(el => el.scrollWidth - el.clientWidth)),
         cut: [...get('.cb-picker-rows').querySelectorAll('.cb-picker-label')].filter(el => el.scrollWidth > el.clientWidth).length };
     })()`);
     const where = `Members efforts ${width}px ${dark ? "dark" : "light"}: ${JSON.stringify(got)}`;
     assert.deepEqual(got.steps, ["auto", "default", "low", "medium", "high", "xhigh", "max"], where);
     assert.ok(got.place === place && got.spill === 0 && got.cut === 0, where);
-    if (place !== "hidden") assert.ok(got.side >= 7.9 && Math.abs(got.gaps[0]) <= 1, where);
+    assert.ok(got.side >= 7.9 && Math.abs(got.gaps[0]) <= 1, where);
     if (place === "beside") assert.ok(Math.abs(got.gaps[1]) <= 1, where);
-    if (place === "below") assert.ok(got.gaps[1] >= 16, where);
+    // On a phone the steps wrap inside the preview.
+    if (place === "below") assert.ok(got.gaps[1] >= (width < 640 ? 0 : 16), where);
     if (shots) await capture(`members-efforts-${width}-${dark ? "dark" : "light"}`);
   }
   await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 700, deviceScaleFactor: 1, mobile: false });
-  await evaluate(`window.drawRecording(${JSON.stringify(corpusScene(corpus, "rewind"))}, null, false, true)`);
+  await evaluate(`window.drawRecording(${JSON.stringify(corpusScene(corpus, "browser-picker-rewind"))}, null, false, true)`);
   assert.equal(await evaluate(`document.querySelector('main .tsp-surface').shadowRoot.querySelector('.cb-picker-pv').getBoundingClientRect().width`),
     340, "Rewind keeps the shared preview width");
+  await evaluate("window.recording.dispose()");
+}
+
+// On a phone each picker shows its preview under the list. A long preview scrolls and leaves the list its rows.
+export async function verifyPickerPreviews({ capture, corpus, evaluate, send, shots }) {
+  if (!corpus) return;
+  const draw = (scene, dark = false) => evaluate(`window.drawRecording(${JSON.stringify(corpusScene(corpus, `browser-picker-${scene}`))}, null, ${dark}, true)`);
+  const read = () => evaluate(`(() => {
+    const root = document.querySelector('main .tsp-surface').shadowRoot, get = s => root.querySelector(s);
+    const box = el => el.getBoundingClientRect(), list = box(get('.cb-picker-scroll')), sheet = box(get('.cb-picker-sheet'));
+    const preview = get('.cb-picker-pv'), pv = preview && box(preview), bar = get('.cb-picker-bar');
+    const button = bar?.checkVisibility() ? bar.querySelector('.cb-picker-btn') : undefined;
+    const notice = get('.cb-picker-notice');
+    return { sheet: [sheet.left, sheet.top, sheet.right, sheet.bottom], sub: get('.cb-picker-title .sub')?.textContent,
+      count: get('.cb-picker-count')?.checkVisibility() ? get('.cb-picker-count').textContent : undefined,
+      titleCut:[...root.querySelectorAll('.cb-picker-title > *')].some(el => el.scrollWidth > el.clientWidth),
+      rows: [...root.querySelectorAll('.cb-picker-row')].filter(el => box(el).top >= list.top - 1 && box(el).bottom <= list.bottom + 1).length,
+      preview: pv && { top: pv.top, bottom: pv.bottom, height: pv.height, text: preview.innerText, scrolls: preview.scrollHeight > preview.clientHeight + 1,
+        left: pv.left, spill: preview.scrollWidth - preview.clientWidth },
+      list: list.bottom, button: button && { text: button.textContent, bottom: box(button).bottom },
+      notice: notice && { text: notice.innerText, above: box(notice).bottom <= list.top + 1, spill: notice.scrollWidth - notice.clientWidth },
+      empty: get('.cb-picker-empty')?.innerText };
+  })()`);
+  for (const [scene, count, texts, long] of [["members", undefined, ["Effort", "xhigh", "Role", "reviewer"]], ["context", "5 members", ["Memory files", "Free space"], true],
+    ["rewind", "12 messages", ["Keep the saved report as it is."]], ["copy", "9 rows", ["Row 1 of the saved report"], true]]) {
+    await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 700, deviceScaleFactor: 1, mobile: false });
+    await draw(scene);
+    const got = await read(), where = `${scene} at 390 px: ${JSON.stringify(got)}`;
+    assert.ok(got.preview.top >= got.list - 1 && got.preview.bottom <= got.sheet[3] + 1 && got.sheet[3] <= 700 && got.preview.spill <= 0, where);
+    assert.ok(got.preview.height > 40 && got.preview.height <= 280, where);
+    // Members has its member button in the place of the count.
+    assert.ok(got.count === count && !got.titleCut, where);
+    for (const text of texts) assert.ok(got.preview.text.includes(text), `${text}: ${where}`);
+    if (long) assert.ok(got.rows >= 4, where);
+    if (scene === "copy") assert.ok(got.preview.scrolls && got.button.text === "Copy" && got.button.bottom <= got.sheet[3], where);
+    else assert.equal(got.button, undefined, where);
+    if (shots) await capture(`picker-${scene}-390`);
+    await send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false });
+    await draw(scene);
+    const wide = await read();
+    assert.ok(!wide.button && !wide.titleCut, `${scene} at 1100 px: ${JSON.stringify(wide)}`);
+  }
+  for (const [scene, sentence] of [["copy-empty", "Nothing to copy yet"], ["sessions-empty", "No sessions yet"]]) {
+    await draw(scene);
+    const got = await read(), where = `${scene}: ${JSON.stringify(got)}`;
+    assert.ok(got.empty === sentence && !got.preview && !got.button && !got.count, where);
+    if (scene === "copy-empty") assert.equal(got.sub, undefined, where);
+  }
+  for (const [scene, line, preview] of [["model-failed", "model query · timed out", false], ["members-failed", "model query · no model list", true]])
+    for (const width of [1100, 390]) {
+      await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+      await draw(scene);
+      const got = await read(), where = `${scene} at ${width} px: ${JSON.stringify(got)}`;
+      assert.ok(got.notice.text.includes("Collab could not read Antigravity's models") && got.notice.text.includes(line), where);
+      assert.ok(got.notice.above && got.notice.spill <= 0 && got.rows >= 1 && !!got.preview === preview, where);
+      assert.ok(!got.preview?.text.includes("model query"), where);
+    }
   await evaluate("window.recording.dispose()");
 }
 

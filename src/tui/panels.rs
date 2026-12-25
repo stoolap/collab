@@ -882,6 +882,27 @@ impl TerminalApp {
         }
     }
 
+    /// Why the model list lacks a provider's models, and the rows it takes
+    /// `width` cells wide, one free at each side, with the blank row under
+    /// it; none: no row.
+    fn models_notice_lines(&self, width: u16) -> (Vec<Line<'static>>, u16) {
+        let Some([title, next, detail]) = self.models_notice() else { return (Vec::new(), 0) };
+        let lines = setup_terminal::notice_lines(title, next, Some(detail.into()));
+        let rows = Paragraph::new(lines.clone()).wrap(Wrap { trim: false }).line_count(width.saturating_sub(2)) as u16;
+        (lines, rows + 1)
+    }
+
+    /// Paints the notice over the top `rows` of `area`; gives the rest.
+    fn paint_models_notice(&self, f: &mut Frame, area: Rect, (notice, rows): (Vec<Line<'static>>, u16)) -> Rect {
+        if notice.is_empty() {
+            return area;
+        }
+        let rows = rows.min(area.height.saturating_sub(1));
+        let at = Rect { height: rows, ..area }.inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 });
+        self.paint_panel(f, at, notice, None, 0, true);
+        Rect { y: area.y + rows, height: area.height - rows, ..area }
+    }
+
     /// The Members window, as tern's: the members at the left, each by a
     /// dot of its state; the picked one's models, the one it runs on
     /// checked and `at` the row picked; its effort under them, a bar
@@ -990,11 +1011,14 @@ impl TerminalApp {
         if let Some(note) = switch_note {
             facts.insert(0, Line::styled(note, dim));
         }
-        let high = names.len().max(rows.len()).max(Paragraph::new(facts.clone()).wrap(Wrap { trim: false }).line_count(facts_w)) as u16 + 2;
+        let notice = self.models_notice_lines(area.width.saturating_sub(2));
+        let high = names.len().max(rows.len()).max(Paragraph::new(facts.clone()).wrap(Wrap { trim: false }).line_count(facts_w)) as u16 + notice.1 + 2;
         let area = Rect { height: area.height.min(high), ..area };
         f.render_widget(Clear, area);
         let inner = block.inner(area);
         f.render_widget(block, area);
+        // the whole width: beside the models it has a few cells
+        let inner = self.paint_models_notice(f, inner, notice);
         let [rail, models, facts_area] = Layout::horizontal([Constraint::Length(rail_w), Constraint::Length(models_w), Constraint::Min(9)]).areas(inner);
         self.paint_panel(f, rail, names, Some(Block::default().borders(Borders::RIGHT).border_style(dim)), 0, false);
         let height = usize::from(models.height);
@@ -1110,7 +1134,10 @@ impl TerminalApp {
         f.render_widget(Clear, area);
         let inner = block.inner(area);
         f.render_widget(block, area);
-        let [sub_area, _, body] = Layout::vertical([Constraint::Length(1), Constraint::Length(1), Constraint::Min(1)]).areas(inner);
+        let [sub_area, _, mut body] = Layout::vertical([Constraint::Length(1), Constraint::Length(1), Constraint::Min(1)]).areas(inner);
+        if matches!(open, Panel::Model(_)) {
+            body = self.paint_models_notice(f, body, self.models_notice_lines(inner.width));
+        }
         self.paint_panel(f, sub_area, Line::styled(sub, if ask { Style::default().fg(Color::Red) } else { dim }), None, 0, false);
         let (list, preview) = match open {
             Panel::Rewind(_) => {

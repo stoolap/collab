@@ -591,7 +591,7 @@ impl App {
     /// own copy; Enter, or a click on a row, writes OSC 52, which tern
     /// takes only with Programs copy on.
     pub(super) fn copy_picker(&self) -> Node<Msg> {
-        use ui::PickerItem;
+        use ui::{PickerAction, PickerItem};
         let rows = self.copy_rows();
         let picked = rows.iter().find(|r| r.0 == self.copy_pick).or(rows.first());
         let items: Vec<PickerItem> = rows
@@ -602,18 +602,25 @@ impl App {
                 item
             })
             .collect();
-        let picker = match picked {
+        let mut picker = match picked {
             // tern copies a click on it itself, with no OSC 52 permission
             Some((_, _, _, text)) => ui::picker()
                 .preview(ui::PickerPreview::Side)
+                .subtitle("Click the preview to copy it".to_owned())
                 .child(Node::from(ui::code(text.clone()).key("text")).prop("actions", serde_json::json!({"click": "copy", "dblclick": "copy"}))),
             None => ui::picker().preview(ui::PickerPreview::None).empty(crate::app::empty::COPY),
         };
+        // the page shows it only on a phone, where the note on the preview
+        // has no room
+        if let Some((id, ..)) = picked.filter(|_| self.surface.browser) {
+            picker = picker
+                .actions(vec![PickerAction { id: "copy".into(), label: Some("Copy".into()), primary: Some(true), ..Default::default() }])
+                .on_action("copy", Msg::Copy(id.clone()));
+        }
         picker
             .key("copy")
             .size(ui::PickerSize::Lg)
             .title("Copy".to_owned())
-            .subtitle("Click the preview to copy it".to_owned())
             .icon("copy")
             .noun("rows")
             .items(items)
@@ -672,11 +679,14 @@ impl App {
                 preview.extend(context_rows(&super::super::live(u, a.context)));
             }
         }
-        ui::picker()
+        let picker = match picked {
+            Some(_) => ui::picker().preview(ui::PickerPreview::Side).child(ui::col().key("preview").gap("md").children(preview)),
+            None => ui::picker().preview(ui::PickerPreview::None).empty(crate::app::empty::MEMBERS),
+        };
+        picker
             .key("context")
             .role("collab.context")
             .size(ui::PickerSize::Lg)
-            .preview(ui::PickerPreview::Side)
             .title("Context".to_owned())
             .icon("gauge")
             .noun("members")
@@ -685,7 +695,6 @@ impl App {
             .on_select(|id| Msg::ContextPick(id.to_owned()))
             .on_activate(|id| Msg::ContextAsk(id.to_owned()))
             .on_action("close", Msg::ClosePanel)
-            .child(ui::col().key("preview").gap("md").children(preview))
             .into()
     }
 }

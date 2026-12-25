@@ -1281,6 +1281,76 @@ fn tool_row_cost() {
 }
 
 /// The web page's own surface is inline (`web_screen.rs`): its Reader draws only that.
+/// The pickers whose preview, notice or empty state the browser checks, each
+/// with a text of its recording.
+const PICKERS: [(&str, &str); 8] = [
+    ("members", "collab.effort-step"),
+    ("context", "Memory files"),
+    ("rewind", "Keep the saved report"),
+    ("copy", "Row 60 of the saved report"),
+    ("copy-empty", "Nothing to copy yet"),
+    ("sessions-empty", "No sessions yet"),
+    ("model-failed", "model query · timed out"),
+    ("members-failed", "model query · no model list"),
+];
+
+fn picker_scene(name: &str) -> App {
+    use crate::app::model_picker::ExternalError;
+    let mut app = App::offline(&["cedar", "finch", "moss", "birch", "alder"]);
+    app.surface.browser = true;
+    let panel = match name.trim_start_matches("browser-picker-") {
+        "members" => Panel::Members,
+        "context" => {
+            app.agents[0].status = Status::Idle;
+            app.agents[0].context = 97_000;
+            app.agents[0].window = 200_000;
+            let rows = [
+                ("System prompt", 3_100, 1.6),
+                ("System tools", 14_800, 7.4),
+                ("Memory files", 9_300, 4.7),
+                ("Messages", 69_800, 34.9),
+                ("Free space", 103_000, 51.5),
+            ];
+            let rows = rows.map(|(name, tokens, share)| (name.to_owned(), tokens, share)).to_vec();
+            app.usages.insert("cedar".into(), crate::app::Usage { model: "claude-opus-5-6".into(), used: 97_000, window: 200_000, rows, request_cache: None });
+            Panel::Context
+        }
+        "rewind" => {
+            for n in 0..12 {
+                let text = format!("Part {n}: compare the saved reports.\nKeep the saved report as it is.");
+                app.agents[0].turns.push(crate::agents::Turn { at: "12:00".into(), text, seen: 0, uuid: String::new() });
+            }
+            Panel::Rewind(0)
+        }
+        "copy" => {
+            for n in 0..8 {
+                app.entry("finch", Some(1), Kind::Text, format!("Report {n} is ready."), String::new());
+            }
+            let text = (1..=60).map(|n| format!("Row {n} of the saved report")).collect::<Vec<_>>().join("\n");
+            app.entry("cedar", Some(0), Kind::Text, text, String::new());
+            Panel::Copy
+        }
+        "copy-empty" => Panel::Copy,
+        "sessions-empty" => {
+            let mut pick = crate::app::claude_sessions::tests::made_up();
+            pick.rows = Some(Vec::new());
+            app.session_pick = Some(pick);
+            Panel::Sessions
+        }
+        "model-failed" => {
+            app.picker.external_error = Some(ExternalError::TimedOut);
+            Panel::Model(0)
+        }
+        "members-failed" => {
+            app.picker.external_error = Some(ExternalError::NoList);
+            Panel::Members
+        }
+        _ => unreachable!("{name}"),
+    };
+    app.panel = Some((panel, 0));
+    app
+}
+
 fn record_as(path: &Path, app: &mut App, options: SurfaceOptions) -> String {
     app.tern = true;
     // Help includes the paths of its two config files. The view does not read them.
@@ -1782,6 +1852,11 @@ fn sdk_web_screen_corpus() {
         record_view(&temp.path().join("empty-members"), SurfaceOptions::inline(), empty.view_for_web(None, Instant::now(), &[])),
         "No members yet",
     );
+    for (name, marker) in PICKERS {
+        let name = format!("browser-picker-{name}");
+        let view = picker_scene(&name).view_for_web(None, Instant::now(), &[]);
+        save(&name, record_view(&temp.path().join(&name), SurfaceOptions::inline(), view), marker);
+    }
 
     use crate::app::AgentEvent;
     let mut app = App::offline(&["cedar", "finch"]);

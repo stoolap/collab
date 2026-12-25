@@ -389,7 +389,7 @@ impl TerminalApp {
 
     /// What a click at `at` sends: the button drawn last under it.
     #[cfg(test)]
-    pub(super) fn hit_at(&self, at: Position) -> Option<tsp::Msg> {
+    pub(crate) fn hit_at(&self, at: Position) -> Option<tsp::Msg> {
         self.layout.hits.borrow().iter().rev().find(|(r, _)| r.contains(at)).map(|(_, m)| m.clone())
     }
 

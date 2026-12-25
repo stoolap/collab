@@ -123,7 +123,7 @@
 /* Center the shared dialog and apply the browser palette. */
 .cb-host .cb-main-content:has(> .cb-main > :is([data-role="collab.setup.dialog"], [data-role="collab.setup.dialog.wide"])) { height: 100%; }
 .cb-host .cb-main:has(> :is([data-role="collab.setup.dialog"], [data-role="collab.setup.dialog.wide"])) { min-height: 0; }
-.cb-host :is([data-role="collab.setup.dialog"], [data-role="collab.setup.dialog.wide"], [data-role="collab.close"]) {
+.cb-host :is([data-role="collab.setup.dialog"], [data-role="collab.setup.dialog.wide"], [data-role="collab.close"], .cb-picker-notice > [data-role="collab.setup.notice"]) {
   --collab-start-inset: calc(var(--theme-space-24) - 2 * var(--cb-pane-inset));
   --collab-start-edge: var(--theme-line);
   --collab-start-fill: var(--theme-card-fill);
@@ -146,6 +146,8 @@
     & [data-role="collab.effort-step"] { flex: auto; justify-content: center; }
   }
   & [data-role="collab.effort-step"] { padding-inline: var(--theme-space-8) !important; }
+  /* A phone is narrower than the seven steps. */
+  &.phone .cb-buttons[aria-label="Effort"] { flex-wrap: wrap; }
 }
 
 .cb-picker:is([data-role="collab.branch"], [data-role="collab.sessions"]) .cb-picker-fact.c0 { font-family: var(--theme-mono); color: var(--theme-muted); }
@@ -195,10 +197,12 @@
     &:not(.approval-pending, .for-me) > .cb-msg-body { padding: 0; background: none; }
   }
 }
-.cb-picker.pv-hide[data-role="collab.rewind"] .cb-picker-row:has(> .cb-picker-confirm) { height: auto; padding: 0; }
-.cb-picker.pv-hide[data-role="collab.rewind"] .cb-picker-row:has(> .cb-picker-confirm) > :not(.cb-picker-confirm) { display: none; }
-.cb-picker.pv-hide[data-role="collab.rewind"] .cb-picker-confirm { position: relative; flex: 1; min-width: 0; min-height: 36px; padding-block: var(--theme-space-4); }
-.cb-picker.pv-hide[data-role="collab.rewind"] .cb-picker-ct { white-space: normal; overflow-wrap: anywhere; }
+/* The preview takes a click as a copy. A phone names the action in a button. */
+.cb-picker[data-id="layer.copy"]:not(.phone) .cb-picker-bar { display: none; }
+.cb-picker.phone[data-role="collab.rewind"] .cb-picker-row:has(> .cb-picker-confirm) { height: auto; padding: 0; }
+.cb-picker.phone[data-role="collab.rewind"] .cb-picker-row:has(> .cb-picker-confirm) > :not(.cb-picker-confirm) { display: none; }
+.cb-picker.phone[data-role="collab.rewind"] .cb-picker-confirm { position: relative; flex: 1; min-width: 0; min-height: 36px; padding-block: var(--theme-space-4); }
+.cb-picker.phone[data-role="collab.rewind"] .cb-picker-ct { white-space: normal; overflow-wrap: anywhere; }
 
 .cb-overlay.sz-full:is([data-role^="collab.view.review."], [data-role="collab.view.overlay.tape"], [data-id="layer.diff"], [data-id="layer.branch-screen"]) > .cb-ov-card {
   align-self: center;

@@ -45,6 +45,24 @@ fn picker_uses_a_key_free_snapshot_of_three_hundred_models_with_full_ids() {
 }
 
 #[test]
+fn a_failed_model_query_keeps_the_selection_on_a_row_under_the_reading_row() {
+    for error in [ExternalError::TimedOut, ExternalError::NotInstalled] {
+        for panel in [Panel::Model(0), Panel::Members] {
+            let mut app = App::offline(&["alice"]);
+            let row = endpoint::Model { id: ID.into(), name: ID.into(), window: None, window_set: None, tools: Some(true) };
+            app.picker.others = vec![(MODEL.into(), row)];
+            let job = Arc::new(AtomicBool::new(false));
+            app.picker.external_job = Some(job.clone());
+            let at = app.picker_at(MODEL);
+            app.panel = Some((panel, at));
+            app.external_models_ready(job, Err(error));
+            assert_eq!(app.picker_at(MODEL), if error == ExternalError::TimedOut { at - 1 } else { at });
+            assert!(app.panel == Some((panel, app.picker_at(MODEL))));
+        }
+    }
+}
+
+#[test]
 fn checks_an_unknown_model_once_and_keeps_a_transient_failure_unknown() {
     let home = tempfile::tempdir().unwrap();
     let (url, received, server) = serve(vec![

@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::model_picker::ExternalError;
 
 #[test]
 fn antigravity_model_picker_uses_the_cached_catalog_and_current_mode() {
@@ -80,22 +81,78 @@ fn antigravity_unchanged_and_failed_refreshes_keep_rows_and_selection() {
         assert_eq!(before, after);
         assert!(app.panel == Some((panel, app.picker_at(second))));
 
-        // A timed-out or failed refresh keeps the previous models and selection while adding the error row.
-        for err in ["Antigravity: model query timed out", "Antigravity: agy could not list models"] {
+        // A timed-out or failed refresh keeps the previous models and selection. A notice, not a row, says why.
+        for (err, technical) in [(ExternalError::TimedOut, "model query · timed out"), (ExternalError::NoList, "model query · no model list")] {
             let job = Arc::new(AtomicBool::new(false));
             app.picker.external_job = Some(job.clone());
             app.handle(Ev::ExternalModels(job, Err(err)));
             let rows: Vec<_> = app.picker_models().collect();
             assert!(rows.iter().any(|(m, _)| m == first) && rows.iter().any(|(m, _)| m == second), "{rows:?}");
-            assert!(rows.contains(&(model_picker::EXTERNAL_STATUS.into(), err.into())), "{rows:?}");
+            assert!(!rows.iter().any(|(m, _)| m == model_picker::EXTERNAL_STATUS), "{rows:?}");
             assert!(app.panel == Some((panel, app.picker_at(second))));
+            let screen = buffer_text(term.draw(|f| app.draw(f)).unwrap().buffer, false);
+            assert!(screen.contains("Collab could not read Antigravity's models") && screen.contains(technical), "{screen}");
+            // a click on a row still switches to the model written there
+            let y = screen.lines().position(|line| line.contains(second)).unwrap() as u16;
+            let x = screen.lines().nth(y.into()).unwrap().chars().take_while(|&c| c != 'g').count() as u16;
+            let clicked = app.hit_at(ratatui::layout::Position { x, y });
+            assert!(matches!(clicked, Some(tsp::Msg::Model(m) | tsp::Msg::SetModel(_, m)) if m == second), "{screen}");
         }
 
-        // A later successful refresh clears the error row again.
+        // A later successful refresh clears the notice again.
         let job = Arc::new(AtomicBool::new(false));
         app.picker.external_job = Some(job.clone());
         app.handle(Ev::ExternalModels(job, Ok(vec![first.into(), second.into()])));
-        assert!(!app.picker_models().any(|(m, _)| m == model_picker::EXTERNAL_STATUS));
+        assert!(app.models_notice().is_none());
+        assert_eq!(&before, term.draw(|f| app.draw(f)).unwrap().buffer);
+    }
+}
+
+#[test]
+fn opening_the_model_list_again_reads_it_again_after_each_failure() {
+    for error in [ExternalError::TimedOut, ExternalError::NoList, ExternalError::NotStarted] {
+        for (members, read_before) in [(false, false), (false, true), (true, false), (true, true)] {
+            let mut app = app();
+            let (tx, rx) = mpsc::channel();
+            app.tx = Some(tx);
+            let kept = "google/gemini-4-hydrogen";
+            app.picker.external_models = read_before.then(|| vec![kept.into()]);
+            if read_before {
+                app.agents[0].model = Some(kept.into());
+            }
+            app.picker.external_error = Some(error);
+            assert!(app.models_notice().is_some());
+            if members {
+                app.panel = app.open_models();
+            } else {
+                app.model("@alice");
+            }
+            // the old failure is gone while the new query runs
+            assert!(app.picker.external_job.is_some() && app.models_notice().is_none());
+            assert!(app.picker_models().any(|(m, l)| m == model_picker::EXTERNAL_STATUS && l == "Antigravity: reading models…"));
+            // models read before stay, and the member's own stays selected
+            assert_eq!(app.picker_models().any(|(m, _)| m == kept), read_before);
+            if read_before && !members {
+                assert!(app.panel == Some((Panel::Model(0), app.picker_at(kept))));
+            }
+            assert!(matches!(rx.recv_timeout(Duration::from_secs(2)), Ok(Ev::ExternalModels(..))));
+        }
+    }
+}
+
+#[test]
+fn a_model_list_failure_reads_whole_on_a_narrow_terminal() {
+    for panel in [Panel::Model(0), Panel::Members] {
+        for width in [60, 80, 100] {
+            let mut app = app();
+            app.picker.external_error = Some(ExternalError::NoList);
+            app.panel = Some((panel, 0));
+            let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 40)).unwrap();
+            let screen = buffer_text(term.draw(|f| app.draw(f)).unwrap().buffer, false);
+            let words = screen.split(|c: char| c.is_whitespace() || c == '│').filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
+            assert!(words.contains("Run `agy` in a terminal to check that it works, then open this list again."), "{screen}");
+            assert!(words.contains("model query · no model list"), "{screen}");
+        }
     }
 }
 

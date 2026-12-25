@@ -25,7 +25,7 @@ import { verifyActivityEnd, verifyClosingNotes, verifyFoldedLink, verifyReviewCa
 import { verifySignalCards } from "./notice-browser.mjs";
 import { verifyPanelTips } from "./panel-tip-browser.mjs";
 import { verifyLiveColors } from "./live-color-browser.mjs";
-import { verifyMemberEfforts, verifyMembersPicker } from "./member-browser.mjs";
+import { verifyMemberEfforts, verifyMembersPicker, verifyPickerPreviews } from "./member-browser.mjs";
 import { verifyMemberSheet } from "./member-sheet-browser.mjs";
 import { verifyMessageActions } from "./message-actions-browser.mjs";
 import { verifyNotificationSwitch } from "./notify-browser.mjs";
@@ -306,6 +306,7 @@ async function chromiumChecks({ base, corpus, shots, kinds, send, family }) {
       await verifyWelcomeNotice(ctx);
       await verifyMemberSheet(ctx);
       await verifyMemberEfforts(ctx);
+      await verifyPickerPreviews(ctx);
       await verifyAddressedPosts(ctx);
       await verifyTrayReturn(ctx);
       await verifyReaderLayout(ctx);

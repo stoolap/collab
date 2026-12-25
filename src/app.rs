@@ -186,7 +186,7 @@ pub(crate) enum Ev {
     /// The kept sign-in changed on disk, as another session or the CLI
     /// signed in or out: `watch_sign_in` saw it.
     SignChanged,
-    ExternalModels(Arc<AtomicBool>, Result<Vec<String>, &'static str>),
+    ExternalModels(Arc<AtomicBool>, Result<Vec<String>, model_picker::ExternalError>),
     /// What gh read of a pull request: its url, and its title and state
     /// unless gh failed.
     Pr(String, Option<(String, String)>),

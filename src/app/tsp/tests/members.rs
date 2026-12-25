@@ -26,17 +26,68 @@ fn tern_pickers_show_preloaded_antigravity_models_on_first_frame_and_send_zero_b
         s.render(sf, app.view()).unwrap();
         assert_eq!(out.get(), 0);
 
-        // A failed refresh preserves the existing Google rows and appends the disabled error row.
+        // A failed refresh keeps the Google rows. The notice is in the preview, not a row.
         let fail_job = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         app.picker.external_job = Some(fail_job.clone());
-        app.handle(super::super::super::Ev::ExternalModels(fail_job, Err("Antigravity: model query timed out")));
-        let after_fail = app.view().regions()[2].unwrap().to_json().to_string();
-        assert!(
-            after_fail.contains("google/gemini-4-hydrogen")
-                && after_fail.contains("google/fixture-pro")
-                && after_fail.contains("Antigravity: model query timed out"),
-            "{after_fail}"
-        );
+        app.handle(super::super::super::Ev::ExternalModels(fail_job, Err(crate::app::model_picker::ExternalError::TimedOut)));
+        let picker = |app: &App| if panel == Panel::Members { app.members_picker() } else { app.model_picker(0) }.to_json();
+        let after_fail = picker(&app);
+        let rows = after_fail["p"]["items"].to_string();
+        assert!(rows.contains("google/gemini-4-hydrogen") && rows.contains("google/fixture-pro") && !rows.contains("status:antigravity"), "{rows}");
+        let slots = after_fail["c"].as_array().unwrap();
+        assert_eq!(slots.len(), 1, "{after_fail}");
+        assert!(slots[0].to_string().contains("model query · timed out"), "{after_fail}");
+        assert_eq!(after_fail["p"]["preview"].as_str(), (panel != Panel::Members).then_some("below"));
+
+        // The page draws the notice over the rows, so it is a child of its own.
+        app.surface.browser = true;
+        let page = picker(&app);
+        assert_eq!(page["c"][0]["p"]["role"], "collab.setup.notice", "{page}");
+        assert_eq!(page["c"].as_array().unwrap().len(), if panel == Panel::Members { 2 } else { 1 });
+        assert!(page["p"]["preview"].is_null(), "{page}");
+    }
+}
+
+#[test]
+fn an_empty_picker_has_no_note_on_a_row_and_no_preview() {
+    let mut app = App::offline(&["alice"]);
+    let shown = |app: &App| [app.copy_picker(), app.rewind_picker(0)].map(|node| node.to_json());
+    for picker in shown(&app) {
+        assert!(picker["p"]["subtitle"].is_null() && picker["p"]["actions"].is_null(), "{picker}");
+        assert_eq!(picker["p"]["preview"], "none");
+    }
+    app.agents[0].turns.push(crate::agents::Turn { at: "12:00".into(), text: "first ask".into(), seen: 0, uuid: String::new() });
+    app.entry("alice", Some(0), Kind::Text, "Report".into(), String::new());
+    for picker in shown(&app) {
+        assert!(picker["p"]["subtitle"].is_string(), "{picker}");
+        assert_eq!(picker["p"]["preview"], "side");
+    }
+    app.agents[0].removed = true;
+    for picker in [app.members_picker(), app.context_picker()].map(|node| node.to_json()) {
+        assert_eq!((&picker["p"]["empty"], &picker["p"]["preview"]), (&"No members yet".into(), &"none".into()), "{picker}");
+    }
+}
+
+#[test]
+fn the_pages_copy_button_does_what_enter_does_on_the_picked_row() {
+    let mut app = App::offline(&["alice"]);
+    app.entry("alice", Some(0), Kind::Text, "Older".into(), String::new());
+    app.entry("alice", Some(0), Kind::Text, "Newer".into(), String::new());
+    app.copy_pick = "0".into();
+    app.panel = Some((Panel::Copy, 0));
+    assert!(!app.copy_picker().to_json().to_string().contains(r#""label":"Copy""#));
+    app.surface.browser = true;
+    assert_eq!(app.copy_picker().to_json()["p"]["actions"], serde_json::json!([{ "id": "copy", "label": "Copy", "primary": true }]));
+    for event in [
+        serde_json::json!({"ev":"action","sf":"s1","id":"layer.copy","act":"copy"}),
+        serde_json::json!({"ev":"activate","sf":"s1","id":"layer.copy","item":"0"}),
+    ] {
+        let fake = Fake(Default::default(), vec![format!("\x1b_tsp;e;{event}\x1b\\").into_bytes()]);
+        let mut session = Session::with_terminal(fake, Options::new().app("collab").record(None)).unwrap().unwrap();
+        let sf = session.open(SurfaceOptions::inline()).unwrap();
+        session.render(sf, app.view()).unwrap();
+        let Some(Input::Msg(msg, _)) = session.next(Some(Duration::from_millis(20))).unwrap() else { panic!("no route for {event}") };
+        assert!(matches!(msg, Msg::Copy(id) if id == "0"));
     }
 }
 

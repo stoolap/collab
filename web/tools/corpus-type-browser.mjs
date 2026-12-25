@@ -37,6 +37,9 @@ function typeErrors(root) {
       if (within('[data-role="collab.setup.notice.detail"]')) return [12, 16, 400];
       return [15, 22, within('[data-role="collab.setup.notice.title"]') ? 600 : 400];
     }
+    // A picker's notice keeps the list's text size.
+    if (within('.cb-picker-notice [data-role="collab.setup.notice.title"]')) return weight(ui, 600);
+    if (within('.cb-picker-notice [data-role="collab.setup.notice.detail"]')) return [12, 16, 400];
     if (within('[data-role="collab.word"]')) return [48, 55.2, 700];
     if (within('[data-role="collab.help.caption"]')) return [11, 20, 400];
     if (within('[data-role="collab.help.title"]')) return [18, 24, 600];
