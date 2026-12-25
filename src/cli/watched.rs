@@ -223,7 +223,11 @@ fn go(args: &[&str]) -> Option<Report> {
     }))
 }
 
-/// `repo` is the one that gh takes from its environment.
+/// `repo` is the one that gh takes from its environment. A call without a
+/// number is none, for no argument says which run it reads: `gh run list`
+/// selects no run, `gh run view` and `gh run watch` fail without a terminal,
+/// and only gh's own answer has the run of `--job N` and the pull request of
+/// `gh pr checks`. The latest run could be another one.
 fn gh(args: &[&str], mut repo: Option<String>) -> Option<Report> {
     let mut words = Vec::new();
     let mut args = args.iter().copied();

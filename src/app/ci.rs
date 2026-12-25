@@ -317,7 +317,10 @@ mod tests {
         assert_eq!(args("gh pr checks 7 --watch --repo o/r").as_deref(), Some("pr checks 7 --json name,bucket,link,startedAt,completedAt -R o/r"));
         // another call's -R is not this one's
         assert_eq!(args("gh pr list -R a/b; gh run watch 9").as_deref(), Some("run view 9 --json status,jobs"));
-        assert_eq!(args("gh run list"), None);
+        // no number names the run, and the latest one could be another
+        for call in ["gh run list --limit 1", "gh run view", "gh run view --job 9", "gh pr checks --watch"] {
+            assert!(watched(&format!("while sleep 30; do {call} | grep o | head -n 2; done")).is_none(), "{call}");
+        }
         assert_eq!(args("cargo test"), None);
     }
 
