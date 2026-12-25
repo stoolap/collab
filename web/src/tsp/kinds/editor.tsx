@@ -71,8 +71,16 @@ function flow({ text, shown, cursor, sel, decor, gutter, virt, prompt, atCaret }
   return out;
 }
 
-// The offset of a point: a run's text measured by the browser, a part that is not text (prompt, ghost) by its place.
+// The offset of a point. After the space a line wraps at, the caret is on the next line: a point there is before that space.
 function offsetAt(box: HTMLElement, x: number, y: number) {
+  const at = hitAt(box, x, y);
+  if (!at) return at;
+  const rect = rectAt(box, at), before = rectAt(box, at - 1);
+  return rect && before && y < rect.top && before.top < rect.top && before.text === " " ? at - 1 : at;
+}
+
+// A run's text measured by the browser, a part that is not text (prompt, ghost) by its place.
+function hitAt(box: HTMLElement, x: number, y: number) {
   const area = box.getBoundingClientRect();
   y = Math.min(Math.max(y, area.top + 1), area.bottom - 1);
   const doc = box.ownerDocument as Document & { caretPositionFromPoint?(x: number, y: number, options?: { shadowRoots: ShadowRoot[] }): CaretPosition | null };
@@ -108,8 +116,9 @@ function rectAt(box: HTMLElement, offset: number) {
       return { text: node.textContent![at - o], rect: rects[rects.length - 1] };
     }
   };
-  const place = (rect: DOMRect | undefined, side: "left" | "right") => rect && { left: rect[side], top: rect.top, bottom: rect.bottom, height: rect.height };
-  const at = char(offset), before = offset > 0 ? char(offset - 1) : undefined;
+  const at = char(offset);
+  const place = (rect: DOMRect | undefined, side: "left" | "right") => rect && { left: rect[side], top: rect.top, bottom: rect.bottom, height: rect.height, text: at?.text };
+  const before = offset > 0 ? char(offset - 1) : undefined;
   if (at && at.text !== "\n") return place(at.rect, "left");
   if (before && before.text !== "\n") return place(before.rect, "right");
   if (at) return place(at.rect, "left");
@@ -198,7 +207,9 @@ function Field({ node, attrs, emit, canAct }: NodeView) {
     return current?.field === node.id ? current : undefined;
   });
 
-  const atCaret = <span key="caret" style={{ display: "contents" }}>
+  // A line may break at a box in the text: a caret with text after it on its line is out of the flow, or it would split its word.
+  const inside = !input && p.nowrap !== true && !preedit && !ghost && cursor < value.length && value[cursor] !== "\n";
+  const atCaret = <span key="caret" className={inside ? "cb-caret-in" : undefined} style={inside ? undefined : { display: "contents" }}>
     {preedit && <span className="cb-ed-preedit" data-o={cursor} data-pt="">{(secret ? hidden : keyed) ? dots(preedit) : preedit}</span>}
     <span className="cb-caret" ref={caret} />
     {!preedit && (ghost && value ? <span className="cb-ed-ghost" data-o={cursor} data-pt="" aria-hidden="true">{ghost}</span>

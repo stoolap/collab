@@ -1,6 +1,64 @@
 import assert from "node:assert/strict";
 import { joinKeys, readJsonl, readKind } from "./kind-browser.mjs";
 
+// A wrapped field breaks its lines at spaces and only a word wider than the line inside, wherever the caret is; the keys
+// and a click land on the drawn lines.
+async function verifyWrappedWords({ evaluate, harness, press }) {
+  const long = "/a/very/long/path/that/never/ends/and/goes/on/in/one.txt";
+  const text = `please tell them that a preview only needs ${long} and nothing else at all\n\nthe end`;
+  let frame = 1;
+  const accept = ops => evaluate(`window.kind.accept(${JSON.stringify({ dir: "out", verb: "f", body: { sf: "s1", s: ++frame, ops } })})`);
+  await evaluate(`window.drawKind(${JSON.stringify([
+    { dir: "out", verb: "q", body: { q: "hello", v: [1], features: ["edit"] } },
+    { dir: "out", verb: "o", body: { id: "s1", mode: "screen" } },
+    { dir: "out", verb: "f", body: { sf: "s1", s: 1, ops: [["add", "main", "s1", null, { id: "main", k: "col", p: { typed: 0 }, c: [
+      { id: "wrap", k: "editor", p: { text, cursor: 0, max: { w: "30ch" } } },
+    ] }], ["focus", "wrap"]] } },
+  ])}, false)`);
+  // Each drawn line's first offset and its box, and how far the caret is from the character it is at.
+  const drawn = cursor => evaluate(`(() => {
+    const field = document.querySelector('main .tsp-surface').shadowRoot.querySelector('[data-id="wrap"]');
+    const range = document.createRange(), rows = [], chars = [];
+    for (const run of field.querySelectorAll('[data-o]:not([data-pt])')) for (let i = 0; i < run.textContent.length; i++) {
+      range.setStart(run.firstChild, i);
+      range.setEnd(run.firstChild, i + 1);
+      const r = [...range.getClientRects()].at(-1), at = +run.dataset.o + i;
+      chars[at] = r;
+      if (!rows.length || r.top > rows.at(-1).bottom - 1) rows.push({ at, top: r.top, bottom: r.bottom, left: r.left });
+    }
+    const caret = field.querySelector('.cb-caret').getBoundingClientRect(), char = chars[${cursor}], scroll = field.querySelector('.cb-ed-scroll');
+    return { rows, off: char && [caret.left - char.left, (caret.top + caret.bottom - char.top - char.bottom) / 2], height: caret.height,
+      line: parseFloat(getComputedStyle(field).lineHeight), right: field.getBoundingClientRect().right, wide: scroll.scrollWidth - scroll.clientWidth };
+  })()`);
+  const first = await drawn(0), starts = first.rows.map(row => row.at), path = text.indexOf(long);
+  for (const at of starts.slice(1)) assert.ok(/\s/.test(text[at - 1]) || at > path && at < path + long.length, `a line starts inside a word: ${at}`);
+  assert.ok(starts.includes(path) && starts.some(at => at > path && at < path + long.length), `the path has its own lines: ${starts}`);
+  for (let cursor = 0; cursor < text.length; cursor++) {
+    await accept([["set", "wrap", { cursor }]]);
+    const got = await drawn(cursor);
+    assert.deepEqual(got.rows.map(row => row.at), starts, `the caret at ${cursor} moves no word`);
+    assert.ok(got.wide <= 0 && Math.abs(got.height - got.line) < 1, `the caret at ${cursor}: ${JSON.stringify(got)}`);
+    if (text[cursor] !== "\n") assert.ok(got.off.every(off => Math.abs(off) <= 1.5), `the caret at ${cursor} is off its character: ${got.off}`);
+  }
+  const moved = async (cursor, act) => {
+    await accept([["set", "wrap", { cursor }], ["set", "main", { typed: await evaluate("window.wrapTyped = (window.wrapTyped ?? 0)") }]]);
+    await evaluate("window.kindEvents.length = 0");
+    await act();
+    const events = (await evaluate("window.kindEvents")).filter(event => event.ev === "edit");
+    await evaluate(`window.wrapTyped += ${events.length}`);
+    return events.at(-1)?.from;
+  };
+  const [, second, third] = starts, key = name => () => harness("key", name);
+  assert.equal(await moved(second, key("ArrowDown")), third, "↓ from the second line");
+  assert.equal(await moved(second, key("ArrowUp")), 0, "↑ from the second line");
+  assert.equal(await moved(second + 2, key("Home")), second, "Home on the second line");
+  assert.equal(await moved(second + 2, key("End")), third - 1, "End stays on the second line, before the space it wraps at");
+  const y = (first.rows[1].top + first.rows[1].bottom) / 2;
+  assert.equal(await moved(0, () => press({ x: first.right - 3, y })), third - 1, "a click at the second line's end");
+  assert.equal(await moved(0, () => press({ x: first.rows[1].left + 1, y })), second, "a click at the second line's start");
+  console.log("Chromium: a wrapped field breaks at spaces, a long word inside, and the caret, ↑, ↓, Home, End and a click keep to its drawn lines");
+}
+
 export async function verifyEditing({ evaluate, send }, { harness }) {
   // The real keyboard on a focused button: Enter and Space each send its action once; a busy or disabled button sends nothing.
   {
@@ -77,8 +135,8 @@ export async function verifyEditing({ evaluate, send }, { harness }) {
     await evaluate(`window.drawKind(${JSON.stringify(records.map(r => r.verb === "f" ? { ...r, body: { ...r.body, ops: [...r.body.ops.slice(0, 1), ["focus", "wrap"]] } } : r))}, false)`);
     await harness("key", "ArrowDown");
     const [down] = await evaluate("window.kindEvents");
-    // The text breaks anywhere, as Tern's does: the next drawn line starts inside a word.
-    assert.ok(down.ev === "edit" && down.from > 0 && down.from < 40, `soft-wrapped ↓: ${JSON.stringify(down)}`);
+    // The text breaks at spaces: the next drawn line starts with a word.
+    assert.ok(down.ev === "edit" && down.from > 0 && down.from < 40 && down.from % 5 === 0, `soft-wrapped ↓: ${JSON.stringify(down)}`);
     // Ctrl+C over a selection of the page copies in the browser and sends no key; the next key goes to the program.
     await evaluate("window.kindEvents.length = 0");
     await press(await pointAt("ro", 0), 1, await pointAt("ro", 8));
@@ -86,6 +144,7 @@ export async function verifyEditing({ evaluate, send }, { harness }) {
     await harness("key", "Meta+c");
     await harness("type", "a");
     assert.deepEqual(joinKeys(await evaluate("window.kindEvents")), [{ k: "a" }], "copy");
+    await verifyWrappedWords({ evaluate, harness, press });
   }
   console.log("Chromium: ↑ and ↓ follow drawn lines; a click, a double click and a drag select; Ctrl+C copies a page selection");
   // A screen reader finds the focused field once, by its name, with its drawn text; a secret's text stays out of the tree.

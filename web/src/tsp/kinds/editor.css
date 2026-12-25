@@ -39,8 +39,8 @@
   }
 }
 .cb-input .cb-ed-scroll { overflow-x: auto; scrollbar-width: none; }
-.cb-ed-text { position: relative; white-space: pre-wrap; word-break: break-all; overflow-wrap: anywhere; min-height: var(--cb-lh); }
-.cb-editor.nowrap .cb-ed-text, .cb-input .cb-ed-text { white-space: pre; word-break: normal; overflow-wrap: normal; width: max-content; min-width: 100%; }
+.cb-ed-text { position: relative; white-space: pre-wrap; overflow-wrap: anywhere; min-height: var(--cb-lh); }
+.cb-editor.nowrap .cb-ed-text, .cb-input .cb-ed-text { white-space: pre; overflow-wrap: normal; width: max-content; min-width: 100%; }
 .cb-editor.readonly .cb-ed-text, .cb-input.readonly .cb-ed-text { user-select: text; }
 .cb-editor:not(.readonly) .cb-ed-text, .cb-input:not(.readonly) .cb-ed-text { user-select: none; }
 
@@ -48,6 +48,9 @@
   display: inline-block; width: var(--theme-space-2); height: var(--cb-lh); margin-right: calc(-1 * var(--theme-space-2)); vertical-align: top;
   background: var(--tv-cur, var(--cb-c-accent)); opacity: .3;
 }
+/* Out of the flow inside a line: see `inside` in editor.tsx. */
+.cb-caret-in { position: relative; }
+.cb-caret-in > .cb-caret { position: absolute; left: 0; top: calc(50% - var(--cb-lh) / 2); }
 .cb-editor.readonly:not(.focused) .cb-caret, .cb-input.readonly:not(.focused) .cb-caret { display: none; }
 .cb-editor.focused .cb-caret, .cb-input.focused .cb-caret { opacity: 1; animation: var(--cb-blink-name, cb-blink) var(--theme-motion-caret) steps(1) 5; }
 .cb-caret[data-blink-alt] { --cb-blink-name: cb-blink-alt; }
