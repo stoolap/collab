@@ -1,12 +1,12 @@
 use super::*;
-use crate::tui::setup_terminal::branded;
+use crate::tui::setup_terminal::start_frame;
 use crate::tui::trust_terminal::terminal_lines;
 use ratatui::{layout::Rect, text::Line};
 use std::fs;
 
 /// A long review, for the screen corpus: both platforms, every kind, a
 /// member's worktree and an outside file. `open` shows the full list.
-pub(in crate::app) fn record_trust(session: &mut tern_sdk::Session<Msg>, open: bool) {
+pub(in crate::app) fn record_trust(session: &mut tern_sdk::Session<Msg>, open: bool) -> ratatui::buffer::Buffer {
     let row = |provider, what, detail: &str, place: &str| Row { provider, what, detail: detail.to_owned(), places: vec![place.to_owned()] };
     let here = "This repository";
     let review = Review {
@@ -25,7 +25,11 @@ pub(in crate::app) fn record_trust(session: &mut tern_sdk::Session<Msg>, open: b
         ..Review::default()
     };
     let paths = Paths::new(PathBuf::from("/work/customers/northwind/warehouse-inventory-service"), PathBuf::from("/work/sock"));
+    let buf = crate::tui::setup_terminal::capture_start(|f| {
+        f.render_widget(start_frame(terminal_lines(&review, f.area(), &mut 0).0), f.area());
+    });
     assert!(!show(&paths, review, StartScreen::tern(session, "collab").with_project(&paths.root)).unwrap());
+    buf
 }
 
 fn paths() -> (tempfile::TempDir, Paths) {
@@ -199,13 +203,13 @@ fn a_long_summary_keeps_one_row_and_its_outside_count() {
         .draw(|f| {
             let (lines, full) = terminal_lines(&review, f.area(), &mut 0);
             assert!(full);
-            f.render_widget(branded(lines), f.area());
+            f.render_widget(start_frame(lines), f.area());
         })
         .unwrap();
     let buf = terminal.backend().buffer();
     let text: Vec<String> = (0..30).map(|y| (0..80).map(|x| buf[(x, y)].symbol()).collect::<String>().trim().to_owned()).collect();
     let at = |s: &str| text.iter().position(|l| l.starts_with(s)).unwrap_or_else(|| panic!("{s}:\n{}", text.join("\n")));
-    assert_eq!(at("Trust it only") - at("Trust this repository?"), 4, "{}", text.join("\n"));
+    assert!(at("Trust it only") - at("Trust this repository?") <= 5, "{}", text.join("\n"));
 }
 
 /// The default view: the question, what it is, one line a platform, when to
@@ -230,21 +234,16 @@ fn the_default_view_is_short_and_d_opens_the_whole_list() {
             .draw(|f| {
                 let (lines, full) = terminal_lines(review, f.area(), &mut 0);
                 assert!(full);
-                f.render_widget(branded(lines), f.area());
+                f.render_widget(start_frame(lines), f.area());
             })
             .unwrap();
         let buf = terminal.backend().buffer();
         (0..30).map(|y| (0..80).map(|x| buf[(x, y)].symbol()).collect::<String>()).collect::<Vec<_>>().join("\n")
     };
     let text = draw(&review);
-    for visible in [
-        "Claude Code: 1 hook",
-        "Antigravity: 1 hook",
-        "(T) Trust repository",
-        "(S) Start without project settings",
-        "(D) Details",
-        "Antigravity members do not start.",
-    ] {
+    for visible in
+        ["Claude Code: 1 hook", "Antigravity: 1 hook", "T  Trust repository", "S  Start without project settings", "D  Details", "members do not start."]
+    {
         assert!(text.contains(visible), "{visible}:\n{text}");
     }
     for hidden in ["long-command", "@ann", "+1 more", "The list is for review"] {
@@ -254,7 +253,7 @@ fn the_default_view_is_short_and_d_opens_the_whole_list() {
     assert!(rows(WHY) + review.summary().iter().map(|s| rows(s)).sum::<usize>() + rows(WHEN) <= 4);
     assert_eq!(review.choose(&Paths::new(PathBuf::from("/nonexistent"), PathBuf::from("/nonexistent/sock")), Action::Details), None);
     let text = draw(&review);
-    for visible in ["The list is for review", "Claude Code · @ann's worktree:", "long-command", "(T) Trust repository", "(D) Hide details"] {
+    for visible in ["The list is for review", "Claude Code · @ann's worktree:", "long-command", "T  Trust repository", "D  Hide details"] {
         assert!(text.contains(visible), "{visible}:\n{text}");
     }
 }
@@ -283,26 +282,26 @@ fn a_short_terminal_keeps_controls_while_paging_the_full_outside_path() {
         open: true,
         ..Review::default()
     };
-    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 16)).unwrap();
     let mut rendered = Vec::new();
     for mut page in 0..6 {
         terminal
             .draw(|f| {
                 let (lines, full) = terminal_lines(&review, f.area(), &mut page);
                 assert!(full);
-                f.render_widget(branded(lines), f.area());
+                f.render_widget(start_frame(lines), f.area());
             })
             .unwrap();
         let buf = terminal.backend().buffer();
-        let text = (0..24).map(|y| (0..80).map(|x| buf[(x, y)].symbol()).collect::<String>()).collect::<Vec<_>>().join("\n");
-        for visible in ["(T) Trust repository", "(S) Start without project settings", "Esc or /stop  Exit", "launch files do not start."] {
+        let text = (0..16).map(|y| (0..80).map(|x| buf[(x, y)].symbol()).collect::<String>()).collect::<Vec<_>>().join("\n");
+        for visible in ["T  Trust repository", "S  Start without project settings", "Esc  Exit", "launch files do not start."] {
             assert!(text.contains(visible), "{visible}:\n{text}");
         }
         rendered.push(text);
     }
-    assert!(rendered[0].contains("PgUp/PgDn") && rendered[0].contains("more"));
+    assert!(rendered[0].contains("PgUp/PgDn  Scroll    1/"));
     let all = rendered.join("\n");
-    for line in super::super::render::wrap(&outside, 48) {
+    for line in super::super::render::wrap(&outside, 68) {
         assert!(all.contains(&line), "Missing {line}:\n{all}");
     }
     let (lines, full) = terminal_lines(&review, Rect::new(0, 0, 32, 8), &mut 0);

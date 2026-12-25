@@ -317,7 +317,7 @@ const NOTE: &str = "layer.diff.body.note";
 /// The same in the Plan panel.
 const PLAN_NOTE: &str = "layer.plan.body.note";
 /// The command field of the project check card, over the composer.
-pub(super) const CHECK_FIELD: &str = "dock.project-check.body.command";
+pub(super) const CHECK_FIELD: &str = "dock.project-check.step.command";
 /// How tall the / and @ list grows at most.
 const LIST_LINES: u32 = 8;
 /// The role of a post to the person, which collab's sheet marks.

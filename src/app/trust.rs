@@ -421,49 +421,49 @@ pub(crate) fn title(review: &Review) -> &'static str {
 }
 
 fn view(review: &Review, head: &Head) -> ui::View<Msg> {
-    let brand = tsp::brand(ui::col().key("brand").role("collab.setup.brand"), head.logo.as_ref());
-    let mut body = ui::col()
-        .key("body")
-        .role("collab.brand.body")
-        .gap(ui::Gap::Sm)
-        .prop("align", "center")
-        .child(ui::text(title(review)).key("title").role("collab.setup.title"))
-        .children(head.project())
-        .child(if review.open { ui::text(LIMIT).key("limit") } else { ui::text(WHY).key("why") });
-    if let Some(issue) = &review.issue {
-        body = body.child(ui::text(plain(issue, 250)).key("error"));
-    }
+    let issue = review.issue.as_deref().map(|issue| plain(issue, 250));
+    let mut content = vec![if review.open { ui::text(LIMIT).key("limit") } else { ui::text(WHY).key("why") }.into()];
     if review.open {
+        let mut files = ui::col().key("files");
         for (i, path) in review.outside.iter().enumerate() {
-            body = body.child(ui::text(path.as_str()).key(format!("outside-{i}")));
+            files = files.child(ui::text(path.as_str()).key(format!("outside-{i}")));
         }
         for (i, row) in review.rows.iter().enumerate() {
-            body = body
+            files = files
                 .child(ui::text(row.place()).key(format!("place-{i}")).role("collab.trust.place"))
                 .child(ui::text(row.detail.as_str()).key(format!("source-{i}")));
         }
-        body = body.child(ui::text(DECLINE).key("decline"));
+        content.push(files.into());
+        content.push(ui::text(DECLINE).key("decline").into());
     } else {
         for (i, line) in review.summary().into_iter().enumerate() {
-            body = body.child(ui::text(line).key(format!("summary-{i}")));
+            content.push(ui::text(line).key(format!("summary-{i}")).into());
         }
         if review.can_trust() {
-            body = body.child(ui::text(WHEN).key("when"));
+            content.push(ui::text(WHEN).key("when").into());
         }
         if let Some(decline) = review.decline() {
-            body = body.child(ui::text(decline).key("decline"));
+            content.push(ui::text(decline).key("decline").into());
         }
     }
-    let mut actions = tsp::buttons_row("actions").role("collab.setup.actions");
-    if review.can_trust() {
-        actions = actions.child(tsp::keyed(TRUST, T).key("trust").on_click(Msg::Trust(Action::Trust)));
-    }
-    actions = actions
-        .child(tsp::keyed(SKIP, S).key("skip").on_click(Msg::Trust(Action::Skip)))
-        .child(tsp::keyed(if review.open { "Hide details" } else { "Details" }, D).key("details").on_click(Msg::Trust(Action::Details)))
-        .child(tsp::keyed("Exit", ESC).key("exit").on_click(Msg::Trust(Action::Exit)));
-    let body = body.child(actions);
-    ui::View::new().main(ui::col().child(ui::col().key("repository-trust").role("collab.setup").child(brand).child(body)))
+    let skip = tsp::keyed(SKIP, S).key("skip").on_click(Msg::Trust(Action::Skip));
+    let details = tsp::keyed(if review.open { "Hide details" } else { "Details" }, D).key("details").on_click(Msg::Trust(Action::Details));
+    let (main, secondary) =
+        if review.can_trust() { (tsp::keyed(TRUST, T).key("trust").on_click(Msg::Trust(Action::Trust)), vec![skip, details]) } else { (skip, vec![details]) };
+    StartScreen::dialog(
+        Some(head),
+        tsp::StartDialog {
+            title: title(review),
+            context: head.project(),
+            notice: issue.as_deref().map(|next| tsp::StartNotice { title: "Could not review launch files", next, detail: None }),
+            content,
+            main: Some(main),
+            secondary,
+            exit: tsp::keyed("Exit", ESC).key("exit").on_click(Msg::Trust(Action::Exit)),
+            foot: None,
+            wide: true,
+        },
+    )
 }
 
 pub(super) fn show(paths: &Paths, mut review: Review, mut screen: StartScreen<'_>) -> io::Result<bool> {

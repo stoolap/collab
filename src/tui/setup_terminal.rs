@@ -1,4 +1,4 @@
-use super::{KeyCode, close_screen, io, logo_mask, mouse, other_endpoints, render, selection, terminal_input::terminal_key};
+use super::{KeyCode, io, logo_mask, mouse, other_endpoints, render, selection, terminal_input::terminal_key};
 use crate::app::setup::*;
 use crate::app::trust::StopCommand;
 use crate::platform::paths::Paths;
@@ -28,7 +28,7 @@ pub(crate) fn key_hints(keys: &[(&str, &str)]) -> Line<'static> {
     Line::from(spans)
 }
 
-fn path_tail(path: &str, width: usize) -> String {
+pub(super) fn path_tail(path: &str, width: usize) -> String {
     if width == 0 {
         return String::new();
     }
@@ -57,6 +57,36 @@ pub(super) fn start_brand() -> Line<'static> {
         Span::styled("collab", Style::default().fg(Color::Cyan)),
         Span::styled(concat!(" v", env!("CARGO_PKG_VERSION")), Style::default().add_modifier(Modifier::DIM)),
     ])
+}
+
+pub(crate) fn start_frame(lines: Vec<Line<'static>>) -> Brand {
+    Brand { lines, lit: None, stable_width: Some(START_WIDTH) }
+}
+
+#[cfg(test)]
+pub(crate) fn capture_start(draw: impl FnOnce(&mut ratatui::Frame)) -> Buffer {
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+    terminal.draw(draw).unwrap();
+    terminal.backend().buffer().clone()
+}
+
+pub(super) fn wrapped_rows(lines: &[Line<'_>], width: u16) -> usize {
+    lines.iter().map(|line| Paragraph::new(line.clone()).wrap(Wrap { trim: false }).line_count(width)).sum()
+}
+
+/// Keep the actions visible while the person pages through a long message.
+pub(super) fn append_page(lines: &mut Vec<Line<'static>>, details: &[Line<'static>], room: usize, page: &mut usize) {
+    if details.len() <= room {
+        *page = 0;
+        lines.extend_from_slice(details);
+    } else if room > 1 {
+        let room = room - 1;
+        let pages = details.len().div_ceil(room);
+        *page = (*page).min(pages - 1);
+        let first = *page * room;
+        lines.extend_from_slice(&details[first..(first + room).min(details.len())]);
+        lines.push(key_hints(&[("PgUp/PgDn", &format!("Scroll    {}/{pages}", *page + 1))]));
+    }
 }
 
 pub(crate) fn terminal_body(routes: &[Route], list: &List, checking: bool, step: &Step, area: Rect, project: &str) -> Brand {
@@ -161,7 +191,7 @@ pub(crate) fn terminal_body(routes: &[Route], list: &List, checking: bool, step:
             lines.extend(actions(&keys));
         }
     }
-    Brand { lines, lit: None, stable_width: Some(START_WIDTH) }
+    start_frame(lines)
 }
 
 fn external_controls(operation: Operation, step: &External) -> &'static [(&'static str, &'static str, Action)] {
@@ -217,8 +247,9 @@ pub(in crate::tui) fn brand_column(screen: Rect, preferred: u16) -> Rect {
     Rect { x: area.x + (area.width - width) / 2, width, ..area }
 }
 
+#[cfg(test)]
 pub(crate) fn branded(lines: Vec<Line<'static>>) -> impl Widget {
-    branded_mark(lines, close_screen::Dissolve::ALL, None)
+    branded_mark(lines, super::close_screen::Dissolve::ALL, None)
 }
 
 pub(in crate::tui) fn branded_mark(lines: Vec<Line<'static>>, lit: u32, stable_width: Option<u16>) -> impl Widget {

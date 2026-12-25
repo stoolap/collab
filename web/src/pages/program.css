@@ -134,6 +134,7 @@
   --collab-start-signin: var(--theme-warning);
   font-family: var(--theme-sans);
   &, & .cb { content-visibility: visible; }
+  & .cb-input[data-variant="field"]:not(.focused) .cb-caret { display: none; }
 }
 
 /* collab.css tightens the effort steps for Tern's narrower preview. Here the Members preview beside the list is wider,

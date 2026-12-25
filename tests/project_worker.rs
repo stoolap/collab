@@ -297,7 +297,7 @@ fn project_child_draws_missing_git_before_first_commit() {
     child.attach(1);
     let frame = child.until(|record| record.kind == Kind::Frame && record.page == 1 && contains(&record.body, "Git is not available."));
     assert!(contains(&frame.body, "start.first-commit"));
-    for control in ["Check again", "Work in the shared directory", "Exit"] {
+    for control in ["Check again", "Use shared directory", "Exit"] {
         assert!(contains(&frame.body, control), "missing {control}");
     }
     assert!(!contains(&frame.body, "Create the first commit"));

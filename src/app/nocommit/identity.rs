@@ -59,12 +59,12 @@ fn check(root: &Path, create: bool, stop: &AtomicBool) -> io::Result<Need> {
             }
             output(&mut cmd, stop)
         };
-        let (status, error) = probe([false; 2])?;
+        let (status, _) = probe([false; 2])?;
         if status.success() {
             continue;
         }
         if !probe([true; 2])?.0.success() {
-            need.blocked = Some(problem(&error));
+            need.blocked = Some(CHECK_SETTINGS.into());
             break;
         }
         // If a temporary email alone cannot make the identity valid, Git
@@ -75,9 +75,7 @@ fn check(root: &Path, create: bool, stop: &AtomicBool) -> io::Result<Need> {
     Ok(need)
 }
 
-fn problem(said: &str) -> String {
-    said.lines().rfind(|line| !line.trim().is_empty()).unwrap_or("Git could not read your identity.").chars().filter(|ch| !ch.is_control()).take(200).collect()
-}
+const CHECK_SETTINGS: &str = "Check your Git settings, then try again.";
 
 fn save_lock(root: &Path, stop: &AtomicBool) -> io::Result<std::fs::File> {
     use crate::platform::files::{nonblocking_no_follow, private_mode};
@@ -123,13 +121,13 @@ fn save(root: &Path, create: bool, values: &[String; 2], stop: &AtomicBool) -> i
         // A global write must not replace an existing default or try to fix
         // a local override. Look for the key, not its value. A full Git config
         // read includes both global files, unlike `config --global --get`.
-        let (status, error) = output(Command::new("git").arg("-C").arg(root).args(["config", "--name-only", "--get-regexp", pattern]), stop)?;
+        let (status, _) = output(Command::new("git").arg("-C").arg(root).args(["config", "--name-only", "--get-regexp", pattern]), stop)?;
         if status.success() {
             before.blocked = Some("An existing Git setting overrides the missing identity field. Check your Git settings, then check again.".into());
             return Ok(before);
         }
         if status.code() != Some(1) {
-            return Err(io::Error::other(problem(&error)));
+            return Err(io::Error::other(CHECK_SETTINGS));
         }
     }
     // Check the proposed defaults, not replacements for the author and
@@ -141,16 +139,16 @@ fn save(root: &Path, create: bool, values: &[String; 2], stop: &AtomicBool) -> i
         for setting in &settings {
             cmd.arg("-c").arg(setting);
         }
-        let (status, error) = output(cmd.args(["var", ident]), stop)?;
+        let (status, _) = output(cmd.args(["var", ident]), stop)?;
         if !status.success() {
-            before.invalid = Some(problem(&error));
+            before.invalid = Some("Check the name and email, then try again.".into());
             return Ok(before);
         }
     }
     for (i, key) in KEYS.into_iter().enumerate().filter(|(i, _)| before.fields[*i]) {
-        let (status, error) = output(Command::new("git").arg("-C").arg(root).args(["config", "--global", "--", key, values[i].trim()]), stop)?;
+        let (status, _) = output(Command::new("git").arg("-C").arg(root).args(["config", "--global", "--", key, values[i].trim()]), stop)?;
         if !status.success() {
-            return Err(io::Error::other(problem(&error)));
+            return Err(io::Error::other(CHECK_SETTINGS));
         }
     }
     let mut after = check(root, create, stop)?;
@@ -167,7 +165,7 @@ fn valid(value: &str) -> bool {
 pub(crate) const TITLE: &str = "Set your Git identity";
 pub(crate) const SCOPE: &str = "Git uses these defaults for all your repositories.";
 pub(crate) const WAIT: &str = "Checking your Git identity…";
-const FIELD_IDS: [&str; 2] = ["main.identity.body.field0.input", "main.identity.body.field1.input"];
+const FIELD_IDS: [&str; 2] = ["main.setup.step.field0.input", "main.setup.step.field1.input"];
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Action {
@@ -186,7 +184,7 @@ pub(crate) struct Form {
     edit: [Prompt; 2],
     at: usize,
     busy: bool,
-    error: Option<String>,
+    show_field_errors: bool,
 }
 
 impl Form {
@@ -203,7 +201,15 @@ impl Form {
     }
 
     pub(crate) fn note(&self) -> Option<&str> {
-        self.error.as_deref().or(self.need.invalid.as_deref()).or(self.need.blocked.as_deref())
+        self.need.invalid.as_deref().or(self.need.blocked.as_deref())
+    }
+
+    pub(crate) fn notice(&self) -> Option<(&'static str, &str)> {
+        self.note().map(|next| ("Git could not use your identity", next))
+    }
+
+    pub(crate) fn field_error(&self, i: usize) -> Option<&'static str> {
+        (self.show_field_errors && !valid(self.edit[i].text())).then_some(if i == 0 { "Enter your name." } else { "Enter your email." })
     }
 
     pub(crate) fn can_save(&self) -> bool {
@@ -303,7 +309,7 @@ pub(crate) fn choose(
         match action {
             Action::Check => work = Some(start(None)?),
             Action::Save if form.can_save() => work = Some(start(Some(std::array::from_fn(|i| form.edit[i].text().to_owned())))?),
-            Action::Save if !form.check_only() => form.error = Some("Enter the missing Git identity fields.".into()),
+            Action::Save if !form.check_only() => form.show_field_errors = true,
             Action::Field(i, None) if form.need.fields.get(i) == Some(&true) => form.at = i,
             Action::Field(i, Some((from, to, text, cursor))) if i == form.at => form.edit(|field| field.edit(from, to, &text, cursor)),
             Action::Key(key) if matches!(key.code, KeyCode::Tab | KeyCode::BackTab) && form.need.fields == [true; 2] => form.at ^= 1,
@@ -318,22 +324,20 @@ pub(crate) fn choose(
         }
         if work.is_some() {
             form.busy = true;
-            form.error = None;
+            form.show_field_errors = false;
         }
     }
 }
 
 fn view(form: &Form, head: &Head) -> ui::View<Msg> {
-    use crate::app::tsp::{brand, buttons_row, keyed};
-    let logo = brand(ui::col().key("brand").role("collab.setup.brand"), head.logo.as_ref());
-    let mut body = ui::col().key("body").role("collab.brand.body").gap(ui::Gap::Sm).child(ui::text(TITLE).key("title").role("collab.setup.title"));
+    let mut content = Vec::new();
     if form.busy {
-        body = body.child(ui::text(WAIT).key("wait"));
+        content.push(ui::text(WAIT).key("wait").into());
     } else {
-        body = body.child(ui::text(SCOPE).key("scope"));
         for (i, label, field) in form.fields() {
             let mut input = ui::input()
                 .key("input")
+                .variant(ui::InputVariant::Field)
                 .text(field.text())
                 .on_focus(Msg::GitIdentity(Action::Field(i, None)))
                 .on_edit(move |e| Msg::GitIdentity(Action::Field(i, Some((e.from, e.to, e.text.clone(), e.cursor)))));
@@ -343,19 +347,31 @@ fn view(form: &Form, head: &Head) -> ui::View<Msg> {
                     input = input.anchor(0usize);
                 }
             }
-            body = body.child(ui::field(label).key(format!("field{i}")).child(input));
-        }
-        if let Some(note) = form.note() {
-            body = body.child(ui::text(note).key("note"));
+            let mut field = ui::field(label).key(format!("field{i}")).child(input);
+            if let Some(error) = form.field_error(i) {
+                field = field.error(error);
+            }
+            content.push(field.into());
         }
     }
-    let mut actions = buttons_row("actions").role("collab.setup.actions");
-    if !form.busy {
+    let main = (!form.busy).then(|| {
         let (label, action) = if form.check_only() { ("Check again", Action::Check) } else { ("Save", Action::Save) };
-        actions = actions.child(keyed(label, CREATE_KEY).key("confirm").variant(ui::ButtonVariant::Primary).on_click(Msg::GitIdentity(action)));
-    }
-    actions = actions.child(keyed("Exit", ESC).key("exit").on_click(Msg::GitIdentity(Action::Exit)));
-    ui::View::new().main(ui::col().child(ui::col().key("identity").role("collab.setup").child(logo).child(body.child(actions))))
+        keyed(label, CREATE_KEY).key("confirm").on_click(Msg::GitIdentity(action))
+    });
+    StartScreen::dialog(
+        Some(head),
+        StartDialog {
+            title: TITLE,
+            context: (!form.busy).then(|| ui::text(SCOPE).key("scope").into()),
+            notice: (!form.busy).then(|| form.notice()).flatten().map(|(title, next)| StartNotice { title, next, detail: None }),
+            content,
+            main,
+            secondary: Vec::new(),
+            exit: keyed("Exit", ESC).key("exit").on_click(Msg::GitIdentity(Action::Exit)),
+            foot: None,
+            wide: false,
+        },
+    )
 }
 
 pub(in crate::app) fn show(paths: &Paths, create: bool, screen: StartScreen<'_>, pending: Option<&dyn Fn() -> io::Result<()>>) -> io::Result<bool> {
@@ -403,11 +419,18 @@ pub(in crate::app) fn show(paths: &Paths, create: bool, screen: StartScreen<'_>,
 }
 
 #[cfg(test)]
-pub(in crate::app) fn record(session: &mut tern_sdk::Session<Msg>) {
+pub(in crate::app) fn record(session: &mut tern_sdk::Session<Msg>, error: bool) -> ratatui::buffer::Buffer {
     let mut screen = StartScreen::tern(session, "collab");
-    let form = Form { need: Need { fields: [true; 2], ..Need::default() }, ..Form::default() };
-    screen.render(|head| view(&form, head), Some(FIELD_IDS[0])).unwrap();
+    let mut form = Form { need: Need { fields: [true; 2], ..Need::default() }, show_field_errors: error, at: usize::from(error), ..Form::default() };
+    if error {
+        form.edit[0].set("Ada Example".into());
+    }
+    screen.render(|head| view(&form, head), Some(FIELD_IDS[form.at])).unwrap();
     screen.close().unwrap();
+    crate::tui::setup_terminal::capture_start(|f| {
+        use crate::tui::{nocommit_terminal::identity_lines, setup_terminal::start_frame};
+        f.render_widget(start_frame(identity_lines(&form)), f.area());
+    })
 }
 
 #[cfg(test)]

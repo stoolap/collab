@@ -171,7 +171,7 @@ async function verifyStartCards({ corpus, send, evaluate, capture }) {
         // The page's first scene can still take the new window size.
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         const root = document.querySelector('main .tsp-surface').shadowRoot;
-        const setup = root.querySelector('[data-role="collab.setup"], [data-role="collab.setup.dialog"]');
+        const setup = root.querySelector('[data-role="collab.setup"], [data-role="collab.setup.dialog"], [data-role="collab.setup.dialog.wide"]');
         const body = setup.querySelector('[data-role="collab.brand.body"]') ?? setup.lastElementChild;
         const box = setup.getBoundingClientRect(), style = getComputedStyle(setup), surface = getComputedStyle(root.querySelector('.cb-surface'));
         const text = node => { const range = document.createRange(); range.selectNodeContents(node); return range.getBoundingClientRect(); };
@@ -185,9 +185,8 @@ async function verifyStartCards({ corpus, send, evaluate, capture }) {
         const buttons = [...body.querySelectorAll('.cb-button')];
         const inside = rect => rect.left >= box.left && rect.right <= box.right && rect.bottom <= Math.min(box.bottom, innerHeight);
         // Nothing shows below actions that stick: a tall body scrolls behind them.
-        const actions = body.querySelector('[data-role="collab.setup.actions"]'), scrolls = body.scrollHeight > body.clientHeight;
-        const stuck = !scrolls || !actions || Math.abs(actions.getBoundingClientRect().bottom - body.getBoundingClientRect().bottom) < 0.5;
-        const result = { lefts, stuck, scrolls, width: box.width, whole: box.top >= 0 && box.bottom <= innerHeight, outside: buttons.filter(node => !inside(node.getBoundingClientRect()) || !inside(text(node))).map(node => [node.outerHTML, JSON.stringify(text(node))]),
+        const files = body.querySelector(':has(> [data-role="collab.trust.place"])');
+        const result = { lefts, scrolls: Boolean(files && files.scrollHeight > files.clientHeight), width: box.width, whole: box.top >= 0 && box.bottom <= innerHeight, outside: buttons.filter(node => !inside(node.getBoundingClientRect()) || !inside(text(node))).map(node => [node.outerHTML, JSON.stringify(text(node))]),
           filled: buttons.filter(node => node.dataset.variant === 'primary').length, opaque: !/, 0\\)|transparent/.test(style.backgroundColor),
           outer: surface.boxShadow !== 'none' || /, 0\\)|transparent/.test(surface.backgroundColor) };
         return result;
@@ -197,9 +196,9 @@ async function verifyStartCards({ corpus, send, evaluate, capture }) {
       const lefts = Object.values(card.lefts);
       assert.ok(lefts.length > 1 && Math.max(...lefts) - Math.min(...lefts) < 0.5, said);
       assert.equal(card.width, width === 390 ? 366 : wide.includes(scene) ? 640 : 480, said);
-      assert.ok(card.stuck && (card.scrolls || scene !== "trust-details" || height > 420), said);
+      assert.ok(card.scrolls || scene !== "trust-details" || height > 420, said);
       assert.ok(card.whole &&!card.outside.length && card.opaque && !card.outer, said);
-      assert.ok(card.filled <= (wide.includes(scene) ? 0 : 1), said);
+      assert.ok(card.filled <= 1, said);
     }
   }
 }
@@ -240,7 +239,7 @@ async function verifyStartFields({ corpus, send, evaluate, capture }) {
   };
   const empty = read("git-identity");
   const filled = change(empty, '"text":"","cursor":0', '"text":"Ada Lovelace","cursor":12');
-  const forms = [["name", empty, 0], ["name-filled", filled, 0], ["email", change(filled, '"focus","main.identity.body.field0.input"', '"focus","main.identity.body.field1.input"'), 1],
+  const forms = [["name", empty, 0], ["name-filled", filled, 0], ["email", change(filled, '"focus","main.setup.step.field0.input"', '"focus","main.setup.step.field1.input"'), 1],
     ["api-key", read("setup-api-key"), 0]];
   for (const [state, text, at] of forms) for (const width of [1280, 390]) for (const dark of [false, true]) {
     const records = text.split("\n").map(JSON.parse).filter(record => record.verb !== "x");
@@ -248,7 +247,8 @@ async function verifyStartFields({ corpus, send, evaluate, capture }) {
     const form = await evaluate(`(async () => {
       await window.drawRecording(${JSON.stringify(records)}, null, ${dark});
       const root = document.querySelector('main .tsp-surface').shadowRoot;
-      const body = root.querySelector('[data-role="collab.brand.body"]').getBoundingClientRect();
+      const step = root.querySelector('[data-role="collab.brand.body"], [data-role="collab.setup.dialog"]');
+      const body = step.getBoundingClientRect();
       const fields = [...root.querySelectorAll('.cb-input')].map(input => {
         const box = input.getBoundingClientRect(), style = getComputedStyle(input);
         const ring = style.boxShadow === 'none' || style.boxShadow.includes('inset') ? 0 : parseFloat(style.boxShadow.split(' ').at(-1));

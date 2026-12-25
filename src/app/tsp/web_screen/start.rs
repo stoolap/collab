@@ -115,17 +115,19 @@ impl<'a> StartScreen<'a> {
             .into()
     }
 
-    fn card<M: Clone + Send + Sync + 'static>(head: Option<&Head>, parts: StartDialog<'_, M>, web: bool) -> ui::Col<M> {
+    pub(in crate::app) fn notice<M>(notice: StartNotice<'_>) -> ui::Col<M> {
+        ui::col()
+            .key("notice")
+            .role("collab.setup.notice")
+            .child(ui::text(notice.title).key("title").role("collab.setup.notice.title"))
+            .child(ui::text(notice.next).key("next"))
+            .children(notice.detail.map(|detail| ui::text(detail).key("detail").role("collab.setup.notice.detail")))
+    }
+
+    pub(in crate::app) fn card<M: Clone + Send + Sync + 'static>(head: Option<&Head>, parts: StartDialog<'_, M>, web: bool) -> ui::Col<M> {
         let role = if parts.wide { "collab.setup.dialog.wide" } else { "collab.setup.dialog" };
         let brand = head.map(|head| super::super::brand(ui::col().key("brand").role("collab.setup.brand"), head.logo.as_ref()));
-        let notice = parts.notice.map(|notice| {
-            ui::col()
-                .key("notice")
-                .role("collab.setup.notice")
-                .child(ui::text(notice.title).key("title").role("collab.setup.notice.title"))
-                .child(ui::text(notice.next).key("next"))
-                .children(notice.detail.map(|detail| ui::text(detail).key("detail").role("collab.setup.notice.detail")))
-        });
+        let notice = parts.notice.map(Self::notice);
         let tail = super::super::buttons_row("tail")
             .role("collab.setup.actions.tail")
             .children(parts.secondary)

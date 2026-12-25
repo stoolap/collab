@@ -1502,11 +1502,33 @@ fn sdk_web_screen_corpus() {
         assert!(!log.contains("fixture-api-key") && !log.contains("fixture-code"), "{scene}");
         save(scene, log, marker);
     }
-    save("first-commit", start_screen(&temp.path().join("first-commit"), crate::app::nocommit::record_first_commit), "Work in the shared directory");
+    for (scene, failed, marker) in [
+        ("first-commit", None, "Use shared directory"),
+        ("git-failure-folded", Some(false), "Show Git's message"),
+        ("git-failure-open", Some(true), "ada@trial.invalid"),
+    ] {
+        let log = start_screen(&temp.path().join(scene), |session| ansi(scene, &crate::app::nocommit::record_commit(session, failed)));
+        assert_eq!(log.contains("ada@trial.invalid"), failed == Some(true));
+        save(scene, log, marker);
+    }
     save("missing-git", start_screen(&temp.path().join("missing-git"), crate::app::nocommit::record_missing_git), "Check again");
-    save("git-identity", start_screen(&temp.path().join("git-identity"), crate::app::nocommit::identity::record), "Set your Git identity");
-    save("trust", start_screen(&temp.path().join("trust"), |session| crate::app::trust::record_trust(session, false)), "Trust it only if");
-    save("trust-details", start_screen(&temp.path().join("trust-details"), |session| crate::app::trust::record_trust(session, true)), "collab.trust.place");
+    for (scene, error, marker) in [("git-identity", false, "Set your Git identity"), ("git-identity-error", true, "Enter your email.")] {
+        let log = start_screen(&temp.path().join(scene), |session| ansi(scene, &crate::app::nocommit::identity::record(session, error)));
+        save(scene, log, marker);
+    }
+    for (scene, open, marker) in [("trust", false, "Trust it only if"), ("trust-details", true, "collab.trust.place")] {
+        let log = start_screen(&temp.path().join(scene), |session| ansi(scene, &crate::app::trust::record_trust(session, open)));
+        save(scene, log, marker);
+    }
+    let mut check = App::offline(&["cedar"]);
+    check.show_project_check("cargo nextest run");
+    check.project_check.editing = false;
+    check.project_check.proposed = Some("cargo nextest run");
+    let buf = crate::tui::setup_terminal::capture_start(|frame| check.draw_project_check(frame, frame.area()));
+    ansi("project-check", &buf);
+    check.surface.browser = true;
+    let view = check.view_for_web(None, Instant::now(), &[]);
+    save("project-check", record_view(&temp.path().join("project-check"), SurfaceOptions::inline(), view), "cargo nextest run");
     let mut suggestions = composer_suggestions_app();
     suggestions.surface.browser = true;
     let view = suggestions.view_for_web(None, Instant::now(), &[]);

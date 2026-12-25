@@ -112,7 +112,7 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
     page_shows(&first, "worker-setup-reloaded", &format!("!document.body.dataset.oldPage && ({setup})"));
     for (window, paths) in [(&first, &projects[0]), (&second, &projects[1])] {
         tabs::raise(window);
-        for (step, suffix) in [("setup", "row-1"), ("provider", "actions.main"), ("first-commit", "actions.shared"), ("trust", "actions.skip")] {
+        for (step, suffix) in [("setup", "row-1"), ("provider", "actions.main"), ("first-commit", "actions.tail.shared"), ("trust", ".skip")] {
             let button = format!(r#"document.querySelector('.tsp-surface')?.shadowRoot?.querySelector('[data-id$="{suffix}"]')"#);
             let name = serde_json::json!(paths.root);
             let condition = match step {
@@ -261,7 +261,7 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
     assert_eq!(&fs::read_link(format!("/proc/{supervisor}/exe")).unwrap(), bundled);
     let old = workspace.transport.lock().id;
     submit(&first, "/restart");
-    let skip = r#"document.querySelector('.tsp-surface')?.shadowRoot?.querySelector('[data-id$="actions.skip"]')"#;
+    let skip = r#"document.querySelector('.tsp-surface')?.shadowRoot?.querySelector('[data-id$=".skip"]')"#;
     page_shows(&first, "worker-restart-needs-trust", skip);
     assert!(!process_is_alive(supervisor), "the old process still owned the project at restart");
     first.eval(format!("({skip}).click()")).unwrap();
@@ -380,7 +380,7 @@ fn reopen_ready(app: &tauri::AppHandle, paths: &Paths) -> (Webview, Lifecycle) {
     until(|| app.state::<Projects>().project_window(app, &paths.root).is_some());
     let window = app.state::<Projects>().project_window(app, &paths.root).unwrap();
     let lifecycle = transport::workspace(&window).unwrap().lifecycle.clone();
-    let skip = r#"document.querySelector('.tsp-surface')?.shadowRoot?.querySelector('[data-id$="actions.skip"]')"#;
+    let skip = r#"document.querySelector('.tsp-surface')?.shadowRoot?.querySelector('[data-id$=".skip"]')"#;
     page_shows(&window, "worker-reopened", &format!("({skip}) || ({DOCK})"));
     window.eval(format!("({skip})?.click()")).unwrap();
     page_shows(&window, "worker-reopened-ready", DOCK);

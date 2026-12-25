@@ -140,7 +140,7 @@ async function enter(text) {
 // and Esc closes the card only, the composer's draft kept.
 async function checkField() {
   const field = id => `${root}?.querySelector('[data-id="${id}"]')`;
-  const command = field("dock.project-check.body.command"), composer = field("dock.line.ed");
+  const command = field("dock.project-check.step.command"), composer = field("dock.line.ed");
   const text = node => dom(`${node}?.querySelector('.cb-ed-text')?.textContent ?? null`);
   const focused = node => dom(`Boolean(${node}?.classList.contains('focused'))`);
   await enter("/check");

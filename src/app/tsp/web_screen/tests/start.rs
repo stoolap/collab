@@ -4,9 +4,9 @@ use super::*;
 use crate::app::{Control, Instance, InstanceScreen, Options, Paths, TrustReview, nocommit, setup, trust};
 use std::{fs, process::Command};
 
-const CREATE: &str = "main.nocommit.body.actions.create";
-const TRUST: &str = "main.repository-trust.body.actions.trust";
-const DETAILS: &str = "main.repository-trust.body.actions.details";
+const CREATE: &str = "main.setup.step.actions.create";
+const TRUST: &str = "main.setup.step.actions.trust";
+const DETAILS: &str = "main.setup.step.actions.tail.details";
 
 /// A page that answers each `hello`, as the web client does.
 struct Page {
@@ -164,17 +164,17 @@ fn a_first_commit_waits_for_git_identity_from_the_page() {
     let commit = page.frame_with(CREATE);
     page.ack(&commit);
     page.click(&commit, CREATE);
-    let identity = page.frame_with("main.identity.body.actions.confirm");
+    let identity = page.frame_with("main.setup.step.actions.confirm");
     assert_eq!(identity["sf"], "start.git-identity");
     assert!(!has_commit(&paths));
     page.ack(&identity);
     for (i, text) in ["Page Person", "page@example.invalid"].into_iter().enumerate() {
-        let id = format!("main.identity.body.field{i}.input");
+        let id = format!("main.setup.step.field{i}.input");
         page.event(json!({"ev":"focus","sf":identity["sf"],"id":id}));
         page.event(json!({"ev":"edit","sf":identity["sf"],"id":id,"from":0,"to":0,"text":text,"cursor":text.len(),"len":0}));
         page.ack(&page.frame_with(text));
     }
-    page.click(&identity, "main.identity.body.actions.confirm");
+    page.click(&identity, "main.setup.step.actions.confirm");
     page.frame_with(TRUST);
     assert!(has_commit(&paths));
     let log = Command::new("git").current_dir(&paths.root).args(["log", "-1", "--format=%an <%ae>"]).output().unwrap();
@@ -228,6 +228,35 @@ fn a_reload_draws_the_first_commit_whole_and_the_old_page_answers_nothing() {
 }
 
 #[test]
+fn a_git_failure_opens_with_g_and_closes_with_the_message_button() {
+    let (_tmp, paths) = paths();
+    let bad_value = "not-a-boolean-fixture";
+    assert!(Command::new("git").current_dir(&paths.root).args(["config", "commit.gpgSign", bad_value]).status().unwrap().success());
+    let inbox = WebScreenInbox::default();
+    let at = paths.clone();
+    let (_stop, running) =
+        step(&inbox, "start.first-commit", move |screen| nocommit::show(&at, nocommit::Missing::Commit, nocommit::CommitMode::AskWithoutIdentity, screen));
+    let page = Page::open(&inbox);
+    let offer = page.frame_with(CREATE);
+    page.ack(&offer);
+    page.click(&offer, CREATE);
+    let folded = page.frame_with("Show Git's message");
+    assert!(!folded.to_string().contains(bad_value));
+    page.ack(&folded);
+    page.input.send(Some(b"g".to_vec())).unwrap();
+    let open = page.frame_with(bad_value);
+    assert!(open.to_string().contains("Hide Git's message"));
+    page.ack(&open);
+    page.click(&open, "main.setup.step.notice.fold.git-message");
+    let folded = page.frame_with("Show Git's message");
+    assert!(!folded.to_string().contains(bad_value));
+    page.ack(&folded);
+    page.click(&folded, "main.setup.step.actions.tail.exit");
+    assert_eq!(running.join().unwrap().unwrap(), nocommit::Next::Exit);
+    assert!(!has_commit(&paths));
+}
+
+#[test]
 fn a_reload_keeps_the_open_details_and_trust_covers_only_the_shown_review() {
     let (_tmp, paths) = paths();
     let inbox = WebScreenInbox::default();
@@ -274,7 +303,7 @@ fn a_page_that_leaves_keeps_the_step_for_the_next_one() {
     let page = Page::open(&inbox);
     let frame = page.frame_with(TRUST);
     page.ack(&frame);
-    page.click(&frame, "main.repository-trust.body.actions.exit");
+    page.click(&frame, "main.setup.step.actions.tail.exit");
     assert!(!running.join().unwrap().unwrap());
     assert!(TrustReview::needed(&paths).is_some());
 }

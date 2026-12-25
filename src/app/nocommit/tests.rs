@@ -1,5 +1,6 @@
 use super::*;
 use crate::tui::nocommit_terminal::terminal_lines;
+use ratatui::layout::Rect;
 
 fn choose(
     paths: &Paths,
@@ -12,10 +13,25 @@ fn choose(
 }
 
 /// The question for a directory with no repository, for the screen corpus.
-pub(in crate::app) fn record_first_commit(session: &mut tern_sdk::Session<Msg>) {
-    let root = Path::new("/work/customers/northwind/warehouse-inventory-service").to_owned();
-    let paths = Paths::new(root, Path::new("/work/sock").to_owned());
-    assert_eq!(show(&paths, Missing::Repository, CommitMode::Ask, StartScreen::tern(session, "collab")).unwrap(), Next::Exit);
+pub(in crate::app) fn record_commit(session: &mut tern_sdk::Session<Msg>, failed: Option<bool>) -> ratatui::buffer::Buffer {
+    let error = failed.map(|_| {
+        format!(
+            "error: the configured signer could not sign the commit for ada@trial.invalid\n{}\nfatal: failed to write commit object",
+            "  Check that the configured signing tool can read the repository's test profile.\n".repeat(18)
+        )
+    });
+    let shown = Shown {
+        root: Path::new("/work/customers/northwind/warehouse-inventory-service"),
+        missing: Missing::Commit,
+        untracked: false,
+        making: false,
+        error: error.as_deref(),
+        message_open: failed.unwrap_or(false),
+    };
+    let mut screen = StartScreen::tern(session, "collab");
+    screen.render(|head| view(&shown, head), None).unwrap();
+    screen.close().unwrap();
+    crate::tui::setup_terminal::capture_start(|f| crate::tui::nocommit_terminal::draw_commit(f, &shown, &mut 0))
 }
 
 pub(in crate::app) fn record_missing_git(session: &mut tern_sdk::Session<Msg>) {
@@ -96,6 +112,7 @@ fn a_git_that_writes_much_and_fails_says_why_without_esc() {
     thread::spawn(move || send.send(git(&at, &["-c", loud, "loud"], &AtomicBool::new(false))));
     let error = got.recv_timeout(Duration::from_secs(10)).expect("git waits on its full pipe").unwrap_err();
     assert!(error.starts_with("it failed"), "{}", &error[..40]);
+    assert!(error.ends_with('…') && error.len() <= 32 * 1024 + 4);
 }
 
 #[test]
@@ -401,51 +418,45 @@ fn the_keys_and_both_front_ends_say_the_choice() {
     let mut command = StopCommand::default();
     assert_eq!(key_action(&mut command, KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)), Some(Action::Exit));
     // each key drawn on a Tern button does what the button does
-    for (key, action) in [(CREATE_KEY, Action::Create), (SHARE_KEY, Action::Shared), (ESC, Action::Cancel)] {
+    for (key, action) in [(CREATE_KEY, Action::Create), (SHARE_KEY, Action::Shared), (ESC, Action::Cancel), (MESSAGE_KEY, Action::Message)] {
         assert_eq!(key_action(&mut command, key), Some(action));
     }
     let root = Path::new("/w/p");
-    let shown = Shown { root, missing: Missing::Repository, untracked: true, making: false, error: None };
-    let text: Vec<String> = terminal_lines(&shown).iter().map(|l| l.to_string()).collect();
+    let area = Rect::new(0, 0, 100, 30);
+    let shown = Shown { root, missing: Missing::Repository, untracked: true, making: false, error: None, message_open: false };
+    let text: Vec<String> = terminal_lines(&shown, area, &mut 0).iter().map(|l| l.to_string()).collect();
     let text = text.join("\n");
-    assert!(text.contains("/w/p is not a git repository.") && text.contains(UNTRACKED), "{text}");
-    assert!(text.contains("Enter  Create a git repository and the first commit") && text.contains("(S) Work in the shared directory    Esc  Exit"), "{text}");
+    assert!(text.contains("/w/p") && text.contains(UNTRACKED), "{text}");
+    assert!(text.contains("Enter  Create a git repository and the first commit") && text.contains("S  Use shared directory    Esc  Exit"), "{text}");
     let shown = Shown { missing: Missing::Commit, untracked: false, ..shown };
-    let text: Vec<String> = terminal_lines(&shown).iter().map(|l| l.to_string()).collect();
+    let text: Vec<String> = terminal_lines(&shown, area, &mut 0).iter().map(|l| l.to_string()).collect();
     assert!(!text.iter().any(|l| l == UNTRACKED) && text.iter().any(|l| l == "Enter  Create the first commit"));
     // what the shared choice gives up is said beside it
     assert!(text.iter().any(|l| l == SHARED_NOTE));
     let shown = Shown { missing: Missing::Git, ..shown };
-    let text = terminal_lines(&shown).iter().map(ToString::to_string).collect::<Vec<_>>().join("\n");
+    let text = terminal_lines(&shown, area, &mut 0).iter().map(ToString::to_string).collect::<Vec<_>>().join("\n");
     assert!(text.contains("Git is not available.") && text.contains("Check again"));
     assert!(!text.contains("Create the first commit"));
 }
 
 #[test]
 fn the_notice_wraps_its_explanation_at_the_brand_limit() {
-    use super::super::setup::{BRAND_TEXT_WIDTH, brand_block_width};
-    use crate::tui::setup_terminal::{BRAND_WIDTH, branded};
     for missing in [Missing::Git, Missing::Repository, Missing::Commit] {
-        let shown = Shown { root: Path::new("/home/robin/test"), missing, untracked: true, making: false, error: None };
+        let shown = Shown { root: Path::new("/home/robin/test"), missing, untracked: true, making: false, error: None, message_open: false };
         let sentences = [shown.lines(), vec![shown.shared_note()]].concat();
         for s in &sentences {
             assert!(s.chars().count() <= 56, "{s}");
         }
         for width in [40, 200] {
             let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 40)).unwrap();
-            term.draw(|f| {
-                f.render_widget(branded(terminal_lines(&shown)), f.area());
-            })
-            .unwrap();
+            term.draw(|f| crate::tui::nocommit_terminal::draw_commit(f, &shown, &mut 0)).unwrap();
             let buffer = term.backend().buffer();
             let rows: Vec<String> = (0..40).map(|y| (0..width).map(|x| buffer[(x, y)].symbol()).collect::<String>()).collect();
-            let controls = terminal_lines(&shown).into_iter().skip(1).filter(|line| line.alignment == Some(ratatui::layout::Alignment::Center));
-            let widest = sentences.iter().map(|s| s.len()).max().unwrap();
-            let column = usize::from(brand_block_width(widest, controls.map(|line| line.width()).max().unwrap())).min(usize::from(width - 4));
+            let column = usize::from((width - 4).min(68));
             let left = (usize::from(width) - column) / 2;
             // Each sentence starts at the same edge, even if its wrap is narrower than the controls.
             for s in &sentences {
-                let wrapped = super::super::render::wrap(s, column.min(usize::from(BRAND_TEXT_WIDTH)));
+                let wrapped = super::super::render::wrap(s, column);
                 assert!(
                     rows.windows(wrapped.len()).any(|rs| rs.iter().zip(&wrapped).all(|(r, part)| r.find(part) == Some(left))),
                     "{width}: {s}\n{}",
@@ -454,9 +465,36 @@ fn the_notice_wraps_its_explanation_at_the_brand_limit() {
             }
             for r in &rows {
                 let used = r.trim();
-                assert!(used.chars().count() <= usize::from((width - 4).min(BRAND_WIDTH)), "{width}: {used}");
+                assert!(used.chars().count() <= column, "{width}: {used}");
             }
         }
+    }
+}
+
+#[test]
+fn git_message_is_plain_folded_and_pages_without_cutting_the_actions() {
+    let error = clean_git_message(&format!("\x1b[31mfatal:\x1b[0m \x1b]8;;https://example.invalid\x1b\\failure\x1b]8;;\x07\n{}\nlast line", "a".repeat(1600)));
+    assert!(error.starts_with("fatal: failure\n"));
+    assert!(!error.contains("example.invalid"));
+    assert!(error.chars().all(|c| c == '\n' || !c.is_control()));
+    let shown = Shown { root: Path::new("/work/trial"), missing: Missing::Commit, untracked: false, making: false, error: Some(&error), message_open: false };
+    let rendered = |shown: &Shown, page| {
+        let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+        let mut page = page;
+        terminal.draw(|f| crate::tui::nocommit_terminal::draw_commit(f, shown, &mut page)).unwrap();
+        let buf = terminal.backend().buffer();
+        let rows: Vec<String> = (0..30).map(|y| (0..100).map(|x| buf[(x, y)].symbol()).collect()).collect();
+        rows.join("\n")
+    };
+    let folded = rendered(&shown, 0);
+    assert!(folded.contains("G  Show Git's message") && !folded.contains("fatal: failure") && !folded.contains("PgUp/PgDn"));
+    let shown = Shown { message_open: true, ..shown };
+    let first = rendered(&shown, 0);
+    let last = rendered(&shown, 1);
+    assert!(first.contains("fatal: failure") && last.contains("last line"));
+    assert_eq!(first.lines().chain(last.lines()).map(str::trim).filter(|row| row.chars().all(|c| c == 'a')).map(str::len).sum::<usize>(), 1600);
+    for page in [first, last] {
+        assert!(page.contains("G  Hide Git's message") && page.contains("PgUp/PgDn") && page.contains("Esc  Exit"), "{page}");
     }
 }
 

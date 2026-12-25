@@ -299,17 +299,19 @@ impl App {
     }
 
     pub(crate) fn check_terminal_open(&self) -> bool {
-        self.project_check.terminal_open
-            && !self.secret_window()
-            && self.terminal_question().is_none()
-            && self.asks.is_empty()
-            && !self.tape
-            && self.panel.is_none()
-            && self.detail.is_none()
+        self.project_check.terminal_open && self.check_in_front()
+    }
+
+    fn check_in_front(&self) -> bool {
+        !self.secret_window() && self.terminal_question().is_none() && self.asks.is_empty() && !self.tape && self.panel.is_none() && self.detail.is_none()
     }
 
     pub(super) fn check_key(&mut self, k: KeyEvent) -> bool {
         if !self.check_terminal_open() {
+            if (self.tern || self.surface.browser) && self.project_check.visible && self.check_in_front() && k.code == KeyCode::Esc {
+                self.project_check_action(self.project_check.id, Action::Close);
+                return true;
+            }
             return false;
         }
         let check = &mut self.project_check;
@@ -399,29 +401,9 @@ impl App {
         }
         let act = |action| tsp::Msg::ProjectCheck(check.id, action);
         let busy = check.work.is_some();
-        let title = ui::row()
-            .key("head")
-            .prop("justify", "between")
-            .prop("align", "center")
-            .child(ui::text("Project check").key("tag").role("collab.choice.tag"))
-            .child(
-                ui::button("")
-                    .key("close")
-                    .icon("x")
-                    .size(ui::ButtonSize::Sm)
-                    .variant(ui::ButtonVariant::Quiet)
-                    .title("Close")
-                    .prop("aria", "Close")
-                    .on_click(act(Action::Close)),
-            );
-        let mut body = ui::col()
-            .key("body")
-            .role("collab.choice.body")
-            .gap(ui::Gap::Sm)
-            .child(ui::text(self.check_intro()).key("intro"))
-            .child(ui::text(TIMING).key("timing"));
+        let mut content = vec![ui::text(TIMING).key("timing").into()];
         if check.proposed.is_none() {
-            body = body.child(ui::text(EMPTY).key("why"));
+            content.push(ui::text(EMPTY).key("why").into());
         }
         let command = check.draft.text();
         if check.editing {
@@ -442,30 +424,39 @@ impl App {
             if check.draft.all() && !command.is_empty() {
                 editor = editor.anchor(0usize);
             }
-            body = body.child(editor);
+            content.push(editor.into());
         } else {
-            body = body.child(ui::code(command).lang("bash").wrap(true).key("command"));
+            content.push(ui::code(command).lang("bash").wrap(true).key("command").into());
         }
         if command == "npm ci && npm test" {
-            body = body.child(ui::text(NPM).key("npm"));
+            content.push(ui::text(NPM).key("npm").into());
         }
-        if let Some(error) = &check.error {
-            body = body.child(ui::text(vec![ui::span(error.clone()).style(ui::Token::Error)]).key("error"));
-        }
-        let mut foot = tsp::choice_footer()
-            .child(ui::button("Don't ask again").key("decline").variant(ui::ButtonVariant::Quiet).disabled(busy).on_click(act(Action::Decline)));
+        let mut secondary = Vec::new();
         if check.proposed.is_some() {
             let (name, action) = if check.editing { ("Cancel edit", Action::CancelEdit) } else { ("Edit", Action::Edit) };
-            foot = foot.child(ui::button(name).key("edit").disabled(busy).on_click(act(action)));
+            secondary.push(ui::button(name).key("edit").disabled(busy).on_click(act(action)));
         }
-        foot = foot.child(
-            ui::button("Save check")
-                .key("save")
-                .variant(ui::ButtonVariant::Primary)
-                .disabled(command.trim().is_empty() || busy)
-                .on_click(act(Action::Save(command.to_owned()))),
-        );
-        Some(ui::col().key("project-check").role("collab.choice").child(ui::col().key("header").child(title)).child(body).child(foot).into())
+        secondary.push(ui::button("Don't ask again").key("decline").variant(ui::ButtonVariant::Quiet).disabled(busy).on_click(act(Action::Decline)));
+        let main = ui::button("Save check").key("save").disabled(command.trim().is_empty() || busy).on_click(act(Action::Save(command.to_owned())));
+        Some(
+            tsp::StartScreen::card(
+                None,
+                tsp::StartDialog {
+                    title: "Project check",
+                    context: Some(ui::text(self.check_intro()).key("intro").into()),
+                    notice: check.error.as_deref().map(|next| tsp::StartNotice { title: "Project check was not updated", next, detail: None }),
+                    content,
+                    main: Some(main),
+                    secondary,
+                    exit: tsp::keyed("Cancel", KeyEvent::from(KeyCode::Esc)).key("close").on_click(act(Action::Close)),
+                    foot: None,
+                    wide: true,
+                },
+                self.surface.browser,
+            )
+            .key("project-check")
+            .into(),
+        )
     }
 }
 
@@ -523,7 +514,19 @@ mod tests {
     }
 
     #[test]
-    fn tern_project_check_keeps_header_and_actions_outside_scrollable_body() {
+    fn escape_closes_the_project_check_suggestion_without_touching_the_composer() {
+        let mut app = App::offline(&["cedar"]);
+        app.tern = true;
+        app.show_project_check("cargo nextest run");
+        app.project_check.editing = false;
+        app.input.set("a draft".into());
+        app.key(KeyEvent::from(KeyCode::Esc));
+        assert!(!app.project_check.visible);
+        assert_eq!(app.input.text(), "a draft");
+    }
+
+    #[test]
+    fn tern_project_check_uses_the_shared_card_and_preserves_editor_states() {
         let mut app = App::offline(&["ann"]);
         app.tern = true;
         app.project_check.visible = true;
@@ -531,47 +534,48 @@ mod tests {
         let check = &mut app.project_check;
         check.editing = true;
         let empty = card(&app);
-        assert_eq!(empty["c"][0]["k"], "col");
-        assert_eq!(empty["c"][0]["c"][0]["k"], "row");
-        assert_eq!(empty["c"][1]["p"]["role"], "collab.choice.body");
-        assert_eq!(empty["c"][1]["c"][2]["p"]["text"], EMPTY);
-        assert_eq!(empty["c"][1]["c"][3]["k"], "editor");
-        assert_eq!(empty["c"][2]["k"], "row");
-        assert_eq!(empty["c"][2]["c"][1]["p"]["disabled"], true);
+        assert_eq!(empty["p"]["role"], "collab.setup.dialog.wide");
+        assert_eq!(empty["c"][0]["c"][0]["p"]["role"], "collab.setup.title");
+        assert_eq!(empty["c"][0]["c"][3]["p"]["text"], EMPTY);
+        assert_eq!(empty["c"][0]["c"][4]["k"], "editor");
+        assert_eq!(empty["c"][0]["c"][5]["p"]["role"], "collab.setup.actions");
+        assert_eq!(empty["c"][0]["c"][5]["c"][0]["p"]["disabled"], true);
 
         let check = &mut app.project_check;
         check.editing = false;
         check.proposed = Some("npm ci && npm test");
         check.draft.set("npm ci && npm test".into());
         let npm = card(&app);
-        assert_eq!(npm["c"][1]["c"][2]["k"], "code");
-        assert_eq!(npm["c"][1]["c"][2]["p"]["lang"], "bash");
-        assert_eq!(npm["c"][1]["c"][3]["p"]["text"], NPM);
+        assert_eq!(npm["c"][0]["c"][3]["k"], "code");
+        assert_eq!(npm["c"][0]["c"][3]["p"]["lang"], "bash");
+        assert_eq!(npm["c"][0]["c"][4]["p"]["text"], NPM);
 
         let long = format!("echo {}", "word ".repeat(100));
         app.project_check.draft.set(long.clone());
         let proposed = card(&app);
-        assert_eq!(proposed["c"][1]["c"][2]["p"]["text"], long);
-        assert_eq!(proposed["c"][1]["c"][2]["p"]["wrap"], true);
+        assert_eq!(proposed["c"][0]["c"][3]["p"]["text"], long);
+        assert_eq!(proposed["c"][0]["c"][3]["p"]["wrap"], true);
 
         let check = &mut app.project_check;
         check.editing = true;
         check.answering = true;
         check.work = Some(Arc::new(AtomicBool::new(false)));
         let saving = card(&app);
-        assert_eq!(saving["c"][1]["c"][2]["k"], "editor");
-        assert_eq!(saving["c"][1]["c"][2]["p"]["readonly"], true);
-        for action in saving["c"][2]["c"].as_array().unwrap() {
+        assert_eq!(saving["c"][0]["c"][3]["k"], "editor");
+        assert_eq!(saving["c"][0]["c"][3]["p"]["readonly"], true);
+        let actions = &saving["c"][0]["c"][4]["c"];
+        for action in [&actions[0], &actions[1]["c"][0], &actions[1]["c"][1]] {
             assert_eq!(action["p"]["disabled"], true);
         }
+        assert_ne!(actions[1]["c"][2]["p"]["disabled"], true);
 
         let check = &mut app.project_check;
         check.work = None;
         check.answering = false;
         check.error = Some("Check command is too long".into());
         let error = card(&app);
-        assert_eq!(error["c"][1]["c"][3]["p"]["spans"][0]["t"], "Check command is too long");
-        assert_ne!(error["c"][2]["c"][2]["p"]["disabled"], true);
+        assert_eq!(error["c"][0]["c"][2]["c"][1]["p"]["text"], "Check command is too long");
+        assert_ne!(error["c"][0]["c"][5]["c"][0]["p"]["disabled"], true);
     }
 
     #[test]
