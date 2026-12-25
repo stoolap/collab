@@ -73,6 +73,11 @@ impl App {
         }
     }
 
+    /// Whether the `/web` window is open. Only the local Tern screen shows it.
+    pub(super) fn browser_window(&self) -> bool {
+        !self.surface.browser && self.commands.web.as_ref().is_some_and(|link| link.window.is_some())
+    }
+
     /// The field of an open sign-in or saved endpoints window that has
     /// the keys. A question that ends something has none: there it is the
     /// way out.
@@ -1405,10 +1410,6 @@ impl App {
                         self.surface.show_notice("Stop was not pressed: this window had just come back.", "Click Stop again to stop everyone.".into());
                     }
                 }
-                Ok(Some(Input::Key(key))) if key.name == "esc" && self.commands.web.as_ref().is_some_and(|link| link.window.is_some()) => {
-                    let fx = self.on_msg(Msg::CloseBrowserInvite);
-                    caret = fx.caret.or(caret);
-                }
                 Ok(Some(input)) => {
                     self.surface.input_acked = seen.map(|seen| seen.acked);
                     let fx = self.tsp_input(input, &surface, &mut visible);
@@ -1527,6 +1528,9 @@ impl App {
                         effect.caret = Some(self.editor_focus());
                     }
                 }
+            }
+            Input::Key(k) if self.browser_window() && key_event(&k).is_some_and(|k| k.code == KeyCode::Esc) => {
+                effect = self.on_msg(Msg::CloseBrowserInvite);
             }
             // Cmd+A selects the composer's text: tern leaves selecting
             // to the app, as stoolap-tern does it; not the

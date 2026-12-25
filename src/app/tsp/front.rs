@@ -24,9 +24,9 @@ struct Front {
     /// The open message, task or question inside the panel.
     part: Option<i64>,
     assign: bool,
-    /// Sign-in, other endpoints, password, close question, activity, history
-    /// search and the editor of a question's own answer.
-    others: [bool; 7],
+    /// Sign-in, other endpoints, password, `/web`, close question, activity,
+    /// history search and the editor of a question's own answer.
+    others: [bool; 8],
     shell_dismissed: Option<u64>,
 }
 
@@ -57,6 +57,7 @@ impl App {
                 self.sign_in.is_some(),
                 self.other_endpoints.is_some(),
                 self.askpass_shown(),
+                self.browser_window(),
                 self.close_screen.confirming,
                 self.tape,
                 self.searching.is_some(),

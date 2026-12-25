@@ -239,6 +239,26 @@ fn a_card_over_an_empty_session_hides_the_welcome_until_it_closes() {
 }
 
 #[test]
+fn escape_closes_the_browser_window_and_leaves_the_session_behind_it() {
+    use crate::app::browser_link::{Link, Window};
+    use crate::web::Cause;
+
+    let mut app = app();
+    app.input.set("a draft".into());
+    app.commands.web = Some(Link::new(false, None));
+    let escape = |app: &mut App| drop(app.tsp_input(Input::Key(Key::named("escape")), "s1", &mut true));
+    let code = Window::Invite { address: "http://127.0.0.1:1234/".into(), code: "123 456".into(), forwarding: None };
+    for window in [Window::Building, code, Window::Failed(Cause::PortInUse(8080))] {
+        app.commands.web.as_mut().unwrap().window = Some(window);
+        escape(&mut app);
+        assert!(!app.browser_window());
+        assert_eq!(app.input.text(), "a draft");
+    }
+    escape(&mut app);
+    assert!(app.input.is_empty(), "without the window the key clears the draft");
+}
+
+#[test]
 fn pairing_code_is_only_in_the_local_tern_view() {
     use crate::app::browser_link::{Link, Window};
 
