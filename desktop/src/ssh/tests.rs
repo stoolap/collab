@@ -307,7 +307,9 @@ const LATE: &str = "window.codes = []; addEventListener('collab-pair', event => 
 /// A group of the host. A test changes what it answers while it runs.
 pub(crate) struct Fake {
     pub(crate) root: PathBuf,
+    #[cfg(target_os = "linux")]
     sock: PathBuf,
+    #[cfg(target_os = "linux")]
     state: Arc<Mutex<FakeState>>,
 }
 
@@ -327,6 +329,7 @@ pub(crate) struct FakeState {
     pub(crate) opened: Option<Sender<()>>,
 }
 
+#[cfg(target_os = "linux")]
 impl Fake {
     pub(crate) fn state(&self) -> MutexGuard<'_, FakeState> {
         lock(&self.state)
@@ -408,6 +411,7 @@ impl Server {
     }
 
     /// The host's `collab` does not know the wanted group of `groups`, as before it could.
+    #[cfg(target_os = "linux")]
     pub(crate) fn old_collab(&self) {
         let collab = self.trial.path("home/.local/bin/collab");
         fs::remove_file(&collab).unwrap();
@@ -480,7 +484,13 @@ impl Server {
                 });
             }
         });
-        Fake { root: paths.root, sock: paths.sock, state }
+        Fake {
+            root: paths.root,
+            #[cfg(target_os = "linux")]
+            sock: paths.sock,
+            #[cfg(target_os = "linux")]
+            state,
+        }
     }
 
     /// The folders in `/tmp` that this trial's ssh forwards to.
