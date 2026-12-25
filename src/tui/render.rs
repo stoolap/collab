@@ -89,9 +89,7 @@ fn fit_right(right: &mut Vec<Seg>, sep: usize, room: usize) {
     const LEAST: usize = 14;
     loop {
         let room = (room + 2).saturating_sub(right.len() * sep);
-        let fits = |most: usize| right.iter().map(|(s, _)| s.width().min(most)).sum::<usize>() <= room;
-        let widest = right.iter().map(|(s, _)| s.width()).max().unwrap_or(0);
-        if let Some(most) = (LEAST..=widest).rev().find(|&most| fits(most)) {
+        if let Some(most) = widest_cut(right.iter().map(|(s, _)| s.width()), LEAST, room) {
             for (span, _) in right.iter_mut().filter(|(s, _)| s.width() > most) {
                 span.content = cut(&span.content, most - 1).into();
             }
@@ -102,6 +100,13 @@ fn fit_right(right: &mut Vec<Seg>, sep: usize, room: usize) {
         }
         right.remove(0);
     }
+}
+
+/// The most cells each of `widths` may keep, so that they fit `room`
+/// together: only the widest give way. None where even `least` is too much.
+pub(super) fn widest_cut(widths: impl Iterator<Item = usize> + Clone, least: usize, room: usize) -> Option<usize> {
+    let widest = widths.clone().max().unwrap_or(0);
+    (least..=widest).rev().find(|&most| widths.clone().map(|w| w.min(most)).sum::<usize>() <= room)
 }
 
 /// The colour of a reference picked, from its tern style ("strong

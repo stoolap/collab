@@ -593,7 +593,7 @@ fn the_person_opens_votes_on_and_closes_a_poll() {
     let mut app = app();
     app.hub.set_roster(vec!["alice".into()]);
     app.submit("/poll Sub-agents? | yes | no");
-    let row: String = app.tasks_line().spans.iter().map(|s| s.content.as_ref()).collect();
+    let row: String = app.tasks_line(100).spans.iter().map(|s| s.content.as_ref()).collect();
     assert!(row.contains(" poll 1 0/1  Sub-agents?"), "{row}");
     // the Ctrl+T panel lists it under the tasks
     app.key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL));

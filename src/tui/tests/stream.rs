@@ -1081,6 +1081,37 @@ fn open_polls_give_way_to_send_and_stop_on_the_composer_bar() {
 }
 
 #[test]
+fn the_poll_line_cuts_its_questions_and_never_a_chip() {
+    let mut app = App::offline(&["alice", "bob"]);
+    app.hub.set_roster(vec!["alice".into(), "bob".into()]);
+    let questions = ["Where does the Tasks count come from?", "Which name does the preview get?", "When does the report start?"];
+    for (polls, question) in questions.iter().enumerate() {
+        app.submit(&format!("/poll {question} | yes | no"));
+        if polls == 0 {
+            continue;
+        }
+        for width in [100, 80] {
+            let line = app.tasks_line(width);
+            let text = line.to_string();
+            assert!(line.width() <= width, "{width}: {text}");
+            for (n, question) in questions[..=polls].iter().enumerate() {
+                let (_, rest) = text.split_once(&format!(" poll {} 0/2  ", n + 1)).unwrap_or_else(|| panic!("{width}: {text}"));
+                let shown = rest.split("    ").next().unwrap();
+                assert!(shown == *question || shown.strip_suffix('…').is_some_and(|s| s.len() > 5 && question.starts_with(s)), "{width}: {text}");
+            }
+            // The screen shows the line whole.
+            let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(width as u16, 30)).unwrap();
+            term.draw(|f| app.draw(f)).unwrap();
+            let screen = buffer_text(term.backend().buffer(), false);
+            assert!(screen.lines().any(|l| l.trim_end() == text), "{text}\n{screen}");
+        }
+    }
+    // Where not even the chips fit, the last ones go and leave a "…".
+    let text = app.tasks_line(40).to_string();
+    assert!(text.contains(" poll 2 0/2 ") && !text.contains("poll 3") && text.ends_with(" …") && text.chars().count() <= 40, "{text}");
+}
+
+#[test]
 fn the_composer_and_status_bars_are_terns_and_their_segs_click() {
     let mut app = App::offline(&["alice", "bob"]);
     app.info("first".into());
@@ -1338,7 +1369,7 @@ fn a_scene_draws_the_screen_without_running_anyone() {
     for (t, parent) in [("Task panel", None), ("Docs: the panel", Some(1))] {
         app.hub.add_task(t, "claude", parent, &[], i64::MAX, &mut title).unwrap();
     }
-    assert!(app.tasks_line().spans.is_empty());
+    assert!(app.tasks_line(100).spans.is_empty());
 }
 
 #[test]

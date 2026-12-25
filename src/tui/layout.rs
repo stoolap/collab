@@ -136,7 +136,7 @@ impl TerminalApp {
         let queue = self.queue_lines(width);
         let (work, jobs) = self.work_lines(width);
         // the board's row and the status bar only when they say something
-        let board = self.tasks_line();
+        let board = self.tasks_line(f.area().width.into());
         let (work_h, board_h, queue_h) = (room(work.len()), room(usize::from(!board.spans.is_empty())), room(queue.len()));
         let check_hint = self.check_hint();
         let check_open = self.check_terminal_open();
@@ -615,8 +615,9 @@ impl TerminalApp {
 
     /// Over the message line, only what waits on the person: an open poll
     /// and a branch ready to merge. The tasks members hold are Ctrl+T's,
-    /// what each does the dock's.
-    pub(crate) fn tasks_line(&self) -> Line<'_> {
+    /// what each does the dock's. Where `width` is short the texts end in
+    /// "…" and the chips stay whole; chips that do not fit leave a "…".
+    pub(crate) fn tasks_line(&self, width: usize) -> Line<'static> {
         let mut board = String::new();
         let _ = self.hub.board(&mut board);
         let ready = self.hub.ready();
@@ -624,18 +625,37 @@ impl TerminalApp {
         if ready.is_empty() && !board.lines().any(|l| poll_item(l).is_some()) {
             return Line::default();
         }
-        let mut spans = Vec::new();
         // an open poll, so it is not forgotten: "poll 3 1/3 Sub-agents?"
-        for (id, voted, question) in board.lines().filter_map(poll_item) {
-            spans.push(Span::raw(if spans.is_empty() { " " } else { "   " }));
-            spans.push(Span::styled(format!(" poll {id} {voted} "), Style::default().fg(Color::Black).bg(Color::Cyan)));
-            spans.push(Span::raw(format!(" {}", cut(question, 28))));
-        }
+        let mut items: Vec<(Span, String)> = board
+            .lines()
+            .filter_map(poll_item)
+            .map(|(id, voted, question)| (Span::styled(format!(" poll {id} {voted} "), Style::default().fg(Color::Black).bg(Color::Cyan)), cut(question, 28)))
+            .collect();
         if !ready.is_empty() {
             let list: Vec<String> = ready.iter().map(|(n, c)| format!("@{n} {}", &c[..c.len().min(7)])).collect();
+            items.push((Span::styled(" Ready to /merge ", Style::default().fg(Color::Black).bg(Color::Green)), list.join("  ·  ")));
+        }
+        let all = items.len();
+        // all but the texts: before each chip 1 cell, then 3, and one after
+        // it; " …" at the end for chips left out
+        let fixed = |items: &[(Span, String)]| {
+            let chips = items.iter().map(|(chip, _)| chip.width() + 4).sum::<usize>();
+            if items.len() < all { chips } else { chips.saturating_sub(2) }
+        };
+        // a text keeps at least its "…"
+        while items.len() > 1 && fixed(&items) + items.len() > width {
+            items.pop();
+        }
+        let room = width.saturating_sub(fixed(&items));
+        let most = widest_cut(items.iter().map(|(_, text)| text.width()), 1, room).unwrap_or(1);
+        let mut spans = Vec::new();
+        for (chip, text) in items {
             spans.push(Span::raw(if spans.is_empty() { " " } else { "   " }));
-            spans.push(Span::styled(" Ready to /merge ", Style::default().fg(Color::Black).bg(Color::Green)));
-            spans.push(Span::raw(format!(" {}", list.join("  ·  "))));
+            spans.push(chip);
+            spans.push(Span::raw(format!(" {}", if text.width() > most { cut(&text, most - 1) } else { text })));
+        }
+        if spans.len() < all * 3 {
+            spans.push(Span::raw(" …"));
         }
         Line::from(spans)
     }
