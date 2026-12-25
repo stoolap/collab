@@ -3,7 +3,7 @@
 use serde_json::json;
 
 use super::address_cases::addresses;
-use super::ssh_cases::{CLOSED, LOST, marker, run_ssh, step, type_host};
+use super::ssh_cases::{CLOSED, LOST, marker, run_ssh, saved, step, type_host};
 use super::*;
 use crate::ssh::tests::{Fake, Server};
 
@@ -19,7 +19,11 @@ struct Group {
 
 impl Group {
     fn start(server: &Server, name: &'static str, code: &str) -> Self {
-        let fake = server.group_in(name, &page(name), json!({ "web": true, "connected": false }));
+        Self::start_in(server, name, name, code)
+    }
+
+    fn start_in(server: &Server, folder: &str, name: &'static str, code: &str) -> Self {
+        let fake = server.group_in(folder, &page(name), json!({ "web": true, "connected": false }));
         fake.state().code = code.into();
         Self { name, fake }
     }
@@ -224,8 +228,8 @@ fn a_group_that_answers_late_or_counts_the_lost_window_comes_back() {
 }
 
 #[test]
-fn a_tab_comes_back_from_a_host_that_does_not_know_the_wanted_folder() {
-    run_ssh("lifecycle::tests::reconnect_cases::a_tab_comes_back_from_a_host_that_does_not_know_the_wanted_folder", |app, _, server| {
+fn a_tab_comes_back_from_a_host_that_does_not_know_the_wanted_group() {
+    run_ssh("lifecycle::tests::reconnect_cases::a_tab_comes_back_from_a_host_that_does_not_know_the_wanted_group", |app, _, server| {
         server.old_collab();
         // Moss is not the first of the list.
         let [_, moss, _] = three(server);
@@ -235,6 +239,128 @@ fn a_tab_comes_back_from_a_host_that_does_not_know_the_wanted_folder() {
         press(&tab);
         let page = moss.connected(app);
         until(|| page.is_front() && no_list(app));
+        app.exit(0);
+    });
+}
+
+fn web(group: &Group, web: bool) {
+    group.fake.state().web = json!({ "web": web, "connected": false, "why": null });
+}
+
+/// Two groups that look the same in each list: the end of a folder's name can be a space. The first one is
+/// open in the tab. The other one comes first in the host's list, and the receiver hears when it is asked for a code.
+fn look_alikes(app: &tauri::AppHandle, server: &Server) -> (Group, Group, Webview, std::sync::mpsc::Receiver<()>) {
+    server.known();
+    let (own, other) = (Group::start_in(server, "kite ", "own", "111111"), Group::start_in(server, "kite", "other", "222222"));
+    web(&other, false);
+    let start = new_list(app, &marker("list"));
+    type_host(&start, "trial");
+    step(&start, "groups");
+    start.eval("document.querySelector('#ssh-groups button').click()").unwrap();
+    let tab = own.connected(app);
+    until(|| no_list(app));
+    web(&other, true);
+    let (send, asked) = channel();
+    other.fake.state().opened = Some(send);
+    (own, other, tab, asked)
+}
+
+/// The list has this many groups to pick, and Enter picks none.
+#[track_caller]
+fn person_picks(start: &Webview, groups: usize) {
+    step(start, "groups");
+    let cancel = format!("document.activeElement.id === 'ssh-cancel' && document.querySelectorAll('#ssh-groups button').length === {groups}");
+    page_shows(start, &marker("cancel"), &cancel);
+}
+
+fn cancel(start: &Webview) {
+    start.eval("document.getElementById('ssh-cancel').click()").unwrap();
+    page_shows(start, &marker("cancelled"), CLOSED);
+}
+
+fn click_saved(start: &Webview) {
+    start.eval("document.querySelector('#host-rows .project-row').click()").unwrap();
+}
+
+#[test]
+fn a_tab_and_a_saved_row_take_no_group_that_only_looks_the_same() {
+    run_ssh("lifecycle::tests::reconnect_cases::a_tab_and_a_saved_row_take_no_group_that_only_looks_the_same", |app, _, server| {
+        let (own, _other, tab, asked) = look_alikes(app, server);
+        web(&own, false);
+        server.kill_ssh();
+        lost(&tab);
+        press(&tab);
+        let start = list(app);
+        person_picks(&start, 1);
+        cancel(&start);
+        click_saved(&start);
+        person_picks(&start, 1);
+        assert_eq!(addresses(app).len(), 1);
+
+        web(&own, true);
+        press(&tab);
+        let page = own.connected(app);
+        until(|| page.is_front() && no_list(app));
+        assert!(asked.try_recv().is_err(), "the other group was asked for a code");
+        assert_eq!(addresses(app).len(), 1);
+        app.exit(0);
+    });
+}
+
+#[test]
+fn a_row_without_an_id_opens_only_a_group_that_none_looks_like() {
+    run_ssh("lifecycle::tests::reconnect_cases::a_row_without_an_id_opens_only_a_group_that_none_looks_like", |app, _, server| {
+        let (own, other, tab, asked) = look_alikes(app, server);
+        let mut rows = saved();
+        let id = rows[0]["id"].take();
+        // A bad id is as none, which is what an older version saved.
+        rows[0]["id"] = "../x".into();
+        fs::write(collab::platform::paths::collab_home().unwrap().join("desktop-hosts.json"), json!(rows).to_string()).unwrap();
+        close_tab(&tab);
+        until(|| addresses(app).is_empty());
+        let start = new_list(app, "older");
+        click_saved(&start);
+        person_picks(&start, 2);
+        cancel(&start);
+
+        // The host leaves out a group that says nothing for 3 s.
+        other.fake.state().late = Duration::from_secs(4);
+        click_saved(&start);
+        own.connected(app);
+        assert!(asked.try_recv().is_err(), "the other group was asked for a code");
+        until(|| no_list(app));
+        let rows = saved();
+        assert_eq!((rows.len(), &rows[0]["id"]), (1, &id));
+        app.exit(0);
+    });
+}
+
+#[test]
+fn a_tab_that_an_error_took_from_the_queue_reconnects_later() {
+    run_ssh("lifecycle::tests::reconnect_cases::a_tab_that_an_error_took_from_the_queue_reconnects_later", |app, _, server| {
+        let [kite, moss, _] = three(server);
+        let tabs = [kite.open(app), moss.open(app)];
+        server.kill_ssh();
+        tabs.iter().for_each(lost);
+        kite.fake.state().late = Duration::from_millis(3500);
+        press(&tabs[0]);
+        let start = list(app);
+        step(&start, "busy");
+        press(&tabs[1]);
+        // The press goes through the page's navigation and the main thread.
+        thread::sleep(Duration::from_millis(500));
+        server.kill_ssh();
+        page_shows(&start, "failed", "document.getElementById('ssh-dialog').dataset.step === 'host' && !document.getElementById('ssh-notice').hidden");
+        thread::sleep(Duration::from_millis(500));
+        step(&start, "host");
+        tabs.iter().for_each(lost);
+
+        for (tab, group) in tabs.iter().zip([&kite, &moss]).rev() {
+            press(tab);
+            let page = group.connected(app);
+            until(|| page.is_front() && no_list(app));
+        }
+        assert_eq!(addresses(app).len(), 2);
         app.exit(0);
     });
 }
@@ -249,9 +375,7 @@ fn a_reconnect_opens_no_other_group_when_its_own_is_not_there() {
         kite.fake.state().web = json!({ "web": false, "connected": false, "why": "This group runs in a terminal without Web." });
         press(&tabs[0]);
         let start = list(app);
-        step(&start, "groups");
-        // Enter opens none of the two others.
-        page_shows(&start, "no-focus", "document.activeElement.id === 'ssh-cancel' && document.querySelectorAll('#ssh-groups button').length === 2");
+        person_picks(&start, 2);
         screenshot(&start, "ssh-reconnect-not-there", "true");
         assert_eq!(addresses(app).len(), 2);
         // The list waits for a choice, and Moss does not wait for the list.

@@ -399,11 +399,11 @@ impl Server {
         assert!(open.success());
     }
 
-    /// The host's `collab` does not know `folder` in a request, as before it could.
+    /// The host's `collab` does not know the wanted group of `groups`, as before it could.
     pub(crate) fn old_collab(&self) {
         let collab = self.trial.path("home/.local/bin/collab");
         fs::remove_file(&collab).unwrap();
-        script(&collab, &format!(r#"sed -u 's/"folder":"[^"]*",//' | "{}" "$@""#, self.trial.path("cli").display()));
+        script(&collab, &format!(r#"sed -u 's/\("do":"groups"\),"id":"[^"]*"/\1/' | "{}" "$@""#, self.trial.path("cli").display()));
     }
 
     /// A group whose page answers with `body`. It returns the group's folder.

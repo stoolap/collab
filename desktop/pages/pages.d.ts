@@ -10,7 +10,8 @@ type RecentProject = {
   status: string;
   can_stop: boolean;
 };
-type SshPlace = { host: string; folder: string };
+/** `folder` is only text. A row of an older version has no `id`. */
+type SshPlace = { host: string; folder: string; id?: string };
 type SshGroup = { id: string; folder: string; web: boolean; connected: boolean; why: string | null };
 type SshQuestion = { step: "secret" | "host_key" | "confirm"; question: number; text: string };
 type SshGroups = { step: "groups"; groups: SshGroup[]; more: number };
@@ -68,7 +69,7 @@ type NativeArgs = {
   address_cancel: { attempt: number };
   address_remove: { address: string };
   // src/remote.rs
-  ssh_connect: { host: string; folder: string | undefined; again: boolean; attempt: number; steps: string };
+  ssh_connect: { host: string; wanted: SshPlace | undefined; again: boolean; attempt: number; steps: string };
   ssh_cancel: { attempt: number };
   ssh_open: { attempt: number; id: string };
   ssh_answer: { attempt: number; question: number; answer: string | boolean };

@@ -313,7 +313,7 @@ fn remote_window(app: &tauri::AppHandle, start: &Webview, server: &Server) -> We
 }
 
 /// The rows of `desktop-hosts.json`.
-fn saved() -> Vec<serde_json::Value> {
+pub(super) fn saved() -> Vec<serde_json::Value> {
     let file = collab::platform::paths::collab_home().unwrap().join("desktop-hosts.json");
     fs::read(file).map_or_else(|_| Vec::new(), |bytes| serde_json::from_slice(&bytes).unwrap())
 }

@@ -77,10 +77,8 @@ fn row_id(target: &Target) -> String {
     match target {
         Target::Project(root) => format!("{RECENT}project:{}", root.display()),
         Target::Address(address) => format!("{RECENT}address:{address}"),
-        Target::Group(place) => {
-            let [_, host, folder] = place.parts();
-            format!("{RECENT}group:{host}:{folder}")
-        }
+        // Two groups can have the same text, so with the id.
+        Target::Group(place) => format!("{RECENT}group:{}", serde_json::json!(place)),
     }
 }
 

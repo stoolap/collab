@@ -21,7 +21,6 @@ use serde_json::{Value, json};
 use super::shim;
 use crate::platform::ipc;
 use crate::platform::paths::{self, Paths};
-use crate::text::plain;
 
 const PROTOCOL: u32 = 1;
 const LINE_MAX: u64 = 4 << 10;
@@ -49,11 +48,9 @@ struct Request {
     what: String,
     #[serde(default)]
     name: String,
+    /// The group to `open`. `groups` waits longer for it and never leaves it out for the count.
     #[serde(default)]
     id: String,
-    /// The group that `groups` waits longer for and never leaves out for the count.
-    #[serde(default)]
-    folder: Option<String>,
 }
 
 pub fn run() -> io::Result<()> {
@@ -95,6 +92,11 @@ fn error(kind: &str, text: &str) -> Value {
 
 fn is_hex(text: &str, len: usize) -> bool {
     text.len() == len && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// What the desktop calls a group. It keeps the id for a later connection.
+fn id(paths: &Paths) -> String {
+    format!("{:016x}", paths::project_id(&paths.root))
 }
 
 /// None at the end; an inner None for a line over the cap.
@@ -142,18 +144,17 @@ impl Remote {
                 self.relay = Some(relay);
                 Ok(json!({ "proof": proof }))
             }
-            "groups" => self.groups(request.folder.as_deref()).map_err(|error| ("group", error.to_string())),
+            "groups" => self.groups(&request.id).map_err(|error| ("group", error.to_string())),
             "open" if !is_hex(&request.id, 16) => Err(("request", "This is not a group's id.".into())),
             "open" => self.open(&request.id),
             _ => Err(("request", "Collab does not know this request.".into())),
         }
     }
 
-    /// Reads only: it gives no code and starts no server. `wanted` is a folder as an earlier list gave it.
-    fn groups(&mut self, wanted: Option<&str>) -> io::Result<Value> {
+    /// Reads only: it gives no code and starts no server. `wanted` is an id of an earlier list, or empty.
+    fn groups(&mut self, wanted: &str) -> io::Result<Value> {
         let mut running: Vec<_> = paths::groups(&paths::collab_home()?)?.into_iter().filter_map(|(root, data)| running(&root, &data)).collect();
-        // The desktop keeps the folder of its list without control characters.
-        let is_wanted = |paths: &Paths| wanted.is_some_and(|wanted| plain(&paths.root.to_string_lossy(), usize::MAX) == wanted);
+        let is_wanted = |paths: &Paths| id(paths) == wanted;
         running.sort_unstable_by(|a, b| is_wanted(b).cmp(&is_wanted(a)).then_with(|| a.root.cmp(&b.root)));
         let mut more = running.len().saturating_sub(GROUPS_MAX);
         running.truncate(GROUPS_MAX);
@@ -192,7 +193,7 @@ impl Remote {
         let mut bytes = json!({ "groups": [], "more": more + running.len() }).to_string().len() + 1;
         for (paths, state) in running.into_iter().zip(answers) {
             let Some(WebState { web, connected, why, .. }) = state else { continue };
-            let id = format!("{:016x}", paths::project_id(&paths.root));
+            let id = id(&paths);
             let row = json!({ "id": id, "folder": paths.root.to_string_lossy(), "web": web, "connected": connected, "why": why });
             let size = row.to_string().len() + usize::from(!rows.is_empty());
             if bytes + size > GROUPS_BYTES {

@@ -86,9 +86,7 @@ impl StartAction {
             #[cfg(any(all(test, target_os = "linux"), target_os = "macos"))]
             Self::Address(address) => start.eval(format!("openAddress({})", serde_json::json!(address))).map_err(|error| error.to_string()),
             #[cfg(any(all(test, target_os = "linux"), target_os = "macos"))]
-            Self::Group(place) => {
-                start.eval(format!("(({{ host, folder }}) => connectSsh(host, folder))({})", serde_json::json!(place))).map_err(|error| error.to_string())
-            }
+            Self::Group(place) => start.eval(format!("connectSaved({})", serde_json::json!(place))).map_err(|error| error.to_string()),
             #[cfg(any(all(test, target_os = "linux"), target_os = "macos"))]
             Self::Problem(problem) => show_problem(start, &problem).map_err(|error| error.to_string()),
         }

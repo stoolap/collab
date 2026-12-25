@@ -244,15 +244,16 @@ async function sshPage() {
     setImmediate(() => dialog.dispatchEvent(new window.Event("close")));
   };
   async function attempt() {
-    const { host, folder, again } = calls[0].args;
+    const { host, wanted, again } = calls[0].args;
     await answer("ssh_connect");
-    return { host, folder, again };
+    // The page's own objects have another prototype.
+    return { host, wanted: wanted && { ...wanted }, again };
   }
-  list.ssh.again = { host: "trial", folder: "/groups/moss" };
+  list.ssh.again = MOSS;
   window.dispatchEvent(new window.Event("focus"));
   await answer("recent_list");
   delete list.ssh.again;
-  assert.deepEqual(await attempt(), { host: "trial", folder: "/groups/moss", again: true });
+  assert.deepEqual(await attempt(), { host: "trial", wanted: MOSS, again: true });
   return {
     document, dialog, calls, answer, attempt, step,
     fail: () => step({ step: "failed", text: "The connection to trial ended.", detail: "" }),
@@ -264,10 +265,11 @@ async function sshPage() {
     group: (name, more) => ({ id: name, folder: `/groups/${name}`, web: true, connected: false, why: null, ...more }),
   };
 }
-const NO_GROUP = { host: "trial", folder: undefined, again: false };
+const MOSS = { host: "trial", folder: "/groups/moss", id: "moss" };
+const NO_GROUP = { host: "trial", wanted: undefined, again: false };
 
 test("only the next try of a failed Reconnect is for the same group", async () => {
-  const again = { host: "trial", folder: "/groups/moss", again: true };
+  const again = { host: "trial", wanted: MOSS, again: true };
   const same = await sshPage();
   same.fail();
   assert.deepEqual(await same.next(), again);
@@ -291,9 +293,10 @@ test("only the next try of a failed Reconnect is for the same group", async () =
   const row = await sshPage();
   row.fail();
   row.document.querySelector("#host-rows button").click();
-  assert.deepEqual(await row.attempt(), { host: "trial", folder: "/work", again: false });
+  const saved = { host: "trial", wanted: { host: "trial", folder: "/work" }, again: false };
+  assert.deepEqual(await row.attempt(), saved);
   row.fail();
-  assert.deepEqual(await row.next(), { host: "trial", folder: "/work", again: false });
+  assert.deepEqual(await row.next(), saved);
 
   // A group that the person picked from the list.
   const picked = await sshPage();
@@ -313,7 +316,8 @@ test("Enter in the list opens no other group than the wanted one", async () => {
   };
   assert.equal(focus([group("kite"), group("reed")]), "ssh-cancel");
   assert.equal(focus([group("kite"), group("moss", { web: false })]), "ssh-cancel");
-  assert.equal(focus([group("kite"), group("moss", { connected: true })]), "moss");
+  assert.equal(focus([group("kite"), group("moss", { connected: true })]), "ssh-cancel");
+  assert.equal(focus([group("other", { folder: "/groups/moss" })]), "ssh-cancel", "the same text is another group");
   assert.deepEqual(calls, []);
 });
 

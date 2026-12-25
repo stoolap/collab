@@ -70,7 +70,8 @@ fn update(home: &Path, place: &Place, opened: Option<(u64, u16)>) -> io::Result<
     let _record = RECORD.lock().unwrap_or_else(PoisonError::into_inner);
     let mut all = read(home)?;
     let Ports { own, others } = ports_of(&all, &place.host);
-    all.retain(|row| row.place != *place);
+    // A row without an id is this group's own from an older version.
+    all.retain(|row| row.place != *place && row.place != Place { id: None, ..place.clone() });
     if let Some((last_opened, port)) = opened {
         let port = own.or(Some(port).filter(|port| !others.contains(port)));
         all.insert(0, Saved { place: place.clone(), last_opened, port });
@@ -85,11 +86,33 @@ mod tests {
     use super::*;
 
     fn place(host: &str, folder: &str) -> Place {
-        Place { host: host.into(), folder: folder.into() }
+        Place { host: host.into(), folder: folder.into(), id: None }
     }
 
     #[test]
-    fn a_host_keeps_its_first_port_and_only_four_fields_are_saved() {
+    fn a_group_keeps_its_id_and_takes_the_place_of_its_older_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let with = |id: &str| Place { id: Some(id.repeat(16)), ..place("ultra", "/work/a") };
+        let (first, same_text) = (with("a"), with("b"));
+        update(home, &place("ultra", "/work/a"), Some((1, 40001))).unwrap();
+        update(home, &first, Some((2, 40002))).unwrap();
+        assert_eq!(list(home).unwrap(), std::slice::from_ref(&first));
+        assert_eq!(ports(home, "ultra").unwrap().own, Some(40001));
+        update(home, &same_text, Some((3, 40001))).unwrap();
+        assert_eq!(list(home).unwrap(), [same_text.clone(), first.clone()]);
+        remove(home, &same_text).unwrap();
+        assert_eq!(list(home).unwrap(), [first]);
+
+        let row = |id: serde_json::Value| serde_json::json!({ "host": "ultra", "folder": "/work/a", "last_opened": 1, "id": id });
+        for id in ["a".into(), "../../../../etc/x".into(), 7.into(), serde_json::Value::Null] {
+            fs::write(home.join(FILE), serde_json::to_vec(&[row(id)]).unwrap()).unwrap();
+            assert_eq!(list(home).unwrap(), [place("ultra", "/work/a")]);
+        }
+    }
+
+    #[test]
+    fn a_host_keeps_its_first_port_and_a_row_has_only_its_known_fields() {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path();
         let (first, second, other) = (place("ultra", "/work/a"), place("ultra", "/work/b"), place("robin@mac", "/work/a"));

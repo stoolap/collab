@@ -27,6 +27,11 @@ fn is_hex(text: &str, len: usize) -> bool {
     text.len() == len && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
+/// Whether `text` has the form of a group's id.
+pub fn is_id(text: &str) -> bool {
+    is_hex(text, 16)
+}
+
 /// None for a line that is not collab's first one.
 pub(super) fn hello(line: &[u8]) -> Option<Result<(), Failure>> {
     #[derive(Deserialize)]
@@ -69,7 +74,9 @@ impl Code {
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Group {
+    /// It names the group, also in a later connection.
     pub id: String,
+    /// Only text to show: two groups can have the same.
     pub folder: String,
     /// Whether it can open in a window.
     pub web: bool,
@@ -91,7 +98,7 @@ impl Groups {
         let rows = answer["groups"].as_array().filter(|rows| rows.len() <= GROUPS_MAX)?;
         let row = |row: &Value| {
             Some(Group {
-                id: row["id"].as_str().filter(|id| is_hex(id, 16))?.to_owned(),
+                id: row["id"].as_str().filter(|id| is_id(id))?.to_owned(),
                 folder: plain(row["folder"].as_str()?, TEXT_CHARS),
                 web: row["web"].as_bool()?,
                 connected: row["connected"].as_bool()?,

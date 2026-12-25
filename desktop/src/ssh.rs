@@ -32,7 +32,7 @@ mod wire;
 
 pub use failure::Failure;
 pub use host::Host;
-pub use wire::{Code, Group, Groups};
+pub use wire::{Code, Group, Groups, is_id};
 
 /// The host's login shell reads this, fish too: no backslash and no single
 /// quote inside. An SSH command's PATH often has no `~/.local/bin`, where
@@ -593,12 +593,11 @@ impl Connection {
         self.port
     }
 
-    /// The running groups of the host. It changes nothing there. The host waits longer for the one in `wanted`.
+    /// The running groups of the host. It changes nothing there. The host waits longer for the one with the id `wanted`.
     pub fn groups(&mut self, wanted: Option<&str>) -> Result<Groups, Failure> {
         let mut request = json!({ "v": wire::PROTOCOL, "do": "groups" });
-        // The host reads no longer line than 4 KiB.
-        if let Some(wanted) = wanted.filter(|folder| folder.len() <= 2000) {
-            request["folder"] = wanted.into();
+        if let Some(wanted) = wanted {
+            request["id"] = wanted.into();
         }
         let groups = Groups::read(&self.ask(request)?).ok_or(Failure::Answer)?;
         self.listed = groups.rows.iter().map(|group| group.id.clone()).collect();

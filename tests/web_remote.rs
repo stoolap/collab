@@ -349,21 +349,25 @@ fn a_group_that_is_gone_gives_an_error_and_a_later_open_can_succeed() {
 #[test]
 fn a_late_answer_of_the_wanted_group_is_in_the_list() {
     let home = tempfile::tempdir().unwrap();
-    for n in 0..64 {
-        serve(&group(home.path(), &format!("g{n:02}")), |_| Some(OPEN.into()));
-    }
-    let wanted = group(home.path(), "zebra");
-    serve(&wanted, |_| {
-        std::thread::sleep(Duration::from_millis(3500));
+    // A name that ends in a space, next to one that looks the same.
+    let others: Vec<_> = (0..64).map(|n| group(home.path(), &if n == 0 { "zebra".into() } else { format!("g{n:02}") })).collect();
+    let wanted = group(home.path(), "zebra ");
+    let first = std::sync::atomic::AtomicBool::new(true);
+    serve(&wanted, move |_| {
+        if !first.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(3500));
+        }
         Some(OPEN.into())
     });
     let mut remote = Remote::start(home.path());
-    let has = |list: &Value| list["groups"].as_array().unwrap().iter().any(|row| row["folder"] == json!(wanted.root));
-    let list = remote.ask(json!({ "v": 1, "do": "groups", "folder": wanted.root }));
-    assert!(has(&list) && list["more"] == 1, "{list}");
+    let id = remote.groups()["groups"][0]["id"].clone();
+    others.iter().for_each(|paths| serve(paths, |_| Some(OPEN.into())));
+    let has = |list: &Value| list["groups"].as_array().unwrap().iter().any(|row| row["id"] == id);
+    let list = remote.ask(json!({ "v": 1, "do": "groups", "id": id }));
+    assert!(has(&list) && list["groups"][0]["folder"] == json!(wanted.root) && list["more"] == 1, "{list}");
     let started = Instant::now();
     assert!(!has(&remote.groups()));
-    assert!(!has(&remote.ask(json!({ "v": 1, "do": "groups", "folder": "/not/there" }))));
+    assert!(!has(&remote.ask(json!({ "v": 1, "do": "groups", "id": "0".repeat(16) }))));
     assert!(started.elapsed() < Duration::from_secs(3), "nobody waits for a group that does not run");
 }
 

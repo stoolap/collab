@@ -11,13 +11,13 @@ use std::thread;
 
 use collab::platform::paths::collab_home;
 use collab::text::plain;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, Url, Webview};
 
 use crate::address::saved::readable;
 use crate::projects::Projects;
-use crate::ssh::{Attempt, Code, Connection, Failure, Group, Groups, Host, Hosts, Prompt};
+use crate::ssh::{Attempt, Code, Connection, Failure, Group, Groups, Host, Hosts, Prompt, is_id};
 use crate::{address, tabs, transport, unsaved};
 
 pub(crate) mod saved;
@@ -26,14 +26,37 @@ pub(crate) mod saved;
 const RECONNECT: &str = "collab-reconnect";
 const LOST_PAGE: &str = "/lost.html";
 
-/// A group's folder on a host.
+/// A group on a host.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
 pub(crate) struct Place {
     host: String,
+    /// The folder as text to show. Another group can have the same text.
     folder: String,
+    /// The host's id of the group. None in a row that an older version saved.
+    #[serde(default, deserialize_with = "id", skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
+}
+
+/// Another value than an id leaves the place without one.
+fn id<'de, D: Deserializer<'de>>(value: D) -> Result<Option<String>, D::Error> {
+    let value = serde_json::Value::deserialize(value)?;
+    Ok(value.as_str().filter(|id| is_id(id)).map(str::to_owned))
 }
 
 impl Place {
+    fn of(host: &Host, group: &Group) -> Self {
+        Self { host: host.as_str().to_owned(), folder: group.folder.clone(), id: Some(group.id.clone()) }
+    }
+
+    /// This group in the list of its host. A place without an id names one only while no other has its text.
+    fn find<'a>(&self, groups: &'a [Group]) -> Option<&'a Group> {
+        if let Some(id) = &self.id {
+            return groups.iter().find(|group| group.id == *id);
+        }
+        let mut same = groups.iter().filter(|group| group.folder == self.folder);
+        same.next().filter(|_| same.next().is_none())
+    }
+
     fn folder_name(&self) -> &str {
         self.folder.trim_end_matches('/').rsplit('/').next().filter(|name| !name.is_empty()).unwrap_or(&self.folder)
     }
@@ -54,10 +77,23 @@ impl Place {
 #[cfg(test)]
 #[test]
 fn the_ssh_title_keeps_a_folder_with_a_line_break_on_one_line() {
-    let place = Place { host: "trial".to_owned(), folder: "/tmp/a\nb\u{202e}".to_owned() };
+    let place = Place { host: "trial".to_owned(), folder: "/tmp/a\nb\u{202e}".to_owned(), id: None };
     assert_eq!(place.title(None), "a b — trial");
     assert_eq!(place.title(Some("Kite")), "Kite — trial");
     assert_eq!(place.folder_name(), "a\nb\u{202e}");
+}
+
+#[cfg(test)]
+#[test]
+fn a_place_finds_its_own_group_and_never_one_with_the_same_text() {
+    let group = |id: char, folder: &str| Group { id: id.to_string().repeat(16), folder: folder.to_owned(), web: true, connected: false, why: None };
+    let groups = [group('a', "/tmp/kite"), group('b', "/tmp/kite"), group('c', "/tmp/moss")];
+    let host = Host::parse("trial").unwrap();
+    assert_eq!(Place::of(&host, &groups[1]).find(&groups), Some(&groups[1]));
+    assert_eq!(Place::of(&host, &groups[1]).find(&groups[..1]), None);
+    let old = |folder: &str| Place { host: "trial".to_owned(), folder: folder.to_owned(), id: None };
+    assert_eq!(old("/tmp/kite").find(&groups), None, "it cannot know which one");
+    assert_eq!(old("/tmp/moss").find(&groups), Some(&groups[2]));
 }
 
 /// What the start page shows next. A question has the text of ssh, which is only data there.
@@ -111,20 +147,14 @@ pub(crate) enum Answer {
 struct Dialog {
     number: u64,
     host: Host,
-    /// The folder of the group that it is for, if the person named one.
-    folder: Option<String>,
+    /// The group that it is for, if the person named one.
+    wanted: Option<Place>,
     attempt: Arc<Attempt>,
     steps: Channel<Step>,
     questions: HashMap<u64, Prompt>,
     asked: u64,
     /// It is there while the person picks a group.
     connection: Option<(Connection, Vec<Group>)>,
-}
-
-impl Dialog {
-    fn is_for(&self, place: &Place) -> bool {
-        self.host.as_str() == place.host && self.folder.as_ref() == Some(&place.folder)
-    }
 }
 
 struct Shown {
@@ -312,19 +342,20 @@ pub(crate) fn raise(app: &AppHandle, place: &Place, start: Option<Webview>) -> b
     page.map(|page| tabs::raise_from(&page, start)).is_some()
 }
 
-/// `folder` names the group of a saved row, whose window can still be open, or with `again` the one of a lost tab.
+/// `wanted` is the group of a saved row, whose window can still be open, or with `again` the one of a lost tab.
 #[tauri::command]
-pub(crate) fn ssh_connect(window: Webview, host: String, folder: Option<String>, again: bool, attempt: u64, steps: Channel<Step>) -> Result<(), String> {
+pub(crate) fn ssh_connect(window: Webview, host: String, wanted: Option<Place>, again: bool, attempt: u64, steps: Channel<Step>) -> Result<(), String> {
     transport::recent_page(&window)?;
     let host = Host::parse(&host)?;
+    let wanted = wanted.map(|place| Place { host: host.as_str().to_owned(), ..place });
     let app = window.app_handle().clone();
     let remote = app.state::<Remote>();
     remote.cancel(None);
-    let place = folder.clone().map(|folder| Place { host: host.as_str().to_owned(), folder });
-    remote.lock().again.retain(|waiting| Some(waiting) != place.as_ref());
-    if let Some(place) = place
-        && let Some(open) = remote.window(&app, &place)
+    remote.lock().again.retain(|waiting| Some(waiting) != wanted.as_ref());
+    if let Some(place) = &wanted
+        && let Some(open) = remote.window(&app, place)
     {
+        let place = place.clone();
         // The list closes, so not inside its own command.
         tabs::later(&app, move |app| arrived(app, &open, &place, &steps));
         return Ok(());
@@ -333,7 +364,7 @@ pub(crate) fn ssh_connect(window: Webview, host: String, folder: Option<String>,
     remote.lock().dialog = Some(Dialog {
         number: attempt,
         host: host.clone(),
-        folder: folder.clone(),
+        wanted: wanted.clone(),
         attempt: process.clone(),
         steps: steps.clone(),
         questions: HashMap::new(),
@@ -342,7 +373,7 @@ pub(crate) fn ssh_connect(window: Webview, host: String, folder: Option<String>,
     });
     let ui = app.clone();
     thread::spawn(move || {
-        if let Err(text) = connect(&ui, attempt, &host, folder.as_deref(), again, &process, &steps) {
+        if let Err(text) = connect(&ui, attempt, &host, wanted.as_ref(), again, &process, &steps) {
             fail(&ui, attempt, text);
         }
     });
@@ -363,17 +394,18 @@ fn connect(
     app: &AppHandle,
     number: u64,
     host: &Host,
-    folder: Option<&str>,
+    wanted: Option<&Place>,
     again: bool,
     attempt: &Arc<Attempt>,
     steps: &Channel<Step>,
 ) -> Result<(), Option<(String, String)>> {
-    let (connection, groups) = sign_in(app, number, host, folder, attempt, steps).map_err(|failure| failure.text(host.as_str()))?;
+    let id = wanted.and_then(|place| place.id.as_deref());
+    let (connection, groups) = sign_in(app, number, host, id, attempt, steps).map_err(|failure| failure.text(host.as_str()))?;
     // After a lost connection the host can still count this app's own window.
-    let wanted = groups.rows.iter().find(|group| Some(group.folder.as_str()) == folder && group.web && (again || !group.connected));
-    if let Some(Group { id, folder, .. }) = wanted {
+    let group = wanted.and_then(|place| place.find(&groups.rows)).filter(|group| group.web && (again || !group.connected));
+    if let Some(group) = group {
         let _ = steps.send(Step::Opening);
-        return open(app, number, connection, id, Place { host: host.as_str().to_owned(), folder: folder.clone() });
+        return open(app, number, connection, &group.id, Place::of(host, group));
     }
     let rows = groups.rows.iter().map(|group| Row {
         id: group.id.clone(),
@@ -393,7 +425,7 @@ fn sign_in(
     app: &AppHandle,
     number: u64,
     host: &Host,
-    folder: Option<&str>,
+    id: Option<&str>,
     attempt: &Arc<Attempt>,
     steps: &Channel<Step>,
 ) -> Result<(Connection, Groups), Failure> {
@@ -417,7 +449,7 @@ fn sign_in(
         }
     };
     let mut connection = app.state::<Hosts>().connect(host, &ports, attempt, ask)?;
-    let groups = connection.groups(folder)?;
+    let groups = connection.groups(id)?;
     Ok((connection, groups))
 }
 
@@ -462,7 +494,7 @@ pub(crate) fn ssh_open(window: Webview, attempt: u64, id: String) -> Result<(), 
     let (host, connection, groups) = taken.flatten().ok_or("The connection ended")?;
     let group = groups.into_iter().find(|group| group.id == id).ok_or("This group is not in the list")?;
     thread::spawn(move || {
-        let place = Place { host: host.as_str().to_owned(), folder: group.folder };
+        let place = Place::of(&host, &group);
         if let Err(text) = open(&app, number, connection, &group.id, place) {
             fail(&app, number, text);
         }
@@ -605,7 +637,7 @@ fn reconnect(app: &AppHandle, place: Place) {
         }
         {
             let mut inner = remote.lock();
-            if !inner.again.contains(&place) && !inner.dialog.as_ref().is_some_and(|dialog| dialog.is_for(&place)) {
+            if !inner.again.contains(&place) && !inner.dialog.as_ref().is_some_and(|dialog| dialog.wanted.as_ref() == Some(&place)) {
                 inner.again.push_back(place);
             }
         }
