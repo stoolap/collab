@@ -11,11 +11,60 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-[IO.File]::WriteAllText((Join-Path $Dir 'runner.pid'), "$PID")
+$runner = Get-Process -Id $PID
+[IO.File]::WriteAllText((Join-Path $Dir 'runner.pid'), "$PID $($runner.StartTime.ToUniversalTime().Ticks)")
+New-Item -Type Directory -Path (Join-Path $Dir 'tmp') | Out-Null
+$env:TEMP = $env:TMP = Join-Path $Dir 'tmp'
+# The runner owns the only job handle. Windows stops all its descendants when
+# the handle closes, including grandchildren whose parents already ended.
+Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+
+public static class CollabCheckJob {
+    [StructLayout(LayoutKind.Sequential)]
+    struct Limits {
+        public long ProcessTime, JobTime;
+        public uint Flags;
+        public UIntPtr MinimumWorkingSet, MaximumWorkingSet;
+        public uint ActiveProcesses;
+        public UIntPtr Affinity;
+        public uint Priority, Scheduling;
+        public ulong ReadCount, WriteCount, OtherCount, ReadBytes, WriteBytes, OtherBytes;
+        public UIntPtr ProcessMemory, JobMemory, PeakProcessMemory, PeakJobMemory;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern IntPtr CreateJobObject(IntPtr attributes, IntPtr name);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool SetInformationJobObject(IntPtr job, int kind, ref Limits limits, uint size);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+    [DllImport("kernel32.dll")]
+    static extern IntPtr GetCurrentProcess();
+    [DllImport("kernel32.dll")]
+    static extern bool CloseHandle(IntPtr handle);
+
+    public static void Enter() {
+        IntPtr job = CreateJobObject(IntPtr.Zero, IntPtr.Zero);
+        if (job == IntPtr.Zero) throw new Win32Exception();
+        var limits = new Limits { Flags = 0x2000 }; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if (!SetInformationJobObject(job, 9, ref limits, (uint)Marshal.SizeOf(typeof(Limits))) ||
+            !AssignProcessToJobObject(job, GetCurrentProcess())) {
+            var error = new Win32Exception();
+            CloseHandle(job);
+            throw error;
+        }
+        // Keep the non-inheritable handle open until the runner exits.
+    }
+}
+'@
+[CollabCheckJob]::Enter()
 $sysroot = (& (Join-Path $env:USERPROFILE '.cargo\bin\rustc.exe') --print sysroot).Trim()
 $cargo = Join-Path $sysroot 'bin\cargo.exe'
 $logs = Join-Path $Dir 'logs'
-foreach ($name in @('home', 'appdata', 'localappdata', 'tmp', 'cargo', 'logs')) {
+foreach ($name in @('home', 'appdata', 'localappdata', 'cargo', 'logs')) {
     New-Item -Type Directory -Path (Join-Path $Dir $name) | Out-Null
 }
 $vendor = Join-Path $Dir 'vendor'
@@ -31,7 +80,6 @@ $env:Path = (Join-Path $sysroot 'bin') + ';' + $env:Path + ';' + (Join-Path $env
 $env:HOME = $env:USERPROFILE = Join-Path $Dir 'home'
 $env:APPDATA = Join-Path $Dir 'appdata'
 $env:LOCALAPPDATA = Join-Path $Dir 'localappdata'
-$env:TEMP = $env:TMP = Join-Path $Dir 'tmp'
 $env:CARGO_HOME = Join-Path $Dir 'cargo'
 $env:CARGO_TARGET_DIR = Join-Path $Dir 'target'
 $env:CARGO_NET_OFFLINE = 'true'
@@ -61,8 +109,6 @@ function Invoke-Stage([string] $Name, [int] $Limit, [string] $Arguments, [string
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $process = Start-Process -FilePath $Program -ArgumentList $Arguments -WorkingDirectory $src -NoNewWindow -PassThru `
         -RedirectStandardOutput "$log.out" -RedirectStandardError "$log.err"
-    $stagePid = Join-Path $Dir 'stage.pid'
-    [IO.File]::WriteAllText($stagePid, "$($process.Id)")
     try {
         # Windows PowerShell needs an open handle to read the exit code after waiting.
         $null = $process.Handle
@@ -90,7 +136,7 @@ function Invoke-Stage([string] $Name, [int] $Limit, [string] $Arguments, [string
             $text = $utf8.GetString($out) + $utf8.GetString($err)
         }
         [IO.File]::WriteAllText($log, $text)
-        Remove-Item -LiteralPath "$log.out", "$log.err", $stagePid
+        Remove-Item -LiteralPath "$log.out", "$log.err"
         $code = if ($hit) { 124 } elseif ($null -eq $process.ExitCode) { 125 } else { $process.ExitCode }
         $seconds = [int]$clock.Elapsed.TotalSeconds
         Write-Output "<<< $Name exit $code ${seconds}s"
@@ -100,7 +146,20 @@ function Invoke-Stage([string] $Name, [int] $Limit, [string] $Arguments, [string
     }
 }
 
-if ($Desktop) {
+$filterFile = Join-Path $Dir 'filter'
+$nextest = "nextest run --config-file `"$nextestConfig`" --locked --no-fail-fast --color never --status-level pass --final-status-level none"
+if (Test-Path -LiteralPath $filterFile) {
+    # Start-Process takes a Windows command line, not an argv array. Escape
+    # backslashes before quotes (including the final quote) by CRT rules.
+    $filter = [IO.File]::ReadAllText($filterFile)
+    $quoted = '"' + (($filter -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"'
+    $stage = 'test'
+    if ($Desktop) {
+        $stage = 'desktop'
+        $src = Join-Path $src 'desktop'
+    }
+    Invoke-Stage $stage $BuildLimit "$nextest -E $quoted"
+} elseif ($Desktop) {
     # The Web dependencies come from npm. Their cache is in Git's /tmp, which is $env:TEMP: it goes with $Dir.
     $env:COLLAB_WEB_DEPS_CACHED_ONLY = '0'
     # bin\bash.exe adds Git's own tools to PATH, as the shell of a CI step does.
@@ -109,6 +168,5 @@ if ($Desktop) {
 } else {
     Invoke-Stage 'fmt' $FmtLimit 'fmt --check'
     Invoke-Stage 'clippy' $BuildLimit 'clippy --locked -q --all-targets -- -D warnings'
-    Invoke-Stage 'test' $BuildLimit "nextest run --config-file `"$nextestConfig`" --locked --no-fail-fast --color never --status-level pass --final-status-level none"
+    Invoke-Stage 'test' $BuildLimit $nextest
 }
-Remove-Item -LiteralPath (Join-Path $Dir 'runner.pid')

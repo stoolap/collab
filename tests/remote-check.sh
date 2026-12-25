@@ -2,10 +2,11 @@
 # Check a commit on a Mac or Windows machine over SSH: cargo fmt, clippy and
 # nextest in one temporary directory there, each stage with a time limit.
 #
-#   tests/remote-check.sh mac|win SHA [--desktop] [--limit SECONDS]
+#   tests/remote-check.sh mac|win SHA [--desktop] [--limit SECONDS] [--only FILTER]
 #   tests/remote-check.sh --summarize DIR
 #
 # --desktop runs desktop/check.sh there instead, as the one stage "desktop".
+# --only runs nextest with the given filterset, without fmt or clippy.
 # --limit bounds clippy and nextest each (default 1500 s), or the desktop
 # stage; fmt has 120 s.
 # The first output line of the summary is "SHA · machine · stage · result ·
@@ -76,6 +77,9 @@ stage_results() {
     worst=passed
     : >"$d/details"
     [ ! -e "$d/logs/desktop.log" ] || stages=desktop
+    if [ -f "$d/selected-stage" ]; then
+        read -r stages <"$d/selected-stage"
+    fi
     for name in $stages; do
         line=$(grep "^$name " "$d/logs/stages" 2>/dev/null || true)
         if [ -z "$line" ]; then
@@ -117,7 +121,7 @@ exit_status() {
 }
 
 usage() {
-    echo 'usage: tests/remote-check.sh mac|win SHA [--desktop] [--limit SECONDS]' >&2
+    echo 'usage: tests/remote-check.sh mac|win SHA [--desktop] [--limit SECONDS] [--only FILTER]' >&2
     echo '       tests/remote-check.sh --summarize DIR' >&2
     exit 2
 }
@@ -138,10 +142,16 @@ if [ "${1:-}" = --desktop ]; then
     shift
 fi
 limit=1500
-if [ $# -ne 0 ]; then
-    [ $# -eq 2 ] && [ "$1" = --limit ] && [[ $2 =~ ^[1-9][0-9]*$ ]] || usage
-    limit=$2
-fi
+filter=''
+while [ $# -ne 0 ]; do
+    [ $# -ge 2 ] || usage
+    case $1 in
+        --limit) [[ $2 =~ ^[1-9][0-9]*$ ]] || usage; limit=$2 ;;
+        --only) [[ -n $2 && $2 != *[$'\r\n']* ]] || usage; filter=$2 ;;
+        *) usage ;;
+    esac
+    shift 2
+done
 here=$(cd "$(dirname "$0")" && pwd)
 sha=$(git rev-parse --verify "$commit^{commit}")
 short=${sha:0:8}
@@ -158,6 +168,10 @@ done
 out=$(mktemp -d "$base/remote-check-$host-$short.XXXXXX")
 stage_dir=$out/stage.$$
 mkdir "$stage_dir"
+if [ -n "$filter" ]; then
+    printf '%s' "$filter" >"$stage_dir/filter"
+    if "$desktop"; then echo desktop; else echo test; fi >"$out/selected-stage"
+fi
 remote=''
 cleaned='none'
 ssh_opts=(-T -o LogLevel=ERROR -o BatchMode=yes -o ConnectTimeout=8 -o ServerAliveInterval=30 -o ServerAliveCountMax=4)
@@ -172,33 +186,41 @@ on_host() {
     fi
 }
 
-# Stop what this run still has running (the runner, the stage's process tree
-# and any program started from the remote directory, each by its pid),
-# remove the directory, then check that none of it is left.
+# Stop this run (its job on Windows, its process group on macOS), remove
+# the directory and report anything that is left.
 remove_remote() {
     [ -n "$remote" ] || return 0
     local r
     if [ "$host" = win ]; then
         r=$(on_host "\$ErrorActionPreference = 'Stop'
 \$dir = '$remote'
-\$owned = { @(Get-CimInstance Win32_Process | Where-Object { \$_.ExecutablePath -and \$_.ExecutablePath.StartsWith(\$dir + '\') }) }
-function Read-Pid(\$name, \$program) {
-    \$file = Join-Path \$dir \$name
-    if (-not (Test-Path -LiteralPath \$file)) { return }
-    \$p = Get-Process -Id ([int](Get-Content -LiteralPath \$file)) -ErrorAction SilentlyContinue
-    if (\$p -and \$p.ProcessName -eq \$program) { \$p.Id }
+\$file = Join-Path \$dir 'runner.pid'
+if ((Test-Path -LiteralPath \$file) -and ([IO.File]::ReadAllText(\$file) -match '^([0-9]+) ([0-9]+)$')) {
+    \$p = Get-Process -Id ([int]\$Matches[1]) -ErrorAction SilentlyContinue
+    \$started = [long]\$Matches[2]
+    if (\$p -and \$p.ProcessName -eq 'powershell') {
+        try {
+            # Keep the handle open from the identity check through the kill.
+            \$null = \$p.Handle
+            if (\$p.StartTime.ToUniversalTime().Ticks -eq \$started -and -not \$p.HasExited) {
+                \$p.Kill()
+                \$null = \$p.WaitForExit(10000)
+            }
+        } catch {
+            if (-not \$p.HasExited) { throw }
+        } finally { \$p.Dispose() }
+    }
 }
-\$runner = Read-Pid 'runner.pid' 'powershell'
-if (\$runner) { Stop-Process -Id \$runner -Force -ErrorAction SilentlyContinue }
-\$stage = Read-Pid 'stage.pid' '$("$desktop" && echo bash || echo cargo)'
-if (\$stage) { & \"\$env:SystemRoot\System32\taskkill.exe\" /PID \$stage /T /F *> \$null }
-& \$owned | ForEach-Object { Stop-Process -Id \$_.ProcessId -Force -ErrorAction SilentlyContinue }
 Start-Sleep -Seconds 1
 # Remove-Item stops at a path that is too long for it.
-cmd.exe /d /c rmdir /s /q \$dir
-\$left = (& \$owned).Count
-if (Test-Path -LiteralPath \$dir) { 'left: directory ' + \$dir }
-elseif (\$left) { 'left: ' + \$left + ' processes' }
+\$ErrorActionPreference = 'Continue'
+if (Test-Path -LiteralPath \$dir) { cmd.exe /d /c rmdir /s /q \$dir }
+\$left = @(Get-Process cargo, rustc, cargo-nextest, clippy-driver -ErrorAction SilentlyContinue |
+    ForEach-Object { \$_.ProcessName + ':' + \$_.Id })
+\$remaining = @()
+if (Test-Path -LiteralPath \$dir) { \$remaining += 'directory ' + \$dir }
+if (\$left.Count) { \$remaining += 'unverified processes ' + (\$left -join ', ') }
+if (\$remaining.Count) { 'left: ' + (\$remaining -join '; ') }
 else { 'removed' }" | tr -d '\r') || r='left: unknown, ssh failed'
     else
         r=$(on_host "dir=$(printf '%q' "$remote")
@@ -221,6 +243,7 @@ else echo removed; fi") || r='left: unknown, ssh failed'
 finish_early() {
     local rc=$?
     remove_remote
+    case $cleaned in left:*) echo "$cleaned" >&2 ;; esac
     rm -rf -- "$stage_dir"
     exit "$rc"
 }
@@ -237,7 +260,9 @@ report() {
         result=incomplete
     fi
     {
-        echo "$short · $host · $stage · $result · ${SECONDS}s · $cleaned"
+        printf '%s · %s · %s · %s · %ss · %s' "$short" "$host" "$stage" "$result" "$SECONDS" "$cleaned"
+        if [ -n "$filter" ]; then printf ' · filter: %s' "$filter"; fi
+        printf '\n'
         cat "$out/details" 2>/dev/null || true
         echo "log: $out"
     } | tee "$out/summary"
@@ -290,7 +315,7 @@ case $lock in
 esac
 echo "$short on $host in $remote"
 
-if ! tar -czf - -C "$stage_dir" src vendor run.sh run.ps1 | ssh "${ssh_opts[@]}" "$host" "tar -xzf - -C \"$remote\""; then
+if ! tar -czf - -C "$stage_dir" . | ssh "${ssh_opts[@]}" "$host" "tar -xzf - -C \"$remote\""; then
     echo 'copy: the bundle did not reach the machine' >"$out/details"
     report copy incomplete
 fi
@@ -305,4 +330,5 @@ fi
 ssh "${ssh_opts[@]}" "$host" "tar -cf - -C \"$remote\" logs" | tar -xf - -C "$out" 2>/dev/null || true
 
 stage_results "$out"
-report "${first:-test}" "$worst"
+if [ -f "$out/selected-stage" ]; then read -r selected <"$out/selected-stage"; else selected=test; fi
+report "${first:-$selected}" "$worst"

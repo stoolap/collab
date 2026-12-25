@@ -65,6 +65,9 @@ fn hangs() {
 }
 EOF
 cargo generate-lockfile -q --offline
+mkdir -p desktop/src
+cp Cargo.toml Cargo.lock desktop/
+cp src/lib.rs desktop/src/lib.rs
 git add -A
 git commit -qm fixture
 
@@ -121,6 +124,19 @@ for kept in "$live" "$other" "$notes" "$linked"; do
 done
 rm -r "${live%/*}" "${notes%/*}" "$tmp/linked" "$tmp/out/remote-check-mac-00000000.link00"
 test -z "$(bundles)" || fail 'the bundle of a passing run'
+
+filter='test(=passes) | test(/does "not" exist/)'
+for stage in test desktop; do
+    flags=()
+    if [ "$stage" = desktop ]; then flags=(--desktop); fi
+    run fail+hang ${flags[@]+"${flags[@]}"} --only "$filter"
+    test "$status" = 0 || fail "filtered $stage did not pass"
+    summary | head -1 | grep -F " · $stage · passed · " | grep -Fq " · removed · filter: $filter" || fail 'the filtered summary'
+    test "$(wc -l <"$(log_dir)/logs/stages" | tr -d ' ')" = 1 || fail 'more than one stage ran'
+    grep -Eq 'PASS .*fx passes$' "$(log_dir)/logs/$stage.log" || fail 'the selected test did not run'
+    "$checker" --summarize "$(log_dir)" | grep -q "^$stage: passed in " || fail 'a filtered summary cannot be read back'
+    remote_gone
+done
 
 run fail+hang --limit 25
 test $status = 1 || fail 'a failure and a hang'
