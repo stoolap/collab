@@ -199,8 +199,8 @@ pub(crate) enum Ev {
     /// The Claude Code sessions of the project's folder, read for the
     /// `App::session_pick` that has this stop flag.
     Sessions(Arc<AtomicBool>, io::Result<claude_sessions::Read>),
-    /// What gh read of the CI run a background shell waits on: the shell's
-    /// ref, its gh arguments and `ci::answer`, None when gh failed.
+    /// What gh read of the CI run a member's shell waits on: the row's ref,
+    /// its gh arguments and `ci::answer`, None when gh failed.
     Run(String, Vec<String>, Option<(Vec<ci::Job>, bool)>),
     /// The members' long runs changed, or the time came to look at them:
     /// then true (`App::update_runs`).

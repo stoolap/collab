@@ -145,6 +145,7 @@ fn background_progress_keeps_the_literal_ci_run_poll_even_without_log_counts() {
     use crate::runtime::member::AgentEvent;
     let mut app = app();
     app.tx = None; // Observe the registered watch without starting gh.
+    app.live_runs.reported = false; // as on Windows
     app.agent_event(0, AgentEvent::Jobs(vec![("ci".into(), "Watch CI".into())]));
     start_background_job(&mut app, "ci", "gh run watch 123 > /dev/null", std::path::Path::new("/nonexistent/ci.output"));
     assert_eq!(app.watched.get("alice/ci"), Some(&None));
@@ -371,6 +372,7 @@ fn a_shell_waiting_on_a_ci_run_shows_its_jobs() {
     use crate::app::ci::{Job as CiJob, State};
     use crate::runtime::member::AgentEvent;
     let mut app = app();
+    app.live_runs.reported = false; // as on Windows
     app.entry("robin", None, Kind::Mine, "hi".into(), String::new());
     let tray = |app: &App| {
         let view = app.view();
@@ -385,7 +387,7 @@ fn a_shell_waiting_on_a_ci_run_shows_its_jobs() {
     assert!(app.watched.contains_key("alice/b1"));
     let job = |name: &str, state, why: &str| CiJob { name: name.into(), state, took: String::new(), link: String::new(), why: why.into() };
     let jobs = vec![job("build (linux)", State::Pass, ""), job("build (macos)", State::Running, ""), job("test", State::Fail, "Run cargo test")];
-    let args = vec!["run".to_owned(), "view".to_owned(), "5".to_owned(), "-R".to_owned(), "o/r".to_owned()];
+    let args: Vec<String> = ["run", "view", "5", "--json", "status,jobs", "-R", "o/r"].map(str::to_owned).into();
     app.handle(super::super::super::Ev::Run("alice/b1".into(), args.clone(), Some((jobs, false))));
     let t = tray(&app);
     let card = t["c"].as_array().unwrap().iter().find(|c| c["p"]["item"] == "job").expect("the job card");
@@ -399,30 +401,10 @@ fn a_shell_waiting_on_a_ci_run_shows_its_jobs() {
     for want in ["build (linux)", "build (macos)", "Run cargo test"] {
         assert!(p.contains(want), "{want} missing: {p}");
     }
-    // the shell ended: the next read forgets the run
+    // the shell ended: the run is forgotten, also by an answer that comes late
     app.agent_event(0, AgentEvent::Jobs(Vec::new()));
     app.handle(super::super::super::Ev::Run("alice/b1".into(), args, None));
     assert!(!app.watched.contains_key("alice/b1"));
-}
-
-/// A collab that a member starts can find the member's `gh` first, which
-/// tells the group around it of a run: its own query is marked.
-#[cfg(unix)]
-#[test]
-fn collab_s_own_ci_query_is_no_run_of_a_member() {
-    use std::os::unix::fs::PermissionsExt;
-    let dir = tempfile::tempdir().unwrap();
-    let gh = dir.path().join("gh");
-    std::fs::write(&gh, "#!/bin/sh\necho '{\"jobs\":[{\"name\":\"inside '$COLLAB_RUN_INSIDE'\",\"status\":\"queued\"}]}'\n").unwrap();
-    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let mut app = app();
-    app.paths.root = dir.path().to_owned();
-    let (tx, rx) = std::sync::mpsc::channel();
-    app.tx = Some(tx);
-    app.live_runs.gh = gh.into();
-    app.read_run("alice/b1".into(), Vec::new(), std::time::Duration::ZERO, None);
-    let super::super::super::Ev::Run(_, _, Some((jobs, _))) = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap() else { panic!("no jobs") };
-    assert_eq!(jobs[0].name, "inside 1");
 }
 
 #[test]

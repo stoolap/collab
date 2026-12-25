@@ -7,12 +7,14 @@
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use super::{App, Ev, RUN_EVERY, ci, tsp::job_ref};
 use crate::nextest;
 use crate::runtime::member::Job;
-use crate::runtime::runs::{Ci, Progress, Run};
+use crate::runtime::runs::{Ci, Progress, Run, WATCHED};
 
 /// A run that ends sooner opens no row.
 const SHOWN_AFTER: Duration = Duration::from_secs(3);
@@ -28,12 +30,14 @@ pub(crate) struct LiveRuns {
     views: HashMap<String, View>,
     /// A timer will send `Ev::Runs(true)`.
     timed: bool,
+    /// Members' shells report their runs, with the folder of each.
+    pub(crate) reported: bool,
     pub(crate) gh: OsString,
 }
 
 impl Default for LiveRuns {
     fn default() -> Self {
-        Self { views: HashMap::new(), timed: false, gh: "gh".into() }
+        Self { views: HashMap::new(), timed: false, reported: WATCHED, gh: "gh".into() }
     }
 }
 
@@ -48,9 +52,16 @@ impl LiveRuns {
 struct View {
     tests: Option<nextest::Progress>,
     query: Option<Query>,
-    /// Its CI jobs in `App::watched` come from `query`, not from the
-    /// command of a background job.
-    owns_jobs: bool,
+}
+
+/// Its end stops the gh that reads for the query.
+#[derive(Default)]
+struct Left(Arc<AtomicBool>);
+
+impl Drop for Left {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
 }
 
 struct Query {
@@ -61,12 +72,14 @@ struct Query {
     folder: Option<PathBuf>,
     /// When gh reads it next; none while gh reads it.
     due: Option<Instant>,
+    left: Left,
 }
 
 impl Query {
-    fn of(run: &Run, ci: Ci, now: Instant) -> Self {
-        let args = ci::query(ci.pull_request, &ci.number.to_string(), run.report.repo.as_deref());
-        Self { member: run.report.member.clone(), ci, args, folder: run.folder.clone(), due: Some(now) }
+    fn new(member: &str, ci: Ci, repo: Option<&str>, folder: Option<PathBuf>) -> Self {
+        let args = ci::query(&ci, repo);
+        // the look that follows is at this time or later
+        Self { member: member.to_owned(), ci, args, folder, due: Some(Instant::now()), left: Left::default() }
     }
 }
 
@@ -135,11 +148,9 @@ impl App {
             view.tests = tests;
             match run.ci().filter(|_| !run.over) {
                 Some(ci) if view.query.as_ref().is_some_and(|query| query.ci == ci) => {}
-                // the job's command names the run: `read_run` goes on with it
-                Some(_) if !view.owns_jobs && self.watched.contains_key(&key) => {}
                 Some(ci) => {
                     self.watched.insert(key.clone(), None);
-                    (view.query, view.owns_jobs) = (Some(Query::of(run, ci, now)), true);
+                    view.query = Some(Query::new(&run.report.member, ci, run.report.repo.as_deref(), run.folder.clone()));
                 }
                 None => view.query = None,
             }
@@ -148,9 +159,9 @@ impl App {
         // a job keeps what its runs showed last until it ends
         for (key, mut view) in before {
             if self.agents.iter().any(|a| !a.removed && a.jobs.iter().any(|job| job_ref(a, job) == key)) {
-                view.query = None;
+                view.query = view.query.filter(|_| !self.live_runs.reported);
                 self.live_runs.views.insert(key, view);
-            } else if view.owns_jobs {
+            } else {
                 self.watched.remove(&key);
             }
         }
@@ -162,14 +173,14 @@ impl App {
             match query.due {
                 Some(at) if at <= now => {
                     query.due = None;
-                    due.push((key.clone(), query.args.clone(), query.folder.clone()));
+                    due.push((key.clone(), query.args.clone(), query.folder.clone(), query.left.0.clone()));
                 }
                 Some(at) => sooner(&mut next, at),
                 None => {}
             }
         }
-        for (key, args, folder) in due {
-            self.read_run(key, args, Duration::ZERO, folder);
+        for (key, args, folder, left) in due {
+            self.read_run(key, args, folder, left);
         }
         if let (Some(next), Some(tx), false) = (next, &self.tx, self.live_runs.timed) {
             let delay = next.saturating_duration_since(now);
@@ -184,21 +195,49 @@ impl App {
         self.update_runs()
     }
 
-    /// Takes what gh read for the row `key`; false when the query is not one
-    /// of a run.
-    pub(super) fn run_answer(&mut self, key: &str, args: &[String], answer: &mut Option<(Vec<ci::Job>, bool)>) -> bool {
-        let Some(view) = self.live_runs.views.get_mut(key).filter(|view| view.owns_jobs) else { return false };
-        // of a run that the row has left
-        let Some(query) = view.query.as_mut().filter(|query| query.args == args) else { return true };
-        query.due = Some(Instant::now() + RUN_EVERY);
-        if let Some((jobs, ended)) = answer.take() {
-            self.watched.insert(key.to_owned(), Some(jobs));
-            if ended {
-                self.hub.runs.end_ci(&query.member, &query.ci);
-            }
-            self.update_runs();
+    /// Reads the CI run that the command of the background job `key` names,
+    /// where no run is reported: only the project's folder is known there.
+    pub(super) fn watch_command(&mut self, key: &str, member: &str, command: &str) {
+        if self.live_runs.reported || self.live_runs.views.contains_key(key) {
+            return;
         }
-        true
+        let Some((ci, repo)) = ci::watched(command) else { return };
+        self.watched.insert(key.to_owned(), None);
+        let query = Some(Query::new(member, ci, repo.as_deref(), None));
+        self.live_runs.views.insert(key.to_owned(), View { query, ..View::default() });
+    }
+
+    /// Has gh read what `args` name for the row `key`, until `left`.
+    fn read_run(&self, key: String, args: Vec<String>, folder: Option<PathBuf>, left: Arc<AtomicBool>) {
+        let Some(tx) = self.tx.clone() else { return };
+        let folder = folder.unwrap_or_else(|| self.paths.root.clone());
+        let gh = self.live_runs.gh.clone();
+        let _ = self.event_workers.spawn("run", move |stop| {
+            let mut cmd = std::process::Command::new(gh);
+            // A collab that a member starts has the PATH of the member's
+            // shell: its query is no run of that member.
+            cmd.args(&args).current_dir(folder).env(crate::runtime::runs::INSIDE, "1");
+            let cancelled = || stop.load(Ordering::Acquire) || left.load(Ordering::Acquire);
+            let out = crate::harness::provider::external_output_until(&mut cmd, cancelled, super::refs::READ_LIMIT);
+            let answer = out.ok().and_then(|o| String::from_utf8(o).ok()).and_then(|o| ci::answer(&o));
+            if !cancelled() {
+                let _ = tx.send(Ev::Run(key, args, answer));
+            }
+        });
+    }
+
+    /// Takes what gh read for the row `key`, unless the row has left the run.
+    pub(super) fn run_answer(&mut self, key: String, args: &[String], answer: Option<(Vec<ci::Job>, bool)>) {
+        let Some(view) = self.live_runs.views.get_mut(&key) else { return };
+        let Some(query) = view.query.as_mut().filter(|query| query.args == args) else { return };
+        query.due = Some(Instant::now() + RUN_EVERY);
+        let Some((jobs, ended)) = answer else { return };
+        if ended {
+            self.hub.runs.end_ci(&query.member, &query.ci);
+            view.query = None;
+        }
+        self.watched.insert(key, Some(jobs));
+        self.update_runs();
     }
 
     pub(crate) fn run_tests(&self, key: &str) -> Option<nextest::Progress> {

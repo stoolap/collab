@@ -39,6 +39,8 @@ const SOCKET_LINK: &str = ".socket";
 const LINE_BYTES: u64 = 1024;
 /// The most runs kept at once.
 const KEPT: usize = 64;
+/// Whether members' shells report their runs on this system.
+pub const WATCHED: bool = cfg!(unix);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum What {
@@ -159,6 +161,12 @@ pub struct Ci {
     place: Option<(Option<String>, Option<PathBuf>)>,
 }
 
+impl Ci {
+    pub fn new(pull_request: bool, number: u64, repo: Option<String>, folder: Option<PathBuf>) -> Self {
+        Self { pull_request, number, place: pull_request.then_some((repo, folder)) }
+    }
+}
+
 impl Run {
     /// The run that process `peer` reports; none for a CI run whose shell
     /// has ended or whose place collab cannot tell.
@@ -181,9 +189,8 @@ impl Run {
     }
 
     pub fn ci(&self) -> Option<Ci> {
-        let pull_request = self.report.run == What::GhPrChecks;
         let number = self.report.number.filter(|_| self.report.run.is_ci())?;
-        Some(Ci { pull_request, number, place: pull_request.then(|| (self.report.repo.clone(), self.folder.clone())) })
+        Some(Ci::new(self.report.run == What::GhPrChecks, number, self.report.repo.clone(), self.folder.clone()))
     }
 
     /// The tool, its subcommand and the fields that `Report` checks.
@@ -359,7 +366,7 @@ pub(crate) fn install(paths: &Paths, collab: &Path) -> io::Result<()> {
 /// trial must not pass on the socket and the mark of the group around it.
 /// An empty value is as none.
 pub(crate) fn vars(data: &Path, vars: &[(String, String)]) -> Vec<(String, String)> {
-    if cfg!(windows) {
+    if !WATCHED {
         return Vec::new();
     }
     let dir = data.join(DIR);

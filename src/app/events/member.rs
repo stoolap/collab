@@ -307,16 +307,14 @@ impl App {
             let command = entry.and_then(|e| e.text.strip_prefix("Bash ")).map(|heading| input.as_ref().and_then(|v| v["command"].as_str()).unwrap_or(heading));
             let (runner, source) = command.map_or((false, None), |command| job_output::classify(command, path));
             j.show_progress = runner;
-            let gh = command.and_then(ci::watched);
+            let command = command.filter(|_| !self.live_runs.reported).map(str::to_owned);
             let now = std::time::SystemTime::now();
             let since = now.checked_sub(entry.map_or(begun, |e| e.since).elapsed()).unwrap_or(now);
             if let Some(source) = source.or_else(|| path.is_absolute().then(|| job_output::Source::plain(path.to_owned()))) {
                 self.watch_job_output(r.clone(), begun, since, source);
             }
-            // Preserve the established read-only poll for a literal CI run.
-            if let Some(args) = gh.filter(|_| !self.watched.contains_key(&r)) {
-                self.watched.insert(r.clone(), None);
-                self.read_run(r, args, Duration::ZERO, None);
+            if let Some(command) = command {
+                self.watch_command(&r, &name, &command);
             }
             // a run of it can have a row of its own from before it moved
             self.update_runs();

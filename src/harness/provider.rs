@@ -91,9 +91,13 @@ fn antigravity_models(bytes: &[u8], prefix: &str) -> io::Result<Vec<String>> {
 /// Read bounded stdout without waiting on the pipe on the calling thread.
 /// Stop also ends the process group when a descendant holds stdout open.
 pub fn external_output(cmd: &mut Command, stop: &AtomicBool, limit: Duration) -> io::Result<Vec<u8>> {
+    external_output_until(cmd, || stop.load(Ordering::Acquire), limit)
+}
+
+/// `external_output` with a stop of the caller's own.
+pub fn external_output_until(cmd: &mut Command, cancelled: impl Fn() -> bool, limit: Duration) -> io::Result<Vec<u8>> {
     use crate::platform::{capture::Capture, proc};
     const MAX: usize = 256 * 1024;
-    let cancelled = || stop.load(Ordering::Acquire);
     if cancelled() {
         return Err(io::Error::from(io::ErrorKind::Interrupted));
     }

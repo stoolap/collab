@@ -645,24 +645,6 @@ impl App {
         out
     }
 
-    /// Has gh read the CI run `args` name after `after`, for the background
-    /// shell or the run `r` that waits on it; in the project's folder when
-    /// `folder` is none.
-    pub(super) fn read_run(&self, r: String, args: Vec<String>, after: Duration, folder: Option<std::path::PathBuf>) {
-        let Some(tx) = self.tx.clone() else { return };
-        let folder = folder.unwrap_or_else(|| self.paths.root.clone());
-        let gh = self.live_runs.gh.clone();
-        let _ = self.event_workers.after("run", after, move |stop| {
-            let mut cmd = std::process::Command::new(gh);
-            // A collab that a member starts has the PATH of the member's
-            // shell: its query is no run of that member.
-            cmd.args(&args).current_dir(folder).env(crate::runtime::runs::INSIDE, "1");
-            let out = crate::harness::provider::external_output(&mut cmd, &stop, refs::READ_LIMIT);
-            let answer = out.ok().and_then(|o| String::from_utf8(o).ok()).and_then(|o| ci::answer(&o));
-            let _ = tx.send(Ev::Run(r, args, answer));
-        });
-    }
-
     /// What `#word` offers: the board's tasks, the repository's pull
     /// requests and issues, the recent messages. The first `#` starts gh's
     /// read in the background; its list joins once read.

@@ -271,7 +271,7 @@ fn a_run_of_a_background_job_shows_on_the_job_s_row_only() {
     assert!(rows.len() == 1 && rows[0].contains("Job b1 @alice") && rows[0].contains("2/8"), "{rows:?}");
     assert!(app.agents[0].runs.is_empty());
 
-    // Its command names the run too: its query stays the only one.
+    // Its command names the run too: only the report opens a query.
     let out = dir.path().join("b2.output");
     let ci = Call::new(&out);
     app.agent_event(0, list(&["b1", "b2"]));
@@ -281,16 +281,19 @@ fn a_run_of_a_background_job_shows_on_the_job_s_row_only() {
         r#"until [ "$(gh run view 5 --json status -q .status)" = completed ]; do sleep 30; done"#,
         format!("Command running in background with ID: b2. Output is being written to: {}.", out.display()),
     );
+    assert_eq!(app.live_runs.queries(), 0);
     runs.keep(ci.run(What::GhRunView, Some(5), 4)).unwrap();
     app.handle_drawn(Ev::Runs(false));
-    assert_eq!(app.live_runs.queries(), 0);
+    assert_eq!(app.live_runs.queries(), 1);
     // A call of the member for the same run opens no second row.
     let single = Call::new(&dir.path().join("single"));
     runs.keep(single.run(What::GhRunView, Some(5), 4)).unwrap();
     app.handle_drawn(Ev::Runs(false));
-    assert_eq!((dock(&app).len(), app.live_runs.queries()), (2, 0));
+    assert_eq!((dock(&app).len(), app.live_runs.queries()), (2, 1));
 
     drop((call, ci, single));
+    app.agent_event(0, list(&[]));
+    assert_eq!((app.live_runs.queries(), app.watched.len()), (0, 0));
 
     // A native member's job is known by the session of its command.
     let native = Call::new(&dir.path().join("native"));
@@ -304,6 +307,71 @@ fn a_run_of_a_background_job_shows_on_the_job_s_row_only() {
     drop(native);
     app.agent_event(0, AgentEvent::NativeJobs(Vec::new()));
     assert_eq!((app.live_runs.queries(), app.watched.get("alice/n1")), (0, None));
+}
+
+/// The command names the pull request, but its folder is another project's:
+/// the one query is that of the report, and a run that has ended is not read
+/// again.
+#[test]
+fn a_background_job_s_pull_request_is_read_once_in_the_folder_of_the_call() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app();
+    app.live_runs.gh = fake_gh(dir.path(), r#"[{"name":"Lint","bucket":"pass","link":""}]"#).into();
+    let (tx, rx) = mpsc::channel();
+    app.tx = Some(tx);
+    let other = dir.path().join("other");
+    std::fs::create_dir(&other).unwrap();
+    let out = other.join("b1.output");
+    let call = Call::new(&out);
+    app.agent_event(0, AgentEvent::Jobs(vec![("b1".into(), "Wait for the checks".into())]));
+    let input = serde_json::json!({"command": "cd other && gh pr checks 7 --watch", "run_in_background": true});
+    app.agent_event(0, AgentEvent::ToolUse { id: "x".into(), name: "Bash".into(), input });
+    let text = format!("Command running in background with ID: b1. Output is being written to: {}.", out.display());
+    app.agent_event(0, AgentEvent::ToolResult { id: "x".into(), is_error: false, text });
+    app.hub.runs.keep(call.run(What::GhPrChecks, Some(7), 0)).unwrap();
+    app.handle_drawn(Ev::Runs(false));
+    until(&mut app, &rx, "the checks are read", |app| app.job_ci("alice/b1").is_some());
+    // The answer says that the checks have ended: later calls ask nothing.
+    app.hub.runs.keep(call.run(What::GhPrChecks, Some(7), 0)).unwrap();
+    app.handle_drawn(Ev::Runs(false));
+    assert_eq!(app.live_runs.queries(), 0);
+    while let Ok(ev) = rx.recv_timeout(Duration::from_millis(1200)) {
+        app.handle_drawn(ev);
+    }
+    let folder = other.canonicalize().unwrap();
+    assert_eq!(calls(dir.path()), [format!("1 {} pr checks 7 --json name,bucket,link,startedAt,completedAt", folder.display())]);
+    assert!(app.job_ci("alice/b1").is_some(), "the job keeps the last answer");
+}
+
+#[test]
+fn a_gh_that_does_not_answer_ends_with_the_call_that_asked() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let gh = dir.path().join("gh");
+    std::fs::write(&gh, format!("#!/bin/sh\necho $$ >> '{}/calls'\nexec sleep 60\n", dir.path().display())).unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut app = app();
+    app.live_runs.gh = gh.into();
+    let (tx, rx) = mpsc::channel();
+    app.tx = Some(tx);
+    let call = Call::new(&dir.path().join("loop"));
+    app.hub.runs.keep(call.run(What::GhRunView, Some(5), 4)).unwrap();
+    app.handle_drawn(Ev::Runs(false));
+    until(&mut app, &rx, "gh has started", |_| !calls(dir.path()).is_empty());
+    let pid = calls(dir.path())[0].parse().unwrap();
+    assert!(dock(&app).len() == 1 && proc::started_at(pid).is_some());
+
+    drop(call);
+    let start = Instant::now();
+    until(&mut app, &rx, "the row is gone", |app| dock(app).is_empty());
+    while proc::started_at(pid).is_some() {
+        assert!(start.elapsed() < Duration::from_secs(3), "gh still runs");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    while let Ok(ev) = rx.recv_timeout(Duration::from_millis(1500)) {
+        app.handle_drawn(ev);
+    }
+    assert_eq!((app.live_runs.queries(), calls(dir.path()).len()), (0, 1));
 }
 
 /// The secret is in the call's arguments and in its output, and has the form

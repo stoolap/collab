@@ -16,6 +16,8 @@
 //! or `--json jobs`) or `gh run watch`. The screen shows each job's state
 //! above the output itself.
 
+use crate::runtime::runs::Ci;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum State {
     Pass,
@@ -179,27 +181,31 @@ fn took(s: i64) -> String {
     }
 }
 
-/// The gh arguments that read the run `command` waits on, for a shell a
-/// member leaves in the background, which often writes nothing until the
-/// run ends: `gh run view|watch ID` or `gh pr checks N`, with that call's
-/// own -R.
-pub(super) fn watched(command: &str) -> Option<Vec<String>> {
+/// The run `command` waits on and its repository, for a shell a member
+/// leaves in the background, which often writes nothing until the run ends:
+/// `gh run view|watch ID` or `gh pr checks N`, with that call's own -R. None
+/// for a call without -R after a `cd`: its folder is not known.
+pub(super) fn watched(command: &str) -> Option<(Ci, Option<String>)> {
+    let mut moved = false;
     command.split(['\n', ';', '|', '&', '(', ')', '$', '`']).find_map(|call| {
         let words: Vec<&str> = call.split([' ', '"', '\'']).filter(|w| !w.is_empty()).collect();
+        moved |= matches!(words.first(), Some(&("cd" | "pushd")));
         let (pull_request, number) = match words.get(..4)? {
             ["gh", "run", "view" | "watch", id] => (false, id),
             ["gh", "pr", "checks", n] => (true, n),
             _ => return None,
         };
-        let repo = words.windows(2).find_map(|w| matches!(w[0], "-R" | "--repo").then_some(w[1]));
-        number.bytes().all(|b| b.is_ascii_digit()).then(|| query(pull_request, number, repo))
+        let repo = words.windows(2).find_map(|w| matches!(w[0], "-R" | "--repo").then(|| w[1].to_owned()));
+        let number = number.parse().ok().filter(|_| repo.is_some() || !moved)?;
+        Some((Ci::new(pull_request, number, repo.clone(), None), repo))
     })
 }
 
-/// The gh arguments that read the CI run or the pull request `number`. As
-/// text, `gh pr checks` ends with an error while a check waits or failed.
-pub(super) fn query(pull_request: bool, number: &str, repo: Option<&str>) -> Vec<String> {
-    let call = if pull_request {
+/// The gh arguments that read `ci`. As text, `gh pr checks` ends with an
+/// error while a check waits or failed.
+pub(super) fn query(ci: &Ci, repo: Option<&str>) -> Vec<String> {
+    let number = &ci.number.to_string();
+    let call = if ci.pull_request {
         ["pr", "checks", number, "--json", "name,bucket,link,startedAt,completedAt"]
     } else {
         ["run", "view", number, "--json", "status,jobs"]
@@ -300,11 +306,14 @@ mod tests {
 
     #[test]
     fn reads_the_run_a_shell_waits_on() {
-        let args = |c| watched(c).map(|a| a.join(" "));
+        let args = |c| watched(c).map(|(ci, repo)| query(&ci, repo.as_deref()).join(" "));
         // a member's wait: a loop asking gh for the run's status
         let wait = r#"until s=$(gh run view 47365825305 -R stoolap/collab --json status,conclusion -q '.status') && [ "$s" = completed ]; do sleep 30; done"#;
         assert_eq!(args(wait).as_deref(), Some("run view 47365825305 --json status,jobs -R stoolap/collab"));
-        assert_eq!(args("cd x && gh run watch 12 --exit-status").as_deref(), Some("run view 12 --json status,jobs"));
+        assert_eq!(args("sleep 5 && gh run watch 12 --exit-status").as_deref(), Some("run view 12 --json status,jobs"));
+        // another folder can be another repository's
+        assert_eq!(args("cd x && gh pr checks 7 --watch"), None);
+        assert_eq!(args("cd x && gh run watch 12 -R o/r").as_deref(), Some("run view 12 --json status,jobs -R o/r"));
         assert_eq!(args("gh pr checks 7 --watch --repo o/r").as_deref(), Some("pr checks 7 --json name,bucket,link,startedAt,completedAt -R o/r"));
         // another call's -R is not this one's
         assert_eq!(args("gh pr list -R a/b; gh run watch 9").as_deref(), Some("run view 9 --json status,jobs"));

@@ -194,25 +194,10 @@ impl App {
                 let mut c = self.gh_refs.borrow_mut();
                 (c.refs, c.read_at, c.reading) = (read, Some(std::time::Instant::now()), false);
             }
-            // read again while the shell waits on it; a shell ended leaves
             Ev::Runs(timed) => {
                 self.runs_changed(timed);
             }
-            Ev::Run(r, args, mut answer) => {
-                if self.run_answer(&r, &args, &mut answer) {
-                    return;
-                }
-                let jobs = answer.map(|(jobs, _)| jobs);
-                let waits = self.agents.iter().any(|a| a.jobs.iter().any(|j| format!("{}/{}", a.name, j.id) == r));
-                if !waits {
-                    self.watched.remove(&r);
-                    return;
-                }
-                if jobs.is_some() {
-                    self.watched.insert(r.clone(), jobs);
-                }
-                self.read_run(r, args, RUN_EVERY, None);
-            }
+            Ev::Run(r, args, answer) => self.run_answer(r, &args, answer),
             Ev::JobOutput(r, begun, got) => {
                 if let Some((member, job)) = self.job_output_indices(&r, begun) {
                     self.agents[member].jobs[job].web_log = got.as_ref().map_or_else(String::new, job_output::Readout::web_log);
