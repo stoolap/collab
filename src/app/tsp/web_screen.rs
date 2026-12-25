@@ -204,7 +204,14 @@ pub(super) struct Opened {
 
 pub(super) enum Notice {
     Opened(Opened),
-    Input(Box<Input<Msg>>, u32, Option<f64>),
+    Input {
+        input: Box<Input<Msg>>,
+        cols: u32,
+        cell_width: Option<f64>,
+        /// The last frame acked when the input was read: more acks can come
+        /// while it waits in the queue.
+        acked: Option<u64>,
+    },
 }
 
 pub(super) struct Scene {
@@ -451,7 +458,8 @@ impl Drive {
                     _ => {}
                 }
                 let caps = session.caps();
-                if !self.notice(Notice::Input(Box::new(input), caps.cols, caps.cell.as_ref().map(|cell| cell.w))) {
+                let acked = frames.seen(&surface).map(|seen| seen.acked);
+                if !self.notice(Notice::Input { input: Box::new(input), cols: caps.cols, cell_width: caps.cell.as_ref().map(|cell| cell.w), acked }) {
                     break;
                 }
             }
@@ -662,7 +670,7 @@ impl Browser {
                     self.visible = true;
                     self.dirty = true;
                 }
-                Ok(Notice::Input(input, cols, cell_width)) => {
+                Ok(Notice::Input { input, cols, cell_width, acked }) => {
                     if !worker.current(&self.inbox) {
                         break;
                     }
@@ -688,6 +696,7 @@ impl Browser {
                     }
                     app.surface.cols = cols;
                     app.surface.web_cell_width = cell_width;
+                    app.surface.input_acked = acked;
                     let previous = app.window_field();
                     let usage_open = matches!(app.panel, Some((super::Panel::Spend, _)));
                     let fx = app.tsp_input(*input, &self.surface, &mut self.visible);

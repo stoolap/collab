@@ -1521,10 +1521,12 @@ fn the_web_rail_tasks_segment_counts_live_tasks_and_toggles_the_panel() {
         assert_eq!(segment.get("count").and_then(Value::as_u64), count);
         assert_eq!(tern_dock(&app), before);
 
+        let mut page = SlowPage { app, browser, events, tab };
+        page.ack(&frame);
         for open in [true, false] {
-            tab.event(json!({"ev":"action","sf":frame["sf"],"id":TASKS,"act":"click"}));
-            wake_loop(&mut browser, &mut app, &events, |_, a| matches!(a.panel, Some((crate::app::Panel::Tasks, 0))) == open);
-            assert_eq!(app.panel.is_some(), open);
+            page.click(TASKS);
+            assert!(page.app.panel == open.then_some((Panel::Tasks, 0)));
+            page.show();
         }
     }
 }
@@ -1640,6 +1642,176 @@ fn browser_key_answers_a_card_only_after_its_own_frame_among_many() {
     };
     assert_eq!(allow(&before), Err(mpsc::TryRecvError::Empty));
     assert_eq!(allow(&card), Ok(Approval::Once));
+}
+
+/// A page on a slow link: its acks come only when a test sends them.
+struct SlowPage {
+    app: App,
+    browser: Browser,
+    events: Receiver<()>,
+    tab: Tab,
+}
+
+impl SlowPage {
+    /// The page shows the conversation with `draft` in the composer.
+    fn new(draft: &str) -> Self {
+        let mut app = app();
+        app.tern = true;
+        app.input.set(draft.into());
+        let inbox = WebScreenInbox::default();
+        let (browser, events) = browser(&inbox);
+        let (tab, terminal, wake) = Tab::new("collab-web", 16, 77);
+        assert!(inbox.attach(inbox.reserve(), Box::new(terminal), wake));
+        let mut page = Self { app, browser, events, tab };
+        page.show();
+        page
+    }
+
+    /// Draws a frame, which the page does not ack yet. A frame that only
+    /// moves the focus can come after the one before it.
+    fn draw(&mut self) -> Value {
+        wake_loop(&mut self.browser, &mut self.app, &self.events, |b, _| b.wants_ticks());
+        let next = self.browser.state.wire.seen("s1").map_or(1, |seen| seen.written + 1);
+        assert!(self.browser.draw(&mut self.app, true, Instant::now()));
+        self.tab.frame_with(&format!("\"s\":{next},"))
+    }
+
+    fn ack(&mut self, frame: &Value) {
+        self.tab.ack(frame);
+        let seq = frame["s"].as_u64().unwrap();
+        wake_loop(&mut self.browser, &mut self.app, &self.events, |b, _| b.last_ack == seq);
+    }
+
+    fn show(&mut self) {
+        let frame = self.draw();
+        self.ack(&frame);
+    }
+
+    /// Waits until the program has taken every input sent before: a numbered
+    /// event after them says when.
+    fn taken(&mut self) {
+        let n = self.browser.state.typed.last + 1;
+        self.tab.event(json!({"ev":"typed","n":n}));
+        wake_loop(&mut self.browser, &mut self.app, &self.events, |b, _| b.state.typed.last == n);
+    }
+
+    fn escape(&mut self) {
+        self.tab.input.send(Some(b"\x1b[27u".to_vec())).unwrap();
+        self.taken();
+    }
+
+    fn click(&mut self, id: &str) {
+        self.tab.event(json!({"ev":"action","sf":"s1","id":id,"act":"click"}));
+        self.taken();
+    }
+
+    fn panel(&self) -> Option<Panel> {
+        self.app.panel.map(|(panel, _)| panel)
+    }
+}
+
+#[test]
+fn a_second_escape_before_the_page_shows_the_closed_window_keeps_the_draft() {
+    let mut page = SlowPage::new("a long draft");
+    page.app.panel = Some((Panel::Inbox, 0));
+    page.show();
+
+    page.escape();
+    assert!(page.panel().is_none());
+    // before the program draws, and while the frame is on its way
+    page.escape();
+    let closed = page.draw();
+    page.escape();
+    assert!(page.panel().is_none());
+    assert_eq!(page.app.input.text(), "a long draft");
+
+    // the page shows the conversation: Esc clears the draft, as ever
+    page.ack(&closed);
+    page.escape();
+    assert_eq!(page.app.input.text(), "");
+}
+
+#[test]
+fn a_second_escape_before_the_page_shows_the_draft_without_its_address_keeps_the_draft() {
+    let mut page = SlowPage::new("@all a long draft");
+    page.escape();
+    let without = page.draw();
+    page.escape();
+    assert_eq!(page.app.input.text(), "a long draft");
+    page.ack(&without);
+    page.escape();
+    assert_eq!(page.app.input.text(), "");
+}
+
+#[test]
+fn a_second_door_click_before_the_page_shows_the_window_leaves_it_open() {
+    const INBOX_DOOR: &str = "dock.line.bar.extras.unread";
+    let mut page = SlowPage::new("a long draft");
+
+    page.click(INBOX_DOOR);
+    assert!(page.panel() == Some(Panel::Inbox));
+    page.click(INBOX_DOOR);
+    let open = page.draw();
+    page.click(INBOX_DOOR);
+    assert!(page.panel() == Some(Panel::Inbox));
+
+    // the page shows the window: its door closes it
+    page.ack(&open);
+    page.click(INBOX_DOOR);
+    assert!(page.panel().is_none());
+
+    // another window's door is a new request, shown or not
+    page.click("dock.line.bar.extras.tasks");
+    assert!(page.panel() == Some(Panel::Tasks));
+}
+
+#[test]
+fn each_escape_acts_once_the_page_shows_the_one_before_it() {
+    let mut page = SlowPage::new("a long draft");
+    let i = page.app.entry("alice", None, crate::app::Kind::Post { to_me: true }, "[answer] Done.".into(), "Done.".into());
+    page.app.entries[i].post = 1;
+    page.app.panel = Some((Panel::Inbox, 0));
+    page.app.on_msg(Msg::Read(Some(i)));
+    page.show();
+
+    // back to the list, then out of the window
+    page.escape();
+    assert!(page.app.reply_index().is_none() && page.panel() == Some(Panel::Inbox));
+    page.escape();
+    assert!(page.panel() == Some(Panel::Inbox));
+    page.show();
+    page.escape();
+    assert!(page.panel().is_none());
+    assert_eq!(page.app.input.text(), "a long draft");
+}
+
+#[test]
+fn an_unshown_window_change_does_not_outlive_its_page_nor_hold_another_screen() {
+    let mut page = SlowPage::new("a long draft");
+    page.app.panel = Some((Panel::Inbox, 0));
+    page.show();
+    page.escape();
+    page.draw();
+
+    // the page reconnects: its first Esc works
+    let (tab, terminal, wake) = Tab::new("collab-web", 16, 77);
+    assert!(page.browser.inbox.attach(page.browser.inbox.reserve(), Box::new(terminal), wake));
+    page.tab = tab;
+    page.show();
+    page.escape();
+    assert_eq!(page.app.input.text(), "");
+
+    // Tern closes a window and has not shown it yet: the page's Esc works
+    page.app.input.set("another draft".into());
+    page.app.panel = Some((Panel::Keys, 0));
+    page.app.surface.input_acked = Some(1);
+    let escape = || Input::Key(tern_sdk::keys::Key::named("escape"));
+    page.app.tsp_input(escape(), "s1", &mut true);
+    page.app.tsp_input(escape(), "s1", &mut true);
+    assert!(page.panel().is_none());
+    assert_eq!(page.app.input.text(), "another draft");
+    page.escape();
+    assert_eq!(page.app.input.text(), "");
 }
 
 #[test]
@@ -2439,7 +2611,7 @@ fn browser_key_notice_cost() {
     let drive = Drive { inbox, generation, control: Arc::default(), notify, send, receive };
     let count: usize = std::env::var("COLLAB_BENCH_LOOPS").unwrap().parse().unwrap();
     let key = tern_sdk::keys::Key { name: "a".into(), text: Some("a".into()), ..Default::default() };
-    let mut keys: Vec<_> = (0..count).map(|_| Notice::Input(Box::new(Input::Key(key.clone())), 0, None)).collect();
+    let mut keys: Vec<_> = (0..count).map(|_| Notice::Input { input: Box::new(Input::Key(key.clone())), cols: 0, cell_width: None, acked: None }).collect();
     let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
     let start = Instant::now();
     for notice in keys.drain(..) {

@@ -44,6 +44,7 @@ mod cards;
 mod close;
 mod frames;
 pub(super) use frames::Frames;
+mod front;
 mod inbox;
 pub(crate) use inbox::picked;
 pub(crate) mod input;
@@ -143,6 +144,11 @@ pub(crate) struct ScreenState {
     /// First live entry for this Web connection. Older entries stay in My messages.
     pub(super) web_notices_from: std::cell::Cell<u64>,
     pub(super) shown_decisions: super::decision::ShownDecisions,
+    /// The last window that this screen's input opened or closed.
+    front_change: Option<front::FrontChange>,
+    /// The last frame this screen had acked when the current input was read;
+    /// none when its frames are not counted.
+    input_acked: Option<u64>,
     /// While Tern hides the pane, the serial the next entry gets: a
     /// message from then on opens when Tern shows the pane again. None
     /// once the person's own input showed it.

@@ -211,6 +211,7 @@ impl App {
         #[cfg(test)]
         // Some test scenes mix browser details with a Tern layout.
         let role_target = (folder.is_some() == self.surface.browser).then_some(self.surface.browser);
+        self.front_drawn(frame);
         // Leave room for the icon and Tab hint. The composer stops growing
         // before a wide pane does.
         let suggestion_width = if self.surface.cols == 0 { 64 } else { self.surface.cols.saturating_sub(12).min(72) as usize };

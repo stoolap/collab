@@ -1399,6 +1399,7 @@ impl App {
                     caret = fx.caret.or(caret);
                 }
                 Ok(Some(input)) => {
+                    self.surface.input_acked = seen.map(|seen| seen.acked);
                     let fx = self.tsp_input(input, &surface, &mut visible);
                     // OSC 52, which tern puts on the clipboard as it lets programs
                     if let (Some(osc), Some((s, _))) = (&fx.copy, &mut tern) {
@@ -1493,7 +1494,7 @@ impl App {
 
     pub(super) fn tsp_input(&mut self, input: Input<Msg>, surface: &str, visible: &mut bool) -> Effect {
         if matches!(input, Input::Key(_) | Input::Msg(..)) {
-            self.recording(false, |app| app.take_input(input, surface, visible))
+            self.recording(false, |app| app.once_shown(input, |app, input| app.take_input(input, surface, visible)))
         } else {
             self.take_input(input, surface, visible)
         }
