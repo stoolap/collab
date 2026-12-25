@@ -82,6 +82,8 @@ export async function installKindPage({ evaluate, send }) {
       // As Tern's harness does, a target out of its scroller's view (a tray card) comes into view first.
       el.scrollIntoView({ block: "nearest", inline: "nearest" });
       const rect = el.getBoundingClientRect();
+      // A hidden element has its center at 0,0: the pointer would go to another element.
+      if (!rect.width || !rect.height) throw new Error("Not drawn: " + target + " in a window of " + innerWidth + "x" + innerHeight);
       return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
     };
     window.focusOn = id => element(id).focus();

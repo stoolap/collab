@@ -272,7 +272,9 @@ export async function verifyFocusRings({ corpus, evaluate, send }) {
       }
     }
   }
-  await evaluate("document.querySelector('main').style.width = ''; delete window.collabTheme");
+  // The next checks draw in the usual window. In the narrow one, the status bar drops the parts that do not fit.
+  await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
+  await evaluate("Object.assign(document.querySelector('main').style, { width: '', height: '700px' }); delete window.collabTheme");
   for (const selector of inside) if (!inner[selector]) faults.push(`${selector}: ${selector in inner ? "an outside ring fits, so the inside ring must go" : "no scene shows its inside ring"}`);
   assert.deepEqual(faults, [], "every control shows the theme's whole focus ring");
   console.log(`Chromium: ${new Set(Object.values(styles).flat()).size} control styles show one whole focus ring in both themes`);
