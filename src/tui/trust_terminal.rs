@@ -1,4 +1,4 @@
-use super::{KeyCode, io, open_for_question, render, setup_terminal, terminal_input::terminal_key};
+use super::{KeyCode, io, key_lines::key_hints, open_for_question, render, setup_terminal, terminal_input::terminal_key};
 use crate::app::trust::*;
 use crate::platform::paths::Paths;
 use crossterm::event::{self, Event};
@@ -7,7 +7,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Paragraph, Wrap};
 pub(crate) fn terminal_lines(review: &Review, area: Rect, page: &mut usize) -> (Vec<Line<'static>>, bool) {
-    use setup_terminal::{START_WIDTH, append_page, brand_column, key_hints, start_brand, wrapped_rows};
+    use setup_terminal::{START_WIDTH, append_page, brand_column, start_brand, wrapped_rows};
 
     let bold = Style::default().add_modifier(Modifier::BOLD);
     let width = brand_column(area, START_WIDTH).width.max(1);

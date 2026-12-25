@@ -251,7 +251,7 @@ fn the_dock_says_who_works_and_no_toast_says_again_what_came() {
     // with nothing written, a card in the composer's place
     let text = draw(&app);
     assert!(
-            text.contains("@alice asks (+1 more)\n Run a command\n ls\n\n ❯ 1. Allow\n   2. Always allow, every member\n   3. Deny\n\n ↑↓ or 1–3 move · Enter or a click answers · Esc denies\n─"),
+            text.contains("@alice asks (+1 more)\n Run a command\n ls\n\n ❯ 1. Allow once\n   2. Always allow, every member\n   3. Deny\n\n ↑↓/1–3  Pick    Enter  Allow once    Esc  Deny\n─"),
             "{text}"
         );
     assert!(!text.lines().any(|l| l.starts_with('>')), "{text}");
@@ -264,9 +264,12 @@ fn the_dock_says_who_works_and_no_toast_says_again_what_came() {
     let press = |app: &mut App, code| app.key_at(KeyEvent::from(code), now + Duration::from_millis(300));
     draw(&app);
     press(&mut app, KeyCode::Down);
-    assert!(draw(&app).contains(" ❯ 2. Always allow"));
+    // the key line names the answer Enter gives
+    let text = draw(&app);
+    assert!(text.contains(" ❯ 2. Always allow") && text.contains("Enter  Always allow    Esc  Deny"), "{text}");
     press(&mut app, KeyCode::Char('3'));
-    assert!(draw(&app).contains(" ❯ 3. Deny") && app.asks.len() == 1 && app.input.is_empty());
+    let text = draw(&app);
+    assert!(text.contains(" ❯ 3. Deny") && text.contains("Enter  Deny    Esc  Deny") && app.asks.len() == 1 && app.input.is_empty(), "{text}");
     press(&mut app, KeyCode::Up);
     press(&mut app, KeyCode::Up);
     press(&mut app, KeyCode::Enter);
@@ -289,7 +292,7 @@ fn the_dock_says_who_works_and_no_toast_says_again_what_came() {
     press(&mut app, KeyCode::Down);
     // and the composer is back under the ask
     let text = draw(&app);
-    assert!(app.input.text() == "h1" && app.asks.len() == 1 && text.contains(" Ctrl+Y allows · Ctrl+A always · Ctrl+X denies"), "{text}");
+    assert!(app.input.text() == "h1" && app.asks.len() == 1 && text.contains(" Ctrl+Y  Allow once    Ctrl+A  Always allow    Ctrl+X  Deny"), "{text}");
     assert!(text.lines().any(|l| l.starts_with("> h1")), "{text}");
     app.key_at(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::CONTROL), now + Duration::from_millis(300));
     assert!(app.asks.is_empty() && app.input.text() == "h1");
@@ -299,7 +302,7 @@ fn the_dock_says_who_works_and_no_toast_says_again_what_came() {
     ask(&mut app, "whoami");
     app.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
     let text = draw(&app);
-    assert!(app.panel.is_some() && text.contains(" a click answers · the keys after Esc") && !text.contains("↑↓ or 1–3"), "{text}");
+    assert!(app.panel.is_some() && text.contains(" Click  Answer    Its keys work after Esc") && !text.contains("↑↓/1–3"), "{text}");
     let y = text.lines().position(|l| l.contains("3. Deny")).unwrap_or_else(|| panic!("{text}"));
     app.handle(Ev::Click(40, y as u16));
     assert!(app.asks.is_empty() && app.panel.is_some());

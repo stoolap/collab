@@ -573,13 +573,13 @@ fn a_plan_post_opens_to_note_its_rows_and_answer_in_one_post() {
     app.input.set("my draft".into());
     let s = draw(&mut app);
     assert!(
-        s.contains("Plan · @bob · #7") && s.contains("1. the lexer") && s.contains("a Approve   b Send back (asks why)   Enter notes a line (optional)"),
+        s.contains("Plan · @bob · #7") && s.contains("1. the lexer") && s.contains("↑↓  Line    Enter  Add note    a  Approve    b  Send back    Esc  Close"),
         "{s}"
     );
     // b opens the field for why; empty, Enter sends nothing; Esc gives up
     press(&mut app, KeyCode::Char('b'));
     let s = draw(&mut app);
-    assert!(s.contains("✎ why it goes back: ▏") && s.contains("Enter sends it back · Esc cancels"), "{s}");
+    assert!(s.contains("✎ why it goes back: ▏") && s.contains("└ Enter  Send back    Esc  Cancel ─"), "{s}");
     press(&mut app, KeyCode::Char('$'));
     assert_eq!(app.input.text(), "$");
     press(&mut app, KeyCode::Backspace);
@@ -597,17 +597,17 @@ fn a_plan_post_opens_to_note_its_rows_and_answer_in_one_post() {
     assert!(draw(&mut app).contains("✎ line 3: tests first"));
     app.key(KeyEvent::from(KeyCode::Enter));
     let s = draw(&mut app);
-    assert!(s.contains("✎ tests first") && s.contains("b Send back · 1 note"), "{s}");
+    assert!(s.contains("✎ tests first") && s.contains("Plan · @bob · #7 · 1 note ─"), "{s}");
     // b, why typed, Enter: one post, the why before the lines' notes
     press(&mut app, KeyCode::Char('b'));
     for c in "smaller".chars() {
         app.key(KeyEvent::from(KeyCode::Char(c)));
     }
     // the why shows once, in the field: the composer sends nothing to the
-    // group meanwhile, and the panel's Esc closes is not said
+    // group meanwhile, and Esc is not said to close the panel
     let s = draw(&mut app);
     assert_eq!(s.matches("smaller").count(), 1, "{s}");
-    assert!(!s.contains("⏎ Send") && !s.contains("everyone") && !s.contains("Esc closes"), "{s}");
+    assert!(!s.contains("⏎ Send") && !s.contains("everyone") && !s.contains("Esc  Close"), "{s}");
     press(&mut app, KeyCode::Enter);
     let mut recent = Vec::new();
     app.hub.write(|s| s.recent(1, &mut recent)).unwrap();
@@ -645,7 +645,7 @@ fn a_poll_not_voted_on_stands_in_the_composers_place_and_votes_at_once() {
     let s = draw(&mut app);
     assert!(
             s.contains(
-                "  ☐ poll 1  0/0 voted   ☐ poll 2\n Sub-agents?\n\n ❯ 1. yes\n   2. no\n   3. None of these\n\n Enter or 1–3 votes · ↑↓ move · ←→ polls · Esc to write"
+                "  ☐ poll 1  0/0 voted   ☐ poll 2\n Sub-agents?\n\n ❯ 1. yes\n   2. no\n   3. None of these\n\n ↑↓  Pick    Enter/1–3  Vote    ←→  Poll    Esc  Write a message"
             ),
             "{s}"
         );
@@ -653,7 +653,7 @@ fn a_poll_not_voted_on_stands_in_the_composers_place_and_votes_at_once() {
     // under a panel, which has the keys, only a click is named
     app.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
     let s = draw(&mut app);
-    assert!(app.panel.is_some() && s.contains(" a click on an option votes · the keys after Esc") && !s.contains("Enter or 1–3"), "{s}");
+    assert!(app.panel.is_some() && s.contains(" Click  Vote    Its keys work after Esc") && !s.contains("Enter/1–3"), "{s}");
     app.key(KeyEvent::from(KeyCode::Esc));
     assert!(app.panel.is_none());
     draw(&mut app);
@@ -689,7 +689,7 @@ fn a_poll_not_voted_on_stands_in_the_composers_place_and_votes_at_once() {
         },
     );
     let s = draw(&mut app);
-    assert!(s.contains("3. Deny") && s.contains(" Sub-agents?"), "{s}");
+    assert!(s.contains("3. Deny") && s.contains(" Sub-agents?") && s.contains(" Click  Vote    Its keys work after the answer above"), "{s}");
     // the ask takes the keys first: ↓ moves its ❯, not the poll's, and
     // Esc denies it; answered, the poll's are the poll's again
     press(&mut app, KeyCode::Down);
@@ -706,7 +706,7 @@ fn a_poll_not_voted_on_stands_in_the_composers_place_and_votes_at_once() {
     // None of these takes its why in its row, and votes only with one
     press(&mut app, KeyCode::Char('3'));
     let s = draw(&mut app);
-    assert!(s.contains(" ❯ 3. None of these · why?\n\n write why · Enter votes · Esc back"), "{s}");
+    assert!(s.contains(" ❯ 3. None of these · why?\n\n Enter  Vote    Esc  Back\n"), "{s}");
     press(&mut app, KeyCode::Enter);
     assert!(open(&app, 1));
     for c in "later?".chars() {
@@ -716,7 +716,7 @@ fn a_poll_not_voted_on_stands_in_the_composers_place_and_votes_at_once() {
     assert!(draw(&mut app).contains("None of these · why? later\n") && app.input.is_empty());
     // Esc, the options again
     press(&mut app, KeyCode::Esc);
-    assert!(draw(&mut app).contains(" ❯ 3. None of these\n\n Enter or 1–3"));
+    assert!(draw(&mut app).contains(" ❯ 3. None of these\n\n ↑↓  Pick    Enter/1–3  Vote"));
     // Enter votes the one the ❯ is on, at once, no why asked
     press(&mut app, KeyCode::Up);
     press(&mut app, KeyCode::Enter);
@@ -749,7 +749,7 @@ fn a_poll_not_voted_on_stands_in_the_composers_place_and_votes_at_once() {
     // with something written the card is over the composer, a click
     // on an option votes it
     let s = draw(&mut app);
-    assert!(s.contains("☐ poll 2  0/0 voted\n Tabs?") && s.contains(" a click on an option votes") && s.contains("\n> h"), "{s}");
+    assert!(s.contains("☐ poll 2  0/0 voted\n Tabs?") && s.contains(" Click  Vote    Its keys work with an empty message") && s.contains("\n> h"), "{s}");
     let y = s.lines().position(|l| l.contains("2. four")).unwrap_or_else(|| panic!("{s}"));
     app.click(Position::new(40, y as u16));
     assert!(!open(&app, 2) && app.input.text() == "h");
@@ -814,11 +814,11 @@ fn a_poll_with_long_options_has_each_written_whole() {
     let mut short = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 15)).unwrap();
     short.draw(|f| app.draw(f)).unwrap();
     let cut = buffer_text(short.backend().buffer(), false);
-    assert!(cut.contains(" ❯ 1. the top line") && cut.contains("more rows below, ↑↓ to see them") && cut.contains("Enter or 1–3 votes"), "{cut}");
+    assert!(cut.contains(" ❯ 1. the top line") && cut.contains("more rows below, ↑↓ to see them") && cut.contains("Enter/1–3  Vote"), "{cut}");
     app.key_at(KeyEvent::from(KeyCode::Down), now + Duration::from_millis(300));
     short.draw(|f| app.draw(f)).unwrap();
     let cut = buffer_text(short.backend().buffer(), false);
-    assert!(cut.contains(" ❯ 2. short") && !cut.contains("1. the top line") && cut.contains("Enter or 1–3 votes"), "{cut}");
+    assert!(cut.contains(" ❯ 2. short") && !cut.contains("1. the top line") && cut.contains("Enter/1–3  Vote"), "{cut}");
     assert!(cut.contains("3 more rows above, 1 below"), "{cut}");
     // on the last, the cut rows are all above the ❯, and the row says so
     // over it
@@ -833,7 +833,7 @@ fn a_poll_with_long_options_has_each_written_whole() {
     let mut tiny = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 10)).unwrap();
     tiny.draw(|f| app.draw(f)).unwrap();
     let cut = buffer_text(tiny.backend().buffer(), false);
-    assert!(cut.contains("☐ poll 1") && cut.contains(" ❯ 2. short\n") && cut.contains("more rows") && cut.contains("Enter or 1–3 votes"), "{cut}");
+    assert!(cut.contains("☐ poll 1") && cut.contains(" ❯ 2. short\n") && cut.contains("more rows") && cut.contains("Enter/1–3  Vote"), "{cut}");
     // its tab's hit is on the head's row, the first now
     let y = cut.lines().position(|l| l.contains("☐ poll 1")).unwrap() as u16;
     assert!(app.layout.hits.borrow().iter().any(|(r, m)| r.y == y && matches!(m, tsp::Msg::Ballot(1))));

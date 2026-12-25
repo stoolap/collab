@@ -64,7 +64,7 @@ impl TerminalApp {
         let footer = if editing.is_some() {
             [Some(("Save", Action::SaveOther)), Some(("Back", Action::BackOther)), None, None]
         } else {
-            let [prev, next, send, close] = if compact { ["Prev", "Next", "Send", "Close"] } else { ["← Prev", "Next →", "Send (s)", "Close (Esc)"] };
+            let [prev, next, send, close] = if compact { ["Prev", "Next", "Send", "Close"] } else { ["← Prev", "Next →", "Send", "Close"] };
             [
                 page.checked_sub(1).map(|at| (prev, Action::Go(at))),
                 (page + 1 < card.questions.len()).then_some((next, Action::Go(page + 1))),
@@ -87,23 +87,24 @@ impl TerminalApp {
             })
         });
         let button_rows = y + 1;
-        let keys = if editing.is_some() { "Enter saves · Esc goes back".to_owned() } else { self.question_keys(card, page) };
-        let mut footer_rows = wrap(&keys, room);
-        if let Some(error) = draft.and_then(|d| d.error.as_deref()) {
-            footer_rows.extend(wrap(error, room));
-        }
-        let help_rows = footer_rows.len().min(area.height as usize - button_rows - 3);
-        let extra = button_rows + help_rows;
+        let error = draft.and_then(|d| d.error.as_deref()).map_or(Vec::new(), |error| wrap(error, room));
+        let error_rows = error.len().min(area.height as usize - button_rows - 3);
+        let extra = button_rows + error_rows;
         let height = (rows.len() + extra + 2).min(area.height as usize) as u16;
         let rect = Rect::new(area.x + (area.width - width) / 2, area.y + (area.height - height) / 2, width, height);
         self.layout.hits.borrow_mut().retain(|(hit, msg)| matches!(msg, tsp::Msg::StopAll) && !hit.intersects(rect));
         let title = format!(" @{} asks · {}/{} ", card.member, page + 1, card.questions.len());
         f.render_widget(Clear, rect);
-        let block = Block::default().borders(Borders::ALL).title(hint(&title, width - 2));
+        let body = height as usize - 2 - extra;
+        let max = rows.len().saturating_sub(body);
+        let block = if editing.is_some() {
+            key_lines::window(&title, key_lines::QUESTION_OTHER, width)
+        } else {
+            let keys = key_lines::question(self.question_enter(card, page), card.questions.len(), self.questions.len(), max > 0);
+            key_lines::window(&title, &keys, width)
+        };
         let inner = block.inner(rect);
         f.render_widget(block, rect);
-        let body = inner.height as usize - extra;
-        let max = rows.len().saturating_sub(body);
         let mut top = state.top.get().min(max);
         if editing.is_some() {
             top = caret.1.saturating_sub(body - 1).min(max);
@@ -134,7 +135,7 @@ impl TerminalApp {
             self.hit(r, tsp::Msg::Question(card.id, page, action));
         }
         let y = foot_y + button_rows as u16;
-        for (i, line) in footer_rows.into_iter().take(help_rows).enumerate() {
+        for (i, line) in error.into_iter().take(error_rows).enumerate() {
             f.render_widget(Line::styled(line, muted), Rect::new(inner.x, y + i as u16, inner.width, 1));
         }
     }

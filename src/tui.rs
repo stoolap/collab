@@ -43,6 +43,7 @@ pub(crate) mod activity_terminal;
 mod askpass_terminal;
 pub(crate) mod close_terminal;
 mod endpoints_terminal;
+pub(crate) mod key_lines;
 mod layout;
 pub(crate) mod mouse;
 pub(crate) mod nocommit_terminal;

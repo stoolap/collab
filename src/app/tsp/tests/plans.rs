@@ -389,7 +389,7 @@ fn a_plan_not_waiting_for_the_person_accepts_notes_but_not_a_verdict() {
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 28)).unwrap();
     term.draw(|f| app.draw(f)).unwrap();
     let text = crate::tui::buffer_text(term.backend().buffer(), false);
-    assert!(text.contains("s Send notes · 1 note") && !text.contains("approve") && !text.contains("send back"), "{text}");
+    assert!(text.contains("s  Send notes") && text.contains(" · 1 note ─") && !text.contains("Approve") && !text.contains("Send back"), "{text}");
     for key in ['a', 'b'] {
         app.key(KeyEvent::from(KeyCode::Char(key)));
     }
@@ -606,7 +606,7 @@ fn assert_terminal_plan_review(app: App, id: i64) {
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 42)).unwrap();
     term.draw(|f| app.draw(f)).unwrap();
     let text = crate::tui::buffer_text(term.backend().buffer(), false);
-    assert!(text.contains("a approve") && text.contains("b send back"), "{text}");
+    assert!(text.contains("a  Approve    b  Send back"), "{text}");
 }
 
 #[test]

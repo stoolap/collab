@@ -45,7 +45,7 @@ impl App {
             keys.extend([("S", "Save check"), ("E", "Edit"), ("N", "Don't ask again")]);
         }
         keys.push(("Esc", "Cancel"));
-        let foot = Paragraph::new(setup_terminal::key_hints(&keys)).wrap(Wrap { trim: false });
+        let foot = Paragraph::new(key_lines::key_hints(&keys)).wrap(Wrap { trim: false });
         let foot_height = foot.line_count(width).min(usize::from(area.height.saturating_sub(head_height + 3))) as u16;
         let command_height = rows.len().min(usize::from(area.height.saturating_sub(head_height + foot_height + 2))) as u16;
         let height = head_height + command_height + foot_height + 2;

@@ -129,7 +129,7 @@ fn spawn_resume_picks_a_session_in_the_terminal() {
     sessions(&app);
     app.submit("/spawn bob --resume");
     let s = screen(&app);
-    for text in ["Resume as @bob", "now  00000002  Pick the kite's colours", "2h ago  00000001  Fold a paper kite", "Enter adds the member"] {
+    for text in ["Resume as @bob", "now  00000002  Pick the kite's colours", "2h ago  00000001  Fold a paper kite", "Enter  Add member"] {
         assert!(s.contains(text), "{text}\n{s}");
     }
     assert!(!s.contains("Count the kites"), "{s}");

@@ -442,7 +442,7 @@ pub(super) fn failure(text: &str) -> String {
 
 /// A permission ask's answers over the composer, in order: each its
 /// label, and whether it allows and allows always.
-pub(crate) const ANSWERS: [(&str, bool, bool); 3] = [("Allow", true, false), ("Always allow, every member", true, true), ("Deny", false, false)];
+pub(crate) const ANSWERS: [(&str, bool, bool); 3] = [("Allow once", true, false), ("Always allow, every member", true, true), ("Deny", false, false)];
 const COMMAND_TITLE: &str = "Run a command";
 pub(super) static AGY_COMMAND_ANSWERS: std::sync::LazyLock<[(&str, bool, bool); 3]> = std::sync::LazyLock::new(|| {
     static ALWAYS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| format!("Always allow “{COMMAND_TITLE}” (rule-approved Antigravity, this group)"));

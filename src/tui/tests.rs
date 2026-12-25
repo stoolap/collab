@@ -26,6 +26,8 @@ mod context;
 mod fast_mode;
 #[path = "tests/git.rs"]
 mod git;
+#[path = "tests/key_lines.rs"]
+mod key_lines;
 #[path = "tests/member_command.rs"]
 mod member_command;
 #[path = "tests/openai.rs"]

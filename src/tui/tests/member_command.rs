@@ -32,7 +32,7 @@ fn stop_picker_runs_only_the_chosen_target() {
         assert_eq!(app.panel.map(|(_, at)| at), Some(0));
         assert!(!app.agents.iter().any(|a| a.stopped));
         let text = screen(&app);
-        for row in ["Stop a member", "❯ @alice", "@bob", "@all", "↑↓ pick · Enter stops · Esc closes"] {
+        for row in ["Stop a member", "❯ @alice", "@bob", "@all", "└ ↑↓  Pick    Enter  Stop    Esc  Close ─"] {
             assert!(text.contains(row), "{text}");
         }
         assert!(!text.lines().any(|line| line.contains("@carol") && line.contains('│')), "{text}");

@@ -220,7 +220,7 @@ fn ssh_s_yes_or_no_shows_and_only_a_yes_or_a_no_goes() {
     for c in " Yes ".chars() {
         group.press(KeyCode::Char(c));
     }
-    assert!(group.screen().contains("Send answer [Enter]"));
+    assert!(group.screen().contains("└ Enter  Send answer    Esc  Stop the command ─"));
     group.answer("");
     // The yes was no password: the next question does not call one wrong.
     group.until_asked(1);

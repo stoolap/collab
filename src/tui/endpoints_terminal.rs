@@ -69,10 +69,10 @@ impl Window {
         if !self.busy()
             && let Some(label) = self.save_button()
         {
-            draw(&setup_terminal::key_hints(&[("Enter", label)]).to_string(), false, Some(Action::Save));
+            draw(&key_lines::key_hints(&[("Enter", label)]).to_string(), false, Some(Action::Save));
         }
         let exit = if self.close_label() == "Close" { "Back" } else { self.close_label() };
-        draw(&setup_terminal::key_hints(&[("Esc", exit)]).to_string(), false, Some(Action::Back));
+        draw(&key_lines::key_hints(&[("Esc", exit)]).to_string(), false, Some(Action::Back));
         if let Some((rect, x)) = caret
             && x < usize::from(rect.width)
         {

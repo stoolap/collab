@@ -127,9 +127,9 @@ fn a_hint_drops_its_last_parts_whole_on_a_narrow_window() {
     let text = screen("members", 60, 24, false).unwrap();
     let rows: Vec<&str> = text.lines().filter(|l| l.contains('┐') || l.contains('┘')).collect();
     assert!(rows.len() == 2 && rows.iter().all(|l| l.trim_end().ends_with("─┐") || l.trim_end().ends_with("─┘")), "{text}");
-    assert!(text.contains("└ Tab member · ↑↓ model · Enter switches it ─"), "{text}");
+    assert!(text.contains("└ Tab  Member    ↑↓  Model    Esc  Close ─"), "{text}");
     let text = screen("tape", 60, 24, false).unwrap();
-    assert!(text.contains("┌ Work Tape · a member's name opens its stream ─"), "{text}");
+    assert!(text.contains("┌ Work Tape ─") && text.contains("└ Click  Open a member's stream    Esc  Close ─"), "{text}");
 }
 
 #[test]

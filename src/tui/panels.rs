@@ -16,8 +16,8 @@
 //! the members, the pickers, Copy and the context.
 
 use super::decision::Decision;
+use super::key_lines::{self, Focus, window};
 use super::*;
-use crate::app::help::deny_shortcut;
 
 impl TerminalApp {
     /// The poll card as Claude Code's question: a rule, the open polls as
@@ -49,18 +49,18 @@ impl TerminalApp {
             options[at] = format!("{} · why? {why}", options[at]);
         }
         let keys = if why.is_some() {
-            " write why · Enter votes · Esc back".to_owned()
-        } else if !self.input.is_empty() {
-            " a click on an option votes · with nothing written, the keys too".to_owned()
-        } else if self.panel.is_some() || self.searching.is_some() {
-            // the panel or the search has the keys till Esc closes it
-            " a click on an option votes · the keys after Esc".to_owned()
-        } else if !self.asks.is_empty() {
-            // the keys are the ask's over it
-            " a click on an option votes · the keys once the ask above is answered".to_owned()
+            key_lines::card(key_lines::POLL_WHY, "", width)
         } else {
-            let tabs = if tabs.len() > 1 { " · ←→ polls" } else { "" };
-            format!(" Enter or 1–{} votes · ↑↓ move{tabs} · Esc to write", options.len())
+            let focus = if !self.input.is_empty() {
+                Focus::Draft
+            } else if self.panel.is_some() || self.searching.is_some() {
+                Focus::Window
+            } else if !self.asks.is_empty() {
+                Focus::Ask
+            } else {
+                Focus::Card
+            };
+            key_lines::card(&key_lines::poll(focus, options.len(), tabs.len()), focus.note(), width)
         };
         picker(Line::from(head), &question, &options, at, keys, width)
     }
@@ -77,31 +77,29 @@ impl TerminalApp {
         let at = if self.navigation.ask_at.0 == e.serial { self.navigation.ask_at.1 } else { 0 };
         let answers = self.answers();
         let once_only = answers.len() < ANSWERS.len();
-        // a panel or a search over it has the keys till Esc closes it
-        let keys = if self.panel.is_some() || self.searching.is_some() {
-            " a click answers · the keys after Esc"
-        } else if self.input.is_empty() && once_only {
-            " ↑↓ or 1–2 move · Enter or a click answers · Esc denies"
+        let focus = if self.panel.is_some() || self.searching.is_some() {
+            Focus::Window
         } else if self.input.is_empty() {
-            " ↑↓ or 1–3 move · Enter or a click answers · Esc denies"
-        } else if once_only {
-            deny_shortcut!(" Ctrl+Y allows once · ", " denies · or a click")
+            Focus::Card
         } else {
-            deny_shortcut!(" Ctrl+Y allows · Ctrl+A always · ", " denies · or a click")
+            Focus::Draft
         };
+        // a draft's Ctrl keys answer the card, so it needs no note
+        let note = if focus == Focus::Draft { "" } else { focus.note() };
+        let keys = key_lines::card(&key_lines::ask(focus, once_only, (answers[at].1, answers[at].2)), note, width);
         let text = if e.detail.starts_with(&format!("{}\n\n", e.text)) { &e.detail } else { &e.text };
         let labels: Vec<&str> = answers.iter().map(|a| a.0).collect();
         if e.ask.as_ref().is_some_and(|a| a.group_commands) {
-            return picker(head, &format!("{text}\n\n{AGY_COMMAND_WARNING}"), &labels, at, keys.into(), width);
+            return picker(head, &format!("{text}\n\n{AGY_COMMAND_WARNING}"), &labels, at, keys, width);
         }
         // a rule's card shows its change as tern's markdown has it: here
         // without the fence around it
         if e.ask.as_ref().is_some_and(|a| a.rule.is_some()) {
             let fence = |l: &&str| l.starts_with("```") && matches!(l.trim_start_matches('`'), "" | "diff");
             let text: Vec<&str> = text.lines().filter(|l| !fence(l)).collect();
-            return picker(head, &text.join("\n"), &labels, at, keys.into(), width);
+            return picker(head, &text.join("\n"), &labels, at, keys, width);
         }
-        picker(head, text, &labels, at, keys.into(), width)
+        picker(head, text, &labels, at, keys, width)
     }
 }
 
@@ -163,30 +161,19 @@ impl TerminalApp {
 
     /// The Diff panel, as tern's: the files at the left with their +/−
     /// lines, the picked one's lines at the right, `row` the line picked
-    /// (with a task's notes under their lines); the note being written and
-    /// the verdict's keys under them.
+    /// (with a task's notes under their lines); the note being written
+    /// under them.
     pub(super) fn draw_diff(&self, f: &mut Frame, area: Rect, row: usize) {
         let Some((id, head, files, pick)) = &self.diff else { return };
         let dim = Style::default().fg(Color::DarkGray);
-        let keys = match id {
-            Some(_) if self.noting.is_some() => "",
-            Some(_) => " ←→ file · ↑↓ line · Enter notes it · a approve · b send back · Esc closes ",
-            None => " ←→ file · ↑↓ scroll · Esc closes ",
-        };
-        let block = Block::default()
-            .borders(Borders::ALL)
-            .title(format!(" {head} · {} file{} ", files.len(), if files.len() == 1 { "" } else { "s" }))
-            .title_bottom(Line::styled(hint(keys, area.width), dim));
+        let notes = id.map_or(0, |id| self.notes.iter().filter(|x| x.task == id).count());
+        let title = format!("{head} · {} file{}{}", files.len(), if files.len() == 1 { "" } else { "s" }, with_notes(notes));
+        let noting = id.is_some() && self.noting.is_some();
+        let block = window(&title, key_lines::diff(id.is_some(), noting), area.width);
         f.render_widget(Clear, area);
         let inner = block.inner(area);
         f.render_widget(block, area);
-        let foot = if id.is_none() {
-            0
-        } else if self.noting.is_some() {
-            2
-        } else {
-            1
-        };
+        let foot = u16::from(noting);
         let [split, foot_area] = Layout::vertical([Constraint::Min(1), Constraint::Length(foot)]).areas(inner);
         let [left, right] = Layout::horizontal([Constraint::Percentage(28), Constraint::Percentage(72)]).areas(split);
         // the files, the picked one in view
@@ -257,38 +244,22 @@ impl TerminalApp {
             row.min(end)
         };
         self.paint_panel(f, right.inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 }), lines, None, top.min(u16::MAX as usize) as u16, false);
-        let Some(task) = id else { return };
-        let mut foot_lines = Vec::new();
-        if let Some((noted, _)) = self.noting {
+        if noting && let Some((noted, _)) = self.noting {
             let at = tsp::patch_rows(patch).get(noted).and_then(|r| r.1).map_or(String::new(), |n| format!("{path}:{n}"));
-            let (before, after) = self.input.text().split_at(self.input.cursor());
-            foot_lines.push(Line::from(vec![
-                Span::styled(format!("✎ {at}: "), Style::default().fg(Color::Yellow)),
-                Span::raw(before.to_owned()),
-                Span::styled("▏", Style::default().fg(Color::Yellow)),
-                Span::raw(after.to_owned()),
-            ]));
-            foot_lines.push(Line::styled("Enter adds the note · Esc drops it", dim));
-        } else {
-            let with = match self.notes.iter().filter(|x| x.task == *task).count() {
-                0 => String::new(),
-                1 => " · 1 note".to_owned(),
-                n => format!(" · {n} notes"),
-            };
-            let key = Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD);
-            foot_lines.push(Line::from(vec![
-                Span::styled("a", key),
-                Span::raw(format!(" Approve{with}   ")),
-                Span::styled("b", key),
-                Span::raw(format!(" Send back{with}")),
-            ]));
+            self.paint_panel(f, foot_area, self.note_field(format!("✎ {at}: ")), None, 0, false);
         }
-        self.paint_panel(f, foot_area, foot_lines, None, 0, false);
+    }
+
+    /// The note being written, its caret in it, after `label`.
+    fn note_field(&self, label: String) -> Line<'static> {
+        let (before, after) = self.input.text().split_at(self.input.cursor());
+        let mark = Style::default().fg(Color::Yellow);
+        Line::from(vec![Span::styled(label, mark), Span::raw(before.to_owned()), Span::styled("▏", mark), Span::raw(after.to_owned())])
     }
 
     /// The Plan panel, as tern's: the plan's rows, `row` the one picked,
-    /// each row's notes under it; the note being written, or the verdict's
-    /// keys, under them.
+    /// each row's notes under it; the note being written, or how the plan
+    /// ended, under them.
     pub(super) fn draw_plan(&self, f: &mut Frame, area: Rect, row: usize) {
         let Some((i, notes)) = &self.plan else { return };
         let e = &self.entries[*i];
@@ -299,34 +270,28 @@ impl TerminalApp {
                 f,
                 area,
                 format!("@{} will not start this work or submit a revised plan.", e.who),
-                Some(
-                    Block::default()
-                        .borders(Borders::ALL)
-                        .title(format!(" Cancel plan #{}? ", e.post))
-                        .title_bottom(Line::styled(" Enter Cancel plan · Esc Keep plan ", dim)),
-                ),
+                Some(window(&format!("Cancel plan #{}?", e.post), key_lines::PLAN_CANCEL, area.width)),
                 0,
                 true,
             );
             return;
         }
-        // while a note is written its field says its keys; the panel's
-        // would say Esc closes it, and Esc drops the note
-        let waiting = self.plan_waiting(*i);
-        let keys = if self.noting.is_some() {
-            ""
-        } else if waiting {
-            " ↑↓ line · Enter notes it · a approve · b send back · Esc closes "
+        let back = self.noting.as_ref().is_some_and(|n| n.0 == App::PLAN_BACK);
+        let title = format!("Plan · @{} · #{}{}", e.who, e.post, with_notes(notes.len()));
+        let block = if self.noting.is_some() {
+            window(&title, key_lines::plan_field(back), area.width)
         } else {
-            " ↑↓ line · Enter notes it · Esc closes "
+            window(&title, &key_lines::plan(self.plan_waiting(*i), !notes.is_empty(), self.review.cancellable_plans.contains(&e.post)), area.width)
         };
-        let block =
-            Block::default().borders(Borders::ALL).title(format!(" Plan · @{} · #{} ", e.who, e.post)).title_bottom(Line::styled(hint(keys, area.width), dim));
         f.render_widget(Clear, area);
         let inner = block.inner(area);
         f.render_widget(block, area);
-        let closed = self.closed_plan(e.post);
-        let foot = if self.noting.is_some() || closed.is_some() { 2 } else { 1 };
+        let foot_line = match self.noting {
+            Some(_) if back => Some(self.note_field("✎ why it goes back: ".to_owned())),
+            Some((noted, _)) => Some(self.note_field(format!("✎ line {}: ", noted + 1))),
+            None => self.closed_plan(e.post).map(|closed| Line::styled(closed, dim)),
+        };
+        let foot = u16::from(foot_line.is_some());
         let [body, foot_area] = Layout::vertical([Constraint::Min(1), Constraint::Length(foot)]).areas(inner);
         // wrapped here, not by the Paragraph, so the picked row's place is
         // counted in the rows drawn: prose at its words under its
@@ -350,7 +315,6 @@ impl TerminalApp {
             let indent = &l[..l.len() - l.trim_start().len()];
             wrap(l.trim_start(), width.saturating_sub(indent.chars().count()).max(1)).into_iter().map(|r| format!("{indent}{r}")).collect()
         };
-        let back = self.noting.as_ref().is_some_and(|n| n.0 == App::PLAN_BACK);
         let mut lines = Vec::new();
         let (mut at, mut end) = (0, 0);
         for (n, text) in tsp::plan_rows(&e.detail).into_iter().enumerate() {
@@ -384,52 +348,18 @@ impl TerminalApp {
         // the picked row's last row on screen, and its first
         let top = end.saturating_sub(body.height.saturating_sub(1) as usize).min(at);
         self.paint_panel(f, body, lines, None, top.min(u16::MAX as usize) as u16, false);
-        let foot_lines = match self.noting {
-            Some((noted, _)) => {
-                let (before, after) = self.input.text().split_at(self.input.cursor());
-                let (label, keys) = match noted == App::PLAN_BACK {
-                    true => ("✎ why it goes back: ".to_owned(), "Enter sends it back · Esc cancels"),
-                    false => (format!("✎ line {}: ", noted + 1), "Enter adds the note · Esc drops it"),
-                };
-                vec![
-                    Line::from(vec![
-                        Span::styled(label, Style::default().fg(Color::Yellow)),
-                        Span::raw(before.to_owned()),
-                        Span::styled("▏", Style::default().fg(Color::Yellow)),
-                        Span::raw(after.to_owned()),
-                    ]),
-                    Line::styled(keys, dim),
-                ]
-            }
-            None => {
-                let with = match notes.len() {
-                    0 => String::new(),
-                    1 => " · 1 note".to_owned(),
-                    n => format!(" · {n} notes"),
-                };
-                let key = Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD);
-                let mut actions = if waiting {
-                    vec![
-                        Span::styled("a", key),
-                        Span::raw(format!(" Approve{with}   ")),
-                        Span::styled("b", key),
-                        Span::raw(format!(" Send back{with} (asks why)   ")),
-                    ]
-                } else if notes.is_empty() {
-                    Vec::new()
-                } else {
-                    vec![Span::styled("s", key), Span::raw(format!(" Send notes{with}   "))]
-                };
-                if self.review.cancellable_plans.contains(&e.post) {
-                    actions.extend([Span::styled("c", key), Span::raw(" Cancel plan   ")]);
-                }
-                actions.extend([Span::styled("Enter", key), Span::styled(" notes a line (optional)", dim)]);
-                let mut lines = vec![Line::from(actions)];
-                lines.extend(closed.map(|closed| Line::styled(closed, dim)));
-                lines
-            }
-        };
-        self.paint_panel(f, foot_area, foot_lines, None, 0, false);
+        if let Some(line) = foot_line {
+            self.paint_panel(f, foot_area, line, None, 0, false);
+        }
+    }
+}
+
+/// How many notes go with the verdict, in a panel's title.
+fn with_notes(n: usize) -> String {
+    match n {
+        0 => String::new(),
+        1 => " · 1 note".to_owned(),
+        n => format!(" · {n} notes"),
     }
 }
 
@@ -536,9 +466,8 @@ impl TerminalApp {
         let dim = Style::default().fg(Color::DarkGray);
         let head = self.log.as_ref().map_or(self.head.as_str(), |l| l.2.as_str());
         let ready = self.branch_pick.strip_prefix("m:").is_some_and(|n| self.hub.ready().iter().any(|(r, _)| r == n));
-        let keys = if ready { " ↑↓ pick · m merge · PgUp PgDn the change · Esc closes " } else { " ↑↓ pick · PgUp PgDn the change · Esc closes " };
-        let title = if self.branch_reading() { format!(" {head} · Reading changes… ") } else { format!(" {head} ") };
-        let block = Block::default().borders(Borders::ALL).title(title).title_bottom(Line::styled(hint(keys, area.width), dim));
+        let reading = if self.branch_reading() { " · Reading changes…" } else { "" };
+        let block = window(&format!("{head}{reading}"), key_lines::branch(ready), area.width);
         f.render_widget(Clear, area);
         let inner = block.inner(area);
         f.render_widget(block, area);
@@ -899,10 +828,7 @@ impl TerminalApp {
     /// `up` rows back from it.
     fn draw_sheet(&self, f: &mut Frame, area: Rect, title: &str, mut head: Vec<Line<'static>>, its: Vec<usize>, up: u16) {
         let dim = Style::default().fg(Color::DarkGray);
-        let block = Block::default()
-            .borders(Borders::ALL)
-            .title(format!(" {} ", cut(title, area.width.saturating_sub(4) as usize)))
-            .title_bottom(Line::styled(" ↑↓ PgUp PgDn scroll · Esc closes ", dim));
+        let block = window(&cut(title, area.width.saturating_sub(4) as usize), key_lines::SHEET, area.width);
         f.render_widget(Clear, area);
         let inner = block.inner(area);
         f.render_widget(block, area);
@@ -956,10 +882,8 @@ impl TerminalApp {
         } else {
             " · plan"
         };
-        let block = Block::default()
-            .borders(Borders::ALL)
-            .title(hint(&format!(" Members · @{} runs on {} at {effort} effort{speed}{route} ", a.name, self.model_of(i)), area.width))
-            .title_bottom(Line::styled(hint(" Tab member · ↑↓ model · Enter switches it · ←→ effort · r role · Esc closes ", area.width), dim));
+        let title = format!("Members · @{} runs on {} at {effort} effort{speed}{route}", a.name, self.model_of(i));
+        let block = window(&title, key_lines::MEMBERS, area.width);
         let names: Vec<Line> = members
             .iter()
             .enumerate()
@@ -1154,8 +1078,13 @@ impl TerminalApp {
             }
         };
         let ask = matches!(open, Panel::Rewind(_)) && self.rewind_ask.is_some();
-        let hint = if ask { " Enter rewinds · Esc keeps it " } else { " ↑↓ pick · Enter takes it · Esc closes " };
-        let block = Block::default().borders(Borders::ALL).title(title).title_bottom(Line::styled(hint, dim));
+        let keys = match open {
+            _ if ask => key_lines::REWIND_ASK,
+            Panel::Model(_) => key_lines::MODEL,
+            Panel::Effort(_) => key_lines::EFFORT,
+            _ => key_lines::REWIND,
+        };
+        let block = window(&title, keys, area.width);
         f.render_widget(Clear, area);
         let inner = block.inner(area);
         f.render_widget(block, area);
@@ -1188,10 +1117,7 @@ impl TerminalApp {
     pub(super) fn draw_sessions(&self, f: &mut Frame, area: Rect, at: usize) {
         let Some(pick) = &self.session_pick else { return };
         let dim = Style::default().fg(Color::DarkGray);
-        let block = Block::default()
-            .borders(Borders::ALL)
-            .title(format!(" {} ", pick.title()))
-            .title_bottom(Line::styled(hint(" ↑↓ pick · Enter adds the member · Esc closes ", area.width), dim));
+        let block = window(&pick.title(), key_lines::SESSIONS, area.width);
         f.render_widget(Clear, area);
         let inner = block.inner(area);
         f.render_widget(block, area);
@@ -1221,10 +1147,7 @@ impl TerminalApp {
     /// the picked one whole at the right, `scroll` lines down.
     pub(super) fn draw_copy(&self, f: &mut Frame, area: Rect, scroll: u16) {
         let dim = Style::default().fg(Color::DarkGray);
-        let block = Block::default()
-            .borders(Borders::ALL)
-            .title(" Copy ")
-            .title_bottom(Line::styled(hint(" ↑↓ pick · Enter copies it · PgUp PgDn scroll · Esc closes ", area.width), dim));
+        let block = window("Copy", key_lines::COPY, area.width);
         f.render_widget(Clear, area);
         let inner = block.inner(area);
         f.render_widget(block, area);
@@ -1270,7 +1193,7 @@ impl TerminalApp {
     /// table, brought to now, a row and a bar a category.
     pub(super) fn draw_context(&self, f: &mut Frame, area: Rect) {
         let dim = Style::default().fg(Color::DarkGray);
-        let block = Block::default().borders(Borders::ALL).title(" Context ").title_bottom(Line::styled(" ↑↓ pick · Enter asks again · Esc closes ", dim));
+        let block = window("Context", key_lines::CONTEXT, area.width);
         f.render_widget(Clear, area);
         let inner = block.inner(area);
         f.render_widget(block, area);

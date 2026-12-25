@@ -327,7 +327,7 @@ pub(crate) fn plot(series: &[(Color, &[f64])], mark: Option<f64>, unit: &str, w:
         .collect()
 }
 
-/// A panel's title or key hint, " a · b · c ", on a border `w` cells wide:
+/// A panel's title, " a · b · c ", on a border `w` cells wide:
 /// its last parts go whole till it fits between the corners, so it is not
 /// cut mid-word nor run into one.
 pub(crate) fn hint(s: &str, w: u16) -> String {
@@ -501,9 +501,16 @@ pub(super) fn name_color(name: &str) -> Color {
 
 /// A question's card as Claude Code's, a poll's or a permission ask's: a
 /// rule, its head, its text, each option numbered and written
-/// whole, wrapped under its number, ❯ on the one at `at`, and its keys;
-/// each row with the option it is of (from 1), for its click.
-pub(super) fn picker(head: Line<'static>, text: &str, options: &[impl AsRef<str>], at: usize, keys: String, width: u16) -> Vec<(Line<'static>, Option<usize>)> {
+/// whole, wrapped under its number, ❯ on the one at `at`, and its key
+/// line; each row with the option it is of (from 1), for its click.
+pub(super) fn picker(
+    head: Line<'static>,
+    text: &str,
+    options: &[impl AsRef<str>],
+    at: usize,
+    keys: Line<'static>,
+    width: u16,
+) -> Vec<(Line<'static>, Option<usize>)> {
     let dim = Style::default().fg(Color::DarkGray);
     let width = (width as usize).max(12);
     // a rule over it, in the composer's room, and blank rows setting the
@@ -529,7 +536,7 @@ pub(super) fn picker(head: Line<'static>, text: &str, options: &[impl AsRef<str>
         }
     }
     lines.push((Line::default(), None));
-    lines.push((Line::styled(keys, dim), None));
+    lines.push((keys, None));
     lines
 }
 

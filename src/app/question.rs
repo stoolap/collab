@@ -20,6 +20,16 @@ use crate::store::questions::{Answer, PendingQuestion};
 mod card;
 pub(super) use card::OTHER;
 
+/// What Enter does on a question's row.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Enter {
+    Write,
+    Choose,
+    TakeBack,
+    Next,
+    Send,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Action {
     Go(usize),
@@ -291,30 +301,21 @@ impl App {
         (1..n).map(|i| (page + i) % n).find(|&at| !answers.get(at).is_some_and(answered))
     }
 
-    /// The keys line: what Enter does on the row the cursor is on.
-    pub(crate) fn question_keys(&self, card: &PendingQuestion, page: usize) -> String {
+    /// What Enter does on the row the cursor is on.
+    pub(crate) fn question_enter(&self, card: &PendingQuestion, page: usize) -> Enter {
         let q = &card.questions[page];
         let cursor = self.question_drafts.cursor;
-        let enter = if cursor == q.options.len() {
-            "Enter writes an answer · s sends"
-        } else if q.multi {
-            "Enter chooses or takes back · s sends"
+        if cursor == q.options.len() {
+            Enter::Write
         } else if !self.chosen(card.id, page, cursor) {
-            "Enter chooses · s sends"
+            Enter::Choose
+        } else if q.multi {
+            Enter::TakeBack
         } else if self.unanswered(card.id, page).is_some() {
-            "Enter opens the next question · s sends"
+            Enter::Next
         } else {
-            "Enter sends"
-        };
-        let mut keys = format!("↑↓ move · {enter}");
-        if card.questions.len() > 1 {
-            keys.push_str(" · ←→ changes question");
+            Enter::Send
         }
-        keys.push_str(" · PgDn scrolls");
-        if self.questions.len() > 1 {
-            keys.push_str(" · Tab changes card");
-        }
-        keys
     }
 }
 
@@ -323,8 +324,7 @@ mod tests {
     use super::*;
     use crate::runtime::hub::Ask;
 
-    use crate::tui::TerminalApp as App;
-    use crate::tui::render::wrap;
+    use crate::tui::{TerminalApp as App, key_lines};
 
     fn card(app: &mut App) -> (i64, std::sync::mpsc::Receiver<crate::runtime::hub::Posted>) {
         let questions = serde_json::from_str::<Vec<_>>(include_str!("question-example.json")).unwrap();
@@ -370,7 +370,7 @@ mod tests {
     fn keys_line(app: &App) -> String {
         let card = app.terminal_question().unwrap();
         let page = app.question_drafts.drafts.get(&card.id).map_or(0, |d| d.page);
-        app.question_keys(card, page)
+        key_lines::key_hints(&key_lines::question(app.question_enter(card, page), card.questions.len(), app.questions.len(), false)).to_string()
     }
 
     #[test]
@@ -378,11 +378,11 @@ mod tests {
         let mut app = App::offline(&["ann"]);
         let (id, rx) = open(&mut app, single(&["Storage"]));
         draw(&app, 80, 24);
-        assert_eq!(keys_line(&app), "↑↓ move · Enter chooses · s sends · PgDn scrolls");
+        assert_eq!(keys_line(&app), "Enter  Choose    s  Send    ↑↓  Pick    Esc  Close");
         press(&mut app, KeyCode::Down);
         press(&mut app, KeyCode::Enter);
         assert_eq!(app.question_drafts.drafts[&id].answers[0].selected, [1]);
-        assert_eq!(keys_line(&app), "↑↓ move · Enter sends · PgDn scrolls");
+        assert_eq!(keys_line(&app), "Enter  Send    ↑↓  Pick    Esc  Close");
         assert!(rx.try_recv().is_err());
         // Enter on the chosen row never takes it back: it sends
         press(&mut app, KeyCode::Enter);
@@ -395,13 +395,13 @@ mod tests {
         let mut app = App::offline(&["ann"]);
         let (id, rx) = open(&mut app, single(&["First", "Second", "Third"]));
         draw(&app, 80, 24);
-        assert_eq!(keys_line(&app), "↑↓ move · Enter chooses · s sends · ←→ changes question · PgDn scrolls");
+        assert_eq!(keys_line(&app), "Enter  Choose    s  Send    ←→  Question    ↑↓  Pick    Esc  Close");
         // answer the second first; Enter on the first then skips it
         press(&mut app, KeyCode::Right);
         press(&mut app, KeyCode::Enter);
         press(&mut app, KeyCode::Left);
         press(&mut app, KeyCode::Enter);
-        assert_eq!(keys_line(&app), "↑↓ move · Enter opens the next question · s sends · ←→ changes question · PgDn scrolls");
+        assert_eq!(keys_line(&app), "Enter  Next question    s  Send    ←→  Question    ↑↓  Pick    Esc  Close");
         press(&mut app, KeyCode::Enter);
         assert_eq!(app.question_drafts.drafts[&id].page, 2);
         press(&mut app, KeyCode::Enter);
@@ -418,10 +418,11 @@ mod tests {
         let mut app = App::offline(&["ann"]);
         let (id, rx) = card(&mut app);
         press(&mut app, KeyCode::Right);
-        assert_eq!(keys_line(&app), "↑↓ move · Enter chooses or takes back · s sends · ←→ changes question · PgDn scrolls");
+        assert_eq!(keys_line(&app), "Enter  Choose    s  Send    ←→  Question    ↑↓  Pick    Esc  Close");
         for _ in 0..3 {
             press(&mut app, KeyCode::Enter);
         }
+        assert!(keys_line(&app).starts_with("Enter  Take back    s  Send    "));
         assert_eq!(app.question_drafts.drafts[&id].answers[1].selected, [0]);
         press(&mut app, KeyCode::Enter);
         assert!(app.question_drafts.drafts[&id].answers[1].selected.is_empty());
@@ -434,7 +435,7 @@ mod tests {
         let (id, rx) = open(&mut app, single(&["First", "Second"]));
         draw(&app, 80, 24);
         press(&mut app, KeyCode::Up);
-        assert_eq!(keys_line(&app), "↑↓ move · Enter writes an answer · s sends · ←→ changes question · PgDn scrolls");
+        assert_eq!(keys_line(&app), "Enter  Write answer    s  Send    ←→  Question    ↑↓  Pick    Esc  Close");
         press(&mut app, KeyCode::Enter);
         app.handle(Ev::Paste("Both".into()));
         press(&mut app, KeyCode::Enter);
@@ -445,7 +446,7 @@ mod tests {
         press(&mut app, KeyCode::Right);
         press(&mut app, KeyCode::Enter);
         // the first has its answer in Other, so the next Enter sends
-        assert_eq!(keys_line(&app), "↑↓ move · Enter sends · ←→ changes question · PgDn scrolls");
+        assert_eq!(keys_line(&app), "Enter  Send    ←→  Question    ↑↓  Pick    Esc  Close");
         press(&mut app, KeyCode::Enter);
         assert_eq!(rx.try_recv().unwrap().body, format!("The user answered question #{id}.\nFirst:\n- Other:\nBoth\nSecond:\n- Text files"));
     }
@@ -501,16 +502,17 @@ mod tests {
     }
 
     #[test]
-    fn the_keys_line_shows_whole_in_80_by_24_and_60_columns() {
+    fn the_keys_line_drops_its_rarest_keys_whole_in_a_narrow_window() {
         let mut app = App::offline(&["ann", "bob"]);
         open(&mut app, single(&["First", "Second"]));
         open_by(&mut app, "bob", single(&["Next card"]));
-        let keys = keys_line(&app);
-        assert_eq!(keys, "↑↓ move · Enter chooses · s sends · ←→ changes question · PgDn scrolls · Tab changes card");
-        for (w, h) in [(80, 24), (60, 24)] {
-            let text = draw(&app, w, h);
-            let rows = wrap(&keys, usize::from(w.min(78)) - 2);
-            assert!(rows.len() <= 2 && rows.iter().all(|row| text.contains(row.as_str())), "{rows:?}\n{text}");
+        assert_eq!(keys_line(&app), "Enter  Choose    s  Send    ←→  Question    Tab  Card    ↑↓  Pick    Esc  Close");
+        for (w, keys) in [
+            (100, "└ Enter  Choose    s  Send    ←→  Question    Tab  Card    Esc  Close ─"),
+            (60, "└ Enter  Choose    s  Send    ←→  Question    Esc  Close ─"),
+        ] {
+            let text = draw(&app, w, 24);
+            assert!(text.contains(keys), "{text}");
         }
     }
 

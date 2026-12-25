@@ -1,4 +1,4 @@
-use super::{KeyCode, io, logo_mask, mouse, other_endpoints, render, selection, terminal_input::terminal_key};
+use super::{KeyCode, io, key_lines::key_hints, logo_mask, mouse, other_endpoints, render, selection, terminal_input::terminal_key};
 use crate::app::setup::*;
 use crate::app::trust::StopCommand;
 use crate::platform::paths::Paths;
@@ -15,18 +15,6 @@ use unicode_width::UnicodeWidthStr;
 /// Space for the brand and its centered key rows.
 pub(crate) const BRAND_WIDTH: u16 = 60;
 pub(super) const START_WIDTH: u16 = 68;
-/// The action row's keys, in the order the dialog uses them.
-pub(crate) fn key_hints(keys: &[(&str, &str)]) -> Line<'static> {
-    let mut spans = Vec::new();
-    for &(key, label) in keys {
-        if !spans.is_empty() {
-            spans.push(Span::raw("    "));
-        }
-        spans.push(Span::styled(key.to_owned(), Style::default().add_modifier(Modifier::BOLD)));
-        spans.push(Span::raw(format!("  {label}")));
-    }
-    Line::from(spans)
-}
 
 pub(super) fn path_tail(path: &str, width: usize) -> String {
     if width == 0 {
@@ -85,7 +73,9 @@ pub(super) fn append_page(lines: &mut Vec<Line<'static>>, details: &[Line<'stati
         *page = (*page).min(pages - 1);
         let first = *page * room;
         lines.extend_from_slice(&details[first..(first + room).min(details.len())]);
-        lines.push(key_hints(&[("PgUp/PgDn", &format!("Scroll    {}/{pages}", *page + 1))]));
+        let mut keys = key_hints(&[("PgUp/PgDn", "Scroll")]);
+        keys.push_span(format!("    {}/{pages}", *page + 1));
+        lines.push(keys);
     }
 }
 
@@ -100,7 +90,7 @@ pub(crate) fn terminal_body(routes: &[Route], list: &List, checking: bool, step:
         Line::styled(path_tail(project, width), muted),
         Line::default(),
     ];
-    let actions = |keys: &[(&str, &str)]| [Line::default(), key_hints(keys)];
+    let actions = |keys: &[(&'static str, &'static str)]| [Line::default(), key_hints(keys)];
     let short_detail = |detail: &str| {
         let mut text = String::new();
         if width > 0 && detail.width() > width {

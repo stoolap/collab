@@ -1797,7 +1797,13 @@ fn the_tape_draws_each_lane_in_time_and_a_member_s_name_opens_its_stream() {
     // more lanes than rows: ↑↓, PgUp/PgDn and the wheel scroll them,
     // a name's click staying on its lane
     let text = screen("tape", 100, 8, false).unwrap();
-    assert!(text.contains("lanes 1–2 of 4 ↑↓") && text.contains("│@claude") && !text.contains("│@bob"), "{text}");
+    assert!(
+        text.contains("lanes 1–2 of 4 ─")
+            && text.contains("└ ↑↓  Lanes    Click  Open a member's stream    Esc  Close ─")
+            && text.contains("│@claude")
+            && !text.contains("│@bob"),
+        "{text}"
+    );
     let mut app = App::offline(&["alice", "bob", "carol"]);
     app.submit("/tape");
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 8)).unwrap();

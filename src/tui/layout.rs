@@ -324,13 +324,15 @@ impl TerminalApp {
             let call = match e.kind {
                 Kind::Tool(_) => {
                     let t = tsp::tool_line(&e.text);
-                    format!("{} {} · ", t.name, t.target)
+                    format!(" · {} {}", t.name, t.target)
                 }
                 _ => String::new(),
             };
-            let p = Paragraph::new(text.clone())
-                .wrap(Wrap { trim: false })
-                .block(Block::default().borders(Borders::ALL).title(hint(&format!(" {} · {} · {call}Esc closes ", e.at, e.who), area.width)));
+            let p = Paragraph::new(text.clone()).wrap(Wrap { trim: false }).block(key_lines::window(
+                &format!("{} · {}{call}", e.at, e.who),
+                key_lines::SCROLLS,
+                area.width,
+            ));
             // as tall as what it holds, wrapped as drawn (borders in), up to
             // the screen; it scrolls no further than its last line
             let need = p.line_count(area.width).min(u16::MAX as usize) as u16;
@@ -449,11 +451,11 @@ impl TerminalApp {
             }
         }
         // past the screen it says which lanes show and the keys that move them
-        let more =
-            if lanes.len() > fit { format!("lanes {}–{} of {} ↑↓ · ", top + 1, (top + fit).min(lanes.len()), lanes.len()) } else { String::new() };
-        let title = format!(" Work Tape · {more}a member's name opens its stream · Esc closes ");
+        let scrolls = lanes.len() > fit;
+        let shown = if scrolls { format!(" · lanes {}–{} of {}", top + 1, (top + fit).min(lanes.len()), lanes.len()) } else { String::new() };
+        let block = key_lines::window(&format!("Work Tape{shown}"), key_lines::tape(scrolls), area.width);
         f.render_widget(Clear, area);
-        self.paint_panel(f, area, lines, Some(Block::default().borders(Borders::ALL).title(hint(&title, area.width))), 0, false);
+        self.paint_panel(f, area, lines, Some(block), 0, false);
     }
 }
 

@@ -59,19 +59,19 @@ fn a_plan_read_in_my_messages_is_reviewed_with_ctrl_r() {
     // a plan: its hint says Ctrl+R, which opens its Plan panel
     let second = at(&app, 2);
     app.read(Some(second));
-    assert!(draw(&mut app).contains("Ctrl+R review the plan"));
+    assert!(draw(&mut app).contains("└ Ctrl+R  Review plan    Ctrl+G  Show in stream    PgUp/PgDn  Scroll    Esc  Back ─"));
     app.key(ctrl_r);
     assert!(app.panel == Some((Panel::Plan, 0)) && app.plan.as_ref().is_some_and(|p| p.0 == at(&app, 2)));
     let s = draw(&mut app);
-    assert!(s.contains("Enter notes a line") && !s.contains("Approve") && !s.contains("Send back"), "{s}");
-    // at 80 columns the hint drops whole parts, Ctrl+R kept
+    assert!(s.contains("Enter  Add note") && !s.contains("Approve") && !s.contains("Send back"), "{s}");
+    // at 80 columns the line drops whole keys, Ctrl+R and Esc kept
     app.panel = Some((Panel::Inbox, 0));
     let second = at(&app, 2);
     app.read(Some(second));
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 20)).unwrap();
     term.draw(|f| app.draw(f)).unwrap();
     let s = buffer_text(term.backend().buffer(), false);
-    assert!(s.contains("┌ My messages · Ctrl+R review the plan · Esc back · Ctrl+G show in stream ─"), "{s}");
+    assert!(s.contains("┌ My messages ─") && s.contains("└ Ctrl+R  Review plan    Ctrl+G  Show in stream    Esc  Back ─"), "{s}");
 }
 
 #[test]
@@ -268,7 +268,8 @@ fn spend_draws_the_costs_the_limits_and_activity() {
     let text = screen("spend", 80, 70, false).unwrap();
     assert!(!text.contains("tool calls per 10 minutes"), "{text}");
     for said in [
-        "Usage · ↑↓ scroll · Esc closes · ←→ show details · Enter hides details",
+        "┌ Usage ─",
+        "└ ↑↓  Scroll    ←→  Show details    Enter  Hide details    Esc  Close ─",
         "Usage · $8.60 · 3.5M tok",
         "Reported USD per merge · $3.15 (mean of 4)",
         "│OpenAI   ",
@@ -906,7 +907,10 @@ fn a_done_waiting_on_review_opens_its_diff_to_note_and_answer() {
     let files = vec![("src/lex.rs".to_owned(), patch.to_owned(), "+2 −1".to_owned()), ("README.md".to_owned(), String::new(), "+1 −0".to_owned())];
     app.diff = Some((Some(1), "task 1".into(), files, 0));
     let s = draw(&mut app);
-    assert!(s.contains("task 1 · 2 files") && s.contains("src/lex.rs +2 −1") && s.contains("10 + let a = 2;") && s.contains("a Approve   b Send back"), "{s}");
+    assert!(
+        s.contains("task 1 · 2 files") && s.contains("src/lex.rs +2 −1") && s.contains("10 + let a = 2;") && s.contains("a  Approve    b  Send back"),
+        "{s}"
+    );
     // the wheel moves the line as ↓↑ do, to the change's last line, not
     // where another panel's end was left
     app.panel_end.set(0);
@@ -929,7 +933,7 @@ fn a_done_waiting_on_review_opens_its_diff_to_note_and_answer() {
     app.key(KeyEvent::from(KeyCode::Enter));
     assert_eq!((app.notes.len(), app.input.text()), (1, "my draft"));
     let s = draw(&mut app);
-    assert!(s.contains("✎ why 2?") && s.contains("a Approve · 1 note   b Send back · 1 note"), "{s}");
+    assert!(s.contains("✎ why 2?") && s.contains("task 1 · 2 files · 1 note ─"), "{s}");
     // a click on a file shows it from its first line, as → does
     app.key(KeyEvent::from(KeyCode::Down));
     app.click(Position::new(3, s.lines().position(|l| l.contains("README.md +1")).unwrap() as u16));
@@ -1106,7 +1110,7 @@ fn model_effort_and_rewind_with_no_choice_are_pickers() {
     // Enter asks first, with what goes; Esc keeps the conversation and the picker
     app.key(KeyEvent::from(KeyCode::Enter));
     let s = draw(&mut app);
-    assert!(s.contains("It forgets 2 messages: this one and the 1 after it.") && s.contains("Enter rewinds · Esc keeps it"), "{s}");
+    assert!(s.contains("It forgets 2 messages: this one and the 1 after it.") && s.contains("└ Enter  Rewind    Esc  Keep ─"), "{s}");
     app.key(KeyEvent::from(KeyCode::Esc));
     assert!(app.panel == Some((Panel::Rewind(0), 1)) && app.rewind_ask.is_none() && app.agents[0].turns.len() == 2);
     // a move closes the question; the newest asks for itself alone
@@ -1147,7 +1151,7 @@ fn the_members_window_switches_a_members_model_and_effort() {
     term.draw(|f| app.draw(f)).unwrap();
     let s = buffer_text(term.backend().buffer(), false);
     let rows: Vec<&str> = s.lines().collect();
-    let bottom = rows.iter().position(|l| l.contains("Esc closes")).unwrap();
+    let bottom = rows.iter().position(|l| l.contains("Esc  Close")).unwrap();
     assert!(bottom == 15 && s.contains("Continue with ChatGPT") && !s.contains("bob says"), "{s}");
     assert!(rows[bottom + 1..].iter().take(8).all(|l| l.trim().is_empty()), "{s}");
     assert!(

@@ -960,7 +960,7 @@ pub(crate) struct App {
     /// The poll over the composer and the option its ❯ is on.
     pub(crate) poll_at: (i64, usize),
     /// Pending user questions. Refresh on a question event, never on a frame.
-    questions: Vec<store::questions::PendingQuestion>,
+    pub(crate) questions: Vec<store::questions::PendingQuestion>,
     pub(crate) question_drafts: question::State,
     pub(crate) delivery: delivery::State,
     pub(crate) checked: Option<std::time::Instant>,

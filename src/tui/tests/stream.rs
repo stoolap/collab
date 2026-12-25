@@ -209,7 +209,7 @@ fn enter_opens_an_edit_numbered_in_its_box() {
     app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     let s = text(&app);
     assert!(app.detail == Some((w, 0)) && s.contains(" 1 + let x1 = 1;") && s.contains("15 + let x15 = 15;"), "{s}");
-    assert!(s.contains("· Write /x/a.rs · Esc closes") && !s.contains("@@"), "{s}");
+    assert!(s.contains("· Write /x/a.rs ─") && s.contains("└ ↑↓  Scroll    Esc  Close ─") && !s.contains("@@"), "{s}");
     // the wheel is the box's, the selection behind stays; it all
     // fits, so it does not scroll
     app.handle(Ev::Scroll(1));
@@ -1251,9 +1251,9 @@ fn a_scene_draws_the_screen_without_running_anyone() {
     // on a short terminal the ask keeps its keys and the list its
     // "N of M"
     let text = screen("commands", 60, 16, false).unwrap();
-    assert!(text.contains("3. Deny") && text.contains("Ctrl+X denies") && text.contains("› /help") && text.contains("1 of "), "{text}");
+    assert!(text.contains("3. Deny") && text.contains("Ctrl+X  Deny") && text.contains("› /help") && text.contains("1 of "), "{text}");
     let text = screen("group", 80, 11, false).unwrap();
-    assert!(text.contains("@claude asks") && text.contains("❯ 1. Allow") && text.contains("Ctrl+X denies"), "{text}");
+    assert!(text.contains("@claude asks") && text.contains("❯ 1. Allow") && text.contains("Ctrl+X  Deny"), "{text}");
     // scrolled with the pick; a click takes the row it is on
     let mut app = App::offline(&["alice"]);
     app.input.insert_str("/");

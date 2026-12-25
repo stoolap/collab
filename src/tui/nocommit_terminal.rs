@@ -1,4 +1,4 @@
-use super::{io, open_for_question, setup_terminal, terminal_input::terminal_key};
+use super::{io, key_lines::key_hints, open_for_question, setup_terminal, terminal_input::terminal_key};
 use crate::app::nocommit::*;
 use crate::app::trust::StopCommand;
 use crate::platform::paths::Paths;
@@ -10,7 +10,7 @@ use std::io::IsTerminal;
 use std::sync::atomic::AtomicBool;
 
 pub(crate) fn terminal_lines(shown: &Shown, area: Rect, page: &mut usize) -> Vec<Line<'static>> {
-    use setup_terminal::{START_WIDTH, append_page, brand_column, key_hints, path_tail, start_brand, wrapped_rows};
+    use setup_terminal::{START_WIDTH, append_page, brand_column, path_tail, start_brand, wrapped_rows};
     let bold = Style::default().add_modifier(Modifier::BOLD);
     let muted = Style::default().add_modifier(Modifier::DIM);
     let width = brand_column(area, START_WIDTH).width.max(1);
@@ -102,7 +102,7 @@ pub(in crate::tui) fn ask(paths: &Paths, missing: Missing, mode: CommitMode) -> 
 }
 
 pub(crate) fn identity_lines(form: &identity::Form) -> Vec<Line<'static>> {
-    use setup_terminal::{key_hints, start_brand};
+    use setup_terminal::start_brand;
     let bold = Style::default().add_modifier(Modifier::BOLD);
     let mut lines = vec![start_brand(), Line::default(), Line::styled(identity::TITLE, bold), Line::default()];
     if form.busy() {

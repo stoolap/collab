@@ -1,4 +1,4 @@
-use super::{field_bar, selection, setup_terminal};
+use super::{field_bar, key_lines::key_hints, selection, setup_terminal};
 use crate::app::signin::*;
 
 impl Window {
@@ -106,7 +106,7 @@ impl Window {
         let mut clicks = Vec::new();
         let mut row = Line::default();
         for (key, label, action) in actions {
-            let hint = setup_terminal::key_hints(&[(key, label)]);
+            let hint = key_hints(&[(key, label)]);
             if !row.spans.is_empty() {
                 if row.width() + 4 + hint.width() > usize::from(width) {
                     lines.push(std::mem::take(&mut row));

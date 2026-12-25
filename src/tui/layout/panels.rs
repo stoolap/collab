@@ -26,17 +26,23 @@ impl TerminalApp {
             let mut lines = Vec::new();
             let mut spend_hits = Vec::new();
             let mut context_hits = Vec::new();
-            let title = match open {
-                Panel::Tasks => self.task_panel_lines(&board, &mut lines),
+            let (title, keys) = match open {
+                Panel::Tasks => (" Tasks ", self.task_panel_lines(&board, &mut lines)),
                 // a post read whole: its conversation, oldest first; the
                 // reply is written in the composer under it
-                Panel::Inbox if let Some(i) = self.reading.filter(|&i| i < self.entries.len()) => self.conversation_panel_lines(i, area, &board, &mut lines),
+                Panel::Inbox if let Some(i) = self.reading.filter(|&i| i < self.entries.len()) => {
+                    self.conversation_panel_lines(i, area, &board, &mut lines);
+                    (" My messages ", key_lines::conversation(self.plan_in(i).is_some()))
+                }
                 // the posts to the person as a mail list: a row a
                 // conversation, newest first, the picked one marked
-                Panel::Inbox => self.inbox_panel_lines(area, &mut scroll, &mut lines),
+                Panel::Inbox => {
+                    self.inbox_panel_lines(area, &mut scroll, &mut lines);
+                    (" My messages ", key_lines::INBOX)
+                }
                 Panel::Keys => {
                     lines = self.keys_lines(area.width.saturating_sub(2) as usize);
-                    " Help · ↑↓ scroll · Esc closes "
+                    (" Help ", key_lines::SCROLLS)
                 }
                 // what the group spent, as Tern's Usage window: the totals,
                 // the account's limits, costs over time and daily turns
@@ -47,7 +53,7 @@ impl TerminalApp {
                     self.spend_panel_totals(w, &members, &merges, &tasks, &mut lines);
                     self.spend_panel_charts(area, &merges, &mut lines, &mut context_hits);
                     self.spend_panel_members(w, &members, &mut lines, &mut spend_hits);
-                    " Usage · ↑↓ scroll · Esc closes · ←→ show details · Enter hides details · click a chart name to filter "
+                    (" Usage ", key_lines::USAGE)
                 }
                 Panel::Members
                 | Panel::Member(_)
@@ -66,10 +72,11 @@ impl TerminalApp {
                         lines.extend(self.member_facts(a, &board, room.width.saturating_sub(2) as usize));
                         lines.push(Line::raw(""));
                     }
-                    " Members · ↑↓ scroll · Esc closes "
+                    (" Members ", key_lines::SCROLLS)
                 }
             };
-            let p = Paragraph::new(lines.clone()).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(hint(title, area.width)));
+            let block = key_lines::window(title, keys, area.width);
+            let p = Paragraph::new(lines.clone()).wrap(Wrap { trim: false }).block(block);
             // as high as the lines need, wrapped as drawn (borders in), up
             // to the screen; it scrolls as far as its last line
             let need = p.line_count(area.width).min(u16::MAX as usize) as u16;
@@ -311,7 +318,7 @@ impl TerminalApp {
         }
     }
 
-    fn inbox_panel_lines(&self, area: Rect, scroll: &mut u16, lines: &mut Vec<Line<'_>>) -> &'static str {
+    fn inbox_panel_lines(&self, area: Rect, scroll: &mut u16, lines: &mut Vec<Line<'_>>) {
         let rows = self.inbox_rows();
         let dim = Style::default().fg(Color::DarkGray);
         // the list may have shrunk under the pick: its last row is picked
@@ -342,10 +349,9 @@ impl TerminalApp {
             lines.push(Line::raw("Nothing for you yet"));
             lines.push(Line::styled("Posts that mention you show here.", dim));
         }
-        " My messages · ↑↓ pick · Enter opens · Esc closes "
     }
 
-    fn conversation_panel_lines(&self, i: usize, area: Rect, board: &str, lines: &mut Vec<Line<'_>>) -> &'static str {
+    fn conversation_panel_lines(&self, i: usize, area: Rect, board: &str, lines: &mut Vec<Line<'_>>) {
         let w = area.width.saturating_sub(4) as usize;
         for (id, _, title) in board.lines().filter_map(board_item) {
             if task_wait_question(title) == self.surface.task_wait_reply.or(Some(self.entries[i].post))
@@ -368,14 +374,10 @@ impl TerminalApp {
             lines.push(Line::raw(""));
         }
         lines.pop();
-        if self.plan_in(i).is_some() {
-            " My messages · Ctrl+R review the plan · Esc back · Ctrl+G show in stream · PgUp PgDn scroll "
-        } else {
-            " My messages · Esc back · Ctrl+G show in stream · PgUp PgDn scroll "
-        }
     }
 
-    fn task_panel_lines(&self, board: &str, lines: &mut Vec<Line<'_>>) -> &'static str {
+    /// Fills `lines` and gives the panel's keys.
+    fn task_panel_lines(&self, board: &str, lines: &mut Vec<Line<'_>>) -> &'static [key_lines::Key<'static>] {
         // Tern's checklist: a phase for each task with parts, open parts
         // first. Other tasks have their own phase. Notes show the holder
         // and measurements.
@@ -424,29 +426,25 @@ impl TerminalApp {
         if lines.is_empty() {
             lines.push(Line::raw("no open tasks"));
         }
-        if board.lines().filter_map(board_item).any(|(_, _, title)| task_wait_question(title).is_some()) {
-            " Tasks · Ctrl+P My messages · ↑↓ scroll · Esc closes "
-        } else {
-            " Tasks · ↑↓ scroll · Esc closes "
-        }
+        key_lines::tasks(board.lines().filter_map(board_item).any(|(_, _, title)| task_wait_question(title).is_some()))
     }
 }
 
 impl TerminalApp {
     pub(super) fn draw_member_command(&self, frame: &mut Frame, room: Rect, at: usize) {
         let Some(pick) = &self.member_command else { return };
-        let (title, keys) = match pick.action {
-            Action::Stop => ("Stop a member", "↑↓ pick · Enter stops · Esc closes"),
-            Action::Compact => ("Compact a member's conversation", "↑↓ pick · Enter compacts · Esc closes"),
-            Action::Rewind => ("Rewind a member", "↑↓ pick · Enter opens · Esc closes"),
+        let title = match pick.action {
+            Action::Stop => "Stop a member",
+            Action::Compact => "Compact a member's conversation",
+            Action::Rewind => "Rewind a member",
         };
-        let area = Rect { height: room.height.min((pick.names.len() + 3).min(u16::MAX as usize) as u16), ..room };
-        let visible = usize::from(area.height.saturating_sub(3));
+        let area = Rect { height: room.height.min((pick.names.len() + 2).min(u16::MAX as usize) as u16), ..room };
+        let visible = usize::from(area.height.saturating_sub(2));
         let first = (at + 1).saturating_sub(visible);
-        let mut lines: Vec<_> =
+        let lines: Vec<_> =
             pick.names.iter().enumerate().skip(first).take(visible).map(|(i, n)| Line::raw(format!("{} @{n}", if at == i { "❯" } else { " " }))).collect();
-        lines.push(Line::raw(keys));
+        let block = key_lines::window(title, key_lines::member_command(pick.action), area.width);
         frame.render_widget(Clear, area);
-        self.paint_panel(frame, area, lines, Some(Block::default().borders(Borders::ALL).title(hint(title, area.width))), 0, false);
+        self.paint_panel(frame, area, lines, Some(block), 0, false);
     }
 }
