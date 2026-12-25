@@ -205,16 +205,30 @@ fn a_claude_member_in_plan_mode_calls_collab_s_own_tools_with_no_card() {
     asked(&mut app, "p12", "mcp__collab__post", rule);
     assert!(taken(&answers).is_empty());
     assert_eq!(app.asks.len(), 2);
-    // out of plan mode, another tool, or after a /stop: the card, no answer
+    // Claude entered plan mode without Collab setting the member's mode.
     app.agents[0].planning = false;
     ask(&mut app, "p7", "mcp__collab__post");
+    ask(&mut app, "p13", "mcp__collab__ask");
+    ask(&mut app, "p14", "mcp__collab__ready");
+    ask(&mut app, "p15", "mcp__collab__restart");
+    assert_eq!(
+        taken(&answers),
+        [
+            "p7 allow false".into(),
+            "p13 allow false".into(),
+            format!("p14 deny `ready` {}", crate::runtime::server::IN_PLAN_MODE),
+            format!("p15 deny `restart` {}", crate::runtime::server::IN_PLAN_MODE),
+        ]
+    );
+    assert_eq!(app.asks.len(), 2);
+    // Another tool or after a /stop: the card, no answer.
     app.agents[0].planning = true;
     ask(&mut app, "p8", "Bash");
     app.agents[0].status = agents::Status::Working;
     app.agents[0].interrupt().unwrap();
     ask(&mut app, "p9", "mcp__collab__post");
     assert!(taken(&answers).is_empty());
-    assert_eq!(app.asks.len(), 5);
+    assert_eq!(app.asks.len(), 4);
 }
 
 /// A Claude member adds no task before its plan's approval.

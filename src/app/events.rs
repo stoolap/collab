@@ -685,9 +685,8 @@ impl App {
                     self.error(format!("could not answer @{name}: {e}"));
                 }
             }
-            // Claude Code's plan mode asks of collab's own tools: collab
-            // answers with no card, and keeps no ask, while it has the
-            // member in plan mode and not stopped; else the card as before
+            // Claude Code's mode ask of a Collab tool also signals plan
+            // mode when the member entered it with EnterPlanMode.
             AgentEvent::ModeAsk(ask) => match *ask {
                 // `task` waits for the plan's approval. Collab does not see
                 // EnterPlanMode: a session not started in plan mode asks
@@ -702,7 +701,7 @@ impl App {
                         self.error(format!("could not answer @{name}: {e}"));
                     }
                 }
-                AgentEvent::Ask { request_id, tool, input, .. } if !self.agents[i].stopped && self.agents[i].mode(&self.opts) == "plan" => {
+                AgentEvent::Ask { request_id, tool, input, .. } if !self.agents[i].stopped => {
                     let a = &mut self.agents[i];
                     let answered = match tool.strip_prefix("mcp__collab__") {
                         Some(own @ ("ready" | "restart")) => a.refuse(&request_id, &format!("`{own}` {}", crate::runtime::server::IN_PLAN_MODE)),
