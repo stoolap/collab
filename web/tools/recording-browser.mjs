@@ -29,7 +29,7 @@ export async function verifyGestures({ corpus, shots, capture, evaluate, send },
     for (const [scene, target, expected] of [
       ["model", ".cb-picker-esc", { ev: "action", id: "layer.model", act: "close", sf: "s1" }],
       ["spend", "layer.spend.context-menu.context-members.0.0", { ev: "change", id: "layer.spend.context-menu.context-members.0.0", value: "0", checked: true, name: "member", sf: "s1" }],
-      ["endpoint-form", "layer.endpoints.end", { ev: "action", id: "layer.endpoints.end", act: "click", sf: "s1" }],
+      ["endpoint-form", "layer.endpoints.setup.step.actions.tail.back", { ev: "action", id: "layer.endpoints.setup.step.actions.tail.back", act: "click", sf: "s1" }],
     ]) {
       if (!present.has(`${scene}.jsonl`)) continue;
       const records = readJsonl(join(corpus, `${scene}.jsonl`))

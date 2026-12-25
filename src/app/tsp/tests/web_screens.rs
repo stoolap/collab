@@ -1739,6 +1739,15 @@ fn sdk_web_screen_corpus() {
     endpoints.act(crate::app::other_endpoints::Action::Add);
     app.other_endpoints = Some(endpoints);
     save("endpoint-form", record(&temp.path().join("endpoint-form"), &mut app), "layer.endpoints");
+    let (url, _, server) = crate::harness::others::fake::serve(vec![crate::harness::others::fake::json_reply(200, r#"{"data":[{"id":"qwen3-coder"}]}"#)]);
+    crate::harness::others::endpoint::add(local.path(), "local", &url, "fake-key".into(), &std::sync::atomic::AtomicBool::new(false)).unwrap();
+    server.join().unwrap();
+    let mut endpoints = crate::app::other_endpoints::Window::new(local.path().into(), false);
+    for _ in 0..2 {
+        endpoints.act(crate::app::other_endpoints::Action::Pick(0));
+    }
+    app.other_endpoints = Some(endpoints);
+    save("endpoint-window", record(&temp.path().join("endpoint-window"), &mut app), crate::app::other_endpoints::WINDOW_HINT);
     app.other_endpoints = None;
     app.close_screen.confirming = true;
     save("close", record(&temp.path().join("close"), &mut app), "Closing stops");

@@ -20,7 +20,7 @@
     "el": ["actions","aria","attrs","checked","key","name","role","tag","text","title","type","value"],
     "elapsed": ["age","format","key","role","stopped"],
     "empty": ["icon","key","text","title"],
-    "field": ["error","key","label","role"],
+    "field": ["error","hint","key","label","role"],
     "icon": ["key","name","tone"],
     "image": ["alt","blob","h","key","path","role","w"],
     "input": ["actions","anchor","aria","clear","cursor","icon","key","mono","placeholder","readonly","role","suffix","text","variant"],

@@ -336,7 +336,8 @@ pub(in crate::tui) fn run(paths: &Paths) -> io::Result<Start> {
                         window.terminal(&[], f, &mut selection.borrow_mut(), |area, action| hits.borrow_mut().push((area, Action::SignIn(action))));
                     }
                     Step::Endpoints(window) => {
-                        window.terminal(f, &mut selection.borrow_mut(), |area, action| hits.borrow_mut().push((area, Action::Endpoint(action))));
+                        window
+                            .terminal(Some(&project), f, &mut selection.borrow_mut(), |area, action| hits.borrow_mut().push((area, Action::Endpoint(action))));
                     }
                     _ => {
                         let mut displayed = selection::Displayed::default();

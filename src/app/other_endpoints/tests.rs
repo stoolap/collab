@@ -56,7 +56,7 @@ fn adds_refreshes_sets_a_window_and_removes_an_endpoint() {
     act(&mut w, Action::Pick(2));
     let secret = "fake-key-endpoint-ui";
     w.paste(secret);
-    let surface = w.tern().to_json().to_string();
+    let surface = w.tern(true).to_json().to_string();
     assert!(surface.contains(MASK) && !surface.contains(secret), "{surface}");
     act(&mut w, Action::Save);
     finish(&mut w);
@@ -83,7 +83,7 @@ fn adds_refreshes_sets_a_window_and_removes_an_endpoint() {
     assert!(w.prompt().unwrap().contains("Remove local?"));
     act(&mut w, Action::Save);
     finish(&mut w);
-    assert_eq!(w.message(), Some("No saved endpoints."));
+    assert_eq!(w.message(), Some("No saved endpoints"));
 }
 
 fn key(w: &mut Window, code: KeyCode) {
@@ -98,9 +98,10 @@ fn typed(w: &mut Window, text: &str) {
 
 /// The form's field `i` as the Tern tree draws it: the field, its input.
 fn drawn(w: &Window, i: usize) -> (serde_json::Value, serde_json::Value) {
-    let tree = w.tern().to_json();
-    let body = tree["c"].as_array().unwrap().iter().find(|n| n["p"]["key"] == "body").unwrap();
-    let field = body["c"].as_array().unwrap().iter().find(|n| n["p"]["key"] == format!("field{i}")).unwrap().clone();
+    let mut field = w.tern(true).to_json();
+    for key in ["setup", "step", "body", &format!("field{i}")] {
+        field = field["c"].as_array().unwrap().iter().find(|n| n["p"]["key"] == key).unwrap().clone();
+    }
     let input = field["c"][0].clone();
     (field, input)
 }
@@ -166,7 +167,7 @@ fn the_terminal_puts_its_caret_where_the_keys_edit() {
     }
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
     let draw = |term: &mut ratatui::Terminal<ratatui::backend::TestBackend>, w: &Window| {
-        term.draw(|f| w.terminal(f, &mut Default::default(), |_, _| {})).unwrap();
+        term.draw(|f| w.terminal(None, f, &mut Default::default(), |_, _| {})).unwrap();
         let at = term.get_cursor_position().unwrap();
         let row = crate::tui::buffer_text(term.backend().buffer(), false).lines().nth(usize::from(at.y)).unwrap().to_owned();
         (at.x, row)
@@ -197,7 +198,7 @@ fn the_api_key_reaches_the_tree_only_as_dots_in_a_readonly_field() {
     }
     typed(&mut w, &secret[5..8]);
     assert_eq!(texts(&w)[KEY_FIELD], secret);
-    let tree = w.tern().to_json().to_string();
+    let tree = w.tern(true).to_json().to_string();
     for part in [secret, &secret[..5], &secret[5..8], &secret[8..]] {
         assert!(!tree.contains(part), "{part:?} in {tree}");
     }
@@ -312,7 +313,7 @@ fn a_broken_file_is_shown_without_hiding_or_removing_another_saved_endpoint() {
     assert_eq!(w.row(0).unwrap().text, "broken");
     assert_eq!(w.row(1).unwrap().text, "sound");
     act(&mut w, Action::Pick(0));
-    assert!(w.message().unwrap().contains("broken"));
+    assert!(w.problem().is_some_and(|(title, next)| title == "Collab cannot read this endpoint" && next.contains("broken")));
     act(&mut w, Action::Remove);
     act(&mut w, Action::Save);
     finish(&mut w);
@@ -331,7 +332,7 @@ fn rejects_plain_remote_http_and_invalid_or_taken_names_in_the_form() {
     act(&mut w, Action::Save);
     assert!(w.invalid.is_some_and(|(field, reason)| field == 0 && reason.contains("localhost")));
     assert!(matches!(w.page, Page::Add { .. }));
-    let surface = w.tern().to_json().to_string();
+    let surface = w.tern(true).to_json().to_string();
     assert!(surface.contains("localhost"), "the reason shows under the address: {surface}");
     let select_all = KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL);
     assert!(!w.key(select_all));
@@ -346,8 +347,48 @@ fn rejects_plain_remote_http_and_invalid_or_taken_names_in_the_form() {
     w.paste("taken");
     act(&mut w, Action::Save);
     finish(&mut w);
-    assert!(w.message().unwrap().contains("Use a different name"));
+    assert!(w.problem().is_some_and(|(title, next)| title == "The endpoint was not saved" && next.contains("Use a different name")));
     assert!(matches!(w.page, Page::Add { .. }));
+    let surface = w.tern(true).to_json().to_string();
+    assert!(surface.contains("collab.setup.notice.title") && surface.contains("Use a different name"), "{surface}");
+}
+
+#[test]
+fn the_terminal_window_is_a_box_in_a_session_and_the_start_column_in_setup() {
+    let home = tempfile::tempdir().unwrap();
+    let draw = |w: &Window, project: Option<&str>| {
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+        let mut hits = Vec::new();
+        term.draw(|f| w.terminal(project, f, &mut Default::default(), |area, action| hits.push((area, action)))).unwrap();
+        let buf = term.backend().buffer().clone();
+        let rows: Vec<_> = crate::tui::buffer_text(&buf, false).lines().map(str::to_owned).collect();
+        (rows, buf, hits)
+    };
+    let at = |rows: &[String], text: &str| rows.iter().position(|row| row.contains(text)).unwrap_or_else(|| panic!("{text}: {rows:#?}"));
+    let mut w = Window::new(home.path().to_owned(), false);
+    let (rows, _, hits) = draw(&w, None);
+    let (top, keys) = (at(&rows, "┌ Saved endpoints "), at(&rows, "└ Enter  Add endpoint    Esc  Close "));
+    assert_eq!(keys - top, 3, "the box is as tall as its text: {rows:#?}");
+    assert_eq!(hits.iter().filter(|(_, action)| *action == Action::Back).count(), 1);
+    act(&mut w, Action::Add);
+    w.paste("not an address");
+    act(&mut w, Action::Save);
+    for project in [None, Some("/work/demo")] {
+        let (rows, buf, hits) = draw(&w, project);
+        let (field, name) = (at(&rows, "› API base URL: not an address"), at(&rows, "  Endpoint name:"));
+        assert!(name > field + 1, "the reason stands under its field: {rows:#?}");
+        let x = rows[field].chars().position(|c| c == '›').unwrap() as u16;
+        assert_eq!(buf[(x, field as u16 + 1)].fg, ratatui::style::Color::Red);
+        let keys = at(&rows, "Enter  Save endpoint    Tab  Next    Esc  Back");
+        for (label, action) in [("Enter", Action::Save), ("Esc", Action::Back)] {
+            let x = rows[keys][..rows[keys].find(label).unwrap()].chars().count() as u16;
+            assert!(hits.iter().any(|&(area, hit)| hit == action && area.contains((x, keys as u16).into())), "{label}: {hits:?}");
+        }
+        if project.is_some() {
+            assert!(at(&rows, "collab v") < at(&rows, "Saved endpoints") && at(&rows, "Saved endpoints") < at(&rows, "/work/demo"));
+            assert!(at(&rows, "/work/demo") < field && !rows.iter().any(|row| row.contains('┌')), "{rows:#?}");
+        }
+    }
 }
 
 #[test]
@@ -355,7 +396,7 @@ fn blocks_recorded_keys_and_cancels_an_open_window_on_stop() {
     let home = tempfile::tempdir().unwrap();
     let mut w = Window::new(home.path().to_owned(), true);
     act(&mut w, Action::Add);
-    assert_eq!(w.message(), Some(RECORDING));
+    assert_eq!(w.problem(), Some((signin::NO_KEY_HERE, signin::API_RECORDING)));
     assert!(matches!(w.page, Page::List));
     let (send, result) = mpsc::channel();
     let stop = Arc::new(AtomicBool::new(false));
@@ -429,6 +470,6 @@ fn escape_during_a_model_check_discards_the_late_answer() {
         thread::sleep(Duration::from_millis(2));
     }
     app.poll_endpoints();
-    assert_eq!(app.other_endpoints.as_ref().unwrap().message(), Some("No saved endpoints."));
+    assert_eq!(app.other_endpoints.as_ref().unwrap().message(), Some("No saved endpoints"));
     assert!(endpoint::list(home.path()).is_empty());
 }

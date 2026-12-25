@@ -62,7 +62,7 @@ impl TerminalApp {
         }
         if let Some(window) = &self.other_endpoints {
             self.layout.hits.borrow_mut().retain(|(_, msg)| matches!(msg, tsp::Msg::StopAll));
-            window.terminal(f, self.layout.overlay_selection.borrow_mut().next(), |area, act| self.hit(area, tsp::Msg::EndpointAction(act)));
+            window.terminal(None, f, self.layout.overlay_selection.borrow_mut().next(), |area, act| self.hit(area, tsp::Msg::EndpointAction(act)));
         }
         if let Some(view) = self.askpass_view() {
             self.layout.hits.borrow_mut().retain(|(_, msg)| matches!(msg, tsp::Msg::StopAll));

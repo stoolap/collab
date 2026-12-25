@@ -253,7 +253,7 @@ impl App {
             layer.push(group.window.tern(&self.sign_in_waiting(), Msg::SignInAction, web));
         }
         if let Some(window) = &self.other_endpoints {
-            layer.push(window.tern());
+            layer.push(window.tern(web));
         }
         layer.extend(self.askpass_tern(Msg::AskpassAction));
         let invite = link.and_then(|link| link.window.as_ref());

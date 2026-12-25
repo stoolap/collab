@@ -5,17 +5,18 @@ use crate::harness::others::endpoint::{self, Model};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicU64;
 
-const TITLE: &str = "Saved endpoints";
+pub(crate) const TITLE: &str = "Saved endpoints";
 const MASK: &str = "••••••••";
-const RECORDING: &str = "This session records input. Open a session without TSP recording to enter an API key.";
 const MAX_FIELD: usize = 16 * 1024;
 pub(crate) const FIELDS: [&str; 3] = ["API base URL", "Endpoint name", "API key"];
 /// The field the API key is typed in: readonly in Tern, as Tern draws a
 /// key typed in an editable field before collab can mask it.
 pub(crate) const KEY_FIELD: usize = 2;
 /// The Tern ids of the form's fields and of the context window's, which
-/// get the keys (the layer's overlay, its body, the field, the input).
-const FIELD_IDS: [&str; 3] = ["layer.endpoints.body.field0.input", "layer.endpoints.body.field1.input", "layer.endpoints.body.field2.input"];
+/// get the keys (the layer's overlay, its card's step and body, the field,
+/// the input).
+const FIELD_IDS: [&str; 3] =
+    ["layer.endpoints.setup.step.body.field0.input", "layer.endpoints.setup.step.body.field1.input", "layer.endpoints.setup.step.body.field2.input"];
 const START_FIELD_IDS: [&str; 3] = ["main.setup.step.body.field0.input", "main.setup.step.body.field1.input", "main.setup.step.body.field2.input"];
 pub(crate) const WINDOW_LABEL: &str = "Context window (tokens)";
 pub(crate) const WINDOW_HINT: &str = "Leave empty to use 32k.";
@@ -148,6 +149,8 @@ pub(crate) struct Window {
     shown: u64,
     pub(crate) pick: usize,
     pub(crate) note: Option<String>,
+    /// Why the last action did not finish.
+    failure: Option<String>,
     /// What is wrong with a field's text: the field, the reason.
     pub(crate) invalid: Option<(usize, &'static str)>,
     recording: bool,
@@ -190,6 +193,7 @@ impl Window {
             shown: PAGES.fetch_add(1, Ordering::Relaxed),
             pick: 0,
             note: None,
+            failure: None,
             invalid: None,
             recording,
             setup: false,
@@ -224,7 +228,7 @@ impl Window {
                 match result {
                     Ok(true) => self.chosen = Some(model.clone()),
                     Ok(false) => self.note = Some(NO_TOOLS.into()),
-                    Err(reason) => self.note = Some(reason),
+                    Err(reason) => self.failure = Some(reason),
                 }
             }
             return true;
@@ -243,7 +247,7 @@ impl Window {
                 self.page = Page::List;
                 self.pick = 0;
             }
-            Err(reason) => self.note = Some(reason),
+            Err(reason) => self.failure = Some(reason),
         }
         true
     }
@@ -259,7 +263,7 @@ impl Window {
             }
         }) {
             Ok(worker) => self.job = Some(Job { stop, result, worker: Some(worker) }),
-            Err(error) => self.note = Some(format!("Cannot start the endpoint check: {error}")),
+            Err(error) => self.failure = Some(format!("Cannot start the endpoint check: {error}")),
         }
     }
 
@@ -279,9 +283,10 @@ impl Window {
             return false;
         }
         self.note = None;
+        self.failure = None;
         self.invalid = None;
         match (action, &mut self.page) {
-            (Action::Add, Page::List) if self.recording => self.note = Some(RECORDING.into()),
+            (Action::Add, Page::List) if self.recording => self.failure = Some(signin::API_RECORDING.into()),
             (Action::Add, Page::List) => self.show(Page::Add { fields: Default::default(), name_set: false }),
             (Action::Pick(i), Page::List) if i < self.saves.len() => self.show(Page::Endpoint(i)),
             (Action::Pick(i), Page::Add { .. }) if i < 3 => self.pick = i,
@@ -298,7 +303,7 @@ impl Window {
                         Some(false) => self.note = Some(NO_TOOLS.into()),
                         None => match ToolCheck::start(self.home.clone(), &model) {
                             Ok(check) => self.check = Some(check),
-                            Err(reason) => self.note = Some(reason),
+                            Err(reason) => self.failure = Some(reason),
                         },
                     }
                     self.show(Page::Choose { endpoint: at, model });
@@ -399,6 +404,7 @@ impl Window {
             }
         }
         self.note = None;
+        self.failure = None;
         self.invalid = None;
     }
 
@@ -474,7 +480,7 @@ impl Window {
         self.act(action)
     }
 
-    fn rows(&self) -> usize {
+    pub(crate) fn rows(&self) -> usize {
         match &self.page {
             Page::List => self.saves.len() + 1,
             Page::Endpoint(at) => self.saves[*at].models.as_ref().map_or(0, Vec::len) + 2,
@@ -483,7 +489,7 @@ impl Window {
         }
     }
 
-    fn row(&self, i: usize) -> Option<Row> {
+    pub(crate) fn row(&self, i: usize) -> Option<Row> {
         let (text, action) = match &self.page {
             Page::List if i == self.saves.len() => ("Add endpoint".into(), Action::Add),
             Page::List => (self.saves.get(i)?.name.clone(), Action::Pick(i)),
@@ -508,11 +514,25 @@ impl Window {
     }
 
     pub(crate) fn message(&self) -> Option<&str> {
-        self.note.as_deref().or_else(|| match self.page {
-            Page::List if self.saves.is_empty() => Some("No saved endpoints."),
-            Page::Endpoint(at) => self.saves[at].models.as_ref().err().map(String::as_str),
-            _ => None,
-        })
+        let empty = matches!(self.page, Page::List) && self.saves.is_empty();
+        self.note.as_deref().or(empty.then_some("No saved endpoints"))
+    }
+
+    /// What went wrong, and the reason with what to do.
+    pub(crate) fn problem(&self) -> Option<(&'static str, &str)> {
+        if let Some(reason) = &self.failure {
+            let title = match self.page {
+                Page::List => signin::NO_KEY_HERE,
+                Page::Add { .. } => "The endpoint was not saved",
+                Page::Endpoint(_) => "The models were not refreshed",
+                Page::Window { .. } => "The context window was not saved",
+                Page::Remove(_) => "The endpoint was not removed",
+                Page::Choose { .. } => "The tool check did not finish",
+            };
+            return Some((title, reason));
+        }
+        let Page::Endpoint(at) = self.page else { return None };
+        self.saves[at].models.as_ref().err().map(|reason| ("Collab cannot read this endpoint", reason.as_str()))
     }
 
     pub(crate) fn prompt(&self) -> Option<String> {
@@ -535,6 +555,21 @@ impl Window {
         }
     }
 
+    /// What Enter does with the picked row of a list.
+    pub(crate) fn pick_label(&self) -> Option<&'static str> {
+        match self.page {
+            Page::List if self.pick == self.saves.len() => Some("Add endpoint"),
+            Page::List => Some("Open"),
+            Page::Endpoint(at) => match self.pick {
+                0 => Some("Refresh models"),
+                1 => Some("Remove endpoint"),
+                _ if self.setup => Some("Use this model"),
+                i => self.model(at, i - 2).filter(|m| m.window.is_none()).map(|_| "Set context window"),
+            },
+            _ => None,
+        }
+    }
+
     pub(crate) fn shown_rows(&self, count: usize) -> impl Iterator<Item = (usize, Row)> + '_ {
         let first = self.pick.saturating_sub(count.saturating_sub(1));
         (first..self.rows().min(first + count)).filter_map(move |i| self.row(i).map(|r| (i, r)))
@@ -544,10 +579,13 @@ impl Window {
         if self.check.is_some() { "Checking tool calls…" } else { "Checking the model list…" }
     }
 
-    fn body(&self, start: bool) -> tern_sdk::ui::Col<tsp::Msg> {
+    fn body(&self) -> tern_sdk::ui::Col<tsp::Msg> {
         use tern_sdk::ui;
         let act = tsp::Msg::EndpointAction;
         let mut body = ui::col().key("body").gap(ui::Gap::Sm);
+        if let Some(note) = self.message() {
+            body = body.child(ui::text(note).key("note"));
+        }
         if let Some(prompt) = self.prompt() {
             body = body.child(ui::text(prompt).key("prompt"));
         }
@@ -600,12 +638,6 @@ impl Window {
                 }
             }
         }
-        if !start {
-            body = body.children(self.save_action());
-        }
-        if let Some(note) = self.message() {
-            body = body.child(ui::text(note.to_owned()).key("note"));
-        }
         body
     }
 
@@ -619,47 +651,34 @@ impl Window {
     pub(crate) fn close_label(&self) -> &'static str {
         if matches!(self.page, Page::Remove(_)) || self.busy() {
             "Cancel"
-        } else if matches!(self.page, Page::List) {
+        } else if matches!(self.page, Page::List) && !self.setup {
             "Close"
         } else {
             "Back"
         }
     }
 
-    pub(super) fn start(&self, head: &tsp::Head) -> tern_sdk::ui::View<tsp::Msg> {
-        use tern_sdk::ui;
-        tsp::StartScreen::dialog(
-            Some(head),
-            tsp::StartDialog {
-                title: TITLE,
-                context: head.project(),
-                notice: None,
-                content: vec![self.body(true).into()],
-                main: self.save_action(),
-                danger: false,
-                secondary: Vec::new(),
-                exit: ui::button(if self.close_label() == "Close" { "Back" } else { self.close_label() })
-                    .key("back")
-                    .keys(["esc"])
-                    .on_click(tsp::Msg::EndpointAction(Action::Back)),
-                foot: None,
-                wide: false,
-            },
-        )
+    fn dialog(&self, project: Option<tern_sdk::Node<tsp::Msg>>) -> tsp::StartDialog<'_> {
+        tsp::StartDialog {
+            title: TITLE,
+            context: project,
+            notice: self.problem().map(|(title, next)| tsp::StartNotice { title, next, detail: None }),
+            content: vec![self.body().into()],
+            main: self.save_action(),
+            danger: false,
+            secondary: Vec::new(),
+            exit: tern_sdk::ui::button(self.close_label()).key("back").keys(["esc"]).on_click(tsp::Msg::EndpointAction(Action::Back)),
+            foot: None,
+            wide: false,
+        }
     }
 
-    pub(super) fn tern(&self) -> tern_sdk::ui::Node<tsp::Msg> {
-        use tern_sdk::ui;
-        let act = tsp::Msg::EndpointAction;
-        ui::overlay()
-            .key("endpoints")
-            .head(TITLE)
-            .size(ui::OverlaySize::Md)
-            .modal(true)
-            .on_action("close", act(Action::Close))
-            .child(self.body(false))
-            .end(ui::button(self.close_label()).key("back").keys(["esc"]).on_click(act(Action::Back)))
-            .into()
+    pub(super) fn start(&self, head: &tsp::Head) -> tern_sdk::ui::View<tsp::Msg> {
+        tsp::StartScreen::dialog(Some(head), self.dialog(head.project()))
+    }
+
+    pub(super) fn tern(&self, web: bool) -> tern_sdk::Node<tsp::Msg> {
+        tsp::StartScreen::overlay("endpoints", self.dialog(None), tsp::Msg::EndpointAction(Action::Close), web)
     }
 }
 

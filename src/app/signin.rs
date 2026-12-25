@@ -43,7 +43,8 @@ const SETUP_API_PROMPT: &str = "Enter an API key to start 3 members. OpenAI bill
 pub(crate) const API_INPUT: &str = "Enter or paste an API key";
 pub(crate) const API_MASK: &str = "••••••••";
 const API_TOO_LONG: &str = "The API key is too long. Paste a shorter key or edit the field.";
-const API_RECORDING: &str = "This session records input. Open a session without TSP recording to enter an API key.";
+pub(super) const NO_KEY_HERE: &str = "You cannot enter an API key here";
+pub(super) const API_RECORDING: &str = "This session records input. Open a session without TSP recording to enter an API key.";
 pub(crate) const NOT_FINISHED: &str = "Sign-in did not finish";
 /// The Tern id of the window's field: in the overlay, and in the first
 /// setup's screen, which draws the window's body.
@@ -526,7 +527,7 @@ impl Window {
 
     /// The title of a failure that brings only a line of text.
     pub(crate) fn failure_title(&self) -> &'static str {
-        if self.failure.as_ref().map(ErrorText::as_str) == Some(API_RECORDING) { "You cannot enter an API key here" } else { NOT_FINISHED }
+        if self.failure.as_ref().map(ErrorText::as_str) == Some(API_RECORDING) { NO_KEY_HERE } else { NOT_FINISHED }
     }
 
     /// Who waits for the sign-in and why, then what the button does: the
