@@ -1636,8 +1636,10 @@ fn browser_key_answers_a_card_only_after_its_own_frame_among_many() {
         wake_loop(&mut browser, &mut app, &events, |b, _| b.last_ack == seq);
         std::thread::sleep(Duration::from_millis(320));
         tab.input.send(Some(vec![0x19])).unwrap(); // Ctrl+Y
-        events.recv_timeout(WAIT).unwrap();
-        browser.update(&mut app);
+        // A wake can be left from the ack: the number after the key says that
+        // the program took the key.
+        tab.event(json!({"ev":"typed","n":seq}));
+        wake_loop(&mut browser, &mut app, &events, |b, _| b.state.typed.last == seq);
         answer.try_recv()
     };
     assert_eq!(allow(&before), Err(mpsc::TryRecvError::Empty));
