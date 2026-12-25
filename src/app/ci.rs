@@ -16,6 +16,7 @@
 //! or `--json jobs`) or `gh run watch`. The screen shows each job's state
 //! above the output itself.
 
+use crate::rules::{Word, shell_words, starts_shell_command, substitutions};
 use crate::runtime::runs::{Ci, gh_job_flag};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -184,20 +185,26 @@ fn took(s: i64) -> String {
 /// The run `command` waits on and its repository, for a shell a member
 /// leaves in the background, which often writes nothing until the run ends:
 /// `gh run view|watch ID` or `gh pr checks N`, with that call's own -R. None
-/// for a call without -R after a `cd`: its folder is not known.
+/// for a call without -R after a `cd`: its folder is not known. A view's
+/// arguments must not select a job or expand to an unknown selector.
 pub(super) fn watched(command: &str) -> Option<(Ci, Option<String>)> {
     let mut moved = false;
-    command.split(['\n', ';', '|', '&', '(', ')', '$', '`']).find_map(|call| {
-        let words: Vec<&str> = call.split([' ', '\t', '"', '\'']).filter(|w| !w.is_empty()).collect();
-        moved |= matches!(words.first(), Some(&("cd" | "pushd")));
+    watched_calls(command, &mut moved).or_else(|| substitutions(command).into_iter().find_map(|body| watched_calls(body, &mut moved)))
+}
+
+fn watched_calls(command: &str, moved: &mut bool) -> Option<(Ci, Option<String>)> {
+    let words = shell_words(command);
+    words.split(|w| matches!(w, Word::Op(op) if starts_shell_command(op))).find_map(|call| {
+        let words: Vec<_> = call.iter().filter_map(|w| if let Word::Text(text, _) = w { Some(text.as_str()) } else { None }).collect();
+        *moved |= matches!(words.first(), Some(&("cd" | "pushd")));
         let (pull_request, number) = match words.get(..4)? {
-            ["gh", "run", "view", id] if !words[4..].iter().any(|arg| gh_job_flag(arg)) => (false, id),
+            ["gh", "run", "view", id] if !words[4..].iter().any(|arg| gh_job_flag(arg) || arg.contains(['$', '`'])) => (false, id),
             ["gh", "run", "watch", id] => (false, id),
             ["gh", "pr", "checks", n] => (true, n),
             _ => return None,
         };
         let repo = words.windows(2).find_map(|w| matches!(w[0], "-R" | "--repo").then(|| w[1].to_owned()));
-        let number = number.parse().ok().filter(|_| repo.is_some() || !moved)?;
+        let number = number.parse().ok().filter(|_| repo.is_some() || !*moved)?;
         Some((Ci::new(pull_request, number, repo.clone(), None), repo))
     })
 }
@@ -331,7 +338,19 @@ mod tests {
             let call = format!("gh run view 99 {selector} | head");
             assert_eq!(watched(&call), None, "{call}");
         }
-        assert_eq!(watched("gh run view 99").map(|(ci, _)| ci.number), Some(99));
+        for call in [
+            r#"gh run view 99 -R "$repo" --job 700"#,
+            "gh run view 99 --json jobs --jq '.jobs[] | .name' -j 700",
+            "gh run view 99 -R $(repo_name) -j 700",
+            r#"until [ "$(gh run view 99 --json jobs --jq '.jobs[] | .name' -j 700)" = done ]; do sleep 30; done"#,
+            r#"gh run view 99 --jo"b" 700"#,
+            r#"gh run view 99 "$selector" 700"#,
+        ] {
+            assert_eq!(watched(call), None, "{call}");
+        }
+        for call in ["gh run view 99", "gh run view 99 | head", "gh run view 99 --json jobs --jq '.jobs[] | .name' | head"] {
+            assert_eq!(watched(call).map(|(ci, _)| ci.number), Some(99), "{call}");
+        }
     }
 
     #[test]

@@ -249,7 +249,7 @@ fn scan(
 }
 
 /// Whether a shell operator starts a new command.
-pub(super) fn starts(op: &str) -> bool {
+pub(crate) fn starts(op: &str) -> bool {
     matches!(op, "|" | "||" | "&&" | ";" | "&" | "\n" | "(" | ")")
 }
 
@@ -282,7 +282,7 @@ pub(super) fn simple_group_source(command: &str) -> bool {
 /// `command`, bare or in double quotes, outermost only. Single quotes keep
 /// theirs literal. Arithmetic (`$((…))`) is none, but it runs those it
 /// holds, in any quotes.
-pub(super) fn substitutions(command: &str) -> Vec<&str> {
+pub(crate) fn substitutions(command: &str) -> Vec<&str> {
     let b = command.as_bytes();
     let (mut out, mut double, mut i, mut arithmetic_end) = (Vec::new(), false, 0, 0);
     while i < b.len() {
