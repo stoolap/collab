@@ -189,7 +189,7 @@ function updateWaiting(next: number | undefined) {
 }
 
 function stopTransport() {
-  const interrupted = attachments?.cancel();
+  const interrupted = attachments?.close();
   attachments = undefined;
   wire = undefined;
   if (working === true) updateWorking(false);
@@ -408,7 +408,10 @@ document.addEventListener("visibilitychange", () => {
 });
 for (const type of ["dragover", "drop"] as const) {
   window.addEventListener(type, event => {
-    if (!event.defaultPrevented && event.dataTransfer?.types.includes("Files")) event.preventDefault();
+    if (!event.dataTransfer?.types.includes("Files")) return;
+    // Files over the page often become an upload. Load the image worker during the drag, not after the drop.
+    if (type === "dragover") attachments?.load();
+    if (!event.defaultPrevented) event.preventDefault();
   });
 }
 

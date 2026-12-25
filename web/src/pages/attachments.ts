@@ -7,6 +7,7 @@ export class Attachments {
   #batch?: { field: string; stop: AbortController };
   #upload?: FileUpload;
   #watchers = new Set<() => void>();
+  #worker?: Worker;
 
   constructor(private readonly grant: AttachmentAccess | undefined, private readonly notice: (text: string) => void) {}
 
@@ -36,6 +37,44 @@ export class Attachments {
     return true;
   }
 
+  /** Start the image worker, or keep the one that runs. The server forbids caching, so each new worker loads its script again. */
+  load() {
+    if (this.#worker || !this.grant) return;
+    this.#worker = new AttachmentWorker();
+    this.#worker.onerror = () => this.#unload();
+  }
+
+  #unload() {
+    this.#worker?.terminate();
+    this.#worker = undefined;
+  }
+
+  /** Stop the upload and the worker with the page's link. */
+  close() {
+    const interrupted = this.cancel();
+    this.#unload();
+    return interrupted;
+  }
+
+  // One batch runs at a time and prepares its files in order, so the worker has at most one file.
+  #prepare(file: File, limit: number, signal: AbortSignal): Promise<Blob> {
+    return new Promise((resolve, reject) => {
+      signal.throwIfAborted();
+      this.load();
+      const worker = this.#worker!;
+      const abort = () => { this.#unload(); reject(signal.reason); };
+      const done = () => signal.removeEventListener("abort", abort);
+      signal.addEventListener("abort", abort, { once: true });
+      worker.onmessage = ({ data }: MessageEvent<{ image?: Blob; error?: string }>) => {
+        done();
+        if (data.image) resolve(data.image);
+        else reject(Error(data.error ?? "Could not prepare the image."));
+      };
+      worker.onerror = () => { done(); this.#unload(); reject(Error("Could not prepare the image.")); };
+      worker.postMessage({ file, limit });
+    });
+  }
+
   async add(field: string, files: readonly File[], current: () => boolean, insert: (path: string) => boolean) {
     const grant = this.grant;
     if (!grant) return this.notice("Restart Collab to attach images from this browser.");
@@ -55,7 +94,7 @@ export class Attachments {
         const name = file.name || "Pasted image";
         this.#show({ field, name, index: i + 1, total: files.length });
         try {
-          const image = await prepare(file, grant.max_bytes, signal);
+          const image = await this.#prepare(file, grant.max_bytes, signal);
           if (!valid()) break;
           const reply = await filePost(grant, "/attachment", {
             credentials: "omit", signal, body: image,
@@ -88,21 +127,4 @@ export class Attachments {
       }
     }
   }
-}
-
-function prepare(file: File, limit: number, signal: AbortSignal): Promise<Blob> {
-  return new Promise((resolve, reject) => {
-    signal.throwIfAborted();
-    const worker = new AttachmentWorker();
-    const done = () => { worker.terminate(); signal.removeEventListener("abort", abort); };
-    const abort = () => { done(); reject(signal.reason); };
-    signal.addEventListener("abort", abort, { once: true });
-    worker.onmessage = ({ data }: MessageEvent<{ image?: Blob; error?: string }>) => {
-      done();
-      if (data.image) resolve(data.image);
-      else reject(Error(data.error ?? "Could not prepare the image."));
-    };
-    worker.onerror = () => { done(); reject(Error("Could not prepare the image.")); };
-    worker.postMessage({ file, limit });
-  });
 }
