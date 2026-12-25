@@ -40,7 +40,7 @@ fn file(request: u64, body: Vec<u8>) -> Message {
 fn every_kind_and_body_comes_back_and_each_cut_is_an_error() {
     let queue = Queue::default();
     let sent: Vec<_> = (0..=255).filter_map(Kind::read).filter(|kind| !matches!(kind, Kind::Request | Kind::Reply)).collect();
-    assert_eq!(sent.len(), 15);
+    assert_eq!(sent.len(), 16);
     for &kind in &sent {
         if matches!(kind, Kind::Frame | Kind::Input) {
             queue.send_screen(kind, 7, vec![0, 255, 10], Duration::ZERO).unwrap();
@@ -264,7 +264,9 @@ fn a_canceled_request_leaves_the_queue_and_controls_have_a_bound() {
     for _ in 0..NOTICES {
         queue.send(Record::new(Kind::TaskFinished, 0, Vec::new())).unwrap();
     }
-    assert_eq!(queue.send(Record::new(Kind::TaskFinished, 0, Vec::new())).unwrap_err().kind(), io::ErrorKind::WouldBlock);
+    for kind in [Kind::TaskFinished, Kind::Idle] {
+        assert_eq!(queue.send(Record::new(kind, 0, Vec::new())).unwrap_err().kind(), io::ErrorKind::WouldBlock);
+    }
     for _ in NOTICES..CONTROLS {
         queue.send(Record::new(Kind::Outcome, 0, vec![0])).unwrap();
     }

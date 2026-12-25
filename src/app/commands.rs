@@ -747,6 +747,7 @@ impl App {
         self.hub.stop_fills(named);
         self.hub.stop_report(named);
         self.hub.stop_idle_tasks(named);
+        self.idle.disarm();
         self.interrupt(named);
     }
 

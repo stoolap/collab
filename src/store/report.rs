@@ -22,8 +22,7 @@ const ADVANCE: &str = "INSERT INTO report_state (id, through, message_through) V
     ON CONFLICT (id) DO UPDATE SET through = $1, message_through = $2 WHERE report_state.through < $1";
 const REPORT_MESSAGES: &str = "SELECT id, kind, body FROM messages WHERE id > $1 AND id <= $2 \
     AND author <> $3 AND author <> 'collab' ORDER BY id DESC";
-const TOTALS: &str = "SELECT COUNT(*), COUNT(CASE WHEN status = 'done' THEN 1 END), MAX(report_seq), \
-    COUNT(CASE WHEN status = 'done' AND report_seq > $2 THEN 1 END) \
+const TOTALS: &str = "SELECT COUNT(*), COUNT(CASE WHEN status = 'done' THEN 1 END), MAX(report_seq) \
     FROM tasks WHERE report_seq > $1 AND status IN ('done', 'dropped')";
 const TASKS: &str = "SELECT id, title, COALESCE(owner, author), note, done_at, status, pr \
     FROM tasks WHERE report_seq > $1 AND status IN ('done', 'dropped') ORDER BY status, report_seq DESC, id DESC LIMIT $2";
@@ -50,28 +49,33 @@ pub struct ReportBatch {
     pub more_told: bool,
 }
 
-pub(crate) struct ReportReady {
-    pub through: i64,
-    pub finished: i64,
-    pub batch: Option<ReportBatch>,
-}
-
 impl Session {
     pub(crate) fn last_report_seq(&self) -> Result<i64> {
         Ok(self.db.query_opt::<i64, _>("SELECT COALESCE(MAX(report_seq), 0) FROM tasks", ())?.unwrap_or(0))
     }
 
-    /// Call under the hub lock that serializes task changes and reporting.
-    pub fn report_batch(&self) -> Result<Option<ReportBatch>> {
-        Ok(self.report_ready(true, None)?.and_then(|ready| ready.batch))
+    /// No task is open, claimed or in review.
+    pub(crate) fn board_clear(&self) -> Result<bool> {
+        Ok(self.db.query_opt::<i64, _>("SELECT id FROM tasks WHERE status IN ('open', 'claimed', 'review') LIMIT 1", ())?.is_none())
     }
 
-    /// Use the same board and totals query for the report and the notification.
-    pub(crate) fn report_ready(&self, report: bool, notify_after: Option<i64>) -> Result<Option<ReportReady>> {
-        if self.db.query_opt::<i64, _>("SELECT id FROM tasks WHERE status IN ('open', 'claimed', 'review') LIMIT 1", ())?.is_some() {
+    /// The tasks settled after `since`: all, the done ones, and the last one's
+    /// place in the order.
+    pub(crate) fn settled_tasks(&self, since: i64) -> Result<(i64, i64, i64)> {
+        let mut rows = self.db.query(TOTALS, (since,))?;
+        if !rows.advance() {
+            return rows.error().map_or(Ok((0, 0, since)), Err);
+        }
+        let r = rows.current_row();
+        Ok((int(r, 0), int(r, 1), int(r, 2)))
+    }
+
+    /// Call under the hub lock that serializes task changes and reporting.
+    pub fn report_batch(&self) -> Result<Option<ReportBatch>> {
+        if !self.board_clear()? {
             return Ok(None);
         }
-        let (since, message_since) = if report {
+        let (since, message_since) = {
             let mut rows = self.db.query(CURSOR, ())?;
             if rows.advance() {
                 let row = rows.current_row();
@@ -81,22 +85,10 @@ impl Session {
             } else {
                 (0, None)
             }
-        } else {
-            (notify_after.unwrap_or(i64::MAX), None)
         };
-        let (total, done, through, finished) = {
-            let mut rows = self.db.query(TOTALS, (since, notify_after.unwrap_or(i64::MAX)))?;
-            if !rows.advance() {
-                return rows.error().map_or(Ok(None), Err);
-            }
-            let r = rows.current_row();
-            (int(r, 0), int(r, 1), int(r, 2), int(r, 3))
-        };
-        if total == 0 {
+        let (total, done, through) = self.settled_tasks(since)?;
+        if done == 0 {
             return Ok(None);
-        }
-        if !report || done == 0 {
-            return Ok(Some(ReportReady { through, finished, batch: None }));
         }
         let mut batch =
             ReportBatch { through, tasks: Vec::new(), more_done: done, more_dropped: total - done, message_since, told: Vec::new(), more_told: false };
@@ -119,7 +111,7 @@ impl Session {
                 pr: r.get(6).and_then(Value::as_int64),
             });
         }
-        rows.error().map_or(Ok(Some(ReportReady { through, finished, batch: Some(batch) })), Err)
+        rows.error().map_or(Ok(Some(batch)), Err)
     }
 
     pub(crate) fn report_messages(&self, since: i64, through: i64, person: &str, mut each: impl FnMut(i64, &str, &str) -> bool) -> Result<()> {

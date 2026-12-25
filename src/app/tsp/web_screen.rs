@@ -342,6 +342,19 @@ const CLOSE_WAIT: Duration = Duration::from_millis(250);
 /// How often a worker with a full queue looks again.
 const NOTICE_RETRY: Duration = Duration::from_millis(2);
 
+/// The two parts of an OSC 7501 record's `body` that the tab gets with
+/// `more` bytes after them. A custom title has no size limit: it is left out
+/// if it would make the Web decoder drop the record. Tern's copy keeps it.
+fn fitted(body: &str, more: usize) -> (&str, &str) {
+    if body.len() + more > 2048
+        && let Some((head, title)) = body.split_once(":title=")
+    {
+        (head, title.find(":msg=").map_or("", |at| &title[at..]))
+    } else {
+        (body, "")
+    }
+}
+
 /// The end of the tab's copy of an OSC 7501 record: `quiet=1` when the
 /// person sees it in Tern.
 fn status_tail(quiet: bool) -> &'static str {
@@ -592,15 +605,7 @@ impl Browser {
         let body = record.strip_suffix("\x1b\\").unwrap_or(record);
         let working = app.agents.iter().any(crate::runtime::hub::MemberState::is_busy);
         let waiting = app.person_wait_count().min(99);
-        // A custom title has no size limit. Omit it if it would make the
-        // Web decoder drop this record. Leave the Tern record alone.
-        let (head, message) = if body.len() + ":event=1234567890123:working=1:waiting=99:quiet=1".len() > 2048
-            && let Some((head, title)) = body.split_once(":title=")
-        {
-            (head, title.find(":msg=").map_or("", |at| &title[at..]))
-        } else {
-            (body, "")
-        };
+        let (head, message) = fitted(body, ":event=1234567890123:working=1:waiting=99:quiet=1".len());
         // the page notifies once for each event, whatever the text says later
         let event = app.news.event;
         let flags = (working, quiet, waiting, event);
@@ -615,13 +620,14 @@ impl Browser {
         worker.send(Command::Raw(format!("{}{event}:working={}:waiting={waiting}{}", self.status, u8::from(working), status_tail(quiet))));
     }
 
-    /// Sends a one-time record (all work finished) to a connected tab,
+    /// Sends a one-time record (all members are idle) to a connected tab,
     /// with `quiet` as [`Self::status`] takes it. A tab that connects
     /// later never gets it.
     pub(super) fn once(&self, record: &str, quiet: bool) {
         if let Some(worker) = self.worker.as_ref().filter(|_| self.connected()) {
             let body = record.strip_suffix("\x1b\\").unwrap_or(record);
-            worker.send(Command::Raw([body, status_tail(quiet)].concat()));
+            let (head, message) = fitted(body, ":quiet=1".len());
+            worker.send(Command::Raw([head, message, status_tail(quiet)].concat()));
         }
     }
 

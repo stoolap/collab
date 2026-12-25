@@ -1103,7 +1103,7 @@ impl App {
         // the last wake brought nothing the screen shows: wait on to the
         // same deadline, not draw the same frame again
         let (mut drawn_at, mut deadline, mut skip) = (Instant::now(), None, false);
-        self.prepare_report(tern.is_some());
+        self.prepare_report();
         self.publish_status();
         while !self.quit {
             if let Some(link) = &mut self.commands.web {
@@ -1163,15 +1163,6 @@ impl App {
             }
             skip &= !self.tick_spend_history();
             self.publish();
-            if self.take_finished_status(&mut status) {
-                if let Some((s, _)) = &mut tern {
-                    let _ = s.write_raw(status.as_bytes());
-                }
-                if let Some(web) = &web {
-                    web.once(&status, web.quiet(tern.is_some() && visible, tern_pressed_at));
-                }
-                reported.clear();
-            }
             // the Diff sheet closed, however: its change is not kept;
             // the Branch picker's preview keeps its picked row's
             if !matches!(self.panel, Some((Panel::Diff | Panel::Branch, _))) {
@@ -1205,11 +1196,25 @@ impl App {
             skip &= !expired && !replies_expired && !jobs_expired;
             // A recap can trim the stream and move the question's entry.
             let web_status = web.as_ref().is_some_and(web_screen::Browser::connected);
+            let (idle, finished) = self.idle_tick(now, tern.is_some() || web_status);
             if tern.is_some() || web_status {
                 self.program_status(&mut status, &mut scratch);
             }
             if let Some(web) = web.as_mut().filter(|_| web_status) {
                 web.status(self, &status, web.quiet(tern.is_some() && visible, tern_pressed_at));
+            }
+            if let Some(text) = finished {
+                let mut record = String::new();
+                if let Some((s, _)) = &mut tern {
+                    self.done_status(&text, false, &mut record);
+                    let _ = s.write_raw(record.as_bytes());
+                    // what waits shows again after it
+                    reported.clear();
+                }
+                if let Some(web) = web.as_ref().filter(|_| web_status) {
+                    self.done_status(&scratch.with_idle(text), true, &mut record);
+                    web.once(&record, web.quiet(tern.is_some() && visible, tern_pressed_at));
+                }
             }
             let hidden_question = if visible { None } else { self.hidden_question(scratch.question_entry()) };
             let hidden_serial = hidden_question.map(|i| self.entries[i].serial);
@@ -1323,7 +1328,7 @@ impl App {
             let reply = self.surface.replies.next().into_iter().chain(web.as_ref().and_then(web_screen::Browser::next)).min();
             let wake = deadline
                 .into_iter()
-                .chain(recap.map(|left| now + left))
+                .chain(recap.into_iter().chain(idle).map(|left| now + left))
                 .chain(suggestion)
                 .chain(reply)
                 .chain(self.surface.inbox_search.pending(now))
@@ -1438,8 +1443,7 @@ impl App {
                 drawn |= self.handle_drawn(ev);
             }
             self.restart_if_idle();
-            // all work finished is told to Tern and to a connected tab
-            self.prepare_report(tern.is_some() || web.as_ref().is_some_and(web_screen::Browser::connected));
+            self.prepare_report();
             self.publish_status();
             if self.checked.is_none_or(|t| t.elapsed() > Duration::from_secs(15)) {
                 self.announce_update();

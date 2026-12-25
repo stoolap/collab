@@ -60,6 +60,9 @@ pub enum Kind {
     StartupPending,
     /// Empty. The child ended this page, not the project.
     PageEnded,
+    /// The notice's text in JSON: every member finished its turn. A full
+    /// control queue can drop it.
+    Idle,
 }
 
 impl Kind {
@@ -83,6 +86,7 @@ impl Kind {
             Outcome,
             StartupPending,
             PageEnded,
+            Idle,
         ]
         .into_iter()
         .find(|kind| *kind as u8 == byte)
@@ -279,7 +283,7 @@ impl Queue {
                     state.page_ended = Some(record);
                 }
             }
-            Kind::TaskFinished if state.control.len() >= NOTICES => return Err(io::ErrorKind::WouldBlock.into()),
+            Kind::TaskFinished | Kind::Idle if state.control.len() >= NOTICES => return Err(io::ErrorKind::WouldBlock.into()),
             _ if state.control.len() == CONTROLS => {
                 drop(state);
                 self.close();

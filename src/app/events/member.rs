@@ -531,6 +531,8 @@ impl App {
             self.surface.tape_turn_ended(&name, since, Instant::now());
         }
         let was_context = self.agents[i].context_asked;
+        // a compaction or /context that collab asked for is no work
+        let worked = !stopped && !steer_continues && !was_context && !self.agents[i].compacting;
         // a work boundary: its turn ended with no task of its own
         // under way, so a big context is compacted, as after a merge,
         // and each later call reads less; with one under way, only a
@@ -609,13 +611,13 @@ impl App {
         if let Some(ix) = self.entries.iter().rposition(|e| e.agent == Some(i) && matches!(e.topic.as_str(), "failed" | "report failed")) {
             self.entries[ix].topic = "retried".into();
         }
+        let mut retry_in = None;
         if failed {
             // a failure nobody asked for: the member waits until told
             // to go on, as Retry does; collab tells it on its own
             // later when the error is one that passes
             let tries = self.events.retries.get(&name).copied().unwrap_or(0);
             let mut text = format!("@{name}'s turn failed: {error}");
-            let mut retrying = false;
             // the ChatGPT plan's usage limit: no request until the
             // person chooses Retry, as OpenAI's errors page asks
             self.agents[i].limited = retry == member_types::TurnRetry::PlanLimit;
@@ -631,7 +633,7 @@ impl App {
                 && let Some(after) = retry_after(&error, tries)
                 && let Some(tx) = self.tx.clone()
             {
-                retrying = true;
+                retry_in = Some(after);
                 self.events.retries.insert(name.clone(), tries + 1);
                 let at = chrono::Local::now() + chrono::TimeDelta::from_std(after).unwrap_or_default();
                 text = format!("{text}; collab retries at {}", at.format("%H:%M"));
@@ -639,7 +641,7 @@ impl App {
             } else if matches!(retry, member_types::TurnRetry::Never | member_types::TurnRetry::Refused(_)) {
                 self.events.retries.remove(&name);
             }
-            if self.tern && !retrying && !self.agents[i].limited {
+            if self.tern && retry_in.is_none() && !self.agents[i].limited {
                 self.surface.member_failures.insert(i, tsp::MemberFailure::Turn);
             }
             let ix = self.entry(&name, Some(i), Kind::Info, text, error);
@@ -649,7 +651,7 @@ impl App {
             } else if !report {
                 self.entries[ix].topic = "failed".into();
             }
-            if self.tern && !retrying {
+            if self.tern && retry_in.is_none() {
                 let why = if self.agents[i].limited {
                     "You reached a ChatGPT usage limit in Collab. Check your ChatGPT usage, then choose Retry."
                 } else if let member_types::TurnRetry::Refused(why) = retry {
@@ -665,6 +667,9 @@ impl App {
         }
         if is_error && !failed {
             self.info(format!("@{name}'s turn ended early (interrupted or failed)"));
+        }
+        if worked {
+            self.idle.turn_ended(i, retry_in);
         }
         if steer_continues {
             self.agents[i].works();
@@ -784,6 +789,9 @@ impl App {
         } else {
             false
         };
+        if self.agents[i].since.is_some() && !stopped && !launch_failed {
+            self.idle.turn_ended(i, None);
+        }
         if self.tern && self.agents[i].stopped {
             self.surface.member_failures.insert(i, tsp::MemberFailure::Stopped);
         } else if self.tern && launch_failed {

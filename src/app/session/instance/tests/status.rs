@@ -276,6 +276,27 @@ fn a_task_finishes_once_and_a_restart_sends_no_old_one_but_what_still_waits() {
     next.stop().unwrap();
 }
 
+/// The desktop hears it with no page open, and not again on its own.
+#[test]
+fn idle_members_are_told_once_to_the_desktop() {
+    let (_tmp, paths) = paths();
+    start(&paths).0.stop().unwrap();
+    let (mut instance, events) = watched(&paths);
+    let a = app(&mut instance);
+    a.agents[0].status = Status::Working;
+    a.handle(Ev::Agent(
+        0,
+        AgentEvent::TurnEnd { is_error: false, cost: None, window: 0, error: String::new(), retry: crate::runtime::member::TurnRetry::Never },
+    ));
+    let now = Instant::now();
+    let left = a.idle_tick(now, false).0.unwrap();
+    events.try_iter().for_each(drop);
+    a.idle_tick(now + left, false);
+    a.idle_tick(now + left * 2, false);
+    assert_eq!(events.try_iter().collect::<Vec<_>>(), [StatusEvent::Idle { text: "All members are idle".into() }]);
+    instance.stop().unwrap();
+}
+
 #[test]
 fn a_vote_from_the_board_or_the_command_ends_the_wait_while_the_poll_stays_open() {
     let (_tmp, paths) = paths();

@@ -3,6 +3,7 @@ use crate::app::{Ev, Panel, tests::core_app as app, tsp::EDITOR};
 use serde_json::{Value, json};
 
 mod command_use;
+mod idle;
 mod mentions;
 mod poll;
 mod queued;

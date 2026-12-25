@@ -47,6 +47,11 @@ impl IdleTasks {
         Ok(Self { advisor, batch, ..Self::default() })
     }
 
+    /// A wake is prepared, or its post has not reached its member.
+    pub(super) fn under_way(&self) -> bool {
+        self.prepared.is_some() || !self.pending_posts.is_empty()
+    }
+
     pub(super) fn resume(&mut self) {
         self.held = false;
         self.held_members.clear();

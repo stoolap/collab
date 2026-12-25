@@ -82,6 +82,11 @@ impl Marks {
         arrival
     }
 
+    /// Every member finished its turn: a mark that asks for more stays.
+    pub fn idle(&mut self, back: bool) -> bool {
+        matches!(self.dot(), None | Some(Dot::Working)) && self.notify(back)
+    }
+
     pub fn remote_working(&mut self, on: bool) -> bool {
         let before = self.dot();
         self.working = on && !self.lost;
@@ -213,6 +218,22 @@ mod tests {
         marks.notify(true);
         marks.open();
         assert_eq!((marks.dot(), marks.arrival), (Some(Dot::Lost), 2));
+    }
+
+    #[test]
+    fn idle_members_mark_the_tab_only_when_nothing_else_does() {
+        let mut marks = Marks::default();
+        assert!(!marks.idle(false));
+        marks.local(true, true, &[], &[]);
+        assert!(marks.idle(true));
+        assert_eq!((marks.dot(), marks.arrival), (Some(Dot::Notice), 1));
+        marks.open();
+        marks.finish(true);
+        assert!(!marks.idle(true));
+        assert_eq!((marks.dot(), marks.arrival), (Some(Dot::Finished), 2));
+        marks.local(true, false, &[], &[FailedMember { serial: 1, member: "ada".into() }]);
+        assert!(!marks.idle(true));
+        assert_eq!(marks.dot(), Some(Dot::Failed));
     }
 
     #[test]

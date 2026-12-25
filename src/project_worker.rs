@@ -119,6 +119,7 @@ fn serve(input: File, output: File) -> io::Result<()> {
             let _ = match event {
                 StatusEvent::Changed => publish(&out, Kind::Status, &control.status()),
                 StatusEvent::TaskFinished { id, title } => publish(&out, Kind::TaskFinished, &(id, title)),
+                StatusEvent::Idle { text } => publish(&out, Kind::Idle, &text),
             };
         }
     });

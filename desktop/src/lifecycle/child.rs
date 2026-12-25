@@ -294,7 +294,7 @@ impl Sequence {
             },
             Kind::FilesEnded if matches!(record.body.as_slice(), [0 | 1]) => {}
             Kind::PageEnded if record.page != 0 && record.body.is_empty() => {}
-            Kind::Frame | Kind::Reply | Kind::Status | Kind::TaskFinished => {}
+            Kind::Frame | Kind::Reply | Kind::Status | Kind::TaskFinished | Kind::Idle => {}
             _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "Unexpected project record")),
         }
         Ok(())

@@ -599,6 +599,10 @@ pub(crate) fn task_finished(page: &Webview) {
     update_marks(page, Marks::finish);
 }
 
+pub(crate) fn members_idle(page: &Webview) {
+    update_marks(page, Marks::idle);
+}
+
 pub(crate) fn reset_marks(page: &Webview) {
     on_main(page, |page| update_marks(page, |marks, _| marks.reset()));
 }

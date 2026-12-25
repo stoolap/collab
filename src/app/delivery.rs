@@ -1603,15 +1603,15 @@ impl App {
         self.flush_member(i);
     }
 
-    fn reports_enabled(&self) -> bool {
+    pub(super) fn reports_enabled(&self) -> bool {
         !self.quit && !self.waiting && !self.building && !self.paused && !self.close_screen.confirming && self.sign_in.is_none()
     }
 
     /// The main loops call only after startup or an event batch. Runtime
     /// decides whether this batch made a report due.
-    pub(crate) fn prepare_report(&mut self, notify: bool) {
+    pub(crate) fn prepare_report(&mut self) {
         let Some(tx) = self.tx.as_ref().filter(|_| self.reports_enabled()) else { return };
-        match self.hub.prepare_report(&self.agents, notify.then_some(&mut self.finished)) {
+        match self.hub.prepare_report(&self.agents) {
             Ok(Some(job)) => {
                 let tx = tx.clone();
                 let root = self.paths.root.clone();
@@ -1651,10 +1651,16 @@ impl App {
     }
 
     fn idle_tasks_enabled(&self) -> bool {
-        self.reports_enabled()
-            && self.shells.is_empty()
-            && self.commands.side_runs.is_empty()
-            && !self.held.iter().any(|(name, _, _)| self.agents.iter().any(|a| a.name == *name && !a.removed && !a.signed_out && !a.stopped && !a.limited))
+        self.reports_enabled() && self.shells.is_empty() && self.commands.side_runs.is_empty() && !self.held_wake()
+    }
+
+    fn held_wake(&self) -> bool {
+        self.held.iter().any(|(name, _, _)| self.agents.iter().any(|a| a.name == *name && idle::takes_wakes(a)))
+    }
+
+    /// Something waits that collab will send to a member.
+    pub(super) fn wake_waits(&self) -> bool {
+        self.held_wake() || self.agents.iter().any(|a| !a.queue.is_empty() && idle::takes_wakes(a))
     }
 
     pub(super) fn idle_advisor_ended(&mut self, name: &str, unavailable: bool) {

@@ -257,6 +257,7 @@ impl App {
                 }
                 if report {
                     self.hub.report_changed();
+                    self.idle.task_changed();
                 }
             }
             Ev::Agent(i, e) => self.agent_event(i, e),

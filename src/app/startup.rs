@@ -557,15 +557,30 @@ impl App {
         }
     }
 
-    /// The terminal draws the success banner from a root OSC 7501 done record.
-    pub(crate) fn take_finished_status(&mut self, out: &mut String) -> bool {
-        let Some(count) = self.finished.take() else { return false };
-        let noun = if count == 1 { "task" } else { "tasks" };
+    /// Writes an OSC 7501 record to `out`: collab's `state`, under the
+    /// person's /rename name if `named`, with `msg` as base64.
+    fn status_record(&self, state: &str, named: bool, msg: &str, out: &mut String) {
         out.clear();
-        out.push_str("\x1b]7501;state=done:app=collab:msg=");
-        base64(format!("All work finished · {count} {noun}"), out);
+        out.push_str("\x1b]7501;state=");
+        out.push_str(state);
+        out.push_str(":app=collab");
+        if let Some(n) = self.opts.name.as_ref().filter(|_| named) {
+            out.push_str(":title=");
+            base64(n, out);
+        }
+        if !msg.is_empty() {
+            // the protocol takes at most 2048 bytes
+            out.push_str(":msg=");
+            base64(&msg[..msg.floor_char_boundary(1024)], out);
+        }
         out.push_str("\x1b\\");
-        true
+    }
+
+    /// The one-time record that all members finished their turns, as `text`
+    /// says it. Only the page's is `named`: Tern puts the tab's title, the
+    /// same name, over the banner it draws.
+    pub(crate) fn done_status(&self, text: &str, named: bool, out: &mut String) {
+        self.status_record("done", named, text, out);
     }
 
     /// Writes the OSC 7501 program status report to `out`: blocked on a
@@ -619,25 +634,7 @@ impl App {
             msg.text.clear();
             "idle"
         };
-        let msg = &msg.text;
-        out.clear();
-        out.push_str("\x1b]7501;state=");
-        out.push_str(state);
-        out.push_str(":app=collab");
-        if let Some(n) = &self.opts.name {
-            out.push_str(":title=");
-            base64(n, out);
-        }
-        if !msg.is_empty() {
-            // the protocol takes at most 2048 bytes
-            let mut end = msg.len().min(1024);
-            while !msg.is_char_boundary(end) {
-                end -= 1;
-            }
-            out.push_str(":msg=");
-            base64(&msg[..end], out);
-        }
-        out.push_str("\x1b\\");
+        self.status_record(state, true, &msg.text, out);
     }
 }
 
@@ -652,6 +649,12 @@ pub(crate) struct StatusMsg {
 }
 
 impl StatusMsg {
+    /// What the page's notice says once all members are idle: what still
+    /// waits for the person goes before `idle`, as the page shows one notice.
+    pub(super) fn with_idle(&self, idle: String) -> String {
+        if self.line.is_some() { [&self.text, " · ", &idle].concat() } else { idle }
+    }
+
     /// The message that a question state tells of.
     pub(super) fn question_entry(&self) -> Option<usize> {
         self.question

@@ -128,7 +128,24 @@ impl Hub {
         self.report_due.store(true, Ordering::Release);
     }
 
-    pub(crate) fn prepare_report(&self, agents: &[impl MemberState], notify: Option<&mut Option<i64>>) -> stoolap::Result<Option<ReportJob>> {
+    /// No check runs, and no report or wake for the open tasks is on its way
+    /// to a member.
+    pub(crate) fn settled(&self) -> bool {
+        let st = self.lock();
+        st.checking.is_empty() && !st.report.in_flight() && !st.idle_tasks.under_way()
+    }
+
+    /// How many tasks finished since the last call or the start, and whether
+    /// the board is clear.
+    pub(crate) fn take_finished(&self) -> stoolap::Result<(i64, bool)> {
+        let mut st = self.lock();
+        let clear = st.session.board_clear()?;
+        let (_, done, through) = st.session.settled_tasks(st.report.notified_through)?;
+        st.report.notified_through = st.report.notified_through.max(through);
+        Ok((done, clear))
+    }
+
+    pub(crate) fn prepare_report(&self, agents: &[impl MemberState]) -> stoolap::Result<Option<ReportJob>> {
         if !self.report_due.load(Ordering::Acquire) {
             return Ok(None);
         }
@@ -136,19 +153,8 @@ impl Hub {
         if !self.report_due.swap(false, Ordering::AcqRel) || st.report.flight.is_some() || !self.report_room(&st, agents) {
             return Ok(None);
         }
-        let advisor = agents.iter().map(MemberState::activity).find(|a| !st.report.held && ready(a, &st));
-        if advisor.is_none() && notify.is_none() {
-            return Ok(None);
-        }
-        let notified_through = notify.as_ref().map(|_| st.report.notified_through);
-        let Some(ready) = st.session.report_ready(advisor.is_some(), notified_through)? else { return Ok(None) };
-        if let Some(out) = notify {
-            st.report.notified_through = st.report.notified_through.max(ready.through);
-            if ready.finished > 0 {
-                *out = Some(ready.finished);
-            }
-        }
-        let (Some(a), Some(mut batch), Some(person)) = (advisor, ready.batch, st.person.as_deref()) else { return Ok(None) };
+        let Some(a) = agents.iter().map(MemberState::activity).find(|a| !st.report.held && ready(a, &st)) else { return Ok(None) };
+        let (Some(mut batch), Some(person)) = (st.session.report_batch()?, st.person.as_deref()) else { return Ok(None) };
         let message_through = st.next_msg - 1;
         batch.collect_told(&st.session, person, message_through)?;
         st.report.ticket += 1;
@@ -392,87 +398,83 @@ mod tests {
     }
 
     fn ready_wake(hub: &Hub, agents: &[Agent]) -> ReportWake {
-        let job = hub.prepare_report(agents, None).unwrap().unwrap();
+        let job = hub.prepare_report(agents).unwrap().unwrap();
         ReportWake { ticket: job.ticket, text: INSTRUCTION.to_owned() }
     }
 
     #[test]
     fn report_waits_for_an_advisor_finished_work_and_idle_members() {
         let (hub, mut agents) = group();
-        assert!(hub.prepare_report(&agents, None).unwrap().is_none());
+        assert!(hub.prepare_report(&agents).unwrap().is_none());
         done(&hub, 1, false);
-        assert!(hub.prepare_report(&agents, None).unwrap().is_none());
+        assert!(hub.prepare_report(&agents).unwrap().is_none());
         hub.set_role("ann", Some(Role::Advisor));
         hub.report_changed();
         agents[1].status = Status::Working;
-        assert!(hub.prepare_report(&agents, None).unwrap().is_none());
+        assert!(hub.prepare_report(&agents).unwrap().is_none());
         agents[1].status = Status::Idle;
         hub.report_turn_ended("bob", true).unwrap();
         hub.check_start(1, "abcd");
-        assert!(hub.prepare_report(&agents, None).unwrap().is_none());
+        assert!(hub.prepare_report(&agents).unwrap().is_none());
         assert!(hub.check_end(1, "abcd"));
         hub.report_changed();
         let wake = ready_wake(&hub, &agents);
         assert_eq!(hub.dispatch_report(&wake, &agents, true).unwrap(), Some(0));
-        assert!(hub.prepare_report(&agents, None).unwrap().is_none());
+        assert!(hub.prepare_report(&agents).unwrap().is_none());
         assert!(hub.report_turn_ended("ann", true).unwrap());
-        assert!(hub.prepare_report(&agents, None).unwrap().is_none());
+        assert!(hub.prepare_report(&agents).unwrap().is_none());
     }
 
     #[test]
-    fn completion_waits_for_the_board_and_both_turns_without_an_advisor() {
-        let (hub, mut agents) = group();
-        let take = || {
-            let mut finished = None;
-            assert!(hub.prepare_report(&agents, Some(&mut finished)).unwrap().is_none());
-            finished
-        };
-        assert_eq!(take(), None);
-        hub.report_turn_ended("ann", true).unwrap();
-        assert_eq!(take(), None);
+    fn finished_tasks_count_once_and_say_whether_the_board_is_clear() {
+        let (hub, _) = group();
+        assert_eq!(hub.take_finished().unwrap(), (0, true));
         done(&hub, 1, true);
         done(&hub, 2, false);
-        assert_eq!(take(), None);
+        assert_eq!(hub.take_finished().unwrap(), (1, false));
         hub.write(|s| assert!(s.review(1, true, "Verified").unwrap()));
-        hub.report_changed();
-        agents[0].status = Status::Working;
-        agents[1].status = Status::Working;
-        let mut finished = None;
-        assert!(hub.prepare_report(&agents, Some(&mut finished)).unwrap().is_none());
-        assert_eq!(finished, None);
-        agents[0].status = Status::Idle;
-        hub.report_turn_ended("ann", true).unwrap();
-        assert!(hub.prepare_report(&agents, Some(&mut finished)).unwrap().is_none());
-        assert_eq!(finished, None);
-        agents[1].status = Status::Idle;
-        hub.report_turn_ended("bob", true).unwrap();
-        assert!(hub.prepare_report(&agents, Some(&mut finished)).unwrap().is_none());
-        assert_eq!(finished.take(), Some(2));
-        hub.report_changed();
-        assert!(hub.prepare_report(&agents, Some(&mut finished)).unwrap().is_none());
-        assert_eq!(finished, None);
+        assert_eq!(hub.take_finished().unwrap(), (1, true));
+        assert_eq!(hub.take_finished().unwrap(), (0, true));
     }
 
     #[test]
-    fn completion_skips_a_drop_and_tasks_finished_before_restart() {
+    fn a_check_a_report_and_a_wake_for_open_tasks_are_under_way() {
+        let (hub, agents) = group();
+        assert!(hub.settled());
+        hub.check_start(1, "abcd");
+        assert!(!hub.settled());
+        assert!(hub.check_end(1, "abcd"));
+        assert!(hub.settled());
+        hub.set_role("ann", Some(Role::Advisor));
+        done(&hub, 1, false);
+        let wake = ready_wake(&hub, &agents);
+        assert!(!hub.settled());
+        hub.dispatch_report(&wake, &agents, true).unwrap();
+        assert!(!hub.settled());
+        hub.report_turn_ended("ann", true).unwrap();
+        assert!(hub.settled());
+        hub.write(|s| s.add_task(2, "Open", "sam", None, None)).unwrap();
+        hub.idle_tasks_due.store(true, Ordering::Release);
+        let ticket = hub.prepare_idle_tasks(&agents).unwrap().unwrap();
+        assert!(!hub.settled());
+        hub.dispatch_idle_tasks(ticket, &agents, false).unwrap();
+        assert!(hub.settled());
+    }
+
+    #[test]
+    fn finished_tasks_skip_a_drop_and_those_from_before_a_restart() {
         let db = stoolap::Database::open_in_memory().unwrap();
         let (old, _) = group_on(db.clone());
         done(&old, 1, false);
-        let (hub, agents) = group_on(db);
-        let take = || {
-            let mut finished = None;
-            assert!(hub.prepare_report(&agents, Some(&mut finished)).unwrap().is_none());
-            finished
-        };
-        assert_eq!(take(), None);
+        let (hub, _) = group_on(db);
+        assert_eq!(hub.take_finished().unwrap().0, 0);
         hub.write(|s| {
             s.add_task(2, "Drop this task", "sam", None, None).unwrap();
             assert!(s.drop_task(2, "sam", "No longer needed", &mut String::new()).unwrap().is_none());
         });
-        hub.report_changed();
-        assert_eq!(take(), None);
+        assert_eq!(hub.take_finished().unwrap().0, 0);
         done(&hub, 3, false);
-        assert_eq!(take(), Some(1));
+        assert_eq!(hub.take_finished().unwrap().0, 1);
     }
 
     #[test]
@@ -480,10 +482,10 @@ mod tests {
         let (hub, agents) = group();
         hub.set_role("ann", Some(Role::Advisor));
         done(&hub, 1, true);
-        assert!(hub.prepare_report(&agents, None).unwrap().is_none());
+        assert!(hub.prepare_report(&agents).unwrap().is_none());
         assert!(hub.write(|s| s.review(1, false, "Redo")).unwrap());
         hub.report_changed();
-        assert!(hub.prepare_report(&agents, None).unwrap().is_none());
+        assert!(hub.prepare_report(&agents).unwrap().is_none());
         hub.write(|s| {
             assert!(s.done(1, "bob", Some("Fixed"), Some("ann"), &mut String::new()).unwrap().is_none());
             assert!(s.review(1, true, "Verified").unwrap());
@@ -501,10 +503,10 @@ mod tests {
         let before_stop = ready_wake(&hub, &agents);
         hub.stop_report(&["ann".to_owned()]);
         assert_eq!(hub.dispatch_report(&before_stop, &agents, true).unwrap(), None);
-        assert!(hub.prepare_report(&agents, None).unwrap().is_none());
+        assert!(hub.prepare_report(&agents).unwrap().is_none());
         hub.set_paused(true);
         hub.report_changed();
-        assert!(hub.prepare_report(&agents, None).unwrap().is_none());
+        assert!(hub.prepare_report(&agents).unwrap().is_none());
         hub.set_paused(false);
         hub.report_changed();
         let wake = ready_wake(&hub, &agents);
@@ -512,7 +514,7 @@ mod tests {
         hub.stop_report(&["all".to_owned()]);
         assert!(hub.post_unless_behind("ann", "answer", "Late report", i64::MAX).is_err());
         hub.report_turn_ended("ann", false).unwrap();
-        assert!(hub.prepare_report(&agents, None).unwrap().is_none());
+        assert!(hub.prepare_report(&agents).unwrap().is_none());
         hub.report_changed();
         let wake = ready_wake(&hub, &agents);
         assert_eq!(hub.dispatch_report(&wake, &agents, true).unwrap(), Some(0));
@@ -541,7 +543,7 @@ mod tests {
         assert_eq!(hub.dispatch_report(&wake, &agents, true).unwrap(), Some(0));
         assert!(hub.report_turn_ended("ann", true).unwrap());
         hub.report_changed();
-        assert!(hub.prepare_report(&agents, None).unwrap().is_none());
+        assert!(hub.prepare_report(&agents).unwrap().is_none());
     }
 
     #[cfg(unix)]
@@ -552,7 +554,7 @@ mod tests {
         done(&hub, 1, false);
         let dir = tempfile::tempdir().unwrap();
         assert!(Command::new("git").args(["init", "-q"]).current_dir(dir.path()).status().unwrap().success());
-        let job = hub.prepare_report(&agents, None).unwrap().unwrap();
+        let job = hub.prepare_report(&agents).unwrap().unwrap();
         std::thread::scope(|scope| {
             let (tx, rx) = std::sync::mpsc::channel();
             let (hub_ref, job_ref, root) = (&hub, &job, dir.path());
@@ -600,7 +602,7 @@ mod tests {
             assert!(s.claim(2, "bob", &mut title).unwrap().is_none());
             assert!(s.done(2, "bob", None, None, &mut title).unwrap().is_none());
         });
-        let job = reopened.prepare_report(&agents, None).unwrap().unwrap();
+        let job = reopened.prepare_report(&agents).unwrap().unwrap();
         assert_eq!(job.batch.tasks.iter().map(|t| t.id).collect::<Vec<_>>(), [2]);
     }
 
@@ -612,7 +614,7 @@ mod tests {
         let wake = ready_wake(&hub, &agents);
         hub.write(|s| s.add_task(2, "New", "sam", None, None)).unwrap();
         assert_eq!(hub.dispatch_report(&wake, &agents, true).unwrap(), None);
-        assert!(hub.prepare_report(&agents, None).unwrap().is_none());
+        assert!(hub.prepare_report(&agents).unwrap().is_none());
     }
 
     #[test]
@@ -629,7 +631,7 @@ mod tests {
         hub.post("bob", "answer", "@samantha Unrelated.").unwrap();
         hub.post("sam", "answer", "@sam My own notes.").unwrap();
         hub.notice_to("answer", "@sam System notice.", None, About::default()).unwrap();
-        let job = hub.prepare_report(&agents, None).unwrap().unwrap();
+        let job = hub.prepare_report(&agents).unwrap().unwrap();
         assert_eq!(job.batch.told, [(decision, "@sam Keep the old layout.".into()), (given, "Task 1 passed both checks.".into())]);
         let wake = job.format("0", "same", |_| false);
         assert!(wake.text.contains("Report each outcome that no member told the user."));
@@ -653,7 +655,7 @@ mod tests {
         let (hub, agents) = group_on(db);
         hub.set_role("ann", Some(Role::Advisor));
         done(&hub, 2, false);
-        let job = hub.prepare_report(&agents, None).unwrap().unwrap();
+        let job = hub.prepare_report(&agents).unwrap().unwrap();
         assert_eq!(job.batch.told, [(late, "@sam Late outcome.".into())]);
     }
 
@@ -677,7 +679,7 @@ mod tests {
         assert_eq!(batch.told.last().unwrap().0, 511);
         assert!(batch.told.iter().all(|(_, excerpt)| excerpt.len() <= 128));
         assert!(batch.more_told);
-        assert!(hub.prepare_report(&agents, None).unwrap().is_some());
+        assert!(hub.prepare_report(&agents).unwrap().is_some());
     }
 
     #[test]

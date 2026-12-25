@@ -7,7 +7,12 @@ use crate::runtime::hub::Posted;
 
 /// Runs the screen loop with fake terminals while `script` plays the person
 /// and the members.
-fn play(app: &mut App, tern: Option<Memory>, inbox: WebScreenInbox, script: impl FnOnce(&mpsc::Sender<Ev>) + Send + std::panic::UnwindSafe + 'static) {
+pub(super) fn play(
+    app: &mut App,
+    tern: Option<Memory>,
+    inbox: WebScreenInbox,
+    script: impl FnOnce(&mpsc::Sender<Ev>) + Send + std::panic::UnwindSafe + 'static,
+) {
     let (hub, server) = crate::runtime::server::start(&app.paths).unwrap();
     app.hub = hub;
     app.tern = true;
@@ -28,14 +33,14 @@ fn play(app: &mut App, tern: Option<Memory>, inbox: WebScreenInbox, script: impl
     run.unwrap();
 }
 
-fn attach(inbox: &WebScreenInbox) -> Tab {
+pub(super) fn attach(inbox: &WebScreenInbox) -> Tab {
     let (web, terminal, wake) = Tab::new("collab-web", 128, 70);
     assert!(inbox.attach(inbox.reserve(), Box::new(terminal), wake));
     web
 }
 
 /// The text of a status record.
-fn said(record: &str) -> String {
+pub(super) fn said(record: &str) -> String {
     let msg = record.rsplit_once(":msg=").map_or("", |(_, rest)| rest.split([':', '\x1b']).next().unwrap());
     let alphabet = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let (mut bytes, mut bits, mut held) = (Vec::new(), 0, 0_u32);
@@ -50,7 +55,7 @@ fn said(record: &str) -> String {
     String::from_utf8(bytes).unwrap()
 }
 
-fn status_with(text: &str) -> impl Fn(&str) -> bool + '_ {
+pub(super) fn status_with(text: &str) -> impl Fn(&str) -> bool + '_ {
     move |s| s.contains("\x1b]7501;state=") && said(s).contains(text)
 }
 

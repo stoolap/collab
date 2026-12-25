@@ -223,6 +223,19 @@ test("a resolved event closes its notice; finished work stays until the person i
   expect(shown[2].closed).toBe(true);
 });
 
+test("idle members take the place of what waits in one notice, whose click opens it; the next stretch notifies again", () => {
+  const { notices, shown, page } = fixture();
+  const both: ProgramStatus = { state: "done", title: "Göl", msg: `${message.msg} · All members are idle`, quiet: false };
+  notices.status(message);
+  notices.status(both);
+  expect(shown.map(note => [note.title, note.options.body, note.closed])).toEqual([["Göl", message.msg, true], ["Göl", both.msg, false]]);
+  shown[1].onclick?.();
+  expect([page.focus, page.returned]).toEqual([1, 1]);
+  const alone: ProgramStatus = { state: "done", msg: "All members are idle", quiet: false };
+  for (const status of [idle, alone, idle, working, idle, alone]) notices.status(status);
+  expect(shown.slice(2).map(note => note.options.body)).toEqual([alone.msg, alone.msg]);
+});
+
 test("a click brings the tab forward, closes the notice and tells collab only that it was clicked", () => {
   const { notices, shown, page } = fixture();
   notices.status(message);

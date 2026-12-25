@@ -168,7 +168,7 @@ impl TerminalApp {
         // the last events changed nothing drawn: the next frame waits for
         // the tick, not the same frame drawn again
         let (mut drawn_at, mut skip) = (std::time::Instant::now(), false);
-        self.prepare_report(tern);
+        self.prepare_report();
         while !self.quit {
             if !matches!(self.panel, Some((Panel::Branch, _))) {
                 self.stop_branch_preview(false);
@@ -181,8 +181,11 @@ impl TerminalApp {
             self.tick_api_waits();
             skip &= !self.tick_spend_history();
             self.publish();
+            let (idle, finished) = self.idle_tick(Instant::now(), tern);
+            let idle = idle.map(|left| Instant::now() + left);
             if tern {
-                if self.take_finished_status(&mut status) {
+                if let Some(text) = finished {
+                    self.done_status(&text, false, &mut status);
                     let mut out = io::stdout();
                     let _ = out.write_all(status.as_bytes());
                     let _ = out.flush();
@@ -251,6 +254,7 @@ impl TerminalApp {
                 .chain(spend_redraw)
                 .chain(shell_redraw)
                 .chain(recap.map(|left| now + left))
+                .chain(idle)
                 .chain(suggestion)
                 .chain(job_expiry)
                 .min();
@@ -274,7 +278,7 @@ impl TerminalApp {
             let drawn = self.terminal_batch(ev, rx);
             self.write_selection(term.backend_mut());
             self.restart_if_idle();
-            self.prepare_report(tern);
+            self.prepare_report();
             // with no tick, nothing would draw what waits
             skip = ticks && !drawn && std::time::Instant::now() < tick;
         }

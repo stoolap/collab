@@ -341,6 +341,10 @@ impl Lifecycle {
                     let (id, title) = serde_json::from_slice(&record.body)?;
                     self.worker_notice(window, generation, StatusEvent::TaskFinished { id, title }, ProjectStatus::default());
                 }
+                Kind::Idle => {
+                    let text = serde_json::from_slice(&record.body)?;
+                    self.worker_notice(window, generation, StatusEvent::Idle { text }, ProjectStatus::default());
+                }
                 Kind::Outcome => {}
                 _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "Unexpected project record")),
             }
@@ -355,12 +359,14 @@ impl Lifecycle {
         let target = window.clone();
         let _ = window.run_on_main_thread(move || {
             let Some(projects) = target.try_state::<Projects>().filter(|_| lifecycle.accepts_notice(generation)) else { return };
-            // A finished task brings no status, so it has no name to read.
-            if event == StatusEvent::Changed {
-                projects.rename(&target, status.name);
-                tabs::local_status(&target, !status.working.is_empty(), &status.waiting, &status.failures);
-            } else {
-                tabs::task_finished(&target);
+            match event {
+                StatusEvent::Changed => {
+                    projects.rename(&target, status.name);
+                    tabs::local_status(&target, !status.working.is_empty(), &status.waiting, &status.failures);
+                }
+                // These bring no status, so there is no name to read.
+                StatusEvent::TaskFinished { .. } => tabs::task_finished(&target),
+                StatusEvent::Idle { .. } => tabs::members_idle(&target),
             }
             if target.try_state::<Notifications>().is_some()
                 && let Some(name) = projects.project_name(target.label())

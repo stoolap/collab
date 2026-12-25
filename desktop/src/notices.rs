@@ -364,6 +364,7 @@ struct Project {
     /// The serial of the last unread message, and its notice.
     message: Option<(u64, Option<u64>)>,
     tasks: HashSet<i64>,
+    /// The notices of finished tasks, or the later one that all members are idle.
     finished: Vec<u64>,
 }
 
@@ -478,6 +479,13 @@ impl Notices {
                 if project.tasks.insert(id)
                     && let Some(id) = show("A task finished".into())
                 {
+                    project.finished.push(id);
+                }
+            }
+            // It says the same of the tasks, so it takes the place of their notices.
+            StatusEvent::Idle { text } => {
+                if let Some(id) = show(text) {
+                    changes.close.append(&mut project.finished);
                     project.finished.push(id);
                 }
             }

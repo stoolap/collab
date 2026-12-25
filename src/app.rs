@@ -56,6 +56,7 @@ pub(crate) mod events;
 pub(crate) mod gitdiff;
 pub(crate) mod help;
 pub(crate) mod history;
+mod idle;
 pub(crate) mod job_output;
 pub(crate) mod key;
 mod keys;
@@ -869,8 +870,6 @@ pub(crate) struct App {
     pub(crate) searching: Option<String>,
     /// Where /restart's build reports back; none in tests.
     tx: Option<Sender<Ev>>,
-    /// New tasks finished since the last native completion notification.
-    finished: Option<i64>,
     /// /restart's build is running.
     pub(crate) building: bool,
     /// Each member's branch against the main checkout's: commits ahead,
@@ -1019,6 +1018,7 @@ pub(crate) struct App {
     pub(crate) gh_refs: std::cell::RefCell<refs::Cache>,
     preview: preview::State,
     recap: recap::State,
+    idle: idle::State,
     news: news::News,
     pub(crate) event_workers: EventWorkers,
     /// A desktop project's stop, files and status; none in the CLI.

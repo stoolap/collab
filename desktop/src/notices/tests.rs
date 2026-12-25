@@ -124,6 +124,30 @@ fn tasks_do_not_count_toward_the_badge_and_old_generations_cannot_activate() {
     assert!(notices.change("a", 0, "Alpha", false, event, &[]).show.is_empty());
 }
 
+/// All members idle: told while the tab is not in front, in the place of the
+/// project's finished tasks. What waits for the person keeps its notice.
+#[test]
+fn idle_members_have_one_notice_beside_what_waits_and_none_in_front() {
+    let mut notices = Notices::default();
+    let idle = |text: &str| StatusEvent::Idle { text: text.into() };
+    assert!(notices.change("a", 0, "Alpha", true, idle("All members are idle"), &[]).show.is_empty());
+    let ask = waiting(WaitKind::Permission, 1);
+    let asked = notices.change("a", 0, "Alpha", false, StatusEvent::Changed, std::slice::from_ref(&ask)).show[0].id;
+    let message = UnreadMessage { serial: 4, text: "@ada: Ready?".into(), failed: false };
+    let told = notices.message("a", 0, "Alpha", false, Some(&message)).show[0].id;
+    let task = |id| StatusEvent::TaskFinished { id, title: String::new() };
+    let tasks = [1, 2].map(|id| notices.change("a", 0, "Alpha", false, task(id), &[]).show[0].id);
+    let first = notices.change("a", 0, "Alpha", false, idle("All work finished · 2 tasks"), &[]);
+    assert_eq!((first.show[0].project.as_str(), first.show[0].text.as_str()), ("Alpha", "All work finished · 2 tasks"));
+    assert_eq!((first.close.as_slice(), first.badge), (&tasks[..], None));
+    let next = notices.change("a", 0, "Alpha", false, idle("All members are idle"), &[]);
+    assert_eq!((next.show[0].text.as_str(), next.close.as_slice()), ("All members are idle", &[first.show[0].id][..]));
+    assert_eq!((notices.target(next.show[0].id), notices.message_of(next.show[0].id)), (Some(("a", 0)), None));
+    let mut open = notices.retire("a").close;
+    open.sort_unstable();
+    assert_eq!(open, [asked, told, next.show[0].id]);
+}
+
 #[test]
 fn an_address_window_has_one_notice_under_its_own_name_and_at_most_six_a_minute() {
     let mut notices = Notices::default();

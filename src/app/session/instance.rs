@@ -82,6 +82,8 @@ pub enum StatusEvent {
     /// A task became done: approved, or finished with no reviewer. Each
     /// task comes once. It is not part of `ProjectStatus`.
     TaskFinished { id: i64, title: String },
+    /// Every member finished its turn: once for each stretch of work.
+    Idle { text: String },
 }
 
 /// The screen loop's side of the status: what it keeps between batches.
@@ -252,6 +254,10 @@ impl Control {
         if let Some(watch) = self.0.watch.get() {
             watch(event);
         }
+    }
+
+    pub(in crate::app) fn members_idle(&self, text: String) {
+        self.emit(StatusEvent::Idle { text });
     }
 
     /// Store the status: true if it changed.
