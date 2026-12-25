@@ -16,6 +16,7 @@ use tern_sdk::term::Terminal;
 mod assets;
 mod attachment;
 mod auth;
+mod failure;
 mod preview;
 mod project_files;
 mod restart;
@@ -29,6 +30,7 @@ mod wire;
 pub use assets::Assets;
 pub(crate) use assets::project_name;
 use auth::{Auth, Credential, Pair, hex, unhex};
+pub use failure::Cause;
 pub use project_files::{FileOperation, ProjectFiles, Reply as FileReply};
 pub use restart::{RestartGuard, RestartState, take_restart};
 use terminal::{Peer, Wake};
@@ -140,8 +142,8 @@ fn bind_saved(data: Option<&Path>, chosen: Option<u16>) -> io::Result<TcpListene
 /// Only a port in use says so: a refused low port names the system's reason.
 fn port_error(port: u16, e: io::Error) -> io::Error {
     match e.kind() {
-        io::ErrorKind::AddrInUse => io::Error::new(e.kind(), format!("Port {port} is in use. Choose another port with --port.")),
-        _ => io::Error::new(e.kind(), format!("Cannot use port {port}: {e}. Choose another port with --port.")),
+        kind @ io::ErrorKind::AddrInUse => Cause::PortInUse(port).error(kind, Cause::PortInUse(port).next()),
+        kind => Cause::Port(port).error(kind, format!("Cannot use port {port}: {e}. Choose another port with --port.")),
     }
 }
 

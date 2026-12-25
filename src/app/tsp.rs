@@ -400,6 +400,8 @@ pub(crate) struct DiffTarget {
 pub(crate) enum Msg {
     /// The SDK list did not name an item in its rendered tree.
     Ignore,
+    /// The same as `/web`.
+    OpenBrowser,
     NewBrowserCode,
     CloseBrowserInvite,
     /// First-run actions, before the group is open.

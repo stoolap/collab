@@ -20,7 +20,14 @@ use crate::app::decision::{Decision, DecisionFrame};
 use crate::app::help::deny_shortcut;
 use crate::app::{AGY_COMMAND_WARNING, Entry, RULE_ANSWERS, VISIBLE_SUGGESTIONS, suggestion_label, suggestion_placeholder};
 
-pub(super) const INVITE_SHEET: &str = "[data-role='collab.web.code'] { font-size: 28px; font-variant-numeric: tabular-nums; }";
+pub(super) const INVITE_SHEET: &str = "\
+[data-role='collab.web.code'] { margin-block-start: 8px; font-size: 22px; line-height: 28px; font-variant-numeric: tabular-nums; letter-spacing: 0.04em; }
+[data-role='collab.web.address'] .sf-t-code { padding: 0; font-size: 13px; color: inherit; background: none; box-shadow: none; }
+[data-role='collab.web.step'] { gap: 0; margin-block-start: 14px !important; }
+[data-role='collab.web.step'] > :first-child { flex: none; width: 28px; color: var(--t2); font-size: 13px; line-height: 22px; font-weight: 600; }
+[data-role='collab.web.step'] > :last-child { flex: 1; min-width: 0; gap: 8px; align-items: stretch; }
+[data-role='collab.web.step'] [data-role='collab.web.code'] { margin-block-start: 0; }
+[data-role='collab.web.expiry'] { color: var(--t2); font-size: 13px; line-height: 18px; }";
 
 fn panel_stream(key: &str) -> ui::Scroll<Msg> {
     ui::scroll().key(key).stick(ui::Stick::End).gap(ui::Gap::Sm).prop("grow", true)
@@ -58,31 +65,54 @@ fn inbox_detail(panel: ui::Overlay<Msg>, web: bool, portrait: Option<ui::Avatar<
 fn browser_invite(invite: &crate::app::browser_link::Window) -> Node<Msg> {
     use crate::app::browser_link::Window;
 
-    let mut content = ui::col().key("browser-invite").gap(ui::Gap::Md);
-    let mut buttons = ui::row().key("actions").gap(ui::Gap::Sm).prop("justify", "end");
+    let (next, detail);
+    let mut parts = StartDialog {
+        title: "Open in browser",
+        context: Some(ui::text("This project, in a browser on your own computer.").key("about").into()),
+        notice: None,
+        content: Vec::new(),
+        main: None,
+        danger: false,
+        secondary: Vec::new(),
+        exit: ui::button("Close").key("close").keys(["esc"]).on_click(Msg::CloseBrowserInvite),
+        foot: None,
+        wide: false,
+    };
     match invite {
-        Window::Building => content = content.child(ui::text("Building the web page…").key("building")),
-        Window::Note(note) => content = content.child(ui::text(note.clone()).key("note")),
+        Window::Building => parts.content.push(ui::text("Building the web page…").key("building").into()),
+        Window::Note(note) => parts.content.push(ui::text(note.as_str()).key("note").into()),
+        Window::Failed(cause) => {
+            (next, detail) = (cause.next(), cause.detail());
+            parts.notice = Some(StartNotice { title: cause.title(), next: &next, detail: Some(&detail) });
+            parts.main = cause.again().then(|| ui::button("Try again").key("again").on_click(Msg::OpenBrowser));
+        }
         Window::Invite { address, code, forwarding } => {
+            let address = vec![ui::span("Open "), ui::span(address.as_str()).style(ui::Token::Code), ui::span(" and enter this code:")];
+            let open: [Node<Msg>; 2] = [
+                ui::text(address).key("address").role("collab.web.address").into(),
+                ui::text(ui::span(code.as_str()).style(ui::Token::Strong)).key("code").role("collab.web.code").into(),
+            ];
             if let Some(command) = forwarding {
-                content = content.child(ui::text("On your own computer, run:").key("ssh-label")).child(ui::code(command.clone()).key("ssh"));
+                let step = |number: &str, body: [Node<Msg>; 2]| {
+                    let body = ui::col().key("body").children(body);
+                    ui::row()
+                        .key(format!("step{number}"))
+                        .role("collab.web.step")
+                        .prop("align", "start")
+                        .child(ui::text(number).key("number"))
+                        .child(body)
+                        .into()
+                };
+                let run = [ui::text("On your own computer, run:").key("ssh-label").into(), ui::code(command.as_str()).wrap(true).key("ssh").into()];
+                parts.content.extend([step("1", run), step("2", open)]);
+            } else {
+                parts.content.extend(open);
             }
-            content = content
-                .child(ui::text(format!("Enter this code at {address}")).key("address").role("collab.web.address"))
-                .child(ui::text(ui::span(code.clone()).style(ui::Token::Strong)).key("code").role("collab.web.code"))
-                .child(ui::text("It works once and expires in 2 minutes.").key("expiry"));
-            buttons = buttons.child(ui::button("New code").key("new").on_click(Msg::NewBrowserCode));
+            parts.content.push(ui::text("It works once and expires in 2 minutes.").key("expiry").role("collab.web.expiry").into());
+            parts.secondary.push(ui::button("New code").key("new").on_click(Msg::NewBrowserCode));
         }
     }
-    ui::overlay()
-        .key("browser")
-        .head("Open in browser")
-        .size(ui::OverlaySize::Md)
-        .modal(true)
-        .prop("actions", serde_json::json!({"outside": "close"}))
-        .on_action("close", Msg::CloseBrowserInvite)
-        .child(content.child(buttons.child(ui::button("Close").key("close").on_click(Msg::CloseBrowserInvite))))
-        .into()
+    StartScreen::overlay("browser", parts, Msg::CloseBrowserInvite, false).prop("actions", serde_json::json!({"outside": "close"}))
 }
 
 impl App {
@@ -167,7 +197,7 @@ impl App {
         self.screen_view(before, now, None, Some(folder))
     }
 
-    pub(super) fn local_tern_view(&self, before: Option<super::frames::Seen>, now: Instant) -> View<Msg> {
+    pub(in crate::app) fn local_tern_view(&self, before: Option<super::frames::Seen>, now: Instant) -> View<Msg> {
         self.screen_view(before, now, self.commands.web.as_ref(), None)
     }
 

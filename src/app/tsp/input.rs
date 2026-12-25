@@ -349,6 +349,7 @@ impl App {
         let mut focus_editor = false;
         match m {
             Msg::Setup(_) | Msg::NoCommit(_) | Msg::GitIdentity(_) | Msg::Trust(_) | Msg::ExitDecision(_) => {}
+            Msg::OpenBrowser if !self.surface.browser => self.request_browser(),
             Msg::NewBrowserCode if !self.surface.browser => self.renew_browser_code(),
             Msg::CloseBrowserInvite if !self.surface.browser => {
                 if let Some(link) = &mut self.commands.web {
@@ -356,7 +357,7 @@ impl App {
                 }
                 focus_editor = true;
             }
-            Msg::NewBrowserCode | Msg::CloseBrowserInvite => {}
+            Msg::OpenBrowser | Msg::NewBrowserCode | Msg::CloseBrowserInvite => {}
             Msg::ProjectCheck(id, action) => {
                 // Edit gives the command it shows the keys
                 let focus = action == super::super::project_check::Action::Edit;
@@ -1113,7 +1114,7 @@ impl App {
                     }
                     Err(error) if tern.is_none() && !link.listening() => return Err(error),
                     Err(error) => {
-                        link.notice(crate::app::browser_link::Window::Note(error.to_string()));
+                        link.failed(&error);
                         skip = false;
                         self.tell_code_given();
                     }

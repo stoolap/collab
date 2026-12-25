@@ -7,7 +7,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use crate::platform::files::{check_private_dir, private_temp_dir};
-use crate::web::Assets;
+use crate::web::{Assets, Cause};
 
 #[path = "web_inputs.rs"]
 mod inputs;
@@ -29,10 +29,10 @@ pub(super) fn revision(keep_serving: bool, stopped: &dyn Fn() -> bool) -> io::Re
         .filter(|dir| dir.file_name().is_some_and(|name| name == "target"))
         .filter_map(Path::parent)
         .find(|root| super::own_build(root).is_some())
-        .ok_or_else(|| io::Error::other("Run Collab from its source build, or use a release with the web page included."))?;
+        .ok_or_else(|| no_page("Run Collab from its source build, or use a release with the web page included."))?;
     let identity = env!("COLLAB_WEB_RUST_INPUTS");
     if identity.is_empty() {
-        return Err(io::Error::other("This build has no Web package identity. Rebuild Collab from source."));
+        return Err(no_page("This build has no Web package identity. Rebuild Collab from source."));
     }
     select(root, identity, keep_serving, stopped)
 }
@@ -67,7 +67,7 @@ fn select(root: &Path, identity: &str, keep_serving: bool, stopped: &dyn Fn() ->
             return Revision::at(root, parent, &stopped).map(Some);
         }
     }
-    Err(io::Error::other("No committed Web package matches this Collab build. Rebuild Collab from main and restart."))
+    Err(Cause::NoMatch.error(io::ErrorKind::Other, "No committed Web package matches this Collab build. Rebuild Collab from main and restart."))
 }
 
 fn rust_identity(root: &Path, commit: &str, stopped: &dyn Fn() -> bool) -> io::Result<String> {
@@ -224,7 +224,12 @@ fn run_limited(command: &mut Command, cancelled: &dyn Fn() -> bool, limit: usize
     errors.seek(SeekFrom::Start(offset))?;
     let mut tail = Vec::new();
     errors.take(ERROR_LIMIT as u64).read_to_end(&mut tail)?;
-    Err(io::Error::other(format!("Building the web page: {name} ended with {status}. {}", String::from_utf8_lossy(&tail).trim())))
+    let message = format!("Building the web page: {name} ended with {status}. {}", String::from_utf8_lossy(&tail).trim());
+    Err(status.code().map_or(Cause::Stopped, Cause::Exit).error(io::ErrorKind::Other, message))
+}
+
+fn no_page(text: &'static str) -> io::Error {
+    Cause::NoPage(text).error(io::ErrorKind::Other, text)
 }
 
 #[cfg(test)]
@@ -358,6 +363,16 @@ mod tests {
         assert!(!Path::new(&work).exists());
         assert!(cache.join(next.commit).is_dir());
         assert!(!cache.join(slow.commit).exists());
+    }
+
+    #[test]
+    fn a_failed_command_keeps_its_output_apart_from_its_cause() {
+        let mut shell = Command::new("sh");
+        let error = run(shell.args(["-c", "echo output of the build >&2; exit 3"]), &|| false).unwrap_err();
+        assert!(error.to_string().contains("output of the build"));
+        assert_eq!(Cause::of(&error), Cause::Exit(3));
+        let error = run(Command::new("sh").args(["-c", "kill -9 $$"]), &|| false).unwrap_err();
+        assert_eq!(Cause::of(&error), Cause::Stopped);
     }
 
     #[test]

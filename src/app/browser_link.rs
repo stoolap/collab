@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::runtime::pairing::Ask;
-use crate::web::{AllowedOrigin, Assets, RestartGuard, RestartState, Server};
+use crate::web::{AllowedOrigin, Assets, Cause, RestartGuard, RestartState, Server};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::thread::JoinHandle;
 
@@ -67,6 +67,7 @@ impl Build {
 pub(super) enum Window {
     Building,
     Note(String),
+    Failed(Cause),
     Invite { address: String, code: String, forwarding: Option<String> },
 }
 
@@ -85,7 +86,7 @@ impl App {
         }
         let Some(link) = &mut self.commands.web else { return self.command_reply(PLAIN.into()) };
         if let Err(error) = link.request(&self.paths.data, self.tx.clone()) {
-            link.notice(Window::Note(error.to_string()));
+            link.failed(&error);
         }
     }
 
@@ -93,7 +94,7 @@ impl App {
         if let Some(link) = &mut self.commands.web
             && let Err(error) = link.new_code()
         {
-            link.notice(Window::Note(error.to_string()));
+            link.failed(&error);
         }
     }
 
@@ -349,7 +350,7 @@ impl Link {
             let result = match worker.result.try_recv() {
                 Ok(result) => Some(result),
                 Err(TryRecvError::Empty) => None,
-                Err(TryRecvError::Disconnected) => Some(Built::error(io::Error::other("The web page builder stopped."))),
+                Err(TryRecvError::Disconnected) => Some(Built::error(Cause::Stopped.error(io::ErrorKind::Other, "The web page builder stopped."))),
             };
             if let Some(result) = result
                 && let Some(worker) = self.worker.take()
@@ -425,11 +426,23 @@ impl Link {
         }
     }
 
-    pub(super) fn notice(&mut self, window: Window) {
+    /// The error can hold a program's output: a window shows fixed words and
+    /// the log has the error. The terminal of `collab web serve` shows it whole.
+    pub(super) fn failed(&mut self, error: &io::Error) {
+        if self.interrupt.is_some() {
+            println!("{error}");
+            return;
+        }
+        crate::log!("collab: web page: {error}");
+        self.window = Some(Window::Failed(Cause::of(error)));
+    }
+
+    fn notice(&mut self, window: Window) {
         if self.interrupt.is_some() {
             match window {
                 Window::Building => println!("Building the web page…"),
                 Window::Note(note) => println!("{note}"),
+                Window::Failed(cause) => println!("{}. {}", cause.title(), cause.next()),
                 Window::Invite { address, code, forwarding } => {
                     if let Some(forwarding) = forwarding {
                         println!("On your own computer, run: {forwarding}\nThen open {address}");
@@ -603,7 +616,8 @@ fn load(_: &Path, stopped: &dyn Fn() -> bool) -> io::Result<Assets> {
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", feature = "embedded-web")))]
 fn load(_: &Path, _: &dyn Fn() -> bool) -> io::Result<Assets> {
-    Err(io::Error::other("This build does not include a browser page. A Linux or macOS source build can build the page."))
+    let text = "This build does not include a browser page. A Linux or macOS source build can build the page.";
+    Err(Cause::NoPage(text).error(io::ErrorKind::Other, text))
 }
 
 #[cfg(test)]
@@ -762,6 +776,74 @@ mod refresh_tests {
         update(&mut app);
         assert_eq!(answered.try_recv().unwrap(), Err("no page".into()));
         assert!(link(&mut app).window.is_none() && app.entries.is_empty());
+    }
+
+    /// The nodes of the window in the local Tern view.
+    fn drawn(app: &App) -> String {
+        format!("{:?}", app.local_tern_view(None, Instant::now()))
+    }
+
+    #[test]
+    fn a_failed_build_shows_fixed_words_and_a_new_try() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("collab.log");
+        let log = crate::platform::log::Target::open(&file).unwrap();
+        let _log = log.enter();
+        let mut app = app(false);
+        let output = "sh ended with exit status: 7. npm: output of the build";
+        for (error, words) in
+            [(Cause::Exit(7).error(io::ErrorKind::Other, output), "page build · exit 7"), (io::Error::other(output), "page build · unrecognized error")]
+        {
+            link(&mut app).worker = Some(first_build(Some(Err(error))).0);
+            app.on_msg(tsp::Msg::OpenBrowser);
+            assert!(matches!(link(&mut app).window, Some(Window::Building)));
+            let error = link(&mut app).update(dir.path(), Path::new("/test"), None).unwrap_err();
+            link(&mut app).failed(&error);
+            let screen = drawn(&app);
+            assert!(screen.contains("Collab could not prepare the page") && screen.contains(words) && screen.contains("Try again\""), "{screen}");
+            assert!(!screen.contains("npm") && !screen.contains("exit status"), "{screen}");
+            assert!(std::fs::read_to_string(&file).unwrap().contains(output));
+        }
+
+        // the button does what /web does
+        let (worker, _build) = first_build(None);
+        link(&mut app).worker = Some(worker);
+        app.on_msg(tsp::Msg::OpenBrowser);
+        assert!(link(&mut app).asked && matches!(link(&mut app).window, Some(Window::Building)));
+        link(&mut app).cancel();
+
+        link(&mut app).failed(&Cause::PortInUse(8080).error(io::ErrorKind::AddrInUse, "in use"));
+        let screen = drawn(&app);
+        assert!(screen.contains("Collab could not start the browser page") && screen.contains("Port 8080 is in use") && screen.contains("Try again\""));
+        link(&mut app).failed(&Cause::Port(80).error(io::ErrorKind::PermissionDenied, "refused"));
+        let screen = drawn(&app);
+        assert!(screen.contains("Collab cannot use port 80.") && screen.contains("page server · port not available"), "{screen}");
+        assert!(!screen.contains("Try again\"") && screen.contains("\"Close\""), "{screen}");
+        for cause in [Cause::NoMatch, Cause::NoPage("Rebuild Collab from source.")] {
+            link(&mut app).failed(&cause.error(io::ErrorKind::Other, "no page"));
+            let screen = drawn(&app);
+            assert!(screen.contains("Rebuild Collab from") && !screen.contains("Try again\"") && screen.contains("\"Close\""), "{screen}");
+        }
+    }
+
+    #[test]
+    fn the_window_gives_the_steps_in_order() {
+        let mut app = app(false);
+        let shown = |app: &mut App, forwarding: Option<&str>| {
+            let window = Window::Invite { address: "http://127.0.0.1:1234/".into(), code: "123 456".into(), forwarding: forwarding.map(str::to_owned) };
+            link(app).window = Some(window);
+            drawn(app)
+        };
+        let order = |screen: &str, texts: &[&str]| {
+            let at: Vec<_> = texts.iter().map(|text| screen.find(text).unwrap_or_else(|| panic!("{text}: {screen}"))).collect();
+            assert!(at.is_sorted(), "{screen}");
+        };
+        let rest = ["http://127.0.0.1:1234/", "123 456", "It works once and expires in 2 minutes.", "New code", "\"Close\""];
+        let screen = shown(&mut app, Some("ssh trial"));
+        order(&screen, &[&["Open in browser", "On your own computer, run:", "ssh trial"][..], &rest].concat());
+        let screen = shown(&mut app, None);
+        order(&screen, &rest);
+        assert!(!screen.contains("collab.web.step"), "one step has no number");
     }
 
     #[test]
