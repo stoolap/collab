@@ -52,15 +52,19 @@ fn a_run_is_kept_with_its_session_and_progress_until_its_connection_ends() {
     let mut group = Group::new();
     let stream = group.say("collab-run {\"member\":\"ann\",\"run\":\"cargo nextest run\",\"package\":\"collab\",\"out\":[1,2]}\n");
     let runs = group.until("the run is kept", |runs| runs.len() == 1);
-    assert_eq!((runs[0].report.package.as_deref(), runs[0].report.out, runs[0].progress), (Some("collab"), Some((1, 2)), None));
+    assert_eq!((runs[0].report.package.as_deref(), runs[0].report.out, &runs[0].progress), (Some("collab"), Some((1, 2)), &None));
     assert_eq!(Some(runs[0].session), proc::session_of(std::process::id()));
     (&stream).write_all(b"{\"state\":\"testing\",\"done\":3,\"total\":9,\"failed\":1}\n").unwrap();
-    let at = Progress::Testing { done: 3, total: Some(9), failed: 1 };
-    group.until("the progress is kept", |runs| runs[0].progress == Some(at));
+    group.until("the progress is kept", |runs| runs[0].progress == Some(Progress::Testing { done: 3, total: Some(9), failed: 1 }));
     (&stream).write_all(b"{\"state\":\"testing\",\"done\":3,\"failed\":1}\n").unwrap();
     group.until("tests without a total", |runs| runs[0].progress == Some(Progress::Testing { done: 3, total: None, failed: 1 }));
     (&stream).write_all(b"{\"state\":\"packages\",\"done\":2,\"failed\":0}\n").unwrap();
     group.until("packages", |runs| runs[0].progress == Some(Progress::Packages { done: 2, failed: 0 }));
+    (&stream).write_all(b"{\"state\":\"building\",\"step\":\"checking\",\"crate\":\"a-b\",\"warnings\":1,\"errors\":0}\n").unwrap();
+    let checking = Progress::Building { step: Some(Step::Checking), name: Some("a-b".into()), warnings: 1, errors: 0 };
+    group.until("a crate", |runs| runs[0].progress.as_ref() == Some(&checking));
+    (&stream).write_all(b"{\"state\":\"building\",\"warnings\":2,\"errors\":0}\n").unwrap();
+    group.until("no step", |runs| runs[0].progress == Some(Progress::Building { step: None, name: None, warnings: 2, errors: 0 }));
     drop(stream);
     group.until("its end is known", <[Run]>::is_empty);
 
@@ -173,6 +177,11 @@ fn a_line_that_is_not_exact_is_refused_and_never_logged() {
         r#"{"state":"testing","done":1,"total":2,"failed":2}"#.into(),
         r#"{"state":"testing","done":-1,"total":2,"failed":0}"#.into(),
         r#"{"state":"testing","done":1,"total":2}"#.into(),
+        format!(r#"{{"state":"building","step":"checking","crate":"{secret} b","warnings":0,"errors":0}}"#),
+        format!(r#"{{"state":"building","step":"{secret}","warnings":0,"errors":0}}"#),
+        r#"{"state":"building","step":"checking","warnings":0,"errors":0}"#.into(),
+        r#"{"state":"building","step":"finished","crate":"a","warnings":0,"errors":0}"#.into(),
+        r#"{"state":"building","crate":"a","warnings":0,"errors":0}"#.into(),
         " ".repeat(LINE_BYTES as usize + 1),
     ] {
         let start = "collab-run {\"member\":\"ann\",\"run\":\"cargo nextest run\"}\n";

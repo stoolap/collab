@@ -102,7 +102,17 @@ impl Report {
     }
 }
 
+/// What a build does now, or how it ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Step {
+    Compiling,
+    Checking,
+    Finished,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Progress {
     /// Tests. `total` is only there when the tool tells it.
@@ -114,13 +124,29 @@ pub enum Progress {
     },
     /// Packages of tests.
     Packages { done: u32, failed: u32 },
+    /// Crates. A quiet cargo tells no step.
+    Building {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        step: Option<Step>,
+        /// The last one that started, until the end.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(rename = "crate")]
+        name: Option<String>,
+        warnings: u32,
+        errors: u32,
+    },
 }
 
 impl Progress {
-    fn valid(self) -> bool {
+    fn valid(&self) -> bool {
         match self {
-            Progress::Testing { done, total, failed } => failed <= done && total.is_none_or(|total| done <= total),
+            Progress::Testing { done, total, failed } => failed <= done && total.is_none_or(|total| *done <= total),
             Progress::Packages { done, failed } => failed <= done,
+            Progress::Building { step, name, .. } => match (step, name) {
+                (Some(Step::Compiling | Step::Checking), Some(name)) => valid_package(name),
+                (Some(Step::Finished | Step::Failed) | None, None) => true,
+                _ => false,
+            },
         }
     }
 }

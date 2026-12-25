@@ -38,7 +38,7 @@ impl Background {
 const BACKGROUND_ROWS: usize = 10;
 
 fn place_spans(place: Place) -> Vec<ui::Span> {
-    let failures = place.failures().map(|text| ui::span(text).style(ui::Token::Error));
+    let failures = place.failures.map(|text| ui::span(text).style(ui::Token::Error));
     std::iter::once(ui::span(place.text).style(ui::Token::Dim)).chain(failures).collect()
 }
 

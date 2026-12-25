@@ -346,8 +346,16 @@ fn a_run_goes_on_when_collab_ends_refuses_or_does_not_read() {
     }
 }
 
-/// The recorded output of each test tool, its first line of progress and its last.
-const RECORDED: [(&str, &str, &str, &str); 4] = [
+/// The recorded output of each tool, its first line of progress and its last.
+const RECORDED: [(&str, &str, &str, &str); 7] = [
+    (
+        "cargo clippy --all-targets",
+        "cargo-clippy-1.101.0.txt",
+        r#""state":"building","step":""#,
+        r#"{"state":"building","step":"finished","warnings":5,"errors":0}"#,
+    ),
+    ("cargo check", "cargo-check-1.101.0.txt", r#""state":"building","#, r#"{"state":"building","step":"failed","warnings":0,"errors":2}"#),
+    ("cargo -q build", "cargo-clippy-quiet-1.101.0.txt", r#""state":"building","warnings""#, r#"{"state":"building","warnings":3,"errors":0}"#),
     ("cargo test", "cargo-test-1.101.0.txt", r#""state":"testing","#, r#"{"state":"testing","done":7,"total":7,"failed":1}"#),
     ("cargo test -- -q", "cargo-test-quiet-1.101.0.txt", r#""state":"testing","#, r#"{"state":"testing","done":7,"total":7,"failed":1}"#),
     ("go test ./...", "go-test-1.27.4.txt", r#""state":"packages","#, r#"{"state":"packages","done":3,"failed":2}"#),
@@ -359,7 +367,7 @@ fn recorded(file: &str) -> Trial {
 }
 
 #[test]
-fn collab_gets_the_counts_of_cargo_test_and_go_test() {
+fn collab_gets_the_counts_of_each_tool() {
     for (line, file, first, last) in RECORDED {
         let trial = recorded(file);
         let collab = trial.collab();
@@ -372,6 +380,13 @@ fn collab_gets_the_counts_of_cargo_test_and_go_test() {
         // A filter after the run takes nothing from the counts.
         trial.output(&format!("{line} 2>&1 | tail -n 1"));
         assert_eq!(self::told(&collab).last().unwrap(), last, "{line}");
+    }
+    // Cargo writes no count of its JSON messages on stderr.
+    for line in ["cargo clippy --message-format json", "cargo check -p a --message-format=json-diagnostic-short"] {
+        let trial = recorded("cargo-clippy-1.101.0.txt");
+        let collab = trial.collab();
+        trial.output(line);
+        assert_eq!(told(&collab).last().unwrap(), r#"{"state":"building","step":"finished","warnings":0,"errors":0}"#, "{line}");
     }
     // What follows `-args` is for the tests.
     let trial = recorded("go-test-1.27.4.txt");
@@ -522,7 +537,8 @@ fn no_secret_leaves_an_argument_or_the_output_and_no_file_is_written() {
     const SECRET: &str = "ghp_FAKEfake0123456789abcdefABCDEF012345";
     let trial = Trial::new(&format!(
         "echo {SECRET}; echo 'TOKEN={SECRET}' >&2; echo '    PASS [ 0.1s] (1/2) {SECRET} {SECRET}'; echo '    {SECRET} [ 0.1s] (2/2) c a'
-        printf 'running 1 test\ntest {SECRET} ... FAILED\nok  \t{SECRET}\t0.1s\n'"
+        printf 'running 1 test\ntest {SECRET} ... FAILED\nok  \t{SECRET}\t0.1s\n'
+        printf '   Compiling app v0.1.0-{SECRET} (/{SECRET})\nwarning: {SECRET}\n --> {SECRET}\n'"
     ));
     let collab = trial.collab();
     let files = || {
@@ -543,12 +559,17 @@ fn no_secret_leaves_an_argument_or_the_output_and_no_file_is_written() {
         format!("cargo --config env.A={SECRET} nextest run {SECRET} --profile {SECRET} -- {SECRET} -p {SECRET}"),
         format!("cargo test --features {SECRET} -p {SECRET} --package a"),
         format!("go test -run {SECRET} ./{SECRET}"),
+        format!("cargo clippy --features {SECRET} -- -A {SECRET}"),
         format!("gh run view 5 --jq {SECRET} -R o/r"),
     ] {
         let mut cmd = trial.shell(&line, true);
         let out = cmd.env("HOME", trial.dir.path()).env("TMPDIR", trial.dir.path()).output().unwrap();
         assert!(out.status.success(), "{line}: {}", String::from_utf8_lossy(&out.stderr));
-        lines.extend(told(&collab));
+        let mut told = told(&collab);
+        assert!(told.iter().all(|line| !line.contains(SECRET)), "{told:?}");
+        // The time decides which counts go before the last one.
+        told.drain(1..told.len().max(2) - 1);
+        lines.extend(told);
     }
     assert_eq!(
         lines,
@@ -559,6 +580,8 @@ fn no_secret_leaves_an_argument_or_the_output_and_no_file_is_written() {
             r#"{"state":"testing","done":1,"total":1,"failed":1}"#,
             r#"collab-run {"member":"ann","run":"go test"}"#,
             r#"{"state":"packages","done":1,"failed":0}"#,
+            r#"collab-run {"member":"ann","run":"cargo clippy"}"#,
+            r#"{"state":"building","step":"compiling","crate":"app","warnings":1,"errors":0}"#,
             r#"collab-run {"member":"ann","run":"gh run view","number":5,"repo":"o/r"}"#,
         ]
     );

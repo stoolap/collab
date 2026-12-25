@@ -9,7 +9,7 @@ use super::{App, Ev, ci};
 use crate::nextest::{Nextest, Progress};
 use crate::rules::{Word, shell_words};
 use crate::runtime::member::{Job, JobOutcome, JobResult, JobSource, NativeJob};
-use crate::runtime::runs;
+use crate::runtime::runs::{self, Step};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Runner {
@@ -95,34 +95,50 @@ impl Readout {
 
 /// How far a job or run is, as each screen writes it.
 pub(crate) struct Place {
-    /// `3/9`, or `3 tests` when no total is known.
+    /// `3/9`, `3 tests` when no total is known, `checking app · 1 warning`.
     pub(crate) text: String,
-    failed: u32,
+    /// ` · 1 failed`, the part in red.
+    pub(crate) failures: Option<String>,
+}
+
+/// `1 test`, `3 tests`
+fn counted(n: u32, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
 }
 
 impl Place {
-    fn counted(done: u32, what: &str, failed: u32) -> Self {
-        Self { text: format!("{done} {what}{}", if done == 1 { "" } else { "s" }), failed }
+    fn new(text: String, failed: u32) -> Self {
+        Self { text, failures: (failed > 0).then(|| format!(" · {failed} failed")) }
     }
 
-    /// ` · 1 failed`, the part in red.
-    pub(crate) fn failures(&self) -> Option<String> {
-        (self.failed > 0).then(|| format!(" · {} failed", self.failed))
+    fn building(step: Option<Step>, name: Option<&str>, warnings: u32, errors: u32) -> Self {
+        let step = match step {
+            Some(Step::Compiling) => "compiling",
+            Some(Step::Checking) => "checking",
+            Some(Step::Finished) => "finished",
+            Some(Step::Failed) => "failed",
+            None => "building",
+        };
+        let name = name.map(|name| format!(" {name}"));
+        let part = |n, what| (n > 0).then(|| format!(" · {}", counted(n, what)));
+        let text = [Some(step.to_owned()), name, part(warnings, "warning")].into_iter().flatten().collect();
+        Self { text, failures: part(errors, "error") }
     }
 }
 
 impl From<Progress> for Place {
     fn from(Progress { done, total, failed }: Progress) -> Self {
-        Self { text: format!("{done}/{total}"), failed }
+        Self::new(format!("{done}/{total}"), failed)
     }
 }
 
-impl From<runs::Progress> for Place {
-    fn from(progress: runs::Progress) -> Self {
-        match progress {
+impl From<&runs::Progress> for Place {
+    fn from(progress: &runs::Progress) -> Self {
+        match *progress {
             runs::Progress::Testing { done, total: Some(total), failed } => Progress { done, total, failed }.into(),
-            runs::Progress::Testing { done, total: None, failed } => Self::counted(done, "test", failed),
-            runs::Progress::Packages { done, failed } => Self::counted(done, "package", failed),
+            runs::Progress::Testing { done, total: None, failed } => Self::new(counted(done, "test"), failed),
+            runs::Progress::Packages { done, failed } => Self::new(counted(done, "package"), failed),
+            runs::Progress::Building { step, ref name, warnings, errors } => Self::building(step, name.as_deref(), warnings, errors),
         }
     }
 }

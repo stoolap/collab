@@ -174,7 +174,7 @@ impl App {
         for (key, run) in wanted {
             let mut view = before.remove(&key).unwrap_or_default();
             changed |= view.progress != run.progress;
-            view.progress = run.progress;
+            view.progress.clone_from(&run.progress);
             let ci = run.ci().filter(|_| !run.over);
             if view.ask.as_ref().map(|ask| &ask.ci) != ci.as_ref() {
                 view.leave(self.watched.get(&key).and_then(Option::as_ref), &mut free);
@@ -306,14 +306,14 @@ impl App {
     }
 
     pub(crate) fn run_place(&self, key: &str) -> Option<Place> {
-        Some(self.live_runs.views.get(key)?.progress?.into())
+        Some(self.live_runs.views.get(key)?.progress.as_ref()?.into())
     }
 }
 
 /// What the closer look at a run shows: its counter, then `NO_OUTPUT`.
 pub(crate) fn no_output(place: Option<Place>) -> String {
     match place {
-        Some(place) => format!("{}{}\n{NO_OUTPUT}", place.text, place.failures().unwrap_or_default()),
+        Some(place) => format!("{}{}\n{NO_OUTPUT}", place.text, place.failures.unwrap_or_default()),
         None => NO_OUTPUT.to_owned(),
     }
 }

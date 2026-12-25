@@ -8,7 +8,7 @@ use super::*;
 use crate::app::live_runs::NO_OUTPUT;
 use crate::platform::proc;
 use crate::runtime::member::{JobSource, NativeJob};
-use crate::runtime::runs::{Progress, Report, Run, What};
+use crate::runtime::runs::{Progress, Report, Run, Step, What};
 
 /// A shell call of a member: a session of its own that a stop ends.
 struct Call(Child);
@@ -82,7 +82,13 @@ fn a_run_of_a_member_s_own_call_is_a_live_row_and_no_background_job() {
     assert!(rx.try_recv().is_err(), "an open run needs no timer");
 
     // A tool that tells no total: the row names what it counts.
+    let building = |step, name: Option<&str>, warnings, errors| Progress::Building { step, name: name.map(str::to_owned), warnings, errors };
     for (progress, place, failures) in [
+        (building(Some(Step::Compiling), Some("dep-one"), 0, 0), "compiling dep-one", ""),
+        (building(Some(Step::Checking), Some("app"), 1, 1), "checking app · 1 warning", " · 1 error"),
+        (building(None, None, 2, 0), "building · 2 warnings", ""),
+        (building(Some(Step::Finished), None, 2, 0), "finished · 2 warnings", ""),
+        (building(Some(Step::Failed), None, 0, 2), "failed", " · 2 errors"),
         (Progress::Testing { done: 1, total: None, failed: 0 }, "1 test", ""),
         (Progress::Testing { done: 12, total: None, failed: 1 }, "12 tests", " · 1 failed"),
         (Progress::Packages { done: 1, failed: 1 }, "1 package", " · 1 failed"),
@@ -92,7 +98,7 @@ fn a_run_of_a_member_s_own_call_is_a_live_row_and_no_background_job() {
         assert!(app.handle_drawn(Ev::Runs(false)));
         let row = &dock(&app)[0];
         assert!(row.contains(&format!("\"t\":\"{place}\"")) && row.contains(failures), "{row}");
-        assert_eq!(row.contains("failed"), !failures.is_empty(), "{row}");
+        assert_eq!(row.contains(r#""t":" · "#), !failures.is_empty(), "{row}");
         let text = drawn(&app);
         assert!(text.contains(&format!("@alice {place}{failures} ")), "{text}");
     }

@@ -1,13 +1,13 @@
-//! The counts of `cargo test` and `go test`, read from their output as it
-//! comes. Text that a test prints can look like the tool's own lines, so
-//! each reader takes only what fits the place in the run.
+//! The counts of `cargo` and `go` runs, read from their output as it comes.
+//! Text that a test prints can look like the tool's own lines, so each
+//! reader takes only what fits the place in the run.
 
 use std::borrow::Cow;
 
 use serde::Deserialize;
 
 use crate::nextest::{Lines, Nextest};
-use crate::runtime::runs::Progress;
+use crate::runtime::runs::{Progress, Step, valid_package};
 
 /// What reads one stream of a run: the new progress when `bytes` change it.
 pub(super) trait Counter: Send {
@@ -188,6 +188,116 @@ impl Counter for GoTests {
         });
         let Counts { done, failed } = self.now;
         (self.now != before).then_some(Progress::Testing { done, total: None, failed })
+    }
+}
+
+/// `cargo clippy`, `build` and `check`: the crate that started last, and the
+/// warnings and errors as they come.
+#[derive(Default)]
+pub(super) struct Build {
+    lines: Lines,
+    now: Crates,
+}
+
+#[derive(Default)]
+struct Crates {
+    /// The messages are JSON on the other stream: the few here are no count.
+    json: bool,
+    step: Option<Step>,
+    name: Option<String>,
+    warnings: u32,
+    errors: u32,
+}
+
+impl Build {
+    pub(super) fn json() -> Self {
+        Self { now: Crates { json: true, ..Crates::default() }, ..Self::default() }
+    }
+}
+
+impl Counter for Build {
+    fn feed(&mut self, bytes: &[u8]) -> Option<Progress> {
+        let mut changed = false;
+        self.lines.feed(bytes, |line| changed |= self.now.line(line));
+        let Crates { step, ref name, warnings, errors, .. } = self.now;
+        changed.then(|| Progress::Building { step, name: name.clone(), warnings, errors })
+    }
+}
+
+impl Crates {
+    /// Whether `line` changes something.
+    fn line(&mut self, line: &[u8]) -> bool {
+        let Ok(line) = std::str::from_utf8(line) else { return false };
+        let line = &*plain(line);
+        // Other indented lines show the source under a warning.
+        if line.starts_with("    Finished `") {
+            self.step(Step::Finished, None)
+        } else if let Some((step, name)) = started(line) {
+            self.step(step, Some(name))
+        } else if let Some((error, text)) = diagnostic(line) {
+            if error && text.starts_with("could not compile `") {
+                return self.step(Step::Failed, None);
+            }
+            if self.json || is_sum(text) {
+                return false;
+            }
+            *(if error { &mut self.errors } else { &mut self.warnings }) += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Crates that go on beside a failed one do not hide the failure.
+    fn step(&mut self, step: Step, name: Option<&str>) -> bool {
+        if self.step == Some(Step::Failed) {
+            return false;
+        }
+        (self.step, self.name) = (Some(step), name.map(str::to_owned));
+        true
+    }
+}
+
+/// `line` without its colors, `ESC [ … m`.
+fn plain(line: &str) -> Cow<'_, str> {
+    let mut parts = line.split("\x1b[");
+    let first = parts.next().unwrap_or_default();
+    if first.len() == line.len() {
+        return Cow::Borrowed(line);
+    }
+    let rest = parts.map(|part| part.split_once('m').map_or(part, |(_, text)| text));
+    std::iter::once(first).chain(rest).collect::<String>().into()
+}
+
+/// Whether the text of a warning or an error only sums up others.
+fn is_sum(text: &str) -> bool {
+    let generated = text.starts_with('`') && text.contains(") generated ");
+    let emitted = text.ends_with(" warning emitted") || text.ends_with(" warnings emitted");
+    generated || emitted || text.starts_with("aborting due to ") || text.starts_with("build failed, waiting for ")
+}
+
+/// `   Compiling NAME v0.1.0 (…)`, `    Checking NAME v0.1.0`
+fn started(line: &str) -> Option<(Step, &str)> {
+    let (step, rest) = match line.strip_prefix("   Compiling ") {
+        Some(rest) => (Step::Compiling, rest),
+        None => (Step::Checking, line.strip_prefix("    Checking ")?),
+    };
+    let (name, version) = rest.split_once(" v")?;
+    (valid_package(name) && version.starts_with(|c: char| c.is_ascii_digit())).then_some((step, name))
+}
+
+/// Whether it is an error, and its text: `warning: TEXT`, `error[E0308]: TEXT`,
+/// and with `--message-format short` the same after `FILE:1:2: `.
+fn diagnostic(line: &str) -> Option<(bool, &str)> {
+    let (level, text) = line.split_once(": ")?;
+    let (level, text) = match level.rsplit_once(|c: char| !c.is_ascii_digit()) {
+        Some((file, column)) if !column.is_empty() && file.ends_with(|c: char| c.is_ascii_digit()) => text.split_once(": ")?,
+        _ => (level, text),
+    };
+    match level.split_once('[').map_or(level, |(level, _)| level) {
+        "warning" => Some((false, text)),
+        "error" => Some((true, text)),
+        _ => None,
     }
 }
 

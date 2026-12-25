@@ -19,7 +19,7 @@ use crate::runtime::runs::{DIR, HELLO, INSIDE, Progress, Report, SOCKET, TOOLS, 
 
 mod readers;
 
-use readers::{CargoTest, Counter, GoPackages, GoTests};
+use readers::{Build, CargoTest, Counter, GoPackages, GoTests};
 
 /// The least time between two progress lines.
 const EVERY: Duration = Duration::from_millis(100);
@@ -66,8 +66,16 @@ fn counter(run: What, args: &[OsString]) -> Option<NewCounter> {
         What::CargoTest => Some(|| Box::new(CargoTest::default())),
         What::GoTest if go_writes_json(args) => Some(|| Box::new(GoTests::default())),
         What::GoTest => Some(|| Box::new(GoPackages::default())),
+        What::CargoClippy | What::CargoBuild | What::CargoCheck if cargo_writes_json(args) => Some(|| Box::new(Build::json())),
+        What::CargoClippy | What::CargoBuild | What::CargoCheck => Some(|| Box::new(Build::default())),
         _ => None,
     }
+}
+
+/// `--message-format json`, `--message-format=json-…`
+fn cargo_writes_json(args: &[OsString]) -> bool {
+    let args = args.iter().filter_map(|arg| arg.to_str()).take_while(|arg| *arg != "--");
+    args.skip_while(|arg| !arg.starts_with("--message-format")).take(2).any(|arg| arg.trim_start_matches("--message-format=").starts_with("json"))
 }
 
 /// The arguments after `-args` are the tests' own.
@@ -130,7 +138,7 @@ fn send(mut stream: UnixStream, progress: &Receiver<Progress>) {
         };
         let over = got == Err(RecvTimeoutError::Disconnected);
         held = got.ok().or(held);
-        let Some(line) = held.filter(|_| over || Instant::now() >= next).and_then(|held| serde_json::to_string(&held).ok()) else {
+        let Some(line) = held.as_ref().filter(|_| over || Instant::now() >= next).and_then(|held| serde_json::to_string(held).ok()) else {
             if over {
                 return;
             }
