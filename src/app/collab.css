@@ -60,6 +60,8 @@ box-shadow: 0 18px 48px rgb(from light-dark(var(--t1), var(--bg-2, var(--page)))
 .sf-message:not(.cb-message)[data-variant='bubble'][data-side='start'].has-av:not(.continued) > .sf-msg-body { border-radius: 6px 18px 18px; }
 /* Joined buttons do not use the node's tone for their text. Seven steps fit the Members preview. */
 [data-role='collab.effort-step'] { padding-inline: 6px !important; color: var(--tc) !important; }
+/* An action that opens the question before a loss: red text, no fill. The filled one is in that question. */
+[data-variant='quiet'][data-tone='error'] { color: var(--tc) !important; }
 @keyframes collab-in { from { opacity: 0; } to { opacity: 1; } }
 [data-role='collab.welcome'] { margin: auto; padding: 18vh 0 24px; text-align: center; animation: collab-in 0.5s ease-out both; }
 /* Both sections meet at a fixed point, so a longer step does not move the brand. */

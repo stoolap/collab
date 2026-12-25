@@ -10,6 +10,118 @@ fn a_sheet_s_close_button_has_a_name_and_a_tip_in_both_forms() {
     }
 }
 
+/// The footer bar's parts in reading order: each text, its variant and its
+/// keys.
+fn foot(panel: &Value) -> Vec<(String, String, Vec<Value>)> {
+    keyed(panel, "foot")["c"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|node| {
+            let p = &node["p"];
+            let text = p["text"].as_str().or_else(|| p["spans"][0]["t"].as_str()).unwrap_or_default();
+            (text.to_owned(), p["variant"].as_str().unwrap_or_default().to_owned(), p["keys"].as_array().cloned().unwrap_or_default())
+        })
+        .collect()
+}
+
+#[test]
+fn plan_and_diff_share_a_footer_with_one_filled_answer_and_enter_sends_none() {
+    let part = |text: &str, variant: &str| (text.to_owned(), variant.to_owned(), Vec::<Value>::new());
+    for browser in [false, true] {
+        let mut app = app();
+        app.tern = true;
+        app.surface.browser = browser;
+        let plan = app.entry("bob", None, Kind::Post { to_me: true }, "[plan] # Split it\n1. the lexer".into(), "# Split it\n1. the lexer".into());
+        app.entries[plan].post = 7;
+        app.review.formal_plans.insert(7, true);
+        app.review.cancellable_plans.insert(7);
+        app.open_plan(plan);
+        let panel = |app: &App| app.plan_panel().unwrap().to_json();
+        let hint = part("Click a line to add a note.", "");
+        assert_eq!(foot(&panel(&app)), [hint.clone(), part("Cancel plan…", "quiet"), part("Send back", ""), part("Approve", "primary")]);
+        assert!(panel(&app).to_string().contains(r#""tone":"error""#));
+
+        // no field open: Enter sends no verdict, on the plan nor on the diff
+        let last = |app: &App| app.hub.write(|s| s.last_ids()).unwrap().0;
+        let before = last(&app);
+        app.key(KeyEvent::from(KeyCode::Enter));
+        assert_eq!(last(&app), before);
+        app.open_plan(plan);
+
+        // while the reason is written the fill and Enter are on Send back,
+        // and no button moves: a second press there does not approve
+        app.plan_verdict(false);
+        app.input.set("smaller".into());
+        let mut parts = foot(&panel(&app));
+        assert_eq!(parts.remove(2), ("Send back".into(), "primary".into(), vec!["enter".into()]));
+        assert_eq!(parts[1..], [part("Cancel plan…", "quiet"), part("Approve", "")]);
+        app.key(KeyEvent::from(KeyCode::Esc));
+
+        // a plan that waits for no one has its notes to send
+        app.review.formal_plans.insert(7, false);
+        app.review.cancellable_plans.clear();
+        assert_eq!(foot(&panel(&app)), [hint.clone(), part("Send notes", "primary")]);
+
+        app.close_review_panel();
+        let files = vec![("lex.rs".to_owned(), "@@ -1 +1 @@\n-old\n+new\n".to_owned(), "+1 −1".to_owned())];
+        app.diff = Some((Some(1), "task 1".into(), files, 0));
+        app.panel = Some((Panel::Diff, 0));
+        let answers = [part("Send back", ""), part("Approve", "primary")];
+        let mut parts = foot(&app.diff_panel().unwrap().to_json());
+        assert_eq!(parts.remove(0), hint);
+        assert_eq!(parts, answers);
+        app.key(KeyEvent::from(KeyCode::Enter));
+        assert!(last(&app) == before && app.input.is_empty());
+        // no file, no line to click; a commit has no answer
+        app.diff.as_mut().unwrap().2.clear();
+        assert_eq!(foot(&app.diff_panel().unwrap().to_json()), answers);
+        app.diff.as_mut().unwrap().0 = None;
+        assert!(keyed(&app.diff_panel().unwrap().to_json(), "foot").is_null());
+    }
+}
+
+#[test]
+fn cancel_plan_asks_in_a_window_whose_way_out_has_the_focus() {
+    for browser in [false, true] {
+        let mut app = app();
+        app.tern = true;
+        app.surface.browser = browser;
+        app.input.set("my draft".into());
+        let plan = app.entry("bob", None, Kind::Post { to_me: true }, "[plan] # Split it\n1. the lexer".into(), "# Split it\n1. the lexer".into());
+        app.entries[plan].post = 7;
+        app.review.formal_plans.insert(7, true);
+        app.review.cancellable_plans.insert(7);
+        app.open_plan(plan);
+        assert_eq!(app.window_field(), None);
+        app.on_msg(Msg::PlanCancel(7, None));
+        let view = app.view();
+        let node = view.regions()[2].unwrap().child_nodes().last().unwrap().to_json();
+        assert_eq!(node["p"]["role"], "collab.setup.dialog.overlay");
+        let (mut at, mut path) = (&node, "layer.cancel-plan".to_owned());
+        for key in ["setup", "step", "actions", "tail", "back"] {
+            at = keyed(at, key);
+            path = format!("{path}.{key}");
+        }
+        assert_eq!(app.window_field(), Some(path.as_str()));
+        assert_eq!((&at["p"]["text"], &at["p"]["keys"]), (&Value::from("Keep plan"), &serde_json::json!(["esc"])));
+        let text = node.to_string();
+        for shown in ["Cancel plan #7?", "Plan of @bob · Split it", "@bob will not start this work or submit a revised plan."] {
+            assert!(text.contains(shown), "{shown}: {text}");
+        }
+        // one red button, with no key; no ×
+        assert_eq!(text.matches(r#""variant":"danger""#).count(), 1, "{text}");
+        assert!(!text.contains(r#""enter""#) && !text.contains(r#""icon":"x""#), "{text}");
+
+        // Enter does not cancel the plan, nor send the draft behind it
+        let before = app.hub.write(|s| s.last_ids()).unwrap().0;
+        app.key(KeyEvent::from(KeyCode::Enter));
+        assert_eq!((app.review.cancel_plan, app.hub.write(|s| s.last_ids()).unwrap().0, app.input.text()), (Some(7), before, "my draft"));
+        app.key(KeyEvent::from(KeyCode::Esc));
+        assert!(app.review.cancel_plan.is_none() && app.plan.is_some() && app.window_field().is_none());
+    }
+}
+
 #[test]
 fn a_plan_is_noted_line_by_line_and_answered_in_one_post() {
     let body = "Two parts:\n\n1. the lexer\n```\nfn lex()\n\n```\n2. the parser";
@@ -46,7 +158,7 @@ fn a_plan_is_noted_line_by_line_and_answered_in_one_post() {
     }
     let panel = |app: &App| app.plan_panel().unwrap().to_json();
     let back = |app: &App| find(&panel(app), &format!("back{}", app.entries[plan].post)).unwrap()["disabled"].clone();
-    assert!(panel(&app).to_string().contains("Approve to go on · Send back to say why not · a click on a line notes it (optional)"));
+    assert!(panel(&app).to_string().contains("Click a line to add a note."));
     assert_eq!(back(&app), serde_json::json!(false));
     // Send back: one field under the plan, no line picked; empty, its
     // button is off and it sends nothing

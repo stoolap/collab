@@ -10,7 +10,7 @@ import { verifyTypography } from "./type-browser.mjs";
 /** A main action button has the weight and side padding of the button beside it: its fill marks it, not its text. */
 export async function verifyDecisionButtons({ corpus, evaluate, shots, capture }) {
   if (!corpus) return;
-  const band = ".cb-decision-band", plan = '[data-id^="layer.plan.body.acts.', task = '[data-id="layer.diff.body.acts.';
+  const band = ".cb-decision-band", plan = '[data-id^="layer.plan.foot.', task = '[data-id="layer.diff.foot.';
   const cases = [
     ["permission", "browser-permission-command", `${band} [data-tip^="Allow once"]`, `${band} [data-tip^="Deny"]`],
     ["ask", "browser-question-single", `${band} [data-variant="primary"]`, `${band} button:not([data-variant="primary"])`],
@@ -18,7 +18,7 @@ export async function verifyDecisionButtons({ corpus, evaluate, shots, capture }
     ["plan-approval", "browser-approval", '[data-role="collab.view.plan.approval"] [data-variant="primary"]',
       '[data-role="collab.view.plan.approval"] button:not([data-variant="primary"])'],
     ["plan-panel", "browser-plan-window", `${plan}ok"]`, `${plan}back"]`],
-    ["plan-panel-whole-note", "browser-plan-window", `${plan}back"]`, `${plan}ok"]`],
+    ["plan-panel-whole-note", "browser-plan-back", `${plan}back"]`, `${plan}ok"]`],
     ["task-panel", "browser-task-diff", `${task}ok"]`, `${task}back"]`],
   ];
   const failures = [];
@@ -27,10 +27,6 @@ export async function verifyDecisionButtons({ corpus, evaluate, shots, capture }
     await evaluate(`window.drawRecording(${JSON.stringify(records)}, null, ${dark}, true)`);
     const weights = await evaluate(`(() => {
       const root = document.querySelector('main .tsp-surface').shadowRoot;
-      // The band fill needs the reviewer's own turn, which the task scene does not have.
-      const panel = root.querySelector('[data-role="collab.view.review.plan"], [data-role="collab.view.review.task"]');
-      if (panel) panel.dataset.reviewState = 'yours';
-      if (${JSON.stringify(name)} === 'plan-panel-whole-note') root.querySelector('.cb-review-target').dataset.target = 'Whole plan';
       const styles = ${JSON.stringify([main, beside])}.map(selector => getComputedStyle(root.querySelector(selector)));
       return { weights: styles.map(style => style.fontWeight), insets: styles.map(style => style.paddingInline), marked: styles[0].backgroundColor !== styles[1].backgroundColor || styles[0].boxShadow !== styles[1].boxShadow };
     })()`);

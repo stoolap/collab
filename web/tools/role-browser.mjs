@@ -81,7 +81,7 @@ export async function verifyRoleLayouts({ corpus, send, evaluate, capture }) {
           const noted = find('[data-diff-row="note"]');
           const added = find('[data-diff-row="line"].add'), code = added.querySelector('.cb-dt');
           const target = find('.cb-review-target');
-          const approve = find('[data-id="layer.diff.body.acts.ok"]'), back = find('[data-id="layer.diff.body.acts.back"]');
+          const approve = find('[data-id="layer.diff.foot.ok"]'), back = find('[data-id="layer.diff.foot.back"]');
           checked.reviewSubject = visible(subject);
           checked.reviewHead = capsule.textContent === 'In review · finch' && box(capsule).right <= box(close).left;
           checked.reviewFiles = find('.cb-review-files-head').textContent === 'Files 3' && visible(find('.cb-review-file-dot'));

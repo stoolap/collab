@@ -1721,6 +1721,15 @@ fn sdk_web_screen_corpus() {
     browser.surface.browser = true;
     browser.note_at(2);
     save(name, record_as(&temp.path().join(name), &mut browser, SurfaceOptions::inline()), "Line 3");
+    for (kind, marker) in [("waiting", "Cancel plan…"), ("back", "Whole plan"), ("cancel", "Keep plan")] {
+        let name = format!("browser-plan-{kind}");
+        save(&name, record_as(&temp.path().join(&name), &mut approval::browser_plan(kind), SurfaceOptions::inline()), marker);
+    }
+    let mut unchanged = diff::scene();
+    unchanged.surface.browser = true;
+    unchanged.diff.as_mut().unwrap().2.clear();
+    let name = "browser-task-diff-empty";
+    save(name, record_as(&temp.path().join(name), &mut unchanged, SurfaceOptions::inline()), crate::app::empty::DIFF);
     for kind in ["command", "short", "lines", "wide", "mcp", "once"] {
         let name = format!("browser-permission-{kind}");
         let mut app = permission::scene(kind);

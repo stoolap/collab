@@ -74,10 +74,14 @@ impl App {
     }
 
     /// The field of an open sign-in or saved endpoints window that has
-    /// the keys. The close question has none: there it is the way out.
+    /// the keys. A question that ends something has none: there it is the
+    /// way out.
     pub(super) fn window_field(&self) -> Option<&'static str> {
         if self.close_screen.confirming {
             return Some(super::close::CANCEL_ID);
+        }
+        if matches!(self.panel, Some((Panel::Plan, _))) && self.review.cancel_plan.is_some() {
+            return Some(super::review::KEEP_ID);
         }
         if let Some(group) = &self.sign_in {
             return group.window.shows_field().then_some(super::super::signin::FIELD_ID);

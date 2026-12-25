@@ -994,19 +994,21 @@ export async function verifyComposerSuggestions({ corpus, evaluate, send, shots,
 
 async function verifyPlanPanel({ evaluate, send }, clickKind) {
   const node = (id, k, p, c) => ({ id, k, p, ...(c && { c }) });
-  const plan = "layer.plan", body = `${plan}.body`, lines = `${body}.lines`, actions = `${body}.acts`;
-  const button = (id, text) => node(`${actions}.${id}`, "button", { text, actions: { click: "click" } });
+  const plan = "layer.plan", body = `${plan}.body`, lines = `${body}.lines`, foot = `${plan}.foot`;
+  const button = (id, text) => node(`${foot}.${id}`, "button", { text, actions: { click: "click" } });
   const sources = ["# The preview", "    - A nested **item**", "```sh\ncheck one\ncheck two\n```",
     ...Array.from({ length: 57 }, (_, i) => `Review line ${i + 4}.`)];
   const panel = node(plan, "overlay", { role: "collab.view.review.plan", size: "full", modal: true,
-    head: "Plan · @long-member-name · #7", reviewTitle: "Plan #7", reviewState: "yours",
+    head: "Plan · @long-member-name · #7", reviewTitle: "Plan #7", reviewState: "yours", foot,
     actor: { seed: "long-member-name", text: "long-member-name", variant: "pixel" } }, [
     node(body, "col", { grow: 1 }, [
       node(lines, "list", { role: "collab.view.review.plan.lines", grow: 1, selected: `${lines}.l1` }, sources.map((label, i) =>
         node(`${lines}.l${i}`, "item", { label, value: String(i + 1), actions: { click: "click" } }))),
       node(`${body}.note7`, "editor", { reviewTarget: "Line 2", variant: "field", placeholder: "Add a note" }),
-      node(`${body}.step`, "text", { text: "Enter adds the note to its line · Esc drops it" }),
-      node(actions, "row", {}, [button("ok7", "Approve"), button("back7", "Send back"), button("cancel7", "Cancel plan…")]),
+    ]),
+    node(foot, "row", { gap: "sm", justify: "end", wrap: true }, [
+      node(`${foot}.step`, "text", { text: "Enter adds the note · Esc drops it", grow: 1 }),
+      button("cancel7", "Cancel plan…"), button("back7", "Send back"), button("ok7", "Approve"),
     ]),
   ]);
   const records = [
@@ -1021,7 +1023,7 @@ async function verifyPlanPanel({ evaluate, send }, clickKind) {
       const pick = id => root.querySelector('[data-id="' + id + '"]');
       const box = el => el.getBoundingClientRect();
       const head = root.querySelector('.cb-review-head'), capsule = root.querySelector('.cb-review-state');
-      const field = pick('${body}.note7'), ok = pick('${actions}.ok7'), back = pick('${actions}.back7'), step = pick('${body}.step'), cancel = pick('${actions}.cancel7');
+      const field = pick('${body}.note7'), ok = pick('${foot}.ok7'), back = pick('${foot}.back7'), step = pick('${foot}.step'), cancel = pick('${foot}.cancel7');
       const list = pick('${lines}'), scroll = list.querySelector('.cb-list-scroll');
       const code = pick('${lines}.l2');
       const before = [head, field, ok].map(el => box(el).top);
@@ -1033,7 +1035,7 @@ async function verifyPlanPanel({ evaluate, send }, clickKind) {
         capsule: capsule.textContent, capsuleFits: box(capsule).right <= box(head).right,
         field: field.querySelector('.cb-review-target').textContent,
         decisions: box(back).right <= box(ok).left && box(back).top === box(ok).top,
-        cancel: box(step).bottom >= box(cancel).top && box(step).top <= box(cancel).bottom,
+        cancel: box(cancel).right <= box(back).left && box(cancel).top === box(back).top && box(step).left < box(cancel).left,
         wrapped: box(ok).top >= box(step).bottom,
       };
       scroll.scrollTop = 0;
@@ -2144,6 +2146,65 @@ async function verifyApprovalBubble({ corpus, evaluate, send, shots, capture }) 
   await evaluate(`window.recording.dispose()`);
 }
 
+/** Plan and Diff share one footer bar, and Cancel plan asks in the shared dialog. */
+async function verifyReviewFooter({ corpus, evaluate, send, shots, capture }) {
+  if (!corpus) return;
+  const root = "document.querySelector('main .tsp-surface').shadowRoot";
+  const cases = {
+    "plan-waiting": ["Click a line to add a note.", ["Cancel plan…", "Send back", "Approve"], "Approve"],
+    "plan-back": ["Write why it goes back, then Send back · Esc cancels", ["Cancel plan…", "Send back", "Approve"], "Send back"],
+    "task-diff": ["Enter adds the note · Esc drops it", ["Send back · 1 note", "Approve · 1 note"], "Approve · 1 note"],
+    "task-diff-empty": [null, ["Send back · 1 note", "Approve · 1 note"], "Approve · 1 note"],
+  };
+  for (const width of [1000, 390]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+    for (const theme of ["light", "dark"]) {
+      const draw = scene => evaluate(`window.drawRecording(${JSON.stringify(corpusScene(corpus, `browser-${scene}`))}, null, ${theme === "dark"}, true)`);
+      for (const [scene, [hint, labels, filled]] of Object.entries(cases)) {
+        const name = `review-foot-${scene}-${width}-${theme}`;
+        await draw(scene);
+        const got = await evaluate(`(() => {
+          const root = ${root}, foot = root.querySelector('.cb-ov-foot'), card = foot.parentElement;
+          const box = el => el.getBoundingClientRect(), step = foot.querySelector('.cb-text');
+          const buttons = [...foot.querySelectorAll('button')], samples = [];
+          const { low } = (${visibleContrast})(root, '.cb-ov-foot *', samples);
+          return { hint: step?.textContent ?? null, low, bottom: Math.abs(box(card).bottom - box(foot).bottom),
+            hintLeft: !step || box(step).left < box(buttons[0]).left || box(step).bottom <= box(buttons[0]).top,
+            right: box(foot).right - box(buttons.at(-1)).right,
+            inView: buttons.every(b => box(b).left >= box(card).left && box(b).right <= box(card).right && box(b).bottom <= innerHeight),
+            rows: new Set(buttons.map(b => box(b).top)).size,
+            labels: buttons.map(b => b.querySelector('.cb-btn-label').textContent),
+            filled: buttons.filter(b => b.dataset.variant === 'primary').map(b => b.querySelector('.cb-btn-label').textContent),
+            keys: buttons.filter(b => b.querySelector('.cb-kbd')).map(b => b.querySelector('.cb-btn-label').textContent),
+            paint: Object.fromEntries(buttons.map(b => [b.dataset.tone ?? b.dataset.variant, [getComputedStyle(b).color, getComputedStyle(b).backgroundColor]])) };
+        })()`);
+        assert.deepEqual([got.hint, got.labels, got.filled, got.keys], [hint, labels, [filled], scene === "plan-back" ? [filled] : []], name);
+        assert.ok(got.hintLeft && got.inView && got.rows === 1 && got.right === 12 && got.bottom <= 1, `${name}: ${JSON.stringify(got)}`);
+        assert.deepEqual(got.low, [], name);
+        assert.ok(!["rgb(227, 179, 65)", "rgb(242, 199, 68)"].includes(got.paint.primary[1]), `${name}: only the state pill is yellow`);
+        if (got.paint.error) assert.deepEqual(got.paint.error, [theme === "dark" ? "rgb(255, 118, 110)" : "rgb(181, 24, 37)", "rgba(0, 0, 0, 0)"], name);
+        if (shots) await capture(name);
+      }
+      const name = `plan-cancel-${width}-${theme}`;
+      await draw("plan-cancel");
+      const got = await evaluate(`(() => {
+        const root = ${root}, card = root.querySelector('[data-role="collab.setup.dialog"]');
+        const box = el => el.getBoundingClientRect(), title = getComputedStyle(card.querySelector('[data-role="collab.setup.title"]'));
+        const buttons = [...root.querySelectorAll('.cb-overlay button')], samples = [];
+        const { low } = (${visibleContrast})(root, '[data-role="collab.setup.dialog"] *', samples);
+        return { width: box(card).width, title: [title.fontSize, title.fontWeight], low, inView: box(card).left >= 0 && box(card).right <= innerWidth,
+          buttons: buttons.map(b => b.innerText.replace(/\\s+/g, ' ').trim()), fill: getComputedStyle(buttons[0]).backgroundColor,
+          apart: box(buttons[0]).left < box(buttons[1]).left && box(card).right - box(buttons[1]).right < 32 };
+      })()`);
+      assert.deepEqual([got.buttons, got.fill, got.title, got.low], [["Cancel plan", "Keep plan Esc"], "rgb(198, 40, 40)", ["18px", "600"], []], name);
+      assert.ok(got.inView && got.apart && (width === 390 ? got.width <= 390 : got.width === 480), `${name}: ${JSON.stringify(got)}`);
+      if (shots) await capture(name);
+    }
+  }
+  await evaluate(`window.recording.dispose()`);
+  console.log("Chromium: Plan and Diff share one footer with one filled answer, and Cancel plan asks in a 480 px dialog, at 1000 and 390 px");
+}
+
 async function verifyDecisionPermission({ corpus, evaluate, send, shots, capture }) {
   if (!corpus) return;
   const root = "document.querySelector('main .tsp-surface').shadowRoot";
@@ -2427,6 +2488,7 @@ export async function verifyReaderLayout({ corpus, evaluate, send, shots, captur
   await verifyApprovalBubble({ corpus, evaluate, send, shots, capture });
   await verifyDecisionDockGap({ corpus, evaluate, send, shots, capture });
   await verifyDecisionPermission({ corpus, evaluate, send, shots, capture });
+  await verifyReviewFooter({ corpus, evaluate, send, shots, capture });
   await verifyDockPermissionCommand({ evaluate, send, shots, capture });
   await verifyDockPermissionInsets({ evaluate, send, shots, capture });
   await verifyDockPermissionShadow({ evaluate, send, shots, capture });

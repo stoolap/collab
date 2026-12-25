@@ -22,12 +22,7 @@
 .cb-review-target .ico, .cb-review-hover-pen .ico { flex: none; width: 14px; height: 14px; }
 
 [data-role="collab.view.review.plan"] .cb-ov-body { padding: 0; overflow: hidden; }
-[data-role="collab.view.review.plan"] [data-id="layer.plan.body"] {
-  display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto;
-  grid-template-rows: minmax(0, 1fr) auto auto auto; align-items: center;
-  column-gap: var(--theme-space-8); min-height: 0;
-}
-[data-role="collab.view.review.plan.lines"] { grid-area: 1 / 1 / 2 / -1; align-self: stretch; }
+[data-role="collab.view.review.plan"] [data-id="layer.plan.body"] { gap: 0; }
 [data-role="collab.view.review.plan.lines"] > .cb-list-scroll { flex: 1; }
 [data-role="collab.view.review.plan.lines"] .cb-list-slot {
   width: min(100%, 820px); margin-inline: auto; padding: var(--theme-space-16) var(--theme-space-8);
@@ -71,33 +66,13 @@
   gap: var(--theme-space-8); min-height: 42px; align-items: center;
   border-radius: var(--theme-radius-card); background: var(--card);
 }
-[data-role="collab.view.review.plan"] [data-id="layer.plan.body"] > :is(.cb-editor, .cb-text:not([data-id$=".step"])) {
-  grid-column: 1 / -1; margin: 0 var(--theme-space-12) var(--theme-space-8);
-}
-[data-role="collab.view.review.plan"] [data-id="layer.plan.body"] > .cb-editor { grid-row: 2; }
-[data-role="collab.view.review.plan"] [data-id="layer.plan.body"] > .cb-text:not([data-id$=".step"]) { grid-row: 3; }
-[data-role="collab.view.review.plan"] [data-id="layer.plan.body.acts"] { display: contents; }
-[data-role="collab.view.review.plan"] [data-id="layer.plan.body.step"] {
-  grid-column: 1; margin-inline-start: var(--theme-space-12);
-  display: flex; align-items: center; min-width: 0; white-space: normal;
-}
-[data-role="collab.view.review.plan"] :is([data-id="layer.plan.body.step"], [data-id^="layer.plan.body.acts."]) {
-  grid-row: 4; margin-block: var(--theme-space-8);
-}
-[data-role="collab.view.review.plan"] [data-id^="layer.plan.body.acts.cancel"] { grid-column: 2; justify-self: end; box-shadow: none; color: var(--theme-muted); background: transparent; }
-[data-role="collab.view.review.plan"] [data-id^="layer.plan.body.acts.cancel"]:hover:not([aria-disabled="true"]) { background: var(--theme-hover-fill); }
-[data-role="collab.view.review.plan"] [data-id^="layer.plan.body.acts.back"] { grid-column: 3; }
-[data-role="collab.view.review.plan"] :is([data-id^="layer.plan.body.acts.ok"], [data-id="layer.plan.body.acts.notes"]) {
-  grid-column: 4; margin-inline-end: var(--theme-space-12);
-}
-[data-role="collab.view.review.plan"] [data-id^="layer.plan.body.acts."] { padding-inline: var(--theme-decision-button-inset); border-radius: var(--theme-decision-button-radius); }
-[data-role="collab.view.review.plan"][data-review-state="yours"]:not(:has(.cb-review-target[data-target="Whole plan"])) [data-id^="layer.plan.body.acts.ok"],
-[data-role="collab.view.review.plan"][data-review-state="yours"]:has(.cb-review-target[data-target="Whole plan"]) [data-id^="layer.plan.body.acts.back"] {
-  color: var(--theme-plan-approval-ink); background: var(--theme-plan-approval-band);
-}
-[data-role="collab.view.review.plan"] [data-id="layer.plan.body"]::before {
-  content: ""; grid-column: 1 / -1; grid-row: 4; align-self: start; height: 1px;
-  background: var(--theme-line); pointer-events: none;
+[data-id="layer.plan.body"] > :is(.cb-editor, .cb-text) { margin: 0 var(--theme-space-12) var(--theme-space-8); }
+
+/* The footer bar of both: the hint gives way to the verdicts. */
+:is([data-role="collab.view.review.plan"], [data-role="collab.view.review.task"]) .cb-ov-foot {
+  & .cb-text { min-width: 0; color: var(--theme-muted); font-size: var(--theme-detail-size); white-space: normal; }
+  & .cb-button { padding-inline: var(--theme-decision-button-inset); border-radius: var(--theme-decision-button-radius); }
+  & .cb-button[data-tone="error"] { --tc: var(--theme-error-on-tint); }
 }
 
 [data-role="collab.view.review.task"] .cb-ov-body { gap: 0; padding: 0; overflow: hidden; }
@@ -148,17 +123,6 @@
 [data-role="collab.view.review.task"] .cb-empty-ic { color: var(--theme-muted); }
 [data-id="layer.diff.body"] > .cb-editor:has(> .cb-review-target) { margin: var(--theme-space-8) var(--theme-space-14); }
 [data-id="layer.diff.body.note"] .cb-review-target { flex: none; max-width: 52%; }
-[data-role="collab.view.review.task"] [data-id="layer.diff.body.acts"] {
-  display: flex; justify-content: flex-end; flex-wrap: wrap; align-items: center; gap: var(--theme-space-8);
-  padding: var(--theme-space-8) var(--theme-space-14); border-block-start: 1px solid var(--theme-line);
-}
-[data-role="collab.view.review.task"] [data-id="layer.diff.body.acts.step"] {
-  margin-inline-end: auto; color: var(--theme-muted); font-size: var(--theme-detail-size); white-space: normal;
-}
-[data-role="collab.view.review.task"] [data-id="layer.diff.body.acts"] .cb-button { padding-inline: var(--theme-decision-button-inset); border-radius: var(--theme-decision-button-radius); }
-[data-role="collab.view.review.task"][data-review-state="yours"] [data-id="layer.diff.body.acts.ok"] {
-  color: var(--theme-plan-approval-ink); background: var(--theme-plan-approval-band);
-}
 
 @media (max-width: 600px) {
   .cb-review-head { gap: var(--theme-space-6); padding-inline: var(--theme-space-8); }
@@ -170,11 +134,5 @@
     & > .cb-split-pane:last-child { border-block-start: 1px solid var(--theme-line); }
   }
   .cb-review-files .cb-item-label { direction: rtl; text-align: left; }
-  [data-role="collab.view.review.task"] [data-id="layer.diff.body.acts.step"] { flex-basis: 100%; }
-  [data-role="collab.view.review.plan"] [data-id="layer.plan.body"] { grid-template-columns: minmax(0, 1fr) auto auto; }
-  [data-role="collab.view.review.plan"] [data-id="layer.plan.body.step"] { grid-column: 1 / span 2; }
-  [data-role="collab.view.review.plan"] [data-id^="layer.plan.body.acts.cancel"] { grid-column: 3; margin-inline-end: var(--theme-space-12); }
-  [data-role="collab.view.review.plan"] [data-id^="layer.plan.body.acts.back"] { grid-column: 2; }
-  [data-role="collab.view.review.plan"] :is([data-id^="layer.plan.body.acts.ok"], [data-id="layer.plan.body.acts.notes"]) { grid-column: 3; }
-  [data-role="collab.view.review.plan"] [data-id^="layer.plan.body.acts."]:not([data-id^="layer.plan.body.acts.cancel"]) { grid-row: 5; margin-top: 0; }
+  :is([data-role="collab.view.review.plan"], [data-role="collab.view.review.task"]) .cb-ov-foot .cb-text { flex-basis: 100% !important; }
 }

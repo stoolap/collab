@@ -144,6 +144,25 @@ pub(super) fn plan_panel_scene() -> App {
     app
 }
 
+/// The Web's Plan with each answer: it waits, its reason is written, or
+/// `Cancel plan…` was pressed.
+pub(super) fn browser_plan(kind: &str) -> App {
+    let mut app = plan_panel_scene();
+    app.surface.browser = true;
+    app.review.formal_plans.insert(7, true);
+    app.review.cancellable_plans.insert(7);
+    match kind {
+        "waiting" => {}
+        "back" => {
+            app.plan_verdict(false);
+            app.input.set("Keep the change in the preview only.".into());
+        }
+        "cancel" => app.plan_cancel_action(7, None),
+        _ => unreachable!("{kind}"),
+    }
+    app
+}
+
 #[test]
 fn web_plan_panel_labels_the_existing_note_and_shows_only_a_known_verdict() {
     let mut app = plan_panel_scene();

@@ -15,6 +15,7 @@
 //! Review in tern: the Diff, Plan and Branch panels, their notes, and a
 //! review's buttons.
 
+use super::web_screen::{StartDialog, StartScreen};
 use super::*;
 use crate::app::commands::ReviewDraft;
 use crate::app::{BranchLog, Commit, Pr, Prompt};
@@ -24,6 +25,20 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+
+/// The way out of the `Cancel plan` question: it has the focus, not the
+/// action that ends the plan.
+pub(super) const KEEP_ID: &str = "layer.cancel-plan.setup.step.actions.tail.back";
+
+const LINE_STEP: &str = "Click a line to add a note.";
+const NOTE_STEP: &str = "Enter adds the note · Esc drops it";
+
+/// The footer bar of Plan and Diff: the hint at the left, the verdicts at
+/// the right.
+fn review_foot(step: Option<&'static str>) -> ui::Row<Msg> {
+    let step = step.map(|step| ui::text(ui::span(step).style(ui::Token::Dim)).key("step").prop("grow", 1));
+    ui::row().gap(ui::Gap::Sm).prop("justify", "end").prop("wrap", true).children(step)
+}
 
 struct InboxReturn {
     scroll: u16,
@@ -550,22 +565,21 @@ impl App {
         let (i, notes) = self.plan.as_ref()?;
         let e = &self.entries[*i];
         if self.review.cancel_plan == Some(e.post) {
-            return Some(
-                ui::overlay()
-                    .key("plan")
-                    .head(format!("Cancel plan #{}?", e.post))
-                    .size(ui::OverlaySize::Sm)
-                    .modal(true)
-                    .on_action("close", Msg::ClosePanel)
-                    .child(ui::text(format!("@{} will not start this work or submit a revised plan.", e.who)))
-                    .child(
-                        buttons_row("acts")
-                            .child(ui::button("Keep plan").on_click(Msg::PlanCancel(e.post, Some(false))))
-                            .child(ui::button("Cancel plan").on_click(Msg::PlanCancel(e.post, Some(true)))),
-                    )
-                    .end(close_x(true))
-                    .into(),
-            );
+            let heading = plan_rows(&e.detail).into_iter().next().and_then(|row| Some(format!(" · {}", row.strip_prefix("# ")?)));
+            let keep = Msg::PlanCancel(e.post, Some(false));
+            let parts = StartDialog {
+                title: &format!("Cancel plan #{}?", e.post),
+                context: Some(ui::text(format!("Plan of @{}{}", e.who, heading.unwrap_or_default())).key("of").into()),
+                notice: None,
+                content: vec![ui::text(format!("@{} will not start this work or submit a revised plan.", e.who)).key("lost").into()],
+                main: Some(ui::button("Cancel plan").key("confirm").on_click(Msg::PlanCancel(e.post, Some(true)))),
+                danger: true,
+                secondary: Vec::new(),
+                exit: keyed("Keep plan", KeyEvent::from(KeyCode::Esc)).key("back").on_click(keep.clone()),
+                foot: None,
+                wide: false,
+            };
+            return Some(StartScreen::overlay("cancel-plan", parts, keep, self.surface.browser));
         }
         let waiting = self.plan_waiting(*i);
         let web = self.surface.browser;
@@ -634,34 +648,39 @@ impl App {
         // what to do now, in one line
         let step = match &self.noting {
             Some(_) if back => "Write why it goes back, then Send back · Esc cancels",
-            Some(_) => "Enter adds the note to its line · Esc drops it",
-            None if !waiting => "Click a line to add a note.",
-            None => "Approve to go on · Send back to say why not · a click on a line notes it (optional)",
+            Some(_) => NOTE_STEP,
+            None => LINE_STEP,
         };
         // in the Send back field, sending needs its text or a line's note
         let empty = back && self.input.text().trim().is_empty() && notes.is_empty();
-        let mut acts = if waiting {
-            buttons_row("acts")
-                .child(ui::button(format!("Approve{with}")).key(format!("ok{}", e.post)).on_click(Msg::PlanVerdict(e.post, true)))
-                // Enter in its field sends it back
-                .child(
-                    ui::button(format!("Send back{with}"))
-                        .key(format!("back{}", e.post))
-                        .disabled(empty)
-                        .keys(if back { vec!["enter"] } else { vec![] })
-                        .on_click(Msg::PlanVerdict(e.post, false)),
-                )
-        } else {
-            buttons_row("acts").child(ui::button(format!("Send notes{with}")).key("notes").disabled(notes.is_empty()).on_click(Msg::PlanNotes))
-        };
+        let mut acts = review_foot(Some(step));
         if self.review.cancellable_plans.contains(&e.post) {
-            acts =
-                acts.child(ui::button("Cancel plan…").key(format!("cancel{}", e.post)).disabled(self.noting.is_some()).on_click(Msg::PlanCancel(e.post, None)));
+            acts = acts.child(
+                ui::button("Cancel plan…")
+                    .key(format!("cancel{}", e.post))
+                    .variant(ui::ButtonVariant::Quiet)
+                    .tone(Tone::Error)
+                    .disabled(self.noting.is_some())
+                    .on_click(Msg::PlanCancel(e.post, None)),
+            );
         }
+        acts = if waiting {
+            let send = ui::button(format!("Send back{with}")).key(format!("back{}", e.post)).disabled(empty).on_click(Msg::PlanVerdict(e.post, false));
+            let approve = ui::button(format!("Approve{with}")).key(format!("ok{}", e.post)).on_click(Msg::PlanVerdict(e.post, true));
+            // Enter in its field sends it back. The two keep their places:
+            // a second press on Send back must not find Approve there.
+            if back {
+                acts.child(send.keys(vec!["enter"]).variant(ui::ButtonVariant::Primary)).child(approve)
+            } else {
+                acts.child(send).child(approve.variant(ui::ButtonVariant::Primary))
+            }
+        } else {
+            let send = ui::button(format!("Send notes{with}")).key("notes").disabled(notes.is_empty()).on_click(Msg::PlanNotes);
+            acts.child(send.variant(ui::ButtonVariant::Primary))
+        };
         if let Some(closed) = self.closed_plan(e.post) {
             body = body.child(ui::text(closed));
         }
-        let body = body.child(ui::text(ui::span(step).style(ui::Token::Dim)).key("step"));
         let mut panel = ui::overlay()
             .key("plan")
             .head(format!("Plan · @{} · #{}", e.who, e.post))
@@ -669,7 +688,8 @@ impl App {
             .modal(true)
             .prop("actions", serde_json::json!({"outside": "close"}))
             .on_action("close", Msg::ClosePanel)
-            .child(body.child(acts))
+            .child(body)
+            .foot(acts)
             .end(close_x(self.noting.is_none()));
         if web {
             use crate::store::PlanStep;
@@ -1301,7 +1321,7 @@ impl App {
         // a task in review's verdict; a commit has none. Its notes go with
         // the note the composer then asks for
         let review = web_task.and_then(|id| self.task_review(id));
-        if let Some(id) = task {
+        let acts = task.map(|id| {
             let noted = notes.count();
             let with = match noted {
                 0 => String::new(),
@@ -1310,18 +1330,9 @@ impl App {
             };
             let approve = ui::button(format!("Approve{with}")).key("ok").on_click(Msg::Review(id, "ok".into()));
             let back = ui::button(format!("Send back{with}")).key("back").on_click(Msg::Review(id, "back".into()));
-            let acts = if web_task.is_some() {
-                let mut acts = buttons_row("acts");
-                if !files.is_empty() {
-                    let step = if self.noting.is_some() { "Enter adds the note · Esc drops it" } else { "Click a line to add a note" };
-                    acts = acts.child(ui::text(step).key("step"));
-                }
-                acts.child(back).child(approve)
-            } else {
-                buttons_row("acts").child(approve).child(back)
-            };
-            body = body.child(acts);
-        }
+            let step = if self.noting.is_some() { NOTE_STEP } else { LINE_STEP };
+            review_foot((!files.is_empty()).then_some(step)).child(back).child(approve.variant(ui::ButtonVariant::Primary))
+        });
         let mut panel = ui::overlay()
             .key("diff")
             .head(format!("{head} · {} file{}", files.len(), if files.len() == 1 { "" } else { "s" }))
@@ -1329,9 +1340,11 @@ impl App {
             .modal(true)
             .prop("actions", serde_json::json!({"outside": "close"}))
             .on_action("close", Msg::ClosePanel)
-            // the buttons apart from the diff's box, not on its edge
             .child(body)
             .end(close_x(self.noting.is_none()));
+        if let Some(acts) = acts {
+            panel = panel.foot(acts);
+        }
         if let Some(id) = web_task {
             panel = panel.role("collab.view.review.task").prop("reviewTitle", format!("Task {id}"));
             if let Some(review) = review {

@@ -140,7 +140,7 @@ function typeErrors(root) {
       return [px('code-size'), px('code-line'), within('.cb-dg') && within('[data-diff-row="line"]:has(+ [data-diff-row="note"])') ? 600 : 400];
     }
     if (within(':is([data-plan-row="note"], [data-diff-row="note"]) .cb-item-label')) return weight(activity, 400);
-    if (within('[data-role="collab.view.review.task"] [data-id="layer.diff.body.acts.step"]')) return [px('detail-size'), ui[1], 400];
+    if (within(':is([data-role="collab.view.review.plan"], [data-role="collab.view.review.task"]) .cb-ov-foot .cb-text')) return [px('detail-size'), ui[1], 400];
     if (within('.cb-task-line, .cb-task-history, .cb-task-stages')) {
       return [13, 20, bold(el) && !within('.cb-task-stages li:not([aria-current], [data-stage="finished"], [data-stage="dropped"]) > strong') ? 600 : 400];
     }

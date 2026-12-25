@@ -89,7 +89,8 @@ impl App {
             match k.code {
                 KeyCode::Esc => self.plan_cancel_action(post, Some(false)),
                 KeyCode::Enter if !self.tern && k.modifiers.is_empty() => self.plan_cancel_action(post, Some(true)),
-                _ => return !self.tern,
+                // no plain key closes the question unanswered
+                _ => return !self.tern || k.modifiers.is_empty(),
             }
             return true;
         }
