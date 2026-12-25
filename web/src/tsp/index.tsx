@@ -374,6 +374,14 @@ export function mountTsp(host: HTMLElement, options: Options) {
       const view = mounted.get(sf);
       return view ? sendText(view.store, id, text) : false;
     },
+    listening: () => listening > 0,
+    confirmedInput() {
+      for (const { store } of mounted.values()) {
+        if (store.surface.options.listen === false) continue;
+        const n = store.confirmedInput();
+        if (n !== undefined) return n;
+      }
+    },
     position() {
       const views = [...mounted.values()];
       const view = views.find(view => view.shadow.activeElement) ?? views[0];

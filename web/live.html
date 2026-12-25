@@ -44,9 +44,9 @@
     </div>
   </div>
 </section>
-<dialog id="reconnect" aria-labelledby="reconnect-title">
+<dialog id="reconnect" class="connection-status-card" aria-labelledby="reconnect-title">
   <div role="status">
-    <h2 id="reconnect-title">Connection lost</h2>
+    <h2 id="reconnect-title" class="connection-card-title">Connection lost</h2>
     <div id="reconnect-notice" class="dialog-notice" hidden>
       <b>The connection keeps closing.</b>
       <span>The group answers, but the connection closes again after a few seconds. A slow or unstable network can cause this.</span>
@@ -55,10 +55,19 @@
   <div class="reconnect-row">
     <div class="connection-logo" data-loop aria-hidden="true"></div>
     <span>Reconnecting…</span>
-    <span id="reconnect-time" aria-hidden="true">0:00</span>
+    <span id="reconnect-time" class="connection-card-value" aria-hidden="true">0:00</span>
   </div>
   <p>This page shows the session again when it reconnects.</p>
 </dialog>
+<section id="slow-connection" class="connection-status-card" role="status" hidden>
+  <h2 class="connection-card-title">Slow connection</h2>
+  <div class="reconnect-row">
+    <div class="connection-logo" aria-hidden="true"></div>
+    <span>Connection delay</span>
+    <span class="connection-card-value"></span>
+  </div>
+  <p>You are still connected. Your actions may take longer to show.</p>
+</section>
 <p id="notice" role="status" hidden></p>
 <section id="offer" aria-label="Notifications" hidden>
   <p id="offer-text"></p>

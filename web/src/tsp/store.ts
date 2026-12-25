@@ -116,6 +116,8 @@ export class ViewStore {
     }
   }
 
+  confirmedInput() { return this.#confirmed(); }
+
   /** Numbers an input of field `id` that goes to the program now, and draws its result until a frame confirms it. */
   record(id: string, input: Input, to?: string) {
     const confirmed = this.#confirmed();

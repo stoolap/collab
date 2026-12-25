@@ -31,7 +31,7 @@ body { margin: 0; background-color: var(--page); }
 .live-view { grid-area: 1 / 1; min-width: 0; min-height: 0; }
 .live-view[data-staging] { visibility: hidden; }
 /* The card of the group's start screens. */
-:is(.connection-card, #reconnect) {
+:is(.connection-card, .connection-status-card) {
   width: var(--theme-start-card-width);
   max-width: 100%;
   padding: var(--theme-space-24);
@@ -42,21 +42,26 @@ body { margin: 0; background-color: var(--page); }
   line-height: var(--theme-stream-activity-line);
   overflow-wrap: anywhere;
 }
-:is(#connection-title, #reconnect-title) { margin: 0; font-size: var(--theme-start-title-size); font-weight: var(--theme-semibold); line-height: var(--theme-space-24); }
-#reconnect {
+:is(#connection-title, .connection-card-title) { margin: 0; font-size: var(--theme-start-title-size); font-weight: var(--theme-semibold); line-height: var(--theme-space-24); }
+.connection-status-card {
   --connection-logo-size: var(--theme-space-20);
   --notice-ink: var(--theme-warning);
   max-width: calc(100% - 40px);
-  outline: none; /* The modal holds focus while it reports status. It has no actions. */
   background: var(--floating);
+  box-shadow: var(--theme-raised-surface-shadow);
 }
+#reconnect { outline: none; } /* The modal holds focus while it reports status. It has no actions. */
+#slow-connection { position: fixed; inset: 50% auto auto 50%; translate: -50% -50%; z-index: 10; }
+#slow-connection[data-level="very-slow"] { --notice-ink: var(--theme-error); }
+#slow-connection :is(.connection-card-value, .connection-logo circle) { color: var(--notice-ink); }
+#slow-connection .connection-logo circle { fill: currentColor; }
 #reconnect::backdrop { background: color-mix(in srgb, var(--page) 60%, transparent); }
 /* The page takes no input at once, but a short break does not flash a window. */
 #reconnect, #reconnect::backdrop { animation: reconnect-shows var(--theme-motion-fade) var(--theme-motion-reveal) both; }
 @keyframes reconnect-shows { from { opacity: 0; } }
 .reconnect-row { display: flex; align-items: center; gap: var(--theme-space-8); margin-top: var(--theme-space-14); }
-#reconnect-time { margin-inline-start: auto; color: var(--muted); font-size: var(--theme-detail-size); }
-#reconnect p { margin: var(--theme-space-10) 0 0; color: var(--muted); font-size: var(--theme-detail-size); line-height: var(--theme-detail-line); }
+.connection-card-value { margin-inline-start: auto; color: var(--muted); font-size: var(--theme-detail-size); white-space: nowrap; }
+.connection-status-card > p { margin: var(--theme-space-10) 0 0; color: var(--muted); font-size: var(--theme-detail-size); line-height: var(--theme-detail-line); }
 
 .connection-logo svg { display: block; width: var(--connection-logo-size, 80px); height: auto; }
 .connection-logo circle { fill: var(--theme-connection-dot); }

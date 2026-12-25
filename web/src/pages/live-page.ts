@@ -14,6 +14,8 @@ import { SystemNotices, texts } from "./notify";
 import { legacyNotifyRoles, notifySwitch } from "./notify-switch";
 import { ThemeSwitch } from "./theme-switch";
 import { connectionLogo, connectionPanel, withoutAsking } from "./connection";
+import { LinkQuality } from "./link-quality";
+import { connectionSwitch, slowConnection } from "./slow-connection";
 import { workingMark } from "./working-mark";
 import programCss from "./program.css?inline";
 
@@ -41,7 +43,7 @@ const storage = "collab-web.1 key";
 const viewStorage = "collab-web.1 position";
 const composer = "dock.line.ed", reply = "layer.inbox.foot", answer = "dock.question.body.other";
 
-type View = { term: ReturnType<typeof mountTsp>; host: HTMLElement; stopSending(): void };
+type View = { term: ReturnType<typeof mountTsp>; host: HTMLElement; measures: boolean; stopSending(): void };
 let view: View | undefined;
 let displayed: View | undefined;
 let wire: TerminalWire | undefined;
@@ -50,6 +52,15 @@ let reconnectTimer: ReturnType<typeof setInterval> | undefined;
 let disconnectedPosition: Position | undefined;
 let initialPosition: Position | undefined;
 let attachments: Attachments | undefined;
+const quality = new LinkQuality(sample => view?.term.listening() === true && link.probe?.(sample) === true,
+  () => document.hidden, () => view?.term.confirmedInput());
+const slowCard = document.querySelector<HTMLElement>("#slow-connection")!;
+slowCard.querySelector(".connection-logo")!.append(connectionSvg.cloneNode(true));
+const toggleSlowNotice = slowConnection(slowCard, quality, () =>
+  !!document.querySelector("dialog[open], .connection-status-card:not(dialog, #slow-connection, [hidden])") ||
+  Array.from(displayed?.host.querySelectorAll(".tsp-surface") ?? []).some(host =>
+    !!host.shadowRoot?.querySelector("dialog[open], .cb-overlay.at-center:not(.cb-hidden, .cb-sheet-exit)")));
+const ConnectionSwitch = connectionSwitch(quality, toggleSlowNotice);
 const theme = window.collabTheme;
 theme.subscribe(() => {
   const { dark } = theme.snapshot();
@@ -189,6 +200,7 @@ function updateWaiting(next: number | undefined) {
 }
 
 function stopTransport() {
+  quality.stop();
   const interrupted = attachments?.close();
   attachments = undefined;
   wire = undefined;
@@ -205,6 +217,7 @@ function stopTransport() {
 
 function lockSurface() {
   if (reconnect.open) return;
+  quality.stop(displayed?.measures);
   surface.inert = offer.inert = true;
   coverMemberBar(true);
   const started = performance.now();
@@ -300,6 +313,7 @@ const link = liveLink(endpoint, saved, {
     root.setAttribute("data-live-connected", "");
     surface.hidden = false;
     const replacing = displayed !== undefined;
+    const measures = link.canProbe?.() === true;
     const position = replacing ? disconnectedPosition : initialPosition;
     initialPosition = undefined;
     const host = document.createElement("div");
@@ -318,16 +332,19 @@ const link = liveLink(endpoint, saved, {
     const folder = provider ? projectFolder(provider, "collab-web.1 project files") : rendererFamilies.chrome.seg;
     roles[projectFolderRole] = pairedTitle(folder);
     const term = mountTsp(host, { position, reader: true, roles, css: programCss, dark: theme.snapshot().dark,
-      firstDraw: replacing ? () => {
-        disposeView(displayed);
-        displayed = next;
-        disconnectedPosition = undefined;
-        host.removeAttribute("data-staging");
-        unlockSurface();
-        if (shown()) placeNotice();
+      firstDraw: replacing || measures ? () => {
+        if (replacing) {
+          disposeView(displayed);
+          displayed = next;
+          disconnectedPosition = undefined;
+          host.removeAttribute("data-staging");
+          unlockSurface();
+          if (shown()) placeNotice();
+        }
+        if (measures) quality.start();
       } : undefined,
       rail: { extras: "dock.line.bar.extras", name: "collab", logo: "/assets/favicon.svg", storageKey: "collab-web.1 rail",
-        notificationSwitch: notifySwitch(notices, hideOffer), themeSwitch: ThemeSwitch },
+        notificationSwitch: notifySwitch(notices, hideOffer), themeSwitch: ThemeSwitch, connectionSwitch: measures ? ConnectionSwitch : undefined },
       panelWidthKey: "collab-web.1 panel widths",
       imagePath: preview ? (path, signal) => readImagePreview(preview, path, signal) : undefined,
       fileView: provider && { folder: projectFolderNode, provider, ending },
@@ -357,10 +374,11 @@ const link = liveLink(endpoint, saved, {
             if (field && images.wait(field)) return;
           }
           forward(terminalInput(message));
+          if (measures && message.verb !== "r" && message.typed !== undefined) quality.input(message.typed);
         }
       },
     });
-    const next: View = { term, host, stopSending: () => { forward = () => {}; term.end(); } };
+    const next: View = { term, host, measures, stopSending: () => { forward = () => {}; term.end(); } };
     view = next;
     if (!replacing) displayed = next;
     wire = new TerminalWire({
@@ -403,6 +421,7 @@ const link = liveLink(endpoint, saved, {
 });
 
 document.addEventListener("visibilitychange", () => {
+  quality.visibility();
   if (document.hidden) attachments?.cancel("Image upload canceled when you left the tab.");
   else back();
 });

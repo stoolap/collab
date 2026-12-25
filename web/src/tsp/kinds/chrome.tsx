@@ -1,14 +1,15 @@
-import { useContext, useLayoutEffect, useRef, type Ref } from "react";
+import { useContext, useLayoutEffect, useRef, type ReactNode, type Ref } from "react";
 import { object } from "../../engine";
 import { classes, number, text, type NodeView, type Renderers } from "../common";
 import { Toast } from "./notices";
-import { inRail, RailExtras, RailSegment } from "./rail";
+import { inRail, NarrowRailSwitches, RailExtras, RailSegment } from "./rail";
 import { spans } from "./text";
 import { Icon } from "./symbols";
 
-function Slot({ id, right, view }: { id: string; right: boolean; view: NodeView }) {
+function Slot({ id, right, view, before }: { id: string; right: boolean; view: NodeView; before?: ReactNode }) {
   const isRight = view.useNodeValue(id, node => node?.kind === "seg" && node.props.side === "right");
-  return right === isRight ? view.child(id) : null;
+  if (right !== isRight) return null;
+  return before ? <>{before}{view.child(id)}</> : view.child(id);
 }
 
 function fit(row: HTMLDivElement) {
@@ -53,6 +54,8 @@ function fit(row: HTMLDivElement) {
 export function Status(view: NodeView) {
   const extras = useContext(RailExtras);
   const rail = view.node.id === extras;
+  const narrow = useContext(NarrowRailSwitches);
+  const Connection = narrow?.extras === view.node.id ? narrow?.connectionSwitch : undefined;
   const row = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const element = row.current;
@@ -72,7 +75,8 @@ export function Status(view: NodeView) {
   return <div {...view.attrs} className={classes(view.attrs.className, view.node.props.transparent === true && "transparent")}
     role="group" aria-label={view.attrs["aria-label"] ?? "Status"}>
     <div className="cb-st-row" ref={row}>{[false, true].map(right => <div key={String(right)} className={right ? "cb-st-r" : "cb-st-l"}>
-      {view.node.children.map(id => rail && inRail(extras, id) ? null : <Slot key={id} id={id} right={right} view={view} />)}
+      {view.node.children.map(id => rail && inRail(extras, id) ? null : <Slot key={id} id={id} right={right} view={view}
+        before={Connection && id === `${view.node.id}.keys` ? <Connection compact /> : undefined} />)}
     </div>)}<i className="cb-st-cell" aria-hidden="true" /></div>
   </div>;
 }

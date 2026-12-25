@@ -24,7 +24,7 @@ const latencyFrame = /^\{"t":"latency","n":[1-9][0-9]{8}\}$/;
 const firstProbe = 100_000_000, lastProbe = 999_999_999, probeTimeout = 5000;
 type Probe = { message: string; sent: number; timer: ReturnType<typeof setTimeout>; sample(ms: number): void };
 
-type Transport = Pick<LiveLink, "connect" | "pair" | "send" | "dispose"> & Partial<Pick<LiveLink, "probe">>;
+type Transport = Pick<LiveLink, "connect" | "pair" | "send" | "dispose"> & Partial<Pick<LiveLink, "canProbe" | "probe">>;
 
 const packagedOrigins = ["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"];
 
@@ -200,6 +200,8 @@ export class LiveLink {
   send(bytes: Uint8Array<ArrayBuffer>) {
     if (this.#opened && this.#socket?.readyState === WebSocket.OPEN) this.#socket.send(bytes);
   }
+
+  canProbe() { return this.#opened && this.#latency; }
 
   /** Send one probe on the open socket. A timed-out sample has the timeout as its lower bound. */
   probe(sample: Probe["sample"]): boolean {

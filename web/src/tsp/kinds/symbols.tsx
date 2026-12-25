@@ -9,7 +9,7 @@ import {
   LeftToRightListBulletIcon, Link04Icon, MessagesSquareIcon, MinusSignIcon, Moon02Icon, MoreHorizontalIcon, Note01Icon, Notification03Icon, NotificationOff03Icon, PanelLeftCloseIcon, PanelLeftOpenIcon, PauseIcon, PencilEdit01Icon, PencilEdit02Icon, Plug01Icon,
   PlusSignIcon, PythonIcon, RepeatIcon, Search01Icon, SentIcon, ServerIcon, Settings01Icon, SidebarRightIcon, SlidersHorizontalIcon, SourceCodeIcon,
   SparklesIcon, SquareLock02Icon, StarIcon, StopIcon, Sun03Icon, TapeMeasureIcon, TerminalIcon, TextAlignJustifyCenterIcon, TextBoldIcon, TextItalicIcon, Tick02Icon,
-  UserGroupIcon, UserIcon, ViewIcon, ZapIcon,
+  UserGroupIcon, UserIcon, ViewIcon, Wifi01Icon, WifiOff01Icon, ZapIcon,
 } from "@hugeicons/core-free-icons";
 import { useBlob } from "../content/blobs";
 import { classes, pick, text, type NodeAttrs, type NodeView, type Renderers } from "../common";
@@ -36,7 +36,8 @@ const icons: Record<string, typeof Activity03Icon> = {
   "rail-messages": MessagesSquareIcon, "rail-tape": TapeMeasureIcon, "rail-usage": DashboardSpeed02Icon,
   pause: PauseIcon, pen: PencilEdit01Icon, "pencil-edit": PencilEdit02Icon, plus: PlusSignIcon, repeat: RepeatIcon, reply: ArrowTurnBackwardIcon, search: Search01Icon, undo: ArrowTurnBackwardIcon,
   send: SentIcon, server: ServerIcon, settings: Settings01Icon, sliders: SlidersHorizontalIcon, sparkle: SparklesIcon, sparkles: SparklesIcon, star: StarIcon,
-  square: StopIcon, steer: CornerUpRightIcon, steering: CornerUpRightIcon, terminal: TerminalIcon, user: UserIcon, users: UserGroupIcon, warn: Alert02Icon, x: Cancel01Icon, "x-circle": CancelCircleIcon,
+  square: StopIcon, steer: CornerUpRightIcon, steering: CornerUpRightIcon, terminal: TerminalIcon, user: UserIcon, users: UserGroupIcon, warn: Alert02Icon,
+  wifi: Wifi01Icon, "wifi-off": WifiOff01Icon, x: Cancel01Icon, "x-circle": CancelCircleIcon,
   success: Tick02Icon, done: Tick02Icon, error: Cancel01Icon, failed: Cancel01Icon, warning: Alert02Icon, pending: Clock01Icon, time: Clock01Icon,
   git: GitBranchIcon, host: ServerIcon, agent: UserIcon, agents: UserIcon, session: HistoryIcon, bash: TerminalIcon, shell: TerminalIcon,
   interaction: KeyboardIcon, memory: Brain02Icon, thinking: SparklesIcon, model: SparklesIcon, advisor: SparklesIcon,

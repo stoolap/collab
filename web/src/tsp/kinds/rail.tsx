@@ -8,8 +8,8 @@ import { Icon } from "./symbols";
 import { pageCameUnder } from "./tab-row";
 
 type RailSwitch = ComponentType<{ compact?: boolean }>;
-type RailSwitches = { notificationSwitch?: RailSwitch; themeSwitch?: RailSwitch };
-export type RailOptions = RailSwitches & { extras: string; name: string; logo: string; storageKey: string };
+type RailSwitches = { notificationSwitch?: RailSwitch; themeSwitch?: RailSwitch; connectionSwitch?: RailSwitch; extras: string };
+export type RailOptions = RailSwitches & { name: string; logo: string; storageKey: string };
 export const RailExtras = createContext<string | undefined>(undefined);
 export const NarrowRailSwitches = createContext<RailSwitches | undefined>(undefined);
 type Entry = { key: string | RegExp; group: "doors" | "status" | "bottom"; label?: string; panel?: string; railIcon?: string; icon?: string; count?: boolean };
@@ -227,7 +227,7 @@ export function Rail({ options, ids, item, version, expanded, canExpand, toggle 
         </button>
       </div>
       <div className="cb-rail-doors">{grouped("doors")}</div>
-      <div className="cb-rail-status">{grouped("status")}</div>
+      <div className="cb-rail-status">{grouped("status")}{options.connectionSwitch && <options.connectionSwitch />}</div>
       <div className="cb-rail-bottom">{grouped("bottom")}</div>
     </div>
   </nav></>;

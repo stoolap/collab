@@ -168,7 +168,112 @@ export async function verifyConnection(base, browser, corpus, shots) {
     await verifyReconnect(base, browser, recording, shots, scheme);
     for (const width of [1000, 390]) await verifyKeepsClosing(base, browser, recording, shots, scheme, width);
   }
+  await verifySlowConnection(base, browser, await readFile(join(corpus, "paper-kite-live.tsp")), shots);
   console.log("Chromium: the dropped view stays locked until the new frame restores its scroll; a final close clears the page");
+}
+
+async function verifySlowConnection(base, browser, recording, shots) {
+  for (const [width, colorScheme, latency] of [[1000, "light", 640], [1000, "dark", 640], [390, "light", 640], [390, "dark", 1600]]) {
+    const page = await browser.newPage({ viewport: { width, height: 700 }, colorScheme, reducedMotion: "reduce" });
+    const probes = [], outgoing = [];
+    const clock = new Date("2025-01-01T00:00:00Z");
+    try {
+      page.setDefaultTimeout(5000);
+      await page.clock.install({ time: clock });
+      await page.clock.pauseAt(new Date(clock.getTime() + 1000));
+      let peer;
+      await page.routeWebSocket("**/live", socket => {
+        peer ??= socket;
+        socket.onMessage(data => {
+          if (typeof data !== "string") return outgoing.push(data.toString());
+          const message = JSON.parse(data);
+          if (message.t === "latency") probes.push(data);
+          if (message.t === "code") {
+            socket.send(JSON.stringify({ t: "open", key: "b".repeat(64), latency: true }));
+            socket.send(recording);
+          }
+        });
+        socket.send(JSON.stringify({ t: "hello", page: "c".repeat(64) }));
+      });
+      await page.goto(`${base}/live.html`);
+      await page.locator("#code").fill("123456");
+      const composer = page.locator('[data-id="dock.line.ed"]');
+      await composer.waitFor();
+      await page.clock.runFor(100);
+      await composer.click();
+      const reader = page.locator(".cb-reader");
+      const slot = reader.locator(".cb-connection-slot");
+      const card = page.locator("#slow-connection");
+      const neighbors = () => slot.evaluate(element => {
+        const group = element.parentElement;
+        const at = item => { const { x, y, width, height } = item.getBoundingClientRect(); return [x, y, width, height]; };
+        const rail = element.closest(".cb-rail");
+        const help = rail?.querySelector('[data-id$=".keys"]') ?? element.nextElementSibling;
+        const controls = rail ? [...rail.querySelectorAll("button")].filter(button => !element.contains(button)) : [...group.children].filter(child => child !== element);
+        return { slot: at(element), help: at(help), controls: controls.map(at) };
+      });
+      const reply = async ms => {
+        for (let n = 0; n < 30 && !probes.length; n++) await new Promise(resolve => setTimeout(resolve, 10));
+        assert.equal(probes.length, 1, "only one probe is pending");
+        await page.clock.runFor(ms);
+        peer.send(probes.shift());
+        await page.clock.runFor(1);
+      };
+      // The first low sample keeps the slot empty. Use the clock, not a live server, for the remaining readings.
+      await reply(1);
+      await slot.waitFor();
+      const idle = await neighbors();
+      assert.equal(idle.slot[2], 36);
+      assert.ok(idle.help[2] > 0, "Help stays visible beside the slot");
+      assert.equal(await slot.locator("button").count(), 0);
+      assert.equal(await card.isVisible(), false);
+      if (width === 1000 && colorScheme === "light") await page.screenshot({ path: join(shots, "good-1000-light.png") });
+      await page.clock.fastForward(30_000);
+      await reply(latency);
+      await page.clock.fastForward(2000);
+      await reply(latency);
+      await page.clock.fastForward(2000);
+      await reply(latency);
+      await card.waitFor();
+      const level = latency > 1000 ? "very-slow" : "slow";
+      const label = `${level === "slow" ? "Slow" : "Very slow"} connection · ${latency} ms`;
+      const icon = slot.getByRole("button", { name: label });
+      await icon.waitFor();
+      assert.equal(await icon.getAttribute("title"), label);
+      assert.deepEqual(await neighbors(), idle, `the connection slot keeps adjacent controls fixed at ${width}px`);
+      assert.equal(await card.getAttribute("role"), "status");
+      assert.equal(await page.locator("#surface").evaluate(element => element.inert), false);
+      assert.equal(await reader.locator("textarea.cb-ime:focus").count(), 1);
+      assert.equal(await composer.locator(".cb-caret").count(), 1);
+      await page.screenshot({ path: join(shots, `${level}-${width}-${colorScheme}.png`) });
+
+      if (width === 1000 && colorScheme === "light") {
+        await page.keyboard.type("A note");
+        await page.keyboard.press("Enter");
+        await page.keyboard.press("Escape");
+        await page.clock.runFor(20);
+        assert.ok(outgoing.join("").endsWith("A note\r\x1b[27u"), "the composer sends the typed text, Enter and Esc to the program");
+        assert.equal(await card.isVisible(), true, "keys do not dismiss the card");
+        await page.clock.fastForward(5000);
+        await card.waitFor({ state: "hidden" });
+        await icon.click();
+        await card.waitFor();
+        assert.equal(await reader.locator("textarea.cb-ime:focus").count(), 1, "the icon does not take pointer focus");
+        await page.screenshot({ path: join(shots, "card-from-icon-1000-light.png") });
+        await card.click();
+        await card.waitFor({ state: "hidden" });
+        assert.equal(await reader.locator("textarea.cb-ime:focus").count(), 1, "the card does not take pointer focus");
+        await icon.click();
+        await card.waitFor();
+        await peer.close({ code: 4002 });
+        await page.locator("#reconnect").waitFor();
+        await card.waitFor({ state: "hidden" });
+        await slot.locator('button[aria-label="Connection lost"]').waitFor();
+        await page.screenshot({ path: join(shots, "lost-1000-light.png"), animations: "disabled" });
+      }
+    } finally { await page.close(); }
+  }
+  console.log("Chromium: slow connection keeps the composer focused and the rail and phone controls fixed");
 }
 
 export async function verifyPairedTitle(base, browser) {
