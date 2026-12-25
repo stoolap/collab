@@ -22,7 +22,7 @@ test("hello and pane reports use SDK field names and stop when the last surface 
   vi.spyOn(host, "clientWidth", "get").mockImplementation(() => width);
   const sent: TerminalEvent[] = [];
   const reports = terminalReports(host, event => sent.push(event));
-  expect(reports.capabilities()).toEqual({ apc: 65_536, credits: 2, cols: 80, cell: { w: 8, h: 18 },
+  expect(reports.capabilities()).toEqual({ apc: 65_536, credits: 8, cols: 80, cell: { w: 8, h: 18 },
     hour12: new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions().hour12, reduceMotion: true });
   reports.theme(true);
   expect(sent).toEqual([]);

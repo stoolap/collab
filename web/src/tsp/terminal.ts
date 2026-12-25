@@ -9,6 +9,12 @@ export type TerminalEvent =
   | { ev: "motion"; reduce: boolean }
   | { ev: "theme"; dark: boolean };
 
+/**
+ * Frames that can be on their way at once. With 2, an answer on a slow link waits for the receipt of the frames that a
+ * writing member sends before it. More than 8 gains little, and a link that the frames fill then holds a longer queue.
+ */
+const credits = 8;
+
 export type TerminalCapabilities = {
   apc: number;
   credits: number;
@@ -96,7 +102,7 @@ export function terminalReports(host: HTMLElement, send: (event: TerminalEvent) 
   return {
     capabilities(): TerminalCapabilities {
       cols = measure();
-      return { apc: 65_536, credits: 2, cols, cell: { ...cell },
+      return { apc: 65_536, credits, cols, cell: { ...cell },
         hour12: new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions().hour12 ?? false,
         reduceMotion: motion?.matches ?? false };
     },

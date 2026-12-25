@@ -1604,6 +1604,44 @@ fn browser_renders_only_on_credit_and_recovers_on_an_ack_without_input() {
     assert_eq!(app.surface.wire.seen("s1"), None);
 }
 
+/// On a slow link many frames are on their way at once. A key answers a card
+/// only after the ack of the frame that has it, not of an earlier one.
+#[test]
+fn browser_key_answers_a_card_only_after_its_own_frame_among_many() {
+    use crate::mcp_tools::Approval;
+
+    let mut app = app();
+    let inbox = WebScreenInbox::default();
+    let (mut browser, events) = browser(&inbox);
+    let (tab, terminal, wake) = Tab::new("collab-web", 16, 77);
+    assert!(inbox.attach(inbox.reserve(), Box::new(terminal), wake));
+    let mut draw = |app: &mut App, draft: &str| {
+        app.input.set(draft.into());
+        wake_loop(&mut browser, app, &events, |b, _| b.wants_ticks());
+        assert!(browser.draw(app, true, Instant::now()));
+        tab.frame_with(draft)
+    };
+    let before = draw(&mut app, "before the card");
+    let answer = crate::app::tsp::tests::decision_ask(&mut app, "card");
+    let card = draw(&mut app, "with the card");
+    let last = (0..5).map(|n| draw(&mut app, &format!("after the card {n}"))).last().unwrap();
+    assert!(last["s"].as_u64() >= card["s"].as_u64().map(|s| s + 5));
+    app.input.set(String::new());
+
+    let mut allow = |frame: &Value| {
+        tab.ack(frame);
+        let seq = frame["s"].as_u64().unwrap();
+        wake_loop(&mut browser, &mut app, &events, |b, _| b.last_ack == seq);
+        std::thread::sleep(Duration::from_millis(320));
+        tab.input.send(Some(vec![0x19])).unwrap(); // Ctrl+Y
+        events.recv_timeout(WAIT).unwrap();
+        browser.update(&mut app);
+        answer.try_recv()
+    };
+    assert_eq!(allow(&before), Err(mpsc::TryRecvError::Empty));
+    assert_eq!(allow(&card), Ok(Approval::Once));
+}
+
 #[test]
 fn browser_never_dispatches_input_from_a_connection_that_lost_its_slot() {
     let mut app = app();

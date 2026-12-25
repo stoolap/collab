@@ -34,8 +34,8 @@ function client(initiallyHidden = false) {
     hello() { tsp.accept(out("q", { q: "hello", v: [1] })); },
     hidden(value: boolean) { hidden = value; show(); },
     async play(messages: Message[], sf: string) {
-      expect(credits).toBe(2);
-      // The SDK will not put a third unacknowledged frame on the wire.
+      expect(credits).toBe(8);
+      // The SDK puts no more unacknowledged frames than the credits on the wire.
       let next = 0;
       while (next < messages.length) {
         const acked = receipts.filter(receipt => receipt.sf === sf).at(-1)?.s ?? 0;
@@ -51,14 +51,14 @@ function client(initiallyHidden = false) {
 
 afterEach(() => vi.restoreAllMocks());
 
-test("the recorded day streams through two credits; a batch acknowledges only its final drawn frame", async () => {
+test("the recorded day streams through its credits; a batch acknowledges only its final drawn frame", async () => {
   const view = client();
   const recording = Array.from(parseRecording(readFileSync("fixtures/paper-kite.jsonl", "utf8")), webReplayRoles);
   act(() => {
     for (const record of recording) if (record.dir === "out" && (record.verb === "q" || record.verb === "o")) view.tsp.accept(record);
   });
   await view.play(recording.filter(r => r.dir === "out" && r.verb === "f"), "s1");
-  expect(view.receipts[0]).toMatchObject({ sf: "s1", s: 2 });
+  expect(view.receipts[0]).toMatchObject({ sf: "s1", s: 8 });
   view.dispose();
 });
 
