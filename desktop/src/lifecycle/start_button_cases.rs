@@ -167,7 +167,7 @@ fn buttons_case(app: &tauri::AppHandle, start: &Webview) {
     }
     // A disabled button stays as it is.
     start.eval("document.getElementById('address-open').disabled = true").unwrap();
-    let (x, y) = pick(start, 1, 1).unwrap();
+    let (x, y) = pick(start, 1, 0).unwrap();
     point(start, x, y);
     page_shows(start, "disabled", "checks.button.id === 'address-open' && checks.button.matches(':hover') && checks.fill() === checks.rest");
     app.exit(0);
@@ -234,7 +234,15 @@ fn backdrop_case(app: &tauri::AppHandle, start: &Webview) {
     if std::env::var("COLLAB_DESKTOP_SHOT_THEME").as_deref() == Ok("dark") {
         start.eval("for (let i = 0; i < 3 && !collabTheme.snapshot().dark; i++) collabTheme.advance()").unwrap();
     }
-    for (name, button) in [("address", "#open-address"), ("ssh", "#open-ssh"), ("stop", ".stop-project")] {
+    let press = |code: (gtk::gdk::keys::Key, u16)| {
+        for down in [true, false] {
+            tab_cases::key(app, code, gtk::gdk::ModifierType::empty(), down);
+        }
+    };
+    let (enter, escape) = ((gtk::gdk::keys::constants::Return, 36), (gtk::gdk::keys::constants::Escape, 9));
+    for (name, button, focus) in
+        [("address", "#open-address", "#address-field"), ("ssh", "#open-ssh", "#ssh-host"), ("stop", ".stop-project", "[value=cancel]")]
+    {
         // The page's own refresh can take the rows away.
         start.eval(format!("{FULL} document.querySelector('{button}').click()")).unwrap();
         let open = format!("document.getElementById('{name}-dialog').open");
@@ -250,9 +258,38 @@ fn backdrop_case(app: &tauri::AppHandle, start: &Webview) {
             }})()"
         );
         page_shows(start, &format!("dims-{name}"), &dims);
-        start.eval(format!("document.getElementById('{name}-dialog').close()")).unwrap();
+        page_shows(start, &format!("form-{name}"), &format!("document.activeElement.matches('{focus}') && {}", dialog_form(name)));
+        // Enter goes to the main action from a field, and to the way out where that has the focus.
+        press(enter);
+        if name == "stop" {
+            page_shows(start, "enter-stop", "!stopDialog.open && stopDialog.returnValue === 'cancel'");
+            start.eval(format!("document.querySelector('{button}').click()")).unwrap();
+        } else {
+            let error = format!("{open} && !document.getElementById('{name}-error').hidden && document.activeElement.matches('{focus}[aria-invalid=true]')");
+            page_shows(start, &format!("enter-{name}"), &error);
+            screenshot(start, &format!("dialog-{name}-field-error"), &error);
+        }
+        page_shows(start, &format!("again-{name}"), &open);
+        press(escape);
+        page_shows(start, &format!("escape-{name}"), "!document.querySelector('dialog[open]')");
     }
     app.exit(0);
+}
+
+/// The one form of a dialog: its width and text sizes, the main action at the left and the way out at the right.
+pub(super) fn dialog_form(name: &str) -> String {
+    format!(
+        "(dialog => {{
+            const font = part => (({{ fontSize, lineHeight }}) => `${{fontSize}}/${{lineHeight}}`)(getComputedStyle(part));
+            const title = dialog.querySelector('h2'), main = dialog.querySelector('.main-action'), out = dialog.querySelector('.way-out');
+            const box = dialog.getBoundingClientRect(), left = main.getBoundingClientRect(), right = out.getBoundingClientRect();
+            return box.width === 480 && font(title) === '18px/24px' && getComputedStyle(title).fontWeight === '600'
+                && font(dialog) === '15px/22px' && [...dialog.querySelectorAll('p[id$=detail]')].every(part => font(part) === '15px/22px')
+                && (main.hidden || (Math.abs(left.left - box.left - 25) < 1 && left.right < right.left && left.top === right.top))
+                && Math.abs(box.right - right.right - 19) < 1 && getComputedStyle(out, '::after').content.includes('Esc')
+                && [...document.querySelectorAll('.start-dialog .danger')].map(part => part.value).join() === 'stop';
+        }})(document.getElementById('{name}-dialog'))"
+    )
 }
 
 #[test]
@@ -274,14 +311,19 @@ fn error_case(app: &tauri::AppHandle, start: &Webview) {
         ("no-group", Failure::NoGroup, &["collab web serve DIR"]),
         ("foreign", Failure::Ssh(foreign.into()), &["ssh"]),
     ] {
-        let (text, detail) = failure.text("ultra").unwrap();
-        let shown = serde_json::json!(text.replace('`', "") + &detail);
+        let (text, detail) = failure.text("build.invalid").unwrap();
+        let plain = text.replace('`', "");
+        let shown = match plain.split_once(". ") {
+            Some((happened, next)) => serde_json::json!([happened, next]),
+            None => serde_json::json!([plain.trim_end_matches(": "), detail]),
+        };
         let (text, detail, code) = (serde_json::json!(text), serde_json::json!(detail), serde_json::json!(code));
-        start.eval(format!("ssh = {{ attempt: 1, host: 'ultra', questions: [] }}; failSsh(1, {text}, {detail})")).unwrap();
+        start.eval(format!("ssh = {{ attempt: 1, host: 'build.invalid', questions: [] }}; failSsh(1, {text}, {detail})")).unwrap();
         let drawn = format!(
-            "(error => !error.hidden && error.textContent === {shown} && error.scrollWidth <= error.clientWidth
-                && [...error.children].every(part => part.localName === 'code' && getComputedStyle(part).fontFamily !== getComputedStyle(error).fontFamily)
-                && JSON.stringify([...error.children].map(part => part.textContent)) === JSON.stringify({code}))(document.getElementById('ssh-error'))"
+            "(error => {{ const texts = parts => JSON.stringify(Array.from(parts, part => part.textContent)), marks = [...error.querySelectorAll(':scope > * > *')];
+                return !error.hidden && error.scrollWidth <= error.clientWidth && texts(error.children) === JSON.stringify({shown})
+                    && marks.every(part => part.localName === 'code' && getComputedStyle(part).fontFamily !== getComputedStyle(error).fontFamily)
+                    && texts(marks) === JSON.stringify({code}); }})(document.getElementById('ssh-notice'))"
         );
         page_shows(start, &format!("error-{name}"), &drawn);
         screenshot(start, &format!("error-{name}"), &drawn);

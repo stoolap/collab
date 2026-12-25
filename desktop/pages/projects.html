@@ -88,54 +88,59 @@
     <p id="address-detail">Open the page of a group that already runs, on this computer or on another one. Closing its window does not stop the group.</p>
     <label for="address-field">Address</label>
     <input id="address-field" type="text" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:48123" aria-describedby="address-forms address-error">
+    <p id="address-error" class="field-error" role="alert" hidden></p>
     <p id="address-forms">Use the forwarded port on 127.0.0.1, or the group’s HTTPS address.</p>
-    <p id="address-error" role="alert" hidden></p>
     <div class="project-actions">
-      <button type="button" id="address-cancel">Cancel</button>
-      <button type="submit" id="address-open">Open</button>
+      <button type="submit" id="address-open" class="main-action">Open</button>
+      <button type="button" id="address-cancel" class="way-out">Cancel</button>
     </div>
   </form>
 </dialog>
 <dialog id="ssh-dialog" class="start-dialog" aria-labelledby="ssh-title" aria-describedby="ssh-detail">
   <form method="dialog">
-    <div class="ssh-head">
+    <div class="dialog-head">
       <div class="connection-logo" data-turn data-steps="busy opening" aria-hidden="true"><!-- collab-logo --></div>
       <h2 id="ssh-title"></h2>
     </div>
     <p id="ssh-detail" role="status"></p>
+    <div id="ssh-notice" class="dialog-notice" role="alert" hidden></div>
     <pre id="ssh-prompt" data-steps="secret host_key confirm"></pre>
     <label for="ssh-host" data-steps="host">Host</label>
     <input id="ssh-host" data-steps="host" type="text" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="user@host" aria-describedby="ssh-forms ssh-error">
+    <p id="ssh-error" class="field-error" role="alert" hidden></p>
     <p id="ssh-forms" data-steps="host">Type it as for <code>ssh</code>. A name from your SSH settings works too.</p>
     <input id="ssh-secret" data-steps="secret" type="password" autocapitalize="off" autocomplete="off" spellcheck="false" aria-labelledby="ssh-prompt">
     <ul id="ssh-groups" class="start-rows" data-steps="groups"></ul>
     <p id="ssh-more" data-steps="groups"></p>
-    <p id="ssh-error" role="alert" hidden></p>
     <div class="project-actions">
-      <button type="button" id="ssh-cancel">Cancel</button>
-      <button type="submit" id="ssh-next" data-steps="host secret host_key confirm"></button>
+      <button type="submit" id="ssh-next" class="main-action" data-steps="host secret host_key confirm"></button>
+      <button type="button" id="ssh-cancel" class="way-out">Cancel</button>
     </div>
   </form>
 </dialog>
-<dialog id="stop-dialog"class="start-dialog" aria-labelledby="stop-title" aria-describedby="stop-detail">
+<dialog id="stop-dialog" class="start-dialog" aria-labelledby="stop-title" aria-describedby="stop-detail">
   <form method="dialog">
     <h2 id="stop-title"></h2>
     <p id="stop-detail">Collab will stop this project’s members and close its tab. Other projects keep running.</p>
     <div class="project-actions">
-      <button type="submit" value="cancel" autofocus>Cancel</button>
-      <button type="submit" value="stop">Stop project</button>
+      <button type="submit" class="main-action danger" value="stop">Stop project</button>
+      <button type="submit" class="way-out" value="cancel" autofocus>Cancel</button>
     </div>
   </form>
 </dialog>
-<dialog id="update-dialog" class="start-dialog" aria-labelledby="update-dialog-title" aria-describedby="update-dialog-detail">
+<dialog id="update-dialog" class="start-dialog" aria-labelledby="update-dialog-title" aria-describedby="update-dialog-detail update-notice">
   <form method="dialog">
     <div role="status">
-      <h2 id="update-dialog-title"></h2>
+      <div class="dialog-head">
+        <div id="update-turning" class="connection-logo" data-turn aria-hidden="true" hidden><!-- collab-logo --></div>
+        <h2 id="update-dialog-title"></h2>
+      </div>
       <p id="update-dialog-detail"></p>
+      <div id="update-notice" class="dialog-notice" hidden></div>
     </div>
     <div class="project-actions">
-      <button type="submit" id="update-close" autofocus></button>
-      <button type="button" id="update-next"></button>
+      <button type="button" id="update-next" class="main-action"></button>
+      <button type="submit" id="update-close" class="way-out" autofocus></button>
     </div>
   </form>
 </dialog>

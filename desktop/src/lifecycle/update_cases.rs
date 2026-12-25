@@ -209,8 +209,8 @@ fn exercise(app: &tauri::AppHandle, window: &Webview) {
     for (asked, ended, version, scene, title, buttons, closed) in [
         (1, Status::Checking, None, "update-dialog-checking", "Checking for updates…", "Cancel", "idle"),
         (2, Status::Current, None, "update-dialog-current", "Collab is up to date", "Close", "current"),
-        (3, Status::Failed, None, "update-dialog-failed", "Could not check for updates", "Close,Try again", "idle"),
-        (4, Status::Ready, Some("1.2.3"), "update-dialog-ready", "Collab 1.2.3 is ready to install", "Later,Restart to update", "ready"),
+        (3, Status::Failed, None, "update-dialog-failed", "Check for updates", "Try again,Close", "idle"),
+        (4, Status::Ready, Some("1.2.3"), "update-dialog-ready", "Collab 1.2.3 is ready to install", "Restart to update,Later", "ready"),
     ] {
         window.eval("document.getElementById('check-updates').focus()").unwrap();
         // The first check runs when the page draws it. The others have ended before.
@@ -218,7 +218,13 @@ fn exercise(app: &tauri::AppHandle, window: &Webview) {
         let shown = format!(
             "document.getElementById('desktop-update').hidden && document.querySelector('#update-dialog:modal #update-dialog-title')?.textContent === '{title}'
              && document.activeElement.id === 'update-close'
-             && Array.from(document.querySelectorAll('#update-dialog button:not([hidden])'), button => button.textContent).join(',') === '{buttons}'"
+             && document.querySelector('#update-dialog .connection-logo svg').checkVisibility() === {checking}
+             && document.getElementById('update-notice').checkVisibility() === {failed}
+             && Array.from(document.querySelectorAll('#update-dialog button:not([hidden])'), button => button.textContent).join(',') === '{buttons}'
+             && {form}",
+            checking = ended == Status::Checking,
+            failed = ended == Status::Failed,
+            form = start_button_cases::dialog_form("update"),
         );
         page_shows(window, scene, &shown);
         screenshot(window, scene, &shown);

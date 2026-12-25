@@ -209,7 +209,7 @@ fn the_start_page_keeps_its_bar_and_names_the_host_it_waits_for() {
         page_shows(start, "start-scrolled", SCROLLED);
         screenshot(start, "start-scrolled", SCROLLED);
 
-        for (scene, host) in [("ssh-busy", "robin@ultra"), ("ssh-busy-long", LONG_HOST)] {
+        for (scene, host) in [("ssh-busy", "robin@build.invalid"), ("ssh-busy-long", LONG_HOST)] {
             // No ssh runs: the page alone draws the wait.
             start
                 .eval(format!("if (!sshDialog.open) sshDialog.showModal(); ssh = {{ attempt: 0, host: {}, questions: [] }}; showSsh('busy');", json!(host)))
@@ -219,8 +219,8 @@ fn the_start_page_keeps_its_bar_and_names_the_host_it_waits_for() {
                     const title = id('ssh-title'), detail = id('ssh-detail'), cancel = box(sshCancel), line = parseFloat(getComputedStyle(detail).lineHeight);
                     return title.textContent === 'Connecting…' && box(title).height < 1.5 * parseFloat(getComputedStyle(title).lineHeight)
                         && detail.textContent === {host} && detail.title === {host} && Math.round(box(detail).height / line) === {lines}
-                        && document.querySelector('.ssh-head .connection-logo svg').checkVisibility()
-                        && cancel.top > box(detail).bottom && Math.abs(box(sshDialog).right - cancel.right - 25) < 1; }})()",
+                        && document.querySelector('#ssh-dialog .connection-logo svg').checkVisibility()
+                        && cancel.top > box(detail).bottom && Math.abs(box(sshDialog).right - cancel.right - 19) < 1; }})()",
                 host = json!(host),
                 lines = if host == LONG_HOST { 2 } else { 1 }
             );
@@ -231,7 +231,7 @@ fn the_start_page_keeps_its_bar_and_names_the_host_it_waits_for() {
         page_shows(
             start,
             "ssh-not-busy",
-            "!document.querySelector('.ssh-head .connection-logo').checkVisibility() && document.getElementById('ssh-detail').title === ''",
+            "!document.querySelector('#ssh-dialog .connection-logo').checkVisibility() && document.getElementById('ssh-detail').title === ''",
         );
         app.exit(0);
     });
@@ -285,9 +285,14 @@ fn answer(start: &Webview, secret: &str) {
     start.eval(format!("document.getElementById('ssh-secret').value = {secret}; document.getElementById('ssh-next').click();")).unwrap();
 }
 
-fn failed(start: &Webview, marker: &str, text: &str) {
+/// The dialog says `text`: in its notice, or under the field for a host that the app refuses.
+fn failed(start: &Webview, marker: &str, field: bool, text: &str) {
     let text = json!(text);
-    let shown = format!("(error => !error.hidden && error.textContent.includes({text}))(document.getElementById('ssh-error'))");
+    let (place, other) = if field { ("ssh-error", "ssh-notice") } else { ("ssh-notice", "ssh-error") };
+    let shown = format!(
+        "document.getElementById('{other}').hidden && document.activeElement.id === 'ssh-host' && document.activeElement.ariaInvalid === '{field}'
+         && (error => !error.hidden && error.textContent.includes({text}))(document.getElementById('{place}'))"
+    );
     page_shows(start, marker, &shown);
     screenshot(start, marker, &shown);
 }
@@ -318,7 +323,7 @@ fn open_case(app: &tauri::AppHandle, start: &Webview, server: &Server) {
     start.eval("document.getElementById('open-ssh').click()").unwrap();
     screenshot(start, "ssh-host", "document.getElementById('ssh-dialog').dataset.step === 'host'");
     type_host(start, "-oProxyCommand=true");
-    failed(start, "ssh-bad-host", "Type a host as for ssh");
+    failed(start, "ssh-bad-host", true, "Type a host as for ssh");
 
     type_host(start, "trial");
     const KEY: &str = "document.getElementById('ssh-prompt').textContent.includes('SHA256:') && document.getElementById('ssh-secret').hidden
@@ -341,7 +346,7 @@ fn open_case(app: &tauri::AppHandle, start: &Webview, server: &Server) {
         page_shows(start, &format!("ssh-try-{i}"), &format!("ssh?.questions[0]?.question === {}", i + 1));
         answer(start, "wrong");
     }
-    failed(start, "ssh-denied", "trial did not accept the sign-in.");
+    failed(start, "ssh-denied", false, "trial did not accept the sign-in");
 
     type_host(start, "trial");
     step(start, "secret");

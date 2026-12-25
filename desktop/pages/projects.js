@@ -27,6 +27,7 @@ const sshForm = /** @type {HTMLFormElement} */ (sshDialog.querySelector("form"))
 const sshHost = /** @type {HTMLInputElement} */ (element("ssh-host"));
 const sshSecret = /** @type {HTMLInputElement} */ (element("ssh-secret"));
 const sshError = element("ssh-error");
+const sshNotice = element("ssh-notice");
 const sshNext = element("ssh-next");
 const sshCancel = element("ssh-cancel");
 const cliNotice = element("terminal-cli");
@@ -80,6 +81,26 @@ function node(tag, className, text = "") {
 /** @param {string} text */
 function coded(text) {
   return text.split(/`([^`]+)`/).map((part, i) => i % 2 ? node("code", "", part) : part);
+}
+
+/** The error of a dialog. The first sentence of `text` says what happened and the rest what to do.
+ *  `detail` is not the app's own text, so it marks no code. It can come alone.
+ *  @param {HTMLElement} box @param {string} text */
+function showNotice(box, text, detail = "") {
+  // A colon at the end leads to the detail, which has its own line.
+  const [, happened = "", next = ""] = /^(.*?)(?:\. (.*)|\.|: )?$/s.exec(text) ?? [];
+  const title = node("b", "", text ? "" : detail), rest = node("span", "");
+  title.append(...coded(happened));
+  rest.append(...coded(next));
+  box.replaceChildren(...[title, rest, node("span", "notice-detail", text && detail)].filter(part => part.textContent));
+  box.hidden = false;
+}
+
+/** @param {HTMLInputElement} field @param {HTMLElement} box @param {string} text An empty text takes the error away. */
+function fieldError(field, box, text) {
+  field.setAttribute("aria-invalid", String(!!text));
+  box.replaceChildren(...coded(text));
+  box.hidden = !text;
 }
 
 /** @param {string} outline */
@@ -196,19 +217,25 @@ function folderName(folder) {
 
 /** The dialog of the person's own check. @param {UpdateView["status"]} status @param {string} release @param {string} installed */
 function renderUpdateDialog(status, release, installed) {
-  /** @type {Partial<Record<UpdateView["status"], { title: string, detail?: string, close: string, next?: string }>>} */
+  /** @type {Partial<Record<UpdateView["status"], { title: string, detail?: string, problem?: string, close: string, next?: string }>>} */
   const steps = {
     checking: { title: "Checking for updates…", close: "Cancel" },
     current: { title: "Collab is up to date", detail: `Version ${installed}`, close: "Close" },
     ready: { title: `${release} is ready to install`, close: "Later", next: "Restart to update" },
-    failed: { title: "Could not check for updates", detail: "Check your internet connection, then try again.", close: "Close", next: "Try again" },
+    failed: { title: "Check for updates", problem: "Could not check for updates. Check your internet connection, then try again.", close: "Close", next: "Try again" },
   };
   const step = steps[status];
   if (updateAsked === null || !step) {
     if (updateDialog.open) updateDialog.close();
     return;
   }
-  const { title, detail = "", close, next = "" } = step;
+  const { title, detail = "", problem = "", close, next = "" } = step;
+  element("update-turning").hidden = status !== "checking";
+  const notice = element("update-notice");
+  if (!problem) {
+    notice.replaceChildren();
+    notice.hidden = true;
+  } else if (notice.hidden) showNotice(notice, problem);
   /** @type {[HTMLElement, string][]} */
   const texts = [[element("update-dialog-title"), title], [element("update-dialog-detail"), detail], [updateClose, close], [updateNext, next]];
   // The window reads a changed text aloud, so keep an equal one.
@@ -389,7 +416,7 @@ stopDialog.addEventListener("close", () => {
 /** @param {string} address */
 function showAddress(address) {
   addressField.value = address;
-  addressError.hidden = true;
+  fieldError(addressField, addressError, "");
   if (!addressDialog.open) addressDialog.showModal();
   addressField.select();
 }
@@ -426,7 +453,7 @@ addressForm.addEventListener("submit", async event => {
   if (addressAttempt) return;
   const attempt = Date.now();
   addressPending(attempt);
-  addressError.hidden = true;
+  fieldError(addressField, addressError, "");
   let failure;
   try {
     await invoke("address_open", { address: addressField.value, attempt });
@@ -436,8 +463,7 @@ addressForm.addEventListener("submit", async event => {
   if (attempt !== addressAttempt) return;
   addressPending();
   if (failure === undefined) return addressDialog.close();
-  addressError.textContent = failure;
-  addressError.hidden = false;
+  fieldError(addressField, addressError, failure);
   addressField.focus();
 });
 // One attempt to connect: its number as above, the host, the saved group it
@@ -472,7 +498,8 @@ function showSsh(name) {
   detail.hidden = !detail.textContent;
   sshNext.textContent = step.next ?? "";
   sshSecret.value = "";
-  sshError.hidden = true;
+  fieldError(sshHost, sshError, "");
+  sshNotice.hidden = true;
   step.focus?.focus();
 }
 
@@ -535,14 +562,17 @@ function showGroups({ groups, more }) {
   ((/** @type {HTMLButtonElement | null} */ (document.querySelector("#ssh-groups button"))) ?? sshCancel).focus();
 }
 
-// `detail` is not the app's own text, so it marks no code.
-/** @param {number} attempt @param {string} text */
-function failSsh(attempt, text, detail = "") {
-  if (ssh?.attempt !== attempt) return;
+/** End the attempt and ask for the host again. @param {number} attempt */
+function endSsh(attempt) {
+  if (ssh?.attempt !== attempt) return false;
   ssh = undefined;
   showSsh("host");
-  sshError.replaceChildren(...coded(text), detail);
-  sshError.hidden = false;
+  return true;
+}
+
+/** @param {number} attempt @param {string} text @param {string} [detail] */
+function failSsh(attempt, text, detail) {
+  if (endSsh(attempt)) showNotice(sshNotice, text, detail);
 }
 
 // `folder` is the group of a saved row, or of a lost window with `again`.
@@ -568,7 +598,10 @@ function connectSsh(host, folder, again = false) {
     ssh.questions.push(message);
     if (ssh.questions.length === 1) askSsh();
   })}`;
-  invoke("ssh_connect", { host, folder, attempt, steps }).catch(problem => failSsh(attempt, String(problem)));
+  // The app refuses only the text of the host here. All else that fails is a step.
+  invoke("ssh_connect", { host, folder, attempt, steps }).catch(problem => {
+    if (endSsh(attempt)) fieldError(sshHost, sshError, String(problem));
+  });
 }
 
 element("open-ssh").addEventListener("click", () => {

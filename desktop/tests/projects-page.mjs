@@ -62,7 +62,7 @@ async function updatePage(help = true) {
   }
   return {
     document, calls, answer, set, show, card, dialog,
-    shown: () => [...dialog.querySelectorAll("h2, p, button")].filter(part => !part.hidden).map(part => part.textContent),
+    shown: () => [...dialog.querySelectorAll("h2, p, #update-notice > *, button")].filter(part => !part.hidden).map(part => part.textContent),
     next: document.getElementById("update-next"),
     foot: document.getElementById("check-updates"),
     open: document.querySelector(".open-folder"),
@@ -143,8 +143,8 @@ test("a row has a state only when it says something, and a remote row has its fo
 
 const results = [
   ["current", null, ["Collab is up to date", "Version 1", "Close"], "current"],
-  ["failed", null, ["Could not check for updates", "Check your internet connection, then try again.", "Close", "Try again"], "idle"],
-  ["ready", "1.2.3", ["Collab 1.2.3 is ready to install", "Later", INSTALL], "ready"],
+  ["failed", null, ["Check for updates", "Could not check for updates", "Check your internet connection, then try again.", "Try again", "Close"], "idle"],
+  ["ready", "1.2.3", ["Collab 1.2.3 is ready to install", INSTALL, "Later"], "ready"],
 ];
 for (const [status, version, texts, closed] of results) {
   test(`the dialog shows a person's check that ends as ${status}`, async () => {
@@ -210,6 +210,21 @@ test("the dialog tries a failed check again and gives an install to the card", a
   assert.match(detail(), /^Stop running projects/);
   // The app closed the dialog, so the page sends nothing.
   assert.deepEqual(calls, []);
+});
+
+test("an error says what happened, then what to do, then the words of ssh or the system", async () => {
+  const { window } = await page();
+  const box = window.document.getElementById("ssh-notice");
+  function notice(...error) {
+    window.showNotice(box, ...error);
+    return Array.from(box.children, part => `${part.localName}: ${part.textContent}`);
+  }
+  for (const [error, parts] of [
+    [["No host named a.b was found. Check the name."], ["b: No host named a.b was found", "span: Check the name."]],
+    [["The connection to trial ended."], ["b: The connection to trial ended"]],
+    [["`ssh` could not connect to trial: ", "Bad `port`. Stop."], ["b: ssh could not connect to trial", "span: Bad `port`. Stop."]],
+    [["", "No `file`. Stop."], ["b: No `file`. Stop."]],
+  ]) assert.deepEqual(notice(...error), parts);
 });
 
 const trialProjects = count => Array.from({ length: count }, (_, i) => {

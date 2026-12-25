@@ -756,7 +756,7 @@ fn popup(pick: Option<&str>) -> Vec<String> {
 }
 
 /// Press or release a key of the keyboard, given as its value and its place. GTK gets it as from the system.
-fn key(app: &tauri::AppHandle, code: (gtk::gdk::keys::Key, u16), held: gtk::gdk::ModifierType, down: bool) {
+pub(super) fn key(app: &tauri::AppHandle, code: (gtk::gdk::keys::Key, u16), held: gtk::gdk::ModifierType, down: bool) {
     on_main(app, move |app| send_key(app, &code, held, down));
 }
 
