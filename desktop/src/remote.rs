@@ -145,12 +145,27 @@ pub(crate) struct Remote(Mutex<Inner>);
 /// The start page's part of this module. Without it the page offers no SSH.
 #[derive(Serialize)]
 pub(crate) struct List {
-    places: Vec<Place>,
+    places: Vec<RecentPlace>,
     again: Option<Place>,
 }
 
+#[derive(Serialize)]
+struct RecentPlace {
+    #[serde(flatten)]
+    place: Place,
+    waiting: usize,
+}
+
 pub(crate) fn list(app: &AppHandle) -> List {
-    List { places: readable("SSH hosts", saved::list), again: app.state::<Remote>().lock().again.take() }
+    let remote = app.state::<Remote>();
+    let places = readable("SSH hosts", saved::list)
+        .into_iter()
+        .map(|place| {
+            let waiting = remote.window(app, &place).map_or(0, |page| crate::notices::Notifications::page_waiting(app, page.label()));
+            RecentPlace { place, waiting }
+        })
+        .collect();
+    List { places, again: remote.lock().again.take() }
 }
 
 pub(crate) fn open_windows(app: &AppHandle) -> Vec<(String, String, &'static str)> {

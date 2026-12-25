@@ -3,7 +3,7 @@
 (() => {
   /** @typedef {{ address: string, done?: (open: boolean) => void }} PageRequest */
   /** The kinds in the order in which they wait. @type {PageRequestKind[]} */
-  const kinds = ["press", "tabs", "bar", "room", "notice", "working"];
+  const kinds = ["press", "tabs", "bar", "room", "notice", "working", "waiting"];
   /** The last request of each kind that waits. @type {Map<PageRequestKind, PageRequest>} */
   const waiting = new Map();
   /** @type {PageRequest | undefined} */

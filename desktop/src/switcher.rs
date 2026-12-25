@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tauri::{AppHandle, LogicalPosition, Manager, Webview};
 
-use crate::{projects::Projects, remote, tabs, transport};
+use crate::{notices::Notifications, projects::Projects, recent, remote, tabs, transport};
 
 const ROW: &str = "switcher-row:";
 const PROJECTS: &str = "switcher-projects";
@@ -88,11 +88,13 @@ pub(crate) fn rows(app: &AppHandle) -> Vec<(String, String)> {
     });
     let address = projects.open_addresses().into_iter().filter_map(|label| {
         let title = tabs::title(&tabs::page(app, &label)?).ok()?;
-        Some((label, menu_text(&title, "Open")))
+        let status = recent::remote_status(Notifications::page_waiting(app, &label), "Open");
+        Some((label, menu_text(&title, &status)))
     });
     let ssh = remote::open_windows(app).into_iter().filter_map(|(label, name, status)| {
         tabs::page(app, &label)?;
-        Some((label, menu_text(&name, status)))
+        let status = recent::remote_status(Notifications::page_waiting(app, &label), status);
+        Some((label, menu_text(&name, &status)))
     });
     let mut rows: Vec<_> = local.chain(address).chain(ssh).collect();
     by_place(&mut rows, &tabs::order(app));

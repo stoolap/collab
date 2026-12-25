@@ -95,7 +95,7 @@ impl Notifications {
     }
 
     /// A request of the page in the address window `label`, which shows the group at `site`.
-    pub fn page(app: &AppHandle, label: &str, site: &str, url: &Url) {
+    pub fn page(app: &AppHandle, label: &str, site: &str, url: &Url, from_site: impl FnOnce(&Webview) -> bool) {
         if app.state::<Projects>().quitting() {
             return;
         }
@@ -103,6 +103,11 @@ impl Notifications {
         let mut shown = false;
         match Request::read(url) {
             Some(Request::Working(on)) => tabs::remote_working(&window, on),
+            Some(Request::Waiting(count)) => {
+                if from_site(&window) && !tabs::remote_is_lost(&window) {
+                    Self::set_page_waiting(&window, count);
+                }
+            }
             Some(request) => {
                 let state = app.state::<Self>();
                 let focused = tabs::in_front(&window);
@@ -116,6 +121,26 @@ impl Notifications {
             None => {}
         }
         page_requests::answer(&window, shown);
+    }
+
+    pub fn set_page_waiting(window: &Webview, count: u8) {
+        let app = window.app_handle();
+        let Some(state) = app.try_state::<Self>() else { return };
+        let changes = state.notices.lock().unwrap_or_else(PoisonError::into_inner).page_waiting(window.label(), count);
+        if changes.badge.is_some() {
+            tabs::remote_waiting(window, count != 0);
+            state.apply(app, changes);
+            transport::recent_changed(app);
+        }
+    }
+
+    pub fn page_waiting(app: &AppHandle, label: &str) -> usize {
+        app.try_state::<Self>().map_or(0, |state| state.notices.lock().unwrap_or_else(PoisonError::into_inner).page_count(label).into())
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    pub fn total_waiting(app: &AppHandle) -> usize {
+        app.state::<Self>().notices.lock().unwrap_or_else(PoisonError::into_inner).total()
     }
 
     pub fn waiting(window: &Webview, generation: u64) -> usize {
@@ -169,6 +194,9 @@ impl Notifications {
     pub fn retire(app: &AppHandle, label: &str) {
         if let Some(state) = app.try_state::<Self>() {
             let changes = state.notices.lock().unwrap_or_else(PoisonError::into_inner).retire(label);
+            if label.starts_with(ADDRESS) && changes.badge.is_some() {
+                transport::recent_changed(app);
+            }
             state.apply(app, changes);
         }
     }
@@ -369,7 +397,7 @@ impl Notices {
     fn page(&mut self, label: &str, site: &str, focused: bool, now: Instant, request: Request) -> Changes {
         let text = match request {
             Request::Show(text) if !focused => Some(text),
-            Request::Working(_) => return Changes::default(),
+            Request::Working(_) | Request::Waiting(_) => return Changes::default(),
             _ => None,
         };
         let page = self.pages.entry(label.to_owned()).or_default();
@@ -388,6 +416,18 @@ impl Notices {
 
     fn page_of(&self, id: u64) -> Option<&str> {
         self.pages.iter().find_map(|(label, page)| (page.open == Some(id)).then_some(label.as_str()))
+    }
+
+    fn page_count(&self, label: &str) -> u8 {
+        self.pages.get(label).map_or(0, |page| page.waiting)
+    }
+
+    fn page_waiting(&mut self, label: &str, count: u8) -> Changes {
+        if self.page_count(label) == count {
+            return Changes::default();
+        }
+        self.pages.entry(label.to_owned()).or_default().waiting = count;
+        Changes { badge: Some(self.total()), ..Changes::default() }
     }
 
     pub fn target(&self, id: u64) -> Option<(&str, u64)> {
@@ -420,7 +460,7 @@ impl Notices {
     }
 
     fn total(&self) -> usize {
-        self.projects.values().map(|p| p.waiting.len()).sum()
+        self.projects.values().map(|p| p.waiting.len()).sum::<usize>() + self.pages.values().map(|p| usize::from(p.waiting)).sum::<usize>()
     }
 }
 

@@ -87,16 +87,22 @@ fn a_lost_connection_keeps_unsaved_text_and_loads_nothing() {
         named(&window, "collab", "first — trial");
         named(&window, "Paper Kite · collab", "Paper Kite — trial");
         screenshot(&window, "ssh-named", "document.getElementById('remote')");
+        let report = "dispatchEvent(new CustomEvent('collab-waiting', {detail:3}))";
+        window.eval(report).unwrap();
+        until(|| Notifications::total_waiting(app) == 3);
         server.ends(|| server.kill_ssh());
         const LAST: &str = "Paper Kite — trial (Disconnected)";
         until(|| window.title().unwrap() == LAST);
+        until(|| Notifications::total_waiting(app) == 0);
         let kept = |mark: &str| {
             window.eval(format!("document.title = document.getElementById('remote') ? '{mark}' : 'gone'")).unwrap();
             until(|| page_title(&window).as_deref() == Some(mark));
             assert_eq!(window.title().unwrap(), LAST);
             assert!(crate::switcher::rows(app).contains(&(window.label().to_owned(), "Paper Kite — trial — Disconnected".to_owned())));
         };
+        window.eval(report).unwrap(); // The retained document can no longer add waits.
         kept("one");
+        assert_eq!(Notifications::total_waiting(app), 0);
         let foreign = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
         foreign.set_nonblocking(true).unwrap();
         window.eval("window.from = tries; setInterval(() => { if (lost === 1 && tries > from + 20) document.title = 'tried'; }, 50)").unwrap();
@@ -110,7 +116,10 @@ fn a_lost_connection_keeps_unsaved_text_and_loads_nothing() {
         until(|| addresses(app).iter().any(|new| new.label() != window.label() && new.is_visible().unwrap()));
         let again = addresses(app).into_iter().find(|new| new.label() != window.label()).unwrap();
         page_shows(&again, "again", &format!("JSON.stringify(codes) === '[\"{CODE}\"]'"));
+        again.eval(report).unwrap();
+        until(|| Notifications::total_waiting(app) == 3);
         server.ends(|| close_tab(&again));
+        until(|| Notifications::total_waiting(app) == 0);
         assert!(!project_dialog(app, crate::unsaved::TITLE, None));
         // The page cannot load again, so it asks before its text goes.
         window.eval("location.reload()").unwrap();

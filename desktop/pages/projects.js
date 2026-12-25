@@ -85,6 +85,14 @@ function lineIcon(outline) {
   return svg;
 }
 
+/** @param {RecentProject["state"]} state @param {string} text */
+function projectStatus(state, text) {
+  const status = node("span", "project-status");
+  status.dataset.state = state;
+  status.append(lineIcon(states[state]), text);
+  return status;
+}
+
 /** @param {RecentProject} project */
 function item({ id, name, path, state, status: text, can_stop }) {
   const missing = state === "missing";
@@ -92,10 +100,7 @@ function item({ id, name, path, state, status: text, can_stop }) {
   const row = node(missing ? "div" : "button", "project-row");
   const tile = node("span", "project-tile");
   tile.append(icon.cloneNode(true));
-  const status = node("span", "project-status");
-  status.dataset.state = state;
-  status.append(lineIcon(states[state]), text);
-  row.append(tile, identity(name, path), status);
+  row.append(tile, identity(name, path), projectStatus(state, text));
   if (missing) {
     const remove = node("button", "remove-project", "Remove");
     remove.type = "button";
@@ -125,8 +130,13 @@ function item({ id, name, path, state, status: text, can_stop }) {
   return li;
 }
 
-/** @param {string} address */
-function addressItem(address) {
+/** @param {number | undefined} waiting @param {string} fallback */
+function remoteStatus(waiting, fallback) {
+  return waiting ? projectStatus("attention", `${waiting} waiting`) : node("span", "project-status", fallback);
+}
+
+/** @param {string} address @param {number | undefined} waiting */
+function addressItem(address, waiting) {
   const li = document.createElement("li");
   const row = node("button", "project-row");
   row.type = "button";
@@ -137,7 +147,7 @@ function addressItem(address) {
   label.title = address;
   const arrow = node("span", "project-arrow");
   arrow.append(lineIcon(forward));
-  row.append(tile, label, node("span", "project-status", "Address"), arrow);
+  row.append(tile, label, remoteStatus(waiting, "Address"), arrow);
   const remove = node("button", "remove-project", "Remove");
   remove.type = "button";
   remove.setAttribute("aria-label", `Remove ${address} from the list`);
@@ -157,8 +167,8 @@ function identity(name, detail) {
   return element;
 }
 
-/** @param {SshPlace} place */
-function hostItem({ host, folder }) {
+/** @param {SshPlace & { waiting?: number }} place */
+function hostItem({ host, folder, waiting }) {
   const li = document.createElement("li");
   const row = node("button", "project-row");
   row.type = "button";
@@ -167,7 +177,7 @@ function hostItem({ host, folder }) {
   tile.append(lineIcon(computer));
   const arrow = node("span", "project-arrow");
   arrow.append(lineIcon(forward));
-  row.append(tile, identity(host, folder), node("span", "project-status", "SSH"), arrow);
+  row.append(tile, identity(host, folder), remoteStatus(waiting, "SSH"), arrow);
   const remove = node("button", "remove-project", "Remove");
   remove.type = "button";
   remove.setAttribute("aria-label", `Remove ${folder} on ${host} from the list`);
@@ -231,7 +241,7 @@ function renderCli() {
 }
 
 async function refresh() {
-  const { projects, addresses, ssh: hosts, version, show_quit, show_help, terminal_cli, update } = await invoke("recent_list");
+  const { projects, addresses, address_waiting, ssh: hosts, version, show_quit, show_help, terminal_cli, update } = await invoke("recent_list");
   renderUpdate(update);
   cli = terminal_cli;
   renderCli();
@@ -243,7 +253,7 @@ async function refresh() {
   empty.hidden = !rows.hidden;
   count.hidden = rows.hidden;
   count.textContent = `${projects.length} ${projects.length === 1 ? "project" : "projects"}`;
-  element("address-rows").replaceChildren(...addresses.map(addressItem));
+  element("address-rows").replaceChildren(...addresses.map(address => addressItem(address, address_waiting?.[address])));
   element("saved-addresses").hidden = addresses.length === 0;
   element("open-ssh").hidden = !hosts;
   element("host-rows").replaceChildren(...(hosts?.places ?? []).map(hostItem));

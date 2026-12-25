@@ -581,6 +581,7 @@ const SHOW_QUIT: bool = cfg!(target_os = "linux");
 struct RecentList {
     projects: Vec<recent::Row>,
     addresses: Vec<String>,
+    address_waiting: HashMap<String, usize>,
     ssh: crate::remote::List,
     version: &'static str,
     show_quit: bool,
@@ -623,10 +624,19 @@ fn recent_list(window: Webview) -> Result<RecentList, String> {
     let known = recent_projects().map_err(|error| error.to_string())?;
     let projects = recent.rows().refresh(known, live_projects(app), collab::platform::paths::user_home().as_deref()).map_err(|error| error.to_string())?;
     let addresses = crate::address::saved::readable("Collab addresses", crate::address::saved::list);
+    let address_waiting = addresses
+        .iter()
+        .filter_map(|address| {
+            let page = app.state::<projects::Projects>().address_window(app, &Url::parse(address).ok()?)?;
+            let count = crate::notices::Notifications::page_waiting(app, page.label());
+            (count != 0).then(|| (address.clone(), count))
+        })
+        .collect();
     let terminal_cli = app.state::<crate::terminal_cli::Terminal>().card();
     Ok(RecentList {
         projects,
         addresses,
+        address_waiting,
         ssh: crate::remote::list(app),
         version: env!("CARGO_PKG_VERSION"),
         show_quit: SHOW_QUIT,

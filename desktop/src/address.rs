@@ -189,7 +189,7 @@ pub(crate) fn page(app: &AppHandle, label: &str, site: Site, load: Sender<Loaded
                 return false;
             }
             if url.scheme() == notices::SCHEME {
-                Notifications::page(&ui, &own, &name, url);
+                Notifications::page(&ui, &own, &name, url, |view| view.url().is_ok_and(|url| same_site(&url, &origin)));
                 return false;
             }
             // A dropped file is not a redirect from the remote host.
@@ -217,6 +217,7 @@ pub(crate) fn page(app: &AppHandle, label: &str, site: Site, load: Sender<Loaded
         .on_download(|_, _| false)
         .on_page_load(move |view, payload| {
             if payload.event() == PageLoadEvent::Started {
+                Notifications::set_page_waiting(&view, 0);
                 tabs::remote_working(&view, false);
                 tabs::fold::bar(&view, false);
             } else if payload.event() == PageLoadEvent::Finished && same_site(payload.url(), &page) {

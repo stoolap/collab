@@ -21,6 +21,11 @@
     window.__collabRequest("working", event.detail ? "collab-notice://working/?on=1" : "collab-notice://working/?on=0");
   });
 
+  window.addEventListener("collab-waiting", event => {
+    if (!("detail" in event) || typeof event.detail !== "number" || !Number.isInteger(event.detail) || event.detail < 0 || event.detail > 99) return;
+    window.__collabRequest("waiting", `collab-notice://waiting/?count=${event.detail}`);
+  });
+
   // The address page uses this shim in place of the browser's notification object.
   window.Notification = /** @type {typeof Notification} */ (/** @type {unknown} */ (class {
     static permission = "granted";

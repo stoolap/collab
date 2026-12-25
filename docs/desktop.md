@@ -86,6 +86,13 @@ Closing the tab does not stop the group.
   The app shows them while the tab is not in front, with the address as
   their title. If none come, allow Collab in the notification settings of
   your system: the page cannot tell that they are off there.
+- The Dock and tray count waits for your permission, answers to questions,
+  plan approvals, and votes in polls. Finished tasks do not count. For a
+  remote tab, both the app and the remote group need a version newer than
+  0.9.0 that supports the count. Each tab counts separately, even if it
+  shows the same group as another tab. A remote tab counts at most 99.
+  Closing a tab or losing the connection removes its count. On Linux the
+  app shows waits in its tabs and project list, without a system tray badge.
 - If a file in the tab has unsaved changes, the app asks before the tab
   closes and before it quits.
 

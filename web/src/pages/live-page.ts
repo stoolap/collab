@@ -183,12 +183,21 @@ function updateWorking(next: boolean | undefined) {
   window.dispatchEvent(new CustomEvent("collab-working", { detail: next }));
 }
 
+let waiting: number | undefined;
+function updateWaiting(next: number | undefined) {
+  if (next === undefined || next === waiting) return;
+  waiting = next;
+  window.dispatchEvent(new CustomEvent("collab-waiting", { detail: next }));
+}
+
 function stopTransport() {
   const interrupted = attachments?.cancel();
   attachments = undefined;
   wire = undefined;
   if (working === true) updateWorking(false);
   working = undefined;
+  if (waiting) updateWaiting(0);
+  waiting = undefined;
   view?.stopSending();
   if (view !== displayed) disposeView(view);
   view = undefined;
@@ -373,6 +382,7 @@ const link = liveLink(endpoint, saved, {
       error: showNotice,
       status(status) {
         updateWorking(status.working);
+        updateWaiting(status.waiting);
         notices.status(status);
       },
     });

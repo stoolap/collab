@@ -19,6 +19,7 @@ pub(crate) enum Request {
     Show(String),
     Close,
     Working(bool),
+    Waiting(u8),
 }
 
 impl Request {
@@ -36,6 +37,14 @@ impl Request {
                 "collab-notice://working/?on=0" => Some(Self::Working(false)),
                 _ => None,
             },
+            "waiting" => {
+                let count = url.as_str().strip_prefix("collab-notice://waiting/?count=")?;
+                match count.as_bytes() {
+                    [digit @ b'0'..=b'9'] => Some(Self::Waiting(digit - b'0')),
+                    [tens @ b'1'..=b'9', units @ b'0'..=b'9'] => Some(Self::Waiting((tens - b'0') * 10 + (units - b'0'))),
+                    _ => None,
+                }
+            }
             _ => None,
         }
     }
@@ -55,6 +64,7 @@ fn short(text: &str, limit: usize) -> String {
 #[derive(Default)]
 pub(super) struct Page {
     pub open: Option<u64>,
+    pub waiting: u8,
     shown: VecDeque<Instant>,
 }
 
@@ -120,6 +130,31 @@ mod tests {
             "collab-notice://working:1/?on=1",
         ] {
             assert_eq!(read(address), None, "{address}");
+        }
+    }
+
+    #[test]
+    fn waiting_takes_only_the_canonical_decimal_from_zero_to_ninety_nine() {
+        for count in 0..100 {
+            assert_eq!(read(&format!("collab-notice://waiting/?count={count}")), Some(Request::Waiting(count)));
+        }
+        for url in [
+            "https://waiting/?count=3",
+            "collab-notice://waiting/x?count=3",
+            "collab-notice://waiting/?count=3&count=0",
+            "collab-notice://waiting/?count=3&label=project",
+            "collab-notice://waiting/?count=3#hash",
+            "collab-notice://waiting/?count=%33",
+            "collab-notice://waiting/?count=03",
+            "collab-notice://waiting/?count=",
+            "collab-notice://waiting/?count=100",
+            "collab-notice://waiting/?count=-1",
+            "collab-notice://waiting/?count=+3",
+            "collab-notice://waiting/?count=3.0",
+            "collab-notice://user@waiting/?count=3",
+            "collab-notice://waiting:123/?count=3",
+        ] {
+            assert_eq!(read(url), None, "{url}");
         }
     }
 }

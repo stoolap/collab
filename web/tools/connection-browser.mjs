@@ -190,18 +190,32 @@ export async function verifyPairedTitle(base, browser) {
     const message = page.locator('[data-id="main.message"]');
     await message.waitFor();
     assert.equal(await page.title(), "collab", "a paired tab without a project keeps the generic name");
+    await page.evaluate(() => {
+      window.waitMarks = [];
+      addEventListener("collab-waiting", event => window.waitMarks.push(event.detail));
+    });
+    const status = (peer, waiting) => peer.send(Buffer.from(`\x1b]7501;state=idle:working=0${waiting === undefined ? "" : `:waiting=${waiting}`}\x1b\\`));
+    status(peers[0]); // An old remote sends no count.
+    status(peers[0], 3);
+    status(peers[0], 3);
     peers[0].send(frame(2, [["set", folder, { project }]]));
     await page.waitForFunction(name => document.title === `${name} · collab`, project);
     peers[0].send(frame(3, [["set", folder, { project, text: "Same project" }], ["set", "main.message", { text: "Updated" }]]));
     await page.getByText("Updated", { exact: true }).waitFor();
+    assert.deepEqual(await page.evaluate(() => window.waitMarks), [3]);
+    assert.equal(await page.evaluate(() => typeof window.__collabRequest), "undefined", "a browser or an older app has no count bridge");
+    assert.equal(page.url(), `${address}/live.html`, "a plain browser does not navigate to a notice request");
     assert.equal(await page.evaluate(() => window.titleWrites), 1, "a frame with the same name does not write the title");
     assert.equal(await page.locator('meta[name="apple-mobile-web-app-title"]').getAttribute("content"), "collab");
     await peers[0].close({ code: 4002 });
     await page.locator("#reconnect").waitFor();
+    assert.deepEqual(await page.evaluate(() => window.waitMarks), [3, 0]);
     assert.equal(await page.title(), `${project} · collab`);
     await page.locator(".live-view[data-staging]").waitFor({ state: "attached" });
     peers[1].send(initial(project));
     await page.locator("#reconnect").waitFor({ state: "hidden" });
+    status(peers[1], 3);
+    await page.waitForFunction(() => window.waitMarks.join() === "3,0,3");
     assert.equal(await page.evaluate(() => window.titleWrites), 1, "reconnect with the same name does not write the title");
     const renamed = "New Kite";
     peers[1].send(frame(2, [["set", folder, { project: renamed }]]));

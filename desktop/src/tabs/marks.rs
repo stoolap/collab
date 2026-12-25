@@ -16,6 +16,7 @@ pub(super) enum Dot {
 pub(super) struct Marks {
     working: bool,
     waiting: Vec<(WaitKind, i64)>,
+    remote_waiting: bool,
     pub failed_members: Vec<String>,
     // Entry serials increase within a worker run. Reset when the worker ends.
     last_failure: Option<u64>,
@@ -34,7 +35,7 @@ impl Marks {
             Some(Dot::Notice)
         } else if !self.failed_members.is_empty() {
             Some(Dot::Failed)
-        } else if !self.waiting.is_empty() {
+        } else if self.remote_waiting || !self.waiting.is_empty() {
             Some(Dot::Waiting)
         } else if self.finished {
             Some(Dot::Finished)
@@ -87,12 +88,19 @@ impl Marks {
         before != self.dot()
     }
 
+    pub fn remote_waiting(&mut self, on: bool) -> bool {
+        let before = self.dot();
+        self.remote_waiting = on && !self.lost;
+        before != self.dot()
+    }
+
     pub fn is_lost(&self) -> bool {
         self.lost
     }
 
     pub fn disconnect(&mut self) -> bool {
         self.working = false;
+        self.remote_waiting = false;
         !std::mem::replace(&mut self.lost, true)
     }
 
@@ -105,6 +113,7 @@ impl Marks {
         let before = self.dot();
         self.working = false;
         self.waiting.clear();
+        self.remote_waiting = false;
         self.failed_members.clear();
         self.last_failure = None;
         self.open();
@@ -235,5 +244,20 @@ mod tests {
         assert!(!marks.remote_working(true));
         assert!(!marks.working);
         assert_eq!(marks.dot(), Some(Dot::Lost));
+    }
+
+    #[test]
+    fn remote_waiting_never_arrives_and_lost_outweighs_notice_and_waiting() {
+        let mut marks = Marks::default();
+        assert!(marks.remote_waiting(true));
+        assert_eq!((marks.dot(), marks.arrival), (Some(Dot::Waiting), 0));
+        assert!(!marks.remote_waiting(true));
+        assert!(marks.remote(true));
+        assert_eq!((marks.dot(), marks.arrival), (Some(Dot::Notice), 1));
+        marks.open();
+        assert_eq!(marks.dot(), Some(Dot::Waiting));
+        marks.disconnect();
+        assert!(!marks.remote_waiting(true) && !marks.remote_waiting);
+        assert_eq!((marks.dot(), marks.arrival), (Some(Dot::Lost), 1));
     }
 }

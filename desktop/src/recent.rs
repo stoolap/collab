@@ -73,6 +73,10 @@ impl Status {
     }
 }
 
+pub(crate) fn remote_status(waiting: usize, otherwise: &str) -> String {
+    if waiting == 0 { otherwise.to_owned() } else { Status::Attention.text(waiting) }
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Active {
     pub label: String,

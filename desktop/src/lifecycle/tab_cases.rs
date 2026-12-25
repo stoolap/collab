@@ -1607,12 +1607,18 @@ fn a_page_of_the_app_or_of_a_group_gets_no_command_of_the_row() {
         until(|| orders.is_front());
         let target = remote.clone();
         on_main(app, move |app| {
-            Notifications::page(app, target.label(), "fixture", &Url::parse("collab-notice://working/?title=not-a-request").unwrap());
+            Notifications::page(app, target.label(), "fixture", &Url::parse("collab-notice://working/?title=not-a-request").unwrap(), |_| true);
         });
         row_shows(app, "remote-no-other-state", "!document.querySelector('[data-dot]:not([hidden])')");
         let target = remote.clone();
         on_main(app, move |app| {
-            Notifications::page(app, target.label(), "fixture", &Url::parse("collab-notice://show/?title=private-text&dot=finished&label=orders").unwrap());
+            Notifications::page(
+                app,
+                target.label(),
+                "fixture",
+                &Url::parse("collab-notice://show/?title=private-text&dot=finished&label=orders").unwrap(),
+                |_| true,
+            );
         });
         row_shows(
             app,
@@ -1666,6 +1672,75 @@ fn a_page_of_the_app_or_of_a_group_gets_no_command_of_the_row() {
         close_tab(&remote);
         until(|| addresses(app).is_empty());
         row_shows(app, "remote-working-closed", "!document.querySelector('[data-dot=working]')");
+        app.state::<Projects>().release(&orders);
+        app.exit(0);
+    });
+}
+
+#[test]
+fn remote_waits_follow_their_tab_and_reach_the_project_list_and_menu() {
+    run("lifecycle::tests::tab_cases::remote_waits_follow_their_tab_and_reach_the_project_list_and_menu", 0, |app, start| {
+        page_shows(start, "waiting-start", "!document.getElementById('project-empty').hidden");
+        let (orders, _) = project(app, "orders");
+        let generation = transport::live_project(app, orders.label()).unwrap().1.generation;
+        let local = orders.clone();
+        on_main(app, move |_| {
+            let waits = [WaitKind::Permission, WaitKind::Poll].map(|kind| Waiting { kind, key: 1, member: "fixture".into(), text: String::new() });
+            Notifications::change(&local, generation, "orders", StatusEvent::Changed, &waits);
+            tabs::local_status(&local, false, &waits, &[]);
+        });
+        enter(start, &site(page));
+        let remote = opened(app);
+        until(|| remote.is_front());
+        page_shows(&remote, "old-remote", "document.getElementById('remote')");
+        remote.eval("document.title = 'Remote trial · collab'; dispatchEvent(new CustomEvent('collab-working', {detail:false}))").unwrap();
+        assert_eq!(Notifications::total_waiting(app), 2, "an old remote has no wait count");
+
+        let report = |count| remote.eval(format!("dispatchEvent(new CustomEvent('collab-waiting', {{detail:{count}}}))")).unwrap();
+        let total = |count| until(|| Notifications::total_waiting(app) == count);
+        report(3);
+        total(5);
+        let mark = "document.querySelector('.tab[data-front] [data-dot=waiting]') && document.querySelector('.tab[data-front] [role=tab]').getAttribute('aria-label').endsWith(', waiting for you')";
+        row_shows(app, "remote-waiting-front", mark);
+        screenshot(&row(app), "remote-waiting-front", mark);
+
+        let start = new_list(app, "remote-list-open");
+        let listed = "(() => {
+            const remote = document.querySelector('#address-rows .project-status');
+            const local = document.querySelector('#project-rows .project-status');
+            const bell = local?.querySelector('svg path')?.getAttribute('d');
+            return remote?.textContent === '3 waiting' && local?.textContent === '2 waiting'
+                && bell && remote.querySelector('svg path')?.getAttribute('d') === bell;
+        })()";
+        page_shows(&start, "remote-waiting-list", listed);
+        screenshot(&start, "remote-waiting-list", listed);
+
+        row(app).eval("window.__TAURI_INTERNALS__.invoke('tab_menu', { left: 100 })").unwrap();
+        let mut items = Vec::new();
+        until(|| {
+            items = popup(None);
+            items.iter().any(|item| item.starts_with("Remote trial — ") && item.ends_with(" — 3 waiting"))
+        });
+        if let Some(directory) = std::env::var_os("COLLAB_DESKTOP_SHOTS") {
+            screenshot_pixels(directory, "remote-waiting-switcher");
+        }
+        popup(items.iter().find(|item| item.starts_with("Remote trial — ")).map(String::as_str));
+        until(|| remote.is_front());
+
+        report(0); // The page sends zero when its link closes.
+        total(2);
+        report(3); // The next link may report the same previous count.
+        total(5);
+        remote.eval("location.reload()").unwrap();
+        total(2);
+        page_shows(&remote, "remote-waiting-reloaded", "document.getElementById('remote')");
+        report(3);
+        total(5);
+        close_tab(&remote);
+        total(2);
+        let local = orders.clone();
+        on_main(app, move |_| Notifications::change(&local, generation, "orders", StatusEvent::Changed, &[]));
+        total(0);
         app.state::<Projects>().release(&orders);
         app.exit(0);
     });

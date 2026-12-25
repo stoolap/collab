@@ -595,9 +595,18 @@ pub(crate) fn remote_working(page: &Webview, on: bool) {
     }
 }
 
+pub(crate) fn remote_waiting(page: &Webview, on: bool) {
+    update_marks(page, |marks, _| marks.remote_waiting(on));
+}
+
+pub(crate) fn remote_is_lost(page: &Webview) -> bool {
+    page.state::<Tabs>().state().pages.get(page.label()).is_none_or(|tab| tab.marks.is_lost())
+}
+
 pub(crate) fn remote_lost(page: &Webview) {
     on_main(page, |page| {
         update_marks(page, |marks, _| marks.disconnect());
+        Notifications::set_page_waiting(page, 0);
         lay_out(page.app_handle());
     });
 }

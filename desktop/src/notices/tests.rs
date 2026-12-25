@@ -109,6 +109,44 @@ fn an_address_window_that_closes_and_quitting_retract_its_notice() {
 }
 
 #[test]
+fn local_and_per_tab_waits_add_up_and_clear_without_new_notices() {
+    let mut notices = Notices::default();
+    let waits = [waiting(WaitKind::Permission, 1), waiting(WaitKind::Poll, 2)];
+    assert_eq!(notices.change("local", 1, "Local", true, StatusEvent::Changed, &waits).badge, Some(2));
+    let remote = notices.page_waiting("address-1", 3);
+    assert_eq!((remote.badge, remote.show.len(), remote.close.len()), (Some(5), 0, 0));
+    assert_eq!(notices.page_waiting("address-1", 3).badge, None);
+    // The same group through another address has an independent count.
+    assert_eq!(notices.page_waiting("address-2", 3).badge, Some(8));
+    assert_eq!(notices.retire("address-2").badge, Some(5));
+    assert_eq!(notices.page_waiting("address-1", 0).badge, Some(2));
+    assert_eq!(notices.change("local", 1, "Local", true, StatusEvent::Changed, &[]).badge, Some(0));
+}
+
+#[test]
+fn a_page_count_change_leaves_the_open_notice_alive() {
+    let mut notices = Notices::default();
+    let now = Instant::now();
+    let id = notices.page("address-1", "site", false, now, Request::Show("Notice".into())).show[0].id;
+    assert!(notices.page_waiting("address-1", 5).close.is_empty());
+    assert_eq!(notices.page_of(id), Some("address-1"));
+    assert_eq!(notices.page("address-1", "site", false, now, Request::Close).close, [id]);
+    assert_eq!(notices.total(), 5);
+}
+
+#[test]
+fn page_counts_do_not_spend_or_obey_the_notice_quota() {
+    let mut notices = Notices::default();
+    let now = Instant::now();
+    for count in 1..=6 {
+        assert_eq!(notices.page_waiting("address-1", count).badge, Some(count.into()));
+        assert_eq!(notices.page("address-1", "site", false, now, Request::Show("Notice".into())).show.len(), 1);
+    }
+    assert!(notices.page("address-1", "site", false, now, Request::Show("Notice".into())).show.is_empty());
+    assert_eq!(notices.page_waiting("address-1", 0).badge, Some(0));
+}
+
+#[test]
 fn quitting_retracts_waiting_and_finished_notices_for_all_projects() {
     let mut notices = Notices::default();
     let a = notices.change("a", 0, "Alpha", false, StatusEvent::Changed, &[waiting(WaitKind::Permission, 3)]);

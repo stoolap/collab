@@ -27,7 +27,8 @@ type UpdateView = {
 type RecentList = {
   projects: RecentProject[];
   addresses: string[];
-  ssh: { places: SshPlace[]; again: SshPlace | null };
+  address_waiting?: Record<string, number>;
+  ssh: { places: (SshPlace & { waiting?: number })[]; again: SshPlace | null };
   version: string;
   show_quit: boolean;
   show_help: boolean;
@@ -93,7 +94,7 @@ type ChannelMessage<T> = { index: number } & (
   { message: T; end?: never } | { end: true; message?: never }
 );
 
-type PageRequestKind = "press" | "tabs" | "bar" | "room" | "notice" | "working";
+type PageRequestKind = "press" | "tabs" | "bar" | "room" | "notice" | "working" | "waiting";
 
 interface Window {
   __TAURI_INTERNALS__: {

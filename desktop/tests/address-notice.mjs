@@ -73,6 +73,24 @@ test("a working value waits behind the notice and only the latest waiting value 
   ]);
 });
 
+test("the app, not the remote page, builds a request for a valid count", () => {
+  const { window, sent, answer } = page();
+  const tell = detail => window.dispatchEvent(Object.assign(new Event("collab-waiting"), { detail }));
+  for (const bad of [undefined, "3", null, -1, 100, 1.5, NaN, Infinity]) tell(bad);
+  assert.deepEqual(sent, []);
+  new window.Notification("Before the count");
+  tell(3);
+  tell(99);
+  answer(true);
+  tell(0);
+  answer(false);
+  assert.deepEqual(sent, [
+    "collab-notice://show/?title=Before+the+count&body=",
+    "collab-notice://waiting/?count=99",
+    "collab-notice://waiting/?count=0",
+  ]);
+});
+
 test("a click runs only the handler of the notification that the system shows", () => {
   const { window, answer } = page();
   const clicks = [];
