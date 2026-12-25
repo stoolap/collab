@@ -643,8 +643,11 @@ impl TerminalApp {
             if items.len() < all { chips } else { chips.saturating_sub(2) }
         };
         // a text keeps at least its "…"
-        while items.len() > 1 && fixed(&items) + items.len() > width {
+        while !items.is_empty() && fixed(&items) + items.len() > width {
             items.pop();
+        }
+        if items.is_empty() {
+            return Line::from(if width > 0 { "…" } else { "" });
         }
         let room = width.saturating_sub(fixed(&items));
         let most = widest_cut(items.iter().map(|(_, text)| text.width()), 1, room).unwrap_or(1);

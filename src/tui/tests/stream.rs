@@ -1109,6 +1109,15 @@ fn the_poll_line_cuts_its_questions_and_never_a_chip() {
     // Where not even the chips fit, the last ones go and leave a "…".
     let text = app.tasks_line(40).to_string();
     assert!(text.contains(" poll 2 0/2 ") && !text.contains("poll 3") && text.ends_with(" …") && text.chars().count() <= 40, "{text}");
+    // At every width a chip is whole or not there.
+    for width in 0..=100 {
+        let line = app.tasks_line(width);
+        let text = line.to_string();
+        assert!(line.width() <= width && text.matches("poll").count() == text.matches(" 0/2 ").count(), "{width}: {text}");
+        assert_eq!(text.contains("poll"), width >= 17, "{width}: {text}");
+    }
+    assert_eq!(app.tasks_line(10).to_string(), "…");
+    assert_eq!(app.tasks_line(0).to_string(), "");
 }
 
 #[test]
