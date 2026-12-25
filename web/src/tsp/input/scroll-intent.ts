@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type RefObject } from "react";
+import { useCallback, useLayoutEffect, useRef, type RefObject } from "react";
 
 export const followSlop = 12;
 type ScrollIntent = (event: Event, towardEnd?: boolean) => boolean;
@@ -61,6 +61,31 @@ export function useScrollIntent(view: RefObject<HTMLElement | null>, enabled = t
 
 type ScrollPin = { active: boolean; top: number };
 
+// The conversation, a panel and a terminal output follow their end by this rule.
+export function followWheel(view: HTMLElement, towardEnd: boolean, following: boolean, follow: () => void, leave: () => void) {
+  if (towardEnd) {
+    // At the end a wheel input can have no scroll event to resume on.
+    if (!following && view.scrollHeight - view.clientHeight - view.scrollTop <= 2) follow();
+  } else if (following && view.scrollTop > 0) {
+    // Leave before new content can pin the view between the wheel and scroll events.
+    leave();
+  }
+}
+
+export function usePinIntent(view: RefObject<HTMLElement | null>, pin: RefObject<ScrollPin>, enabled: boolean, motion?: JumpRef) {
+  const wheelFollow = useCallback((el: HTMLElement, towardEnd: boolean) => {
+    const state = pin.current;
+    followWheel(el, towardEnd, state.active, () => {
+      state.active = true;
+      pinToEnd(el, state);
+    }, () => {
+      state.active = false;
+      state.top = el.scrollTop;
+    });
+  }, [pin]);
+  return useScrollIntent(view, enabled, motion, wheelFollow);
+}
+
 export function pinToEnd(view: HTMLElement, pin: ScrollPin) {
   view.scrollTop = view.scrollHeight;
   pin.top = view.scrollTop;
@@ -70,12 +95,15 @@ export function updateScrollPin(view: HTMLElement, pin: ScrollPin, event: Event,
   const top = view.scrollTop;
   const end = view.scrollHeight - view.clientHeight;
   if (!event.isTrusted || !pin.active) {
-    pin.active = end - top <= 1;
+    // The first small step up is still at the end. A late event of the last pin has not moved.
+    const leaving = event.isTrusted && (top === pin.top || top < pin.top && intent?.(event));
+    pin.active = end - top <= 1 && !leaving;
     pin.top = top;
     return;
   }
+  // Keep the old top, so that small steps add up.
   const up = Math.min(pin.top, end) - top;
-  if (up > 1 && intent?.(event)) {
+  if (up > 0 && intent?.(event)) {
     if (up > followSlop) pin.active = false;
   } else if (end - top > 1) pinToEnd(view, pin);
   else pin.top = top;

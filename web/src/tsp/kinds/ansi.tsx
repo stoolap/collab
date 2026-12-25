@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { object } from "../../engine";
 import { classes, number, text, type NodeView, type Renderers } from "../common";
-import { pinToEnd, updateScrollPin, useScrollIntent } from "../input/scroll-intent";
+import { pinToEnd, updateScrollPin, usePinIntent } from "../input/scroll-intent";
 import { More, previewLines } from "./code";
 
 type Paint = { fg?: string; bg?: string; bold?: boolean; dim?: boolean; italic?: boolean; underline?: boolean; inverse?: boolean; strike?: boolean; href?: string };
@@ -110,7 +110,7 @@ export function AnsiView({ node: { props: p }, attrs }: NodeView) {
   const scroll = !!attrs.style?.maxHeight;
   const scroller = useRef<HTMLDivElement>(null);
   const pin = useRef({ active: true, top: 0 });
-  const userScroll = useScrollIntent(scroller, scroll && follow);
+  const userScroll = usePinIntent(scroller, pin, scroll && follow);
   const cols = Math.floor(number(p.cols) ?? 0);
   const wrapped = useMemo(() => cols < 1 ? lines : lines.flatMap(line => line.length <= cols ? [line]
     : Array.from({ length: Math.ceil(line.length / cols) }, (_, i) => line.slice(i * cols, (i + 1) * cols))), [cols, lines]);

@@ -105,17 +105,7 @@ export async function verifyReading(base, engine, browser) {
 
     for (const step of [1, 2, 4, 100]) {
       await reset();
-      await view.evaluate(el => {
-        let previous = el.scrollTop, returns = 0;
-        const scroll = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop");
-        Object.defineProperty(el, "scrollTop", { get: () => scroll.get.call(el), set: top => {
-          const from = el.scrollTop;
-          scroll.set.call(el, top);
-          if (from < previous - 0.5 && el.scrollTop >= previous) returns++;
-          previous = el.scrollTop;
-        } });
-        window.readingResult = () => ({ returns, following: el.hasAttribute("data-following"), gap: el.scrollHeight - el.clientHeight - el.scrollTop });
-      });
+      await view.evaluate(watchReturns);
       const count = step === 100 ? 1 : 300 / step, pending = [];
       const timer = setInterval(() => apply([["text", "reply.body", "append", `\n\n${prose}`]]), 1000 / 60);
       try {
@@ -144,6 +134,118 @@ export async function verifyReading(base, engine, browser) {
     await delay(200);
     assert.ok(await follows(), `${engine}: downward wheel at the end resumes without a scroll event`);
   } finally { await page.close(); }
+}
+
+// A panel, a terminal output and the conversation leave their end at the first small wheel step.
+export async function verifySlowScroll(base, engine, browser) {
+  const add = (node, parent) => ["add", node.id, parent, null, node];
+  const row = (name, i) => ({ id: `${name}.${i}`, k: "text", p: { text: `${name} line ${i}` } });
+  const rows = (name, count) => Array.from({ length: count }, (_, i) => row(name, i));
+  const records = packet("o", { id: "reading", mode: "inline", role: "omp.session" }) + frame(1, [
+    { id: "main", k: "col", c: [...rows("top", 80),
+      { id: "log", k: "scroll", p: { stick: "end", max: { h: "6lines" } }, c: rows("log", 100) },
+      { id: "output", k: "ansi", p: { follow: true, max: { h: "6lines" }, text: "Output line\n".repeat(100) } },
+      ...rows("tail", 8)] },
+    { id: "dock", k: "col" }, { id: "layer", k: "col" }].map(node => add(node, "reading")));
+  const views = { panel: ['[data-id="log"] .cb-scroll-view'], output: ['[data-id="output"]'],
+    conversation: [".cb-main-viewport", '[data-id="tail.4"]'] };
+  const check = async (scale, name, stream) => {
+    const page = await browser.newPage({ viewport: { width: 1180, height: 760 }, deviceScaleFactor: scale });
+    let peer, timer;
+    try {
+      await page.addInitScript(() => sessionStorage.clear());
+      await page.routeWebSocket("**/live", socket => {
+        peer = socket;
+        socket.onMessage(data => {
+          if (data !== '{"t":"code","code":"123456"}') return;
+          socket.send(JSON.stringify({ t: "open", key }));
+          socket.send(Buffer.from(records));
+        });
+        socket.send(JSON.stringify({ t: "hello", page: key }));
+      });
+      const [selector, over = selector] = views[name];
+      const view = page.locator(selector);
+      // WebKit sends no wheel event for a step below 1 px. Chromium moves by 1 px for each two of them.
+      for (const step of engine === "webkit" ? [1, 2, 4] : [0.5, 1, 2, 4]) {
+        await page.goto(`${base}/live.html`);
+        await page.locator("#code").fill("123456");
+        await view.waitFor();
+        await delay(400);
+        const box = await page.locator(over).boundingBox();
+        await page.mouse.move(box.x + 60, box.y + box.height / 2);
+        await view.evaluate(watchReturns);
+        // A stream moves the end until the first wheel event.
+        await view.evaluate(el => el.addEventListener("wheel", () => { window.wheelStart = el.scrollTop; }, { once: true, capture: true }));
+        let s = 2;
+        // New conversation rows would move a panel away from the pointer.
+        const grow = () => peer.send(Buffer.from(frame(s++, [add(row("log", 100 + s), "log"),
+          ["text", "output", "append", "More output\n"], ...(name === "conversation" ? [add(row("tail", 100 + s), "main")] : [])])));
+        if (stream) timer = setInterval(grow, 1000 / 30);
+        for (let i = 0; i < 40; i++) {
+          await page.mouse.wheel(0, -step);
+          await delay(1000 / 60);
+        }
+        await delay(300);
+        if (stream) {
+          // The line that the person reads stays in its place while new lines arrive.
+          const [before, after] = await view.evaluate(async el => {
+            const top = el.getBoundingClientRect().top;
+            const line = [...el.querySelectorAll(".tv-row, .cb-text, [data-id]")]
+              .find(row => !row.childElementCount && row.getBoundingClientRect().top >= top);
+            const place = () => ({ y: line.getBoundingClientRect().top, end: el.scrollHeight });
+            const first = place();
+            await new Promise(resolve => setTimeout(resolve, 500));
+            return [first, { ...place(), attached: line.isConnected }];
+          });
+          assert.ok(after.attached && after.end > before.end && Math.abs(after.y - before.y) <= 0.5,
+            `${engine} x${scale}: the line in the ${name} moved: ${JSON.stringify({ before, after })}`);
+        }
+        clearInterval(timer);
+        const { returns, gap } = await page.evaluate(() => window.readingResult());
+        const up = await view.evaluate(el => window.wheelStart - el.scrollTop);
+        assert.ok(returns === 0 && Math.abs(up - 40 * step) <= Math.max(1, step) && (stream ? gap > up : Math.abs(gap - up) <= 1),
+          `${engine} x${scale}: 40 steps of ${step} px in the ${name}${stream ? " during a stream" : ""}: ${JSON.stringify({ up, gap, returns })}`);
+        if (stream) continue;
+        await page.mouse.wheel(0, 1000);
+        await page.waitForFunction(() => window.readingResult().gap <= 1);
+        await delay(300);
+        grow();
+        await page.locator('[data-id="log.103"]').waitFor({ state: "attached" });
+        await delay(100);
+        assert.ok(await page.evaluate(() => window.readingResult().gap) <= 1,
+          `${engine} x${scale}: a scroll back to the end of the ${name} follows it again`);
+        if (name !== "panel") continue;
+        // One small step can stop the following by accident. The next row shows it.
+        await page.mouse.wheel(0, -1);
+        await page.waitForFunction(() => window.readingResult().gap > 0);
+        grow();
+        const jump = page.getByRole("button", { name: "Jump to end, 1 new" });
+        await jump.waitFor();
+        await jump.click();
+        await page.waitForFunction(() => window.readingResult().gap <= 1);
+        grow();
+        await page.locator('[data-id="log.105"]').waitFor({ state: "attached" });
+        await delay(100);
+        assert.ok(await page.evaluate(() => window.readingResult().gap) <= 1, `${engine} x${scale}: the button follows the panel again`);
+      }
+    } finally { clearInterval(timer); await page.close(); }
+  };
+  // WebKit can stall on more pages at a time.
+  for (const scale of [1, 2]) for (const stream of [false, true])
+    await Promise.all(Object.keys(views).map(name => check(scale, name, stream)));
+}
+
+// Count how often a program puts a view that moved up back at its end.
+function watchReturns(el) {
+  let previous = el.scrollTop, returns = 0;
+  const scroll = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop");
+  Object.defineProperty(el, "scrollTop", { get: () => scroll.get.call(el), set: top => {
+    const from = el.scrollTop;
+    scroll.set.call(el, top);
+    if (from < previous - 0.5 && el.scrollTop >= previous) returns++;
+    previous = el.scrollTop;
+  } });
+  window.readingResult = () => ({ returns, following: el.hasAttribute("data-following"), gap: el.scrollHeight - el.clientHeight - el.scrollTop });
 }
 
 function message(id, text) {

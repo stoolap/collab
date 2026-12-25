@@ -926,9 +926,10 @@ async function verifyNestedFollowing({ evaluate, send, shots, capture }) {
   await append(102);
   assert.ok((await positions()).every(({ top, end }) => end - top <= 2), "scrolling down resumes both streams");
   for (const i of [0, 1]) await wheel(i, -8);
-  assert.ok((await positions()).every(({ top, end }) => end - top > 2 && end - top <= 12), "both wheels move within the follow tolerance");
+  const near = await positions();
+  assert.ok(near.every(({ top, end }) => end - top > 2 && end - top <= 12), "both wheels move by a short distance");
   await append(103);
-  assert.ok((await positions()).every(({ top, end }) => end - top <= 2), "an eight-pixel movement keeps both streams following");
+  assert.deepEqual((await positions()).map(p => p.top), near.map(p => p.top), "an eight-pixel wheel movement stops both streams from following");
   await evaluate(`window.kind.accept(${JSON.stringify(frame([
     ["scroll", "log0", "start"], ["scroll", "ansi", "start"],
   ]))})`);

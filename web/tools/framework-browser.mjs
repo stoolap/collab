@@ -32,7 +32,7 @@ import { verifyNotificationSwitch } from "./notify-browser.mjs";
 import { ownedCwd } from "./owned-directory.mjs";
 import { pageFault } from "./page-faults.mjs";
 import { verifyQuestionCard } from "./question-browser.mjs";
-import { verifyReading } from "./reading-browser.mjs";
+import { verifyReading, verifySlowScroll } from "./reading-browser.mjs";
 import { captureField, capturePreview, captureRecordings, installRecordingPage, verifyContent,
   verifyGestures, verifyReaderTypography, verifyReplyRhythm, verifyStandalone } from "./recording-browser.mjs";
 import { verifyFocusRings, verifyTabbedRing } from "./ring-browser.mjs";
@@ -137,6 +137,7 @@ async function runChecks({ family, address: base, corpus, shots, kinds }) {
           if (name !== "firefox") await verifyDockEdges(base, name, browser, shots);
           if (name !== "firefox") await verifyTabRow(base, name, browser, shots);
           if (name !== "firefox") await verifyReading(base, name, browser);
+          if (name !== "firefox") await check(`${name} slow scroll`, () => verifySlowScroll(base, name, browser));
           await verifyTrayModels(base, name, browser, shots);
           if (name === "webkit" && corpus) await verifyWebKitInboxGeometry(base, browser, corpus);
         } finally { await browser.close(); browser = undefined; }

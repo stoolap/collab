@@ -3,7 +3,7 @@ import type { Node } from "../engine";
 import { ToastLayer, ToastProvider } from "./kinds/notices";
 import { attrsFor, byData, classes, text, type NodeView, type Renderer, type WorkFold } from "./common";
 import { attach, describe, takesFocus } from "./input/fields";
-import { followSlop, startScrollJump, useScrollIntent, type ScrollMotion } from "./input/scroll-intent";
+import { followSlop, followWheel, startScrollJump, useScrollIntent, type ScrollMotion } from "./input/scroll-intent";
 import { FoldedMain, type FoldOptions, type FoldSlots, type RevealFold } from "./kinds/fold";
 import { FileViewHost, type FileViewOptions } from "./kinds/file-viewer";
 import { ImagePreview } from "./kinds/image-preview";
@@ -316,14 +316,7 @@ export function SurfaceView({ store, scope, app, version, dark, fold, reveal, re
     updateJump(view, 0);
   }, [updateJump]);
   const wheelFollow = useCallback((view: HTMLElement, towardEnd: boolean) => {
-    const following = view.hasAttribute("data-following");
-    if (towardEnd) {
-      // At the end a wheel input can have no scroll event to resume on.
-      if (!following && view.scrollHeight - view.clientHeight - view.scrollTop <= 2) followEnd();
-    } else if (following && view.scrollTop > 0) {
-      // Leave before a resize can pin the viewport between the wheel and scroll events.
-      view.removeAttribute("data-following");
-    }
+    followWheel(view, towardEnd, view.hasAttribute("data-following"), followEnd, () => view.removeAttribute("data-following"));
   }, [followEnd]);
   const userScroll = useScrollIntent(scroller, true, motion, wheelFollow);
   const mode = text(store.surface.options.mode) ?? "inline";

@@ -1,7 +1,7 @@
 import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { object } from "../../engine";
 import { classes, extent, number, pick, text, type NodeView, type Renderers } from "../common";
-import { pinToEnd, startScrollJump, updateScrollPin, useScrollIntent, type ScrollMotion } from "../input/scroll-intent";
+import { pinToEnd, startScrollJump, updateScrollPin, usePinIntent, type ScrollMotion } from "../input/scroll-intent";
 import { gap } from "./layout";
 import { ScrollJump } from "./scroll-jump";
 
@@ -98,7 +98,7 @@ export function Scroll({ node: { props: p }, attrs, children, emit, lead }: Pick
   const showLead = lead !== undefined;
   const pin = useRef({ active: p.pinned !== false, top: 0 });
   const motion = useRef<ScrollMotion>(null);
-  const userScroll = useScrollIntent(view, dock, motion);
+  const userScroll = usePinIntent(view, pin, dock, motion);
   const [edges, setEdges] = useState({ up: false, down: false, more: 0 });
   const [unread, setUnread] = useState(0);
   const baseline = useRef(children.length);
@@ -134,7 +134,9 @@ export function Scroll({ node: { props: p }, attrs, children, emit, lead }: Pick
       if (dock && pin.current.active) pinToEnd(el, pin.current);
       read(el);
     };
-    if (dock && !pin.current.active) setUnread(old => old + Math.max(0, children.length - baseline.current));
+    // React can call the updater after the baseline has moved.
+    const added = Math.max(0, children.length - baseline.current);
+    if (dock && !pin.current.active) setUnread(old => old + added);
     baseline.current = children.length;
     if (typeof ResizeObserver === "undefined") {
       const win = el.ownerDocument.defaultView!;
