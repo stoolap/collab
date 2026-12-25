@@ -268,6 +268,10 @@ test("the body is cut at 120 characters", () => {
   const { notices, shown } = fixture();
   notices.status({ ...message, msg: "x".repeat(200) });
   expect(shown[0].options.body).toBe(`${"x".repeat(119)}…`);
+  // collab cuts what waits so that the idle text ends at the limit (StatusMsg::with_idle).
+  const both = `@alice: ${"👩‍👩‍👧‍👦".repeat(8)}… · All members are idle`;
+  notices.status({ state: "done", msg: both, quiet: false });
+  expect([both.length, shown[1].options.body]).toEqual([120, both]);
 });
 
 test("the offer comes once, on the first return after a missed event, while the browser has not been asked", () => {

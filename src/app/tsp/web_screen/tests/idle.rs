@@ -65,6 +65,28 @@ fn a_click_on_the_idle_notice_opens_the_message_that_waits() {
     assert!(app.unread.is_empty());
 }
 
+/// The page shows 120 UTF-16 units of a notice: a long message leaves room
+/// for the idle text, is not cut inside an emoji, and is what a click opens.
+#[test]
+fn a_long_message_that_waits_leaves_room_for_the_idle_text() {
+    const FAMILY: &str = "👩‍👩‍👧‍👦";
+    let mut app = working();
+    let inbox = WebScreenInbox::default();
+    let web = attach(&inbox);
+    play(&mut app, None, inbox, move |tx| {
+        web.until(status_with("working"));
+        tx.send(post_to_person(8, &FAMILY.repeat(17))).unwrap();
+        tx.send(turn_end()).unwrap();
+        let text = said(&web.until(|s| s.starts_with(DONE)));
+        // 120 - 23 for the idle text - 1 for the … - 8 for the name: 88 units, 11 to an emoji
+        assert_eq!(text, format!("@alice: {}… · All members are idle", FAMILY.repeat(8)));
+        assert_eq!(text.encode_utf16().count(), 120);
+        web.event(json!({"ev":"returned","covered":false}));
+        web.until(|s| s.starts_with("\x1b]7501;state=idle"));
+    });
+    assert!(app.unread.is_empty());
+}
+
 #[test]
 fn quitting_ends_the_wait_for_the_group_to_settle() {
     let mut app = working();

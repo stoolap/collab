@@ -17,6 +17,7 @@
 
 use super::*;
 use close_screen::{Outcome, Progress};
+use unicode_segmentation::UnicodeSegmentation;
 
 /// Finishes the /rename a stopped collab left half done:
 /// its branch, worktree, env file, rows and kept members and picks all
@@ -651,8 +652,26 @@ pub(crate) struct StatusMsg {
 impl StatusMsg {
     /// What the page's notice says once all members are idle: what still
     /// waits for the person goes before `idle`, as the page shows one notice.
+    /// The page cuts a notice's end, so what waits is cut here to leave room.
     pub(super) fn with_idle(&self, idle: String) -> String {
-        if self.line.is_some() { [&self.text, " · ", &idle].concat() } else { idle }
+        // notify.ts's bodyLimit, in UTF-16 units
+        const SHOWN: usize = 120;
+        const SEP: &str = " · ";
+        let units = |s: &str| s.chars().map(char::len_utf16).sum::<usize>();
+        if self.line.is_none() {
+            return idle;
+        }
+        let room = SHOWN.saturating_sub(units(SEP) + units(&idle));
+        if units(&self.text) <= room {
+            return [&self.text, SEP, &idle].concat();
+        }
+        let mut used = 1; // the …
+        let kept = self.text.graphemes(true).take_while(|g| {
+            used += units(g);
+            used <= room
+        });
+        let end = kept.map(str::len).sum();
+        [self.text[..end].trim_end(), "…", SEP, &idle].concat()
     }
 
     /// The message that a question state tells of.
