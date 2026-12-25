@@ -650,7 +650,7 @@ impl App {
             }
             if self.tern && !retrying {
                 let why = if self.agents[i].limited {
-                    "the ChatGPT plan's usage is used up. Choose Retry when it resets."
+                    "You reached a ChatGPT usage limit in Collab. Check your ChatGPT usage, then choose Retry."
                 } else if let member_types::TurnRetry::Refused(why) = retry {
                     why
                 } else {

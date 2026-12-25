@@ -11,6 +11,7 @@ use std::time::Instant;
 
 use crate::harness::native::Call;
 
+mod explain;
 mod images;
 mod mcp;
 
@@ -289,6 +290,7 @@ fn turn_with_login(
         turn: 1,
         seq: 0,
         unrecorded: (0, String::new()),
+        refusal: None,
         retry: TurnRetry::Never,
         status: None,
     };
@@ -722,6 +724,7 @@ fn a_compaction_moves_to_the_instructions_as_they_are_now_kept_with_its_items_or
         turn: 7,
         seq: 0,
         unrecorded: (0, String::new()),
+        refusal: None,
         retry: TurnRetry::Never,
         status: None,
     };
@@ -1604,7 +1607,8 @@ fn a_400_for_another_cause_keeps_the_images() {
     let store = db();
     let (url, got) = server(vec![view.clone(), Some(calls("c2", "nothing", serde_json::json!({}))), Some(refused.clone())]);
     let r = turn(&url, &dir, &store, "auto", &AtomicBool::new(false), |_| {});
-    assert!(end(&r.events).1.contains("does not support tools[2]"), "{:?}", end(&r.events));
+    let unsupported = "This request uses a feature that ChatGPT plan requests in Collab do not support.";
+    assert!(end(&r.events).1.starts_with(unsupported), "{:?}", end(&r.events));
     let got = got.lock().unwrap();
     assert_eq!(got.len(), 3, "no resend");
     let (first, last) = (got[1]["input"].as_array().unwrap(), got[2]["input"].as_array().unwrap());
@@ -1618,7 +1622,7 @@ fn a_400_for_another_cause_keeps_the_images() {
         let store = db();
         let (url, got) = server(vec![view.clone(), Some(refused)]);
         let r = turn(&url, &dir, &store, "auto", &AtomicBool::new(false), |_| {});
-        assert!(end(&r.events).1.contains(&format!("does not support {param}")), "{:?}", end(&r.events));
+        assert!(end(&r.events).1.starts_with(unsupported), "{:?}", end(&r.events));
         assert_eq!(got.lock().unwrap().len(), 2, "{param}: no resend");
         assert!(kept(&store).iter().any(|i| i.contains("input_image")), "{param}");
     }
@@ -1675,6 +1679,7 @@ fn web_turn(url: &str, store: &Session, session: &str, context: u64) -> (Vec<Age
         turn: 1,
         seq: 0,
         unrecorded: (0, String::new()),
+        refusal: None,
         retry: TurnRetry::Never,
         status: None,
     };
@@ -1867,6 +1872,7 @@ fn an_open_member_and_a_compact_see_the_kept_web_search_state() {
         turn: 1,
         seq: 0,
         unrecorded: (0, String::new()),
+        refusal: None,
         retry: TurnRetry::Never,
         status: None,
     };
@@ -2535,7 +2541,7 @@ fn a_failed_response_ends_the_turn_with_its_error() {
     let (url, _got) = server(vec![Some(failed)]);
     let r = turn(&url, dir.path(), &db(), "auto", &AtomicBool::new(false), |_| {});
     let (is_error, why) = end(&r.events);
-    assert!(is_error && why.contains("response.failed, no code") && !why.contains("usage limit reached"), "{why}");
+    assert!(is_error && why.starts_with("OpenAI did not complete the response. ") && !why.contains("usage limit reached"), "{why}");
 }
 
 #[test]
@@ -2602,13 +2608,13 @@ fn a_plan_http_refusal_keeps_provider_text_out_of_the_turn_error_and_store() {
     let private = "fixture private provider text";
     let token = "test-only-plan-token";
     for (body, visible, stored) in [
-        (private.to_owned(), "request", "status"),
-        (serde_json::json!({"detail": private}).to_string(), "request", "status"),
-        (serde_json::json!({"error": {"code": "unknown_code", "message": private}}).to_string(), "(unknown_code)", "unknown_code"),
-        (serde_json::json!({"error": {"code": token, "type": "unknown_type"}}).to_string(), "(unknown_type)", "status"),
+        (private.to_owned(), "(request, HTTP 400)", "status"),
+        (serde_json::json!({"detail": private}).to_string(), "(request, HTTP 400)", "status"),
+        (serde_json::json!({"error": {"code": "unknown_code", "message": private}}).to_string(), "HTTP 400, unrecognized code)", "unrecognized code"),
+        (serde_json::json!({"error": {"code": token, "type": "unknown_type"}}).to_string(), "HTTP 400, unrecognized code)", "unrecognized code"),
         (
             serde_json::json!({"error": {"code": "subscription_sharing_unsupported_capability", "param": private}}).to_string(),
-            "the requested capability",
+            "This request uses a feature that ChatGPT plan requests in Collab do not support.",
             "subscription_sharing_unsupported_capability",
         ),
     ] {
@@ -2716,6 +2722,7 @@ fn a_refusal_and_its_retry_are_kept_in_order() {
         turn: 7,
         seq: 0,
         unrecorded: (0, String::new()),
+        refusal: None,
         retry: TurnRetry::Never,
         status: None,
     };
@@ -3042,10 +3049,10 @@ pub(crate) fn fake_busy_retry() -> AgentEvent {
 fn plan_stream_terminal_errors_show_safe_details_without_retrying() {
     for (code, shown) in [
         ("invalid_request_error", "OpenAI rejected the request"),
-        ("insufficient_quota", "OpenAI quota is exhausted"),
+        ("insufficient_quota", "The request hit a billing or usage limit. "),
         ("subscription_sharing_usage_limit_exceeded", "subscription_sharing_usage_limit_exceeded"),
-        ("unknown_provider_error", "unknown_provider_error"),
-        ("org-fake-account", "request_error"),
+        ("unknown_provider_error", "(request, unrecognized code)"),
+        ("org-fake-account", "(request, unrecognized code)"),
     ] {
         let home = tempfile::tempdir().unwrap();
         super::super::models::HOME.set(Some(home.path().to_owned()));
@@ -3135,8 +3142,8 @@ fn the_stream_diagnostic_drops_fields_containing_a_short_key() {
     let result = turn_with_login("s1", Vec::new(), false, &url, home.path(), &db(), "auto", &AtomicBool::new(false), &Live::default(), &mut login, |_| {});
     let (failed, why) = end(&result.events);
     let log = std::fs::read_to_string(super::super::failures::path().unwrap()).unwrap();
-    assert!(failed && why.contains("provider_error") && !why.contains("qZ9"), "{why}");
-    assert!(log.contains("provider_error") && !log.contains("qZ9"));
+    assert!(failed && why.contains("(request, unrecognized code)") && !why.contains("qZ9"), "{why}");
+    assert!(log.contains("unrecognized code") && !log.contains("provider_error") && !log.contains("qZ9"));
 }
 
 #[test]
@@ -3165,7 +3172,10 @@ fn policy_refusal_keeps_its_code_without_retrying_or_exposing_the_message() {
     ));
     assert!(!result.events.iter().any(|e| matches!(e, AgentEvent::RequestRetry(_))));
     let (_, why) = end(&result.events);
-    assert_eq!(why, "OpenAI blocked this request under its cybersecurity policy. Collab did not retry it. Retry asks the member to continue.");
+    assert_eq!(
+        why,
+        "OpenAI blocked this request under its cybersecurity policy. Collab did not retry it. Retry asks the member to continue. (request, cyber_policy)"
+    );
     assert!(!why.contains("private fixture message") && !log.contains("private fixture message"));
     assert!(!result.items.iter().any(|item| item.get().contains("private fixture message")));
 }
@@ -3179,7 +3189,7 @@ fn api_rate_wait_uses_recent_limits_from_the_same_key_and_respects_its_budget() 
         responses::ApiLimits { tokens: responses::ApiLimit { reset: Some(Duration::from_secs(59)), remaining: Some(0), limit: None }, ..Default::default() };
     ledger.report_at(ledger.capture(epoch, "bob").unwrap(), "bob", "gpt-test", limits, now - Duration::from_secs(10));
     let mut api = ApiRetry { name: "", deadline: None, ledger: Some(&ledger), epoch };
-    let failure = responses::ApiFailure { kind: Some("tokens".into()), ..Default::default() };
+    let failure = responses::ApiFailure { kind: Some("tokens"), ..Default::default() };
     assert_eq!(api.delay(None, &failure, now), Some(Duration::from_secs(49)));
     assert_eq!(api.delay(None, &failure, now + Duration::from_secs(60)), Some(Duration::from_secs(60)));
     assert_eq!(api.delay(Some(Duration::from_secs(66)), &failure, now), None);
@@ -3271,8 +3281,12 @@ fn api_rate_retry_has_a_two_retry_cap() {
     let mut login = super::super::api_key::ApiKey::parse("sk-test".into()).unwrap();
     let mut tried = Tried::default();
     let api = ApiRetry { name: "", deadline: None, ledger: None, epoch: None };
-    let error = send_on(&url, &mut login, "s1", b"{}", &AtomicBool::new(false), &|| false, true, &mut tried, Some(api), |_| {}).unwrap_err();
-    assert!(error.to_string().contains("total wait"));
+    let mut error = send_on(&url, &mut login, "s1", b"{}", &AtomicBool::new(false), &|| false, true, &mut tried, Some(api), |_| {}).unwrap_err();
+    tried.say(&mut error);
+    assert_eq!(
+        error.to_string(),
+        "The OpenAI API is limiting requests. Collab waited and tried again, and the limit still holds. Try again later. (request, HTTP 429)"
+    );
     assert_eq!(seen.lock().unwrap().len(), 3);
     assert_eq!(tried.api_failures.iter().map(|f| f.retried).collect::<Vec<_>>(), [true, true, false]);
 }
@@ -3286,8 +3300,10 @@ fn an_api_quota_failure_says_what_to_check_without_retrying() {
         let (url, seen) = server(vec![Some(refusal), Some(answer("unexpected retry"))]);
         let mut login = super::super::api_key::ApiKey::parse("sk-test".into()).unwrap();
         let mut tried = Tried::default();
-        let error = send(&url, &mut login, "s1", b"{}", &AtomicBool::new(false), &|| true, true, &mut tried, |_| {}).unwrap_err();
-        assert!(error.to_string().contains("quota is exhausted"));
+        let mut error = send(&url, &mut login, "s1", b"{}", &AtomicBool::new(false), &|| true, true, &mut tried, |_| {}).unwrap_err();
+        assert_eq!(matches!(error, Error::Status(s, _) if s == status), status != 200);
+        tried.say(&mut error);
+        assert!(error.to_string().starts_with("The API project hit a billing or usage limit. "));
         assert!(!error.to_string().contains("private service text"));
         assert_eq!((seen.lock().unwrap().len(), tried.tries), (1, 1));
     }
@@ -3295,14 +3311,15 @@ fn an_api_quota_failure_says_what_to_check_without_retrying() {
 
 #[test]
 fn an_api_key_refusal_takes_precedence_over_quota_and_rate_codes() {
-    for (status, message) in [(401, "rejected the API key"), (403, "does not have access")] {
+    for (status, message) in [(401, "did not accept the API key"), (403, "does not have access")] {
         for code in ["rate_limit_exceeded", "insufficient_quota"] {
             let body = format!(r#"{{"error":{{"code":"{code}"}}}}"#);
             let refusal = format!("HTTP/1.1 {status} No\r\nretry-after: 1\r\ncontent-length: {}\r\n\r\n{body}", body.len());
             let (url, seen) = server(vec![Some(refusal), Some(answer("unexpected retry"))]);
             let mut login = super::super::api_key::ApiKey::parse("sk-test".into()).unwrap();
             let mut tried = Tried::default();
-            let error = send(&url, &mut login, "s1", b"{}", &AtomicBool::new(false), &|| true, true, &mut tried, |_| {}).unwrap_err();
+            let mut error = send(&url, &mut login, "s1", b"{}", &AtomicBool::new(false), &|| true, true, &mut tried, |_| {}).unwrap_err();
+            tried.say(&mut error);
             assert!(matches!(error, Error::Status(s, ref text) if s == status && text.contains(message)), "{code}: {error}");
             assert_eq!(tried.api_failures[0].refusal(), responses::ApiRefusal::Other, "{status}: {code}");
             assert_eq!((seen.lock().unwrap().len(), tried.tries), (1, 1));
@@ -3323,8 +3340,9 @@ fn api_refusal_stops_without_a_plan_hold_or_a_credential_retry() {
     let (url, seen) = server(vec![Some(refusal), Some(answer("unexpected retry"))]);
     let mut login = super::super::api_key::ApiKey::parse(secret.into()).unwrap();
     let mut tried = Tried::default();
-    let err = send(&url, &mut login, "s1", b"{}", &AtomicBool::new(false), &|| true, true, &mut tried, |_| {}).unwrap_err();
-    assert!(matches!(err, Error::Status(401, ref text) if text.contains("rejected the API key")));
+    let mut err = send(&url, &mut login, "s1", b"{}", &AtomicBool::new(false), &|| true, true, &mut tried, |_| {}).unwrap_err();
+    tried.say(&mut err);
+    assert!(matches!(err, Error::Status(401, ref text) if text.contains("did not accept the API key")));
     assert!(!err.to_string().contains(echoed));
     assert_eq!((seen.lock().unwrap().len(), tried.tries, tried.code), (1, 1, None));
     assert!(tried.limits.is_empty());
@@ -3390,19 +3408,24 @@ fn a_failed_api_response_is_logged_without_the_key_or_the_prompt() {
         keep(&store, &row, &mut got, &tried);
         said.push(got.as_ref().map_or_else(ToString::to_string, |_| "ok".into()));
     }
-    let shown = format!(" Details: {}", log.display());
-    assert!(said[0].ends_with(&format!("did not complete the response (rate_limit_exceeded).{shown}")), "{}", said[0]);
-    assert!(said[1].ends_with(&format!("did not complete the response (max_output_tokens).{shown}")), "{}", said[1]);
-    assert!(said[2].ends_with(&format!("blocked this request (rate_limit_exceeded).{shown}")), "{}", said[2]);
     assert_eq!(said[3], "ok");
-    // the stream that ended, the refusals that echoed the request and
-    // the stream cut short: each names the log
-    assert!(said[4].ends_with(&format!("the stream ended before the response completed.{shown}")), "{}", said[4]);
-    assert!(said[5].ends_with(&format!("The OpenAI API rejected the request.{shown}")), "{}", said[5]);
-    assert!(said[6].ends_with(&format!("The OpenAI API rejected the request.{shown}")), "{}", said[6]);
-    assert!(said[7].ends_with(&format!("The OpenAI API rejected the request.{shown}")), "{}", said[7]);
-    assert!(said[8].ends_with(&format!("did not complete the response.{shown}")), "{}", said[8]);
-    assert!(said[9].ends_with(&format!(".{shown}")) && !said[9].contains("response completed"), "{}", said[9]);
+    // each names the log: the refusals that echoed the request, the stream
+    // that ended and the one cut short too
+    let rejected = "OpenAI rejected the request. The answer names no cause. Copy the details if you report it.";
+    let closed = "The connection closed before the response completed. Try again. (request)";
+    for (i, line) in [
+        (0, "The OpenAI API is limiting requests. Wait a moment, then try again. (request, rate_limit_exceeded)"),
+        (1, "The response reached its output limit. Ask for a shorter answer or split the request. (request, max_output_tokens)"),
+        (2, "The OpenAI API is limiting requests. Wait a moment, then try again. (request, HTTP 429, rate_limit_exceeded)"),
+        (4, closed),
+        (5, &format!("{rejected} (request, HTTP 400)")),
+        (6, &format!("{rejected} (request, HTTP 400, unrecognized code)")),
+        (7, &format!("{rejected} (request, HTTP 400, unrecognized code)")),
+        (8, "OpenAI did not complete the response. Try again. If it repeats, copy the details for a report. (request, unrecognized code)"),
+        (9, closed),
+    ] {
+        assert_eq!(said[i], format!("{line}. Details: {}", log.display()), "{i}");
+    }
     assert!(seen.lock().unwrap().iter().all(|r| r["input"] == prompt), "the requests carried the prompt");
     // nothing the service said in free text, nor the key or prompt it
     // echoed, reaches the log, the error line, the events the turn is
@@ -3424,15 +3447,17 @@ fn a_failed_api_response_is_logged_without_the_key_or_the_prompt() {
     assert_eq!((field(5, "event"), field(5, "status"), field(5, "code"), field(5, "request_id")), ("http".into(), 400.into(), none.clone(), none.clone()));
     // a line names each text not kept, and the message only by length
     assert_eq!((field(5, "dropped"), field(5, "message_bytes")), (serde_json::json!(["request_id"]), echoed.len().into()));
-    assert_eq!((field(6, "dropped"), field(6, "message_bytes")), (serde_json::json!(["code", "type", "request_id"]), echo.len().into()));
+    assert_eq!((field(6, "dropped"), field(6, "message_bytes")), (serde_json::json!(["request_id"]), echo.len().into()));
     assert_eq!((field(2, "dropped"), field(4, "dropped")), (serde_json::json!([]), serde_json::json!([])));
-    // the prompt as each text, apart: gone; a code of the API stays
-    assert_eq!((field(6, "code"), field(6, "type"), field(6, "request_id")), (none.clone(), none.clone(), none.clone()));
-    assert_eq!((field(7, "code"), field(7, "type")), (none.clone(), "invalid_request_error".into()));
-    assert_eq!((field(8, "event"), field(8, "reason"), field(8, "request_id")), ("response.incomplete".into(), none, "req-1".into()));
+    // the prompt as each text, apart: only that it is not listed; a code
+    // of the API stays
+    let unknown = || serde_json::Value::from(crate::harness::notice::UNKNOWN_CODE);
+    assert_eq!((field(6, "code"), field(6, "type"), field(6, "request_id")), (unknown(), unknown(), none));
+    assert_eq!((field(7, "code"), field(7, "type")), (unknown(), "invalid_request_error".into()));
+    assert_eq!((field(8, "event"), field(8, "reason"), field(8, "request_id")), ("response.incomplete".into(), unknown(), "req-1".into()));
     assert_eq!((field(9, "event"), field(9, "status")), ("eof".into(), 200.into()));
     // a log that cannot be written says so on the error line
-    assert!(said[10].ends_with("(server_error). Collab cannot write the OpenAI API error log."), "{}", said[10]);
+    assert!(said[10].ends_with("(request, server_error). Collab cannot write the OpenAI API error log."), "{}", said[10]);
     assert_eq!(
         (field(0, "event"), field(0, "code"), field(0, "status"), field(0, "request_id")),
         ("response.failed".into(), "rate_limit_exceeded".into(), 200.into(), "req-1".into())
@@ -3497,7 +3522,7 @@ fn a_refusal_is_sent_again_only_as_the_errors_page_allows() {
         let mut tried = Tried::default();
         let r = send(&url, &mut super::super::auth::Token("t".into()), "s1", b"{}", &AtomicBool::new(false), &|| false, true, &mut tried, |_| {});
         assert!(matches!(r, Err(Error::Status(s, _)) if s == status), "{code}");
-        assert_eq!((got.lock().unwrap().len(), tried.tries, tried.code.as_deref()), (1, 1, Some(code)));
+        assert_eq!((got.lock().unwrap().len(), tried.tries, tried.code), (1, 1, Some(code)));
     }
     // not available now: BUSY's waits, then it ends, the credential kept
     let busy = refusal(503, "subscription_sharing_user_unavailable");
@@ -3664,6 +3689,7 @@ fn a_stop_after_a_post_is_kept_but_a_failed_sign_in_before_a_post_is_not() {
         turn: 7,
         seq: 0,
         unrecorded: (0, String::new()),
+        refusal: None,
         retry: TurnRetry::Never,
         status: None,
     };

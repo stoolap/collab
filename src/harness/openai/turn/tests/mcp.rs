@@ -99,6 +99,7 @@ fn mcp_turn_answer(
         turn: 1,
         seq: 0,
         unrecorded: (0, String::new()),
+        refusal: None,
         retry: TurnRetry::Never,
         status: None,
     };

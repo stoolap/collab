@@ -494,11 +494,11 @@ fn an_openai_member_runs_with_the_hub_a_fake_service_and_a_restart() {
             429,
             "subscription_sharing_usage_limit_exceeded",
             "",
-            "used up (subscription_sharing_usage_limit_exceeded). Manage ChatGPT usage: https://chatgpt.com/settings/usage",
+            "You reached a ChatGPT usage limit in Collab. Check your ChatGPT usage to see your options: https://chatgpt.com/settings/usage",
         ),
-        (400, "subscription_sharing_unsupported_capability", "tools", "does not support tools"),
-        (401, "subscription_sharing_invalid_user", "", "refused the login"),
-        (403, "subscription_sharing_user_not_eligible", "", "cannot use its plan"),
+        (400, "subscription_sharing_unsupported_capability", "tools", "uses a feature that ChatGPT plan requests in Collab do not support"),
+        (401, "subscription_sharing_invalid_user", "", "could not verify this ChatGPT sign-in"),
+        (403, "subscription_sharing_user_not_eligible", "", "ChatGPT plan use is unavailable for this account"),
     ] {
         fake.then(Reply::Refuse(status, error(code, param)));
         let n = fake.requests();

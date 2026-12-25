@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
-use crate::harness::notice::Action;
+use crate::harness::notice::{Action, UNKNOWN_CODE};
 use crate::http::{self, Error};
 pub use crate::openai_accounting::{ApiLimit, ApiLimits, Usage};
 use crate::openai_accounting::{Route, Tier};
@@ -55,8 +55,8 @@ pub enum Event<'a> {
     /// The answer's HTTP status, before any other event.
     Status(u16),
     /// The code of the error the service refused or failed the request
-    /// with ("subscription_sharing_…", "rate_limit_exceeded"), as it named it.
-    Code(&'a str),
+    /// with ("subscription_sharing_…", "rate_limit_exceeded"), as `named`.
+    Code(&'static str),
     /// The plan's usage limits, when the answer's head said them,
     /// after its status.
     Limits(Vec<Limit>),
@@ -78,17 +78,17 @@ pub enum Event<'a> {
 }
 
 /// What the service said of a failed API response: the local log keeps it.
-/// Each text is plain (`plain`): no free text of the service,
-/// which may quote the request, is kept.
+/// Its code, type and reason are names of Collab's own list (`named`): the
+/// service's words, which may quote the request, are not kept.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct ApiFailure {
     /// "http" for a refusal before the stream, "eof" or "cut" for a stream
     /// that ended before the response did, else the event's type.
     pub event: &'static str,
     pub status: u16,
-    pub code: Option<String>,
-    pub kind: Option<String>,
-    pub reason: Option<String>,
+    pub code: Option<&'static str>,
+    pub kind: Option<&'static str>,
+    pub reason: Option<&'static str>,
     pub request_id: Option<String>,
     pub limits: ApiLimits,
     pub retry_after: Option<Duration>,
@@ -96,8 +96,8 @@ pub struct ApiFailure {
     /// turn::send sets them.
     pub try_no: u32,
     pub retried: bool,
-    /// The fields the service sent that are not kept: "had no code" and
-    /// "had one not kept" differ.
+    /// The fields the service sent that are not kept: "had no request id"
+    /// and "had one not kept" differ.
     pub dropped: Vec<&'static str>,
     /// How long the service's message was; its text is not kept.
     pub message_bytes: usize,
@@ -112,42 +112,35 @@ pub enum ApiRefusal {
     RateLimit(Option<Duration>),
 }
 
-const CYBER_POLICY: &str = "cyber_policy";
+pub(super) const CYBER_POLICY: &str = "cyber_policy";
 
 impl ApiFailure {
     fn new(event: &'static str, error: Option<Failure>, reason: Option<String>, message_bytes: usize) -> Self {
-        let mut f = ApiFailure { event, message_bytes, ..ApiFailure::default() };
-        if let Some(e) = error {
-            f.code = f.plain("code", &e.code);
-            f.kind = f.plain("type", &e.kind);
-        }
-        f.reason = reason.and_then(|r| f.plain("reason", &r));
-        f
+        let (code, kind) = error.map_or((None, None), |e| (named(&e.code), named(&e.kind)));
+        ApiFailure { event, code, kind, reason: reason.and_then(|r| named(&r)), message_bytes, ..ApiFailure::default() }
     }
 
     /// The answer's head: its status, request id and limits.
     fn with_head(mut self, res: &http::Response, limits: ApiLimits) -> Self {
         (self.status, self.limits) = (res.status, limits);
-        self.request_id = res.header(REQUEST_ID).and_then(|id| self.plain("request_id", id));
+        self.request_id = res.header(REQUEST_ID).and_then(|id| self.plain_id(id));
         self.retry_after = res.header("retry-after").and_then(retry_after);
         self
     }
 
-    /// Classify only after `drop_echoes`. A 429 with an unknown or removed
-    /// code is not the same as a 429 that had no code.
+    /// A 429 with an unknown code is not the same as a 429 that had no code.
     pub fn refusal(&self) -> ApiRefusal {
         // A key or access refusal takes precedence over the body's code.
         if matches!(self.status, 401 | 403) {
             return ApiRefusal::Other;
         }
-        let code = self.code.as_deref();
-        if code == Some(CYBER_POLICY) {
+        if self.code == Some(CYBER_POLICY) {
             return ApiRefusal::CyberPolicy;
         }
-        if code == Some("insufficient_quota") || self.kind.as_deref() == Some("insufficient_quota") {
+        if self.code == Some(QUOTA) || self.kind == Some(QUOTA) {
             return ApiRefusal::Quota;
         }
-        if code != Some("rate_limit_exceeded") && !(self.status == 429 && code.is_none() && !self.dropped.contains(&"code")) {
+        if self.code != Some(RATE) && !(self.status == 429 && self.code.is_none()) {
             return ApiRefusal::Other;
         }
         ApiRefusal::RateLimit(self.retry_after.max(self.reset_in(self.limits)))
@@ -155,7 +148,7 @@ impl ApiFailure {
 
     pub fn reset_in(&self, limits: ApiLimits) -> Option<Duration> {
         let ApiLimits { requests, tokens, project_tokens } = limits;
-        match self.kind.as_deref() {
+        match self.kind {
             Some("requests") => requests.reset,
             Some("tokens") => tokens.reset.max(project_tokens.reset),
             _ => {
@@ -165,128 +158,95 @@ impl ApiFailure {
         }
     }
 
-    /// `text` when it is short and plain, `[A-Za-z0-9_.-]{1,64}`, as a
-    /// code, a reason or a request id is: else none, and `field` dropped.
-    fn plain(&mut self, field: &'static str, text: &str) -> Option<String> {
-        if text.is_empty() {
+    /// A request id when it is short and plain, `[A-Za-z0-9_.-]{1,64}`:
+    /// else none, and the field dropped.
+    fn plain_id(&mut self, id: &str) -> Option<String> {
+        if id.is_empty() {
             return None;
         }
-        let plain = text.len() <= 64
-            && text.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
-            && (field == "request_id" || !["sk-", "org-", "org_", "proj_", "acct_", "user-", "user_"].iter().any(|prefix| text.starts_with(prefix)));
+        let plain = id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'));
         if !plain {
-            self.dropped.push(field);
+            self.dropped.push("request_id");
         }
-        plain.then(|| text.to_owned())
+        plain.then(|| id.to_owned())
     }
 
-    /// The error line's end: the code or reason, then a period.
-    pub fn note(&self) -> String {
-        let mut note = self.code.as_deref().or(self.reason.as_deref()).map_or_else(String::new, |c| format!(" ({c})"));
-        note.push('.');
-        note
-    }
-
-    /// Each text the service may have echoed, gone: one that holds `key`
-    /// or is part of it, and one found in `request` unless it is a known
-    /// API value. A prompt or an item is never kept.
+    /// The request id, the one text kept of the service, gone when it
+    /// echoes `key` or a part of `request`.
     pub fn drop_echoes(&mut self, key: &str, request: &[u8]) {
-        let ApiFailure { code, kind, reason, request_id, dropped, .. } = self;
-        let mut fields = [("code", code), ("type", kind), ("reason", reason), ("request_id", request_id)];
-        // one pass over the request finds every text it holds
-        let mut held = [false; 4];
-        let searched = fields.each_ref().map(|(field, t)| {
-            t.as_deref()
-                .filter(|t| {
-                    !matches!((*field, *t), ("code", CYBER_POLICY) | ("type", "invalid_request"))
-                        && !(*field == "code" && plan_refusal(t).is_some())
-                        && !KNOWN.contains(t)
-                        && transient(t).is_none()
-                })
-                .map(str::as_bytes)
-        });
-        for at in 0..request.len() {
-            let rest = &request[at..];
-            for (held, text) in held.iter_mut().zip(searched) {
-                *held |= text.is_some_and(|t| rest.starts_with(t));
-            }
-        }
-        for ((field, text), held) in fields.iter_mut().zip(held) {
-            let echoed = held || text.as_deref().is_some_and(|t| !key.is_empty() && (t.contains(key) || key.contains(t)));
-            if echoed {
-                **text = None;
-                dropped.push(field);
-            }
+        let echoed =
+            |id: &String| !key.is_empty() && (id.contains(key) || key.contains(id.as_str())) || request.windows(id.len()).any(|held| held == id.as_bytes());
+        if self.request_id.as_ref().is_some_and(echoed) {
+            self.request_id = None;
+            self.dropped.push("request_id");
         }
     }
 
     /// A cut stream, or a stream error with a TRANSIENT code. No
     /// catch-all retry.
     pub fn transient_stream(&self) -> bool {
-        self.status == 200
-            && (matches!(self.event, "eof" | "disconnect")
-                || matches!(self.event, "error" | "response.failed") && self.code.as_deref().and_then(transient).is_some())
+        self.status == 200 && (self.closed() || matches!(self.event, "error" | "response.failed") && self.code.is_some_and(|code| TRANSIENT.contains(&code)))
     }
 
-    pub fn code_or_type(&self) -> &str {
-        self.code.as_deref().or(self.kind.as_deref()).unwrap_or("no code")
+    /// The connection ended before the response did.
+    pub fn closed(&self) -> bool {
+        matches!(self.event, "eof" | "disconnect")
     }
 
-    pub fn retry_reason(&self) -> &str {
-        if matches!(self.event, "eof" | "disconnect") { self.event } else { self.code_or_type() }
+    pub fn code_or_type(&self) -> &'static str {
+        self.code.or(self.kind).unwrap_or("no code")
     }
 
-    pub fn stream_note(&self) -> String {
-        let explanation = transient(self.code_or_type()).unwrap_or(match self.code_or_type() {
-            "rate_limit_exceeded" | "slow_down" => "OpenAI reached a rate limit",
-            "credit_balance_exhausted" | "insufficient_quota" => "OpenAI quota is exhausted",
-            "invalid_request_error" | "invalid_prompt" => "OpenAI rejected the request",
-            _ if matches!(self.event, "eof" | "disconnect") => "The connection closed before the response completed",
-            _ => "OpenAI did not complete the response",
-        });
-        let mut note = format!("{explanation} ({}, {}", self.event, self.code_or_type());
-        if let Some(kind) = self.kind.as_deref().filter(|k| *k != self.code_or_type()) {
-            note.push_str(&format!(", type {kind}"));
-        }
-        if let Some(reason) = &self.reason {
-            note.push_str(&format!(", reason {reason}"));
-        }
-        note.push_str(").");
-        note
+    pub fn retry_reason(&self) -> &'static str {
+        if self.closed() { self.event } else { self.code_or_type() }
     }
 }
 
-/// The stream error codes that a second try may clear, each with the
-/// text the person reads: Codex's typed capacity failures and the public
-/// ResponseError server_error, which Codex retries.
-const TRANSIENT: [(&str, &str); 3] = [
-    ("server_error", "OpenAI reported a server error"),
-    ("server_is_overloaded", "OpenAI has insufficient capacity"),
-    ("policy_capacity_unavailable", "OpenAI has insufficient capacity"),
-];
+/// The stream error codes that a second try may clear: Codex's typed
+/// capacity failures and the public ResponseError server_error, which
+/// Codex retries.
+pub(super) const TRANSIENT: [&str; 3] = ["server_error", "server_is_overloaded", "policy_capacity_unavailable"];
 
-/// The text the person reads for a TRANSIENT code; None for any other.
-fn transient(code: &str) -> Option<&'static str> {
-    TRANSIENT.iter().find(|(c, _)| *c == code).map(|(_, text)| *text)
-}
+pub(super) const QUOTA: &str = "insufficient_quota";
+pub(super) const RATE: &str = "rate_limit_exceeded";
+/// The plan does not include the request, as a stream's error says
+/// (openai/codex codex-api/src/error.rs at f8cc658).
+pub(super) const NOT_INCLUDED: &str = "usage_not_included";
+pub(super) const OUTPUT_LIMIT: &str = "max_output_tokens";
 
-/// Codes, types and reasons the API's errors name, with the TRANSIENT
-/// codes: a request may hold them ("max_output_tokens") and they still
-/// say why it failed.
-const KNOWN: [&str; 12] = [
+/// Codes, types and reasons the API's errors name, beside the TRANSIENT
+/// and the plan's codes.
+const KNOWN: [&str; 21] = [
     FULL,
     ENCRYPTED,
-    "rate_limit_exceeded",
-    "insufficient_quota",
+    RATE,
+    QUOTA,
+    NOT_INCLUDED,
+    OUTPUT_LIMIT,
+    CYBER_POLICY,
+    "slow_down",
+    "credit_balance_exhausted",
+    "invalid_request",
     "invalid_request_error",
     "invalid_api_key",
     "model_not_found",
     "invalid_prompt",
     "tokens",
     "requests",
-    "max_output_tokens",
     "content_filter",
+    "invalid_image",
+    "invalid_image_format",
+    "invalid_base64_image",
+    "image_parse_error",
 ];
+
+/// A code, type or reason of the service as Collab's own list names it,
+/// else UNKNOWN_CODE; none for an empty one. The service's own word goes
+/// no further: to no screen, log or row.
+fn named(word: &str) -> Option<&'static str> {
+    let known = || plan_refusal(word).or_else(|| TRANSIENT.into_iter().chain(KNOWN).find(|known| *known == word));
+    (!word.is_empty()).then(|| known().unwrap_or(UNKNOWN_CODE))
+}
 
 // OpenAI API guide, Rate limits in headers. Keep only these fields and
 // parse values before they can reach logs, storage, or the front ends.
@@ -357,7 +317,7 @@ const REQUEST_ID: &str = "x-request-id";
 const UNSUPPORTED: &str = "the ChatGPT plan does not support ";
 const NO_PART: &str = "a part of the request";
 const UNSUPPORTED_CODE: &str = "subscription_sharing_unsupported_capability";
-const BAD_IMAGE: &str = "The image data you provided does not represent a valid image.";
+pub(super) const BAD_IMAGE: &str = "The image data you provided does not represent a valid image.";
 
 /// This refusal did not name the part the plan does not support.
 pub(super) fn unspecified_capability(why: &str) -> bool {
@@ -428,25 +388,15 @@ fn window_name(mins: u64) -> String {
     }
 }
 
-/// What a refusal with `code` means for the member, as the service's
-/// errors page says (developers.openai.com/siwc/token-sharing-open-source/
-/// errors-and-recovery); none for a code the page does not name.
-pub(super) fn meaning(code: &str, param: Option<&str>) -> Option<String> {
-    Some(match code {
-        super::USAGE_LIMIT => format!("the ChatGPT plan's usage is used up ({code}). {}: {}", super::MANAGE_USAGE_LABEL, super::MANAGE_USAGE),
-        super::USAGE_UNAVAILABLE | "subscription_sharing_user_unavailable" => format!("ChatGPT plan usage is not available now ({code})"),
-        "subscription_sharing_user_not_eligible" => "this ChatGPT account cannot use its plan in collab".into(),
-        UNSUPPORTED_CODE => {
-            format!("{UNSUPPORTED}{}: collab does not send this request again", param.unwrap_or(NO_PART))
-        }
-        "subscription_sharing_route_not_supported" => "the service does not accept this route for the ChatGPT plan".into(),
-        "subscription_sharing_invalid_user" => "the service refused the login".into(),
-        "chatpass_v2_scope_not_authorized" | "chatpass_v2_invalid_authorization_context" => format!("the login's grant does not allow this request ({code})"),
-        _ => return None,
-    })
+/// The words of an unsupported_capability refusal, which the turn reads
+/// (`for_web`, `unspecified_capability`).
+fn unsupported(param: Option<&str>) -> String {
+    format!("{UNSUPPORTED}{}: collab does not send this request again", param.unwrap_or(NO_PART))
 }
 
-/// The local constant for a known plan refusal, never provider text.
+/// The local constant for a known plan refusal, never provider text. The
+/// service's errors page names them (developers.openai.com/siwc/
+/// token-sharing-open-source/errors-and-recovery).
 pub(super) fn plan_refusal(code: &str) -> Option<&'static str> {
     [
         super::USAGE_LIMIT,
@@ -523,59 +473,55 @@ fn refusal_part(param: &str) -> Option<&str> {
     known.then_some(param)
 }
 
-/// A local description of a plan refusal. Reuse the API diagnostic
-/// filter for its code or type; never forward the service's prose.
-fn refusal(status: u16, error: Option<Failure>, headers: &[(&str, &str)], request: &[u8], on: &mut impl FnMut(Event<'_>)) -> String {
-    const BAD_WEB: &str = "Tool 'web_search' is not supported with this model.";
-    let error = error.unwrap_or_default();
-    let known = plan_refusal(&error.code);
-    let meaning = meaning(&error.code, error.param.as_deref().map(|p| refusal_part(p).unwrap_or("the requested capability")));
-    if error.code == UNSUPPORTED_CODE
-        && let Some(path) = error.param.as_deref().and_then(param_path)
-    {
-        crate::log!("openai: the ChatGPT plan does not support {path} of a request");
+/// What starts the words of a refusal of an MCP tool's schema.
+pub(super) const BAD_SCHEMA: &str = "OpenAI rejected the schema for ";
+
+/// The words of a refusal that names no part of the request.
+const REFUSED: &str = "OpenAI rejected the request";
+
+/// A refusal's code that names a tool, in words the turn reads: the web
+/// search, or an MCP tool of `request`. The code itself stays here.
+fn refused_tool(code: &str, request: &[u8]) -> Option<String> {
+    if code.contains("web_search") {
+        return Some("OpenAI rejected web_search".into());
     }
-    // Some 400s use a generic code for a known image or web refusal.
-    let legacy = match error.message.as_str() {
-        BAD_IMAGE => Some(BAD_IMAGE),
-        BAD_WEB => Some(BAD_WEB),
-        _ => None,
-    };
+    code.contains("mcp__").then(|| refused_schema(code, request)).flatten()
+}
+
+fn refused_schema(said: &str, request: &[u8]) -> Option<String> {
     #[derive(Deserialize)]
     struct Offered<'a> {
         #[serde(borrow)]
         tools: &'a RawValue,
     }
-    let mcp = if status == 400 && (error.message.contains("mcp__") || error.message.contains("tools[0].tools[")) {
-        serde_json::from_slice::<Offered<'_>>(request).ok().and_then(|r| super::turn::mcp_refused(&error.message, r.tools))
-    } else {
-        None
-    };
-    let mut diagnostic = ApiFailure::new("http", Some(error), None, 0);
-    for field in [&mut diagnostic.code, &mut diagnostic.kind] {
-        if field.as_deref().is_some_and(|s| s.bytes().any(|b| b.is_ascii_uppercase())) {
-            *field = None;
-        }
-    }
-    if diagnostic.code.is_some() || diagnostic.kind.is_some() {
-        let key = headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("Authorization")).and_then(|(_, v)| v.strip_prefix("Bearer ")).unwrap_or_default();
-        diagnostic.drop_echoes(key, request);
-    }
-    if let Some(code) = known.or(diagnostic.code.as_deref()) {
+    let offered = serde_json::from_slice::<Offered<'_>>(request).ok()?;
+    super::turn::mcp_refused(said, offered.tools).map(|name| format!("{BAD_SCHEMA}{name}"))
+}
+
+/// A plan refusal in Collab's own words, for the turn's own checks. What
+/// the person reads is made from its code (turn/explain.rs).
+fn refusal(status: u16, error: Option<Failure>, request: &[u8], on: &mut impl FnMut(Event<'_>)) -> String {
+    const BAD_WEB: &str = "Tool 'web_search' is not supported with this model.";
+    let error = error.unwrap_or_default();
+    if let Some(code) = named(&error.code) {
         on(Event::Code(code));
     }
-    meaning.or_else(|| legacy.map(str::to_owned)).or_else(|| mcp.map(|name| format!("OpenAI rejected the schema for {name}"))).unwrap_or_else(|| {
-        let why = match status {
-            401 => "OpenAI rejected the ChatGPT sign-in",
-            403 => "OpenAI denied access to the ChatGPT plan",
-            429 => "OpenAI blocked the ChatGPT plan request",
-            _ => "OpenAI rejected the ChatGPT plan request",
-        };
-        match diagnostic.code.or(diagnostic.kind) {
-            Some(code) => format!("{why} ({code})"),
-            None => why.to_owned(),
+    if error.code == UNSUPPORTED_CODE {
+        if let Some(path) = error.param.as_deref().and_then(param_path) {
+            crate::log!("openai: the ChatGPT plan does not support {path} of a request");
         }
-    })
+        return unsupported(error.param.as_deref().map(|p| refusal_part(p).unwrap_or("the requested capability")));
+    }
+    if status != 400 {
+        return REFUSED.into();
+    }
+    // Some 400s use a generic code for a known image or web refusal.
+    let said = error.message.as_str();
+    if matches!(said, BAD_IMAGE | BAD_WEB) {
+        return said.to_owned();
+    }
+    let schema = (said.contains("mcp__") || said.contains("tools[0].tools[")).then(|| refused_schema(said, request)).flatten();
+    schema.or_else(|| refused_tool(&error.code, request)).unwrap_or_else(|| REFUSED.into())
 }
 
 /// An event's data, only what is read of it.
@@ -767,12 +713,14 @@ fn stream_upto(
             let r: Refusal = serde_json::from_str(&text).unwrap_or_default();
             let image = effort_update(res.status, r.error.as_ref()).or_else(|| invalid_image(res.status, r.error.as_ref()));
             let said = r.error.as_ref().map_or(text.len(), |e| e.message.len());
+            let tool = r.error.as_ref().filter(|_| res.status == 400).and_then(|e| refused_tool(&e.code, body));
             let failure = ApiFailure::new("http", r.error, None, said).with_head(&res, api);
+            let refused = || Error::Status(res.status, tool.unwrap_or_else(|| REFUSED.into()));
             // only a 400's code changes the error
-            let error = match (res.status, failure.code.as_deref()) {
+            let error = match (res.status, failure.code) {
                 (400, Some(ENCRYPTED)) => Error::EncryptedReasoning,
-                (400, code) => image.or_else(|| api_error(code)).unwrap_or_else(|| api_status(res.status)),
-                _ => api_status(res.status),
+                (400, code) => image.or_else(|| (code == Some(FULL)).then_some(Error::Full)).unwrap_or_else(refused),
+                _ => refused(),
             };
             on(Event::ApiFailure(Box::new(failure)));
             return Err(error);
@@ -794,7 +742,7 @@ fn stream_upto(
             on(Event::Code(UNSUPPORTED_CODE));
             return Err(error);
         }
-        return Err(Error::Status(res.status, refusal(res.status, r.error, headers, body, &mut on)));
+        return Err(Error::Status(res.status, refusal(res.status, r.error, body, &mut on)));
     }
     let (mut line, mut data) = (Vec::with_capacity(4 << 10), Vec::with_capacity(4 << 10));
     let mut searches = Vec::new();
@@ -814,12 +762,7 @@ fn stream_upto(
                     Ok(None) => {}
                     Err(Failed::Stream(failure)) => {
                         let failure = Box::new((*failure).with_head(&res, api));
-                        let code = failure.code.as_deref();
-                        let error = match route {
-                            Route::Api => api_error(code).unwrap_or_else(|| Error::Failed("The OpenAI API did not complete the response".into())),
-                            Route::Plan if code == Some(FULL) => Error::Full,
-                            Route::Plan => Error::Failed(code.and_then(|c| meaning(c, None)).unwrap_or_else(|| "OpenAI did not complete the response".into())),
-                        };
+                        let error = if failure.code == Some(FULL) { Error::Full } else { Error::Failed("OpenAI did not complete the response".into()) };
                         on(Event::ApiFailure(failure));
                         return Err(error);
                     }
@@ -992,25 +935,6 @@ struct CallItem<'a> {
     call_id: Cow<'a, str>,
     #[serde(borrow, default)]
     name: Cow<'a, str>,
-}
-
-/// The error line of a refused API request; turn::keep ends it with its
-/// code and the log (ApiFailure::note).
-fn api_status(status: u16) -> Error {
-    let message = match status {
-        401 => "OpenAI rejected the API key. Check the key or sign in with ChatGPT",
-        403 => "The OpenAI API key does not have access to this request",
-        429 => "The OpenAI API rate limit or quota blocked this request",
-        _ => "The OpenAI API rejected the request",
-    };
-    Error::Status(status, message.into())
-}
-
-fn api_error(code: Option<&str>) -> Option<Error> {
-    match code? {
-        FULL => Some(Error::Full),
-        _ => None,
-    }
 }
 
 // Assumption for the local fixture, not a confirmed service refusal.

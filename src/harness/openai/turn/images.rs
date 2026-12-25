@@ -141,10 +141,11 @@ impl ImageRetry {
                 Ok(false)
             }
             Err(error) => {
-                let (index, plan, probe) = match error {
-                    Error::InvalidImage(index) => (*index, false, false),
-                    Error::ImageCapability(index) => (Some(*index), true, false),
-                    Error::Status(400, why) if !self.tried && member.no_images.is_none() && responses::unspecified_capability(why) => (None, true, true),
+                let unspecified = member.refusal.as_ref().filter(|why| responses::unspecified_capability(why));
+                let (index, plan, probe) = match (error, unspecified) {
+                    (Error::InvalidImage(index), _) => (*index, None, false),
+                    (Error::ImageCapability(index), _) => (Some(*index), Some(error.to_string()), false),
+                    (_, Some(why)) if !self.tried && member.no_images.is_none() => (None, Some(format!("HTTP 400: {why}")), true),
                     _ => return Ok(false),
                 };
                 let Some(images) = member.rejected_images.with_rejection(sent, index, updates) else { return Ok(false) };
@@ -160,8 +161,8 @@ impl ImageRetry {
                     return Ok(false);
                 }
                 self.tried = true;
-                if plan {
-                    self.capability = Some(format!("the model's service refused an image in this session ({error})"));
+                if let Some(why) = plan {
+                    self.capability = Some(format!("the model's service refused an image in this session ({why})"));
                 }
                 Ok(true)
             }

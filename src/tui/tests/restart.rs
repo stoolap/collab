@@ -840,13 +840,16 @@ fn inbox_replay_cost() {
 
 /// A failed turn's status is kept over a restart. An entry with none
 /// keeps the bytes it had before collab kept a status, and such an old
-/// line reads back with no status.
+/// line reads back with no status. A line keeps the words it was kept with,
+/// also those that collab no longer writes.
 #[test]
 fn a_restart_keeps_a_failed_turns_status_and_old_lines_read_without() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = App::offline(&["alice"]);
     app.paths.data = dir.path().to_path_buf();
-    let failed = app.entry("alice", Some(0), Kind::Info, "@alice's turn failed: slow down".into(), "slow down".into());
+    let why = "HTTP 429: the ChatGPT plan's usage is used up (subscription_sharing_usage_limit_exceeded)";
+    let text = format!("@alice's turn failed: {why}; collab sends @alice nothing until you choose Retry");
+    let failed = app.entry("alice", Some(0), Kind::Info, text.clone(), why.into());
     app.entries[failed].topic = "failed".into();
     app.entries[failed].code = Some(429);
     app.entry("alice", Some(0), Kind::Info, "@alice's turn failed: lost".into(), "lost".into());
@@ -861,8 +864,8 @@ fn a_restart_keeps_a_failed_turns_status_and_old_lines_read_without() {
     let mut next = App::offline(&["alice"]);
     next.paths.data = dir.path().to_path_buf();
     next.replay();
-    let codes: Vec<Option<u16>> = next.entries.iter().filter(|e| e.text.contains("slow down")).map(|e| e.code).collect();
-    assert_eq!(codes, [Some(429), None]);
+    let read: Vec<_> = next.entries.iter().filter(|e| e.text.contains("turn failed")).map(|e| (e.text.as_str(), e.detail.as_str(), e.code)).collect();
+    assert_eq!(read, [(text.as_str(), why, Some(429)), (text.as_str(), why, None)]);
 }
 
 #[test]

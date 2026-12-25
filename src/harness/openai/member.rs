@@ -1022,6 +1022,7 @@ fn turn(
         unrecorded: (0, String::new()),
         retry: TurnRetry::Never,
         status: None,
+        refusal: None,
     };
     // the turn's end waits for its reply's id: collab takes a turn's
     // rewind point at its end; it gives the screen the model's window

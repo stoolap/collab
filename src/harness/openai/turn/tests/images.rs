@@ -138,7 +138,7 @@ fn an_unrelated_billed_400_does_not_replace_an_image() {
         server(vec![Some(refusal(r#"{"error":{"code":"unknown_image_option","message":"The image data you provided does not represent a valid image."}}"#))]);
     let mut login = super::super::super::api_key::ApiKey::parse("sk-test".into()).unwrap();
     let r = turn_with_login("s1", items, false, &url, dir.path(), &store, "auto", &AtomicBool::new(false), &Live::default(), &mut login, |_| {});
-    assert!(end(&r.events).1.contains("unknown_image_option"));
+    assert!(end(&r.events).1.contains("(request, HTTP 400, unrecognized code)"));
     assert_eq!(got.lock().unwrap().len(), 1);
     assert!(store.rejected_images("s1").unwrap().is_none());
 }
@@ -202,7 +202,8 @@ fn an_unconfirmed_plan_capability_refusal_does_not_mark_images() {
     let live = Live::default();
     let r = turn_on(items, false, &url, dir.path(), &store, "auto", &stop, &live, |_| {});
     assert!(store.rejected_images("s1").unwrap().is_none());
-    assert_eq!(end(&r.events), (true, "HTTP 400: the ChatGPT plan does not support a part of the request: collab does not send this request again"));
+    let (failed, why) = end(&r.events);
+    assert!(failed && why.starts_with("This request uses a feature that ChatGPT plan requests in Collab do not support. "), "{why}");
     let r = turn_on(r.items, false, &url, dir.path(), &store, "auto", &stop, &live, |_| {});
     assert_eq!(end(&r.events), (false, ""));
     let got = got.lock().unwrap();

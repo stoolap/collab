@@ -40,6 +40,7 @@ use crate::store::{self, Session};
 
 mod compact;
 mod effort;
+mod explain;
 mod images;
 mod request;
 mod tools;
@@ -140,6 +141,9 @@ pub struct Member<'a> {
     /// The HTTP status the last request failed with; none once one
     /// succeeds or fails without one.
     pub status: Option<u16>,
+    /// What the last request's 400 was for, in the words the turn reads
+    /// (`responses::for_web`): the error has the person's.
+    pub refusal: Option<String>,
 }
 
 /// What one turn runs with.
@@ -524,6 +528,7 @@ impl Member<'_> {
         let mut got = send_on(self.url, self.login, session, body, self.stop, &held, kind != "transition", &mut tried, api, on);
         self.retry = tried.retry(&got);
         self.status = if let Err(Error::Status(status, _)) = &got { Some(*status) } else { None };
+        self.refusal = if let Err(Error::Status(400, why)) = &got { Some(why.clone()) } else { None };
         if let (Some((ledger, attempt)), Some(limits), Some(at)) = (scope, tried.api_limits, tried.api_observed) {
             ledger.report_at(attempt, self.name, set.model, limits, at);
         }
@@ -820,7 +825,7 @@ impl Member<'_> {
             // the service refused the web search: no session of this
             // sign-in gets it again, and nothing is sent again; this
             // session's next turn goes on without it
-            if let Err(Error::Status(400, why)) = &got
+            if let Some(why) = &self.refusal
                 && has_web(self.specs)
                 && responses::for_web(why)
             {
@@ -830,7 +835,7 @@ impl Member<'_> {
             }
             // the service refused an MCP tool's spec: it would refuse each
             // request of the session, which goes on without MCP tools
-            if let Err(Error::Status(400, why)) = &got
+            if let Some(why) = &self.refusal
                 && let Some(tool) = mcp_refused(why, self.specs)
             {
                 let why = format!("HTTP 400: {why}");

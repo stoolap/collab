@@ -43,7 +43,7 @@ pub enum Error {
     /// The request's time in all ran out.
     Late,
     Io(io::Error),
-    /// A status not 2xx, with the start of its body.
+    /// A status not 2xx, and the caller's words for it. No text of the body.
     Status(u16, String),
     /// The answer was not HTTP as this reads it.
     Bad(&'static str),
@@ -81,9 +81,8 @@ impl fmt::Display for Error {
             Error::Idle => f.write_str("the model's service sent nothing for too long"),
             Error::Late => f.write_str("the request took too long"),
             Error::Io(e) => write!(f, "{e}"),
-            Error::Status(code, body) => write!(f, "HTTP {code}: {body}"),
             Error::Bad(what) => f.write_str(what),
-            Error::Failed(msg) | Error::RetryExhausted(msg) => f.write_str(msg),
+            Error::Status(_, msg) | Error::Failed(msg) | Error::RetryExhausted(msg) => f.write_str(msg),
             Error::PlanRefused { message, .. } => f.write_str(message),
             Error::Full => f.write_str("the conversation is longer than the model's context window"),
             Error::EncryptedReasoning => f.write_str("OpenAI rejected encrypted reasoning in this conversation"),

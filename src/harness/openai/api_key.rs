@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 use super::auth::{Failure, Login, SERVICE};
 use super::models::{LIST_FORMAT, REPORT, refusal_code, unanswered};
 use super::oauth;
+use super::responses::{QUOTA, RATE};
 use crate::harness::notice::{Action, Detail, ErrorText, Notice};
 use crate::http;
 use crate::settings_paths::OPENAI_API_KEY as FILE;
@@ -227,20 +228,17 @@ pub fn check_and_save(home: &Path, key: ApiKey, stop: &AtomicBool) -> Result<Che
 
 const STAGE: &str = "API key check";
 const NOT_CHECKED: &str = "Collab could not check the API key";
-/// A 429 with this code is a billing or usage limit: it does not pass on its own.
-const QUOTA: &str = "insufficient_quota";
-/// A 429 with this code passes after a wait.
-const RATE: &str = "rate_limit_exceeded";
+/// What happened and what to do, for the key's check and a turn alike.
+pub(super) const NOT_ACCEPTED: (&str, &str) = ("OpenAI did not accept the API key", "Check the key for the intended API project, or enter a new key.");
+/// A billing or usage limit: it does not pass on its own.
+pub(super) const QUOTA_LIMIT: (&str, &str) =
+    ("The API project hit a billing or usage limit", "Check the API project's billing and limits. Trying again will not help.");
 
 /// Why the service did not accept or check the key.
 fn refused(status: u16, code: Option<&'static str>) -> ErrorText {
     let (title, next, action) = match (status, code) {
-        (401, _) => ("OpenAI did not accept the API key", "Check the key for the intended API project, or enter a new key.", Action::UseAnotherApiKey),
-        (429, Some(QUOTA)) => (
-            "The API project hit a billing or usage limit",
-            "Check the API project's billing and limits. Trying again will not help.",
-            Action::UseAnotherApiKey,
-        ),
+        (401, _) => (NOT_ACCEPTED.0, NOT_ACCEPTED.1, Action::UseAnotherApiKey),
+        (429, Some(QUOTA)) => (QUOTA_LIMIT.0, QUOTA_LIMIT.1, Action::UseAnotherApiKey),
         (429, Some(RATE)) => ("OpenAI is limiting requests for this API key", "Wait a moment, then try again.", Action::TryAgain),
         (429, _) => (NOT_CHECKED, "The answer names no cause. Check the API project's limits, or try again later.", Action::TryAgain),
         _ => (NOT_CHECKED, REPORT, Action::TryAgain),

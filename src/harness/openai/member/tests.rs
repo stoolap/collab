@@ -311,7 +311,7 @@ fn a_credential_transition_retries_after_reopen_and_after_rewind() {
         if ok {
             assert_eq!(last, "end: false ");
         } else {
-            assert!(last.contains("stream ended before the response completed"), "{last}");
+            assert!(last.contains("connection closed before the response completed"), "{last}");
         }
         n.kill();
         n.wait();

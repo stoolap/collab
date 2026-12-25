@@ -68,7 +68,12 @@ fn tern_only_uses_local_reasons_for_openai_turn_errors() {
     let (mut out, mut msg) = (String::new(), StatusMsg::default());
     for (member, retry, why, expected) in [
         (0, member_types::TurnRetry::Refused(refusal), refusal, "@alice's turn failed: OpenAI blocked this request under its cybersecurity policy."),
-        (1, member_types::TurnRetry::PlanLimit, "usage limit", "@bob's turn failed: the ChatGPT plan's usage is used up. Choose Retry when it resets."),
+        (
+            1,
+            member_types::TurnRetry::PlanLimit,
+            "usage limit",
+            "@bob's turn failed: You reached a ChatGPT usage limit in Collab. Check your ChatGPT usage, then choose Retry.",
+        ),
     ] {
         app.agents[member].works();
         app.agents[member].begin_turn();

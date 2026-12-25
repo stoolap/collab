@@ -128,13 +128,13 @@ fn api_errors_are_typed_without_forwarding_service_error_text() {
     };
     assert!(matches!(call(&url).0, Err(Error::EncryptedReasoning)));
 
-    // a code that is not plain is not kept; a plain one is
+    // a code that Collab does not list is not kept; a listed one is
     let url = serve(move |s, _| {
         chunked(s, "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"secret part\",\"message\":\"secret-part\"}}}\n\n", 128);
     });
     let (r, failures) = call(&url);
-    assert!(matches!(r, Err(Error::Failed(message)) if message == "The OpenAI API did not complete the response"));
-    assert_eq!((failures[0].event, failures[0].code.as_deref(), failures[0].note().as_str()), ("response.failed", None, "."));
+    assert!(matches!(r, Err(Error::Failed(message)) if message == "OpenAI did not complete the response"));
+    assert_eq!((failures[0].event, failures[0].code), ("response.failed", Some(UNKNOWN_CODE)));
     // an error event, its code null in an error object or at its top
     for (event, code) in [
         (r#"{"type":"error","error":{"type":"server_error","code":null,"message":"m"}}"#, None),
@@ -142,8 +142,8 @@ fn api_errors_are_typed_without_forwarding_service_error_text() {
     ] {
         let url = serve(move |s, _| chunked(s, &format!("data: {event}\n\n"), 128));
         let (r, failures) = call(&url);
-        assert!(matches!(r, Err(Error::Failed(message)) if message == "The OpenAI API did not complete the response"), "{event}");
-        assert_eq!(failures[0].code.as_deref(), code, "{event}");
+        assert!(matches!(r, Err(Error::Failed(message)) if message == "OpenAI did not complete the response"), "{event}");
+        assert_eq!(failures[0].code, code, "{event}");
     }
 
     // only a 400's code changes the error: a 503's stays a status, and
@@ -154,7 +154,7 @@ fn api_errors_are_typed_without_forwarding_service_error_text() {
         let (r, failures) = call(&url);
         assert_eq!(matches!(r, Err(Error::Full)), full, "{status}");
         assert_eq!(matches!(r, Err(Error::Status(503, _))), !full, "{status}");
-        assert_eq!((failures[0].status, failures[0].code.as_deref()), (status, Some("context_length_exceeded")));
+        assert_eq!((failures[0].status, failures[0].code), (status, Some("context_length_exceeded")));
     }
 }
 
@@ -168,16 +168,16 @@ fn api_refusals_classify_sanitized_events_and_http_headers() {
     let incomplete = r#"{"type":"response.incomplete","sequence_number":1,"response":{"incomplete_details":{"reason":"max_output_tokens"}}}"#;
     let nested = r#"{"type":"error","error":{"code":"rate_limit_exceeded","type":"tokens"}}"#;
     let seconds = |n| Some(Duration::from_secs(n));
-    for (status, json, headers, expected, suffix) in [
-        (200, rate, "", RateLimit(None), " (rate_limit_exceeded)."),
-        (200, failed, "retry-after: 60\r\n", RateLimit(seconds(60)), " (rate_limit_exceeded)."),
-        (200, incomplete, "", Other, " (max_output_tokens)."),
-        (200, nested, "x-ratelimit-reset-tokens: 59s\r\nx-ratelimit-reset-requests: 2m\r\n", RateLimit(seconds(59)), " (rate_limit_exceeded)."),
-        (429, r#"{"error":{"code":"insufficient_quota","message":"Private service text"}}"#, "retry-after: 60\r\n", Quota, " (insufficient_quota)."),
-        (429, r#"{"error":{"code":"rate_limit_exceeded"}}"#, "retry-after: 60\r\n", RateLimit(seconds(60)), " (rate_limit_exceeded)."),
-        (429, "{}", "retry-after: -3\r\nx-ratelimit-reset-tokens: not-a-duration\r\n", RateLimit(None), "."),
-        (429, r#"{"error":{"code":"echoed-prompt"}}"#, "", Other, "."),
-        (429, r#"{"error":{"code":"echoed prompt"}}"#, "", Other, "."),
+    for (status, json, headers, expected, name) in [
+        (200, rate, "", RateLimit(None), Some(RATE)),
+        (200, failed, "retry-after: 60\r\n", RateLimit(seconds(60)), Some(RATE)),
+        (200, incomplete, "", Other, Some(OUTPUT_LIMIT)),
+        (200, nested, "x-ratelimit-reset-tokens: 59s\r\nx-ratelimit-reset-requests: 2m\r\n", RateLimit(seconds(59)), Some(RATE)),
+        (429, r#"{"error":{"code":"insufficient_quota","message":"Private service text"}}"#, "retry-after: 60\r\n", Quota, Some(QUOTA)),
+        (429, r#"{"error":{"code":"rate_limit_exceeded"}}"#, "retry-after: 60\r\n", RateLimit(seconds(60)), Some(RATE)),
+        (429, "{}", "retry-after: -3\r\nx-ratelimit-reset-tokens: not-a-duration\r\n", RateLimit(None), None),
+        (429, r#"{"error":{"code":"echoed-prompt"}}"#, "", Other, Some(UNKNOWN_CODE)),
+        (429, r#"{"error":{"code":"echoed prompt"}}"#, "", Other, Some(UNKNOWN_CODE)),
     ] {
         let url = serve(move |mut s, _| {
             let body = if status == 200 { format!("data: {json}\n\n") } else { json.into() };
@@ -193,7 +193,7 @@ fn api_refusals_classify_sanitized_events_and_http_headers() {
         .unwrap_err();
         let failure = failure.unwrap();
         assert_eq!(failure.refusal(), expected, "{json}");
-        assert_eq!(failure.note(), suffix);
+        assert_eq!(failure.code.or(failure.reason), name, "{json}");
         assert!(!error.to_string().contains("Private service text"));
     }
 }
@@ -210,75 +210,29 @@ fn retry_after_accepts_seconds_and_http_date() {
 }
 
 #[test]
-fn a_failure_keeps_only_short_plain_text() {
+fn a_failure_keeps_names_of_collab_s_list_and_a_plain_request_id() {
     let error = |code: &str, kind: &str| Some(Failure { code: code.into(), kind: kind.into(), message: "m".into(), param: None });
-    // each text dropped is named; the message only by its length
-    let failure = ApiFailure::new("error", error(&"a".repeat(65), "the prompt"), Some("ğ".into()), 5);
-    assert_eq!((failure.code, failure.kind, failure.reason), (None, None, None));
-    assert_eq!((failure.dropped, failure.message_bytes), (vec!["code", "type", "reason"], 5));
-    let mut failure = ApiFailure::new("eof", None, None, 0);
-    failure.request_id = failure.plain("request_id", "req id");
-    assert_eq!((failure.request_id, failure.dropped), (None, vec!["request_id"]));
-    let mut failure = ApiFailure::new("error", error(&"a".repeat(64), "sk-key-part"), Some("max_output_tokens".into()), 1);
-    assert_eq!((failure.code.as_deref(), failure.dropped.as_slice()), (Some(&*"a".repeat(64)), ["type"].as_slice()));
-    failure.drop_echoes("sk-key-part-and-more", b"");
-    assert_eq!((failure.kind.as_deref(), failure.reason.as_deref()), (None, Some("max_output_tokens")));
-    // a text the request holds goes, unless the API names it
-    let request = format!(r#"{{"input":"{}","max_output_tokens":9}}"#, "a".repeat(64));
-    failure.drop_echoes("", request.as_bytes());
-    assert_eq!((failure.code, failure.reason.as_deref()), (None, Some("max_output_tokens")));
-    assert_eq!(failure.dropped, ["type", "code"]);
-}
-
-#[test]
-fn policy_diagnostics_exempt_only_the_named_fields_and_not_the_key() {
-    let request = br#"{"input":"cyber_policy invalid_request"}"#;
-    let failure = |code: &str, kind: &str| {
-        let error = Failure { code: code.into(), kind: kind.into(), message: String::new(), param: None };
-        ApiFailure::new("error", Some(error), Some("cyber_policy".into()), 0)
-    };
-    let mut f = failure("cyber_policy", "cyber_policy");
-    f.drop_echoes("sk-test", request);
-    assert_eq!(f.refusal(), ApiRefusal::CyberPolicy);
-    assert_eq!(f.dropped, ["type", "reason"]);
-
-    let mut f = failure("invalid_request", "invalid_request");
-    f.drop_echoes("sk-test", request);
-    assert_eq!(f.refusal(), ApiRefusal::Other);
-    assert_eq!(f.kind.as_deref(), Some("invalid_request"));
-    assert_eq!(f.dropped, ["code", "reason"]);
-
-    let mut f = failure("cyber_policy", "invalid_request");
-    f.drop_echoes("cyber", request);
-    assert_eq!(f.refusal(), ApiRefusal::Other);
-    assert_eq!(f.dropped, ["code", "reason"]);
-}
-
-#[test]
-fn known_plan_refusals_are_exempt_in_the_code_field_only() {
-    for (code, known) in [
-        ("subscription_sharing_usage_limit_exceeded", true),
-        ("subscription_sharing_usage_unavailable", true),
-        ("subscription_sharing_user_unavailable", true),
-        ("subscription_sharing_user_not_eligible", true),
-        ("subscription_sharing_unsupported_capability", true),
-        ("subscription_sharing_route_not_supported", true),
-        ("subscription_sharing_invalid_user", true),
-        ("chatpass_v2_scope_not_authorized", true),
-        ("chatpass_v2_invalid_authorization_context", true),
-        ("subscription_sharing_unrecognized", false),
-    ] {
-        let failure = || {
-            let error = Failure { code: code.into(), kind: code.into(), message: String::new(), param: None };
-            ApiFailure::new("error", Some(error), Some(code.into()), 0)
-        };
-        let mut f = failure();
-        f.drop_echoes("sk-test", code.as_bytes());
-        assert_eq!(f.code.as_deref(), known.then_some(code));
-        assert_eq!((f.kind, f.reason), (None, None));
-        let mut f = failure();
-        f.drop_echoes(code, b"");
-        assert!(f.code.is_none());
+    // a word not listed is no more than that, a plain one too; the message
+    // is kept only by its length
+    for word in ["fixture_secret", "sk-key-part", "the prompt", "ğ", "Rate_Limit_Exceeded", "subscription_sharing_unrecognized"] {
+        let failure = ApiFailure::new("error", error(word, word), Some(word.into()), 5);
+        assert_eq!([failure.code, failure.kind, failure.reason], [Some(UNKNOWN_CODE); 3], "{word}");
+        assert_eq!((failure.dropped.len(), failure.message_bytes), (0, 5));
+    }
+    let failure = ApiFailure::new("error", error("", ""), Some(String::new()), 0);
+    assert_eq!([failure.code, failure.kind, failure.reason], [None; 3]);
+    for word in ["cyber_policy", "usage_not_included", "server_is_overloaded", "subscription_sharing_user_not_eligible"] {
+        let failure = ApiFailure::new("error", error(word, word), Some(word.into()), 0);
+        assert_eq!([failure.code, failure.kind, failure.reason], [Some(word); 3]);
+    }
+    // the request id: plain, and no echo of the key or of the request
+    let mut failure = ApiFailure::default();
+    assert_eq!((failure.plain_id("req id"), failure.plain_id("")), (None, None));
+    assert_eq!(failure.dropped, ["request_id"]);
+    for (key, request, kept) in [("sk-test", "{}", true), ("req-1-and-more", "{}", false), ("q-1", "{}", false), ("", "a req-1 b", false), ("", "", true)] {
+        let mut failure = ApiFailure { request_id: Some("req-1".into()), ..ApiFailure::default() };
+        failure.drop_echoes(key, request.as_bytes());
+        assert_eq!((failure.request_id.is_some(), failure.dropped.is_empty()), (kept, kept), "{key} {request}");
     }
 }
 
@@ -288,51 +242,40 @@ fn only_a_transient_stream_code_or_a_cut_is_retried() {
         let error = Failure { code: code.into(), kind: "a_type".into(), message: "m".into(), param: None };
         let mut f = ApiFailure::new(event, Some(error), None, 1);
         f.status = status;
-        // a request that holds the code keeps it only when the API names it
-        f.drop_echoes("sk-test", format!(r#"{{"input":"{code}"}}"#).as_bytes());
         f
     };
-    // (event, status, code): retried, and the line the person reads
+    // (event, status, code): retried, and the reason the wait names
     let table = [
-        ("error", 200, "server_error", true, "OpenAI reported a server error (error, server_error, type a_type)."),
-        ("response.failed", 200, "server_is_overloaded", true, "OpenAI has insufficient capacity (response.failed, server_is_overloaded, type a_type)."),
-        ("error", 200, "policy_capacity_unavailable", true, "OpenAI has insufficient capacity (error, policy_capacity_unavailable, type a_type)."),
-        ("http", 500, "server_error", false, "OpenAI reported a server error (http, server_error, type a_type)."),
-        ("error", 200, "rate_limit_exceeded", false, "OpenAI reached a rate limit (error, rate_limit_exceeded, type a_type)."),
-        ("error", 200, "an_unknown_code", false, "OpenAI did not complete the response (error, a_type)."),
-        ("eof", 200, "an_unknown_code", true, "The connection closed before the response completed (eof, a_type)."),
+        ("error", 200, "server_error", true, "server_error"),
+        ("response.failed", 200, "server_is_overloaded", true, "server_is_overloaded"),
+        ("error", 200, "policy_capacity_unavailable", true, "policy_capacity_unavailable"),
+        ("http", 500, "server_error", false, "server_error"),
+        ("error", 200, "rate_limit_exceeded", false, "rate_limit_exceeded"),
+        ("error", 200, "an_unknown_code", false, UNKNOWN_CODE),
+        ("eof", 200, "an_unknown_code", true, "eof"),
     ];
-    for (event, status, code, retried, line) in table {
+    for (event, status, code, retried, reason) in table {
         let f = failure(event, status, code);
-        assert_eq!((f.transient_stream(), f.stream_note().as_str()), (retried, line), "{event} {code}");
+        assert_eq!((f.transient_stream(), f.retry_reason()), (retried, reason), "{event} {code}");
     }
 }
 
-/// The error branch's search of the request: a 120 KB one, four texts.
+/// The error branch's search of the request: a 120 KB one, for its id.
 /// `cargo test --release --lib echo_cost -- --ignored --nocapture`
 #[test]
 #[ignore]
 fn echo_cost() {
     let n: u32 = std::env::var("N").ok().and_then(|n| n.parse().ok()).unwrap_or(2000);
     let request = format!(r#"{{"input":"{}"}}"#, "plain words of a long conversation ".repeat(120 << 10 >> 5));
-    let error = Failure { code: "rate_limit_exceeded".into(), kind: "an_unknown_type".into(), message: "m".into(), param: None };
-    let mut failure = ApiFailure::new("http", Some(error), Some("an_unknown_reason".into()), 1);
-    failure.request_id = Some("req_6b8f0c2a9e4d4f1b".into());
     let (a, b) = (crate::ALLOCS.load(Ordering::Relaxed), crate::ALLOC_BYTES.load(Ordering::Relaxed));
     let start = Instant::now();
     for _ in 0..n {
-        let mut f = ApiFailure {
-            code: failure.code.clone(),
-            kind: failure.kind.clone(),
-            reason: failure.reason.clone(),
-            request_id: failure.request_id.clone(),
-            ..ApiFailure::default()
-        };
+        let mut f = ApiFailure { request_id: Some("req_6b8f0c2a9e4d4f1b".into()), ..ApiFailure::default() };
         f.drop_echoes("sk-test-key", std::hint::black_box(request.as_bytes()));
         std::hint::black_box(f);
     }
     let (elapsed, a, b) = (start.elapsed(), crate::ALLOCS.load(Ordering::Relaxed) - a, crate::ALLOC_BYTES.load(Ordering::Relaxed) - b);
-    println!("{} bytes searched for 4 texts in {n} passes: {elapsed:?}, {a} allocations, {b} B", request.len());
+    println!("{} bytes searched for a request id in {n} passes: {elapsed:?}, {a} allocations, {b} B", request.len());
 }
 
 #[test]
@@ -391,37 +334,35 @@ fn an_answer_s_usage_headers_are_its_limits() {
 }
 
 #[test]
-fn a_refusal_says_what_the_errors_page_says_of_its_code() {
+fn a_plan_refusal_gives_its_code_and_the_words_the_turn_reads() {
     let error = |code: &str, param: &str| serde_json::json!({"error": {"code": code, "message": "m", "param": param}}).to_string();
-    for (status, body, said) in [
+    for (status, body, code, said) in [
+        (429, error(crate::harness::openai::USAGE_LIMIT, ""), Some(crate::harness::openai::USAGE_LIMIT), REFUSED),
+        (403, error("chatpass_v2_scope_not_authorized", ""), Some("chatpass_v2_scope_not_authorized"), REFUSED),
         (
-            429,
-            error("subscription_sharing_usage_limit_exceeded", ""),
-            "used up (subscription_sharing_usage_limit_exceeded). Manage ChatGPT usage: https://chatgpt.com/settings/usage",
+            400,
+            error(UNSUPPORTED_CODE, "tools[2]"),
+            Some(UNSUPPORTED_CODE),
+            "the ChatGPT plan does not support tools[2]: collab does not send this request again",
         ),
-        (503, error("subscription_sharing_usage_unavailable", ""), "not available now"),
-        (503, error("subscription_sharing_user_unavailable", ""), "not available now (subscription_sharing_user_unavailable)"),
-        (403, error("chatpass_v2_invalid_authorization_context", ""), "grant does not allow this request (chatpass_v2_invalid_authorization_context)"),
-        (400, error("subscription_sharing_unsupported_capability", "tools[2]"), "does not support tools[2]"),
-        (403, error("subscription_sharing_route_not_supported", ""), "route"),
-        (403, error("subscription_sharing_user_not_eligible", ""), "cannot use its plan"),
-        (403, error("chatpass_v2_scope_not_authorized", ""), "grant"),
-        (401, error("subscription_sharing_invalid_user", ""), "refused the login"),
-        (403, r#"{"detail":"not in this region"}"#.into(), "denied access to the ChatGPT plan"),
-        (400, error("unmapped", ""), "rejected the ChatGPT plan request (unmapped)"),
+        (403, r#"{"detail":"not in this region"}"#.into(), None, REFUSED),
+        (400, error("unmapped", ""), Some(UNKNOWN_CODE), REFUSED),
+        // the code names the tool: the turn learns that, not the code
+        (400, error("web_search_fixture", ""), Some(UNKNOWN_CODE), "OpenAI rejected web_search"),
+        (403, error("web_search_fixture", ""), Some(UNKNOWN_CODE), REFUSED),
     ] {
         let url = serve(move |mut s, _| write!(s, "HTTP/1.1 {status} No\r\nx-request-id: req-1\r\ncontent-length: {}\r\n\r\n{body}", body.len()).unwrap());
-        match collect(&url, &AtomicBool::new(false), Duration::from_secs(10)).0 {
-            Err(Error::Status(s, why)) => assert!(s == status && why.contains(said) && !why.contains("req-1"), "{status}: {why}"),
+        let mut told = None;
+        let end = stream(Route::Plan, &url, &[], b"{}", &AtomicBool::new(false), Duration::from_secs(10), |e| {
+            if let Event::Code(code) = e {
+                told = Some(code);
+            }
+        });
+        match end {
+            Err(Error::Status(s, why)) => assert_eq!((s, why.as_str(), told), (status, said, code)),
             other => panic!("{other:?}"),
         }
     }
-    // the limit in the stream, after it started
-    let failed = "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"subscription_sharing_usage_limit_exceeded\",\"message\":\"m\"}}}\n\n";
-    let url = serve(move |s, _| chunked(s, failed, 64));
-    assert!(
-        matches!(collect(&url, &AtomicBool::new(false), Duration::from_secs(10)).0, Err(Error::Failed(why)) if why.contains(crate::harness::openai::USAGE_LIMIT))
-    );
 }
 
 /// The two lists of plan codes stay the same: a code named in a detail
@@ -440,7 +381,7 @@ fn every_known_plan_code_has_its_notice() {
         "chatpass_v2_invalid_authorization_context",
     ] {
         assert_eq!(plan_refusal(code), Some(code));
-        assert!(meaning(code, None).is_some() && plan_notice(code).is_some(), "{code}");
+        assert!(plan_notice(code).is_some(), "{code}");
     }
     for code in ["insufficient_quota", "rate_limit_exceeded", "fixture_unknown"] {
         assert!(plan_refusal(code).is_none() && plan_notice(code).is_none(), "{code}");
@@ -449,7 +390,6 @@ fn every_known_plan_code_has_its_notice() {
 
 #[test]
 fn a_400_for_an_image_names_it_the_input_or_no_part() {
-    let unsupported = |param| meaning("subscription_sharing_unsupported_capability", param).unwrap();
     assert!(unspecified_capability(&unsupported(None)));
     for param in ["tools[2]", "input[0].encrypted_content", "input[3].output[0].image_url"] {
         assert!(!unspecified_capability(&unsupported(Some(param))));
@@ -464,7 +404,7 @@ fn a_400_for_an_image_names_it_the_input_or_no_part() {
 fn an_error_status_comes_back_without_its_body() {
     let url = serve(|mut s, _| s.write_all(b"HTTP/1.1 429 Too Many Requests\r\ncontent-length: 14\r\n\r\n{\"error\":\"rl\"}").unwrap());
     match collect(&url, &AtomicBool::new(false), Duration::from_secs(10)).0 {
-        Err(Error::Status(429, why)) => assert_eq!(why, "OpenAI blocked the ChatGPT plan request"),
+        Err(Error::Status(429, why)) => assert_eq!(why, REFUSED),
         other => panic!("{other:?}"),
     }
     // a request longer than the window, refused at once or in the stream
@@ -563,7 +503,7 @@ fn a_long_error_body_of_one_line_keeps_its_status() {
         write!(s, "HTTP/1.1 500 Internal Server Error\r\ncontent-length: {}\r\n\r\n{body}", body.len()).unwrap();
     });
     match collect(&url, &AtomicBool::new(false), Duration::from_secs(10)).0 {
-        Err(Error::Status(500, why)) => assert_eq!(why, "OpenAI rejected the ChatGPT plan request"),
+        Err(Error::Status(500, why)) => assert_eq!(why, REFUSED),
         other => panic!("{other:?}"),
     }
 }

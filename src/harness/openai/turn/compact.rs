@@ -334,11 +334,13 @@ impl Member<'_> {
                     continue;
                 }
                 // as the turn does: nothing is sent again
-                Err(Error::Status(400, body)) if has_web(self.specs) && responses::for_web(body) => {
-                    let why = format!("HTTP 400: {body}");
-                    return Err(format!("the compaction: web_search refused: {why}. {}", self.web_refused(&why)));
+                Err(e) => {
+                    if let Some(why) = self.refusal.as_ref().filter(|why| has_web(self.specs) && responses::for_web(why)) {
+                        let why = format!("HTTP 400: {why}");
+                        return Err(format!("the compaction: web_search refused: {why}. {}", self.web_refused(&why)));
+                    }
+                    return Err(format!("the compaction: {e}"));
                 }
-                Err(e) => return Err(format!("the compaction: {e}")),
             }
             // an answer that calls a tool is no summary, its text too
             match summary.filter(|s| !called && !s.trim().is_empty()) {

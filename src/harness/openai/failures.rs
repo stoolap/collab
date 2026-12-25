@@ -12,8 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The local log of failed OpenAI API responses: what the
-//! service said, so the person can see why a response did not complete.
+//! The local log of failed OpenAI API responses, so the person can see why
+//! a response did not complete. A code, type or reason is a name of Collab's
+//! own list (responses.rs), else "unrecognized code": the list grows from
+//! OpenAI's documentation and Codex's source, not from this log.
 //! It keeps no key, no Authorization header, no request body and no item
 //! of the conversation. A successful request writes nothing.
 
@@ -137,9 +139,9 @@ mod tests {
         let failure = ApiFailure {
             event: "response.incomplete",
             status: u16::MAX,
-            code: Some(long.clone()),
-            kind: Some(long.clone()),
-            reason: Some(long.clone()),
+            code: Some("chatpass_v2_invalid_authorization_context"),
+            kind: Some("chatpass_v2_invalid_authorization_context"),
+            reason: Some("chatpass_v2_invalid_authorization_context"),
             request_id: Some(long),
             limits: super::super::responses::ApiLimits { requests: limit, tokens: limit, project_tokens: limit },
             retry_after: None,
