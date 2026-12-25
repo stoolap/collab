@@ -64,6 +64,7 @@ pub(crate) mod matches;
 pub(crate) mod member_command;
 mod members;
 pub(crate) mod model_picker;
+mod news;
 pub mod nocommit;
 pub(crate) mod other_endpoints;
 pub(crate) mod preview;
@@ -98,7 +99,7 @@ pub use program_resume::ResumeToken;
 pub(crate) use screen_data::*;
 pub use session::{
     BrowserOptions, Control, FailedMember, FileEvent, FirstCommitMissing, Instance, InstanceScreen, Outcome, Prepared, ProjectStatus, SetupDecision,
-    StatusEvent, TrustReview, WaitKind, Waiting,
+    StatusEvent, TrustReview, UnreadMessage, WaitKind, Waiting,
 };
 use spend::*;
 use startup::*;
@@ -1018,6 +1019,7 @@ pub(crate) struct App {
     pub(crate) gh_refs: std::cell::RefCell<refs::Cache>,
     preview: preview::State,
     recap: recap::State,
+    news: news::News,
     pub(crate) event_workers: EventWorkers,
     /// A desktop project's stop, files and status; none in the CLI.
     project_control: Option<Control>,

@@ -5,7 +5,9 @@ mod instance;
 pub(crate) mod stage;
 pub use decisions::{FirstCommitMissing, SetupDecision, TrustReview};
 pub(super) use instance::StatusFeed;
-pub use instance::{Control, FailedMember, FileEvent, Instance, Outcome, Prepared, ProjectStatus, Screen as InstanceScreen, StatusEvent, WaitKind, Waiting};
+pub use instance::{
+    Control, FailedMember, FileEvent, Instance, Outcome, Prepared, ProjectStatus, Screen as InstanceScreen, StatusEvent, UnreadMessage, WaitKind, Waiting,
+};
 
 pub struct BrowserOptions {
     pub headless: bool,
@@ -429,6 +431,7 @@ fn begin(
         gh_refs: Default::default(),
         preview: Default::default(),
         recap: recap::State::from_env(),
+        news: Default::default(),
         event_workers,
         project_control,
         status_feed: Default::default(),

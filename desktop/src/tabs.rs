@@ -603,10 +603,9 @@ pub(crate) fn reset_marks(page: &Webview) {
     on_main(page, |page| update_marks(page, |marks, _| marks.reset()));
 }
 
-pub(crate) fn remote_notice(page: &Webview) {
-    if page.label().starts_with(ADDRESS) {
-        update_marks(page, Marks::remote);
-    }
+/// The page's group sent a notice that no other mark tells of.
+pub(crate) fn notice(page: &Webview) {
+    update_marks(page, Marks::notify);
 }
 
 pub(crate) fn remote_working(page: &Webview, on: bool) {

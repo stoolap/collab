@@ -447,6 +447,7 @@ impl App {
         self.entries[ix].ask =
             Some(AskReq { request_id, input, suggestions, group_commands, rule: None, mcp: target.is_some(), mcp_warning, server_answer, row, always: false });
         self.asks.push_back(ix);
+        self.arrived(ix);
         self.agents[i].status = Status::Asking;
         self.bell();
     }
@@ -657,6 +658,7 @@ impl App {
                     "See the error in the transcript."
                 };
                 self.surface.unseen_failures.insert(i, (ix, why));
+                self.arrived_unlisted(ix);
             }
         } else {
             self.events.retries.remove(&name);
@@ -776,6 +778,7 @@ impl App {
             let ix = self.entry("collab", self.tern.then_some(i), Kind::Error, format!("@{name} did not start: {why}"), String::new());
             if self.tern && !stopped && !self.agents[i].removed {
                 self.surface.unseen_failures.insert(i, (ix, "The member did not start."));
+                self.arrived_unlisted(ix);
             }
             true
         } else {
@@ -835,6 +838,7 @@ impl App {
             if unexpected {
                 self.entries[ix].topic = "member notice".into();
                 self.surface.unseen_failures.insert(i, (ix, "The member process exited."));
+                self.arrived_unlisted(ix);
             }
         }
     }

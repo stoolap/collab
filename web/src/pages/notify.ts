@@ -4,6 +4,8 @@ import type { ProgramStatus } from "../link/terminal";
 const choiceKey = "collab-web.1 notifications";
 /** The last status this tab saw, so a reconnect, reload or restart does not notify of it again. */
 const seenKey = "collab-web.1 status";
+/** The last event this tab saw, from a collab that numbers them. */
+const eventKey = "collab-web.1 event";
 const loud = new Set(["blocked", "error", "done"]);
 const bodyLimit = 120;
 
@@ -40,8 +42,9 @@ const cut = (text: string) => text.length > bodyLimit ? `${text.slice(0, bodyLim
  * plan, message, failed turn or finished work while the tab is hidden or the window unfocused, once per event.
  */
 export class SystemNotices {
-  #open?: { note: Notification; done: boolean };
+  #open?: { note: Notification; done: boolean; msg: string };
   #last?: ProgramStatus;
+  #event?: string;
   #missed = false;
   #listeners = new Set<() => void>();
 
@@ -64,9 +67,15 @@ export class SystemNotices {
     const last = this.#last;
     this.#last = status;
     // A change to the desktop tab's marks is not a new notice.
-    if (last && ((last.working !== undefined && status.working !== undefined && last.working !== status.working) ||
+    if (last && last.event === status.event && ((last.working !== undefined && status.working !== undefined && last.working !== status.working) ||
       (last.waiting !== undefined && status.waiting !== undefined && last.waiting !== status.waiting)) &&
       last.state === status.state && last.kind === status.kind && last.msg === status.msg && last.quiet === status.quiet) return;
+    const event = status.event === undefined ? undefined : String(status.event);
+    const told = event !== undefined && (event === this.#event || event === read(this.env.session, eventKey));
+    if (event !== undefined) {
+      this.#event = event;
+      if (!told) write(this.env.session, eventKey, event);
+    }
     if (!loud.has(status.state)) {
       // Working or idle: the event is over, and the same text later is a new one. All work finished stays until read.
       write(this.env.session, seenKey, null);
@@ -79,8 +88,15 @@ export class SystemNotices {
       this.#missed = false;
     }
     const key = `${status.state}:${status.kind ?? ""}:${status.msg ?? ""}`;
-    if (read(this.env.session, seenKey) === key) return;
+    const same = read(this.env.session, seenKey) === key;
+    // The number tells a new event with an old text, and an old event whose text is back.
+    if (event === undefined ? same : told && same) return;
     write(this.env.session, seenKey, key);
+    if (told) {
+      // What the notice names still waits when its text begins with the one now.
+      if (this.#open && !this.#open.done && !this.#open.msg.startsWith(status.msg ?? "")) this.close();
+      return;
+    }
     this.close();
     if (status.quiet || !this.#away()) return;
     this.#missed = true;
@@ -96,7 +112,7 @@ export class SystemNotices {
         this.close();
         this.env.returned();
       };
-      this.#open = { note, done: status.state === "done" };
+      this.#open = { note, done: status.state === "done", msg: status.msg ?? "" };
     } catch { /* A browser that refuses a page notification still shows the page. */ }
   }
 

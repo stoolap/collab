@@ -742,6 +742,7 @@ impl App {
                     always: false,
                 });
                 self.asks.push_back(ix);
+                self.arrived(ix);
                 self.agents[i].status = Status::Asking;
                 self.bell();
             }

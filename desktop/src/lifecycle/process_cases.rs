@@ -245,8 +245,30 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
     assert!(second.is_front() && suspended(), "the page without a tab still gets updates");
     fs::write(dir.join("emit"), []).unwrap();
     until(|| Notifications::waiting(&first, 0) > 0);
+    // The member's message to the person gave a notice of its own beside the ask.
+    let told = Notifications::message_notice(app, first.label()).expect("no notice for the message to the person");
     reopen(app, &projects[0].root);
     page_shows(&first, "worker-fresh-after-hide", &format!("document.querySelector('.tsp-surface')?.shadowRoot?.textContent.includes('{MESSAGE}')"));
+    tab_cases::on_main(app, move |app| Notifications::activate(app, told));
+    let opened = r#"document.querySelector('.tsp-surface')?.shadowRoot?.querySelector('[data-id="layer.inbox.foot"]')"#;
+    page_shows(&first, "worker-message-opened", opened);
+    until(|| Notifications::message_notice(app, first.label()).is_none());
+    screenshot(&first, "worker-message-opened", opened);
+    first.eval("document.querySelector('.tsp-surface').shadowRoot.querySelector('[data-id=\"layer.inbox\"] [aria-label^=Close]').click()").unwrap();
+    page_shows(&first, "worker-message-closed", &format!("!({opened})"));
+    // The page tells collab when the person leaves it and when they are back.
+    first
+        .eval(
+            "(() => { const page = TextEncoder.prototype, encode = page.encode; page.encode = function (text) {
+                const said = text?.match(/\"ev\":\"here\",\"here\":(true|false)/);
+                if (said) document.body.dataset.here = said[1];
+                return encode.call(this, text); }; })()",
+        )
+        .unwrap();
+    tabs::raise(&second);
+    page_shows(&first, "worker-told-away", "document.body.dataset.here === 'false'");
+    tabs::raise(&first);
+    page_shows(&first, "worker-told-here", "document.body.dataset.here === 'true'");
     // The page looks as in a browser: no frame around the conversation, and the rail has its own color.
     let filled = format!(
         "{} && (() => {{ const [reader, rail, bar, area] = ['.cb-reader', '.cb-rail', '.cb-member-bar', '.cb-main-area'].map(part => getComputedStyle({shadow}.querySelector(part)));

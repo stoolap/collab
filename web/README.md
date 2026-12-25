@@ -21,9 +21,17 @@ See [fixtures/README.md](fixtures/README.md) to export SDK recordings.
 
 Collab writes its OSC 7501 status to the tab, the same record Tern gets.
 `src/link/terminal.ts` reads it as Tern does. It ignores unknown keys and
-drops a malformed or oversized record without an error. The `quiet=1` field
-is collab's addition for the web and is not part of Tern's protocol. It
-means the person sees the event in Tern, so the tab shows no notification.
+drops a malformed or oversized record without an error. Two fields are
+collab's additions for the web and are not part of Tern's protocol:
+
+- `quiet=1` means the person sees the event in Tern, so the tab shows no
+  notification.
+- `event` is a new number for each ask, plan, message or failed turn. The
+  tab notifies once for each number, also when the text is the same.
+
+`src/pages/here.ts` sends `{"ev":"here","here":true}` while the page is shown
+and has the focus, and `false` when not. Collab counts a message in the open
+conversation as read only while the person is at a page or at Tern.
 
 `src/pages/notify.ts` shows a browser notification for an ask, a plan, a
 message, a failed turn and finished work. It does so only while the tab is

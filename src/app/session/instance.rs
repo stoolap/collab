@@ -31,6 +31,20 @@ pub struct ProjectStatus {
     /// The failures still in My messages, in entry serial order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub failures: Vec<FailedMember>,
+    /// The last message to the person or failed turn that came in this run,
+    /// while it is unread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<UnreadMessage>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct UnreadMessage {
+    /// Its entry's serial, stable within this project instance.
+    pub serial: u64,
+    /// Who and the first line, with the count of the other unread messages.
+    pub text: String,
+    /// A failed turn: `failures` lists it too.
+    pub failed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -80,6 +94,8 @@ pub(in crate::app) struct StatusFeed {
     /// The plans and polls that wait for the person, read again only
     /// after `stale`: none until then.
     kept: Option<Vec<(WaitKind, i64, String, String)>>,
+    /// The message told, and the unread count in its text.
+    message: Option<(UnreadMessage, usize)>,
 }
 
 impl StatusFeed {
@@ -125,6 +141,7 @@ impl ProjectStatus {
         working: impl Iterator<Item = &'a str> + Clone,
         waiting: impl Iterator<Item = (WaitKind, i64, &'b str, &'b str)> + Clone,
         failures: Option<impl Iterator<Item = (u64, &'c str)> + Clone>,
+        message: Option<&UnreadMessage>,
     ) -> bool {
         let mut now = working.clone();
         let mut same = self.name.as_deref() == name && self.working.iter().all(|name| now.next() == Some(name.as_str())) && now.next().is_none();
@@ -137,10 +154,11 @@ impl ProjectStatus {
                 None => self.failures.is_empty(),
                 Some(failures) => self.same_failures(failures.clone()),
             };
-            if unchanged {
+            if unchanged && self.message.as_ref() == message {
                 return false;
             }
         }
+        self.message = message.cloned();
         self.name = name.map(str::to_owned);
         self.working = working.map(str::to_owned).collect();
         self.waiting = waiting.map(|(kind, key, member, text)| Waiting { kind, key, member: member.into(), text: text.into() }).collect();
@@ -243,8 +261,9 @@ impl Control {
         working: impl Iterator<Item = &'a str> + Clone,
         waiting: impl Iterator<Item = (WaitKind, i64, &'b str, &'b str)> + Clone,
         failures: Option<impl Iterator<Item = (u64, &'c str)> + Clone>,
+        message: Option<&UnreadMessage>,
     ) -> bool {
-        self.0.status.lock().unwrap_or_else(PoisonError::into_inner).set(name, working, waiting, failures)
+        self.0.status.lock().unwrap_or_else(PoisonError::into_inner).set(name, working, waiting, failures, message)
     }
 
     /// Tell a changed status and each task that became done. The caller
@@ -273,7 +292,7 @@ impl Control {
             let mut status = self.0.status.lock().unwrap_or_else(PoisonError::into_inner);
             let name = status.name.take();
             let had = std::mem::replace(&mut *status, ProjectStatus { name, ..ProjectStatus::default() });
-            !had.working.is_empty() || !had.waiting.is_empty() || !had.failures.is_empty()
+            had != ProjectStatus::default()
         };
         if changed {
             self.emit(StatusEvent::Changed);
@@ -320,6 +339,16 @@ impl App {
             return;
         };
         let (hub, entries) = (&self.hub, &self.entries);
+        let unread = self.unread.len();
+        match self.local_news() {
+            None => self.status_feed.message = None,
+            Some((_, serial, _)) if self.status_feed.message.as_ref().is_some_and(|(told, n)| (told.serial, *n) == (serial, unread)) => {}
+            Some((ix, serial, failed)) => {
+                let mut text = String::new();
+                self.news_line(ix, unread, &mut text);
+                self.status_feed.message = Some((UnreadMessage { serial, text, failed }, unread));
+            }
+        }
         self.status_feed.prepare_kept(&self.review.formal_plans, entries, hub, &self.opts.human);
         let working = self.agents.iter().filter(|a| crate::runtime::hub::MemberState::is_busy(*a)).map(|a| a.name.as_str());
         let permissions = self.asks.iter().map(|&i| {
@@ -336,7 +365,8 @@ impl App {
         } else {
             Some(self.unseen_failures().map(|(member, entry, _)| (entries[entry].serial, self.agents[member].name.as_str())))
         };
-        let changed = control.set_status(self.opts.name.as_deref(), working, permissions.chain(questions).chain(kept), failures);
+        let message = self.status_feed.message.as_ref().map(|(message, _)| message);
+        let changed = control.set_status(self.opts.name.as_deref(), working, permissions.chain(questions).chain(kept), failures, message);
         let done = |id| match hub.read(|s| s.task(id)) {
             Ok(Some((status, _, title, _))) if status == "done" => Some(title),
             _ => None,

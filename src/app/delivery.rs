@@ -262,16 +262,23 @@ impl App {
             // the user's /assign: its member's part opens as with a claim
             self.receipt(ix, &p);
         }
-        // one in the conversation open in My messages is read as it comes
-        let open = matches!(self.panel, Some((Panel::Inbox, _))) && self.reading.is_some_and(|r| self.thread(r).contains(&ix));
-        if kind == (Kind::Post { to_me: true }) && !open {
+        if kind == (Kind::Post { to_me: true }) {
             self.unread.push(ix);
+            // a local desktop project lists its questions and polls itself
+            if matches!(p.kind.as_str(), "ask" | "poll") {
+                self.arrived(ix);
+            } else {
+                self.arrived_unlisted(ix);
+            }
+            // one in the conversation open in My messages is read as it comes
+            self.read_open();
         }
         if p.author == SYSTEM
             && let Some(plan) = self.plan_waits(&p.body, &p.about)
         {
             self.bell();
             self.unread.push(plan);
+            self.arrived(plan);
         }
         // a task the person reviews, as no member can, is theirs once its
         // reviewer would be woken: its done notice, unread in My messages
@@ -282,6 +289,7 @@ impl App {
         {
             self.bell();
             self.unread.push(done);
+            self.arrived_unlisted(done);
         }
         if kind == Kind::Mine
             && p.kind == "say"
@@ -1537,6 +1545,7 @@ impl App {
                 let ix = self.entry("collab", launch_failed.then_some(i), Kind::Error, format!("could not reach @{name}: {e}"), String::new());
                 if launch_failed {
                     self.surface.unseen_failures.insert(i, (ix, "The member did not start."));
+                    self.arrived_unlisted(ix);
                 }
             }
         }

@@ -30,6 +30,7 @@ use tern_sdk::wire::ScrollBy;
 
 use super::{App, Input, Msg, RevealAt, ScreenState, Session, SurfaceOptions, View, frames};
 use crate::app::close_screen::{Problem, stopping};
+use crate::app::news::Seen;
 
 mod start;
 pub(in crate::app) use start::StartDialog;
@@ -347,6 +348,18 @@ fn status_tail(quiet: bool) -> &'static str {
     if quiet { ":quiet=1\x1b\\" } else { "\x1b\\" }
 }
 
+/// Where the person is: at the page that has the focus, at Tern while it
+/// shows the pane and had their last input, or at neither.
+pub(super) fn seen(web: Option<&Browser>, tern_shown: bool, tern_pressed_at: Option<Instant>) -> Seen {
+    if web.is_some_and(Browser::here) {
+        Seen::Here
+    } else if web.map_or(tern_shown, |web| web.quiet(tern_shown, tern_pressed_at)) {
+        Seen::Tern
+    } else {
+        Seen::Away
+    }
+}
+
 impl Drop for Drive {
     fn drop(&mut self) {
         self.control.ended.store(true, Ordering::Release);
@@ -528,10 +541,14 @@ pub(super) struct Browser {
     reveal: Option<u64>,
     /// The shared part of the tab's last OSC 7501 status: empty for a new tab.
     status: String,
-    /// The Web-only part: working, quiet, and the person's wait count.
-    status_flags: (bool, bool, usize),
+    /// The Web-only part: working, quiet, the person's wait count and the
+    /// last event told.
+    status_flags: (bool, bool, usize, u64),
     /// When the person last pressed or typed in this tab.
     pressed_at: Option<Instant>,
+    /// Whether the page is shown and has the focus. None until it says so:
+    /// a page from before this field never does.
+    here: Option<bool>,
 }
 
 impl Browser {
@@ -556,8 +573,9 @@ impl Browser {
             caret: None,
             reveal: None,
             status: String::new(),
-            status_flags: (false, false, 0),
+            status_flags: (false, false, 0, 0),
             pressed_at: None,
+            here: None,
         }
     }
 
@@ -576,14 +594,16 @@ impl Browser {
         let waiting = app.person_wait_count().min(99);
         // A custom title has no size limit. Omit it if it would make the
         // Web decoder drop this record. Leave the Tern record alone.
-        let (head, message) = if body.len() + ":working=1:waiting=99:quiet=1".len() > 2048
+        let (head, message) = if body.len() + ":event=1234567890123:working=1:waiting=99:quiet=1".len() > 2048
             && let Some((head, title)) = body.split_once(":title=")
         {
             (head, title.find(":msg=").map_or("", |at| &title[at..]))
         } else {
             (body, "")
         };
-        let flags = (working, quiet, waiting);
+        // the page notifies once for each event, whatever the text says later
+        let event = app.news.event;
+        let flags = (working, quiet, waiting, event);
         if self.status_flags == flags && self.status.strip_prefix(head) == Some(message) {
             return;
         }
@@ -591,7 +611,8 @@ impl Browser {
         self.status.clear();
         self.status.push_str(head);
         self.status.push_str(message);
-        worker.send(Command::Raw(format!("{}:working={}:waiting={waiting}{}", self.status, u8::from(working), status_tail(quiet))));
+        let event = if event == 0 { String::new() } else { format!(":event={event}") };
+        worker.send(Command::Raw(format!("{}{event}:working={}:waiting={waiting}{}", self.status, u8::from(working), status_tail(quiet))));
     }
 
     /// Sends a one-time record (all work finished) to a connected tab,
@@ -612,6 +633,11 @@ impl Browser {
 
     pub(super) fn visible(&self) -> bool {
         self.visible && self.worker.as_ref().is_some_and(|worker| worker.current(&self.inbox) && !worker.ended())
+    }
+
+    /// The person is at the page. An older page says only whether it is shown.
+    fn here(&self) -> bool {
+        self.connected() && self.here.unwrap_or(self.visible)
     }
 
     pub(super) fn wants_ticks(&self) -> bool {
@@ -659,6 +685,7 @@ impl Browser {
             self.caret = app.window_field().or_else(|| Some(app.editor_focus()));
             self.reveal = None;
             self.status.clear();
+            self.here = None;
         }
         let Some(worker) = &self.worker else { return false };
         let mut changed = false;
@@ -684,6 +711,12 @@ impl Browser {
                 Ok(Notice::Input { input, cols, cell_width, acked }) => {
                     if !worker.current(&self.inbox) {
                         break;
+                    }
+                    if let Input::Event(super::Event::Unknown(raw)) = &*input
+                        && raw.get("ev").and_then(serde_json::Value::as_str) == Some("here")
+                    {
+                        self.here = raw.get("here").and_then(serde_json::Value::as_bool);
+                        continue;
                     }
                     if let Some(new) = app.surface.typed.take(&input) {
                         self.dirty |= new;

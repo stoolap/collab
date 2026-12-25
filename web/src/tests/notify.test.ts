@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import type { ProgramStatus } from "../link/terminal";
+import { Presence } from "../pages/here";
 import { SystemNotices, texts } from "../pages/notify";
 import { notifySwitch } from "../pages/notify-switch";
 
@@ -83,6 +84,81 @@ test("the same event after a reconnect, reload or restart notifies once; after i
   reloaded.status(idle);
   reloaded.status(message);
   expect(shown).toHaveLength(2);
+});
+
+test("each event notifies once: a new one with an old text does, an old one whose text is back does not", () => {
+  const { notices, shown, env } = fixture();
+  const first = { ...message, event: 1000 };
+  notices.status(first);
+  notices.status({ ...message, event: 1001 });
+  expect(shown.map(note => note.closed)).toEqual([true, false]);
+  // what waited before is back, and the count of the others changed
+  notices.status({ ...ask, event: 1002 });
+  notices.status({ ...ask, msg: `${message.msg} · ${ask.msg}`, event: 1003 });
+  expect(shown).toHaveLength(4);
+  notices.status({ ...ask, event: 1003 });
+  expect(shown).toHaveLength(4);
+  expect(shown[3].closed).toBe(true); // it named the message, which was read
+  notices.status({ ...failed, event: 1004 });
+  notices.status({ ...message, event: 1005 });
+  notices.status({ ...failed, event: 1005 });
+  expect(shown).toHaveLength(6);
+  // a reload, and a restart of collab that tells what still waits
+  const reloaded = new SystemNotices(env);
+  reloaded.status({ ...failed, event: 1005 });
+  expect(shown).toHaveLength(6);
+  reloaded.status({ ...failed, event: 1006 });
+  expect(shown).toHaveLength(7);
+});
+
+test("an event's notice stays while its message waits, and the marks beside it change", () => {
+  const { notices, shown } = fixture();
+  notices.status({ ...ask, msg: `${message.msg} · ${ask.msg}`, event: 5, waiting: 1, working: true });
+  notices.status({ ...ask, msg: `${message.msg} · ${ask.msg}`, event: 5, waiting: 1, working: false });
+  notices.status({ ...message, event: 5, waiting: 0, working: false }); // the ask was answered
+  expect(shown.map(note => note.closed)).toEqual([false]);
+  notices.status({ ...message, event: 6, waiting: 1, working: false });
+  expect(shown.map(note => note.closed)).toEqual([true, false]);
+  notices.status({ ...idle, event: 6 });
+  expect(shown[1].closed).toBe(true);
+  expect(shown).toHaveLength(2);
+});
+
+test("an event at the page or while the person works in Tern is not told later", () => {
+  const { notices, shown, page } = fixture();
+  page.hidden = false;
+  page.focused = true;
+  notices.status({ ...message, event: 1 });
+  page.focused = false;
+  notices.status({ ...message, msg: `${message.msg} (+1 more)`, event: 1 });
+  notices.status({ ...message, event: 2, quiet: true });
+  notices.status({ ...message, event: 2 });
+  expect(shown).toHaveLength(0);
+});
+
+test("the page tells whether it is shown and has the focus, once for each change and connection", () => {
+  const page = { hidden: false, focused: true, hasFocus: () => page.focused };
+  const sent: boolean[] = [];
+  const presence = new Presence(page, here => sent.push(here));
+  presence.tell();
+  expect(sent).toEqual([]); // the program does not listen yet
+  presence.ready();
+  presence.ready();
+  page.focused = false;
+  presence.tell();
+  page.hidden = true;
+  presence.tell();
+  page.focused = true;
+  presence.tell();
+  expect(sent).toEqual([true, false]);
+  page.hidden = false;
+  presence.tell();
+  expect(sent).toEqual([true, false, true]);
+  presence.reset();
+  presence.tell();
+  expect(sent).toHaveLength(3);
+  presence.ready();
+  expect(sent).toEqual([true, false, true, true]);
 });
 
 test("a quiet record is seen in Tern: no notice, the open one closes, and it is not told again", () => {

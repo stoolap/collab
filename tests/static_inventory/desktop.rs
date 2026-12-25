@@ -7,6 +7,7 @@ const ALLOWED: &[(&str, &str)] = &[
     ("app::Outcome", "exit code of a group that asks to start again"),
     ("app::ProjectStatus", "project status record"),
     ("app::StatusEvent", "project status and task records"),
+    ("app::UnreadMessage", "notification of a message or a failed turn"),
     ("app::WaitKind", "notification category"),
     ("app::Waiting", "notification contents"),
     ("harness::sign_in", "return of a remote group's sign-in"),

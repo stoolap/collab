@@ -570,49 +570,44 @@ impl App {
 
     /// Writes the OSC 7501 program status report to `out`: blocked on a
     /// permission ask or plan, a turn failure, then a message for the person,
-    /// working while a member works, else idle. The message is base64.
+    /// working while a member works, else idle. What came last leads the
+    /// text of the one that holds the status. The message is base64.
     pub(crate) fn program_status(&mut self, out: &mut String, msg: &mut StatusMsg) {
         use std::fmt::Write as _;
-        let kept = msg.unread.take();
-        // its conversation left, however: Tern's wait is over for good
-        let holding = self.holding();
-        if holding.is_none() {
-            self.surface.held = None;
-        }
-        let state = if let Some(&i) = self.asks.front() {
-            let e = &self.entries[i];
-            msg.text.clear();
-            let _ = write!(msg.text, "@{} asks: {}", e.who, e.text.lines().next().unwrap_or(""));
-            "blocked:kind=permission"
-        } else if let Some(p) = (0..self.entries.len()).rev().find(|&p| self.plan_waiting(p)) {
-            // an approval, as a member's ask is, not one more message
-            let e = &self.entries[p];
-            msg.text.clear();
-            let _ = write!(msg.text, "@{}'s plan #{} waits for your approval", e.who, e.post);
-            "blocked:kind=permission"
-        } else if let Some((i, _, why)) = self.unseen_failures().max_by_key(|&(_, entry, _)| entry) {
-            msg.text.clear();
-            let _ = write!(msg.text, "@{}'s turn failed: {why}", self.agents[i].name);
-            "error"
-        } else if let Some(&i) = self.unread.iter().max() {
-            // the newest message, written again only when the unread change
-            let key = (i, self.entries[i].post, self.unread.len());
-            if kept != Some(key) {
-                msg.text.clear();
-                unread_line(&self.entries[i], key.2, &mut msg.text);
+        let kept = msg.line.take();
+        msg.question = None;
+        let held = self.held_message();
+        // read, but still open where Tern brought it: the same wait
+        let message = self.unread.iter().copied().max().max(held);
+        let failure = || self.unseen_failures().map(|(_, entry, _)| entry).max();
+        let base = self.asks.front().copied().or_else(|| (0..self.entries.len()).rev().find(|&p| self.plan_waiting(p)));
+        let (base, mut state) = match base.or_else(failure) {
+            Some(ix) => (Some(ix), if base.is_some() { "blocked:kind=permission" } else { "error" }),
+            None => (message, "blocked:kind=question"),
+        };
+        let lead = self.leading(base, held);
+        let state = if let Some(ix) = base {
+            let lead_is_message = lead.is_some_and(|lead| Some(lead) == held || self.unread.contains(&lead) && !self.plan_waiting(lead));
+            // a failed turn does not hide the message that came after it
+            if state == "error" && lead_is_message {
+                state = "blocked:kind=question";
             }
-            msg.unread = Some(key);
-            "blocked:kind=question"
-        } else if let Some(r) = holding {
-            // read, but still open where Tern brought it: the same wait,
-            // the same text, so no second notification; after an
-            // ask or a failure took the text, its line again
-            if kept.is_none() {
-                msg.text.clear();
-                unread_line(&self.entries[r], 1, &mut msg.text);
+            if state == "blocked:kind=question" {
+                msg.question = lead.or(base);
             }
-            msg.unread = kept.or(Some((r, self.entries[r].post, 1)));
-            "blocked:kind=question"
+            let unread = self.unread.len() + usize::from(held.is_some_and(|h| message == Some(h) && !self.unread.contains(&h)));
+            // written again only when what waits changes
+            let line = (state, self.entries[ix].serial, lead.map(|lead| self.entries[lead].serial), unread);
+            if kept != Some(line) {
+                msg.text.clear();
+                if let Some(lead) = lead {
+                    self.news_line(lead, unread, &mut msg.text);
+                    msg.text.push_str(" · ");
+                }
+                self.news_line(ix, unread, &mut msg.text);
+            }
+            msg.line = Some(line);
+            state
         } else if self.agents.iter().any(|a| a.since.is_some()) {
             msg.text.clear();
             for a in self.agents.iter().filter(|a| a.since.is_some()) {
@@ -646,18 +641,20 @@ impl App {
     }
 }
 
-/// The message of tern's status, kept between loops: `unread` names the
-/// unread messages `text` tells of (the newest's entry and post, and how
-/// many), none when it tells of something else.
+/// The message of tern's status, kept between loops: `line` names what
+/// `text` tells of (the state, the entry that holds it, the one that leads
+/// the text and how many messages wait), none when nothing waits.
 #[derive(Default)]
 pub(crate) struct StatusMsg {
     pub(crate) text: String,
-    unread: Option<(usize, i64, usize)>,
+    line: Option<(&'static str, u64, Option<u64>, usize)>,
+    question: Option<usize>,
 }
 
 impl StatusMsg {
+    /// The message that a question state tells of.
     pub(super) fn question_entry(&self) -> Option<usize> {
-        self.unread.map(|(i, _, _)| i)
+        self.question
     }
 }
 
@@ -665,7 +662,7 @@ impl StatusMsg {
 /// notification says it: `@lark: its first line (+2 more)`. The line is
 /// the first that says something, as plain text: no names or re://N
 /// before it, no table row or code, no ** or ` marks, cut at 120 characters.
-fn unread_line(e: &Entry, n: usize, out: &mut String) {
+pub(super) fn unread_line(e: &Entry, n: usize, out: &mut String) {
     use std::fmt::Write as _;
     const SHOWN: usize = 120;
     // a reply's head goes before the fence scan: a table or fence may follow it on its line

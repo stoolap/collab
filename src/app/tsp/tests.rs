@@ -15,6 +15,7 @@ mod inbox;
 mod jobs;
 mod member_filter;
 mod members;
+mod news;
 mod personal_shell;
 mod plans;
 mod receipts;

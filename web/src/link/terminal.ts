@@ -1,8 +1,11 @@
 import type { RecordedMessage } from "./recording";
 
 type Message = Omit<RecordedMessage, "t">;
-/** A program's OSC 7501 status, as Tern reads it: `state` such as `blocked`, its `kind`, and the base64 `title` and `msg` decoded. */
-export type ProgramStatus = { state: string; kind?: string; title?: string; msg?: string; quiet: boolean; working?: boolean; waiting?: number };
+/**
+ * A program's OSC 7501 status, as Tern reads it: `state` such as `blocked`, its `kind`, and the base64 `title` and `msg` decoded.
+ * `event` is another number for each thing that came for the person.
+ */
+export type ProgramStatus = { state: string; kind?: string; title?: string; msg?: string; quiet: boolean; working?: boolean; waiting?: number; event?: number };
 type Events = { message(message: Message): void; clipboard(text: string): void; error(message: string): void; status?(status: ProgramStatus): void };
 type Chunks = { verb: string; id: string; params: Record<string, string>; parts: Uint8Array[]; length: number };
 
@@ -134,6 +137,7 @@ export class TerminalWire {
       status = { state: fields.state, kind: fields.kind, title: text(fields.title), msg: text(fields.msg), quiet: fields.quiet === "1" };
       if (fields.working === "0" || fields.working === "1") status.working = fields.working === "1";
       if (/^(?:0|[1-9][0-9]?)$/.test(fields.waiting)) status.waiting = Number(fields.waiting);
+      if (/^[1-9][0-9]{0,14}$/.test(fields.event)) status.event = Number(fields.event);
     } catch { return; }
     if (status.state) this.events.status(status);
   }

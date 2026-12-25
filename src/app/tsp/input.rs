@@ -1146,6 +1146,7 @@ impl App {
                 }
                 group_visible = shown;
             }
+            self.seen_at(web_screen::seen(web.as_ref(), tern.is_some() && visible, tern_pressed_at));
             let was_signing_in = self.secret_window();
             self.poll_sign_in();
             self.poll_askpass();
@@ -1292,10 +1293,11 @@ impl App {
             // A question's hidden frame goes out before its notice can
             // bring the pane to the middle.
             if let Some((s, _)) = &mut tern
-                && status != reported
+                && let Some(record) = self.tern_status(&status, &reported)
             {
                 super::frames::notice(&status);
-                let _ = s.write_raw(status.as_bytes());
+                let _ = s.write_raw(record.as_bytes());
+                drop(record);
                 std::mem::swap(&mut status, &mut reported);
             }
             if let Some(web) = &mut web
@@ -1431,6 +1433,7 @@ impl App {
                 watch.resumed(resumed);
                 stop_return_until = (!ignore_stop).then_some(resumed + STOP_RETURN_GRACE);
             }
+            self.seen_at(web_screen::seen(web.as_ref(), tern.is_some() && visible, tern_pressed_at));
             while let Ok(ev) = events.try_recv() {
                 drawn |= self.handle_drawn(ev);
             }
@@ -1518,7 +1521,8 @@ impl App {
         match input {
             // the tab's system notice clicked (collab's page, not Tern)
             Input::Event(Event::Unknown(raw)) if raw.get("ev").and_then(serde_json::Value::as_str) == Some("returned") => {
-                effect = self.return_to_status(raw.get("covered").and_then(serde_json::Value::as_bool).unwrap_or(false));
+                let entry = raw.get("entry").and_then(serde_json::Value::as_u64);
+                effect = self.return_to_status(raw.get("covered").and_then(serde_json::Value::as_bool).unwrap_or(false), entry);
             }
             Input::Event(event) => self.terminal_event(event, surface, visible),
             Input::Key(k) if self.close_screen.confirming => {

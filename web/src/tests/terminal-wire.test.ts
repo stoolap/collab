@@ -69,6 +69,8 @@ test("a program's OSC 7501 status is read as Tern reads it and a bad one is drop
     "\x1b]7501;state=idle:working=1:waiting=0\x1b\\",
     "\x1b]7501;state=blocked:working=0:waiting=99\x1b\\",
     "\x1b]7501;state=working:working=true:waiting=100\x1b\\",
+    "\x1b]7501;state=blocked:event=1798300000123:working=0:waiting=1\x1b\\",
+    "\x1b]7501;state=blocked:event=-1\x1b\\",
     apc("x", '{"id":"s1"}'),
   ].join(""));
   for (let i = 0; i < stream.length; i += 5) decoder.feed(stream.subarray(i, i + 5));
@@ -79,6 +81,8 @@ test("a program's OSC 7501 status is read as Tern reads it and a bad one is drop
     { state: "idle", kind: undefined, title: undefined, msg: undefined, quiet: false, working: true, waiting: 0 },
     { state: "blocked", kind: undefined, title: undefined, msg: undefined, quiet: false, working: false, waiting: 99 },
     { state: "working", kind: undefined, title: undefined, msg: undefined, quiet: false },
+    { state: "blocked", kind: undefined, title: undefined, msg: undefined, quiet: false, working: false, waiting: 1, event: 1798300000123 },
+    { state: "blocked", kind: undefined, title: undefined, msg: undefined, quiet: false },
   ]);
   expect(errors).toEqual([]);
   expect(messages).toEqual([{ dir: "out", verb: "x", body: { id: "s1" } }]);

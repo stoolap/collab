@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
 
-use collab::app::{StatusEvent, WaitKind, Waiting};
+use collab::app::{StatusEvent, UnreadMessage, WaitKind, Waiting};
 use tauri::{AppHandle, Manager, Url, Webview};
 
 use crate::projects::{ADDRESS, Projects};
@@ -84,16 +84,39 @@ impl Notifications {
             return;
         }
         let state = app.state::<Self>();
-        #[cfg(windows)]
-        let focused = state.windows.session().is_none() || tabs::in_front(window);
-        #[cfg(not(windows))]
-        let focused = tabs::in_front(window);
+        let focused = state.at_page(window);
         let changes = state.notices.lock().unwrap_or_else(PoisonError::into_inner).change(window.label(), generation, name, focused, event, waiting);
         // Only this project's wait count can change the badge in this update.
         if changes.badge.is_some() {
             transport::recent_changed(app);
         }
         state.apply(app, changes);
+    }
+
+    /// The last unread message to the person, or failed turn, of a project
+    /// that `change` told of. It counts nothing on the badge.
+    pub fn message(window: &Webview, generation: u64, name: &str, message: Option<&UnreadMessage>) {
+        let app = window.app_handle();
+        if app.state::<Projects>().quitting() {
+            return;
+        }
+        let state = app.state::<Self>();
+        let focused = state.at_page(window);
+        let changes = state.notices.lock().unwrap_or_else(PoisonError::into_inner).message(window.label(), generation, name, focused, message);
+        // The tab names a failed turn's member itself.
+        if !changes.show.is_empty() && message.is_some_and(|message| !message.failed) {
+            tabs::notice(window);
+        }
+        state.apply(app, changes);
+    }
+
+    /// Whether the person needs no notice of this page.
+    fn at_page(&self, window: &Webview) -> bool {
+        #[cfg(windows)]
+        if self.windows.session().is_none() {
+            return true;
+        }
+        tabs::in_front(window)
     }
 
     /// A request of the page in the address window `label`, which shows the group at `site`.
@@ -116,7 +139,7 @@ impl Notifications {
                 let changes = state.notices.lock().unwrap_or_else(PoisonError::into_inner).page(label, site, focused, Instant::now(), request);
                 shown = !changes.show.is_empty();
                 if shown {
-                    tabs::remote_notice(&window);
+                    tabs::notice(&window);
                 }
                 state.apply(app, changes);
             }
@@ -269,10 +292,13 @@ impl Notifications {
             return;
         }
         let Some(window) = Self::window(app, id) else { return };
+        let message = app.state::<Self>().notices.lock().unwrap_or_else(PoisonError::into_inner).message_of(id);
         tabs::raise(&window);
+        // Never put text of the page or of the notice in this script.
         if window.label().starts_with(ADDRESS) {
-            // Never put text of the page or of the notice in this script.
             let _ = window.eval("window.__collabNoticeClick?.()");
+        } else if let Some(serial) = message {
+            let _ = window.eval(format!("window.__collabNoticeClick?.({serial})"));
         }
     }
 
@@ -280,6 +306,12 @@ impl Notifications {
     #[cfg(all(test, target_os = "linux"))]
     pub fn notice_of(app: &AppHandle, label: &str) -> Option<u64> {
         app.state::<Self>().notices.lock().unwrap_or_else(PoisonError::into_inner).projects.get(label).and_then(|project| project.notifications().next())
+    }
+
+    /// The open notice of the last message in the project `label`.
+    #[cfg(all(test, target_os = "linux"))]
+    pub fn message_notice(app: &AppHandle, label: &str) -> Option<u64> {
+        app.state::<Self>().notices.lock().unwrap_or_else(PoisonError::into_inner).projects.get(label)?.message?.1
     }
 
     /// The open notice of the address window `label`.
@@ -329,13 +361,15 @@ pub(super) struct Notices {
 struct Project {
     generation: u64,
     waiting: Vec<((WaitKind, i64), Option<u64>)>,
+    /// The serial of the last unread message, and its notice.
+    message: Option<(u64, Option<u64>)>,
     tasks: HashSet<i64>,
     finished: Vec<u64>,
 }
 
 impl Project {
     fn notifications(&self) -> impl Iterator<Item = u64> + '_ {
-        self.waiting.iter().filter_map(|(_, id)| *id).chain(self.finished.iter().copied())
+        self.waiting.iter().filter_map(|(_, id)| *id).chain(self.message.and_then(|(_, id)| id)).chain(self.finished.iter().copied())
     }
 }
 
@@ -405,8 +439,13 @@ impl Notices {
         if self.projects.get(label).is_some_and(|p| p.generation != generation) {
             self.remove(label, &mut changes);
         }
-        let project =
-            self.projects.entry(label.to_owned()).or_insert_with(|| Project { generation, waiting: Vec::new(), tasks: HashSet::new(), finished: Vec::new() });
+        let project = self.projects.entry(label.to_owned()).or_insert_with(|| Project {
+            generation,
+            waiting: Vec::new(),
+            message: None,
+            tasks: HashSet::new(),
+            finished: Vec::new(),
+        });
         let mut show = |text: String| {
             if focused {
                 return None;
@@ -445,6 +484,25 @@ impl Notices {
         }
         let after = self.total();
         changes.badge = (before != after).then_some(after);
+        changes
+    }
+
+    /// One notice for each message; a new one takes the place of the last.
+    fn message(&mut self, label: &str, generation: u64, name: &str, focused: bool, message: Option<&UnreadMessage>) -> Changes {
+        let mut changes = Changes::default();
+        let Some(project) = self.projects.get_mut(label).filter(|project| project.generation == generation) else { return changes };
+        if project.message.map(|(serial, _)| serial) == message.map(|message| message.serial) {
+            return changes;
+        }
+        changes.close.extend(project.message.take().and_then(|(_, id)| id));
+        if let Some(message) = message {
+            let id = (!focused).then(|| {
+                self.next += 1;
+                changes.show.push(Notice { id: self.next, project: name.to_owned(), text: message.text.clone() });
+                self.next
+            });
+            project.message = Some((message.serial, id));
+        }
         changes
     }
 
@@ -489,6 +547,11 @@ impl Notices {
         self.projects.iter().find_map(|(label, project)| project.notifications().any(|notice| notice == id).then_some((label.as_str(), project.generation)))
     }
 
+    /// The serial of the message or failed turn that the notice `id` names.
+    fn message_of(&self, id: u64) -> Option<u64> {
+        self.projects.values().filter_map(|project| project.message).find_map(|(serial, notice)| (notice == Some(id)).then_some(serial))
+    }
+
     pub fn retire(&mut self, label: &str) -> Changes {
         let before = self.total();
         let mut changes = Changes::default();
@@ -500,7 +563,7 @@ impl Notices {
 
     fn clear(&mut self) -> Changes {
         let badge = (self.total() != 0).then_some(0);
-        let close = self.projects.drain().flat_map(|(_, project)| project.waiting.into_iter().filter_map(|(_, id)| id).chain(project.finished));
+        let close = self.projects.drain().flat_map(|(_, project)| project.notifications().collect::<Vec<_>>());
         let close = close.chain(self.pages.drain().filter_map(|(_, page)| page.open));
         #[cfg(any(test, not(target_os = "linux")))]
         let close = close.chain(self.update.take());

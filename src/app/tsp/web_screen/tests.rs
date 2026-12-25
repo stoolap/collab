@@ -3,6 +3,7 @@ use crate::app::{Ev, Panel, tests::core_app as app, tsp::EDITOR};
 use serde_json::{Value, json};
 
 mod command_use;
+mod mentions;
 mod poll;
 mod queued;
 mod rail;
@@ -2372,7 +2373,10 @@ fn the_tab_keeps_quiet_only_while_the_person_works_in_tern() {
             tx.send(post_to_person(8, "Is the plan ready?")).unwrap();
             let quiet = web.until(|s| s.starts_with(QUESTION));
             assert!(quiet.ends_with(":working=0:waiting=0:quiet=1\x1b\\"), "{quiet:?}");
-            assert_eq!(tern.until(|s| s.starts_with(QUESTION)), quiet.replace(":working=0:waiting=0:quiet=1", ""));
+            // the event's number is the page's only
+            let (shared, event) = quiet.strip_suffix(":working=0:waiting=0:quiet=1\x1b\\").unwrap().rsplit_once(":event=").unwrap();
+            assert!(event.parse::<u64>().unwrap() > 0);
+            assert_eq!(tern.until(|s| s.starts_with(QUESTION)), format!("{shared}\x1b\\"));
             web.event(json!({"ev":"action","sf":"s1","id":"dock.line.bar.extras.spend","act":"click"}));
             assert_eq!(web.until(|s| s.starts_with(QUESTION)), quiet.replace(":quiet=1", ""));
             tern.send("/quit");

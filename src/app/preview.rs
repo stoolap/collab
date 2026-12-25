@@ -158,6 +158,7 @@ impl App {
             gh_refs: Default::default(),
             preview: State { quiet: true, _root: Some(dir) },
             recap: Default::default(),
+            news: Default::default(),
             event_workers: Default::default(),
             project_control: None,
             status_feed: Default::default(),

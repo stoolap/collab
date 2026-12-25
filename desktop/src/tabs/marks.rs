@@ -74,7 +74,7 @@ impl Marks {
         arrival
     }
 
-    pub fn remote(&mut self, back: bool) -> bool {
+    pub fn notify(&mut self, back: bool) -> bool {
         let arrival = back && !self.lost && !std::mem::replace(&mut self.notice, true);
         if arrival {
             self.arrive();
@@ -200,17 +200,17 @@ mod tests {
     #[test]
     fn remote_notice_is_unread_once_and_lost_wins() {
         let mut marks = Marks::default();
-        marks.remote(false);
+        marks.notify(false);
         assert_eq!((marks.dot(), marks.arrival), (None, 0));
-        marks.remote(true);
-        marks.remote(true);
+        marks.notify(true);
+        marks.notify(true);
         assert_eq!((marks.dot(), marks.arrival), (Some(Dot::Notice), 1));
         marks.open();
         assert_eq!(marks.dot(), None);
-        marks.remote(true);
+        marks.notify(true);
         assert_eq!((marks.dot(), marks.arrival), (Some(Dot::Notice), 2));
         marks.disconnect();
-        marks.remote(true);
+        marks.notify(true);
         marks.open();
         assert_eq!((marks.dot(), marks.arrival), (Some(Dot::Lost), 2));
     }
@@ -236,7 +236,7 @@ mod tests {
         marks.local(false, false, &[], &[fail]);
         assert!(!marks.remote_working(true));
         assert_eq!(marks.dot(), Some(Dot::Failed));
-        assert!(marks.remote(true));
+        assert!(marks.notify(true));
         assert!(!marks.remote_working(false));
         assert!(!marks.remote_working(true));
         assert_eq!(marks.dot(), Some(Dot::Notice));
@@ -252,7 +252,7 @@ mod tests {
         assert!(marks.remote_waiting(true));
         assert_eq!((marks.dot(), marks.arrival), (Some(Dot::Waiting), 0));
         assert!(!marks.remote_waiting(true));
-        assert!(marks.remote(true));
+        assert!(marks.notify(true));
         assert_eq!((marks.dot(), marks.arrival), (Some(Dot::Notice), 1));
         marks.open();
         assert_eq!(marks.dot(), Some(Dot::Waiting));

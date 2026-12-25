@@ -197,6 +197,17 @@ esac
 printf '%s\n' "$$" >> "$COLLAB_DESKTOP_TEST_DIR/starts"
 printf '%s\n' '{"type":"system","subtype":"init","session_id":"fixture-alice","permissionMode":"auto"}'
 while [ ! -e "$COLLAB_DESKTOP_TEST_DIR/emit" ]; do sleep .05; done
+# A message to the person, through collab's own server as Claude Code starts it.
+cli=${2#*'"command":"'} cli=${cli%%'"'*}
+args=${2#*'"args":['} args=${args%%']'*}
+name=${args#*'"--as","'} name=${name%%'"'*} root=${args##*',"'} root=${root%'"'}
+{
+  printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"fixture","version":"1"}}}'
+  printf '%s\n' '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+  printf '%s\n' '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"read","arguments":{}}}'
+  printf '%s\n' '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"post","arguments":{"kind":"answer","body":"@robin The fixture report is ready."}}}'
+  sleep 2
+} | "$cli" mcp --as "$name" --managed "$root" > "$COLLAB_DESKTOP_TEST_DIR/posted-$$" 2>&1
 printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"member wrote while hidden"}]}}'
 printf '%s\n' '{"type":"control_request","request_id":"desktop-permission","request":{"subtype":"can_use_tool","tool_name":"Edit","input":{"file_path":"notes.txt","old_string":"before","new_string":"after"},"decision_reason":"collab asks the person: desktop fixture","decision_reason_type":"hook","tool_use_id":"desktop-edit"}}'
 exec sleep 60

@@ -189,10 +189,11 @@ impl TerminalApp {
                     reported.clear();
                 }
                 self.program_status(&mut status, &mut scratch);
-                if status != reported {
+                if let Some(record) = self.tern_status(&status, &reported) {
                     let mut out = io::stdout();
-                    let _ = out.write_all(status.as_bytes());
+                    let _ = out.write_all(record.as_bytes());
                     let _ = out.flush();
+                    drop(record);
                     std::mem::swap(&mut status, &mut reported);
                 }
             }

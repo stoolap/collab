@@ -2,7 +2,7 @@
 //! The projects have no process here: the case ends them itself.
 
 use crate::notices::Notifications;
-use collab::app::{FailedMember, StatusEvent, WaitKind, Waiting};
+use collab::app::{FailedMember, StatusEvent, UnreadMessage, WaitKind, Waiting};
 
 use super::address_cases::{addresses, enter, opened, page, run, site};
 use super::start_button_cases::point;
@@ -457,6 +457,57 @@ fn the_row_plays_each_visible_arrival_once() {
                 screenshot(&webview, &format!("still-working-{theme}"), &format!("getComputedStyle(document.documentElement).colorScheme === '{theme}'"));
             }
             app.state::<Projects>().release(&build);
+        }
+        app.exit(0);
+    });
+}
+
+/// A message to the person in a project behind another tab: a notice, the
+/// tab's mark and no badge. Its click opens the project and names the message.
+#[test]
+fn a_message_in_a_local_project_gives_a_notice_that_opens_it() {
+    run("lifecycle::tests::tab_cases::a_message_in_a_local_project_gives_a_notice_that_opens_it", 0, |app, start| {
+        page_shows(start, "message-start", "!document.getElementById('project-empty').hidden");
+        let (build, life) = project(app, "Build");
+        let (review, _) = project(app, "Review");
+        row_shows(app, "message-ready", "NAMES === 'Projects|Build|Review' && FRONT === 'Review'");
+        build.eval("window.__collabNoticeClick = (...named) => { document.title = `named ${named}`; }").unwrap();
+        let message = |serial| UnreadMessage { serial, text: "@ada: Is the report ready?".into(), failed: false };
+        life.worker_notice(&build, 0, StatusEvent::Changed, ProjectStatus { message: Some(message(41)), ..ProjectStatus::default() });
+        let marked = format!("{}.dataset.dot === 'notice'", tab("Build", ".tab-dot"));
+        row_shows(app, "message-mark", &marked);
+        screenshot(&row(app), "message-mark", &marked);
+        let label = build.label().to_owned();
+        let id = on_main(app, move |app| Notifications::notice_of(app, &label)).expect("no notice for the message");
+        assert_eq!(Notifications::waiting(&build, 0), 0, "a message is on no badge");
+        on_main(app, move |app| Notifications::activate(app, id));
+        until(|| build.is_front());
+        page_shows(&build, "message-opened", "document.title === 'named 41'");
+
+        // What each page tells collab, `here` in `web/src/pages/here.ts`: only the front one, while its window has the focus.
+        let here = "!document.hidden && document.hasFocus()";
+        page_shows(&build, "front-here", here);
+        page_shows(&review, "behind-away", &format!("!({here})"));
+        let other = on_main(app, |_| {
+            use gtk::prelude::*;
+            let window = gtk::Window::new(gtk::WindowType::Toplevel);
+            window.show();
+            window.present();
+            gtk::glib::SendWeakRef::from(window.downgrade())
+        });
+        page_shows(&build, "window-away", &format!("!({here})"));
+        assert!(!on_main(app, {
+            let build = build.clone();
+            move |_| tabs::in_front(&build)
+        }));
+        on_main(app, move |_| {
+            use gtk::prelude::*;
+            if let Some(window) = other.into_weak_ref().upgrade() {
+                window.close();
+            }
+        });
+        for page in [&build, &review] {
+            app.state::<Projects>().release(page);
         }
         app.exit(0);
     });

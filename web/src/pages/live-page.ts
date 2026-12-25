@@ -10,6 +10,7 @@ import { readImagePreview } from "../link/image-preview";
 import { projectFiles, projectFolderNode, projectFolderRole } from "../link/files";
 import type { Renderers } from "../tsp";
 import { projectFolder } from "../tsp/kinds/files";
+import { Presence } from "./here";
 import { SystemNotices, texts } from "./notify";
 import { legacyNotifyRoles, notifySwitch } from "./notify-switch";
 import { ThemeSwitch } from "./theme-switch";
@@ -170,6 +171,10 @@ function drawLogo() {
 
 const store = (get: () => Storage) => { try { return get(); } catch { return undefined; } };
 const desktop = packagedPage();
+const returned = (entry?: number) => link.send(terminalInput({ verb: "e", body: { ev: "returned", covered: dockCovered(), entry } }));
+// The app shows the notifications of its own pages. After a click on one for a message, it calls this with the message's number.
+if (desktop) Object.defineProperty(window, "__collabNoticeClick", { value: returned });
+const presence = new Presence(document, here => link.send(terminalInput({ verb: "e", body: { ev: "here", here } })));
 const notices = new SystemNotices({
   Notification: "Notification" in window ? Notification : undefined,
   native: desktop,
@@ -177,7 +182,7 @@ const notices = new SystemNotices({
   local: store(() => localStorage),
   session: store(() => sessionStorage),
   focus: () => window.focus(),
-  returned: () => link.send(terminalInput({ verb: "e", body: { ev: "returned", covered: dockCovered() } })),
+  returned: () => returned(),
   icon: () => logo || undefined,
 });
 offerOn.addEventListener("click", () => {
@@ -191,7 +196,9 @@ offerLater.addEventListener("click", () => {
   hideOffer();
 });
 const back = () => { if (!surface.hidden && !surface.inert && notices.back()) showOffer(); };
-addEventListener("focus", back);
+addEventListener("focus", () => { back(); presence.tell(); });
+// The focus can go to a frame in the page: the document tells after the event.
+addEventListener("blur", () => setTimeout(() => presence.tell()));
 
 function disposeView(view: View | undefined) {
   view?.term.dispose();
@@ -227,6 +234,7 @@ function stopTransport() {
   if (view !== displayed) disposeView(view);
   view = undefined;
   notices.close();
+  presence.reset();
   return interrupted;
 }
 
@@ -418,6 +426,7 @@ const link = liveLink(endpoint, saved, {
         updateWorking(status.working);
         updateWaiting(status.waiting);
         notices.status(status);
+        presence.ready();
       },
     });
     // The server needs these capabilities before its SDK session can send its own query.
@@ -448,6 +457,7 @@ const link = liveLink(endpoint, saved, {
 
 document.addEventListener("visibilitychange", () => {
   quality.visibility();
+  presence.tell();
   if (document.hidden) attachments?.cancel("Image upload canceled when you left the tab.");
   else back();
 });

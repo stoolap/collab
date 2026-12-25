@@ -138,6 +138,104 @@ fn two_projects_keep_their_status_apart_and_a_close_empties_only_its_own() {
     b.stop().unwrap();
 }
 
+fn say(app: &mut App, id: i64, kind: &str, body: &str) {
+    let person = app.opts.human.clone();
+    app.handle(Ev::Post(Posted { id, author: "ann".into(), kind: kind.into(), body: body.into(), mentions: vec![person], about: About::default() }));
+}
+
+/// The desktop app has no terminal of a local project: a message to the
+/// person reaches it in the status, whatever else waits.
+#[test]
+fn a_message_to_the_person_is_in_the_project_status_until_it_is_read() {
+    let (_tmp, paths) = paths();
+    start(&paths).0.stop().unwrap();
+    let (mut instance, events) = watched(&paths);
+    let control = instance.control();
+    let told = |control: &Control| control.status().message.map(|m| (m.serial, m.text, m.failed));
+    batch(&mut instance);
+    let a = app(&mut instance);
+    let input = serde_json::json!({ "command": "ls" });
+    a.agent_event(0, AgentEvent::Ask { request_id: "r".into(), tool: "Bash".into(), input, suggestions: serde_json::Value::Null, why: String::new() });
+    say(a, 71, "answer", "**The report** is ready.\nmore");
+    let first = a.entries.last().unwrap().serial;
+    batch(&mut instance);
+    assert_eq!(told(&control), Some((first, "@ann: The report is ready.".into(), false)));
+    assert_eq!(kinds(&control), [WaitKind::Permission], "a message is no wait of the badge");
+    assert_eq!(events.try_iter().collect::<Vec<_>>(), [StatusEvent::Changed]);
+    batch(&mut instance);
+    assert!(events.try_recv().is_err());
+
+    // several before one status are one event, the newest with the count of the others
+    let a = app(&mut instance);
+    say(a, 72, "finding", "Second.");
+    say(a, 73, "finding", "Third.");
+    batch(&mut instance);
+    let (serial, text, _) = told(&control).unwrap();
+    assert!(serial > first && text == "@ann: Third. (+2 more)", "{text}");
+    assert_eq!(events.try_iter().count(), 1);
+
+    // read: gone, and an older one that still waits does not come back as new
+    let a = app(&mut instance);
+    let newest = a.entries.len() - 1;
+    a.read(Some(newest));
+    batch(&mut instance);
+    assert_eq!(told(&control), None);
+    assert_eq!(kinds(&control), [WaitKind::Permission]);
+
+    // a poll is in the waits already
+    say(app(&mut instance), 74, "poll", "Ship it?");
+    batch(&mut instance);
+    assert_eq!(told(&control), None);
+
+    // a failed turn is told as a message is, until it is seen
+    let a = app(&mut instance);
+    a.tern = true;
+    a.agent_event(0, AgentEvent::TurnEnd { is_error: true, cost: None, window: 0, error: "detail".into(), retry: crate::runtime::member::TurnRetry::Never });
+    let (_, failed, _) = a.unseen_failures().next().unwrap();
+    batch(&mut instance);
+    let (_, text, is_failed) = told(&control).unwrap();
+    assert!(is_failed && text.starts_with("@ann's turn failed: ") && !text.contains("detail"), "{text}");
+    // a message after it is told, and once read the failure is not told again
+    let a = app(&mut instance);
+    say(a, 75, "finding", "After it.");
+    let last = a.entries.len() - 1;
+    batch(&mut instance);
+    assert!(told(&control).unwrap().1.starts_with("@ann: After it."));
+    app(&mut instance).read(Some(last));
+    batch(&mut instance);
+    assert_eq!(told(&control), None);
+    assert_eq!(control.status().failures.len(), 1);
+    app(&mut instance).read(Some(failed));
+    instance.stop().unwrap();
+}
+
+/// A message in the open conversation waits in the status while the local
+/// project's page is not in front, and is read once it is.
+#[test]
+fn a_message_in_the_open_conversation_is_told_while_the_person_is_away() {
+    let (_tmp, paths) = paths();
+    start(&paths).0.stop().unwrap();
+    let (mut instance, _events) = watched(&paths);
+    let control = instance.control();
+    let a = app(&mut instance);
+    say(a, 71, "question", "Which lexer?");
+    let open = a.entries.len() - 1;
+    a.panel = Some((Panel::Inbox, 0));
+    a.read(Some(open));
+    a.seen_at(news::Seen::Away);
+    say(a, 72, "answer", "re://71 The new one.");
+    batch(&mut instance);
+    assert_eq!(control.status().message.map(|m| m.text).as_deref(), Some("@ann: The new one."));
+    app(&mut instance).seen_at(news::Seen::Here);
+    batch(&mut instance);
+    assert_eq!(control.status().message, None);
+    // at the page, the next one is read as it comes
+    say(app(&mut instance), 73, "answer", "re://71 And tests.");
+    batch(&mut instance);
+    assert_eq!(control.status().message, None);
+    instance.stop().unwrap();
+}
+
 #[test]
 fn a_task_finishes_once_and_a_restart_sends_no_old_one_but_what_still_waits() {
     let (_tmp, paths) = paths();
@@ -308,12 +406,13 @@ fn an_older_and_a_newer_project_process_can_read_each_others_status() {
         working: vec!["ann".into()],
         name: Some("Kite".into()),
         failures: vec![FailedMember { serial: 19, member: "bea".into() }],
+        message: Some(UnreadMessage { serial: 20, text: "@ann: Hi.".into(), failed: false }),
         ..ProjectStatus::default()
     };
     let older: Older = serde_json::from_str(&serde_json::to_string(&status).unwrap()).unwrap();
     assert!(older.working == ["ann"] && older.waiting.is_empty());
     let newer: ProjectStatus = serde_json::from_str(r#"{"working":["ann"],"waiting":[]}"#).unwrap();
-    assert_eq!(newer, ProjectStatus { name: None, failures: Vec::new(), ..status });
+    assert_eq!(newer, ProjectStatus { name: None, failures: Vec::new(), message: None, ..status });
 }
 
 /// One batch's publish with a member at work, a permission card, a plan

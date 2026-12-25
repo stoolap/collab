@@ -365,7 +365,11 @@ impl Lifecycle {
             if target.try_state::<Notifications>().is_some()
                 && let Some(name) = projects.project_name(target.label())
             {
+                let changed = event == StatusEvent::Changed;
                 Notifications::change(&target, generation, &name, event, &status.waiting);
+                if changed {
+                    Notifications::message(&target, generation, &name, status.message.as_ref());
+                }
             }
         });
     }

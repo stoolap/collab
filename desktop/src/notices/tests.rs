@@ -72,6 +72,42 @@ fn notices_follow_two_projects_without_replaying_focused_or_answered_items() {
     assert_eq!(retired.badge, Some(0));
 }
 
+/// Each new message to the person, or failed turn, gives one notice while
+/// they are away, beside the waits, and counts nothing on the badge.
+#[test]
+fn a_message_gives_one_notice_while_the_person_is_away_and_none_in_front() {
+    let message = |serial, text: &str| UnreadMessage { serial, text: text.into(), failed: false };
+    let mut notices = Notices::default();
+    let ask = waiting(WaitKind::Permission, 1);
+    let told = notices.change("a", 0, "Alpha", false, StatusEvent::Changed, std::slice::from_ref(&ask)).show[0].id;
+    let first = notices.message("a", 0, "Alpha", false, Some(&message(4, "@ada: Is the report ready?")));
+    assert_eq!((first.show[0].project.as_str(), first.show[0].text.as_str()), ("Alpha", "@ada: Is the report ready?"));
+    assert_eq!((first.badge, first.close.len(), notices.total()), (None, 0, 1));
+    let id = first.show[0].id;
+    assert_eq!((notices.target(id), notices.message_of(id), notices.message_of(told)), (Some(("a", 0)), Some(4), None));
+
+    // the same message again, its count of the others changed: told already
+    assert!(notices.message("a", 0, "Alpha", false, Some(&message(4, "@ada: Is the report ready? (+1 more)"))).show.is_empty());
+    let next = notices.message("a", 0, "Alpha", false, Some(&message(5, "@ada: Is the report ready?")));
+    assert_eq!((next.show.len(), next.close.as_slice()), (1, &[id][..]), "the same words are a new message");
+
+    // read: its notice closes, and the ask that waits is not told again
+    let read = notices.message("a", 0, "Alpha", false, None);
+    assert_eq!((read.show.len(), read.close), (0, vec![next.show[0].id]));
+    let still = notices.change("a", 0, "Alpha", false, StatusEvent::Changed, &[ask]);
+    assert!(still.show.is_empty() && still.close.is_empty());
+
+    // at the project none comes, nor later for the same message
+    assert!(notices.message("a", 0, "Alpha", true, Some(&message(6, "@ada: Here."))).show.is_empty());
+    assert!(notices.message("a", 0, "Alpha", false, Some(&message(6, "@ada: Here."))).show.is_empty());
+    // one of an earlier run is not told, and a closed project takes its notice along
+    assert!(notices.message("a", 1, "Alpha", false, Some(&message(7, "@ada: Old."))).show.is_empty());
+    let open = notices.message("a", 0, "Alpha", false, Some(&message(8, "@ada: Last."))).show[0].id;
+    let mut closed = notices.retire("a").close;
+    closed.sort_unstable();
+    assert_eq!(closed, [told, open]);
+}
+
 #[test]
 fn tasks_do_not_count_toward_the_badge_and_old_generations_cannot_activate() {
     let mut notices = Notices::default();
