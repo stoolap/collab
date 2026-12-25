@@ -46,6 +46,7 @@ pub struct WebScreenInbox(Arc<Inbox>);
 struct Inbox {
     generation: AtomicU64,
     slot: Mutex<Slot>,
+    starting: AtomicBool,
 }
 
 #[derive(Default)]
@@ -95,6 +96,15 @@ impl WebScreenInbox {
             notify();
         }
         true
+    }
+
+    /// While the group starts, the page gets no file and changes none.
+    pub(in crate::app) fn set_starting(&self, starting: bool) {
+        self.0.starting.store(starting, Ordering::Release);
+    }
+
+    pub(in crate::app) fn starting(&self) -> bool {
+        self.0.starting.load(Ordering::Acquire)
     }
 
     /// Leave a used transport for the next screen, unless a newer connection

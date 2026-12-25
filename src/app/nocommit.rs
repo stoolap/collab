@@ -76,6 +76,11 @@ impl Missing {
         }
     }
 
+    /// Why a start with nobody to ask ends here.
+    pub(crate) fn unanswered(self, root: &Path) -> String {
+        format!("{} Start Collab in a terminal to choose how to go on.", self.said(root))
+    }
+
     /// What the first choice makes, in one line.
     fn needs(self) -> &'static str {
         match self {

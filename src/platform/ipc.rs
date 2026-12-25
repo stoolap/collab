@@ -18,6 +18,7 @@ pub use std::os::unix::net::{UnixListener as Listener, UnixStream as Stream};
 #[cfg(windows)]
 mod windows;
 
+#[derive(Default)]
 pub(crate) struct AcceptWake(Option<Stream>);
 
 pub(crate) struct AcceptWait {

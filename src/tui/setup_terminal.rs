@@ -309,7 +309,7 @@ impl Brand {
 }
 
 pub(in crate::tui) fn run(paths: &Paths) -> io::Result<Start> {
-    let mut term = super::open_for_question(|| "This group has no provider yet. Start Collab in a terminal to choose one.".into())?;
+    let mut term = super::open_for_question(|| UNANSWERED.into())?;
     let project = paths.root.to_string_lossy();
     let mut out = io::stdout();
     let capture = mouse::capture();

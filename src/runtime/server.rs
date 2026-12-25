@@ -39,6 +39,7 @@ use crate::store::{self, Msg, NO_COMMIT_END, Refusal, SYSTEM, Session};
 mod builds;
 mod checks;
 mod deps_archive;
+mod door;
 mod merge;
 mod news;
 pub(crate) mod pr_flow;
@@ -56,6 +57,7 @@ use tools::*;
 const PR_MAIN_FLOW: &str = "This project merges through pull requests. Push your task branch, open a PR into main, and call done with its PR number.";
 
 pub use checks::{finish_rebases, resume_checks};
+pub(crate) use door::Door;
 pub(crate) use merge::git;
 pub use merge::{MERGE_TIME, MergeNews, Merged, Merges, merge, merge_on_ready, slow, stopped};
 pub use news::read_for;
@@ -99,28 +101,24 @@ pub struct Server {
     hub: Arc<Hub>,
     db: Database,
     pub(crate) log: crate::platform::log::Target,
-    socket: std::path::PathBuf,
-    accept: thread::JoinHandle<io::Result<()>>,
+    pub(crate) door: Door,
     due: thread::JoinHandle<()>,
     pr_poll: Option<thread::JoinHandle<()>>,
-    accept_wake: ipc::AcceptWake,
-    _owner: Arc<ProjectOwner>,
     /// Runs on the closing thread just before the database closes.
     #[cfg(test)]
     pub(crate) at_database: Option<Box<dyn FnOnce() + Send>>,
 }
 
 impl Server {
-    pub fn join(self) -> io::Result<()> {
-        self.accept.join().map_err(|_| other("listener panicked"))?
+    pub fn join(mut self) -> io::Result<()> {
+        self.door.join()
     }
 
     /// Stops server work. In-process DB users outside the server must
     /// also stop before the owner calls `close`.
     pub fn stop(&mut self) -> io::Result<()> {
         self.hub.stop_work();
-        // The private endpoint works even if the public socket was removed.
-        self.accept_wake.stop(&self.socket, || self.accept.is_finished()).map_err(|e| other(format!("wake listener at {}: {e}", self.socket.display())))
+        self.door.stop()
     }
 
     pub fn close(self) -> io::Result<()> {
@@ -132,8 +130,8 @@ impl Server {
     pub(crate) fn close_with(mut self, before_db: impl FnOnce(bool) -> bool, after_db: impl FnOnce(Duration, bool)) -> io::Result<()> {
         let _scope = self.log.enter();
         let wake = self.stop();
-        let accept = wake.and_then(|()| self.accept.join().map_err(|_| other("listener panicked during shutdown"))?);
-        self.accept_wake.clear();
+        let accept = wake.and_then(|()| self.door.join());
+        self.door.clear();
         let due = self.due.join();
         if let Some(poll) = self.pr_poll.take() {
             let _ = poll.join();
@@ -150,7 +148,7 @@ impl Server {
         let closed = self.db.close().map_err(other);
         after_db(started.elapsed(), closed.is_ok());
         closed?;
-        ipc::remove_group_socket(&self.socket)?;
+        self.door.remove_socket()?;
         accept?;
         due.map_err(|_| other("scheduler panicked during shutdown"))
     }
@@ -196,13 +194,14 @@ impl Drop for ProjectOwner {
 /// Opens the database, binds the socket and serves connections on a
 /// background thread. Returns once the socket accepts connections.
 pub fn start(paths: &Paths) -> io::Result<(Arc<Hub>, Server)> {
-    start_owned(paths, ProjectOwner::acquire(paths)?, None)
+    start_behind(paths, Door::new(paths, ProjectOwner::acquire(paths)?)?, None)
 }
 
-pub(crate) fn start_owned(paths: &Paths, owner: ProjectOwner, stop: Option<&AtomicBool>) -> io::Result<(Arc<Hub>, Server)> {
+/// The group takes over a `door` that is open already as it is.
+pub(crate) fn start_behind(paths: &Paths, mut door: Door, stop: Option<&AtomicBool>) -> io::Result<(Arc<Hub>, Server)> {
     use crate::platform::log;
 
-    let log = log::Target::open(&paths.data.join("collab.log"))?;
+    let log = door.log.clone();
     let _scope = log.enter();
     let stopped = || stop.is_some_and(|stop| stop.load(Ordering::Relaxed));
     // a new project's, made faster than the open below and the migration
@@ -214,8 +213,8 @@ pub(crate) fn start_owned(paths: &Paths, owner: ProjectOwner, stop: Option<&Atom
         crate::log!("collab: the new database is made the slow way: {e}");
     }
     let db = open_stoppable(paths, stopped)?;
-    // which project the data is of, read as `ls ~/.collab/*/*/root`
-    std::fs::write(paths.data.join("root"), format!("{}\n", paths.root.display()))?;
+    door.keep_root();
+    door::write_root(paths)?;
     store::openai_migration::init(&db, &paths.data)?;
     let session = Session::new(db.clone()).map_err(other)?;
     // the refusals kept while collab was down
@@ -225,8 +224,7 @@ pub(crate) fn start_owned(paths: &Paths, owner: ProjectOwner, stop: Option<&Atom
         crate::log!("collab: OpenAI members' commands left from before: {e}");
     }
     let hub = Arc::new(Hub::with_main_flow(session, paths.pr_main_flow()?).map_err(other)?);
-    let (wait, accept_wake) = ipc::accept_pair()?;
-    let listener = bind(paths, stopped)?;
+    door.bind(paths, stopped)?;
     let root: Arc<Path> = paths.root.clone().into();
     let data: Arc<Path> = paths.data.clone().into();
     // before any merge or claim: they make these directories
@@ -263,71 +261,22 @@ pub(crate) fn start_owned(paths: &Paths, owner: ProjectOwner, stop: Option<&Atom
             return Err(e);
         }
     };
-    let served = hub.clone();
-    let served_db = db.clone();
-    let owner = Arc::new(owner);
-    let listener_owner = owner.clone();
-    let accept = match log::spawn(thread::Builder::new().name("accept".into()), move || {
-        // Keep ownership until the listener and its connections have ended.
-        let _owner = listener_owner;
-        let listener = listener;
-        let hub = served;
-        let mut active: Vec<(Weak<ipc::ConnectionWake>, thread::JoinHandle<()>)> = Vec::new();
-        let result = loop {
-            let next = wait.next(&listener);
-            let stream = match next {
-                _ if hub.is_stopping() => break Ok(()),
-                Ok(Some(stream)) => stream,
-                Ok(None) => break Ok(()),
-                Err(e) => break Err(e),
-            };
-            active.retain(|(_, worker)| !worker.is_finished());
-            let Ok(cancel) = ipc::connection_wake(&stream) else { continue };
-            let cancel = Arc::new(cancel);
-            let weak = Arc::downgrade(&cancel);
-            let (hub, db, root, data) = (hub.clone(), served_db.clone(), root.clone(), data.clone());
-            if let Ok(worker) = log::spawn(thread::Builder::new().name("conn".into()), move || {
-                let _cancel = cancel;
-                if let Err(e) = serve(hub, db, root, data, stream) {
-                    crate::log!("collab: connection: {e}");
-                }
-            }) {
-                active.push((weak, worker));
-            }
-        };
-        drop(listener);
+    if let Err(e) = door.admit(door::Group { hub: hub.clone(), db: db.clone(), root, data }) {
         hub.stop_work();
-        for stream in active.iter().filter_map(|(stream, _)| stream.upgrade()) {
-            if let Err(e) = ipc::disconnect(&stream) {
-                crate::log!("collab: disconnecting a client: {e}");
-            }
+        let _ = due.join();
+        if let Some(poll) = pr_poll {
+            let _ = poll.join();
         }
-        for (_, worker) in active {
-            let _ = worker.join();
-        }
-        result
-    }) {
-        Ok(accept) => accept,
-        Err(e) => {
-            hub.stop_work();
-            let _ = due.join();
-            if let Some(poll) = pr_poll {
-                let _ = poll.join();
-            }
-            hub.drain_work();
-            return Err(e);
-        }
-    };
+        hub.drain_work();
+        return Err(e);
+    }
     let server = Server {
         hub: hub.clone(),
         db,
         log,
-        socket: paths.sock.clone(),
-        accept,
+        door,
         due,
         pr_poll,
-        accept_wake,
-        _owner: owner,
         #[cfg(test)]
         at_database: None,
     };
@@ -513,14 +462,20 @@ fn read_frame(reader: &mut impl BufRead, line: &mut Vec<u8>) -> io::Result<usize
     Ok(n)
 }
 
-fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: Stream) -> io::Result<()> {
+fn serve(shared: &door::Shared, mut stream: Stream) -> io::Result<()> {
     let mut reader = BufReader::with_capacity(64 << 10, ipc::clone(&stream)?);
     let mut line = Vec::with_capacity(64 << 10);
-    read_frame(&mut reader, &mut line)?;
+    if read_frame(&mut reader, &mut line)? == 0 {
+        return Ok(()); // a probe from a second `collab up`
+    }
     if let Some(cmd) = line.strip_prefix(CLI) {
         let cmd = String::from_utf8_lossy(cmd).trim_end().to_owned();
-        return cli(&hub, db, &root, &cmd, reader, stream);
+        return cli(shared, &cmd, reader, stream);
     }
+    let door::Group { hub, db, root, data } = match shared.group() {
+        Ok(group) => group,
+        Err(why) => return write!(stream, "error: {why}"),
+    };
     if let Some(request) = line.strip_prefix(super::askpass::HELLO) {
         return hub.askpass.serve(request, reader, stream, || hub.is_stopping());
     }
@@ -528,7 +483,7 @@ fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: 
         return super::runs::serve(&hub, request, reader, &stream);
     }
     let Some(hello) = line.strip_prefix(HELLO).and_then(|n| std::str::from_utf8(n).ok()) else {
-        return Ok(()); // not a member: a probe from a second `collab up`
+        return Ok(()); // not a member
     };
     // "NAME", "NAME managed" (collab runs the member's process), "NAME acp"
     // (one it runs over ACP) or "NAME btw" (a side question's fork of it)
@@ -925,7 +880,7 @@ fn serve_btw(
 /// [ARG]", NAME the person's name when collab does not run the members; a
 /// say's text is the rest of the stream. Writes the answer, or "error: "
 /// and why, and closes.
-fn cli(hub: &Hub, db: Database, root: &Path, cmd: &str, mut reader: BufReader<Stream>, mut stream: Stream) -> io::Result<()> {
+fn cli(shared: &door::Shared, cmd: &str, mut reader: BufReader<Stream>, mut stream: Stream) -> io::Result<()> {
     let mut it = cmd.splitn(3, ' ');
     let (name, cmd, arg) = (it.next().unwrap_or(""), it.next().unwrap_or(""), it.next().unwrap_or(""));
     if matches!(cmd, "web" | "pair") {
@@ -933,13 +888,11 @@ fn cli(hub: &Hub, db: Database, root: &Path, cmd: &str, mut reader: BufReader<St
         let code = cmd == "pair";
         let own = || ipc::peer_pid(&stream).and_then(crate::platform::proc::own_descendant);
         let refused = code.then(|| super::pairing::refused(own())).flatten();
-        return match refused.map_or_else(|| hub.pairing.ask(code, || hub.is_stopping()), |why| Err(why.into())) {
+        return match refused.map_or_else(|| shared.asks.ask(code, || shared.is_stopping()), |why| Err(why.into())) {
             Ok(answer) => stream.write_all(answer.as_bytes()),
             Err(why) => write!(stream, "error: {why}"),
         };
     }
-    let person = hub.person().unwrap_or_else(|| name.to_owned());
-    let mut out = String::new();
     let mut body = String::new();
     // a say speaks as the person: one from a process collab started is a
     // member's, which posts with its own tool. Where the kernel does not
@@ -965,6 +918,13 @@ fn cli(hub: &Hub, db: Database, root: &Path, cmd: &str, mut reader: BufReader<St
     if from_member {
         return stream.write_all(b"error: a member cannot say as the person: use the post tool");
     }
+    let door::Group { hub, db, root, .. } = match shared.group() {
+        Ok(group) => group,
+        Err(why) => return write!(stream, "error: {why}"),
+    };
+    let (hub, root) = (&*hub, &*root);
+    let person = hub.person().unwrap_or_else(|| name.to_owned());
+    let mut out = String::new();
     let Some(work) = hub.admit() else { return stream.write_all(b"error: collab is closing") };
     let done = match cmd {
         _ if !hub::valid_name(&person) => Err(format!("{person:?} is not a name: use 1 to 32 of a-z 0-9 _ -")),

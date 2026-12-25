@@ -385,6 +385,11 @@ impl Instance<'_> {
         self.control.clone()
     }
 
+    #[cfg(all(test, unix))]
+    pub(super) fn app(&mut self) -> &mut App {
+        &mut self.started.as_mut().unwrap().app
+    }
+
     /// Run the screen loop until the person quits or `Control::stop`, then
     /// close the group.
     pub fn wait(self) -> io::Result<Outcome> {
@@ -445,12 +450,13 @@ impl Prepared {
     pub(crate) fn start_terminal<'a>(
         self,
         resume: Option<&'a ResumeToken>,
-        BrowserOptions { headless, expected_restart, allowed, port }: BrowserOptions,
+        BrowserOptions { headless, attended, expected_restart, allowed, port }: BrowserOptions,
         terminal: &'static TerminalDriver,
     ) -> io::Result<Instance<'a>> {
         let Self { paths, names, opts, setup, control } = self;
         let screen = super::Screen::Browser { headless, expected_restart, allowed, port };
-        let started = begin(paths, names, opts, setup, screen, decisions::Input::Screen(terminal), &control)?;
+        let input = if headless && !attended { decisions::Input::Nobody { stop: &control.0.stop } } else { decisions::Input::Screen(terminal) };
+        let started = begin(paths, names, opts, setup, screen, input, &control)?;
         Ok(Instance { started, resume, control })
     }
 }

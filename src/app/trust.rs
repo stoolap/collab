@@ -47,6 +47,11 @@ const S: KeyEvent = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE);
 const D: KeyEvent = KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE);
 const ESC: KeyEvent = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
 
+/// Why a start with nobody to ask ends here.
+pub(crate) fn unanswered(root: &Path) -> String {
+    format!("{} has settings that need your trust. Start Collab in a terminal to review them.", root.display())
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum Decision<'a> {
     Trust(&'a Review),

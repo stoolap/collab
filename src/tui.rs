@@ -82,8 +82,8 @@ pub fn start(prepared: Prepared, resume: Option<&ResumeToken>, browser: BrowserO
     prepared.start_terminal(resume, browser, &terminal_session::DRIVER)
 }
 
-/// The terminal for a start question. `collab web serve` can run with none:
-/// the start then ends with `answer`, which says what the person does.
+/// The terminal for a start question. `collab > FILE` has none: the start
+/// then ends with `answer`, which says what the person does.
 fn open_for_question(answer: impl FnOnce() -> String) -> io::Result<ratatui::DefaultTerminal> {
     if !io::stdout().is_terminal() {
         return Err(io::Error::other(answer()));

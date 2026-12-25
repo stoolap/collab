@@ -36,7 +36,8 @@ fn a_stopped_start_makes_no_new_database() {
     let paths = Paths::new(temp.path().to_owned(), temp.path().join("sock"));
     let (db, new) = (paths.data.join("db"), paths.data.join("db.new"));
     let stop = AtomicBool::new(true);
-    let Err(error) = start_owned(&paths, ProjectOwner::acquire(&paths).unwrap(), Some(&stop)) else { panic!("a stopped start goes on") };
+    let door = Door::new(&paths, ProjectOwner::acquire(&paths).unwrap()).unwrap();
+    let Err(error) = start_behind(&paths, door, Some(&stop)) else { panic!("a stopped start goes on") };
     assert_eq!(error.kind(), io::ErrorKind::Interrupted);
     assert!(!db.exists() && !new.exists());
 
@@ -454,11 +455,26 @@ fn pairing_member_program() {
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn a_program_that_collab_started_gets_no_code() {
-    use crate::runtime::pairing::MEMBER;
     let dir = tempfile::tempdir().unwrap();
     let paths = Paths::new(dir.path().to_owned(), dir.path().join("s.sock"));
-    let (hub, server) = start(&paths).unwrap();
-    let requests = hub.pairing.listen();
+    let mut door = Door::new(&paths, ProjectOwner::acquire(&paths).unwrap()).unwrap();
+    door.open(&paths, || false).unwrap();
+    let requests = door.asks().listen();
+    check_pairing(&paths, &requests, "before the group runs");
+    let (_hub, server) = start_behind(&paths, door, None).unwrap();
+    check_pairing(&paths, &requests, "in the group");
+
+    // the group's end does not wait for a request that has no answer
+    let _waiting = pairing_send(&paths.sock, "pair");
+    let _request = requests.recv_timeout(Duration::from_secs(5)).unwrap();
+    let (closed, done) = mpsc::channel();
+    thread::spawn(move || closed.send(server.close().is_ok()));
+    assert!(done.recv_timeout(Duration::from_secs(5)).unwrap());
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn check_pairing(paths: &Paths, requests: &mpsc::Receiver<crate::runtime::pairing::Ask>, when: &str) {
+    use crate::runtime::pairing::MEMBER;
     // a shell between them, as a member's command has
     let member = std::process::Command::new("sh")
         .args(["-c", "\"$0\" --exact runtime::server::tests::pairing_member_program --ignored --nocapture; :"])
@@ -467,8 +483,8 @@ fn a_program_that_collab_started_gets_no_code() {
         .output()
         .unwrap();
     let out = String::from_utf8_lossy(&member.stdout);
-    assert!(out.contains(&format!("error: {MEMBER}")), "{out}");
-    assert!(requests.try_recv().is_err(), "the screen is not asked");
+    assert!(out.contains(&format!("error: {MEMBER}")), "{when}: {out}");
+    assert!(requests.try_recv().is_err(), "{when}: the screen is not asked");
 
     // this process is not below the group's: a program of the person
     for (cmd, code) in [("pair", true), ("web", false)] {
@@ -478,13 +494,84 @@ fn a_program_that_collab_started_gets_no_code() {
         request.answer.send(Ok(cmd.into())).unwrap();
         assert_eq!(pairing_answer(asked), cmd);
     }
+}
 
-    // the group's end does not wait for a request that has no answer
-    let _waiting = pairing_send(&paths.sock, "pair");
+#[test]
+fn an_open_door_refuses_every_other_request_until_its_group_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::new(dir.path().to_owned(), dir.path().join("s.sock"));
+    let mut door = Door::new(&paths, ProjectOwner::acquire(&paths).unwrap()).unwrap();
+    door.open(&paths, || false).unwrap();
+    assert!(!paths.data.join("db").exists());
+    let ask = |line: &str| {
+        let mut stream = ipc::connect(&paths.sock).unwrap();
+        ipc::read_timeout(&stream, Some(Duration::from_secs(5))).unwrap();
+        stream.write_all(line.as_bytes()).unwrap();
+        pairing_answer(stream)
+    };
+    let hello = |hello: &[u8]| String::from_utf8(hello.to_vec()).unwrap();
+    let refused = [
+        "collab-cli alice status \n".to_owned(),
+        "collab-cli alice tasks \n".into(),
+        "collab-cli alice tables \n".into(),
+        "collab-cli alice say 5\nhello".into(),
+        "collab-hello alice\n".into(),
+        "collab-hello alice managed\n".into(),
+        hello(crate::runtime::askpass::HELLO) + "\n",
+        hello(crate::runtime::runs::HELLO.as_bytes()) + "{}\n",
+        "something else\n".into(),
+    ];
+    for line in &refused {
+        assert_eq!(ask(line), format!("error: {}", door::STARTING), "{line:?}");
+    }
+
+    // It asks nothing before the group runs, so the group answers it.
+    let mut early = ipc::connect(&paths.sock).unwrap();
+    ipc::read_timeout(&early, Some(Duration::from_secs(5))).unwrap();
+    let (_hub, server) = start_behind(&paths, door, None).unwrap();
+    early.write_all(b"collab-cli alice status \n").unwrap();
+    assert!(pairing_answer(early).starts_with("collab runs for "));
+    assert_eq!(ask("collab-cli alice say 5\nhello"), "#1");
+    server.close().unwrap();
+}
+
+#[test]
+fn a_door_that_no_group_used_leaves_no_socket_and_no_new_root() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::new(dir.path().to_owned(), dir.path().join("s.sock"));
+    let root = paths.data.join("root");
+    let door = || Door::new(&paths, ProjectOwner::acquire(&paths).unwrap()).unwrap();
+    let gone = || assert!(!paths.data.join("db").exists() && !ipc::has_listener(&paths.sock).unwrap() && !(cfg!(unix) && paths.sock.exists()));
+
+    let mut stopped = door();
+    assert_eq!(stopped.open(&paths, || true).unwrap_err().kind(), io::ErrorKind::Interrupted);
+    drop(stopped);
+    assert!(!root.exists());
+    gone();
+
+    let mut open = door();
+    open.open(&paths, || false).unwrap();
+    assert_eq!(std::fs::read_to_string(&root).unwrap(), format!("{}\n", paths.root.display()));
+    assert!(ipc::has_listener(&paths.sock).unwrap() && ProjectOwner::acquire(&paths).is_err());
+    // A request that waits does not hold up the end.
+    let requests = open.asks().listen();
+    let waiting = pairing_send(&paths.sock, "web");
     let _request = requests.recv_timeout(Duration::from_secs(5)).unwrap();
-    let (closed, done) = mpsc::channel();
-    thread::spawn(move || closed.send(server.close().is_ok()));
-    assert!(done.recv_timeout(Duration::from_secs(5)).unwrap());
+    drop(open);
+    drop(waiting);
+    assert!(!root.exists());
+    gone();
+
+    // The `root` of an earlier run keeps its content and its time.
+    std::fs::write(&root, "an earlier run\n").unwrap();
+    let time = std::time::SystemTime::now() - Duration::from_secs(3600);
+    File::options().write(true).open(&root).unwrap().set_modified(time).unwrap();
+    let before = root.metadata().unwrap().modified().unwrap();
+    let mut again = door();
+    again.open(&paths, || false).unwrap();
+    drop(again);
+    assert_eq!((std::fs::read_to_string(&root).unwrap().as_str(), root.metadata().unwrap().modified().unwrap()), ("an earlier run\n", before));
+    gone();
 }
 
 #[test]

@@ -66,6 +66,7 @@ test src/runtime/server/review.rs:AFTER_WRITE
 test src/runtime/server/task_waits.rs:BEFORE_WAIT_SAVE
 test src/runtime/server/tools/task_delivery.rs:BEFORE_DONE_WRITE
 test src/runtime/server/tools/task_delivery.rs:CUT_AFTER_DONE_WRITE
+test src/app/browser_link.rs:TEST_PAGE
 test src/app/nocommit/tests.rs:ENV
 test src/app/question.rs:SECONDS
 test src/app/setup/tests.rs:AGY

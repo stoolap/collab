@@ -58,7 +58,7 @@ pub(crate) fn draw_commit(f: &mut ratatui::Frame, shown: &Shown, page: &mut usiz
 /// Asks, before the first member starts, when the root has no commit.
 /// True to go on: the commit is made, or the members share the root.
 pub(in crate::tui) fn ask(paths: &Paths, missing: Missing, mode: CommitMode) -> io::Result<Next> {
-    let mut term = open_for_question(|| format!("{} Start Collab in a terminal to choose how to go on.", missing.said(&paths.root)))?;
+    let mut term = open_for_question(|| missing.unanswered(&paths.root))?;
     let mut out = io::stdout();
     let mut command = StopCommand::default();
     let page = std::cell::Cell::new(0usize);
@@ -135,13 +135,6 @@ pub(crate) fn identity_lines(form: &identity::Form) -> Vec<Line<'static>> {
     lines
 }
 
-fn no_terminal(form: &identity::Form) -> String {
-    match form.note() {
-        Some(problem) => format!("Git cannot use your identity: {problem}"),
-        None => "Git has no name or email for your commits. Set user.name and user.email with `git config --global`, or start Collab in a terminal.".into(),
-    }
-}
-
 pub(in crate::tui) fn ask_identity(paths: &Paths, create: bool) -> io::Result<bool> {
     let mut term = None;
     let mut out = io::stdout();
@@ -157,7 +150,7 @@ pub(in crate::tui) fn ask_identity(paths: &Paths, create: bool) -> io::Result<bo
                 if form.busy() && !io::stdout().is_terminal() {
                     return Ok(());
                 }
-                term = Some(open_for_question(|| no_terminal(form))?);
+                term = Some(open_for_question(|| form.unanswered())?);
                 opened.set(true);
                 crossterm::execute!(out, event::EnableBracketedPaste)?;
             }

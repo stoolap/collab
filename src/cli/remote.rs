@@ -452,3 +452,43 @@ fn relay_cost() {
     }
     server.join().unwrap();
 }
+
+/// The desktop finds a group that still starts. Its connection then goes on
+/// with the same group on the same port when that runs.
+#[cfg(test)]
+#[test]
+fn a_starting_group_is_listed_opened_and_kept() {
+    use crate::app::session::stage::tests::{GIT, Kite, PAGE, until};
+    // A member that runs this test asks its own made-up group.
+    // SAFETY: no other thread of this process reads the environment yet.
+    unsafe { std::env::remove_var("COLLAB_MEMBER") };
+    let kite = Kite::new();
+    kite.open(PAGE);
+    let served = kite.serve_to_the_step();
+    until("the page is served", || kite.port().is_some());
+    let mut remote = Remote::default();
+    let mut ask = |request: Value| remote.answer(request.to_string().as_bytes()).unwrap();
+    let id = id(&kite.paths);
+    let name = id.repeat(2);
+    let starting = ask(json!({ "v": PROTOCOL, "do": "groups" }));
+    assert_eq!(starting["groups"], json!([{ "id": id, "folder": kite.paths.root, "web": true, "connected": false, "why": null }]));
+    ask(json!({ "v": PROTOCOL, "do": "listen", "name": name }));
+    let code = |answer: Value| assert_eq!(answer["code"].as_str().unwrap().len(), 6);
+    code(ask(json!({ "v": PROTOCOL, "do": "open", "id": id })));
+
+    let port = kite.port().unwrap();
+    let (desktop, _page) = UnixStream::pair().unwrap();
+    let same = || assert_eq!(still_there(&kite.paths, port, &desktop, true), Some(true));
+    same();
+    assert!(!kite.runs());
+    kite.open(GIT);
+    until("the group runs", || {
+        same();
+        kite.runs()
+    });
+    same();
+    assert_eq!(kite.port(), Some(port));
+    assert_eq!(ask(json!({ "v": PROTOCOL, "do": "groups", "id": id })), starting);
+    code(ask(json!({ "v": PROTOCOL, "do": "open", "id": id })));
+    served.stop().unwrap();
+}

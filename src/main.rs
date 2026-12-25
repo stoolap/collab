@@ -792,7 +792,8 @@ fn up(args: &[String], resume: Option<&app::ResumeToken>, browser_only: bool) ->
     let expected = true; // The inherited listener and same PID prove an exec on Unix.
     collab::platform::proc::own_ui_children()?;
     collab::platform::proc::raise_file_limit();
-    let browser = app::BrowserOptions { headless: browser_only, expected_restart: expected, allowed, port };
+    let attended = std::io::IsTerminal::is_terminal(&std::io::stdin()) && std::io::IsTerminal::is_terminal(&std::io::stdout());
+    let browser = app::BrowserOptions { headless: browser_only, attended, expected_restart: expected, allowed, port };
     let app::Outcome { restart, web } = tui::start(app::Instance::prepare(paths, names, opts, setup), resume, browser)?.wait()?;
     if restart {
         // the same command again, from the file a new build may have replaced

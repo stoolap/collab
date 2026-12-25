@@ -88,6 +88,9 @@ pub enum Start {
     Model(String),
 }
 
+/// Why a start with nobody to ask ends here.
+pub(crate) const UNANSWERED: &str = "This group has no provider yet. Start Collab in a terminal to choose one.";
+
 pub(super) fn needed(paths: &crate::platform::paths::Paths, requested: bool) -> bool {
     requested && !paths.has_group()
 }

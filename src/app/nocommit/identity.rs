@@ -208,6 +208,14 @@ impl Form {
         self.note().map(|next| ("Git could not use your identity", next))
     }
 
+    /// Why a start with nobody to ask ends here.
+    pub(crate) fn unanswered(&self) -> String {
+        match self.note() {
+            Some(problem) => format!("Git cannot use your identity: {problem}"),
+            None => "Git has no name or email for your commits. Set user.name and user.email with `git config --global`, or start Collab in a terminal.".into(),
+        }
+    }
+
     pub(crate) fn field_error(&self, i: usize) -> Option<&'static str> {
         (self.show_field_errors && !valid(self.edit[i].text())).then_some(if i == 0 { "Enter your name." } else { "Enter your email." })
     }
@@ -235,6 +243,15 @@ impl Form {
             *field = next;
         }
     }
+}
+
+/// `choose` with nobody to ask: Git can still answer that nothing is missing.
+pub(in crate::app) fn check_alone(root: &Path, create: bool, stop: &AtomicBool) -> io::Result<bool> {
+    let draw = |form: &Form| if form.busy { Ok(()) } else { Err(io::Error::other(form.unanswered())) };
+    choose(root, create, stop, draw, || {
+        thread::sleep(TICK);
+        Ok(None)
+    })
 }
 
 pub(crate) fn choose(

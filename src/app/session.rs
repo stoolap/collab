@@ -2,12 +2,15 @@ use super::*;
 
 mod decisions;
 mod instance;
+pub(crate) mod stage;
 pub use decisions::{FirstCommitMissing, SetupDecision, TrustReview};
 pub(super) use instance::StatusFeed;
 pub use instance::{Control, FailedMember, FileEvent, Instance, Outcome, Prepared, ProjectStatus, Screen as InstanceScreen, StatusEvent, WaitKind, Waiting};
 
 pub struct BrowserOptions {
     pub headless: bool,
+    /// Standard input and output are a terminal, where a person can answer.
+    pub attended: bool,
     pub expected_restart: bool,
     pub allowed: Option<crate::web::AllowedOrigin>,
     pub port: Option<u16>,
@@ -113,22 +116,42 @@ fn begin(
     input.check_stop()?;
     let owner = server::ProjectOwner::acquire(&paths)?;
     input.check_stop()?;
-    let restart = match &screen {
+    let mut restart = match &screen {
         Screen::Browser { expected_restart, .. } => crate::web::take_restart(&paths.data, *expected_restart)?,
         Screen::Plain(_) => None,
     };
+    let mut door = Some(server::Door::new(&paths, owner)?);
+    let stage = match (&screen, &mut door) {
+        (Screen::Browser { allowed, port, .. }, Some(door)) if matches!(input, decisions::Input::Nobody { .. }) => {
+            door.open(&paths, || stop.load(Ordering::Relaxed))?;
+            let mut link = browser_link::Link::new(true, restart.take());
+            (link.allowed, link.port) = (allowed.clone(), *port);
+            Some(stage::Stage::start(&paths, door, link, control.clone())?)
+        }
+        _ => None,
+    };
     let use_setup = setup::needed(&paths, setup);
-    // before workdir places the first member
-    if !input.first_commit(&paths, tsp.as_mut())? || !input.trust(&paths, tsp.as_mut())? {
-        return exit(tsp);
-    }
-    if use_setup {
-        setup::apply(&paths, &names, start)?;
-    }
-    opts.name = crate::platform::paths::session_name(&paths.data);
+    let run = || -> io::Result<_> {
+        // before workdir places the first member
+        if !input.first_commit(&paths, tsp.as_mut())? || !input.trust(&paths, tsp.as_mut())? {
+            return Ok(None);
+        }
+        if use_setup {
+            setup::apply(&paths, &names, start)?;
+        }
+        opts.name = crate::platform::paths::session_name(&paths.data);
+        match door.take() {
+            Some(door) if !stage.as_ref().is_some_and(stage::Stage::failed) => server::start_behind(&paths, door, Some(stop)).map(Some),
+            _ => Ok(None),
+        }
+    };
+    // a start that fails from here closes the database too
+    let run = run().map(|run| run.map(|(hub, server)| (hub, Starting(Some(server)))));
+    // the page's error, after a step's own
+    let kept = if run.is_ok() { stage.map(stage::Stage::end).transpose()? } else { None };
+    let Some((hub, starting)) = run? else { return exit(tsp) };
     let project_control = matches!(&screen, Screen::Plain(_)).then(|| control.clone());
-    let (hub, server) = server::start_owned(&paths, owner, Some(stop))?;
-    let _log = server.log.enter();
+    let _log = starting.0.as_ref().map(|server| server.log.enter());
     // a test's own binary is not collab. Without the folder the members run
     // their tools as they are.
     if !cfg!(test)
@@ -136,20 +159,32 @@ fn begin(
     {
         crate::log!("collab: the members' long runs are not watched: {e}");
     }
-    // a start that fails from here closes the database too
-    let starting = Starting(Some(server));
     // the kept credential's route, so a restored card has its model's
     // window on that route before its first turn
     let account = Provider::group_account();
     account.settle_route(&hub);
     let route = if hub.api_spend.is_api() { harness::provider::Route::Api } else { harness::provider::Route::Plan };
     opts.hub = Some(hub.clone());
-    let (tx, rx) = mpsc::channel::<Ev>();
+    let (staged, tx, rx, mut event_workers) = match kept {
+        Some(stage::Kept { link, tx, rx, workers }) => (Some(link), tx, rx, workers),
+        None => {
+            let (tx, rx) = mpsc::channel::<Ev>();
+            let mut workers = EventWorkers::default();
+            if let Some(server) = &starting.0 {
+                workers.forward(server.door.asks().listen(), tx.clone(), Ev::Pairing)?;
+            }
+            (None, tx, rx, workers)
+        }
+    };
     control.listen(tx.clone());
     let (link, web, local_files) = match screen {
         Screen::Plain(web) => {
             control.prepare_files(&paths)?;
             (None, Some(web), control.project_files().map(|_| control.clone()))
+        }
+        Screen::Browser { .. } if staged.is_some() => {
+            let web = staged.as_ref().map(|link| link.inbox.clone());
+            (staged, web, None)
         }
         Screen::Browser { allowed, port, .. } if headless || tsp.is_some() => {
             let start = headless || restart.is_some();
@@ -165,7 +200,6 @@ fn begin(
         _ => (None, None, None),
     };
 
-    let mut event_workers = EventWorkers::default();
     let (post_tx, post_rx) = mpsc::channel::<Posted>();
     hub.set_listener(post_tx);
     // a unit test never reads the person's own MCP settings
@@ -189,7 +223,6 @@ fn begin(
     let (claim_tx, claim_rx) = mpsc::channel();
     hub.set_effort_claims(claim_tx);
     event_workers.forward(claim_rx, tx.clone(), Ev::EffortClaimed)?;
-    event_workers.forward(hub.pairing.listen(), tx.clone(), Ev::Pairing)?;
 
     // in tern the session reads the keys
     let terminal = input.terminal();

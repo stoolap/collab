@@ -18,19 +18,24 @@ pub(super) enum Input<'a> {
         stop: &'a AtomicBool,
         pending: Option<&'a dyn Fn() -> io::Result<()>>,
     },
+    /// `collab web serve` with no terminal: a pending step ends the start
+    /// with what the person does.
+    Nobody {
+        stop: &'a AtomicBool,
+    },
 }
 
 impl Input<'_> {
     pub(super) fn terminal(&self) -> Option<&'static TerminalDriver> {
         match self {
             Self::Screen(terminal) => Some(terminal),
-            Self::Page { .. } => None,
+            Self::Page { .. } | Self::Nobody { .. } => None,
         }
     }
 
     fn stop(&self) -> Option<&AtomicBool> {
         match self {
-            Self::Page { stop, .. } => Some(stop),
+            Self::Page { stop, .. } | Self::Nobody { stop } => Some(stop),
             Self::Screen(_) => None,
         }
     }
@@ -50,6 +55,7 @@ impl Input<'_> {
                 let site = if pending.is_some() { setup::LoginSite::Desktop } else { setup::LoginSite::Web };
                 setup::run(StartScreen::page(inbox, stop, setup::TITLE, "start.setup").with_project(&paths.root), site)
             }
+            Self::Nobody { .. } => Err(io::Error::other(setup::UNANSWERED)),
         }
     }
 
@@ -94,6 +100,7 @@ impl Input<'_> {
                 pending.map_or(Ok(()), |notify| notify())?;
                 nocommit::show(paths, missing, mode, StartScreen::page(inbox, stop, "collab", "start.first-commit"))
             }
+            Self::Nobody { .. } => Err(io::Error::other(missing.unanswered(&paths.root))),
         }
     }
 
@@ -105,6 +112,7 @@ impl Input<'_> {
                 None => (terminal.git_identity)(paths, create),
             },
             Self::Page { inbox, stop, pending } => identity::show(paths, create, StartScreen::page(inbox, stop, "collab", "start.git-identity"), *pending),
+            Self::Nobody { stop } => identity::check_alone(&paths.root, create, stop),
         }
     }
 
@@ -122,6 +130,7 @@ impl Input<'_> {
                 pending.map_or(Ok(()), |notify| notify())?;
                 trust::show(paths, review, StartScreen::page(inbox, stop, "collab", "start.trust").with_project(&paths.root))
             }
+            Self::Nobody { .. } => Err(io::Error::other(trust::unanswered(&paths.root))),
         }
     }
 

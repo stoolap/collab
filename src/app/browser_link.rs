@@ -27,8 +27,8 @@ pub(super) struct Link {
     asked: bool,
     /// A program on the group's socket waits for a code.
     pairing: Option<Ask>,
-    /// It got one, and the person is not told yet.
-    code_given: bool,
+    /// When it got one, if the person is not told yet.
+    code_given: Option<chrono::DateTime<chrono::Local>>,
     refresh_pending: bool,
     served_tree: Option<String>,
     tried_tree: Option<String>,
@@ -101,37 +101,19 @@ impl App {
     /// A program asks on the group's socket. The page may need a build first:
     /// then the code follows when that ends.
     pub(super) fn pairing_asked(&mut self, ask: Ask) {
-        let why = match &mut self.commands.web {
-            _ if self.commands.local_files.is_some() => REMOTE_DESKTOP,
-            None => REMOTE_PLAIN,
-            Some(link) if link.recording => RECORDING,
-            Some(link) if ask.code => {
-                link.pairing = Some(ask);
-                if !link.give_code()
-                    && link.worker.is_none()
-                    && let Err(error) = link.build(&self.paths.data, self.tx.clone(), false)
-                {
-                    link.refuse_code(&error);
-                }
-                return self.tell_code_given();
-            }
-            Some(link) => {
-                let connected = link.server.as_ref().is_some_and(Server::connected);
-                // After a restart the old listener waits for the page's build.
-                let port = link.server.as_ref().map(Server::port).or_else(|| link.restart.as_ref().map(RestartState::port)).and_then(Result::ok);
-                let _ = ask.answer.send(Ok(serde_json::json!({ "web": true, "connected": connected, "port": port }).to_string()));
-                return;
-            }
-        };
-        let _ = ask.answer.send(if ask.code { Err(why.into()) } else { Ok(serde_json::json!({ "web": false, "why": why }).to_string()) });
+        match &mut self.commands.web {
+            _ if self.commands.local_files.is_some() => no_page(ask, REMOTE_DESKTOP),
+            None => no_page(ask, REMOTE_PLAIN),
+            Some(link) => link.answer(ask, &self.paths.data, self.tx.clone()),
+        }
+        self.tell_code_given();
     }
 
     /// Tells the person, in the conversation and in the terminal of
     /// `collab web serve`, that a program got a code. No member reads it.
     pub(super) fn tell_code_given(&mut self) {
-        let Some(link) = self.commands.web.as_mut().filter(|link| link.code_given) else { return };
-        link.code_given = false;
-        let at = self.surface.clock(&chrono::Local::now().format("%H:%M").to_string());
+        let Some((link, given)) = self.commands.web.as_mut().and_then(|link| link.code_given.take().map(|given| (link, given))) else { return };
+        let at = self.surface.clock(&given.format("%H:%M").to_string());
         let renew = if link.interrupt.is_some() {
             println!("At {at}, {CODE_GIVEN}\nIf this was not you, press Enter: a new code cancels it.");
             "press Enter in the terminal of `collab web serve`"
@@ -142,7 +124,32 @@ impl App {
     }
 }
 
+fn no_page(ask: Ask, why: &str) {
+    let _ = ask.answer.send(if ask.code { Err(why.into()) } else { Ok(serde_json::json!({ "web": false, "why": why }).to_string()) });
+}
+
 impl Link {
+    /// The page's state at once. A code when the page is served, so a build
+    /// can come first.
+    pub(super) fn answer(&mut self, ask: Ask, data: &Path, wake: Option<mpsc::Sender<Ev>>) {
+        if self.recording {
+            no_page(ask, RECORDING);
+        } else if ask.code {
+            self.pairing = Some(ask);
+            if !self.give_code()
+                && self.worker.is_none()
+                && let Err(error) = self.build(data, wake, false)
+            {
+                self.refuse_code(&error);
+            }
+        } else {
+            let connected = self.server.as_ref().is_some_and(Server::connected);
+            // After a restart the old listener waits for the page's build.
+            let port = self.server.as_ref().map(Server::port).or_else(|| self.restart.as_ref().map(RestartState::port)).and_then(Result::ok);
+            let _ = ask.answer.send(Ok(serde_json::json!({ "web": true, "connected": connected, "port": port }).to_string()));
+        }
+    }
+
     pub(super) fn new(terminal: bool, restart: Option<RestartState>) -> Self {
         let interrupt = terminal.then(crate::mcp::stdio::Interrupt::catch);
         let recording = !terminal && crate::platform::run::get().recording;
@@ -155,7 +162,7 @@ impl Link {
             worker: None,
             asked: false,
             pairing: None,
-            code_given: false,
+            code_given: None,
             refresh_pending: false,
             served_tree: None,
             tried_tree: None,
@@ -226,7 +233,13 @@ impl Link {
         let skip = if automatic { [self.served_tree.clone(), self.tried_tree.clone()] } else { [None, None] };
         let (send, result) = mpsc::sync_channel(1);
         let thread = crate::platform::log::spawn(std::thread::Builder::new().name("collab web build".into()), move || {
-            let _ = send.send(build(&data, keep_serving, skip, &|| signal.load(Ordering::Relaxed)));
+            let stopped = || signal.load(Ordering::Relaxed);
+            #[cfg(test)]
+            let build = |data: &Path, keep_serving, skip, stopped: &dyn Fn() -> bool| match TEST_PAGE.get() {
+                Some(page) => Built { tree: None, result: page(stopped).map(Some) },
+                None => build(data, keep_serving, skip, stopped),
+            };
+            let _ = send.send(build(&data, keep_serving, skip, &stopped));
             if let Some(wake) = wake {
                 let _ = wake.send(Ev::Redraw);
             }
@@ -265,7 +278,7 @@ impl Link {
         let answer = server.port().and_then(|port| Ok(serde_json::json!({ "code": server.pairing_code()?, "port": port }).to_string()));
         let given = answer.is_ok();
         if ask.answer.send(answer.map_err(|error| error.to_string())).is_ok() && given {
-            self.code_given = true;
+            self.code_given = Some(chrono::Local::now());
         }
         if given && matches!(self.window, Some(Window::Invite { .. })) {
             self.window = None;
@@ -467,6 +480,12 @@ impl Link {
     }
 }
 
+/// The page a test serves in place of a build. nextest runs each test in its own process.
+#[cfg(test)]
+pub(super) type TestPage = Box<dyn Fn(&dyn Fn() -> bool) -> io::Result<Assets> + Send + Sync>;
+#[cfg(test)]
+pub(super) static TEST_PAGE: std::sync::OnceLock<TestPage> = std::sync::OnceLock::new();
+
 impl Drop for Link {
     fn drop(&mut self) {
         if let Some(worker) = self.worker.take() {
@@ -482,6 +501,10 @@ impl crate::web::Inbox for WebScreenInbox {
 
     fn attach(&self, generation: u64, terminal: Box<dyn tern_sdk::term::Terminal + Send>, wake: Arc<dyn Fn() + Send + Sync>) -> bool {
         self.attach(generation, terminal, wake)
+    }
+
+    fn starting(&self) -> bool {
+        self.starting()
     }
 }
 
@@ -623,10 +646,10 @@ fn load(_: &Path, _: &dyn Fn() -> bool) -> io::Result<Assets> {
 }
 
 #[cfg(test)]
-mod refresh_tests {
+pub(super) mod refresh_tests {
     use super::*;
 
-    fn assets(html: &str) -> Assets {
+    pub(in crate::app) fn assets(html: &str) -> Assets {
         use std::fmt::Write as _;
         let files = [("licenses.txt", b"License".as_slice()), ("live.html", html.as_bytes())];
         let mut manifest = String::new();

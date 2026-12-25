@@ -12,7 +12,7 @@ pub(crate) use crate::rules::PAIRING as MEMBER;
 const UNKNOWN_CALLER: &str =
     "Collab cannot tell which program asks here, so it gives no pairing code this way. Use the code that the group's own screen shows.";
 const NO_SCREEN: &str = "This group has no screen to pair with. Start it with `collab web serve`.";
-const CLOSING: &str = "collab is closing";
+pub(crate) const CLOSING: &str = "collab is closing";
 const STOPPED: &str = "Collab gave no pairing code: the request was stopped, or a newer one took its place.";
 
 /// One request for the screen's thread. A dropped `answer` tells the caller no.

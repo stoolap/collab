@@ -780,7 +780,12 @@ fn a_renamed_openai_environment_variable_warns_once_without_its_value() {
 #[cfg(unix)]
 #[test]
 fn a_start_without_a_terminal_goes_on_or_says_what_the_person_does() {
-    use std::os::unix::{fs::PermissionsExt, process::CommandExt};
+    use std::io::Read;
+    use std::os::fd::{AsRawFd, FromRawFd};
+    use std::os::unix::{
+        fs::{FileTypeExt, PermissionsExt},
+        process::CommandExt,
+    };
     use std::process::Stdio;
     use std::time::{Duration, Instant};
 
@@ -796,43 +801,119 @@ fn a_start_without_a_terminal_goes_on_or_says_what_the_person_does() {
     let slow = bin.join("git");
     std::fs::write(&slow, format!("#!/bin/sh\nsleep 0.4\nPATH='{path}' exec git \"$@\"\n")).unwrap();
     std::fs::set_permissions(&slow, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let start = |args: &[&str], path: &str, passed: &str| {
+    // The socket, `root` and `db` of the group, as far as they are there.
+    let made = || {
+        let folders = |path: &std::path::Path| std::fs::read_dir(path).unwrap().map(|entry| entry.unwrap()).filter(|entry| entry.path().is_dir());
+        let mut made = Vec::new();
+        for data in folders(&home).flat_map(|name| folders(&name.path())) {
+            for entry in std::fs::read_dir(data.path()).unwrap().map(|entry| entry.unwrap()) {
+                let name = entry.file_name().into_string().unwrap();
+                if ["db", "root"].contains(&name.as_str()) || entry.file_type().unwrap().is_socket() {
+                    made.push(name);
+                }
+            }
+        }
+        made
+    };
+    // Whether stdin and stdout are a terminal. The start ends or gets as far as `done`.
+    let start = |args: &[&str], path: &str, [input, output]: [bool; 2], done: &dyn Fn(&str) -> bool| {
         let log = dir.path().join("log");
         let file = std::fs::File::create(&log).unwrap();
+        let (mut main, mut side) = (-1, -1);
+        let mut size = libc::winsize { ws_row: 30, ws_col: 100, ws_xpixel: 0, ws_ypixel: 0 };
+        // SAFETY: both descriptors and the size are writable, and the other pointers are null.
+        assert_eq!(unsafe { libc::openpty(&mut main, &mut side, std::ptr::null_mut(), std::ptr::null_mut(), &raw mut size) }, 0);
+        // SAFETY: openpty gave these two descriptors, which nothing else owns.
+        let (mut screen, side) = unsafe { (std::fs::File::from_raw_fd(main), std::fs::File::from_raw_fd(side)) };
         let mut serve = Command::new(env!("CARGO_BIN_EXE_collab"));
         serve.args(args).current_dir(&repo).env("COLLAB_HOME", &home).env("COLLAB_NO_UPDATE", "1").env("COLLAB_TSP", "0").env("PATH", path);
-        serve.env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1");
-        serve.stdin(Stdio::null()).stdout(file.try_clone().unwrap()).stderr(file);
-        // SAFETY: setsid is a syscall. It takes the controlling terminal away.
-        unsafe { serve.pre_exec(|| if libc::setsid() < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }) };
+        serve.env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").env("TERM", "xterm-256color");
+        serve.stdin(if input { side.try_clone().unwrap().into() } else { Stdio::null() });
+        serve.stdout(if output { side.try_clone().unwrap() } else { file.try_clone().unwrap() }).stderr(file);
+        let terminal = (input || output).then(|| side.as_raw_fd());
+        // SAFETY: two syscalls. setsid takes the controlling terminal away, and
+        // the descriptor of the new one stays open until the exec.
+        unsafe {
+            serve.pre_exec(move || {
+                let set = libc::setsid() >= 0 && terminal.is_none_or(|fd| libc::ioctl(fd, libc::TIOCSCTTY as _, 0) >= 0);
+                if set { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+            })
+        };
         let mut serve = serve.spawn().unwrap();
+        drop(side);
+        let (send, drawn) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut bytes = [0; 4096];
+            // Linux ends it with an error when the last process closes the terminal.
+            while let Ok(count @ 1..) = screen.read(&mut bytes) {
+                let _ = send.send(bytes[..count].to_vec());
+            }
+        });
+        let mut shown = Vec::new();
         let end = Instant::now() + Duration::from_secs(30);
-        let said = loop {
-            let ended = serve.try_wait().unwrap().is_some();
-            let said = std::fs::read_to_string(&log).unwrap();
-            if ended || said.contains(passed) || Instant::now() > end {
-                break said;
+        loop {
+            let ended = serve.try_wait().unwrap();
+            shown.extend(drawn.try_iter().flatten());
+            let said = std::fs::read_to_string(&log).unwrap() + &String::from_utf8_lossy(&shown);
+            if ended.is_some() || done(&said) {
+                let made = made();
+                // SAFETY: a signal to a child that is not waited for yet.
+                if ended.is_none() && !output && unsafe { libc::kill(serve.id() as i32, libc::SIGINT) } == 0 {
+                    while serve.try_wait().unwrap().is_none() && Instant::now() < end {
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    assert!(serve.try_wait().unwrap().is_some(), "Ctrl+C ends it: {said}");
+                }
+                let _ = serve.kill();
+                serve.wait().unwrap();
+                return (ended.map(|status| status.code()), said, made);
+            }
+            if Instant::now() > end {
+                let _ = serve.kill();
+                panic!("{args:?}: {said}");
             }
             std::thread::sleep(Duration::from_millis(20));
-        };
-        let _ = serve.kill();
-        serve.wait().unwrap();
-        assert!(said.contains(passed), "{said}");
+        }
     };
     let web = ["web", "serve"];
-    start(&["up"], &path, "collab: This group has no provider yet. Start Collab in a terminal to choose one.");
-    start(&web, &path, "has no git commit yet. Start Collab in a terminal to choose how to go on.");
+    // With no terminal on either side a pending step ends the start, which leaves nothing.
+    let ends = |args: &[&str], text: &str| {
+        for terminal in [[false, false], [false, true], [true, false]] {
+            let (status, said, made) = start(args, &path, terminal, &|_| false);
+            assert!(status == Some(Some(1)) && said.contains(text), "{terminal:?} {status:?}: {said}");
+            assert_eq!(made, [""; 0], "{terminal:?}");
+            if args == ["up"] {
+                break;
+            }
+        }
+    };
+    // A terminal shows the question, before there is a socket or `root`.
+    let asks = |args: &[&str], terminal: [bool; 2]| {
+        let (status, said, made) = start(args, &path, terminal, &|said| said.contains("\x1b[?1049h"));
+        assert!(status.is_none() && !said.contains("Building the web page"), "{status:?}: {said}");
+        assert_eq!(made, [""; 0]);
+    };
+    ends(&["up"], "collab: This group has no provider yet. Start Collab in a terminal to choose one.");
+    // Its input does not count, as only `web serve` has a stage.
+    asks(&["up"], [false, true]);
+    ends(&web, "has no git commit yet. Start Collab in a terminal to choose how to go on.");
+    asks(&web, [true, true]);
     git(&["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--no-gpg-sign", "--allow-empty", "-qm", "base"]);
-    start(&web, &path, "collab: Git has no name or email for your commits. Set user.name and user.email");
+    ends(&web, "collab: Git has no name or email for your commits. Set user.name and user.email");
     git(&["config", "user.name", "Fixture"]);
     git(&["config", "user.email", "fixture@example.invalid"]);
     let launch = repo.join(".mcp.json");
     std::fs::write(&launch, r#"{"mcpServers":{"fixture":{"command":"fixture"}}}"#).unwrap();
-    start(&web, &path, "has settings that need your trust. Start Collab in a terminal to review them.");
+    ends(&web, "has settings that need your trust. Start Collab in a terminal to review them.");
+    asks(&web, [true, true]);
     std::fs::remove_file(launch).unwrap();
-    // The page comes after every start question. A test build may have none to serve.
-    start(&web, &path, "Building the web page");
-    start(&web, &format!("{}:{path}", bin.display()), "Building the web page");
+    // The page is built beside the start steps. A test build may have none to
+    // serve, and then the start ends with that and not with a step's text.
+    for path in [&path, &format!("{}:{path}", bin.display())] {
+        let (_, said, _) = start(&web, path, [false, false], &|_| made().contains(&"db".into()));
+        assert!(said.contains("Building the web page") && !said.contains("Start Collab in a terminal") && !said.contains("Git has no"), "{said}");
+    }
+    assert!(!made().iter().any(|name| name.contains("sock")));
 }
 
 #[test]

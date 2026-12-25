@@ -361,6 +361,68 @@ impl Client {
     }
 }
 
+/// A paired page of a whole group, for the tests of its start.
+#[cfg(unix)]
+pub(crate) struct Tab {
+    _client: Client,
+    pub(crate) port: u16,
+    pub(crate) key: [u8; 32],
+    opened: serde_json::Value,
+}
+
+#[cfg(unix)]
+impl Tab {
+    const WANTS: [&str; 3] = ["attachments", "image_preview", "files"];
+
+    pub(crate) fn pair(port: u16, code: &str) -> Self {
+        let mut client = Client::connect(port);
+        client.message(Self::WANTS.iter().fold(json!({ "t": "code", "code": code }), |mut request, want| {
+            request[*want] = true.into();
+            request
+        }));
+        let opened = client.json();
+        let key = unhex(opened["key"].as_str().unwrap_or_else(|| panic!("{opened}"))).unwrap();
+        client.send(BINARY, FIRST);
+        Self { _client: client, port, key, opened }
+    }
+
+    /// Comes back with the key of an earlier pairing.
+    pub(crate) fn resume(port: u16, key: [u8; 32]) -> Self {
+        let mut client = Client::connect(port);
+        let mac = client.answer(key);
+        client.message(json!({ "t": "answer", "mac": mac }));
+        let opened = client.json();
+        assert_eq!(opened["t"], "open");
+        client.send(BINARY, FIRST);
+        Self { _client: client, port, key, opened }
+    }
+
+    /// One good request on each route that takes a body: its path and the
+    /// status line. `folder` is the project's and holds `note.txt`.
+    pub(crate) fn files(&self, folder: &Path) -> Vec<(&'static str, String, String)> {
+        let (port, token) = (self.port, |key: &str| self.opened[key]["token"].as_str().unwrap());
+        let origin = format!("http://127.0.0.1:{port}");
+        let image = folder.join("image.png");
+        fs::write(&image, IMAGE_BYTES).unwrap();
+        let text = fs::read(folder.join("note.txt")).unwrap();
+        let save = json!({ "path": "note.txt", "base": save::version(&text), "text": "saved" });
+        let preview = serde_json::to_vec(&json!({ "path": image })).unwrap();
+        let answers = wire::POST_PATHS.iter().map(|path| {
+            let socket = match *path {
+                "/attachment" => upload(port, &origin, token("attachment"), IMAGE_BYTES.len(), IMAGE_BYTES),
+                "/image-preview" => request_preview(port, &origin, token("image_preview"), preview.len(), &preview),
+                "/files" => ask_files(port, path, token("files"), ""),
+                "/file" => ask_files(port, path, token("files"), "note.txt"),
+                "/file-save" => save_file(port, token("files"), save.clone()),
+                _ => panic!("{path} has no request here"),
+            };
+            let (head, body) = files_response(socket);
+            (*path, head.lines().next().unwrap().to_owned(), String::from_utf8_lossy(&body).into_owned())
+        });
+        answers.collect()
+    }
+}
+
 pub(super) fn check_https_restart_proof(port: u16, host: &str, origin: &str, key: Option<[u8; 32]>) {
     let mut tab = Client::connect_at(port, host, origin);
     if let Some(key) = key {

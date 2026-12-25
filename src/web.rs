@@ -23,7 +23,7 @@ mod restart;
 mod save;
 mod terminal;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod tree;
 mod wire;
 
@@ -48,10 +48,14 @@ const THREAD_LIMIT: usize = 24;
 const HELLO_LIMIT: usize = 16384;
 const HELLO_TIME: Duration = Duration::from_secs(5);
 
-/// Implemented by the app's screen inbox. Both calls are nonblocking.
+/// Implemented by the app's screen inbox. Its calls are nonblocking.
 pub trait Inbox: Send + Sync + 'static {
     fn reserve(&self) -> u64;
     fn attach(&self, generation: u64, terminal: Box<dyn Terminal + Send>, wake: Arc<dyn Fn() + Send + Sync>) -> bool;
+    /// The group does not run yet: no request with a body is served.
+    fn starting(&self) -> bool {
+        false
+    }
 }
 
 struct State {
@@ -372,6 +376,7 @@ fn handle(socket: TcpStream, shared: &Shared, id: u64) -> io::Result<()> {
     }
     if let Some(length) = request.body_length {
         return match request.path.as_str() {
+            _ if shared.inbox.starting() => attachment::reject(&mut input, &request, "403 Forbidden", "starting"),
             "/attachment" => attachment::receive(&mut input, shared, id, &request, length),
             "/files" => tree::receive(&mut input, shared, id, &request, length, true),
             "/file" => tree::receive(&mut input, shared, id, &request, length, false),

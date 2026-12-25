@@ -55,7 +55,7 @@ pub(crate) fn terminal_lines(review: &Review, area: Rect, page: &mut usize) -> (
 }
 
 pub(in crate::tui) fn ask(paths: &Paths, mut review: Review) -> io::Result<bool> {
-    let mut term = open_for_question(|| format!("{} has settings that need your trust. Start Collab in a terminal to review them.", paths.root.display()))?;
+    let mut term = open_for_question(|| unanswered(&paths.root))?;
     let mut out = io::stdout();
     let result = (|| {
         crossterm::execute!(out, event::EnableBracketedPaste)?;
