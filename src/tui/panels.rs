@@ -18,6 +18,7 @@
 use super::decision::Decision;
 use super::key_lines::{self, Focus, window};
 use super::*;
+use crate::runtime::worktree;
 
 impl TerminalApp {
     /// The poll card as Claude Code's question: a rule, the open polls as
@@ -610,7 +611,7 @@ impl TerminalApp {
             }
         }
         if let Some(&(ahead, behind)) = self.branches.get(&a.name) {
-            facts.push(vec![Span::styled(format!("collab/{}", a.name), dim), Span::styled(format!(" {}", ahead_behind(ahead, behind)), dim)]);
+            facts.push(vec![Span::styled(worktree::branch(&a.name).to_string(), dim), Span::styled(format!(" {}", ahead_behind(ahead, behind)), dim)]);
         }
         // one line where it fits; else a fact a line, each under the name
         // rather than wrapped to the column's edge, and a fact too long
@@ -702,7 +703,7 @@ impl TerminalApp {
                 facts.push(format!("{} tool call{}", calls.len(), if calls.len() == 1 { "" } else { "s" }));
             }
             if let Some(&(ahead, behind)) = self.branches.get(&a.name) {
-                facts.push(format!("collab/{} {}", a.name, ahead_behind(ahead, behind)));
+                facts.push(format!("{} {}", worktree::branch(&a.name), ahead_behind(ahead, behind)));
             }
             if !facts.is_empty() {
                 lines.push(Line::styled(facts.join(" · "), dim));

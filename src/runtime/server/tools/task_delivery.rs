@@ -165,7 +165,7 @@ impl Conn {
                 }
                 Some(r)
             }
-            None => Some(format!("collab/{}", self.name)),
+            None => Some(worktree::branch(&self.name).to_string()),
         }
     }
 
@@ -233,7 +233,7 @@ impl Conn {
             let others = self.sent_back(a.id).map_err(db)?;
             let tree = self.data.join("worktrees").join(&self.name);
             let stopped = || stop.is_some_and(|s| s.load(Ordering::Relaxed)) || self.hub.is_stopping();
-            if let Some(why) = wrong_delivery(&self.root, &tree, &format!("collab/{}", self.name), a.id, &others, &stopped) {
+            if let Some(why) = wrong_delivery(&self.root, &tree, &worktree::branch(&self.name).to_string(), a.id, &others, &stopped) {
                 b.text.push_str(&why);
                 return Ok(Some(false));
             }

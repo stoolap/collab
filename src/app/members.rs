@@ -798,7 +798,9 @@ impl App {
             self.mcp_cut.insert(new.to_owned(), c);
         }
         self.sync_roster();
-        if let Err(e) = self.hub.post(SYSTEM, "join", &format!("@{old} is now @{new}: its branch is collab/{new}; its tasks and reviews went with it")) {
+        if let Err(e) =
+            self.hub.post(SYSTEM, "join", &format!("@{old} is now @{new}: its branch is {}; its tasks and reviews went with it", worktree::branch(new)))
+        {
             self.error(format!("database error: {e}"));
         }
         self.command_reply(format!("@{old} is now @{new}; it goes on with its conversation on its next message"));

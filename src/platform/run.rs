@@ -33,6 +33,9 @@ pub struct Run {
     pub mouse: bool,
     /// collab installs its own updates in the background.
     pub update: bool,
+    /// Collab Desktop's image runs it (COLLAB_CONTAINER=1): the repository
+    /// is the computer's, whose own worktrees are not in sight here.
+    pub container: bool,
 }
 
 static RUN: OnceLock<Run> = OnceLock::new();
@@ -86,8 +89,11 @@ impl Run {
     fn from_vars(exe: std::io::Result<PathBuf>, var: impl Fn(&str) -> Option<OsString>) -> Self {
         let set = |key: &str| var(key).is_some_and(|v| !v.is_empty());
         let cli = exe.ok();
-        // A packaged CLI, checkout build, or missing program file updates nothing.
+        let container = var("COLLAB_CONTAINER").is_some_and(|v| v == "1");
+        // A packaged CLI, checkout build, or missing program file updates
+        // nothing, and a container's comes with its image.
         let update = !cfg!(feature = "packaged-cli")
+            && !container
             && var("COLLAB_NO_UPDATE").is_none()
             && cli.as_ref().is_some_and(|cli| !cli.components().any(|c| c.as_os_str() == "target"));
         Self {
@@ -100,6 +106,7 @@ impl Run {
             recording: var("TERN_TSP_RECORD").is_some(),
             mouse: var("COLLAB_MOUSE").is_none_or(|v| v != "0"),
             update,
+            container,
             cli,
         }
     }
@@ -118,6 +125,7 @@ impl Run {
             recording: false,
             mouse: false,
             update: false,
+            container: false,
         }
     }
 
@@ -137,6 +145,33 @@ impl Run {
 /// environment or opens a page.
 pub fn get() -> &'static Run {
     RUN.get_or_init(Run::unstated)
+}
+
+/// Whether this group runs in Collab Desktop's container.
+pub fn container() -> bool {
+    #[cfg(test)]
+    if IN_CONTAINER.load(std::sync::atomic::Ordering::Relaxed) {
+        return true;
+    }
+    get().container
+}
+
+#[cfg(test)]
+static IN_CONTAINER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Runs `f` as in a container, with every thread of the test's process.
+#[cfg(test)]
+pub(crate) fn in_container<T>(f: impl FnOnce() -> T) -> T {
+    use std::sync::atomic::Ordering::Relaxed;
+    struct Out;
+    impl Drop for Out {
+        fn drop(&mut self) {
+            IN_CONTAINER.store(false, Relaxed);
+        }
+    }
+    IN_CONTAINER.store(true, Relaxed);
+    let _out = Out;
+    f()
 }
 
 pub(crate) fn env_key(key: &str, name: &str) -> bool {
@@ -165,6 +200,10 @@ mod tests {
         assert!(found.tsp && found.mouse && !found.sdk_connect);
         let built = Run::from_vars(Ok("/src/collab/target/debug/collab".into()), none);
         assert!(!built.update);
+        for (value, container) in [("1", true), ("0", false), ("", false)] {
+            let run = Run::from_vars(Ok("/usr/local/bin/collab".into()), |k| (k == "COLLAB_CONTAINER").then(|| value.into()));
+            assert_eq!((run.container, run.update), (container, !container && !cfg!(feature = "packaged-cli")), "{value:?}");
+        }
     }
 
     #[test]

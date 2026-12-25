@@ -53,6 +53,8 @@ use paths::{
 use shell::{Dollar, command_slice, dollars, read_group, shell_words_with_patches, shell_words_with_stdin, simple_group_source, starts};
 pub(crate) use shell::{Word, direct_lock, shell_words, starts as starts_shell_command, substitutions};
 
+use crate::platform::git::{branch, branch_member};
+
 pub const FILE: &str = "rules";
 
 /// What a new group's rules file holds: how to write one. A file changed in
@@ -2225,7 +2227,9 @@ fn others_branch<'a>(own: Option<&Path>, args: &[&'a str]) -> Option<&'a str> {
         let r = r.rsplit_once(':').map_or(r, |(_, dst)| dst);
         r.strip_prefix("refs/heads/").unwrap_or(r).to_owned()
     };
-    let others = |a: &&str| name(a).strip_prefix("collab/").is_some_and(|n| Some(n) != mine);
+    // the other side's group (a container's, the computer's) has its own
+    let mine = mine.map(|n| branch(n).to_string());
+    let others = |a: &&str| Some(name(a)).filter(|n| branch_member(n).is_some()).is_some_and(|n| Some(n) != mine);
     let main = |a: &&str| matches!(name(a).as_str(), "main" | "master");
     let words: Vec<&str> = rest.iter().copied().filter(|a| !a.starts_with('-')).collect();
     match args[sub] {

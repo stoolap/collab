@@ -9,7 +9,7 @@ use crate::platform::paths::Paths;
 use crate::runtime::hub::Hub;
 use crate::runtime::member::AgentEvent;
 use crate::runtime::wake::NEWCOMER;
-use crate::runtime::worktree::{prompt_file, workdir_for};
+use crate::runtime::worktree::{branch, prompt_file, workdir_for};
 
 impl Agent {
     /// What its program starts with; `place` is its place's text, as
@@ -181,7 +181,8 @@ impl Agent {
                 + &format!(
                     "You work in the main checkout, {root}, where your conversation began. The other members \
                      work in git worktrees under {data}/worktrees/<name>, each on the branch \
-                     collab/<name>: review their work there.{scratch}",
+                     {branch}: review their work there.{scratch}",
+                    branch = branch("<name>"),
                     root = paths.root.display(),
                     data = paths.data.display()
                 );
@@ -228,12 +229,12 @@ impl Agent {
             )
         };
         who + &format!(
-            "You work in your own git worktree, on the branch collab/{name}.{base} Every member has one \
+            "You work in your own git worktree, on the branch {branch}.{base} Every member has one \
              next to yours: ../<name> is theirs. Read their work in their worktree. The main checkout \
              is {root}: do not change it unless the user asks. {copy} is the main checkout's last commit, kept by collab: \
              build, measure or try the main branch there (a before, a review's compare), never change it.{main}{main_updates}{scratch}",
             main = self.main_place(paths),
-            name = self.name,
+            branch = branch(&self.name),
             root = paths.root.display(),
             copy = paths.data.join("main").display()
         )

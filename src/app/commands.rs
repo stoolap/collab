@@ -1197,7 +1197,7 @@ impl App {
                     let _ = self.hub.add_metric(task, SYSTEM, "group cost", group, Some("$"), None, None);
                 }
                 if left {
-                    reply(self, format!("collab/{who} has commits after the one marked ready; they were not merged"));
+                    reply(self, format!("{} has commits after the one marked ready; they were not merged", worktree::branch(who)));
                 }
                 // its work is in: a big context is compacted, so each later
                 // call reads less

@@ -14,7 +14,10 @@
 
 use super::*;
 use crate::app::commands::task_criteria;
-use crate::runtime::hub::{PersonTaskChange, Posted, person_task_actions};
+use crate::runtime::{
+    hub::{PersonTaskChange, Posted, person_task_actions},
+    worktree,
+};
 use crate::store::{PanelTask, PanelTaskDetail, PanelTaskEvent, PanelTaskStage as Stage, PanelTasks, PrWaits, changed_effort, task_effort};
 use crate::text::secrets::{mask, mask_lines};
 use serde::Deserialize;
@@ -414,7 +417,8 @@ impl App {
         let history = detail.history.iter().map(|event| history_row(event, detail, &self.opts.human)).collect::<Vec<_>>();
         let parts = detail.parts.iter().map(|part| self.web_task_row(part, None, &[], waits)).collect::<Vec<_>>();
         let measurements = detail.measurements.iter().filter(|m| visible_metric(&m.name)).map(measure).collect::<Vec<_>>();
-        let branch = task.owner.as_ref().and_then(|owner| self.branches.get(owner).map(|(ahead, _)| json!({"name":format!("collab/{owner}"),"ahead":ahead})));
+        let branch =
+            task.owner.as_ref().and_then(|owner| self.branches.get(owner).map(|(ahead, _)| json!({"name":worktree::branch(owner).to_string(),"ahead":ahead})));
         let owner_role = task.owner.as_deref().and_then(|owner| self.hub.role(owner)).map(|role| role.name());
         let mut value = json!({ "row":self.web_task_row(task,None,&detail.measurements,waits), "author":detail.author, "role":owner_role, "effortBy":detail.effort_by, "source":detail.source, "pr":detail.pr, "branch":branch,
             "commit":detail.commit, "note":detail.note.as_deref().map(mask), "handoff":detail.handoff.as_deref().map(mask),

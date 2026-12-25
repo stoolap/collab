@@ -166,6 +166,8 @@ pub struct Control(Arc<Shared>);
 #[derive(Default)]
 struct Shared {
     stop: AtomicBool,
+    /// `Outcome::reopen` of a start that ended.
+    reopen: AtomicBool,
     events: Mutex<Option<Sender<Ev>>>,
     inbox: WebScreenInbox,
     local_files: OnceLock<LocalFiles>,
@@ -285,6 +287,10 @@ impl Control {
         Ok(())
     }
 
+    pub(super) fn reopen(&self) {
+        self.0.reopen.store(true, Ordering::Release);
+    }
+
     pub(super) fn start_stop(&self) -> &AtomicBool {
         &self.0.stop
     }
@@ -372,6 +378,15 @@ pub struct Outcome {
     pub restart: bool,
     /// The browser connection to hand to the restarted program.
     pub web: Option<crate::web::RestartGuard>,
+    /// This run made the repository in a container, and no member started:
+    /// the program ends with `REOPEN`.
+    pub reopen: bool,
+}
+
+impl Outcome {
+    /// The exit code that asks Collab Desktop for a new container, with the
+    /// new repository's git config and hooks read-only.
+    pub const REOPEN: i32 = 76;
 }
 
 impl Instance<'_> {
@@ -395,12 +410,12 @@ impl Instance<'_> {
     pub fn wait(self) -> io::Result<Outcome> {
         let Some(started) = self.started else {
             self.control.retire();
-            return Ok(Outcome { restart: false, web: None });
+            return Ok(Outcome { restart: false, web: None, reopen: self.control.0.reopen.load(Ordering::Acquire) });
         };
         let result = started.run(self.resume);
         self.control.retire();
         let (restart, web) = result?;
-        Ok(Outcome { restart, web })
+        Ok(Outcome { restart, web, reopen: false })
     }
 
     /// End the screen loop and close the group as `wait` does.

@@ -16,6 +16,7 @@
 //! steps.
 
 use super::*;
+use crate::runtime::worktree;
 
 /// A lane of the Work Tape: its ref (a member's name, "task N"), the name
 /// it shows, whether a member's, its state as tern's lanes have it, what
@@ -90,7 +91,8 @@ pub(super) fn task_lanes(flow: &[(String, String, i64, crate::runtime::hub::Abou
             if step != "merge.ok" {
                 continue;
             }
-            let Some(owner) = about.actor.as_deref().or_else(|| body.strip_prefix("merged collab/").and_then(|r| r.split(' ').next())) else { continue };
+            let said = || body.strip_prefix("merged ").and_then(worktree::branch_member)?.split(' ').next();
+            let Some(owner) = about.actor.as_deref().or_else(said) else { continue };
             for l in lanes.iter_mut().filter(|l| l.owner == owner && l.stages.last().is_some_and(|s| s.2.is_none() && s.0 == "waits for merge")) {
                 l.end(at, false, Some("merged".into()));
                 l.merged = true;

@@ -670,7 +670,7 @@ impl Conn {
                 // with where its work so far is, which a note may forget
                 let refused = match a.reopen {
                     true => {
-                        let handoff = format!("@{0} gave it back; its work so far is on collab/{0} unless merged:\n{reason}", self.name);
+                        let handoff = format!("@{} gave it back; its work so far is on {} unless merged:\n{reason}", self.name, worktree::branch(&self.name));
                         self.hub.write(|s| s.hand_off(a.id, &self.name, &handoff, title))
                     }
                     false => self.hub.write(|s| s.drop_task(a.id, &self.name, reason, title)),
@@ -754,7 +754,7 @@ impl Conn {
                 let at = match (sha, self.hub.write(|s| s.pr(a.task)).map_err(db)?) {
                     (Some(s), _) => format!("{s}^{{commit}}"),
                     (None, Some(n)) => format!("refs/collab/pr/{n}"),
-                    (None, None) => format!("collab/{}", self.name),
+                    (None, None) => worktree::branch(&self.name).to_string(),
                 };
                 let head = git(&self.root, &["rev-parse", "--verify", "--quiet", "--short=7", &at]);
                 if head.is_none()
@@ -923,7 +923,7 @@ impl Conn {
             return Ok(false);
         }
         let git = |args: &[&str]| git(root, args);
-        let branch = format!("collab/{name}");
+        let branch = worktree::branch(name).to_string();
         let Some(commit) = git(&["rev-parse", "--verify", "--quiet", &branch]) else {
             let _ = write!(out, "there is no branch {branch}");
             return Ok(false);
@@ -1017,7 +1017,7 @@ impl Conn {
     pub(super) fn mark_ready(hub: &Hub, name: &str, commit: &str, base: &str, count: &str, head: &str, notice: &mut String) -> stoolap::Result<()> {
         hub.set_ready(name, commit);
         notice.clear();
-        let _ = write!(notice, "@{name} marked collab/{name} ready to merge into {base}: {count} commit(s), at {head}");
+        let _ = write!(notice, "@{name} marked {} ready to merge into {base}: {count} commit(s), at {head}", worktree::branch(name));
         hub.notice_to("ready", notice, None, About { sha: Some(commit.to_owned()), ..About::of(name, None, None) })?;
         Ok(())
     }

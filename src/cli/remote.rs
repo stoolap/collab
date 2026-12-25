@@ -172,7 +172,7 @@ impl Remote {
             return Err(("listen", "This connection already listens.".into()));
         }
         let (relay, proof) = if let Some(port) = port {
-            if std::env::var_os("COLLAB_CONTAINER").as_deref() != Some(std::ffi::OsStr::new("1")) {
+            if !crate::platform::run::container() {
                 return Err(("listen", "TCP relay is only available in a Collab container.".into()));
             }
             let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).map_err(|error| {

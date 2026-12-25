@@ -333,6 +333,32 @@ fn program_resume_token_does_not_reach_a_child_or_change_non_tern_output() {
     assert_eq!(run(false), run(true));
 }
 
+/// Its collab comes with the image that Collab Desktop builds.
+#[cfg(all(unix, not(feature = "packaged-cli")))]
+#[test]
+fn a_container_s_collab_asks_for_no_release_and_names_the_desktop() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = tempfile::tempdir().unwrap();
+    let asked = fixture.path().join("asked");
+    let curl = fixture.path().join("curl");
+    std::fs::write(&curl, format!("#!/bin/sh\n: > '{}'\nexit 1\n", asked.display())).unwrap();
+    std::fs::set_permissions(&curl, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let run = |command: &str, container: &str| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_collab"));
+        cmd.env_clear().env("PATH", fixture.path()).env("HOME", fixture.path()).env("COLLAB_CONTAINER", container);
+        let out = cmd.current_dir(fixture.path()).arg(command).output().unwrap();
+        let requested = std::fs::remove_file(&asked).is_ok();
+        (out.status.code(), String::from_utf8(out.stdout).unwrap() + &String::from_utf8(out.stderr).unwrap(), requested)
+    };
+    let text = "This Collab follows the version of Collab Desktop.";
+    assert_eq!(run("update", "1"), (Some(1), format!("collab: {text} Update Collab Desktop, then open the project again.\n"), false));
+    let (_, said, requested) = run("doctor", "1");
+    assert!(said.contains(&format!("collab {}: {text}", env!("CARGO_PKG_VERSION"))) && !requested, "{said}");
+    let (_, said, requested) = run("doctor", "0");
+    assert!(!said.contains(text) && requested, "{said}");
+}
+
 /// doctor's last line and exit code, with fake commands only on PATH: no
 /// provider stops it; no commit and no gh only count as warnings.
 #[cfg(unix)]
@@ -776,16 +802,108 @@ fn a_renamed_openai_environment_variable_warns_once_without_its_value() {
     }
 }
 
+/// A new terminal: the side that the test reads and types on, and the program's.
+#[cfg(unix)]
+fn terminal() -> (std::fs::File, std::fs::File) {
+    use std::os::fd::FromRawFd;
+    let (mut main, mut side) = (-1, -1);
+    let mut size = libc::winsize { ws_row: 30, ws_col: 100, ws_xpixel: 0, ws_ypixel: 0 };
+    // SAFETY: both descriptors and the size are writable, and the other pointers are null.
+    assert_eq!(unsafe { libc::openpty(&mut main, &mut side, std::ptr::null_mut(), std::ptr::null_mut(), &raw mut size) }, 0);
+    // SAFETY: openpty gave these two descriptors, which nothing else owns.
+    unsafe { (std::fs::File::from_raw_fd(main), std::fs::File::from_raw_fd(side)) }
+}
+
+/// `cmd` in a session of its own, with `terminal` or none. The caller keeps
+/// `terminal` open until the spawn.
+#[cfg(unix)]
+fn controlled_by(cmd: &mut Command, terminal: Option<&std::fs::File>) {
+    use std::os::{fd::AsRawFd, unix::process::CommandExt};
+    let terminal = terminal.map(|side| side.as_raw_fd());
+    // SAFETY: two syscalls. setsid takes the controlling terminal away, and
+    // the descriptor of the new one stays open until the exec.
+    unsafe {
+        cmd.pre_exec(move || {
+            let set = libc::setsid() >= 0 && terminal.is_none_or(|fd| libc::ioctl(fd, libc::TIOCSCTTY as _, 0) >= 0);
+            if set { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+        })
+    };
+}
+
+/// Collab Desktop makes the container again when it sees the code: this one
+/// began with no git config and hooks to protect.
+#[cfg(unix)]
+#[test]
+fn a_container_that_makes_the_repository_ends_with_its_own_code() {
+    use std::io::{Read, Write};
+    use std::time::{Duration, Instant};
+
+    let fixture = tempfile::tempdir().unwrap();
+    let at = |name: &str| fixture.path().join(name);
+    std::fs::create_dir(at("kite")).unwrap();
+    std::fs::write(at("gitconfig"), "[user]\n\tname = Test\n\temail = test@example.invalid\n").unwrap();
+    let (mut screen, side) = terminal();
+    let mut serve = Command::new(env!("CARGO_BIN_EXE_collab"));
+    serve.args(["web", "serve"]).current_dir(at("kite")).env("COLLAB_CONTAINER", "1");
+    serve.env("COLLAB_HOME", at("home")).env("HOME", fixture.path()).env("COLLAB_TSP", "0").env("TERM", "xterm-256color");
+    serve.env("GIT_CONFIG_GLOBAL", at("gitconfig")).env("GIT_CONFIG_NOSYSTEM", "1");
+    serve.stdin(side.try_clone().unwrap()).stdout(side.try_clone().unwrap()).stderr(std::fs::File::create(at("log")).unwrap());
+    controlled_by(&mut serve, Some(&side));
+    let mut serve = serve.spawn().unwrap();
+    drop(side);
+    let mut keys = screen.try_clone().unwrap();
+    std::thread::spawn(move || while matches!(screen.read(&mut [0; 4096]), Ok(1..)) {});
+    let end = Instant::now() + Duration::from_secs(30);
+    let status = loop {
+        if let Some(status) = serve.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() > end {
+            let _ = serve.kill();
+            panic!("{}", std::fs::read_to_string(at("log")).unwrap());
+        }
+        // Enter makes the commit, once the step takes it.
+        let _ = keys.write_all(b"\r");
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    let said = std::fs::read_to_string(at("log")).unwrap();
+    assert_eq!(status.code(), Some(76), "{said}");
+    assert_eq!(said, "collab: The repository is ready. Collab Desktop opens the project again in a new container.\n");
+    assert!(at("kite/.git/refs/heads").exists() && !at("kite/.git/collab.lock").exists());
+}
+
+#[test]
+fn a_group_of_the_repository_s_other_side_ends_a_start_with_its_reason_last() {
+    use std::io::BufRead;
+    let fixture = tempfile::tempdir().unwrap();
+    let root = collab::platform::paths::canonical(fixture.path()).unwrap().join("kite");
+    std::fs::create_dir(&root).unwrap();
+    assert!(Command::new("git").args(["init", "-q"]).current_dir(&root).status().unwrap().success());
+    let run = |home: &str, container: &str| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_collab"));
+        cmd.arg("serve").current_dir(&root).env("COLLAB_HOME", fixture.path().join(home)).env("COLLAB_CONTAINER", container);
+        cmd
+    };
+    let in_docker = format!("collab: A group in Docker works in this repository: {}. Stop it in Collab Desktop, then start again.", root.display());
+    let outside = "collab: A group outside this container works in this repository. Stop it, then open the project again.".to_owned();
+    for (first, second, text) in [("1", "0", in_docker), ("0", "1", outside)] {
+        let mut runs = run(first, first).stderr(std::process::Stdio::piped()).spawn().unwrap();
+        let mut said = String::new();
+        std::io::BufReader::new(runs.stderr.take().unwrap()).read_line(&mut said).unwrap();
+        let refused = run(second, second).output().unwrap();
+        runs.kill().unwrap();
+        runs.wait().unwrap();
+        assert!(said.starts_with("collab: serving"), "{said}");
+        assert_eq!((refused.status.code(), String::from_utf8(refused.stderr).unwrap().lines().last()), (Some(1), Some(&*text)));
+    }
+}
+
 /// As a service runs it: no terminal to read a key from or to draw on.
 #[cfg(unix)]
 #[test]
 fn a_start_without_a_terminal_waits_for_its_page_or_says_what_the_person_does() {
     use std::io::Read;
-    use std::os::fd::{AsRawFd, FromRawFd};
-    use std::os::unix::{
-        fs::{FileTypeExt, PermissionsExt},
-        process::CommandExt,
-    };
+    use std::os::unix::fs::{FileTypeExt, PermissionsExt};
     use std::process::Stdio;
     use std::time::{Duration, Instant};
 
@@ -820,26 +938,13 @@ fn a_start_without_a_terminal_waits_for_its_page_or_says_what_the_person_does() 
     let start = |args: &[&str], [input, output]: [bool; 2], done: &dyn Fn(&str) -> bool| {
         let log = dir.path().join("log");
         let file = std::fs::File::create(&log).unwrap();
-        let (mut main, mut side) = (-1, -1);
-        let mut size = libc::winsize { ws_row: 30, ws_col: 100, ws_xpixel: 0, ws_ypixel: 0 };
-        // SAFETY: both descriptors and the size are writable, and the other pointers are null.
-        assert_eq!(unsafe { libc::openpty(&mut main, &mut side, std::ptr::null_mut(), std::ptr::null_mut(), &raw mut size) }, 0);
-        // SAFETY: openpty gave these two descriptors, which nothing else owns.
-        let (mut screen, side) = unsafe { (std::fs::File::from_raw_fd(main), std::fs::File::from_raw_fd(side)) };
+        let (mut screen, side) = terminal();
         let mut serve = Command::new(env!("CARGO_BIN_EXE_collab"));
         serve.args(args).current_dir(&repo).env("COLLAB_HOME", &home).env("COLLAB_NO_UPDATE", "1").env("COLLAB_TSP", "0").env("PATH", &path);
         serve.env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").env("TERM", "xterm-256color");
         serve.stdin(if input { side.try_clone().unwrap().into() } else { Stdio::null() });
         serve.stdout(if output { side.try_clone().unwrap() } else { file.try_clone().unwrap() }).stderr(file);
-        let terminal = (input || output).then(|| side.as_raw_fd());
-        // SAFETY: two syscalls. setsid takes the controlling terminal away, and
-        // the descriptor of the new one stays open until the exec.
-        unsafe {
-            serve.pre_exec(move || {
-                let set = libc::setsid() >= 0 && terminal.is_none_or(|fd| libc::ioctl(fd, libc::TIOCSCTTY as _, 0) >= 0);
-                if set { Ok(()) } else { Err(std::io::Error::last_os_error()) }
-            })
-        };
+        controlled_by(&mut serve, (input || output).then_some(&side));
         let mut serve = serve.spawn().unwrap();
         drop(side);
         let (send, drawn) = std::sync::mpsc::channel();

@@ -145,7 +145,23 @@ fn begin(
             return Ok(None);
         }
         // before workdir places the first member
-        if !input.first_commit(&paths, tsp.as_mut())? || !input.trust(&paths, tsp.as_mut())? {
+        let repository = || server::git(&paths.root, &["rev-parse", "--git-dir"]).is_some();
+        let bare = crate::platform::run::container() && !repository();
+        if !input.first_commit(&paths, tsp.as_mut())? {
+            return Ok(None);
+        }
+        // Collab Desktop protects the git config and hooks when it makes the
+        // container. A repository made in this run has no protection, so no
+        // member starts in it: the next container goes on after this step.
+        if bare && repository() {
+            if use_setup {
+                setup::apply(&paths, &names, start)?;
+                paths.keep_members(&names)?;
+            }
+            control.reopen();
+            return Ok(None);
+        }
+        if !input.trust(&paths, tsp.as_mut())? {
             return Ok(None);
         }
         if use_setup {

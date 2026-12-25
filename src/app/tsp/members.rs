@@ -18,7 +18,7 @@
 use super::web_screen::{StartNotice, StartScreen};
 use super::*;
 use crate::app::job_output::{Completed, Place, Readout};
-use crate::runtime::{member::JobOutcome, wake::COMPACTING};
+use crate::runtime::{member::JobOutcome, wake::COMPACTING, worktree};
 
 #[derive(Default)]
 pub(super) struct Background {
@@ -518,7 +518,7 @@ impl App {
             facts.push(format!("{count} tool call{}", if count == 1 { "" } else { "s" }));
         }
         if let Some(&(ahead, behind)) = self.branches.get(&a.name) {
-            facts.push(format!("collab/{} {}", a.name, super::super::ahead_behind(ahead, behind)));
+            facts.push(format!("{} {}", worktree::branch(&a.name), super::super::ahead_behind(ahead, behind)));
         }
         if !facts.is_empty() {
             // dim as a span: tern draws no text's tone here
@@ -552,8 +552,10 @@ impl App {
             super::super::MemberUsage::Usd(usd) => Some(usd),
             super::super::MemberUsage::Tokens(_) => None,
         });
-        let branch =
-            self.branches.get(&a.name).map(|&(ahead, behind)| serde_json::json!({"name": format!("collab/{}", a.name), "ahead": ahead, "behind": behind}));
+        let branch = self
+            .branches
+            .get(&a.name)
+            .map(|&(ahead, behind)| serde_json::json!({"name": worktree::branch(&a.name).to_string(), "ahead": ahead, "behind": behind}));
         serde_json::json!({
             "task": task, "context": (a.context > 0).then(|| serde_json::json!({"used": a.context, "limit": a.window})),
             "cache": cache, "cost": cost, "branch": branch,
@@ -688,7 +690,7 @@ impl App {
         facts.extend(super::super::requests(a));
         facts.extend(self.openai_limits(a).map(|text| self.surface.web_clock_suffix(text)));
         if let Some(&(ahead, behind)) = self.branches.get(&a.name) {
-            facts.push(format!("collab/{} {}", a.name, super::super::ahead_behind(ahead, behind)));
+            facts.push(format!("{} {}", worktree::branch(&a.name), super::super::ahead_behind(ahead, behind)));
         }
         if !facts.is_empty() {
             // dim as a span: tern draws no text's tone here

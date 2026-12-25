@@ -184,6 +184,8 @@ fn a_joined_member_runs_in_the_root_and_changes_its_worktree_unasked() {
     assert_eq!(add_dir(&a), Some(w.to_string_lossy().into_owned()));
     let place = a.place(&paths, "robin");
     assert!(place.contains(&format!("your worktree is {}", w.display())) && place.contains("on the branch collab/ann"), "{place}");
+    let inside = crate::platform::run::in_container(|| a.place(&paths, "robin"));
+    assert_eq!(inside, place.replace("on the branch collab/ann.", "on the branch collab-docker/ann."));
     assert!(place.contains("Before asking for review, rebase your branch on main and resolve any conflicts yourself"));
     assert!(place.contains("After approval, skip `ready` for a PR or a task with no commit. Skip it if collab announces a merge now or after checks."));
     assert!(place.contains("Otherwise rebase on main and call `ready`."));

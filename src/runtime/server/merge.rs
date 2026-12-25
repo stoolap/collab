@@ -51,7 +51,7 @@ pub(super) fn merge_within(hub: &Hub, paths: &Paths, who: &str, notice: Option<&
         return Merged::Not(PR_MAIN_FLOW.into());
     }
     // stopped before it starts: no git runs, and the mark stays for /merge
-    let branch = format!("collab/{who}");
+    let branch = worktree::branch(who).to_string();
     let secs = limit.as_secs();
     let late = || format!("{branch} was not merged: git merge did not end in {secs} s, so collab stopped it. /merge @{who} tries again.");
     if stop() {
@@ -228,7 +228,7 @@ pub const SLOW: Duration = Duration::from_secs(2);
 
 /// The line that says member `who`'s merge still runs.
 pub fn slow(who: &str) -> String {
-    format!("merging collab/{who}: git has run {} s; /stop @all stops it and every member's turn", SLOW.as_secs())
+    format!("merging {}: git has run {} s; /stop @all stops it and every member's turn", worktree::branch(who), SLOW.as_secs())
 }
 
 /// What the merge worker tells of its jobs.
@@ -379,7 +379,7 @@ pub(super) fn scratch_body(dir: &Path, size: Option<u64>) -> Option<String> {
 
 /// Why member `who`'s merge, running or waiting, did not merge: /stop.
 pub fn stopped(who: &str) -> String {
-    format!("collab/{who} was not merged: /stop @all stopped git merge. /merge @{who} tries again.")
+    format!("{} was not merged: /stop @all stopped git merge. /merge @{who} tries again.", worktree::branch(who))
 }
 
 /// The most a fetch of a pull request's head may take: a member's call

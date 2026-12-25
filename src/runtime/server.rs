@@ -33,7 +33,7 @@ use stoolap::Database;
 use crate::platform::ipc::{self, Listener, Stream};
 use crate::platform::paths::Paths;
 use crate::runtime::hub::{self, About, Hub, Role, Woke};
-use crate::runtime::mcp;
+use crate::runtime::{mcp, worktree};
 use crate::store::{self, Msg, NO_COMMIT_END, Refusal, SYSTEM, Session};
 
 mod builds;
@@ -104,6 +104,8 @@ pub struct Server {
     pub(crate) door: Door,
     due: thread::JoinHandle<()>,
     pr_poll: Option<thread::JoinHandle<()>>,
+    /// Held until the server is closed.
+    _side: Option<worktree::RepositorySide>,
     /// Runs on the closing thread just before the database closes.
     #[cfg(test)]
     pub(crate) at_database: Option<Box<dyn FnOnce() + Send>>,
@@ -204,6 +206,8 @@ pub(crate) fn start_behind(paths: &Paths, mut door: Door, stop: Option<&AtomicBo
     let log = door.log.clone();
     let _scope = log.enter();
     let stopped = || stop.is_some_and(|stop| stop.load(Ordering::Relaxed));
+    // before anything here touches a worktree or a branch
+    let side = worktree::RepositorySide::acquire(&paths.root)?;
     // a new project's, made faster than the open below and the migration
     // make it; after a stop the open ends the start
     if !paths.data.join("db").exists()
@@ -277,6 +281,7 @@ pub(crate) fn start_behind(paths: &Paths, mut door: Door, stop: Option<&AtomicBo
         door,
         due,
         pr_poll,
+        _side: side,
         #[cfg(test)]
         at_database: None,
     };

@@ -3515,6 +3515,38 @@ mod check_queue {
         assert_eq!(std::fs::read_to_string(w.join("lexer")).unwrap(), "main's");
     }
 
+    #[test]
+    fn a_rebase_of_collab_s_removes_only_its_own_record() {
+        let check = |container: bool| {
+            let f = Fixture::new();
+            let root = &f.paths.root;
+            let tmp = tempfile::tempdir().unwrap();
+            let (w, approved) = approved_behind(&f, tmp.path());
+            if container {
+                git(root, &["branch", "-m", "collab/bob", "collab-docker/bob"]).unwrap();
+            }
+            let foreign = tmp.path().join("foreign");
+            git(root, &["worktree", "add", "-q", "--detach", &foreign.to_string_lossy(), "main"]).unwrap();
+            std::fs::rename(&foreign, tmp.path().join("away")).unwrap();
+            // a stop left one, and its folder is gone or no worktree any more
+            let left = f.paths.data.join("rebase").join("bob");
+            for folder in [false, true] {
+                git(root, &[worktree::add(), &["-q", "--detach", "--force", &left.to_string_lossy(), &approved]].concat()).unwrap();
+                std::fs::remove_dir_all(&left).unwrap();
+                if folder {
+                    std::fs::create_dir_all(left.join("in-the-way")).unwrap();
+                    git(root, &["update-ref", &format!("refs/heads/{}", worktree::branch("bob")), &approved]).unwrap();
+                    git(&w, &["reset", "-q", "--hard", &approved]).unwrap();
+                }
+                assert!(super::checks::rebase_approved(&f.hub, root, &f.paths.data, "bob", &|| false).is_some(), "{folder}");
+                let list = git(root, &["worktree", "list", "--porcelain"]).unwrap();
+                assert!(list.contains("/foreign\n") && !list.contains("/rebase/bob\n"), "{list}");
+            }
+        };
+        check(false);
+        crate::platform::run::in_container(|| check(true));
+    }
+
     /// The branch moves off the approved commit while collab moves it: the
     /// files go back, the index is the owner's, and nothing of collab's is
     /// left. A lock of the owner's git leaves the move to the owner.

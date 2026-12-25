@@ -184,7 +184,11 @@ pub fn run(dir: &Path) -> std::io::Result<Result<String, String>> {
     lines.extend(mcp_checks(settings_paths::mcp_directory().as_deref(), &AtomicBool::new(false), Duration::from_secs(5)));
     lines.extend(git(output("git", &["--version"], None), output("git", &["rev-parse", "--verify", "HEAD"], Some(root)).is_some_and(|o| o.0), root));
     lines.extend(gh(output("gh", &["--version"], None), output("gh", &["auth", "status"], None).is_some_and(|o| o.0)));
-    lines.push(version(update::latest(), update::automatic()));
+    lines.push(if crate::platform::run::container() {
+        line(Mark::Ok, format!("collab {}: {}", update::shown(update::current()), update::IN_CONTAINER), "")
+    } else {
+        version(update::latest(), update::automatic())
+    });
     lines.push(data(&paths.data));
     lines.push(scratch(super::scratch::report(&paths, std::time::Instant::now() + Duration::from_secs(10))));
     if let Some(setting) = crate::platform::scratch::build_root(&paths.data) {

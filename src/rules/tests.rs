@@ -1885,6 +1885,18 @@ fn a_scratch_file_in_tmp_and_a_read_of_another_s_tree_go_on() {
     assert!(said("fd -H rs ../alice").is_none());
 }
 
+/// One repository can have a group on the computer and one in a container.
+#[test]
+fn a_member_moves_no_branch_of_the_repository_s_other_side() {
+    let data = Path::new("/homes/u/.collab/p/1");
+    let cwd = Path::new("/homes/u/.collab/p/1/worktrees/bob");
+    let said = |c: &str| redirected(data, Some("bob"), cwd, Some(Path::new("/homes/u")), c).is_some();
+    let (host, inside) = ("git branch -d collab/bob", "git branch -d collab-docker/bob");
+    assert_eq!((said(host), said(inside)), (false, true));
+    assert_eq!(crate::platform::run::in_container(|| (said(host), said(inside))), (true, false));
+    assert!(crate::platform::run::in_container(|| said("git branch -D collab-docker/alice")));
+}
+
 #[test]
 fn what_holds_the_data_main_and_another_s_branch_are_not_moved() {
     // commands an older rule set let through

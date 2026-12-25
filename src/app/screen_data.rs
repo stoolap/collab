@@ -263,7 +263,7 @@ pub(super) fn branches(root: &Path, names: &[String], stopped: &dyn Fn() -> bool
         return out;
     }
     for name in names {
-        let range = format!("HEAD...collab/{name}");
+        let range = format!("HEAD...{}", crate::runtime::worktree::branch(name));
         let Ok(o) = std::process::Command::new("git").arg("-C").arg(root).args(["rev-list", "--left-right", "--count", &range]).output() else { continue };
         let text = String::from_utf8_lossy(&o.stdout);
         if let (true, Some((behind, ahead))) = (o.status.success(), text.trim().split_once('\t'))

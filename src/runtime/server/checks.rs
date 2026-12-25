@@ -173,7 +173,7 @@ fn resume_deliveries(hub: &Arc<Hub>, root: &Arc<Path>, data: &Arc<Path>) -> stoo
         if status != "done"
             || hub.write(|s| s.delivery(*id))?.is_some()
             || hub.approved_at(&owner).as_deref() == Some(commit)
-            || git(root, &["rev-parse", "--verify", "--quiet", &format!("collab/{owner}")]).as_deref() != Some(commit)
+            || git(root, &["rev-parse", "--verify", "--quiet", &worktree::branch(&owner).to_string()]).as_deref() != Some(commit)
             || hub.write(|s| s.passed(*id, commit))?
             // one merged already is past checking
             || git(root, &["merge-base", "--is-ancestor", commit, "HEAD"]).is_some()
@@ -388,7 +388,10 @@ impl PendingCheck {
                 // held by its owner again, ready refuses it
                 if solo {
                     let text = if carry {
-                        format!("✗ task {id}: {note}, on collab's rebase of collab/{owner}, so it is not merged: fix it and call done again: {why}")
+                        format!(
+                            "✗ task {id}: {note}, on collab's rebase of {}, so it is not merged: fix it and call done again: {why}",
+                            worktree::branch(owner)
+                        )
                     } else {
                         format!("✗ task {id}: {note}, so it is not approved: {why}")
                     };
@@ -421,7 +424,7 @@ fn carried_ready(root: &Path, owner: &str, commit: &str, stop: &dyn Fn() -> bool
         let (end, out) = run_limited(&mut cmd, WORKTREE_LIMIT.saturating_sub(start.elapsed()), stop).ok()?;
         matches!(end, End::Exit(s) if s.success()).then_some(out)
     };
-    let branch = format!("collab/{owner}");
+    let branch = worktree::branch(owner).to_string();
     if git(&["rev-parse", "--verify", "--quiet", &branch])?.trim() != commit {
         return None;
     }
@@ -463,7 +466,7 @@ thread_local! {
 /// when it is left to its owner as before. `stop`, the reviewer's /stop or
 /// collab's, ends a git that runs a hook (worktree add, rebase).
 pub(super) fn rebase_approved(hub: &Hub, root: &Path, data: &Path, owner: &str, stop: &dyn Fn() -> bool) -> Option<String> {
-    let branch = format!("collab/{owner}");
+    let branch = worktree::branch(owner).to_string();
     let approved = hub.approved_at(owner)?;
     if git(root, &["rev-parse", "--verify", "--quiet", &branch])? != approved {
         return None;
@@ -477,9 +480,12 @@ pub(super) fn rebase_approved(hub: &Hub, root: &Path, data: &Path, owner: &str, 
     let d = dir.to_string_lossy().into_owned();
     // one a restart left in the way
     let clear = || {
-        let _ = git(root, &["worktree", "remove", "--force", &d]);
-        let _ = std::fs::remove_dir_all(&dir);
-        let _ = git(root, &["worktree", "prune"]);
+        let remove = || git(root, &[worktree::remove(), &[&d]].concat());
+        // git leaves a folder it cannot read as a worktree: without the
+        // folder it removes the record
+        if remove().is_none() && std::fs::remove_dir_all(&dir).is_ok() {
+            let _ = remove();
+        }
     };
     clear();
     // the two that run hooks (post-checkout, pre-rebase, post-rewrite) end
@@ -489,7 +495,7 @@ pub(super) fn rebase_approved(hub: &Hub, root: &Path, data: &Path, owner: &str, 
     // repository: they end on their own, and the move's two (read-tree,
     // update-ref) run whole, as one cut half way could not be finished
     let timed = |dir: &Path, args: &[&str]| git_out_within(dir, args, REBASE_TIME, stop);
-    let rebased = timed(root, &["worktree", "add", "--detach", "--force", &d, &approved])
+    let rebased = timed(root, &[worktree::add(), &["--detach", "--force", &d, &approved]].concat())
         .and_then(|_| timed(&dir, &["rebase", "--quiet", &base]))
         .and_then(|_| git(&dir, &["rev-parse", "HEAD"]));
     clear();
@@ -612,7 +618,7 @@ pub fn finish_rebases(hub: &Hub, root: &Path, data: &Path) {
                 continue;
             }
         };
-        let branch = format!("collab/{owner}");
+        let branch = worktree::branch(owner).to_string();
         let at = git(root, &["rev-parse", "--verify", "--quiet", &branch]);
         let w = Path::new(w);
         // the worktree's index.lock with collab's token: collab held it
@@ -708,12 +714,12 @@ pub(super) fn own_lines(root: &Path, commit: &str) -> Option<Vec<String>> {
 /// left by one gone is no one's work.
 pub(super) fn overlap(root: &Path, name: &str, members: &[String], held: &[store::Held], out: &mut String) {
     let files = |b: &str| git(root, &["diff", "--name-only", &format!("HEAD...{b}")]).unwrap_or_default();
-    let mine = files(&format!("collab/{name}"));
+    let mine = files(&worktree::branch(name).to_string());
     let mine: Vec<&str> = mine.lines().collect();
-    let branches = git(root, &["for-each-ref", "--format=%(refname:short)", "refs/heads/collab/"]).unwrap_or_default();
+    let branches = git(root, &["for-each-ref", "--format=%(refname:short)", &format!("refs/heads/{}", worktree::branches())]).unwrap_or_default();
     let mut head = false;
     for b in branches.lines() {
-        let Some(other) = b.strip_prefix("collab/").filter(|o| *o != name && members.iter().any(|m| m == o)) else { continue };
+        let Some(other) = worktree::branch_member(b).filter(|o| *o != name && members.iter().any(|m| m == o)) else { continue };
         let theirs = files(b);
         let shared: Vec<&str> = theirs.lines().filter(|f| mine.is_empty() || mine.contains(f)).collect();
         if shared.is_empty() {
@@ -795,7 +801,7 @@ fn check_work(hub: &Hub, root: &Path, data: &Path, id: i64, commit: &str, checks
     let short = &commit[..commit.len().min(7)];
     let dir = data.join("checks").join(format!("{id}-{short}"));
     let d = dir.to_string_lossy();
-    let remove = ["worktree", "remove", "--force", &d];
+    let remove = [worktree::remove(), &[&d]].concat();
     let git = |args: &[&str], stop: &dyn Fn() -> bool| {
         run_limited(Command::new("git").arg("-C").arg(root).args(args).env("GIT_TERMINAL_PROMPT", "0"), WORKTREE_LIMIT, stop)
     };
@@ -809,7 +815,7 @@ fn check_work(hub: &Hub, root: &Path, data: &Path, id: i64, commit: &str, checks
                 _ => {}
             }
         }
-        let (end, tail) = git(&["worktree", "add", "--detach", "--force", &d, commit], stop).map_err(|e| format!("git worktree add: {e}"))?;
+        let (end, tail) = git(&[worktree::add(), &["--detach", "--force", &d, commit]].concat(), stop).map_err(|e| format!("git worktree add: {e}"))?;
         match end {
             End::Exit(s) if s.success() => Ok(true),
             End::Stopped => Ok(false),

@@ -60,6 +60,7 @@ test src/lib.rs:ALLOC_BYTES
 test src/lib.rs:ALLOCS
 test src/lib.rs:GLOBAL
 test src/agents/launch.rs:STARTS
+test src/platform/run.rs:IN_CONTAINER
 test src/runtime/server/checks.rs:MOVING
 test src/runtime/server/project_check.rs:BEFORE_ANSWER_WRITE
 test src/runtime/server/review.rs:AFTER_WRITE

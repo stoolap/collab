@@ -384,7 +384,8 @@ fn review_delivery(
         let _ = write!(text, "\n- nit: {n}");
     }
     if let Some(c) = &rebased {
-        let _ = write!(text, "\ncollab rebased collab/{owner} on the main branch at {}, with no conflict and its own lines as approved.", &c[..c.len().min(7)]);
+        let branch = worktree::branch(&owner);
+        let _ = write!(text, "\ncollab rebased {branch} on the main branch at {}, with no conflict and its own lines as approved.", &c[..c.len().min(7)]);
     }
     match pr {
         Some(n) if approve => {

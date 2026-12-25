@@ -1,8 +1,105 @@
+use std::fs::{File, OpenOptions, TryLockError};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use crate::platform::paths::Paths;
-use crate::runtime::{hub::Hub, move_lines};
+pub(crate) use crate::platform::git::{branch, branch_member, branches};
+use crate::platform::{paths::Paths, run::container};
+use crate::runtime::{hub::Hub, move_lines, server};
+
+/// One side per repository: a running group holds `collab.lock` in the git
+/// folder, a container's alone and the computer's shared, as groups there run
+/// beside each other. Two sides at once would move one main branch and one
+/// index from two places, and neither sees the other's processes.
+pub(crate) struct RepositorySide(File);
+
+impl RepositorySide {
+    /// None outside a git repository, and where the file system has no such
+    /// lock: only a lock that is held ends a start.
+    pub(crate) fn acquire(root: &Path) -> io::Result<Option<Self>> {
+        use crate::platform::files::nonblocking_no_follow;
+        let Some(dir) = server::git(root, &["rev-parse", "--git-common-dir"]) else { return Ok(None) };
+        let path = root.join(dir).join("collab.lock");
+        let open = || {
+            let mut options = OpenOptions::new();
+            options.read(true).write(true).create(true).truncate(false);
+            // the other side can write here: not through a link it left
+            let file = nonblocking_no_follow(&mut options).open(&path)?;
+            if file.metadata()?.is_file() { Ok(file) } else { Err(io::Error::other("not a regular file")) }
+        };
+        let locked = open().map(|file| (if container() { file.try_lock() } else { file.try_lock_shared() }, file));
+        match locked {
+            Ok((Ok(()), file)) => Ok(Some(Self(file))),
+            Ok((Err(TryLockError::WouldBlock), _)) => Err(io::Error::new(
+                io::ErrorKind::AddrInUse,
+                if container() {
+                    "A group outside this container works in this repository. Stop it, then open the project again.".to_owned()
+                } else {
+                    format!("A group in Docker works in this repository: {}. Stop it in Collab Desktop, then start again.", root.display())
+                },
+            )),
+            Ok((Err(TryLockError::Error(e)), _)) | Err(e) => {
+                crate::log!("collab: {} cannot be locked, so a group of this repository in Docker and one outside it can run at once: {e}", path.display());
+                Ok(None)
+            }
+        }
+    }
+}
+
+impl Drop for RepositorySide {
+    fn drop(&mut self) {
+        // A forked child can still have the descriptor until it execs.
+        let _ = self.0.unlock();
+    }
+}
+
+/// Why a container's worktrees are locked, as `git worktree list` shows it
+/// on the computer: Collab Desktop finds their records by it.
+const LOCKED: &str = "Collab in Docker";
+
+/// `git worktree add`, up to its own options. The computer cannot see a
+/// container's folders, so a `git worktree prune` there would remove their
+/// records: they are locked from the start.
+pub(crate) fn add() -> &'static [&'static str] {
+    if container() { &["worktree", "add", "--lock", "--reason", LOCKED] } else { &["worktree", "add"] }
+}
+
+/// `git worktree remove` of one of collab's, by path, also when its folder is
+/// gone. The second `--force` is for the lock. collab never prunes: a record
+/// whose folder is not in sight can be the other side's, or on a disk that
+/// is not connected.
+pub(crate) fn remove() -> &'static [&'static str] {
+    if container() { &["worktree", "remove", "--force", "--force"] } else { &["worktree", "remove", "--force"] }
+}
+
+/// `git worktree move`: a locked one stays locked.
+fn relocate() -> &'static [&'static str] {
+    if container() { &["worktree", "move", "--force", "--force"] } else { &["worktree", "move"] }
+}
+
+/// Renames branch `old`, checked out in `tree`, to `new`. A container has
+/// the repository's config read-only, and `git branch -m` ends with an error
+/// there after it renamed the branch: the same is done without that write.
+/// A run that stopped half way can be run again.
+fn rename_branch(git: impl Fn(&[&str]) -> Result<(), String>, tree: &Path, old: &str, new: &str) -> Result<(), String> {
+    if !container() {
+        return git(&["branch", "-m", old, new]);
+    }
+    let (from, to) = (format!("refs/heads/{old}"), format!("refs/heads/{new}"));
+    let tree = tree.to_string_lossy();
+    let head = |branch: &str| git(&["-C", &tree, "symbolic-ref", "HEAD", branch]);
+    // each only while the other name is at the same commit
+    let remove = |branch: &str, other: &str| git(&["update-ref", "-d", branch, other]);
+    let made = git(&["rev-parse", "--verify", "--quiet", &to]).is_err();
+    if made {
+        git(&["update-ref", &to, &from, ""])?;
+    }
+    head(&to).and_then(|()| remove(&from, &to)).inspect_err(|_| {
+        if head(&from).is_ok() && made {
+            let _ = remove(&to, &from);
+        }
+    })
+}
 
 /// Gives each member a git worktree under `worktrees` in the data, on its own
 /// branch. Outside a git repository every member works in the root.
@@ -32,9 +129,12 @@ pub(crate) fn workdir_for(paths: &Paths, name: &str, hub: Option<&Hub>) -> PathB
     if !git(&["rev-parse", "--verify", "HEAD"]) {
         return paths.root.clone(); // no git, or no commit to branch from
     }
-    let branch = format!("collab/{name}");
+    let branch = branch(name).to_string();
     let d = dir.to_string_lossy();
-    if git(&["worktree", "add", "-b", &branch, &d]) || git(&["worktree", "add", &d, &branch]) {
+    // its record from before, when only the folder was removed: git adds no
+    // other at that path
+    let _ = git(&[remove(), &[&d]].concat());
+    if git(&[add(), &["-b", &branch, &d]].concat()) || git(&[add(), &[&d, &branch]].concat()) {
         dir
     } else {
         crate::log!("collab: no worktree for @{name}; it works in the root");
@@ -60,12 +160,12 @@ pub fn rename_tree(paths: &Paths, old: &str, new: &str) -> Result<PathBuf, Strin
     let (from, to) = (trees.join(old), trees.join(new));
     let env = paths.data.join("env");
     let prompt = prompt_file(paths, old);
-    let (ob, nb) = (format!("collab/{old}"), format!("collab/{new}"));
+    let (ob, nb) = (branch(old).to_string(), branch(new).to_string());
     let moved = from.exists();
     if moved {
-        git(&["branch", "-m", &ob, &nb])?;
-        if let Err(e) = git(&["worktree", "move", &from.to_string_lossy(), &to.to_string_lossy()]) {
-            let _ = git(&["branch", "-m", &nb, &ob]);
+        rename_branch(git, &from, &ob, &nb)?;
+        if let Err(e) = git(&[relocate(), &[&from.to_string_lossy(), &to.to_string_lossy()]].concat()) {
+            let _ = rename_branch(git, &from, &nb, &ob);
             return Err(e);
         }
     }
@@ -73,8 +173,8 @@ pub fn rename_tree(paths: &Paths, old: &str, new: &str) -> Result<PathBuf, Strin
         && let Err(e) = std::fs::rename(env.join(old), env.join(new))
     {
         if moved {
-            let _ = git(&["worktree", "move", &to.to_string_lossy(), &from.to_string_lossy()]);
-            let _ = git(&["branch", "-m", &nb, &ob]);
+            let _ = git(&[relocate(), &[&to.to_string_lossy(), &from.to_string_lossy()]].concat());
+            let _ = rename_branch(git, &from, &nb, &ob);
         }
         return Err(format!("{}: {e}", env.join(old).display()));
     }
@@ -93,11 +193,12 @@ pub fn rename_free(paths: &Paths, new: &str) -> Result<(), String> {
         return Err(format!("{} is there already", there.display()));
     }
     // nor its branch: an undo would find one under both names
-    let branch = format!("refs/heads/collab/{new}");
+    let branch = branch(new);
+    let r = format!("refs/heads/{branch}");
     let has =
-        Command::new("git").arg("-C").arg(&paths.root).args(["rev-parse", "--verify", "--quiet", &branch]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+        Command::new("git").arg("-C").arg(&paths.root).args(["rev-parse", "--verify", "--quiet", &r]).stdout(Stdio::null()).stderr(Stdio::null()).status();
     match has {
-        Ok(s) if s.success() => Err(format!("branch collab/{new} is there already")),
+        Ok(s) if s.success() => Err(format!("branch {branch} is there already")),
         _ => Ok(()),
     }
 }
@@ -109,21 +210,24 @@ pub fn finish_tree(paths: &Paths, old: &str, new: &str) -> Result<(), String> {
     if !crate::platform::git::apple_tools_available(&|| false) {
         return Err("Install the Apple command line tools to finish the rename.".into());
     }
-    let git = |args: &[&str]| Command::new("git").arg("-C").arg(&paths.root).args(args).stdout(Stdio::null()).stderr(Stdio::piped()).output();
-    let has = |b: &str| git(&["rev-parse", "--verify", "--quiet", &format!("refs/heads/{b}")]).is_ok_and(|o| o.status.success());
+    let git = |args: &[&str]| Command::new("git").arg("-C").arg(&paths.root).args(args).output();
+    let at = |b: &str| git(&["rev-parse", "--verify", "--quiet", &format!("refs/heads/{b}")]).ok().filter(|o| o.status.success()).map(|o| o.stdout);
     let run = |args: &[&str]| match git(args) {
         Ok(o) if o.status.success() => Ok(()),
         Ok(o) => Err(format!("git {}: {}", args.join(" "), String::from_utf8_lossy(&o.stderr).trim())),
         Err(e) => Err(format!("git: {e}")),
     };
-    let (ob, nb) = (format!("collab/{old}"), format!("collab/{new}"));
+    let (ob, nb) = (branch(old).to_string(), branch(new).to_string());
     let (trees, env) = (paths.data.join("worktrees"), paths.data.join("env"));
     let (from, to) = (trees.join(old), trees.join(new));
     let (prompt, new_prompt) = (prompt_file(paths, old), prompt_file(paths, new));
-    let branch = (has(&ob), has(&nb));
+    let branch = (at(&ob), at(&nb));
+    // a container's rename has the branch under both names for a moment, at
+    // one commit
+    let both = branch.0.is_some() && branch.1.is_some() && !(container() && branch.0 == branch.1);
     // nothing moves when one is
     for (both, what) in [
-        (branch == (true, true), ob.clone()),
+        (both, ob.clone()),
         (from.exists() && to.exists(), from.display().to_string()),
         (env.join(old).exists() && env.join(new).exists(), env.join(old).display().to_string()),
         (prompt.exists() && new_prompt.exists(), prompt.display().to_string()),
@@ -132,11 +236,11 @@ pub fn finish_tree(paths: &Paths, old: &str, new: &str) -> Result<(), String> {
             return Err(format!("{what} is there under both @{old}'s and @{new}'s names"));
         }
     }
-    if branch.0 {
-        run(&["branch", "-m", &ob, &nb])?;
+    if branch.0.is_some() {
+        rename_branch(run, if from.exists() { &from } else { &to }, &ob, &nb)?;
     }
     if from.exists() {
-        run(&["worktree", "move", &from.to_string_lossy(), &to.to_string_lossy()])?;
+        run(&[relocate(), &[&from.to_string_lossy(), &to.to_string_lossy()]].concat())?;
     }
     if env.join(old).exists() {
         std::fs::rename(env.join(old), env.join(new)).map_err(|e| format!("{}: {e}", env.join(old).display()))?;
@@ -186,7 +290,9 @@ pub(crate) fn main_tree_at(paths: &Paths, head: &str) -> (Command, PathBuf) {
     if dir.exists() {
         cmd.arg("-C").arg(&dir).args(["checkout", "--quiet", "--force", "--detach", head]);
     } else {
-        cmd.arg("-C").arg(&paths.root).args(["worktree", "add", "--quiet", "--detach"]).arg(&dir).arg(head);
+        // its record from before, as in workdir_for
+        let _ = Command::new("git").arg("-C").arg(&paths.root).args(remove()).arg(&dir).stdout(Stdio::null()).stderr(Stdio::null()).status();
+        cmd.arg("-C").arg(&paths.root).args(add()).args(["--quiet", "--detach"]).arg(&dir).arg(head);
     }
     (cmd, dir)
 }
@@ -303,3 +409,6 @@ pub(crate) fn vars_in(data: &Path, name: &str) -> Vec<(String, String)> {
 pub(crate) fn prompt_file(paths: &Paths, name: &str) -> PathBuf {
     paths.data.join("prompt").join(name)
 }
+
+#[cfg(test)]
+mod tests;

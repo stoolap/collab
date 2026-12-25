@@ -282,11 +282,17 @@ impl Drop for Background {
     }
 }
 
+/// A container's collab comes with its image, which the desktop builds.
+pub(crate) const IN_CONTAINER: &str = "This Collab follows the version of Collab Desktop.";
+
 /// Installs a newer release than this one, if there is one: the release
 /// installed, or None.
 pub fn once(stopped: &dyn Fn() -> bool) -> Result<Option<Version>, String> {
     if cfg!(feature = "packaged-cli") {
         return Err("This CLI is part of Collab Desktop. Update the Collab Desktop installation instead.".into());
+    }
+    if crate::platform::run::container() {
+        return Err(format!("{IN_CONTAINER} Update Collab Desktop, then open the project again."));
     }
     // Fail locally in source builds that cannot verify a release.
     check_active(stopped)?;

@@ -19,7 +19,7 @@ use std::fmt::Write as _;
 
 use super::*;
 use crate::app::{DiffFile, Entry};
-use crate::runtime::hub::About;
+use crate::runtime::{hub::About, worktree};
 use crate::text::secrets;
 
 /// The task and its title of a notice of one added or claimed: "@ann
@@ -41,7 +41,7 @@ pub(in crate::app) fn task_named(text: &str) -> Option<(i64, &str)> {
 pub(crate) fn subject(topic: &str, text: &str, about: &About) -> Option<String> {
     match topic {
         "done" | "review" if let Some(n) = about.task => return Some(format!("task {n}")),
-        "ready" | "merge" if let Some(who) = &about.actor => return Some(format!("collab/{who}")),
+        "ready" | "merge" if let Some(who) = &about.actor => return Some(worktree::branch(who).to_string()),
         _ => {}
     }
     let first = text.lines().next()?;
@@ -51,7 +51,7 @@ pub(crate) fn subject(topic: &str, text: &str, about: &About) -> Option<String> 
             let n = rest.split(|c: char| !c.is_ascii_digit()).next().filter(|n| !n.is_empty())?;
             Some(format!("task {n}"))
         }
-        "ready" | "merge" => first.split(' ').find(|w| w.starts_with("collab/")).map(str::to_owned),
+        "ready" | "merge" => first.split(' ').find(|w| worktree::branch_member(w).is_some()).map(str::to_owned),
         _ => None,
     }
 }

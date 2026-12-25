@@ -1,6 +1,26 @@
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+/// Where the members' branches are, on the computer and in a container: the
+/// same repository can have a group on one side and later one on the other,
+/// and a branch stays checked out in its worktree after its group ends.
+const BRANCHES: [&str; 2] = ["collab/", "collab-docker/"];
+
+/// The start of this group's branch names.
+pub(crate) fn branches() -> &'static str {
+    BRANCHES[usize::from(super::run::container())]
+}
+
+/// Member `name`'s branch: the only place that makes its name.
+pub(crate) fn branch(name: &str) -> impl std::fmt::Display {
+    std::fmt::from_fn(move |f| write!(f, "{}{name}", branches()))
+}
+
+/// The member whose branch `branch` is, of this side's group or the other's.
+pub(crate) fn branch_member(branch: &str) -> Option<&str> {
+    BRANCHES.iter().find_map(|start| branch.strip_prefix(start))
+}
+
 pub(crate) fn tools_probe() -> Command {
     #[cfg(test)]
     if let Some(probe) = std::env::var_os("COLLAB_TEST_APPLE_GIT_PROBE") {

@@ -95,6 +95,8 @@ fn a_tasks_way_to_master_is_one_kind_of_step() {
     let none = crate::runtime::hub::About::default();
     assert_eq!(subject("poll", "poll 4 closed: x", &none), None);
     assert_eq!(subject("merge", "@ann collab/ann does not fast-forward master", &none), Some("collab/ann".into()));
+    // a repository's other side can have written it
+    assert_eq!(subject("merge", "@ann collab-docker/ann does not fast-forward master", &none), Some("collab-docker/ann".into()));
     // what a notice is about comes before its text
     let about = crate::runtime::hub::About::of("cy", Some(12), None);
     assert_eq!(subject("merge", "@ann collab/ann does not fast-forward master", &about), Some("collab/cy".into()));

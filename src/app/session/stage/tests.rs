@@ -142,7 +142,9 @@ impl Kite {
         let (send, ended) = mpsc::channel();
         // As large as a main thread's: a debug build's screens need it.
         let thread = thread::Builder::new().stack_size(8 << 20);
-        thread.spawn(move || send.send(prepared.start_terminal(None, options(true, false), &NO_TERMINAL).and_then(Instance::wait).map(|_| ()))).unwrap();
+        thread
+            .spawn(move || send.send(prepared.start_terminal(None, options(true, false), &NO_TERMINAL).and_then(Instance::wait).map(|outcome| outcome.reopen)))
+            .unwrap();
         Served { control, ended }
     }
 
@@ -200,17 +202,18 @@ impl Kite {
 
 pub(crate) struct Served {
     control: Control,
-    ended: Receiver<io::Result<()>>,
+    /// `Outcome::reopen`
+    ended: Receiver<io::Result<bool>>,
 }
 
 impl Served {
-    fn end(self) -> io::Result<()> {
+    fn end(self) -> io::Result<bool> {
         self.ended.recv_timeout(LONG).expect("the start or the group ends")
     }
 
     pub(crate) fn stop(self) -> io::Result<()> {
         self.control.stop();
-        self.end()
+        self.end().map(|reopen| assert!(!reopen))
     }
 }
 
@@ -350,6 +353,7 @@ fn a_start_that_ends_in_the_stage_leaves_nothing() {
 
 const START: &str = "main.setup.step.actions.main";
 const CREATE: &str = "main.setup.step.actions.create";
+const SHARED: &str = "main.setup.step.actions.tail.shared";
 const SAVE: &str = "main.setup.step.actions.confirm";
 const TRUST: &str = "main.setup.step.actions.trust";
 const EXIT: &str = "main.setup.step.actions.tail.exit";
@@ -419,6 +423,63 @@ fn the_page_answers_each_step_and_goes_on_to_the_group() {
     assert_eq!((kite.port(), &kite.json("web")["connected"]), (port, &serde_json::json!(true)), "the same page, with one code");
     served.stop().unwrap();
     assert_eq!(tab.closed(), 4001);
+}
+
+/// Collab Desktop protects the git config and hooks of a repository that is
+/// there when it makes the container.
+#[test]
+fn a_container_that_makes_the_repository_ends_before_a_member_starts() {
+    let mut kite = Kite::folder();
+    kite.git(&["config", "--global", "user.name", "Test"]);
+    kite.git(&["config", "--global", "user.email", "test@example.invalid"]);
+    crate::platform::run::in_container(|| {
+        let (served, mut tab) = kite.serve_to_the_page();
+        choose_claude(&mut tab);
+        tab.click(COMMIT, CREATE);
+        assert!(served.end().unwrap(), "it asks for a new container");
+        tab.closed();
+        assert_eq!(kite.git(&["rev-list", "--count", "HEAD"]).trim(), "1");
+        assert_eq!(kite.git(&["worktree", "list"]).lines().count(), 1);
+        assert!(!kite.paths.root.join(".git/collab.lock").exists());
+        kite.assert_ended(false);
+
+        // The next one asks for neither the provider nor the first commit.
+        kite.setup = !kite.paths.has_group();
+        let (served, mut tab) = kite.serve_to_the_page();
+        tab.shows("dock.line");
+        assert!(kite.runs() && kite.paths.root.join(".git/collab.lock").exists());
+        served.stop().unwrap();
+        assert_eq!(kite.git(&["branch", "--list", "collab*", "--format=%(refname:short)"]).trim(), "collab-docker/ann");
+    });
+}
+
+#[test]
+fn a_container_that_makes_no_repository_goes_on_in_the_shared_directory() {
+    let kite = Kite::folder();
+    crate::platform::run::in_container(|| {
+        let (served, mut tab) = kite.serve_to_the_page();
+        choose_claude(&mut tab);
+        tab.click(COMMIT, SHARED);
+        tab.shows("dock.line");
+        assert!(kite.runs() && !kite.paths.root.join(".git").exists());
+        served.stop().unwrap();
+    });
+}
+
+/// The members would work beside a repository with no protection.
+#[test]
+fn a_repository_made_during_the_first_commit_step_ends_a_shared_start_too() {
+    let kite = Kite::folder();
+    kite.git(&["config", "--global", "user.name", "Test"]);
+    kite.git(&["config", "--global", "user.email", "test@example.invalid"]);
+    crate::platform::run::in_container(|| {
+        let (served, mut tab) = kite.serve_to_the_page();
+        choose_claude(&mut tab);
+        kite.git(&["init", "-q"]);
+        tab.click(COMMIT, SHARED);
+        assert!(served.end().unwrap());
+        kite.assert_ended(false);
+    });
 }
 
 #[test]
@@ -527,7 +588,7 @@ fn restarting_program() {
         kite.open("restarted");
         instance.app().submit("/restart");
     }
-    let Outcome { restart, web } = instance.wait().unwrap();
+    let Outcome { restart, web, .. } = instance.wait().unwrap();
     if restart {
         let mut again = Command::new(std::env::current_exe().unwrap());
         again.args(std::env::args_os().skip(1));

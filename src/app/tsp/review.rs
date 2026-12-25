@@ -19,6 +19,7 @@ use super::web_screen::{StartDialog, StartScreen};
 use super::*;
 use crate::app::commands::ReviewDraft;
 use crate::app::{BranchLog, Commit, Pr, Prompt};
+use crate::runtime::worktree;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{
@@ -128,7 +129,7 @@ pub(super) fn in_review(hub: &crate::runtime::hub::Hub, root: &std::path::Path) 
             out.push(TaskReview { id, owner: owner.into(), title, commit: "HEAD".into(), reviewer, ..TaskReview::default() });
             continue;
         }
-        let commit = hub.done_at(id).unwrap_or_else(|| format!("collab/{owner}"));
+        let commit = hub.done_at(id).unwrap_or_else(|| worktree::branch(owner).to_string());
         let (stat, summary) = crate::runtime::server::git(root, &["diff", "--numstat", &format!("HEAD...{commit}")]).map(|o| numstat(&o)).unwrap_or_default();
         out.push(TaskReview { id, owner: owner.into(), title, commit, stat, summary, reviewer });
     }
@@ -749,7 +750,8 @@ impl App {
             }
             // whose, from what it is about; from its text before collab kept that
             let Some((who, range)) = m
-                .strip_prefix("merged collab/")
+                .strip_prefix("merged ")
+                .and_then(worktree::branch_member)
                 .and_then(|r| r.split_once(" into "))
                 .and_then(|(w, r)| Some((about.actor.as_deref().unwrap_or(w), r.split_once(" (")?.1.split_once(')')?.0)))
             else {
@@ -972,7 +974,7 @@ impl App {
             );
             // the tooltip: its branch, then each task it holds and the one it
             // reviews in full, as a narrow row cuts the detail short
-            let mut tip = format!("collab/{}", a.name);
+            let mut tip = worktree::branch(&a.name).to_string();
             for (n, _, title) in &held {
                 tip.push_str(&format!("\ntask {n} · {}", part_of(title).1));
             }
