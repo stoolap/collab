@@ -226,7 +226,8 @@ function hostItem({ waiting, ...place }) {
 
 /** @param {DockerProject} data */
 function dockerItem(data) {
-  const { name, path, state, project, waiting, replaced } = data;
+  const { name, path, state, project, waiting, replaced, stop_failed } = data;
+  const stopFailed = stop_failed && (!state || state === "running");
   const row = node("button", "project-row");
   const li = document.createElement("li");
   const tile = node("span", "project-tile");
@@ -236,15 +237,16 @@ function dockerItem(data) {
   row.disabled = state === "stopping";
   row.addEventListener("click", () => beginDocker({ project }, name, path));
   li.append(row);
-  if (replaced && state === "running") {
+  if (stopFailed) row.append(projectStatus("attention", "Stop not confirmed"));
+  else if (replaced && state === "running") {
     row.append(projectStatus("attention", "Not protected"));
     dockerRowAction(li, "Restart", name, () => dockerConfirm(data, "restart"));
   } else if (waiting && state === "running") row.append(projectStatus("attention", `${waiting} waiting for you`));
   else if (state === "running") row.append(projectStatus("running", "Running"));
   else if (state) row.append(projectStatus("attention", state === "starting" ? "Starting…" : "Stopping…"));
   else row.append(arrow());
-  if (state === "running") dockerRowAction(li, "Stop", name, () => dockerConfirm(data, "stop"));
-  if (!state) {
+  if (state === "running" || stopFailed) dockerRowAction(li, "Stop", name, () => dockerConfirm(data, "stop"));
+  if (!state && !stopFailed) {
     const remove = node("button", "remove-project");
     remove.type = "button";
     remove.append(lineIcon(cross));
@@ -811,6 +813,8 @@ function showDocker({ step, title, place = "", detail = "", next = "", act, dang
   }
   element("docker-title").textContent = title;
   const where = element("docker-place"), why = element("docker-detail"), notice = element("docker-notice");
+  if (step === "stop") notice.after(why);
+  else why.after(notice);
   where.textContent = where.title = place;
   where.hidden = !place;
   why.textContent = detail;
@@ -855,9 +859,14 @@ function dockerText(reason, name) {
   }
 }
 
-/** @param {DockerTrouble} trouble @param {string} name */
-function dockerNotice({ reason, detail }, name) {
-  const [title, next] = dockerText(reason, name);
+/** @param {DockerReason} reason */
+function dockerEngineUnavailable(reason) {
+  return ["no_engine", "not_running", "remote"].includes(reason);
+}
+
+/** @param {DockerTrouble} trouble @param {string} name @param {[string, string]} [text] */
+function dockerNotice({ reason, detail }, name, text = dockerText(reason, name)) {
+  const [title, next] = text;
   const notice = element("docker-notice");
   notice.dataset.tone = reason === "still_starting" ? "warning" : "";
   drawNotice(notice, [title], [next], detail.split(/\r?\n/, 1)[0].slice(0, 200));
@@ -926,7 +935,7 @@ function beginDocker(target, name, place) {
   const failed = trouble => {
     delete flow.attempt;
     if (trouble.reason === "cancelled") return closeDocker();
-    if (["no_engine", "not_running", "remote"].includes(trouble.reason)) return dockerEngineError(trouble);
+    if (dockerEngineUnavailable(trouble.reason)) return dockerEngineError(trouble);
     if (["other_folder", "inside_repository", "characters", "link", "runs_here", "folder"].includes(trouble.reason)) {
       return showDockerFolderError(flow, trouble, name, place);
     }
@@ -958,12 +967,16 @@ function beginDocker(target, name, place) {
 }
 
 /** @param {DockerProject} row @param {"stop" | "restart" | "remove"} action */
-function dockerConfirm({ name, project, replaced }, action) {
+function dockerConfirm({ name, project, replaced, stop_failed, trouble }, action) {
   dockerFlow = {};
   if (action === "stop") {
-    return showDocker({ step: action, title: `Stop ${name}?`,
+    showDocker({ step: action, title: `Stop ${name}?`,
       detail: "Collab will stop this project’s members, close its tab and stop its container. Its files and sign-ins stay.",
       next: "Stop project", danger: true, safeFocus: true, act: () => { closeDocker(); void act("docker_stop", { project }); } });
+    if (stop_failed && trouble) {
+      dockerNotice(trouble, name, dockerEngineUnavailable(trouble.reason) ? undefined : [`Collab could not confirm that ${name} stopped`, "Stop it again."]);
+    }
+    return;
   }
   if (action === "restart") {
     showDocker({ step: action, title: `Restart ${name}?`, next: "Restart", safeFocus: true,
@@ -1015,7 +1028,7 @@ function dockerRemoved(name, left) {
 function dockerRemoveError(name, problem) {
   showDocker({ step: "remove_error", title: `Could not remove ${name} from the list` });
   const { reason, detail } = problem;
-  if (["no_engine", "not_running", "remote"].includes(reason)) return dockerNotice(problem, name);
+  if (dockerEngineUnavailable(reason)) return dockerNotice(problem, name);
   const [title, next] = reason === "other_engine" ? [`${name} was started on another Docker engine`,
     `Switch Docker back to that engine, or remove ${name} without deleting its Docker volume.`]
     : ["The project is still in the list", "Remove it again."];

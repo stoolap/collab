@@ -383,7 +383,7 @@ test("starting another folder leaves the old Reconnect behind if SSH ends", asyn
 });
 
 const dockerFolder = { folder: "/work/kite", name: "kite", trouble: null };
-const dockerRow = (name, more) => ({ name, path: `/work/${name}`, project: name, waiting: 0, state: null, replaced: null, trouble: null, ...more });
+const dockerRow = (name, more) => ({ name, path: `/work/${name}`, project: name, waiting: 0, state: null, replaced: null, trouble: null, stop_failed: false, ...more });
 
 async function dockerPage(projects = []) {
   const { window, list, answer, calls, step } = await page();
@@ -547,6 +547,32 @@ test("Docker confirms Stop, Restart and Remove and keeps the volume by default",
   ui.step({ step: "opened" });
   assert.equal(ui.dialog.open, false);
   assert.deepEqual(ui.calls, []);
+});
+
+test("an unconfirmed Docker stop keeps the remedy in the Stop dialog", async () => {
+  const detail = "rm · exit 125 · Cannot remove <container>.\nInternal line.";
+  const trouble = { reason: "stop", detail };
+  const ui = await dockerPage([dockerRow("kite", { trouble, stop_failed: true })]);
+  const row = ui.el("docker-rows");
+  assert.equal(row.querySelector(".project-status").textContent, "Stop not confirmed");
+  assert.deepEqual(Array.from(row.querySelectorAll("button:not(.project-row)"), button => button.textContent), ["Stop"]);
+  row.querySelector(".stop-project").click();
+  assert.equal(ui.next.textContent, "Stop project");
+  assert.equal(ui.document.activeElement, ui.cancel);
+  const notice = ui.el("docker-notice");
+  assert.deepEqual(Array.from(notice.children, part => part.textContent), ["Collab could not confirm that kite stopped", "Stop it again.", detail.split("\n")[0]]);
+  assert(!notice.querySelector("container"));
+  assert.equal(notice.nextElementSibling, ui.el("docker-detail"));
+  ui.cancel.click();
+  await settled();
+  assert.deepEqual(ui.calls, []);
+
+  await ui.refresh([dockerRow("kite", { state: "stopping", trouble, stop_failed: true })]);
+  assert.equal(row.querySelector(".project-status").textContent, "Stopping…");
+  assert(!row.querySelector(".stop-project, .remove-project"));
+  await ui.refresh([dockerRow("kite")]);
+  assert(row.querySelector(".remove-project"));
+  assert(!row.querySelector(".project-status"));
 });
 
 test("Docker displays remaining worktree paths and commands as text", async () => {

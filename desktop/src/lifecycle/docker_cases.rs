@@ -490,6 +490,81 @@ fn a_closed_tab_can_stop_its_container() {
 }
 
 #[test]
+fn an_unconfirmed_stop_can_be_retried_or_the_project_opened() {
+    run_docker("lifecycle::tests::docker_cases::an_unconfirmed_stop_can_be_retried_or_the_project_opened", 0, |app, list, trial| {
+        const STOP: &str = "#docker-rows button[aria-label='Stop kite']";
+        const WARNING: &str = "document.querySelector('#docker-rows .project-status')?.textContent === 'Stop not confirmed' && !document.querySelector('#docker-rows .remove-project')";
+        const OFFLINE: &str = "Cannot connect to the Docker daemon.";
+        first(app, list, trial);
+        let list = &new_list(app, "docker-stop-failed");
+        if std::env::var("COLLAB_DESKTOP_SHOT_THEME").as_deref() == Ok("dark") {
+            list.eval("for (let i = 0; i < 3 && !collabTheme.snapshot().dark; i++) collabTheme.advance()").unwrap();
+        }
+        let notice = |title: &str, next: &str, detail: &str| {
+            shows(
+                list,
+                &format!(
+                    "JSON.stringify([...element('docker-notice').children].map(part => part.textContent)) === JSON.stringify({})",
+                    json!([title, next, detail])
+                ),
+            );
+        };
+        let stop = |list| {
+            click(list, STOP);
+            click(list, "#docker-next");
+        };
+        trial.says("fail-stop", "Cannot stop the container.\n");
+        trial.says("fail-rm", "Error: cannot remove the container.\nDo not show this line.\n");
+        stop(list);
+        shows(list, WARNING);
+        assert_eq!(row(app)["state"], "running");
+        assert!(!is_gone(trial));
+        screenshot(list, "docker-stop-unconfirmed-row", WARNING);
+        click(list, STOP);
+        notice("Collab could not confirm that kite stopped", "Stop it again.", "rm · exit 125 · Error: cannot remove the container.");
+        docker_scene(list, "stop-unconfirmed-dialog", "stop", "docker-cancel");
+        trial.log();
+        click(list, "#docker-cancel");
+        shows(list, "!element('docker-dialog').open");
+        assert!(trial.changes().is_empty());
+        trial.quiet("fail-stop");
+        trial.quiet("fail-rm");
+
+        trial.says("fail-info", OFFLINE);
+        stop(list);
+        until(|| row(app)["state"].is_null() && row(app)["stop_failed"] == true && addresses(app).is_empty());
+        assert_eq!(trial.has("container").len(), 1);
+        shows(list, WARNING);
+        click(list, STOP);
+        notice("Docker is not running", "Start Docker, then try again.", OFFLINE);
+        docker_scene(list, "stop-unconfirmed-offline", "stop", "docker-cancel");
+        // Stop must work from the list even when no tab or held project remains.
+        trial.quiet("fail-info");
+        trial.says("wait-stop", "");
+        click(list, "#docker-next");
+        shows(list, "document.querySelector('#docker-rows .project-status')?.textContent === 'Stopping…'");
+        trial.quiet("wait-stop");
+        shows(list, "document.querySelector('#docker-rows .remove-project')?.checkVisibility() && !document.querySelector('#docker-rows .project-status')");
+        assert!(is_gone(trial) && addresses(app).is_empty() && row(app)["stop_failed"] == false && row(app)["trouble"].is_null());
+
+        click(list, "#docker-rows .project-row");
+        paired(&opened(app));
+        until(|| app.state::<Projects>().chooser(app).is_none());
+        let list = &new_list(app, "docker-stop-reopen");
+        trial.says("fail-info", OFFLINE);
+        stop(list);
+        until(|| row(app)["state"].is_null() && row(app)["stop_failed"] == true && addresses(app).is_empty());
+        shows(list, WARNING);
+        trial.quiet("fail-info");
+        click(list, "#docker-rows .project-row");
+        paired(&opened(app));
+        assert!(row(app)["state"] == "running" && row(app)["stop_failed"] == false && row(app)["trouble"].is_null());
+        app.exit(0);
+        until(|| is_gone(trial));
+    });
+}
+
+#[test]
 fn a_lost_protection_shows_once_and_restart_brings_it_back() {
     run_docker("lifecycle::tests::docker_cases::a_lost_protection_shows_once_and_restart_brings_it_back", 0, |app, list, trial| {
         let git = |args: &[&str]| assert!(Command::new("git").arg("-C").arg(trial.path("kite")).args(args).status().unwrap().success());

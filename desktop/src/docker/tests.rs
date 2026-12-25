@@ -75,7 +75,8 @@ run) name=$(option --name "$@"); for last; do :; done
 port) echo "127.0.0.1:$(cat "$D/port")";;
 exec) [ "$2" = -i ] || { say probe && . "$D/say/probe"; fail "unshare: unshare failed: Operation not permitted"; }
   [ "$(sed -n 2p "$D/container/$3")" = running ] || fail "Error: container $3 is not running"; echo $$ > "$D/exec"; . "$D/say/exec";;
-stop) say stop-hangs && sleep 60; sed '2s/.*/exited/;3s/.*/143/' "$D/container/$2" > "$D/next" && mv "$D/next" "$D/container/$2"; cut_off;;
+stop) say stop-hangs && sleep 60; while say wait-stop; do sleep .05; done
+  sed '2s/.*/exited/;3s/.*/143/' "$D/container/$2" > "$D/next" && mv "$D/next" "$D/container/$2"; cut_off;;
 rm) say stuck-container && fail "Error: cannot remove container" 2; for last; do :; done; rm "$D/container/$last"; cut_off; echo "$last";;
 logs) echo "Pairing code 123456"; cat "$D/say/logs" >&2 2>/dev/null; exit 0;;
 *) fail "unknown $1";;

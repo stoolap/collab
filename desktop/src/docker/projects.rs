@@ -53,8 +53,10 @@ struct Inner {
     tabs: HashMap<String, Tab>,
     /// The last title of each page. A page can name its project before it is in `tabs`.
     names: HashMap<String, String>,
-    /// Why a project ended, or what a stop left, until its next start.
+    /// Why a project ended or could not reopen, until its next start.
     troubles: HashMap<String, Trouble>,
+    /// A stop did not confirm that the container is gone. A tab can end without that confirmation.
+    stop_failures: HashMap<String, Trouble>,
     watched: bool,
     looked_at: bool,
 }
@@ -137,6 +139,7 @@ pub(crate) struct Row {
     waiting: usize,
     replaced: Option<String>,
     trouble: Option<Trouble>,
+    stop_failed: bool,
 }
 
 fn never() -> bool {
@@ -277,6 +280,14 @@ fn open(app: &AppHandle, target: &Target, number: Option<u64>, restart: bool, wo
     let turn = match begin(app, &project, &folder, restart, work)? {
         Begun::Ours(turn) => turn,
         Begun::Open(label) => {
+            let answered = {
+                let mut inner = docker.lock();
+                label.as_ref().is_some_and(|label| inner.tabs.get(label).is_some_and(|tab| tab.state == State::Connected))
+                    && inner.stop_failures.remove(&project).is_some()
+            };
+            if answered {
+                transport::recent_changed(app);
+            }
             let dialog = number.and_then(|number| docker.finish(number));
             arrive(app, label.and_then(|label| tabs::page(app, &label)), &project, dialog);
             return Ok(());
@@ -385,6 +396,7 @@ impl Run<'_> {
             inner.tabs.insert(label.clone(), tab);
             inner.names.entry(label.clone()).or_insert(name);
             inner.troubles.remove(&self.project);
+            inner.stop_failures.remove(&self.project);
             dialog
         };
         remote::pair(&window, &home, &code);
@@ -717,20 +729,38 @@ pub(super) fn restart(app: &AppHandle, project: String) {
 pub(super) fn ask_stop(app: &AppHandle, project: String) {
     let pages = app.state::<Docker>().pages(app, &project, State::Connected);
     let ui = app.clone();
-    unsaved::guard(app, &project.clone(), pages, move || stop(&ui, &project));
+    unsaved::guard(app, &project.clone(), pages, move || {
+        let retry = {
+            let docker = ui.state::<Docker>();
+            let inner = docker.lock();
+            inner.stop_failures.contains_key(&project) && !inner.held.contains_key(&project)
+        };
+        let folder = retry
+            .then(|| readable("Docker projects", saved::list).into_iter().find(|row| row.project == project).and_then(|row| Folder::saved(&row.folder)))
+            .flatten();
+        stop(&ui, &project, folder);
+    });
 }
 
 pub(crate) fn stop_all(app: &AppHandle) {
     let projects: Vec<_> = app.state::<Docker>().lock().held.keys().cloned().collect();
-    projects.iter().for_each(|project| stop(app, project));
+    projects.iter().for_each(|project| stop(app, project, None));
 }
 
 /// Stops the project. A repeated request does not force it.
-fn stop(app: &AppHandle, project: &str) {
+fn stop(app: &AppHandle, project: &str, retry: Option<Folder>) {
     let docker = app.state::<Docker>();
     let force = app.state::<Hosts>().attempt();
     let (turn, start) = {
         let mut inner = docker.lock();
+        if let Some(folder) = retry
+            && inner.stop_failures.contains_key(project)
+            && !inner.held.contains_key(project)
+            && app.state::<Projects>().hold_container(project)
+        {
+            // The last engine query failed. Reserve the project again without opening its tab.
+            inner.held.insert(project.to_owned(), Held::new(folder, Phase::Running, force.clone()));
+        }
         let Some(held) = inner.held.get_mut(project).filter(|held| held.phase != Phase::Stopping) else { return };
         let start = (held.phase == Phase::Starting).then(|| held.work.clone());
         (held.phase, held.work, held.force_asked) = (Phase::Stopping, force.clone(), false);
@@ -758,14 +788,18 @@ fn stop(app: &AppHandle, project: &str) {
 fn stop_ended(app: &AppHandle, project: &str, result: Result<(), Trouble>) {
     let docker = app.state::<Docker>();
     let quitting = app.state::<Projects>().quitting();
-    if let Err(trouble) = &result {
+    if let Err(trouble) = result {
         eprintln!("Could not stop a Docker project: {}", trouble.detail);
         let left = docker.engine_of(project, &never).and_then(|engine| container::find(&engine, project, &never));
         let running = left.ok().flatten().filter(|found| found.running);
-        docker.lock().troubles.insert(project.to_owned(), trouble.clone());
+        docker.lock().stop_failures.insert(project.to_owned(), trouble);
         if running.is_some() && !quitting {
             return rest(app, project, running, None);
         }
+    } else {
+        let mut inner = docker.lock();
+        inner.stop_failures.remove(project);
+        inner.troubles.remove(project);
     }
     let pages = [State::Connected, State::Lost].map(|state| docker.pages(app, project, state)).concat();
     rest(app, project, None, None);
@@ -785,7 +819,7 @@ pub(crate) fn close_tab(page: &Webview) -> bool {
     };
     let Some((project, phase)) = found else { return false };
     match phase {
-        Phase::Starting => stop(app, &project),
+        Phase::Starting => stop(app, &project, None),
         Phase::Stopping => request_force(app, Some(&project)),
         Phase::Running => {
             let projects = app.state::<Projects>();
@@ -886,8 +920,14 @@ pub(super) fn remove(app: &AppHandle, project: &str, volume: bool) -> Result<Vec
     let home = collab_home().map_err(failed)?;
     let row = saved::list(&home).map_err(failed)?.into_iter().find(|row| row.project == project);
     let Some((folder, made)) = row.and_then(|row| Some((Folder::saved(&row.folder)?, row.made))) else { return Ok(Vec::new()) };
-    if docker.lock().held.contains_key(project) {
-        return Err(Reason::Stop.with("The project still runs."));
+    {
+        let inner = docker.lock();
+        if let Some(trouble) = inner.stop_failures.get(project) {
+            return Err(trouble.clone());
+        }
+        if inner.held.contains_key(project) {
+            return Err(Reason::Stop.with("The project still runs."));
+        }
     }
     let mut left = Vec::new();
     match docker.engine_of(project, &never) {
@@ -1011,13 +1051,15 @@ pub(super) fn list(app: &AppHandle) -> Vec<Row> {
         let (mut shown, label) = {
             let inner = docker.lock();
             let held = inner.held.get(&row.project);
+            let stop_failure = inner.stop_failures.get(&row.project);
             let shown = Row {
                 name: inner.name(&row.project, &folder),
                 path: crate::recent::display_path(Path::new(folder.path()), user.as_deref()),
                 state: held.map(|held| held.phase),
                 waiting: 0,
                 replaced: held.and_then(|held| held.replaced.clone()),
-                trouble: inner.troubles.get(&row.project).cloned(),
+                trouble: stop_failure.or_else(|| inner.troubles.get(&row.project)).cloned(),
+                stop_failed: stop_failure.is_some(),
                 project: row.project,
             };
             let label = inner.connected(&shown.project);

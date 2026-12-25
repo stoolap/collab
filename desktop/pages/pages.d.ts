@@ -46,6 +46,8 @@ type DockerProject = {
   /** The part of the repository that its container can write now. */
   replaced: string | null;
   trouble: DockerTrouble | null;
+  /** The last stop did not confirm that the container is gone. */
+  stop_failed: boolean;
 };
 type DockerPicked = { folder: string; name: string; trouble: DockerTrouble | null };
 type DockerTarget = { folder: string } | { project: string };
