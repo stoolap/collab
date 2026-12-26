@@ -438,15 +438,46 @@ fn checked_in_web_day_has_every_scene() {
     validate_day(include_str!("../../../../web/fixtures/paper-kite.jsonl"));
 }
 
+/// Draw a frame at a time. The arguments after it: the member at work, and whether the plan waits.
+type Draw<'a> = dyn FnMut(&mut App, u64, Option<usize>, bool) + 'a;
+
+/// The recorded times that the homepage's player uses too.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SiteTimes {
+    step_times: [u64; 6],
+    send_time: u64,
+    back_time: u64,
+    revised_time: u64,
+}
+
+fn site_times() -> SiteTimes {
+    serde_json::from_str(include_str!("../../../../web/src/pages/site-steps.json")).unwrap()
+}
+
+const SITE_REQUEST: &str = "Keep the report header visible when the preview is empty.";
+const LETTER_MS: u64 = 48;
+const SPACE_MS: u64 = 85;
+const WORD_MS: u64 = 105;
+
+/// One real session, at the speed it plays. With `send_back`, the plan goes back once before it is approved.
 fn record_site(path: &std::path::Path, send_back: bool) -> String {
     use crate::agents::Status;
+    use crate::runtime::hub::Role;
 
+    const CEDAR: usize = 0;
+    const MOSS: usize = 1;
+    const REED: usize = 2;
+    let times = site_times();
+    let [_, planning, waiting, working, reviewing, merged] = times.step_times;
     let peer = Rc::new(RefCell::new(Peer { input: [HELLO.to_vec()].into(), ..Peer::default() }));
     let (tx, _rx) = mpsc::sync_channel(0);
     let mut session = Session::with_terminal(Fake(peer.clone(), tx, None), options().version("fixture").record(Some(path.into()))).unwrap().unwrap();
     let surface = session.open(SurfaceOptions::inline().title("Paper Kite").role(screen_role!(true, "session"))).unwrap();
     session.stylesheet(surface, "collab", Some(SHEET)).unwrap();
     let mut app = offline_with_busy_members(&["cedar", "moss", "reed"]);
+    // The request goes to the advisor alone, so the others have no turn until the plan is approved.
+    app.hub.set_roles([("cedar", Role::Writer), ("moss", Role::Advisor), ("reed", Role::Reviewer)].map(|(name, role)| (name.into(), role)).into());
     app.surface.browser = true;
     let (tx, rx) = mpsc::channel();
     app.hub.set_listener(tx);
@@ -454,7 +485,7 @@ fn record_site(path: &std::path::Path, send_back: bool) -> String {
     app.delivery.receipt_at = Some(start);
     let mut stamps = Vec::new();
     let mut seen = 0;
-    let mut draw = |app: &mut App, ms, time: &str, working: Option<&str>, waiting| {
+    let mut draw = |app: &mut App, ms, active: Option<usize>, plan_waiting| {
         // Queue incoming wakes instead of starting providers in the fixture.
         for member in &mut app.agents {
             member.status = Status::Working;
@@ -462,45 +493,95 @@ fn record_site(path: &std::path::Path, send_back: bool) -> String {
         for post in rx.try_iter() {
             app.posted(post);
         }
-        for member in &mut app.agents {
+        for (i, member) in app.agents.iter_mut().enumerate() {
             member.queue.clear();
-            member.status = if working == Some(member.name.as_str()) { Status::Working } else { Status::Idle };
+            member.status = if active == Some(i) { Status::Working } else { Status::Idle };
         }
         for row in &mut app.entries[seen..] {
-            row.at = format!("{time}:00");
+            row.at = format!("09:05:{:02}", ms / 1000);
         }
         seen = app.entries.len();
         let before = peer.borrow().writes.len();
         let view = app.view_for_web(None, start + Duration::from_millis(ms), &[]);
         let bar = view.regions()[2].unwrap().child_nodes().iter().find(|node| node.props().get("role") == Some(&json!("collab.member-bar"))).unwrap();
-        let mut cards = bar.child_nodes().iter().filter(|node| node.props().get("item") == Some(&json!("agent")));
-        for name in ["cedar", "moss", "reed"] {
-            let card = cards.next().unwrap();
+        let cards: Vec<_> = bar.child_nodes().iter().filter(|node| node.props().get("item") == Some(&json!("agent"))).collect();
+        assert_eq!(cards.len(), 3);
+        for (i, (card, name)) in cards.into_iter().zip(["cedar", "moss", "reed"]).enumerate() {
             assert_eq!(card.props()["ref"], name);
-            assert_eq!(card.props()["status"], if working == Some(name) { "running" } else { "done" }, "{name} at {ms}");
-            assert_eq!(card.props().get("waiting") == Some(&json!(true)), waiting && name == "moss", "{name} at {ms}");
+            assert_eq!(card.props()["status"], if active == Some(i) { "running" } else { "done" }, "{name} at {ms}");
+            assert_eq!(card.props().get("waiting") == Some(&json!(true)), plan_waiting && i == MOSS, "{name} at {ms}");
         }
-        assert!(cards.next().is_none());
         session.render(surface, view).unwrap();
         assert_ne!(peer.borrow().writes.len(), before, "missing site frame at {ms}");
         stamps.push(ms);
+        if ms == 0 {
+            session.focus(surface, Some("dock.line.ed")).unwrap();
+            stamps.push(ms);
+        }
+    };
+    // One finished tool call: it starts at `ms` and takes `took`.
+    let mut calls = 0;
+    let mut work = |app: &mut App, draw: &mut Draw, member, ms, took, tool: (&str, Value, &str)| {
+        let (name, input, output) = tool;
+        calls += 1;
+        let id = format!("site-{calls}");
+        call(app, member, &id, name, input);
+        draw(app, ms, Some(member), false);
+        result(app, member, &id, false, output);
+        draw(app, ms + took, Some(member), false);
+    };
+    // A reply streams word by word. The next frame has its full text.
+    let say = |app: &mut App, draw: &mut Draw, member, ms, text: &str| {
+        for (i, word) in text.split_inclusive(' ').enumerate() {
+            app.agent_event(member, AgentEvent::Delta(word.into()));
+            draw(app, ms + i as u64 * WORD_MS, Some(member), false);
+        }
+        app.agent_event(member, AgentEvent::Text(text.into()));
     };
 
-    app.hub.post("robin", "say", "Keep the report header visible when the preview is empty.").unwrap();
-    draw(&mut app, 0, "09:05", Some("moss"), false);
-    let plan = app.hub.post("moss", "plan", "Keep the preview header\n\n1. Add the header to the empty preview.\n2. Compare the empty and saved reports.\n3. Leave the export generator unchanged.").unwrap();
-    draw(&mut app, 12_000, "09:06", Some("moss"), false);
-    plan_waits(&app, plan);
-    draw(&mut app, 31_000, "09:07", None, true);
-    let plan = if send_back {
+    draw(&mut app, 0, None, false);
+    let mut at = 600;
+    for letter in SITE_REQUEST.chars() {
+        app.input.insert(letter);
+        draw(&mut app, at, None, false);
+        at += if letter == ' ' { SPACE_MS } else { LETTER_MS };
+    }
+    assert!(at < times.send_time);
+    app.input.clear();
+    app.hub.post("robin", "say", SITE_REQUEST).unwrap();
+    draw(&mut app, times.send_time, Some(MOSS), false);
+
+    work(&mut app, &mut draw, MOSS, planning, 900, ("Read", json!({"file_path":"demo/preview.ts"}), "if (rows.length === 0) return '';"));
+    work(&mut app, &mut draw, MOSS, planning + 1_300, 800, ("Read", json!({"file_path":"demo/export.ts"}), "export const columns = ['Date', 'Amount'];"));
+    let finding = "The header goes missing only when the preview has no rows. The export generator is correct, so the plan leaves it alone.";
+    say(&mut app, &mut draw, MOSS, planning + 2_600, finding);
+    let mut plan = waiting_plan(
+        &app,
+        "Keep the preview header\n\n1. Add the header to the empty preview.\n2. Compare the empty and saved reports.\n3. Leave the export generator unchanged.",
+    );
+    draw(&mut app, waiting, None, true);
+
+    if send_back {
+        app.review.plan_verdicts.insert(plan, false);
+        app.read_plan_verdict(plan);
         app.hub.post("robin", "review", "Check the saved report before changing the preview.").unwrap();
-        let replacement = waiting_plan(&app, "Compare both reports first. Change only the empty preview, then repeat the comparison.");
-        app.show_closed_plan(plan, PlanStep::Replaced(replacement));
-        draw(&mut app, 35_000, "09:08", None, true);
-        replacement
-    } else {
-        plan
-    };
+        draw(&mut app, times.back_time, Some(MOSS), false);
+        work(
+            &mut app,
+            &mut draw,
+            MOSS,
+            times.back_time + 800,
+            900,
+            ("Read", json!({"file_path":"demo/fixtures/saved.txt"}), "Date · Amount\n2029-03-01 · 2.00"),
+        );
+        let finding = "The saved report shows its header above the rows. The revised plan compares both reports before the change and after it.";
+        say(&mut app, &mut draw, MOSS, times.back_time + 2_200, finding);
+        let revised = waiting_plan(&app, "Compare both reports first. Change only the empty preview, then repeat the comparison.");
+        app.show_closed_plan(plan, PlanStep::Replaced(revised));
+        draw(&mut app, times.revised_time, None, true);
+        plan = revised;
+    }
+
     app.show_closed_plan(plan, PlanStep::Approved);
     app.hub.post("robin", "review", &format!("Approved plan #{plan}.")).unwrap();
     app.hub.write(|store| {
@@ -509,21 +590,57 @@ fn record_site(path: &std::path::Path, send_back: bool) -> String {
     });
     notice(&app, "task", "@moss added task 1: Keep the preview header", "moss", 1, None);
     notice(&app, "claim", "@cedar claimed task 1: Keep the preview header", "cedar", 1, None);
-    draw(&mut app, 40_000, "09:08", Some("cedar"), false);
+    draw(&mut app, working, Some(CEDAR), false);
+    work(&mut app, &mut draw, CEDAR, working + 900, 800, ("Read", json!({"file_path":"demo/preview.ts"}), "if (rows.length === 0) return '';"));
+    let edit = json!({"file_path":"demo/preview.ts", "old_string":"  if (rows.length === 0) return '';", "new_string":"  if (rows.length === 0) return header(report);"});
+    work(&mut app, &mut draw, CEDAR, working + 2_200, 1_200, ("Edit", edit, "Updated the empty preview."));
+    work(
+        &mut app,
+        &mut draw,
+        CEDAR,
+        working + 3_900,
+        1_400,
+        ("Bash", json!({"command":"fixture-check demo/fixtures/empty.txt"}), "The empty preview shows its header."),
+    );
+    say(&mut app, &mut draw, CEDAR, working + 5_700, "The empty preview now shows the same header as the saved report.");
     app.hub.write(|store| {
         assert!(store.done(1, "cedar", Some("The empty preview now keeps its header."), Some("reed"), &mut String::new()).unwrap().is_none());
     });
     notice(&app, "done", "@cedar finished task 1: The empty preview now keeps its header.", "cedar", 1, Some("done.review"));
-    draw(&mut app, 66_000, "09:09", Some("reed"), false);
+    draw(&mut app, reviewing, Some(REED), false);
+    work(&mut app, &mut draw, REED, reviewing + 900, 800, ("Read", json!({"file_path":"demo/preview.ts"}), "if (rows.length === 0) return header(report);"));
+    work(
+        &mut app,
+        &mut draw,
+        REED,
+        reviewing + 2_000,
+        1_400,
+        ("Bash", json!({"command":"fixture-check demo/fixtures/saved.txt"}), "The saved report is unchanged."),
+    );
+    let review = "I compared the empty preview with the saved report. Both show the same columns in the same order. The export generator did not change.";
+    say(&mut app, &mut draw, REED, reviewing + 3_800, review);
     assert!(app.hub.write(|store| store.review(1, true, "The saved report is unchanged.")).unwrap());
     notice(&app, "review", "@reed approved task 1: The saved report is unchanged.", "reed", 1, Some("review.approve"));
-    draw(&mut app, 80_000, "09:10", None, false);
+    draw(&mut app, merged - 1_300, None, false);
     notice(&app, "merge", "merged collab/cedar into main (demo-0..demo-1): 1 file changed", "cedar", 1, Some("merge.ok"));
-    draw(&mut app, 108_000, "09:11", None, false);
+    draw(&mut app, merged, None, false);
     session.close_surface(surface, false).unwrap();
     session.close().unwrap();
-    let end = *stamps.last().unwrap();
-    playback_log(path, stamps, end)
+    assert!(stamps.is_sorted());
+    playback_log(path, stamps, merged)
+}
+
+/// The opening that both branches share, and what follows the plan in each.
+fn split_site(log: &str, waiting: u64) -> (&str, &str) {
+    let mut end = 0;
+    for line in log.split_inclusive('\n') {
+        let message: Value = serde_json::from_str(line).unwrap();
+        if message["t"].as_u64().unwrap() > waiting {
+            break;
+        }
+        end += line.len();
+    }
+    log.split_at(end)
 }
 
 #[test]
@@ -538,10 +655,15 @@ fn sdk_site_replay_fixture() {
     assert!(alternate.contains("Compare both reports first") && !primary.contains("Compare both reports first"));
     assert_eq!(primary, record_site(&temp.path().join("repeat.raw"), false));
     assert_eq!(alternate, record_site(&temp.path().join("repeat-back.raw"), true));
+    let plan_waits = site_times().step_times[2];
+    let (opening, approve) = split_site(&primary, plan_waits);
+    let (same, send_back) = split_site(&alternate, plan_waits);
+    assert_eq!(opening, same);
     if let Some(dir) = std::env::var_os("COLLAB_SITE_RECORDINGS") {
         let dir = std::path::PathBuf::from(dir).canonicalize().unwrap();
         assert!(dir.starts_with(std::env::temp_dir().canonicalize().unwrap()));
-        std::fs::write(dir.join("approve.jsonl"), primary).unwrap();
-        std::fs::write(dir.join("send-back.jsonl"), alternate).unwrap();
+        for (name, log) in [("opening", opening), ("approve", approve), ("send-back", send_back)] {
+            std::fs::write(dir.join(name).with_extension("jsonl"), log).unwrap();
+        }
     }
 }

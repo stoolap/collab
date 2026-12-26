@@ -6,6 +6,7 @@ import { gzipSync } from "node:zlib";
 import { parse } from "parse5";
 import { chromium } from "playwright-core";
 
+const { sendTime } = JSON.parse(await readFile(new URL("../src/pages/site-steps.json", import.meta.url), "utf8"));
 const [repo, trial, shots] = process.argv.slice(2);
 const origin = new URL("https://site.test");
 const files = new Map();
@@ -171,7 +172,7 @@ for (const name of docOrder) {
   }
 }
 
-const primary = files.get("/assets/session/approve.jsonl").data.toString().trim().split("\n").map(line => JSON.parse(line));
+const primary = ["opening", "approve"].flatMap(name => files.get(`/assets/session/${name}.jsonl`).data.toString().trim().split("\n").map(line => JSON.parse(line)));
 const rendered = documents.get("/index.html");
 function* additions(node) {
   yield node;
@@ -183,7 +184,7 @@ const titles = expression => added.filter(({ n }) => expression.test(n.p?.title 
 const review = titles(/approved task \d+/);
 const merge = titles(/^merged collab\//);
 const counts = {
-  requests: added.filter(({ n, t }) => t === 0 && n.k === "message" && n.p?.chatPart === "prompt" && n.p.author === "@robin").length,
+  requests: added.filter(({ n, t }) => t === sendTime && n.k === "message" && n.p?.chatPart === "prompt" && n.p.author === "@robin").length,
   plans: added.filter(({ n }) => n.k === "button" && n.id.endsWith(".plan.actions.approve")).length,
   "early-merges": merge.filter(({ t }) => t < review[0].t).length,
   reviews: review.length,
@@ -303,10 +304,12 @@ try {
     const begin = requests.length;
     let release;
     const holding = new Promise(resolve => { release = resolve; });
-    await page.route("**/assets/session/approve.jsonl", async route => {
+    await page.route("**/assets/session/opening.jsonl", async route => {
       await holding;
       await route.continue();
     });
+    // The part after the approval loads by itself when the plan waits. It counts for the first view.
+    const next = page.waitForResponse("**/assets/session/approve.jsonl");
     await page.goto(`${base}${prefix}/`, { waitUntil: "domcontentloaded" });
     assert(await page.locator(".site-header .version").isVisible());
     const below = () => page.locator("#downloads").evaluate(node => node.getBoundingClientRect().top + scrollY);
@@ -330,6 +333,7 @@ try {
     assert.deepEqual(await beside(), initialBoxes, "The loaded frame moves nothing.");
     assert(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth));
     assert.equal(await frame.locator("body").evaluate(node => node.ownerDocument.documentElement.scrollWidth), (await frame.owner().boundingBox()).width);
+    await next;
     const loaded = requests.slice(begin);
     assert(!loaded.some(r => /send-back|markdown-html|source-color-worker/.test(r.path)));
     const size = list => list.reduce((sum, r) => sum + r.size, 0);
@@ -493,7 +497,7 @@ try {
   assert.equal(await narrowest.frameLocator(".session iframe").locator(".cb-rail").count(), 1);
   await narrowest.close();
 
-  for (const path of ["**/approve.jsonl", "**/assets/session/assets/site-replay-*.js"]) {
+  for (const path of ["**/opening.jsonl","**/assets/session/assets/site-replay-*.js"]) {
     for (const width of [1440, 390]) {
       const failed = await browser.newPage({ viewport: { width, height: 900 } });
       await failed.route(path, route => route.fulfill({ status: 404 }), { times: 1 });

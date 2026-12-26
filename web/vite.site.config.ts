@@ -16,7 +16,7 @@ export default defineConfig({
     generateBundle() {
       const dir = process.env.COLLAB_SITE_RECORDINGS;
       if (!dir) throw new Error("Set COLLAB_SITE_RECORDINGS to the offline fixture directory.");
-      for (const file of ["approve.jsonl", "send-back.jsonl"]) {
+      for (const file of ["opening.jsonl", "approve.jsonl", "send-back.jsonl"]) {
         const source = readFileSync(join(dir, file), "utf8");
         checkPublicReplay(file, source);
         this.emitFile({ type: "asset", fileName: file, source });

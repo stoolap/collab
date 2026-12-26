@@ -39,7 +39,7 @@ systems:
     <p class="intro">Collab runs Claude Code and Codex as one group in your repository.</p>
     <div class="how">
       <ol class="steps" aria-label="How a change gets merged">
-        {% for step in page.steps %}<li{% if step.name == 'You approve' %} class="now"{% endif %}><span class="step">{{ step.name }}</span><p data-name="{{ step.name }}.">{{ step.text }}</p></li>
+        {% for step in page.steps %}<li{% if forloop.first %} class="now"{% elsif step.name == 'You approve' %} data-still{% endif %}><span class="step">{{ step.name }}</span><p data-name="{{ step.name }}.">{{ step.text }}</p></li>
         {% endfor %}
       </ol>
       {% if player %}<div class="playback"><button type="button" data-play hidden></button><p role="status"></p></div>{% endif %}

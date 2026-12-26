@@ -70,7 +70,7 @@ try {
 
   for (const { name, origin, prefix } of sites) {
     for (const [width, colorScheme] of [[1440, "light"], [390, "dark"], [1440, "dark"], [390, "light"]]) {
-      const page = await browser.newPage({ viewport: { width, height: 900 }, colorScheme });
+      const page = await browser.newPage({ viewport: { width, height: 900 }, colorScheme, reducedMotion: "reduce" });
       const errors = [];
       const outside = [];
       page.on("pageerror", error => errors.push(error.message));

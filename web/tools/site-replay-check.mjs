@@ -6,7 +6,7 @@ import { extname, join } from "node:path";
 import { gzipSync, brotliCompressSync } from "node:zlib";
 import { chromium, webkit } from "playwright-core";
 
-const { planStep, stepTimes } = JSON.parse(await readFile(new URL("../src/pages/site-steps.json", import.meta.url), "utf8"));
+const { backTime, planStep, revisedTime, sendTime, stepTimes } = JSON.parse(await readFile(new URL("../src/pages/site-steps.json", import.meta.url), "utf8"));
 const [dir, shots] = process.argv.slice(2);
 assert(dir, "Pass the built site directory.");
 const types = { ".html": "text/html", ".js": "text/javascript", ".jsonl": "application/x-ndjson", ".css": "text/css", ".svg": "image/svg+xml", ".json": "application/json", ".png": "image/png" };
@@ -16,10 +16,34 @@ for (const file of await readdir(dir, { recursive: true })) {
   if (type) files.set(`/${file}`, { type, data: await readFile(join(dir, file)) });
 }
 const session = "/assets/session";
-const frames = files.get(`${session}/approve.jsonl`).data.toString().trimEnd().split("\n")
+const sample = "Keep the report header visible when the preview is empty.";
+const names = ["Ask", "Plan", "You approve", "Members work", "Review", "Merged"];
+const revisedNote = "The revised plan waits for approval.";
+
+// The recordings hold each shared time, and no part stands still for more than two seconds.
+const times = name => files.get(`${session}/${name}.jsonl`).data.toString().trimEnd().split("\n")
   .map(line => JSON.parse(line)).filter(({ verb }) => verb === "f").map(({ t }) => t);
-for (const time of stepTimes) assert(frames.includes(time), "A step must point at a recorded frame.");
-assert.equal(Math.max(...frames), stepTimes.at(-1));
+const opening = times("opening");
+const branches = { approve: times("approve"), "send-back": times("send-back") };
+const [, , planTime, workTime] = stepTimes;
+for (const time of [0, sendTime, ...stepTimes.slice(0, planStep + 1)]) assert(opening.includes(time), `${time} must be a recorded frame.`);
+for (const [name, frames] of Object.entries(branches)) {
+  for (const time of stepTimes.slice(planStep + 1)) assert(frames.includes(time), `${name}: ${time} must be a recorded frame.`);
+  assert.equal(frames.at(-1), stepTimes.at(-1));
+}
+const revision = branches["send-back"].filter(t => t < workTime);
+assert.deepEqual([opening.at(-1), branches.approve[0], revision[0], revision.at(-1)], [planTime, workTime, backTime, revisedTime]);
+const played = [opening, revision, ...Object.values(branches).map(frames => frames.filter(t => t >= workTime))];
+const longest = Math.max(...played.flatMap(frames => frames.slice(1).map((t, i) => t - frames[i])));
+assert(longest <= 2000, `The window stands still for ${longest} ms.`);
+assert(planTime <= 15000 && stepTimes.at(-1) - workTime <= 30000);
+console.log(`Ask to the plan: ${planTime} ms. Approve to Merged: ${stepTimes.at(-1) - workTime} ms. Longest time between two frames: ${longest} ms.`);
+
+/** The last frame of the part that starts at `from`. */
+function partEnd(from, frames) {
+  const next = Math.min(...[...stepTimes, backTime, revisedTime].filter(time => time > from));
+  return frames.filter(t => t < next).at(-1);
+}
 
 const requests = [];
 const server = createServer((req, res) => {
@@ -34,7 +58,8 @@ const origin = `http://127.0.0.1:${server.address().port}`;
 const engine = process.env.COLLAB_SITE_REPLAY_WEBKIT === "1" ? "webkit" : "chromium";
 let browser;
 
-async function open(options) {
+/** Open the homepage. With `held`, only the check moves the page's clock. */
+async function open({ held = false, ...options }) {
   const page = await browser.newPage(options);
   const problems = [];
   page.on("pageerror", error => problems.push(error.message));
@@ -45,11 +70,13 @@ async function open(options) {
     problems.push(request.url());
     return route.abort();
   });
+  if (held) await page.clock.install();
   await page.goto(`${origin}/`);
   const frame = page.frameLocator(".session iframe");
   const steps = page.locator(".steps");
   const play = page.locator("[data-play]");
   await play.waitFor();
+  if (held) await page.clock.pauseAt(await page.evaluate(() => Date.now() + 100));
   return {
     page, frame, play, problems,
     row: i => steps.getByRole("button").nth(i),
@@ -62,213 +89,368 @@ async function open(options) {
       assert(await current.locator("p").isVisible());
       assert.equal(await steps.locator("p").filter({ visible: true }).count(), 1, "Only the current step shows its sentence.");
     },
+    shows: (selector, text) => page.waitForFunction(([selector, text]) => document.querySelector(selector).textContent === text, [selector, text]),
+    draft: () => frame.locator(".cb-dock .cb-editor").evaluate(node =>
+      [...node.querySelectorAll("[data-o]:not([data-pt])")].map(part => part.textContent).join("")),
+    // Not `innerText`: WebKit leaves the rows out that the scroller does not show.
+    async scene() {
+      const read = () => frame.locator(".cb-surface").evaluate(node => {
+        const copy = node.cloneNode(true);
+        // The demo does not show the notices, and a closed tip keeps its last text.
+        for (const part of copy.querySelectorAll(".cb-toast-layer, .cb-tip")) part.remove();
+        return copy.textContent;
+      });
+      // The held clock does not hold the CSS transitions. A row that closes leaves when its transition ends.
+      for (let before = await read(); ;) {
+        await page.waitForTimeout(250);
+        const after = await read();
+        if (after === before) return after;
+        before = after;
+      }
+    },
+    async close() {
+      assert.deepEqual(problems, []);
+      await page.close();
+    },
     shot: name => shots && page.screenshot({ path: join(shots, `${engine}-${name}.png`) }),
   };
 }
 
-try {
-  browser = engine === "webkit" ? await webkit.launch() : await chromium.launch({ executablePath: process.env.CHROMIUM });
+/** A check cannot hide a tab, so it gives the frame's document that state. */
+const hide = (frame, hidden) => frame.locator("body").evaluate((_, hidden) => {
+  Object.defineProperty(document, "hidden", { configurable: true, value: hidden });
+  document.dispatchEvent(new Event("visibilitychange"));
+}, hidden);
 
-  // The frame's document on its own: no controls, and it waits at the plan.
-  const alone = await browser.newPage();
-  const errors = [];
-  alone.on("pageerror", error => errors.push(error.message));
-  await alone.goto(`${origin}${session}/site-replay.html`);
-  assert.equal(await alone.locator('meta[name="robots"]').getAttribute("content"), "noindex");
-  await alone.getByRole("button", { name: /^Approve\b/ }).click({ trial: true });
-  assert.deepEqual(errors, []);
-  await alone.close();
+/** The steps and the plan buttons, with a recording that does not load. Reduced motion shows each state at once. */
+async function stepsAndBranches(options) {
+  const name = `${options.viewport.width}-${options.colorScheme}`;
+  const { page, frame, play, row, note, approve, back, at, shows, scene, close, shot } = await open({ ...options, reducedMotion: "reduce" });
+  await at("You approve", "Replay");
+  assert(await frame.locator(".cb-dock").isVisible());
+  assert((await scene()).includes(sample));
+  await shot(`reduced-open-${name}`);
 
-  // Steps, both plan buttons and both recordings.
-  for (const options of [
-    { colorScheme: "light", viewport: { width: 1440, height: 900 } },
-    { colorScheme: "dark", viewport: { width: 390, height: 844 } },
-  ]) {
-    const name = `${options.viewport.width}-${options.colorScheme}`;
-    const start = requests.length;
-    const { page, frame, play, problems, row, note, approve, back, at, shot } = await open(options);
-    await at("You approve", "Replay");
-    assert.equal(await note.textContent(), "", "The first step is not a change.");
-    assert(await frame.locator(".cb-dock").isVisible());
-    assert(!requests.slice(start).includes(`${session}/send-back.jsonl`));
+  await page.route("**/send-back.jsonl", route => route.fulfill({ status: 404 }), { times: 1 });
+  await back.click();
+  await page.getByText("Collab could not load the next part. Try again.").waitFor();
+  assert((await note.boundingBox()).height >= 20, "A failure is visible.");
+  await at("You approve", "Replay");
+  await shot(`send-back-failed-${name}`);
 
-    await page.route("**/send-back.jsonl", route => route.fulfill({ status: 404 }), { times: 1 });
-    await back.click();
-    await page.getByText("Collab could not open the revised plan. Try Send back again.").waitFor();
-    assert((await note.boundingBox()).height >= 20, "A failure is visible.");
-    await shot(`send-back-failed-${name}`);
+  const revisedPlan = frame.getByText("Compare both reports first", { exact: false });
+  await back.click();
+  await shows(".playback [role=status]", revisedNote);
+  await revisedPlan.first().waitFor();
+  await at("You approve", "Replay");
+  assert(await back.isDisabled());
+  const box = await back.boundingBox();
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  assert(await back.isDisabled(), "The revised plan has no further Send back action.");
+  await shot(`revised-${name}`);
 
-    await back.click();
-    await frame.getByText("Compare both reports first", { exact: false }).first().waitFor();
-    assert.equal(await note.textContent(), "The revised plan waits for approval.");
-    await at("You approve", "Replay");
-    assert(await back.isDisabled());
-    const box = await back.boundingBox();
-    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-    assert(await back.isDisabled(), "The revised plan has no further Send back action.");
-    await shot(`revised-${name}`);
-    await row(planStep).press("Enter");
-    assert.equal(await note.textContent(), "");
+  // The step before the plan shows the original one again, so its approval follows the first recording.
+  const approved = number => frame.getByText(`Approved plan #${number}.`, { exact: true });
+  await row(planStep - 1).press("Enter");
+  await at("Plan", "Play");
+  assert.equal(await note.textContent(), "Plan · 2 of 6");
+  await play.click();
+  await shows("[data-play]", "Replay");
+  assert.equal(await revisedPlan.count(), 0);
+  assert(!await back.isDisabled());
+  await approve.click();
+  await approved(2).first().waitFor();
+  await play.click();
+  await at("Members work", "Play");
+  assert.equal(await approved(5).count(), 0);
 
-    // The original plan is back on screen, so its approval opens the first recording.
-    const approved = number => frame.getByText(`Approved plan #${number}.`, { exact: true });
-    await approve.click();
-    await approved(2).first().waitFor();
-    await play.click();
-    await at("Members work", "Play");
-    assert.equal(await approved(5).count(), 0);
-    assert.equal(await frame.getByText("Replaced by plan #5.", { exact: true }).count(), 0);
+  await row(planStep).press("Enter");
+  await back.click();
+  await shows(".playback [role=status]", revisedNote);
+  await approve.click();
+  await approved(5).first().waitFor();
+  await play.click();
+  assert.equal(await approved(2).count(), 0);
+  await at("Members work", "Play");
+  assert(await frame.locator(".cb-work-line").filter({ visible: true }).count(), "The work steps have visible labels.");
+  await row(5).click();
+  await at("Merged", "Replay");
+  assert.equal(await frame.locator(".cb-work-head strong").last().textContent(), "Worked", "No member works in the last scene.");
+  await row(0).click();
+  await at("Ask", "Play");
+  await row(planStep).press("Enter");
+  await approve.waitFor();
+  assert.equal(await revisedPlan.count(), 0, "Ask starts the first recording again.");
+  assert(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth));
+  await close();
+}
 
-    await row(planStep).press("Enter");
-    await back.click();
-    await frame.getByText("Compare both reports first", { exact: false }).first().waitFor();
-    await approve.click();
-    await approved(5).first().waitFor();
-    await play.click();
-    assert.equal(await approved(2).count(), 0);
-    await at("Members work", "Play");
-    assert.equal(await note.textContent(), "Members work · 4 of 6");
-    assert(await frame.locator(".cb-work-line").filter({ visible: true }).count(), "The work steps have visible labels.");
-    await row(4).click();
-    await frame.getByText("The saved report is unchanged.", { exact: false }).first().waitFor();
-    await at("Review", "Play");
-    await row(5).click();
-    await frame.getByText("merged collab/cedar into main", { exact: false }).first().waitFor();
-    await at("Merged", "Replay");
-    assert.equal(await frame.locator(".cb-work-head strong").last().textContent(), "Worked", "No member works in the last scene.");
-    await row(4).click();
-    await at("Review", "Play");
-    await row(0).click();
-    await at("Ask", "Play");
-    assert.equal(await note.textContent(), "Ask · 1 of 6");
-    await row(planStep).press("Enter");
-    await approve.click();
-    await play.click();
-    await at("Members work", "Play");
-    assert.equal(await frame.getByText("Compare both reports first", { exact: false }).count(), 0, "Ask starts the first recording again.");
-    assert(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth));
-    assert.deepEqual(problems, []);
-    await page.close();
-  }
-
-  // Playback on a held clock, focus, and nothing left in the browser.
-  for (const revised of [false, true]) {
-    const { page, frame, play, problems, row, note, approve, back, at } = await open({ viewport: { width: 1440, height: 900 } });
-    if (!revised) {
-      const inPage = page.locator(".site-header :is(a, button), .steps button, [data-play], .hero .actions a").filter({ visible: true });
-      await page.evaluate(() => document.activeElement.blur());
-      const stops = [...await inPage.all(), back, approve];
-      assert.equal(stops.length, 6 + 6 + 1 + 3 + 2);
-      // WebKit's Tab key goes to links only with Alt, as in Safari's default setting.
-      const tab = engine === "webkit" ? "Alt+Tab" : "Tab";
-      for (const stop of stops) {
-        await page.keyboard.press(tab);
-        const focus = await stop.evaluate(node => {
-          const active = document.activeElement;
-          const actual = active?.shadowRoot?.activeElement ?? active;
-          return actual === node ? null : { expected: node.textContent, actual: actual?.outerHTML.slice(0, 200) };
-        });
-        assert.equal(focus, null, `Unexpected Tab stop: ${JSON.stringify(focus)}`);
-      }
-      await page.keyboard.press(tab);
-      assert(await page.evaluate(() => document.activeElement.closest("#downloads") !== null), "Tab leaves the window for the next section.");
-      await page.evaluate(() => scrollTo(0, 0));
-      const other = frame.locator(".cb-dock button").first();
-      const box = await other.boundingBox();
-      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-      assert(await other.evaluate(node => !node.matches(":hover") && node.closest("[inert]") !== null));
-      await page.mouse.down();
-      await page.mouse.up();
-      await at("You approve", "Replay");
-    } else {
-      await back.click();
-      await frame.getByText("Compare both reports first", { exact: false }).first().waitFor();
-      await row(1).click();
-    }
-
-    await page.evaluate(() => {
-      window.announced = [];
-      new MutationObserver(() => window.announced.push(document.querySelector(".playback [role=status]").textContent))
-        .observe(document.querySelector(".playback [role=status]"), { childList: true });
+/** Only the page's controls and the two plan buttons take the keys and the pointer. */
+async function focusOrder() {
+  const { page, frame, back, approve, at, close } = await open({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
+  await approve.waitFor();
+  const inPage = page.locator(".site-header :is(a, button), .steps button, [data-play], .hero .actions a").filter({ visible: true });
+  await page.evaluate(() => document.activeElement.blur());
+  const stops = [...await inPage.all(), back, approve];
+  assert.equal(stops.length, 6 + 6 + 1 + 3 + 2);
+  // WebKit's Tab key goes to links only with Alt, as in Safari's default setting.
+  const tab = engine === "webkit" ? "Alt+Tab" : "Tab";
+  for (const stop of stops) {
+    await page.keyboard.press(tab);
+    const focus = await stop.evaluate(node => {
+      const active = document.activeElement;
+      const actual = active?.shadowRoot?.activeElement ?? active;
+      return actual === node ? null : { expected: node.textContent, actual: actual?.outerHTML.slice(0, 200) };
     });
-    await page.clock.install();
-    await page.clock.pauseAt(new Date(Date.now() + 500));
-    await play.press("Enter");
-    await at(revised ? "Plan" : "Ask", "Pause");
-    await page.clock.runFor(revised ? 1700 : 3450);
-    await at("Plan", "Pause");
-    await page.clock.runFor(100);
-    // In the alternate recording, show the original before the revised plan.
-    if (revised) {
-      await at("You approve", "Pause");
-      assert(await approve.evaluate(node => node.inert));
-      await page.clock.runFor(1750);
-      await frame.getByText("Compare both reports first", { exact: false }).first().waitFor();
+    assert.equal(focus, null, `Unexpected Tab stop: ${JSON.stringify(focus)}`);
+  }
+  await page.keyboard.press(tab);
+  assert(await page.evaluate(() => document.activeElement.closest("#downloads") !== null), "Tab leaves the window for the next section.");
+  await page.evaluate(() => scrollTo(0, 0));
+  const other = frame.locator(".cb-dock button").first();
+  const box = await other.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  assert(await other.evaluate(node => !node.matches(":hover") && node.closest("[inert]") !== null));
+  await page.mouse.down();
+  await page.mouse.up();
+  await at("You approve", "Replay");
+  await close();
+}
+
+/** The first part starts by itself one time. `Pause`, a step and a hidden page stop it. */
+async function startsByItself() {
+  const { page, frame, play, row, at, shows, draft, close } = await open({ held: true, viewport: { width: 1440, height: 900 } });
+  await shows("[data-play]", "Pause");
+  await page.clock.runFor(1500);
+  await at("Ask", "Pause");
+  const typed = await draft();
+  assert(typed && typed !== sample && sample.startsWith(typed), `The composer shows a part of the request, not "${typed}".`);
+  assert(await frame.locator(".cb-dock .cb-editor.focused .cb-caret").count(), "The composer shows its caret.");
+
+  await hide(frame, true);
+  await page.clock.runFor(5000);
+  assert.equal(await draft(), typed, "A hidden page waits.");
+  await hide(frame, false);
+  await page.clock.runFor(300);
+  const later = await draft();
+  assert(later.length > typed.length && later.length < typed.length + 10, "It goes on from the same letter.");
+
+  await play.press("Enter");
+  await at("Ask", "Play");
+  await page.evaluate(() => scrollTo(0, 2000));
+  await page.clock.runFor(3000);
+  await page.evaluate(() => scrollTo(0, 0));
+  await hide(frame, true);
+  await hide(frame, false);
+  await page.clock.runFor(3000);
+  assert.equal(await draft(), later, "It does not start by itself again.");
+  await at("Ask", "Play");
+  await play.press("Enter");
+  await page.clock.runFor(500);
+  assert((await draft()).length > later.length);
+  await row(1).press("Enter");
+  await page.clock.runFor(3000);
+  await at("Plan", "Play");
+  assert(await row(1).evaluate(node => node === document.activeElement), "The new scene leaves the focus on the step.");
+  await close();
+}
+
+/** A phone's first view does not show the composer. The first part waits until it does, in a page that shows. */
+async function waitsForTheVisitor() {
+  const { page, frame, at, shows, draft, close, shot } = await open({ held: true, viewport: { width: 390, height: 844 }, colorScheme: "dark" });
+  await page.clock.runFor(3000);
+  await at("Ask", "Play");
+  assert.equal(await draft(), "");
+  await shot("phone-open");
+  await hide(frame, true);
+  await page.locator(".session").evaluate(node =>
+    scrollBy(0, node.getBoundingClientRect().top - document.querySelector(".site-header").offsetHeight));
+  await page.waitForTimeout(200);
+  await page.clock.runFor(3000);
+  await at("Ask", "Play");
+  await hide(frame, false);
+  await shows("[data-play]", "Pause");
+  await page.clock.runFor(1500);
+  assert(await draft());
+  await close();
+}
+
+/** The send button's look in the demo is the look that a real press gives it. */
+async function realPress() {
+  const { page, frame, play, row, close } = await open({ held: true, viewport: { width: 1440, height: 900 } });
+  await row(planStep).press("Enter");
+  await page.clock.runFor(100);
+  await play.press("Enter");
+  await page.clock.runFor(sendTime - 90);
+  const button = frame.locator('[data-role="collab.view.composer.send"]');
+  const look = () => button.evaluate(node => {
+    const { scale, transform, color, backgroundColor, boxShadow, opacity } = getComputedStyle(node);
+    return { scale, transform, color, backgroundColor, boxShadow, opacity };
+  });
+  assert.equal(await button.getAttribute("data-pressed"), "");
+  const pressed = await look();
+  await play.press("Enter");
+  await button.evaluate(node => {
+    delete node.dataset.pressed;
+    for (let part = node; part; part = part.parentElement) {
+      part.inert = false;
+      part.style.setProperty("pointer-events", "auto", "important");
     }
+  });
+  await page.clock.runFor(1000);
+  assert.notDeepEqual(await look(), pressed, "A press shows.");
+  const box = await button.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.clock.runFor(1000);
+  assert(await button.evaluate(node => node.matches(":hover:active")));
+  assert.deepEqual(await look(), pressed);
+  await page.mouse.up();
+  await close();
+}
+
+/** Play one branch to its end. A press on a step shows the scene that play reaches. */
+async function playBranch(sendBack) {
+  const branch = sendBack ? "send-back" : "approve";
+  const frames = [...opening, ...branches[branch]];
+  const { page, frame, play, row, note, approve, back, at, shows, scene, close } = await open({ held: true, viewport: { width: 1440, height: 900 } });
+  // End the start by itself, and play from a known time.
+  await row(planStep).press("Enter");
+  await page.clock.runFor(100);
+  await at("You approve", "Replay");
+  await page.evaluate(() => {
+    window.announced = [];
+    new MutationObserver(() => window.announced.push(document.querySelector(".playback [role=status]").textContent))
+      .observe(document.querySelector(".playback [role=status]"), { childList: true });
+  });
+  await play.press("Enter");
+  let now = 0;
+  const playTo = async time => {
+    await page.clock.runFor(time - now);
+    now = time;
+  };
+  const scenes = [];
+  for (const i of [0, 1, 2]) {
+    await playTo(partEnd(stepTimes[i], frames));
+    await at(names[i], i === planStep ? "Replay" : "Pause");
+    scenes[i] = await scene();
+    if (i < planStep) assert.equal(await approve.count(), 0);
+  }
+  assert(scenes[0].includes(sample));
+  assert(await play.evaluate(node => node === document.activeElement), "The new scene leaves the focus on the control.");
+  await page.clock.runFor(60000);
+  await at("You approve", "Replay");
+  assert.equal(await frame.getByText(/^Approved plan/).count(), 0, "Only the visitor approves the plan.");
+
+  if (sendBack) {
+    await back.click();
+    await shows("[data-play]", "Pause");
+    now = backTime;
+    await at("Plan", "Pause");
+    await playTo(revisedTime);
     await at("You approve", "Replay");
+    assert.equal(await note.textContent(), revisedNote);
+    assert(await back.isDisabled());
+    scenes[planStep] = await scene();
     await page.clock.runFor(60000);
     await at("You approve", "Replay");
-    assert.equal(await frame.getByText(/^Approved plan/).count(), 0, "Only the visitor approves the plan.");
+  }
+  await approve.click();
+  await shows("[data-play]", "Pause");
+  now = workTime;
+  await frame.getByText(`Approved plan #${sendBack ? 5 : 2}.`, { exact: true }).first().waitFor();
+  await frame.locator('.cb-work-line[aria-label^="moss · added task 1:"]').waitFor();
+  for (const i of [3, 4, 5]) {
+    await playTo(partEnd(stepTimes[i], frames));
+    await at(names[i], i === 5 ? "Replay" : "Pause");
+    scenes[i] = await scene();
+  }
+  await page.clock.runFor(60000);
+  await at("Merged", "Replay");
+  assert.equal(await scene(), scenes[5], "It ends at Merged and stays there.");
+  assert.deepEqual(await page.evaluate(() => window.announced), [
+    "Ask · 1 of 6", "Plan · 2 of 6", "You approve · 3 of 6",
+    ...sendBack ? ["Plan · 2 of 6", revisedNote] : [],
+    "Members work · 4 of 6", "Review · 5 of 6", "Merged · 6 of 6",
+  ], "Say each new step one time.");
 
-    await approve.click();
-    await frame.getByText(`Approved plan #${revised ? 5 : 2}.`, { exact: true }).first().waitFor();
-    await at("Members work", "Pause");
-    await frame.locator('.cb-work-line[aria-label^="moss · added task 1:"]').waitFor();
-    await page.clock.runFor(1750);
-    await at("Members work", "Pause");
-    await page.clock.runFor(1750);
-    await at("Review", "Pause");
-    await page.clock.runFor(1750);
-    await at("Merged", "Replay");
-    assert.deepEqual(await page.evaluate(() => window.announced),
-      [...revised ? [] : ["Ask · 1 of 6", "Plan · 2 of 6"], "You approve · 3 of 6", "Members work · 4 of 6", "Review · 5 of 6", "Merged · 6 of 6"],
-      "Say each new step one time.");
-    await play.press("Enter");
-    await at("Ask", "Pause");
-    await page.clock.runFor(100);
-    assert(await play.evaluate(node => node === document.activeElement), "The new scene leaves the focus on the control.");
-    await page.keyboard.press("Enter");
-    await page.clock.runFor(10000);
-    await at("Ask", "Play");
-    if (!revised) {
-      let release;
-      const held = new Promise(resolve => { release = resolve; });
-      await page.route("**/send-back.jsonl", async route => {
-        await held;
-        await route.continue();
-      });
-      await row(planStep).press("Enter");
-      await page.clock.runFor(100);
-      await back.press("Enter");
-      await row(3).press("Enter");
-      const response = page.waitForResponse("**/send-back.jsonl");
-      release();
-      await (await response).finished();
-      await page.clock.runFor(100);
-      await at("Members work", "Play");
-      assert.equal(await note.textContent(), "Members work · 4 of 6", "A late revision does not replace the visible frame.");
-    }
-    assert.deepEqual(await page.evaluate(async () => [
-      localStorage.length, sessionStorage.length, document.cookie, await indexedDB.databases(),
-    ]), [0, 0, "", []]);
-    assert.deepEqual(await page.context().cookies(), []);
-    assert.deepEqual(problems, []);
-    await page.close();
+  for (const i of [5, 4, 3, 2, 1, 0]) {
+    await row(i).press("Enter");
+    await page.clock.runFor(3000);
+    assert.equal(await scene(), scenes[i], `A press on ${names[i]} shows the scene that play reaches.`);
   }
 
-  const localeFrames = [];
-  for (const [locale, timezoneId] of [["en-US", "America/Los_Angeles"], ["tr-TR", "Europe/Istanbul"]]) {
-    const { page, row } = await open({ viewport: { width: 1440, height: 900 }, locale, timezoneId, reducedMotion: "reduce", colorScheme: "light" });
+  if (!sendBack) {
+    // A recording that comes late does not replace the scene that the visitor chose after it.
+    let release;
+    const held = new Promise(resolve => { release = resolve; });
+    await page.route("**/send-back.jsonl", async route => {
+      await held;
+      await route.continue();
+    });
+    await row(planStep).press("Enter");
+    await page.clock.runFor(100);
+    // The new scene's controls open after its first draw.
+    await frame.locator('button[data-id$=".plan.actions.back"]:not([inert], [inert] *)').waitFor();
+    await back.press("Enter");
+    await row(3).press("Enter");
+    const response = page.waitForResponse("**/send-back.jsonl");
+    release();
+    await (await response).finished();
+    await page.clock.runFor(100);
+    await at("Members work", "Play");
+    assert.equal(await note.textContent(), "Members work · 4 of 6");
+  }
+  assert.deepEqual(await page.evaluate(async () => [
+    localStorage.length, sessionStorage.length, document.cookie, await indexedDB.databases(),
+  ]), [0, 0, "", []]);
+  assert.deepEqual(await page.context().cookies(), []);
+  await close();
+}
+
+/** The visitor's language and time zone change no pixel. */
+async function locales() {
+  const images = await Promise.all([["en-US", "America/Los_Angeles"], ["tr-TR", "Europe/Istanbul"]].map(async ([locale, timezoneId]) => {
+    const { page, row, shows, close } = await open({ viewport: { width: 1440, height: 900 }, locale, timezoneId, reducedMotion: "reduce", colorScheme: "light" });
     const snapshots = [];
     for (const i of stepTimes.keys()) {
       await row(i).click();
+      await shows(".steps .now .step", names[i]);
       snapshots.push(await page.locator(".session").screenshot({ animations: "disabled" }));
     }
-    localeFrames.push(snapshots);
-    await page.close();
+    await close();
+    return snapshots;
+  }));
+  for (const [i, image] of images[0].entries()) {
+    assert(image.equals(images[1][i]), `${names[i]} must not use the browser's language or time zone.`);
   }
-  for (const [i, image] of localeFrames[0].entries()) {
-    assert(image.equals(localeFrames[1][i]), `Step ${i + 1} must not use the browser's language or time zone.`);
+}
+
+/** The frame's document on its own: no controls, and it waits at the plan. */
+async function alone() {
+  const page = await browser.newPage();
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.goto(`${origin}${session}/site-replay.html`);
+  assert.equal(await page.locator('meta[name="robots"]').getAttribute("content"), "noindex");
+  await page.getByRole("button", { name: /^Approve\b/ }).click({ trial: true });
+  assert.deepEqual(errors, []);
+  await page.close();
+}
+
+try {
+  browser = engine === "webkit" ? await webkit.launch() : await chromium.launch({ executablePath: process.env.CHROMIUM });
+  const cases = {
+    alone, focusOrder, startsByItself, waitsForTheVisitor, realPress, locales,
+    "steps, wide": () => stepsAndBranches({ colorScheme: "light", viewport: { width: 1440, height: 900 } }),
+    "steps, phone": () => stepsAndBranches({ colorScheme: "dark", viewport: { width: 390, height: 844 } }),
+    "play, approve": () => playBranch(false),
+    "play, send back": () => playBranch(true),
+  };
+  for (const [name, run] of Object.entries(cases)) {
+    const begin = performance.now();
+    await run().catch(error => { throw new Error(`${engine}, ${name}`, { cause: error }); });
+    console.log(`${engine}: ${name}, ${((performance.now() - begin) / 1000).toFixed(1)} s`);
   }
   for (const [path, { data }] of [...files].filter(([path]) => path.startsWith(session)).sort()) {
     console.log(`${path}: ${data.length} bytes; gzip ${gzipSync(data).length}; brotli ${brotliCompressSync(data).length}${requests.includes(path) ? "; requested" : ""}`);

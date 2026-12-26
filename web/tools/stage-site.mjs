@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 const [bundle, source] = process.argv.slice(2);
 const manifest = JSON.parse(await readFile(join(bundle, ".vite/manifest.json"), "utf8"));
 const entry = "site-replay.html";
-const files = new Set(["approve.jsonl", "send-back.jsonl"]);
+const files = new Set(["opening.jsonl", "approve.jsonl", "send-back.jsonl"]);
 
 function include(key) {
   const { file, imports, dynamicImports, assets, css } = manifest[key];

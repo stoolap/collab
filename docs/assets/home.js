@@ -21,8 +21,12 @@ if (session) {
   const status = hero.querySelector(".playback [role=status]");
   const notes = {
     revised: "The revised plan waits for approval.",
-    unavailable: "Collab could not open the revised plan. Try Send back again.",
+    unavailable: "Collab could not load the next part. Try again.",
   };
+  // With reduced motion the player opens at the plan. Light its row before the player loads, so no row moves.
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    for (const row of steps) row.classList.toggle("now", row.matches("[data-still]"));
+  }
   let shown = steps.findIndex(row => row.matches(".now"));
   function show({ step, control, plan }) {
     steps.forEach((row, i) => {
