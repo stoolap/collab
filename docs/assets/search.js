@@ -146,7 +146,7 @@ export function searchShortcut(event) {
     dialog.addEventListener("close", () => {
       if (dialog.open || !frame.isConnected) return;
       control.focus?.({ preventScroll: true });
-      if (document.activeElement !== frame) frame.contentDocument?.querySelector("[data-play]")?.focus({ preventScroll: true });
+      if (document.activeElement !== frame) frame.focus({ preventScroll: true });
     }, { once: true });
   }
   void open();

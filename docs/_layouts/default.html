@@ -30,6 +30,6 @@
   {% if page.homepage %}<main class="wrap">{{ content }}</main>{% else %}{{ content }}{% endif %}
   <footer><div class="wrap"><span>Collab · v{{ site.collab_version }}</span>{{ links | strip }}<a href="https://github.com/stoolap/collab/releases/latest">All releases</a></div></footer>
   {% include search.html %}
-  {% if page.homepage and site.data.session.frame %}<script type="module" src="{{ '/assets/home.js' | relative_url }}"></script>{% endif %}
+  {% if page.homepage and site.data.session.frame %}<script type="module" src="{{ '/assets/home.js' | relative_url }}" onerror="document.querySelector('.hero').classList.remove('with-player')"></script>{% endif %}
 </body>
 </html>

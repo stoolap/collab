@@ -2,6 +2,19 @@
 title: Collab
 layout: default
 homepage: true
+steps:
+  - name: Ask
+    text: Write what you want in plain words.
+  - name: Plan
+    text: A member reads the code and writes a plan.
+  - name: You approve
+    text: Nothing starts before you say so. Press <b>Approve</b> in the window.
+  - name: Members work
+    text: Each member works in its own worktree.
+  - name: Review
+    text: Another member reads the change.
+  - name: Merged
+    text: The approved work is on your branch.
 systems:
   - name: macOS
     id: mac
@@ -20,17 +33,23 @@ systems:
 {% assign source = 'https://github.com/stoolap/collab' %}
 {% capture cli %}https://raw.githubusercontent.com/stoolap/collab/v{{ site.collab_version }}/{% endcapture %}
 {% capture packages %}{{ source }}/releases/download/v{{ site.collab_version }}{% endcapture %}
-<section class="hero" aria-labelledby="intro">
+<section class="hero{% if player %} with-player{% endif %}" aria-labelledby="intro">
   <div class="hero-copy">
-    <h1 id="intro">A team of coding agents. <em>You decide what merges.</em></h1>
-    <p class="intro">Collab runs Claude Code and Codex as one group in your repository. A member plans, you approve, members work in their own worktrees, another member reviews.</p>
+    <h1 id="intro">Your own development team. <em>You decide what merges.</em></h1>
+    <p class="intro">Collab runs Claude Code and Codex as one group in your repository.</p>
+    <div class="how">
+      <ol class="steps" aria-label="How a change gets merged">
+        {% for step in page.steps %}<li{% if step.name == 'You approve' %} class="now"{% endif %}><span class="step">{{ step.name }}</span><p data-name="{{ step.name }}.">{{ step.text }}</p></li>
+        {% endfor %}
+      </ol>
+      {% if player %}<div class="playback"><button type="button" data-play hidden></button><p role="status"></p></div>{% endif %}
+    </div>
     <div class="actions"><a class="button primary" href="#downloads">Install</a><a class="button" href="#documentation">Documentation</a><a class="button" href="{{ source }}">Source</a></div>
   </div>
   {% if player %}<div class="session" data-session-frame="{{ player | relative_url }}">
     <div class="session-loading" role="status" aria-label="Loading the sample session">{% include_relative assets/logo.svg %}</div>
     <p class="player-error" role="status" hidden>The player did not load. <button type="button" data-session-retry>Try again</button></p>
   </div>{% endif %}
-  <p class="aside"><b>Paper Kite · sample project</b>The team plans a change to an empty report preview. Work starts after you approve the plan.</p>
 </section>
 
 <section id="downloads" aria-labelledby="start-label">

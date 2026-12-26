@@ -9,18 +9,6 @@
   <link rel="stylesheet" href="/src/pages/site-replay.css">
 </head>
 <body class="site-replay">
-  <div id="site-playback" hidden>
-    <button type="button" data-play>Play</button>
-    <ol id="site-chapters" aria-label="Chapters">
-      <li data-at="0"><button type="button">Ask <small>0:00</small></button></li>
-      <li data-at="12000"><button type="button">Plan <small>0:12</small></button></li>
-      <li data-at="31000" aria-current="step"><button type="button">You approve <small>0:31</small></button></li>
-      <li data-at="40000"><button type="button">Members work <small>0:40</small></button></li>
-      <li data-at="80000"><button type="button">Review <small>1:20</small></button></li>
-      <li data-at="108000"><button type="button">Merged <small>1:48</small></button></li>
-    </ol>
-    <output aria-live="polite"></output>
-  </div>
   <div id="site-surface"></div>
   <script type="module" src="/src/pages/site-replay.ts"></script>
 </body>

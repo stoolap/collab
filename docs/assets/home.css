@@ -3,20 +3,80 @@
 .homepage button { font: inherit; cursor: pointer; color: inherit; }
 .homepage main { padding-block: 20px 0; overflow-wrap: normal; }
 .away > div { max-width: 720px; }
-.hero > .aside { margin-block-start: 18px; }
 .eyebrow { margin: 0 0 14px; color: var(--faint); font: 11px/16px var(--mono); letter-spacing: .12em; text-transform: uppercase; }
 .homepage h1 { margin: 0 0 16px; font-size: 40px; line-height: 1.175; letter-spacing: -.022em; font-weight: 650; }
 .homepage h2:not(.eyebrow) { margin: 0 0 14px; font-size: 30px; line-height: 1.24; letter-spacing: -.018em; font-weight: 650; }
 .homepage :is(h1, h2) em { font-style: normal; color: var(--link); }
+.homepage h1 em { display: block; }
 .intro { margin: 0 0 24px; color: var(--muted); font-size: 17px; line-height: 28px; }
 .actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .button { display: inline-flex; align-items: center; min-height: 38px; padding: 0 15px; border: 1px solid var(--border); border-radius: 8px; background: var(--background); color: var(--text); text-decoration: none; font-size: 14px; font-weight: 600; }
 .button:hover { text-decoration: underline; }
 .button.primary { background: var(--fill); border-color: var(--fill); color: var(--white); }
-.aside { border-inline-start: 2px solid var(--link); padding: 2px 0 2px 14px; margin: 0; color: var(--muted); font-size: 14px; line-height: 22px; }
-.aside b, .points b { display: block; color: var(--text); }
-.session { display: none; position: relative; height: clamp(560px, 100svh - 193px, 700px); margin-block-start: 16px; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: var(--background); box-shadow: 0 6px 24px var(--shadow); }
-@media (scripting: enabled) { .session { display: block; } }
+.points b { display: block; color: var(--text); }
+
+/* Without the player, each step shows its sentence. */
+.steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 12px 24px; margin: 0; padding: 0; list-style: none; font-size: 15px; line-height: 22px; }
+.steps p { margin: 0; color: var(--muted); font-size: 14px; line-height: 20px; }
+.step { font-weight: 600; }
+.hero .actions { margin-top: 20px; }
+.playback button { padding: 3px 0; border: 0; background: none; color: var(--link); font-size: 13px; line-height: 20px; font-weight: 600; }
+.playback button:hover { text-decoration: underline; }
+.playback [data-play="Replay"]::before { content: "↺ " / ""; }
+.playback p { margin: 0; color: var(--muted); font-size: 13px; line-height: 20px; }
+.playback p:not([data-failed]) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+.session { display: none; position: relative; height: clamp(560px, 100svh - 64px, 700px); margin-top: 16px; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: var(--background); box-shadow: 0 6px 24px var(--shadow); }
+@media (scripting: enabled) {
+  .with-player .session { display: block; }
+  .how { position: relative; }
+  .with-player button.step { border: 0; background: none; text-align: start; outline-offset: -2px; }
+}
+/* The step bars, the sentence of the current step, then the window. */
+@media (scripting: enabled) and (max-width: 1263px) {
+  .with-player:not(.without-steps) {
+    .steps { grid-template-columns: repeat(6, 28px) minmax(0, 1fr); gap: 0; }
+    .steps li { display: contents; }
+    .step { position: relative; grid-row: 1; width: 28px; height: 28px; padding: 0; font-size: 0; }
+    .step::before { content: ""; position: absolute; inset: 12px 6px 13px 0; border-radius: 2px; background: var(--muted); }
+    .now ~ li .step::before { background: var(--border); }
+    .now .step::before { background: var(--link); }
+    /* All sentences keep their room, so a step change does not move the window. */
+    .steps p { grid-area: 2 / 1 / 3 / -1; visibility: hidden; }
+    .steps .now p { visibility: visible; }
+    .steps p::before { content: attr(data-name) " "; color: var(--text); font-weight: 600; }
+  }
+  .playback button { position: absolute; inset: 0 0 auto auto; }
+}
+/* The product shows its rail from 788 px. With a 17 px scrollbar, the window still has 789 px at this width. */
+@media (scripting: enabled) and (min-width: 1264px) {
+  .homepage:has(.with-player) {
+    .site-header .wrap, main.wrap { max-width: 1600px; padding-inline: 40px; }
+    main.wrap { padding-top: 14px; }
+    main > section:not(.hero) { max-width: 1140px; margin-inline: auto; }
+  }
+  .with-player {
+    display: grid; grid-template-columns: 360px minmax(0, 1fr); gap: 32px; margin-inline-end: -16px;
+    .hero-copy { display: flex; flex-direction: column; padding-block: 34px 14px; }
+    h1 { font-size: 33px; line-height: 38px; }
+    .intro { margin-bottom: 26px; font-size: 15px; line-height: 23px; }
+    .actions { margin-top: auto; padding-top: 20px; }
+    .steps { display: block; border-inline-start: 1px solid var(--line); }
+    .steps li { margin-inline-start: -1px; padding-inline-start: 18px; border-inline-start: 2px solid transparent; }
+    .steps p { padding-bottom: 10px; }
+    .step { display: block; width: 100%; padding: 5px 0; }
+    .playback { margin: 12px 0 0 19px; }
+    .session { height: clamp(560px, 100svh - 86px, 1000px); margin: 0; }
+  }
+  .with-player:not(.without-steps) {
+    .step { color: var(--muted); font-weight: 400; }
+    .step:hover { color: var(--text); }
+    .now ~ li .step:not(:hover) { color: var(--faint); }
+    .now .step { color: var(--text); font-weight: 600; }
+    .steps .now { border-color: var(--link); }
+    .steps li:not(.now) p { display: none; }
+  }
+}
 .session iframe { display: block; width: 100%; height: 100%; border: 0; visibility: hidden; }
 .session iframe[data-ready] { visibility: visible; }
 .session-loading { display: grid; place-items: center; position: absolute; inset: 0; background: var(--background); }
@@ -68,18 +128,14 @@
 .docs-groups .docs-release { display: inline; margin-inline-start: 4px; }
 .homepage footer { margin-top: 78px; }
 
-@media (min-width: 1200px) {
-  .hero-copy { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 24px; }
-  .hero-copy h1 { grid-column: 1 / -1; margin: 0; font-size: 32px; }
-  .hero-copy .intro { margin: 0; }
-}
-
 @media (max-width: 600px) {
-  .homepage h1 { font-size: 32px; }
+  .homepage main { padding-top: 16px; }
+  .homepage h1 { margin-bottom: 8px; font-size: 24px; line-height: 28px; }
+  .hero .intro { margin-bottom: 8px; font-size: 14px; line-height: 20px; }
+  .hero .actions { margin-top: 12px; gap: 8px; }
   .homepage h2:not(.eyebrow) { font-size: 25px; }
   .intro { font-size: 16px; line-height: 26px; }
-  .hero > .aside { margin-top: 14px; }
-  .session { height: min(850px, 100svh - 64px); }
+  .session { height: min(850px, 100svh - 64px); margin-inline: -16px; border-inline: 0; border-radius: 0; }
   .session-loading svg { width: 80px; }
   .start, .facts, .points, .docs-groups { grid-template-columns: minmax(0, 1fr); }
   .start { margin-top: 32px; }

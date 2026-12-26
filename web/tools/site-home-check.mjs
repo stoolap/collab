@@ -173,7 +173,6 @@ for (const name of docOrder) {
 
 const primary = files.get("/assets/session/approve.jsonl").data.toString().trim().split("\n").map(line => JSON.parse(line));
 const rendered = documents.get("/index.html");
-const chapters = documents.get("/assets/session/site-replay.html").filter(n => attr(n, "data-at") !== undefined);
 function* additions(node) {
   yield node;
   for (const child of node.c ?? []) yield* additions(child);
@@ -191,13 +190,29 @@ const counts = {
   merges: merge.length,
 };
 for (const [key, count] of Object.entries(counts)) assert.equal(text(rendered.find(n => attr(n, "data-count") === key)), String(count), key);
-assert.equal(chapters.length, 6);
-assert.deepEqual(chapters.map(node => text(node)), ["Ask 0:00", "Plan 0:12", "You approve 0:31", "Members work 0:40", "Review 1:20", "Merged 1:48"]);
-assert.equal(attr(chapters.find(node => attr(node, "aria-current") === "step"), "data-at"), "31000");
-for (const chapter of chapters) {
-  const time = Number(attr(chapter, "data-at"));
-  assert(frames.some(frame => frame.t === time), `No sample frame at ${time}`);
-  assert(text(chapter).endsWith(`${Math.floor(time / 60000)}:${String(time / 1000 % 60).padStart(2, "0")}`));
+const steps = [
+  ["Ask", "Write what you want in plain words."],
+  ["Plan", "A member reads the code and writes a plan."],
+  ["You approve", "Nothing starts before you say so. Press Approve in the window."],
+  ["Members work", "Each member works in its own worktree."],
+  ["Review", "Another member reads the change."],
+  ["Merged", "The approved work is on your branch."],
+];
+for (const path of ["/index.html", "/collab/index.html", "/static/index.html"]) {
+  const page = documents.get(path);
+  assert.equal(text(page.find(node => node.tagName === "h1")), "Your own development team. You decide what merges.");
+  const list = page.find(node => attr(node, "class") === "steps");
+  assert.equal(list.tagName, "ol");
+  assert.deepEqual(list.childNodes.filter(node => node.tagName === "li").map(row => row.childNodes.filter(node => node.tagName).map(text)), steps);
+  assert(!/\b\d+:\d\d\b/.test(text(page.find(node => node.tagName === "main"))), "The page shows no time of the recording.");
+}
+assert(!documents.get("/assets/session/site-replay.html").some(node => node.tagName === "button"), "The page around the frame has the controls.");
+
+/** Without a player, the steps are plain text and no control waits for it. */
+async function plainSteps(page) {
+  assert.equal(await page.locator(".steps p").filter({ visible: true }).count(), steps.length);
+  assert.equal(await page.locator(".hero button:not([data-session-retry])").filter({ visible: true }).count(), 0);
+  assert.equal(await page.locator(".steps [aria-current]").count(), 0);
 }
 
 const requests = [];
@@ -233,6 +248,14 @@ try {
   await noScript.goto(`${base}/`);
   assert.equal(await noScript.getByRole("button", { name: "Approve", exact: false }).count(), 0);
   assert.equal(await noScript.locator("iframe, .session:visible, .night, #site-still").count(), 0);
+  await plainSteps(noScript);
+  if (shots) {
+    for (const width of [390, 1440]) {
+      await noScript.setViewportSize({ width, height: 900 });
+      await noScript.screenshot({ path: join(shots, `homepage-no-script-${width}.png`) });
+    }
+    await noScript.setViewportSize({ width: 390, height: 844 });
+  }
   await noScript.getByText("Windows", { exact: true }).click();
   assert(await noScript.getByRole("link", { name: "Download for Windows" }).isVisible());
   assert(await noScript.getByText("install.ps1", { exact: false }).isVisible());
@@ -241,6 +264,7 @@ try {
   const plain = await browser.newPage();
   await plain.goto(`${base}/static/index.html`);
   assert.equal(await plain.locator("script:not([src$='/assets/search.js']), [data-session-frame], [data-drawn-copy], iframe, .night, #site-still").count(), 0);
+  await plainSteps(plain);
   await plain.close();
 
   for (const [prefix, width, colorScheme] of [["", 1440, "light"], ["", 1440, "dark"], ["/collab", 390, "light"], ["/collab", 390, "dark"]]) {
@@ -287,6 +311,11 @@ try {
     assert(await page.locator(".site-header .version").isVisible());
     const below = () => page.locator("#downloads").evaluate(node => node.getBoundingClientRect().top + scrollY);
     const initialTop = await below();
+    const beside = () => page.locator(".hero h1, .step, .hero .actions, .session").evaluateAll(all => all.map(node => {
+      const box = node.getBoundingClientRect();
+      return [box.left, box.top + scrollY, box.width, box.height];
+    }));
+    const initialBoxes = await beside();
     const loader = page.getByRole("status", { name: "Loading the sample session" });
     await loader.waitFor();
     assert.equal((await loader.locator("svg").boundingBox()).width, width === 390 ? 80 : 96);
@@ -295,14 +324,16 @@ try {
     assert.match(await frame.owner().getAttribute("title"), /Collab/);
     release();
     await frame.getByRole("button", { name: /^Approve\b/ }).waitFor();
-    assert.match(await frame.locator("#site-chapters [aria-current]").textContent(), /^You approve/);
+    assert.equal(await page.locator(".steps [aria-current=step] .step").textContent(), "You approve");
     assert(await loader.isHidden());
     assert.equal(await below(), initialTop);
+    assert.deepEqual(await beside(), initialBoxes, "The loaded frame moves nothing.");
     assert(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth));
     assert.equal(await frame.locator("body").evaluate(node => node.ownerDocument.documentElement.scrollWidth), (await frame.owner().boundingBox()).width);
-    const loaded = requests.slice(begin).filter(r => r.path.includes("/assets/session/"));
+    const loaded = requests.slice(begin);
     assert(!loaded.some(r => /send-back|markdown-html|source-color-worker/.test(r.path)));
-    console.log(`${width}px ${colorScheme}: player transferred ${loaded.reduce((sum, r) => sum + r.size, 0)} gzip bytes`);
+    const size = list => list.reduce((sum, r) => sum + r.size, 0);
+    console.log(`${width}px ${colorScheme}: first view transferred ${size(loaded)} gzip bytes, the player ${size(loaded.filter(r => r.path.includes("/assets/session/")))}`);
     if (shots) await page.screenshot({ path: join(shots, `homepage-${width}-${colorScheme}.png`), fullPage: true });
     await frame.locator(".cb-member-capsule[data-waiting]").filter({ hasText: "moss" }).waitFor();
     const plan = frame.locator('[data-id$=".plan.actions.approve"]');
@@ -328,15 +359,22 @@ try {
       await page.mouse.wheel(0, 220);
     }
     await page.waitForFunction(y => scrollY > y + 60, y, { timeout: 4000 });
-    const chapterButtons = frame.locator("#site-chapters button");
-    for (const [i, button] of (await chapterButtons.all()).entries()) {
+    const rows = await page.locator(".steps button").all();
+    assert.equal(rows.length, steps.length);
+    for (const [i, button] of rows.entries()) {
       await button.press("Enter");
-      assert(await button.evaluate(node => node === document.activeElement), "Keep focus on the selected chapter.");
+      assert(await button.evaluate(node => node === document.activeElement), "Keep focus on the selected step.");
+      const box = await button.boundingBox();
+      assert(box.width >= 24 && box.height >= 24, "A step is large enough to touch.");
       await frame.locator(".cb-dock").waitFor();
       assert.equal(await frame.locator(".cb-rail").count(), width === 390 ? 0 : 1);
       assert.equal(await frame.locator(".cb-surface").getAttribute("data-theme"), colorScheme);
-      if (shots) await frame.owner().screenshot({ path: join(shots, `chapter-${i + 1}-${width}-${colorScheme}.png`), animations: "disabled" });
-      assert.equal(await below(), initialTop, "Changing the active chapter must not move the next section.");
+      if (shots) {
+        await page.evaluate(() => scrollTo(0, 0));
+        await page.screenshot({ path: join(shots, `step-${i + 1}-${width}-${colorScheme}.png`), animations: "disabled" });
+      }
+      assert.equal(await below(), initialTop, "Changing the step must not move the next section.");
+      assert.deepEqual((await beside()).at(-1), initialBoxes.at(-1), "Changing the step must not move the window.");
     }
     assert.deepEqual(outside, []);
     assert.deepEqual(errors, []);
@@ -412,18 +450,26 @@ try {
       const page = await browser.newPage({ viewport: { width, height }, colorScheme, reducedMotion: "reduce" });
       await page.goto(`${base}/`);
       const frame = page.frameLocator(".session iframe");
-      const chapters = frame.locator("#site-chapters");
-      await chapters.waitFor();
-      const box = await chapters.boundingBox();
-      assert(box.y + box.height <= height, "The chapter list fits in the first screen.");
-      if (width >= 1200) {
-        assert(await page.locator(".hero h1").evaluate(node => node.offsetHeight <= Math.ceil(parseFloat(getComputedStyle(node).lineHeight))), "Use one heading line on desktop.");
+      await page.locator("[data-play]").waitFor();
+      const inView = async (part, node) => {
+        const box = await node.boundingBox();
+        assert(box.y >= 0 && box.y + box.height <= height, `${part} fits in the first screen at ${width}×${height}.`);
+      };
+      await inView("The step list", page.locator(".steps"));
+      await inView("The play control", page.locator("[data-play]"));
+      for (const link of await page.locator(".hero .actions a").all()) await inView("Each link", link);
+      const top = await page.locator(".session").evaluate(node => node.getBoundingClientRect().top);
+      if (width >= 1264) {
+        assert(top < 80, "The window starts under the site header.");
+        assert.equal(await frame.locator(".cb-rail").count(), 1);
         for (const name of [/^Approve\b/, /^Send back\b/]) {
           const button = frame.getByRole("button", { name });
           const action = await button.boundingBox({ timeout: 5000 });
           assert(action.y + action.height <= height, `${name} fits in the first screen at ${width}×${height}.`);
           await button.click({ trial: true, timeout: 5000 });
         }
+      } else {
+        assert(top < height / 2, "The top of the window is in the first screen.");
       }
       if (shots) await page.screenshot({ path: join(shots, `first-screen-${width}-${height}-${colorScheme}.png`) });
       if (width === 390) {
@@ -437,16 +483,37 @@ try {
     }
   }
 
+  // The narrowest side by side view, with the room of a 17 px scrollbar, still shows the product's rail.
+  const narrowest = await browser.newPage({ viewport: { width: 1264, height: 800 } });
+  await narrowest.goto(`${base}/`);
+  await narrowest.locator("[data-play]").waitFor();
+  await narrowest.locator("main").evaluate(node => { node.style.paddingInlineEnd = "57px"; });
+  await narrowest.waitForFunction(() => document.querySelector(".session").offsetWidth === 791);
+  await narrowest.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  assert.equal(await narrowest.frameLocator(".session iframe").locator(".cb-rail").count(), 1);
+  await narrowest.close();
+
   for (const path of ["**/approve.jsonl", "**/assets/session/assets/site-replay-*.js"]) {
-    const failed = await browser.newPage();
-    await failed.route(path, route => route.fulfill({ status: 404 }), { times: 1 });
-    await failed.goto(`${base}/collab/`);
-    const retry = failed.getByRole("button", { name: "Try again" });
-    await retry.waitFor({ timeout: 5000 });
-    await retry.press("Enter");
-    await failed.frameLocator(".session iframe").getByRole("button", { name: "Play", exact: true }).waitFor();
-    await failed.close();
+    for (const width of [1440, 390]) {
+      const failed = await browser.newPage({ viewport: { width, height: 900 } });
+      await failed.route(path, route => route.fulfill({ status: 404 }), { times: 1 });
+      await failed.goto(`${base}/collab/`);
+      const retry = failed.getByRole("button", { name: "Try again" });
+      await retry.waitFor({ timeout: 5000 });
+      await plainSteps(failed);
+      if (shots) await failed.screenshot({ path: join(shots, `homepage-failed-${width}.png`) });
+      await retry.press("Enter");
+      await failed.locator("[data-play]:focus").waitFor();
+      assert.equal(await failed.locator(".steps button").count(), steps.length);
+      await failed.close();
+    }
   }
+  const noModule = await browser.newPage();
+  await noModule.route("**/assets/home.js", route => route.fulfill({ status: 404 }));
+  await noModule.goto(`${base}/`);
+  await noModule.locator(".session").waitFor({ state: "hidden" });
+  await plainSteps(noModule);
+  await noModule.close();
 } finally {
   await browser?.close();
   server.close();

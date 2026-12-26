@@ -110,8 +110,8 @@ try {
       await page.goto(`${origin}${prefix}/`);
       if (name !== "static") {
         const frame = page.locator("[data-session-frame] iframe[data-ready]");
-        const play = frame.contentFrame().locator("[data-play]");
-        await play.click();
+        const approve = frame.contentFrame().getByRole("button", { name: /^Approve\b/ });
+        await approve.focus();
         assert(await frame.evaluate(node => node === document.activeElement));
         await pressShortcut();
         await status.getByText("Type a word from a guide.").waitFor();
@@ -121,9 +121,19 @@ try {
         await shot("from-demo");
         await page.keyboard.press("Escape");
         await dialog.waitFor({ state: "hidden" });
-        await frame.contentFrame().locator("[data-play]:focus").waitFor();
+        await frame.contentFrame().locator('[data-id$=".plan.actions.approve"]:focus').waitFor();
         assert(await frame.evaluate(node => node === document.activeElement), "Escape returns focus to the demo frame.");
+        // A plan button leaves with its plan. The focus then stays with the frame.
+        await approve.press("Enter");
+        await approve.waitFor({ state: "detached" });
+        await pressShortcut();
+        await dialog.waitFor();
+        await page.keyboard.press("Escape");
+        await dialog.waitFor({ state: "hidden" });
+        await page.waitForFunction(() => document.activeElement === document.querySelector("[data-session-frame] iframe"));
         await page.reload();
+        // The requests counted below must not be the demo's.
+        await frame.waitFor();
       }
       await button.click();
       await status.getByText("Type a word from a guide.").waitFor();

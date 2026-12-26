@@ -7,6 +7,8 @@ import { memberBar } from "../tsp/kinds/member-bar";
 import { webReplayRoles } from "../tsp/role-names";
 import { SystemNotices } from "./notify";
 import { notifySwitch } from "./notify-switch";
+// The recorded time of each step in the homepage's list, and the step that waits for the visitor.
+import { planStep, stepTimes } from "./site-steps.json";
 import { ThemeSwitch } from "./theme-switch";
 import { workingMark } from "./working-mark";
 import programCss from "./program.css?inline";
@@ -51,15 +53,9 @@ async function recording(path: string) {
 
 async function mountSiteReplay() {
   const host = document.querySelector<HTMLElement>("#site-surface")!;
-  const bar = document.querySelector<HTMLElement>("#site-playback")!;
-  const chapters = [...document.querySelectorAll<HTMLElement>("#site-chapters [data-at]")];
-  const play = bar.querySelector<HTMLButtonElement>("[data-play]")!;
-  const status = bar.querySelector<HTMLOutputElement>("output")!;
-  const clocks = chapters.map(chapter => Number(chapter.dataset.at));
-  bar.dataset.started = "";
+  host.dataset.started = "";
   const approve = await recording("./approve.jsonl");
   let alternate: Promise<typeof approve> | undefined;
-  const initial = chapters.findIndex(chapter => chapter.hasAttribute("aria-current"));
   const panel = document.createElement("div");
   panel.className = "site-live";
   panel.style.visibility = "hidden";
@@ -70,13 +66,11 @@ async function mountSiteReplay() {
   host.append(panel);
   let observer: MutationObserver | undefined;
   let surface: ReturnType<typeof mountTsp> | undefined;
-  let chapter = initial;
+  let step = planStep;
   let records = approve;
   let cursor = 0;
-  let at = clocks[initial];
+  let at = stepTimes[planStep];
   let timer: number | undefined;
-  let preview = true;
-  let pressed: HTMLElement | undefined;
   const shadowRoot = () => panel.firstElementChild?.shadowRoot;
   const isRevisedPlan = () => records !== approve && at >= revisedTime(records);
   function lock() {
@@ -84,43 +78,42 @@ async function mountSiteReplay() {
     if (shadow) lockControls(shadow, timer !== undefined, isRevisedPlan());
   }
 
-  function releasePress() {
-    pressed?.removeAttribute("data-replay-pressed");
-    pressed = undefined;
+  /** The control that the page shows. The plan and the last step wait, so playing on means a new start. */
+  function control() {
+    if (timer !== undefined) return "Pause";
+    return step === planStep || step === stepTimes.length - 1 ? "Replay" : "Play";
+  }
+
+  // The page around the frame owns the step list and the play control.
+  function report(plan?: "revised" | "unavailable") {
+    window.frameElement?.dispatchEvent(new CustomEvent("replay-state", { detail: { step, control: control(), plan } }));
+  }
+
+  function stop() {
+    clearTimeout(timer);
+    timer = undefined;
+    lock();
   }
 
   function pause() {
-    clearTimeout(timer);
-    timer = undefined;
-    releasePress();
-    lock();
-    play.textContent = "Play";
+    stop();
+    report();
   }
 
   function paint(to: number) {
     at = to;
     while (cursor < records.length && records[cursor].t <= to) surface!.accept(records[cursor++]);
-    const later = clocks.findIndex(clock => clock > to);
-    const index = later === -1 ? clocks.length - 1 : later - 1;
-    if (index !== chapter || !status.value) {
-      chapter = index;
-      chapters.forEach((item, i) => {
-        if (i === chapter) item.setAttribute("aria-current", "step");
-        else item.removeAttribute("aria-current");
-      });
-      const label = chapters[chapter].querySelector("button")!.firstChild!.textContent!.trim();
-      status.value = `${label} · ${chapter + 1} of ${chapters.length}`;
-    }
+    step = stepTimes.filter(time => time <= to).length - 1;
   }
 
   function seek(to: number, branch = records) {
-    pause();
-    preview = false;
+    stop();
     observer?.disconnect();
     surface?.dispose();
     records = branch;
     cursor = 0;
-    status.value = "";
+    // A new view takes the keys for its composer. Here the focus stays on the page's control.
+    panel.inert = true;
     surface = mountTsp(panel, {
       reader: true,
       roles: { "collab.member-bar": memberBar, "collab.spin": passiveImage, "collab.view.working.mark": marks },
@@ -130,8 +123,7 @@ async function mountSiteReplay() {
         .cb-toast-layer { display: none !important; }
         .cb-surface * { pointer-events: none !important; }
         ${planButtons}:not([inert], :disabled) { pointer-events: auto !important; }
-        ${planButtons}:disabled { opacity: .55; }
-        [data-replay-pressed] { filter: brightness(.75); transform: translateY(1px); }`,
+        ${planButtons}:disabled { opacity: .55; }`,
       firstDraw() {
         const shadow = shadowRoot();
         if (shadow) {
@@ -139,24 +131,24 @@ async function mountSiteReplay() {
           observer = new MutationObserver(lock);
           observer.observe(shadow, { childList: true, subtree: true });
         }
+        panel.inert = false;
         panel.style.visibility = "";
-        bar.hidden = false;
-        window.frameElement?.dispatchEvent(new Event("replay-ready"));
+        window.frameElement?.dispatchEvent(new CustomEvent("replay-ready", { detail: { goTo, toggle } }));
       },
       send(message) {
-        if (timer !== undefined || chapter !== initial || message.verb !== "e") return;
+        if (timer !== undefined || step !== planStep || message.verb !== "e") return;
         const body: unknown = message.body;
         if (!object(body)) return;
         const { ev, id, act } = body;
         if (ev !== "action" || act !== "click" || typeof id !== "string") return;
         if (id.endsWith(".plan.actions.approve")) {
           // Rewinding the alternate recording can put the original plan back on screen.
-          seek(clocks[initial + 1], isRevisedPlan() ? records : approve);
+          seek(stepTimes[planStep + 1], isRevisedPlan() ? records : approve);
+          play();
         }
         if (id.endsWith(".plan.actions.back") && !isRevisedPlan()) {
-          pause();
           const current = surface;
-          const stillWaiting = () => surface === current && timer === undefined && chapter === initial;
+          const stillWaiting = () => surface === current && timer === undefined && step === planStep;
           alternate ??= recording("./send-back.jsonl").catch(error => {
             alternate = undefined;
             throw error;
@@ -164,9 +156,9 @@ async function mountSiteReplay() {
           void alternate.then(branch => {
             if (!stillWaiting()) return;
             seek(revisedTime(branch), branch);
-            status.value = "The revised plan waits for approval.";
+            report("revised");
           }).catch(() => {
-            if (stillWaiting()) status.value = "Collab could not open the revised plan. Try Send back again.";
+            if (stillWaiting()) report("unavailable");
           });
         }
       },
@@ -175,41 +167,34 @@ async function mountSiteReplay() {
   }
 
   function revisedTime(branch: typeof approve) {
-    return branch.find(({ t }) => t > clocks[initial] && t < clocks[initial + 1])!.t;
+    return branch.find(({ t }) => t > stepTimes[planStep] && t < stepTimes[planStep + 1])!.t;
   }
 
-  function advance() {
-    let index = cursor;
-    while (index < records.length && records[index].verb !== "f") index++;
-    const next = records[index]?.t;
-    if (next === undefined) return pause();
-    const showApproval = chapter === initial && next === clocks[initial + 1];
-    const step = () => {
-      releasePress();
-      paint(next);
-      advance();
-    };
-    // Keep the recorded clock for chapter labels. Pace only the visible frames.
+  function play() {
+    const next = records.find(({ t, verb }) => t > at && verb === "f")?.t;
+    // Only the visitor approves the plan.
+    if (next === undefined || step === planStep && next >= stepTimes[planStep + 1]) return pause();
     timer = window.setTimeout(() => {
-      if (!showApproval) return step();
-      pressed = shadowRoot()?.querySelector<HTMLElement>('button[data-id$=".plan.actions.approve"]') ?? undefined;
-      pressed?.setAttribute("data-replay-pressed", "");
-      timer = window.setTimeout(step, 200);
-    }, showApproval ? 2600 : 1750);
+      paint(next);
+      play();
+    }, 1750);
+    lock();
+    report();
   }
 
-  play.onclick = () => {
-    if (timer !== undefined) return pause();
-    if (preview || at === clocks.at(-1)) seek(clocks[0], approve);
-    play.textContent = "Pause";
-    advance();
-    lock();
-  };
-  for (const [i, chapter] of chapters.entries()) {
-    chapter.querySelector("button")!.onclick = () => seek(clocks[i], i === 0 ? approve : records);
+  function goTo(index: number) {
+    seek(stepTimes[index], index === 0 ? approve : records);
+    report();
   }
-  seek(clocks[initial]);
-  preview = true;
+
+  function toggle() {
+    const pressed = control();
+    if (pressed === "Pause") return pause();
+    if (pressed === "Replay") seek(stepTimes[0], approve);
+    play();
+  }
+
+  goTo(planStep);
 }
 
 void mountSiteReplay().catch(error => {
