@@ -1,3 +1,5 @@
+import { searchShortcut } from "./search.js";
+
 for (const button of document.querySelectorAll("[data-copy]")) {
   if (!navigator.clipboard) continue;
   button.hidden = false;
@@ -35,6 +37,7 @@ if (session) {
       if (!frame.contentDocument?.querySelector("#site-playback[data-started]")) frame.dispatchEvent(new Event("replay-error"));
     }, { once: true });
     frame.addEventListener("replay-ready", () => {
+      frame.contentWindow.addEventListener("keydown", searchShortcut, { capture: true });
       loader.hidden = true;
       frame.inert = false;
       frame.dataset.ready = "";

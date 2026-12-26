@@ -132,9 +132,23 @@ input.onkeydown = event => {
   else return;
   event.preventDefault();
 };
-addEventListener("keydown", event => {
+export function searchShortcut(event) {
   if (!(mac ? event.metaKey : event.ctrlKey) || event.shiftKey || event.altKey || event.key.toLowerCase() !== "k") return;
   event.preventDefault();
-  if (dialog.open) dialog.close();
-  else void open();
-});
+  if (dialog.open) {
+    dialog.close();
+    return;
+  }
+  const frame = event.currentTarget !== window && event.currentTarget.frameElement;
+  if (frame) {
+    const control = event.composedPath()[0];
+    // The modal cannot restore focus to a control in another document.
+    dialog.addEventListener("close", () => {
+      if (dialog.open || !frame.isConnected) return;
+      control.focus?.({ preventScroll: true });
+      if (document.activeElement !== frame) frame.contentDocument?.querySelector("[data-play]")?.focus({ preventScroll: true });
+    }, { once: true });
+  }
+  void open();
+}
+addEventListener("keydown", searchShortcut);

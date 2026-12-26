@@ -108,6 +108,23 @@ try {
       }
 
       await page.goto(`${origin}${prefix}/`);
+      if (name !== "static") {
+        const frame = page.locator("[data-session-frame] iframe[data-ready]");
+        const play = frame.contentFrame().locator("[data-play]");
+        await play.click();
+        assert(await frame.evaluate(node => node === document.activeElement));
+        await pressShortcut();
+        await status.getByText("Type a word from a guide.").waitFor();
+        assert(await input.evaluate(node => node === document.activeElement));
+        await input.fill("docker");
+        assert.equal(await options.first().getAttribute("href"), `${prefix}/docker.html`);
+        await shot("from-demo");
+        await page.keyboard.press("Escape");
+        await dialog.waitFor({ state: "hidden" });
+        await frame.contentFrame().locator("[data-play]:focus").waitFor();
+        assert(await frame.evaluate(node => node === document.activeElement), "Escape returns focus to the demo frame.");
+        await page.reload();
+      }
       await button.click();
       await status.getByText("Type a word from a guide.").waitFor();
       requests = [];
