@@ -199,7 +199,7 @@ fn help_case(app: &tauri::AppHandle, start: &Webview) {
     screenshot(start, "start-footer-help", visible);
     start.eval("document.getElementById('open-help').focus({focusVisible: true})").unwrap();
     screenshot(start, "start-footer-help-focus", "document.getElementById('open-help').matches(':focus-visible')");
-    for (id, url) in [("open-help", "https://github.com/stoolap/collab#readme"), ("open-releases", "https://github.com/stoolap/collab/releases")] {
+    for (id, url) in [("open-help", "https://cllb.sh/"), ("open-releases", "https://github.com/stoolap/collab/releases")] {
         start.eval(format!("document.getElementById('{id}').click()")).unwrap();
         until(|| fs::read_to_string(&result).is_ok_and(|opened| opened.trim_end() == url));
         fs::remove_file(&result).unwrap();

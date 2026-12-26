@@ -5,7 +5,7 @@ title: Desktop app
 
 ## Open a project
 
-On the start screen, choose a recent project or select **Open Folder…**. If the folder is new to Collab, set up the group in its project tab. Use **Help** for the README or **What's New** for the release notes.
+On the start screen, choose a recent project or select **Open Folder…**. If the folder is new to Collab, set up the group in its project tab. Use **Help** for the documentation or **What's New** for the release notes.
 
 Each local project runs separately. You can stop or restart one project without quitting the app. Collab saves the window's position and size, not the open tabs or their order. On macOS, use the application menu or menu bar to reach the app. On Linux, **Quit Collab** is available on the projects screen.
 
