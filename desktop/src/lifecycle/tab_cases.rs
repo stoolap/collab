@@ -1446,7 +1446,9 @@ fn the_button_hides_the_row_until_the_page_in_front_shows_it_again() {
             moves(&[200.0]);
             row_shows(app, &format!("{marker}-away"), &format!("!{button}.matches(':hover')"));
             row(app).with_webview(|view| view.inner().grab_focus()).unwrap();
-            row(app).eval(format!("{button}.focus(); {button}.click()")).unwrap();
+            // A key reaches the button only after the row has the focus. An earlier click comes before the button's `focus` event.
+            row_shows(app, &format!("{marker}-focused"), &format!("({button}.focus(), document.hasFocus())"));
+            row(app).eval(format!("{button}.click()")).unwrap();
             shows(&website, &format!("{marker}-hidden"), true);
             asks(&website, "tabs", "tabs/");
             shows(&website, &format!("{marker}-shown"), false);

@@ -98,7 +98,7 @@ impl Folder {
 
     fn connect(&self) -> UnixStream {
         let stream = UnixStream::connect(self.path.join("s")).unwrap();
-        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        limited(stream.set_read_timeout(Some(Duration::from_secs(5))));
         stream
     }
 
@@ -117,6 +117,13 @@ impl Folder {
             assert!(Instant::now() < end, "{} is left", self.path.display());
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+}
+
+/// macOS refuses a read limit after the relay closed its side. A read from such a stream does not wait.
+fn limited(set: std::io::Result<()>) {
+    if let Err(error) = set {
+        assert!(cfg!(target_os = "macos") && error.kind() == std::io::ErrorKind::InvalidInput, "{error}");
     }
 }
 
@@ -260,7 +267,7 @@ fn tcp_listen(port: u16) -> Value {
 
 fn tcp_connect(port: u16) -> TcpStream {
     let stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
-    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    limited(stream.set_read_timeout(Some(Duration::from_secs(5))));
     stream
 }
 

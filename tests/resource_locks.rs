@@ -224,9 +224,8 @@ fn two_names_of_one_lock_file_share_one_queue() {
     let mut c = cli(home, dir);
     c.env("COLLAB_MEMBER", "bob").args(["lock", "CARGO", "--", "sh", "-c", "echo bob >> turns"]).stderr(Stdio::null());
     let mut bob = ChildGuard(c.spawn().unwrap());
-    let listed = until(|| Some(list(home, dir)).filter(|text| text.contains("\n  1. bob for ")));
-    let cargo = listed.split_once("cargo: held by ann").unwrap().1;
-    assert!(cargo.lines().nth(1).unwrap().starts_with("  1. bob for "), "{listed}");
+    // The list reads the queue once for each name, and bob can arrive between the two.
+    until(|| list(home, dir).split_once("cargo: held by ann")?.1.lines().nth(1)?.starts_with("  1. bob for ").then_some(()));
     let (mut cat, report) = queued(home, dir, "cat", 1);
     owner.signal(libc::SIGKILL);
     owner.wait();

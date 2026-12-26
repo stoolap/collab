@@ -448,8 +448,9 @@ fn a_container_that_ends_says_how_or_starts_again() {
 
         new_list(app, "docker-before-end");
         trial.ends(0, "bye\n");
-        until(|| addresses(app).is_empty());
-        assert!(app.get_webview(page.label()).is_none() && is_gone(trial) && row(app)["trouble"].is_null());
+        // The tab leaves the list before its web view ends.
+        until(|| addresses(app).is_empty() && app.get_webview(page.label()).is_none());
+        assert!(is_gone(trial) && row(app)["trouble"].is_null());
         app.exit(0);
     });
 }
