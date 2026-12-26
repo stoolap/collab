@@ -47,8 +47,9 @@ async function verifyInboxGeometry({ corpus, shots, send, evaluate, capture }, r
         state: tag?.dataset.state, validColor: !tag || style(tag).backgroundColor === rgb(tag,
           tag.dataset.state === 'answer' ? '--theme-decision-band-blue' : '--theme-plan-approval-band') };
     });
+    const icon = box(field.querySelector('.cb-in-ic svg')), clear = field.querySelector('.cb-in-x svg');
     return { head: box(head), divider: style(head).backgroundSize, field: box(field), row: box(panel.querySelector('.cb-inbox-item')),
-      iconGap: placeholder && box(placeholder).left - box(field.querySelector('.cb-in-ic svg')).right,
+      icon, clear: clear && box(clear), iconGap: placeholder && box(placeholder).left - icon.right,
       letter: box(letter), caretBox: box(fieldCaret), scrollBox: box(field.querySelector('.cb-ed-scroll')),
       fieldCaret: caret(fieldCaret), composerCaret: caret(root.querySelector('.cb-dock .cb-editor .cb-caret')),
       border: style(field).boxShadow, line: rgb(field, '--theme-line'), accent: rgb(field, '--cb-c-accent'), rows };
@@ -106,6 +107,9 @@ async function verifyInboxGeometry({ corpus, shots, send, evaluate, capture }, r
       await update(2, ["set", "layer.inbox.search", { text: "Search", cursor: 0 }]);
       const typed = await measure();
       close(typed.letter.top, rest.letter.top, "typed text and placeholder share a baseline");
+      close(typed.field.right - typed.clear.right, typed.icon.left - typed.field.left, "search and clear have equal edge insets");
+      close(typed.clear.top, typed.icon.top, "search and clear share a vertical position");
+      if (shots) await capture(`${name}-typed`);
       const list = await evaluate(`${root}.querySelector('[data-id="layer.inbox"] .cb-list').dataset.id`);
       await update(3, ["focus", list]);
       close((await measure()).letter.top, typed.letter.top, "typed text does not move on blur");

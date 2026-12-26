@@ -173,6 +173,7 @@ a.cb-button { text-decoration: none; }
 .cb-ov-body:has(> [data-role="collab.view.inbox.search"]) > .cb-list > .cb-list-scroll { overflow-y: auto; overscroll-behavior: contain; }
 [data-role="collab.view.inbox.search"].cb-input[data-variant="field"] {
   height: 36px; gap: var(--theme-space-8);
+  padding-inline-end: var(--theme-space-8);
   --inbox-caret-bleed: calc((var(--theme-compose-line) - var(--theme-ui-line)) / 2);
   margin-inline: var(--theme-space-14);
 }
