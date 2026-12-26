@@ -3,14 +3,14 @@ title: OpenAI usage data
 ---
 # OpenAI usage data
 
-This page describes the OpenAI request data that collab keeps in the
+This page describes the OpenAI request data that Collab keeps in the
 group's database and how to read it.
 
 ## Token usage by task
 
 The group's `openai_requests` table stores token counts and request
 metadata. It does not store prompt text or credentials. Run this query
-with the collab `query` tool in the group. Replace `alice`, task `123`
+with the Collab `query` tool in the group. Replace `alice`, task `123`
 and message `456` with the task owner, the task ID and the owner's
 `done` message ID:
 
@@ -42,11 +42,11 @@ server error or a retry. Its tokens still count.
 
 ## Table migration backup
 
-When collab starts with an older database, it saves a dated
+When Collab starts with an older database, it saves a dated
 `openai-rename-backup-*` directory in the group's data directory. Then
-it renames the OpenAI tables. collab does not delete this backup.
+it renames the OpenAI tables. Collab does not delete this backup.
 
-If the migration stops, start collab again to finish it. If it fails
+If the migration stops, start Collab again to finish it. If it fails
 again, keep the current database. Run `PRAGMA RESTORE` with Stoolap on a
 separate copy of the backup directory. Do this before you replace any
 group files. Stoolap 0.5.2 restores the next automatic ID to
@@ -60,5 +60,5 @@ backup ([stoolap#1418](https://github.com/stoolap/stoolap/issues/1418)).
 backup, checks it, and asks for typed confirmation in a terminal before
 it removes anything. `--sessions` shows the OpenAI conversations that no
 member holds and that are older than 90 days, in place of request
-detail. Spend totals stay. collab does not remove backups.
+detail. Spend totals stay. Collab does not remove backups.
 `collab help retention` shows all options.

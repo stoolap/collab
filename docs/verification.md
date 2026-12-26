@@ -9,25 +9,25 @@ They do not certify other versions, providers, or platforms.
 ## Antigravity
 
 A live Linux test checked startup, hook denials, permission cards,
-collab tools, `/stop`, effort changes and session resume. The account
+Collab tools, `/stop`, effort changes and session resume. The account
 listed one model, so it did not test live model switching. A live
 Windows test checked startup and hook denials.
 
 The member brief, MCP tools and hooks worked after an Antigravity
 compaction. In one long task with default settings, `agy` 1.5.29
 reached 333–341 K input tokens per request in its CLI, in plain ACP
-and in a collab member. None compacted during the turn. This does not
+and in a Collab member. None compacted during the turn. This does not
 establish the threshold for `agy`'s own automatic compaction.
 
 Antigravity 1.5.30 ended a tool call after 180 seconds in the recorded
-setup. collab closes an unanswered approval card after 170 seconds
+setup. Collab closes an unanswered approval card after 170 seconds
 and sends nothing.
 
 ## Repository trust
 
-collab 0.4.1 through 0.4.7 used a Claude Code headless launch without
+Collab 0.4.1 through 0.4.7 used a Claude Code headless launch without
 the current trust check. The test reproduced that behavior only with
-collab 0.4.7 and Claude Code 2.1.345. A repository MCP server and a
+Collab 0.4.7 and Claude Code 2.1.345. A repository MCP server and a
 startup hook ran without a trust prompt.
 
 In a separate `agy` 1.5.29 test, an MCP server from the user profile

@@ -10,7 +10,7 @@ in the Members window:
 - **reviewer**: gets code reviews first.
 - **advisor**: gets your messages that name no member, and design posts
   and plans first. An advisor writes no code. When the board is clear
-  and every member's turn has ended, collab wakes the advisor once to
+  and every member's turn has ended, Collab wakes the advisor once to
   report to you what changed, what you need to do and what remains.
 
 For a new group of three or more members, setup makes the first member
@@ -31,7 +31,7 @@ after your approval. For one-step permission, such as permission to
 push, the member asks you directly instead of submitting a plan.
 
 The advisor answers `design` posts. A project can require one in its
-own instructions (`AGENTS.md`). The collab project requires one before
+own instructions (`AGENTS.md`). The Collab project requires one before
 a member changes a wire format, stored data or a prompt.
 
 `/keep 12` keeps message 12 as a standing decision. Each member reads it
@@ -45,34 +45,34 @@ from its next start.
    screenshot and `metric: …` for a measurement. A task with a time
    (`/task at 18:00 @bob title`) waits off the board until that time.
 2. **Claim.** One member claims the task. When a non-writer adds a task,
-   collab wakes the writer with the fewest tasks. On a tie, a member on a
+   Collab wakes the writer with the fewest tasks. On a tie, a member on a
    plan goes first, then one with a warm cache, then by name. `/assign 4 @bob`
    gives task 4 to bob.
 3. **Work.** The member edits its worktree and commits on its branch.
    Before it hands in the task, it rebases its branch on the main branch.
-4. **Done.** The member calls `done` with a note. collab runs the
+4. **Done.** The member calls `done` with a note. Collab runs the
    [project check](data-and-maintenance.md) and the task's `$ command` lines
    on that commit in a separate worktree. If a
    check fails, the task goes back to the owner with the output. A new
    project has no check: put the project's check command in the `check`
    file. If that file is missing or empty and the task has no
    `$ command` line, the task goes to review at once.
-   On the first commit delivery without a project check, collab offers to
+   On the first commit delivery without a project check, Collab offers to
    set one up without delaying the current delivery. `/check` shows the
    configured command or opens its setup card. Saving does not run it now.
    A task done with no commit runs only its own `$ command` lines.
    Without the screenshot or the owner's measurement that a `shot:` or
    `metric:` line asks for, `done` refuses at once and says what is
    missing.
-5. **Review.** After the check passes, collab wakes another member to
+5. **Review.** After the check passes, Collab wakes another member to
    review. The reviewer approves the task or sends it back with
    findings. Without another member, you review it in My messages
    (Ctrl+P) or with `/review 3 ok`. Approve opens a draft; press Enter
    or Send to approve. A note is optional. To send work back, say what
    to fix. If a task and a waiting plan share a number, `/review task:3 ok`
    selects the task.
-6. **Merge.** collab fast-forwards the main branch to the approved commit.
-   If the main branch moved, collab rebases the branch when there is no
+6. **Merge.** Collab fast-forwards the main branch to the approved commit.
+   If the main branch moved, Collab rebases the branch when there is no
    conflict, runs the check again and merges. Otherwise the owner
    rebases and calls `ready`.
 
@@ -110,7 +110,7 @@ replays only commits after `PR_HEAD`, so a regular merge, a squash merge,
 and a rebase merge do not replay the PR's changes. Push the next task to
 a new remote branch, not to the merged PR's branch.
 
-When a task finishes, its card shows what it cost. collab compares a
+When a task finishes, its card shows what it cost. Collab compares a
 held task only with finished tasks paid the same way (plan or API). When
 at least five such tasks have a cost and the task costs more than three
-times their median, collab tells its owner to start nothing new on it.
+times their median, Collab tells its owner to start nothing new on it.

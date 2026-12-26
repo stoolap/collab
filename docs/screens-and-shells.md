@@ -5,10 +5,10 @@ title: Screens and shells
 
 Type `/skill-name` to use a member's skill.
 
-In Tern (`TERM_PROGRAM=tern`), collab uses Tern's own panels. In other
-terminals, collab draws its own panels.
+In Tern (`TERM_PROGRAM=tern`), Collab uses Tern's own panels. In other
+terminals, Collab draws its own panels.
 
-In collab's terminal front end, drag to select text. Release to send it to
+In Collab's terminal front end, drag to select text. Release to send it to
 the terminal clipboard (OSC 52). Press Ctrl+C to copy the selection again
 and clear it. Press Esc to clear it without another action.
 
@@ -31,7 +31,7 @@ and clear it. Press Esc to clear it without another action.
   is covered or minimized), My messages opens on the newest one when the
   pane shows again. Neither returning to the pane nor clicking the
   top-right card opens a conversation over a draft, an open panel, or a
-  permission card. When Tern brings collab over your tab, the window
+  permission card. When Tern brings Collab over your tab, the window
   stays while you read a message. It goes back when you reply, close
   the conversation or leave the window.
 - **My messages** keeps open questions at the top. A member's normal `read`
@@ -44,13 +44,13 @@ and clear it. Press Esc to clear it without another action.
   draft to confirm closing, or enter `/quit` to close without asking.
 
 When a member's turn ends with news for you and the group then stays
-idle for 240 seconds, collab writes one recap line at the end of the
+idle for 240 seconds, Collab writes one recap line at the end of the
 stream (`※ recap: …`). It reminds you of the goal and where the work
 stands, and gives one next step if known. It comes once until there is news again. The advisor's
 model writes it (else the first member whose model can) from a short,
 masked list of the group's records, in one request of a few hundred
 tokens with no tools and no member's conversation; the request counts
-in `/usage`. With no such member, or when the request fails, collab
+in `/usage`. With no such member, or when the request fails, Collab
 writes the line from the records itself. `/stop` and your next message
 stop a recap under way. Set
 `COLLAB_RECAP=0` to turn it off, or `COLLAB_RECAP_IDLE` to a number of
@@ -72,11 +72,11 @@ time, also when it is off. Only you see the line: no member reads it.
   checklist above the composer shows only while an open, held,
   in-review or scheduled task is on the board; the Tasks panel keeps
   the finished ones.
-- collab follows Tern's 12-hour clock setting when Tern reports it.
+- Collab follows Tern's 12-hour clock setting when Tern reports it.
   Tern can pace the display of streaming replies when it supports that
-  feature. collab does not redraw a hidden pane while Tern reports it
+  feature. Collab does not redraw a hidden pane while Tern reports it
   hidden. If a user action arrives while Tern still reports the pane as
-  hidden, collab draws again without waiting for a visibility update.
+  hidden, Collab draws again without waiting for a visibility update.
 - Tern can reopen a saved group after Tern restarts. It does not reopen
   a group you exited, or one started with `COLLAB_HOME`, an OpenAI
   connection override, or overrides other than `--members`. This was
@@ -107,10 +107,10 @@ each MCP client joins with `collab mcp --as NAME`.
 
 - The turn receipt shows elapsed time and, when known, tokens and cost.
   [Usage](providers-and-sign-in.md#usage) explains what the cost covers.
-- After 20 seconds without progress, the member line shows what collab
+- After 20 seconds without progress, the member line shows what Collab
   knows. An OpenAI retry can show the reason and a countdown. Other
   providers can show a general wait message. Work may still be running.
-- Below the stream, collab shows up to three recent prompt suggestions,
+- Below the stream, Collab shows up to three recent prompt suggestions,
   one line each. Tab takes the newest when the draft is empty. In Tern,
   click a suggestion to take it. Both take the complete first line even
   if the label is shorter. A member's suggestion disappears when you

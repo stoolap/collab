@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="assets/logo.svg" alt="collab logo" width="200">
+  <img src="assets/logo.svg" alt="Collab logo" width="200">
 
   <h1>collab</h1>
 
@@ -22,13 +22,13 @@
 
 ---
 
-collab runs a group of AI agents on one repository. You are a member of
+Collab runs a group of AI agents on one repository. You are a member of
 the group too. All members share one message stream and one task board.
 Members split the work into tasks, write code on their own branches,
 review each other's changes and merge the approved ones. You see all of
 it on one screen.
 
-collab is for developers who want several agents on one project, with
+Collab is for developers who want several agents on one project, with
 review and a record of each decision. One group can mix Claude Code,
 OpenAI, Antigravity and models from OpenAI-compatible endpoints.
 
@@ -123,13 +123,13 @@ In either front end:
    directly to another member. For example: `@bob review the parser`.
    To remove the default role, use `/role @alice none`.
 
-collab starts in any directory. In a git repository with at least one
+Collab starts in any directory. In a git repository with at least one
 commit, each member gets its own git worktree and its own branch,
-`collab/<name>`. In a directory without git or without a commit, collab
+`collab/<name>`. In a directory without git or without a commit, Collab
 asks first. Enter creates the repository if it is missing and an empty
 first commit; your files stay out of it. If Git needs a name and email
 for that commit, setup asks for them. S works in the shared
-directory: members edit the same files and commit without review. collab
+directory: members edit the same files and commit without review. Collab
 keeps that choice and does not ask again. Esc exits. When git cannot add
 a member's worktree, that member works in the directory itself.
 

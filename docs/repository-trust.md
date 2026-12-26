@@ -19,7 +19,7 @@ so Collab checks those too. It finds them with `git ls-files`, so it does
 not check a skill in a directory Git ignores, in a Git submodule, or
 reached through a link; `collab doctor` warns when the repository has
 submodules. A skill added while members run is checked at their next
-start. If the scan times out or fails, collab does not offer trust.
+start. If the scan times out or fails, Collab does not offer trust.
 The screen counts the hooks, MCP servers and settings for each platform.
 Details (D) lists each source with its full commands. Review the commands
 and the scripts they call before you trust them. The list does not show
@@ -49,6 +49,6 @@ Separately, member shell rules distinguish read-only operations from writes
 more precisely. Repository trust does not grant permission for a member's
 shell command.
 
-Older collab releases did not check these launch files. The recorded
+Older Collab releases did not check these launch files. The recorded
 tests verified process startup, not permission to call an individual
 MCP tool.

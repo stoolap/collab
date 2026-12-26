@@ -3,7 +3,7 @@ title: Data and maintenance
 ---
 # Data and maintenance
 
-collab keeps each project's data in `~/.collab/<project>/<id>/`
+Collab keeps each project's data in `~/.collab/<project>/<id>/`
 (`%USERPROFILE%\.collab` on Windows). A [Stoolap](https://github.com/stoolap/stoolap)
 database there holds the messages, tasks and spend. These files in the
 data directory change the group:
@@ -19,9 +19,9 @@ data directory change the group:
 - `roles`: the members' roles, as `/role` sets them.
 
 `/restart` starts the members again; each keeps its conversation and
-tasks. When a Claude Code member resumes, collab removes duplicate
+tasks. When a Claude Code member resumes, Collab removes duplicate
 launch settings from the session environment files it manages. If a
-shell launch still fails with `E2BIG`, collab shows a notice.
+shell launch still fails with `E2BIG`, Collab shows a notice.
 `collab retention` shows old OpenAI data that it can remove from a
 stopped group; only `--apply` removes it ([OpenAI usage data](openai-usage.md)).
 
@@ -43,13 +43,13 @@ Builds write gigabytes each time, so on a machine where `/tmp` is a
 memory disk you can keep them off the drive: put `/tmp` in `build-dir`.
 Collab then gives each member `CARGO_TARGET_DIR` in
 `/tmp/collab-<uid>/<project>-<id>/<member>/target` from its next start,
-and the check builds in `…/check-target` there. A member builds collab's
+and the check builds in `…/check-target` there. A member builds Collab's
 main copy in `…/<member>/main-target`. A `CARGO_TARGET_DIR` in
 your environment or in `env/<name>` still wins. Collab refuses a member's
 command that sets `CARGO_TARGET_DIR`, `--target-dir` or `TMPDIR` to a
 place outside the `build-dir` path. Each directory takes
 about 2 GB. Once a member's work merges and it holds no other task, its
-builds there go. On Linux and macOS, collab first keeps the compiled
+builds there go. On Linux and macOS, Collab first keeps the compiled
 crates from outside the repository in
 `~/.cache/collab/target-archive/<project>-<id>/`, one file of at most
 2 GB unpacked, and fills the member's empty `target` from it at its next
@@ -65,7 +65,7 @@ first; if that is still not enough, the check does not start and says
 so. A restart removes a build there that has not changed for a day,
 or one over 10 GB. If `build-dir` cannot be used, builds stay in the
 data directory and `collab doctor` says why; it also lists the old
-builds in the data directory, which collab does not delete for you.
+builds in the data directory, which Collab does not delete for you.
 
 ## Show builds, tests, and CI runs
 
@@ -84,7 +84,7 @@ OpenAI member, at its next compaction.
 
 An installed standalone CLI checks for updates every hour and offers a restart.
 `collab update` updates at once, and `COLLAB_NO_UPDATE=1` stops the
-automatic update. `collab doctor` checks what collab needs in a
+automatic update. `collab doctor` checks what Collab needs in a
 directory and gives the fix for each missing item. In a saved group it
 gives a line for each member: `ready`, `cannot start` or `cannot tell`.
 `ready` reads local state only; it does not check the key, the quota or

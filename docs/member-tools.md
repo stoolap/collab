@@ -3,7 +3,7 @@ title: Member tools
 ---
 # Member tools
 
-Members work with the group through collab's tools:
+Members work with the group through Collab's tools:
 
 | Tool | What it does |
 | --- | --- |
@@ -45,11 +45,11 @@ answer number instead of sending it again. The verified boundary is a
 write and flush to the local process, or a saved conversation item for
 local OpenAI. Neither confirms that the provider processed the answer.
 
-collab marks messages as read for a member only after it writes them to
+Collab marks messages as read for a member only after it writes them to
 that member: a wake once the member's program has it, a `read` once its
-reply is out. If collab stops before that write, the messages stay
+reply is out. If Collab stops before that write, the messages stay
 unread. A restart does not wake the member for them; it gets them with
-its next read. A stop after the write and before collab saves the mark
+its next read. A stop after the write and before Collab saves the mark
 can show the same messages again.
 
 `query` can read these tables: `messages`, `tasks`, `polls`, `metrics`,
@@ -75,16 +75,16 @@ search and fetch, and skills. `COLLAB_TOOLS=default` gives Claude Code's
 full set. `ENABLE_CLAUDEAI_MCP_SERVERS=true` adds your claude.ai connectors.
 
 An OpenAI member has a shell and `apply_patch`, with no terminal input.
-It uses collab's `plan_mode` tool.
+It uses Collab's `plan_mode` tool.
 
 An Antigravity member has the CLI's file, search and shell tools, and
-collab's group tools except `move_lines`. collab blocks Antigravity
+Collab's group tools except `move_lines`. Collab blocks Antigravity
 subagents and workflows. The member can call `plan_mode` and submit its
 plan with `post` for review. It cannot edit files in plan mode. It returns
 to its previous mode when you approve the plan.
 
-Before each tool call runs, collab checks it against the group's rules.
-For example, collab refuses `sed -i` in place of an edit and tells the
+Before each tool call runs, Collab checks it against the group's rules.
+For example, Collab refuses `sed -i` in place of an edit and tells the
 member why. These rules catch mistakes. They are not a sandbox. A call
 that needs your permission waits on the screen. Ctrl+Y allows it once.
 Ctrl+X denies it. In a Web text field, Ctrl+X cuts a selection instead.
@@ -93,20 +93,20 @@ If a group rule requires approval, the card offers only a one-time
 approval or denial, even when the tool normally supports Ctrl+A.
 On an Antigravity command card, Ctrl+A lets this group's Antigravity
 members run future commands that the group's rules pass without asking.
-collab cannot check the paths a script writes to. This choice does not
+Collab cannot check the paths a script writes to. This choice does not
 override rules that deny a call or ask for approval. To take it back,
 remove `collab:antigravity:run_command` from the group's `allowed` file.
 In `auto` or `acceptEdits`, an Antigravity member edits files in its own
 worktree without a card, as a Claude Code member does. In `default` it
 asks on a card. The group's rules still apply.
-A pairing code lets a browser act as you, so collab gives none to a member.
-On the group's local socket, collab refuses a code to every process that
+A pairing code lets a browser act as you, so Collab gives none to a member.
+On the group's local socket, Collab refuses a code to every process that
 it started, and it refuses `collab web remote` in a member's shell. Two
 cases are not covered, because members run as your own user: a process
-that left collab's process tree, and a member that uses `ssh` to sign in
+that left Collab's process tree, and a member that uses `ssh` to sign in
 to its own machine. Each code given on the socket leaves a notice with its
 time in your conversation. If you did not ask for it, get a new code: it
-cancels one that is not used yet. On Windows, collab cannot tell which
+cancels one that is not used yet. On Windows, Collab cannot tell which
 process asks, so the socket gives no code there.
 The protected files in the data directory are `check`, `check-timeout`,
 `build-dir`, `rules`, `roles`, `allowed` and `DESIGN.md`. A Claude Code member needs

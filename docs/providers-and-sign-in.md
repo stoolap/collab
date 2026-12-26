@@ -3,7 +3,7 @@ title: Providers and sign-in
 ---
 # Providers and sign-in
 
-Choose Claude Code, OpenAI, Antigravity or your own Chat Completions endpoint. collab does not recommend a
+Choose Claude Code, OpenAI, Antigravity or your own Chat Completions endpoint. Collab does not recommend a
 provider. One group can mix providers. Setup starts three members on the
 provider you choose: the first is the advisor and the other two have no role.
 Use `/role @name none` to remove the role.
@@ -12,63 +12,63 @@ default model or the first listed model if there is no default. Later,
 `/model @name MODEL` changes a member's model or provider.
 `/spawn name MODEL` adds a member on that model.
 
-**Claude Code.** collab starts Claude Code (`claude -p`) for each member.
+**Claude Code.** Collab starts Claude Code (`claude -p`) for each member.
 Local setup can offer to install Claude Code when it is missing. Local
 Claude Code and Antigravity setup show sign-in instructions when needed.
 Claude Code uses its own sign-in: a Claude subscription, a Console
-account or `ANTHROPIC_API_KEY`. collab finds which one it uses and shows
+account or `ANTHROPIC_API_KEY`. Collab finds which one it uses and shows
 it in Usage.
 
-**OpenAI.** collab runs OpenAI members in its own harness. Enter
+**OpenAI.** Collab runs OpenAI members in its own harness. Enter
 `/login openai` and choose **Sign in with ChatGPT** or
 **Use an API key**. From a shell, use `collab login openai`
-(`--no-browser` on a host without a browser). collab uses the first
+(`--no-browser` on a host without a browser). Collab uses the first
 eligible credential: a valid ChatGPT sign-in, then `OPENAI_API_KEY`,
-then the saved key. If your ChatGPT sign-in ends, collab does not switch
+then the saved key. If your ChatGPT sign-in ends, Collab does not switch
 to the paid API on its own. Sign in again, or sign out of ChatGPT
 explicitly to let the next request use an API key if one is set or saved.
 
 `/logout openai` only shows the two options. `/logout openai --chatgpt`
 signs out of ChatGPT after you confirm it, even if the sign-in already
-ended. If you stop sign-out before the server confirms it, collab keeps
+ended. If you stop sign-out before the server confirms it, Collab keeps
 the local sign-in record. `/logout openai --api-key` removes the saved
 key. Neither command unsets `OPENAI_API_KEY`. The sign-in and the key
 are in `~/.collab/codex-login.json` and `~/.collab/openai-api-key.json`.
 Do not share these files.
 
-When collab runs on another computer than your browser, the browser
+When Collab runs on another computer than your browser, the browser
 cannot open the return page at the end of sign-in. This is expected.
 Copy the address from the address bar and paste it into the sign-in
 window. Or connect with `ssh -L 1455:127.0.0.1:1455 HOST` before you open the sign-in link:
-the browser then comes back to collab, with no paste. You can also sign
+the browser then comes back to Collab, with no paste. You can also sign
 in on your own computer and copy `~/.collab/codex-login.json` to the same
 place on the host over SSH, with mode 0600.
 
 An OpenAI member sends its instructions, with your `~/.claude/CLAUDE.md`,
 and the repository content that it reads to OpenAI. If the response
-stream stops unexpectedly, collab can retry from the committed state
+stream stops unexpectedly, Collab can retry from the committed state
 without repeating a completed tool call. It does not retry this way
 after a provider-side tool starts in that response.
 
-**Antigravity.** collab uses the unmodified Antigravity CLI through ACP
+**Antigravity.** Collab uses the unmodified Antigravity CLI through ACP
 (`agy acp`). It does not read or copy your Google credentials. Sign in
-with `agy login` outside collab. Google allows this ACP integration in
-its [Antigravity terms (§6)](https://antigravity.google/terms/). collab
+with `agy login` outside Collab. Google allows this ACP integration in
+its [Antigravity terms (§6)](https://antigravity.google/terms/). Collab
 is not part of the [Google AI Ultra pilot for other apps](https://blog.google/innovation-and-ai/technology/developers-tools/google-ai-ultra-eligible-coding-agents/).
-An Ultra account does not give collab a separate way to use Gemini
+An Ultra account does not give Collab a separate way to use Gemini
 without `agy`.
 
 An Antigravity member sends its instructions and the repository content
-that it reads to Google. collab does not add `~/.claude/CLAUDE.md` to
+that it reads to Google. Collab does not add `~/.claude/CLAUDE.md` to
 those instructions.
 
 Antigravity keeps its conversation records in `~/.gemini/antigravity-cli/`.
-collab does not remove them. In its worktree root, the member can run
+Collab does not remove them. In its worktree root, the member can run
 simple `ls` and `pwd` commands without asking if the group's rules allow
 them. File reads that pass the group's rules also need no card. Other
 shell commands, including Git commands, ask by default. If you deny a
 tool request, the turn ends. The member gets the reason on its next turn.
-collab checks that the hook runs at startup, not on each turn. The hook
+Collab checks that the hook runs at startup, not on each turn. The hook
 directory is protected from ordinary writes, not from programs that run
 as the same user and can change its permissions. If the hook fails,
 Antigravity can allow some writes in its own worktree and temporary
@@ -133,7 +133,7 @@ subscription or quota usage. An OpenAI receipt counts the turn's
 requests, not its suggestion or `/btw` requests.
 For a ChatGPT plan, Usage shows the plan's limits when an installed `codex`
 program is signed in to the same ChatGPT account. Otherwise it shows a link
-to the ChatGPT usage page. collab does not need `codex`.
+to the ChatGPT usage page. Collab does not need `codex`.
 For Antigravity, it shows how much of each weekly quota is used and when
 it resets, if reported. The stream warns when a quota group goes above
 80% and again when it runs out. Open an Antigravity member's row to see

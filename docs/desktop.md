@@ -124,7 +124,7 @@ If only the host is older, the app says
 
 The tab then asks only what is still missing, in this order:
 
-1. **Set up collab**: the provider, and its installation or sign-in. No
+1. **Set up Collab**: the provider, and its installation or sign-in. No
    browser opens on the host. You open the sign-in page on your own
    computer. See [Providers and sign-in](providers-and-sign-in.md).
 2. **Create the first commit**, if the folder has no git repository or no

@@ -3,13 +3,13 @@ title: Commands and keys
 ---
 # Commands and keys
 
-`/help` shows the command list and key reference in collab.
+`/help` shows the command list and key reference in Collab.
 Use `!@name` to interrupt one member before writing to it.
 
 For an Antigravity member, `/context` shows the reported context total,
 not a breakdown by category. Antigravity does not support
-`/rewind` or `/btw`, and collab does not list its background jobs.
-collab can compact an Antigravity member at the same thresholds as
+`/rewind` or `/btw`, and Collab does not list its background jobs.
+Collab can compact an Antigravity member at the same thresholds as
 other members if its session advertises `/compact`. `/compact @name`
 also works between turns with that support. The threshold for `agy`'s
 own compaction is unknown. Split long work into smaller tasks or
@@ -41,7 +41,7 @@ compact between turns to limit context growth.
 | `/login [platform]` | show provider sign-in options |
 | `/logout openai` | show how to sign out of ChatGPT or remove the saved API key |
 | `/pause`, `/resume` | send members nothing new; then send what waited |
-| `/restart` | rebuild collab (in its own repository) and start the members again |
+| `/restart` | rebuild Collab (in its own repository) and start the members again |
 | `/usage`, `/tape` | open Usage (`/spend` and `/cost` also work); open the Work Tape of calls and task stages |
 | `/export 12`, `/export` | write task 12's thread or all messages to Markdown |
 | `/copy`, `/uses` | copy from a message or show command use |
@@ -65,7 +65,7 @@ compact between turns to limit context growth.
 | Ctrl+F | show all, only the group, or one member |
 | Ctrl+Y, Ctrl+A, Ctrl+X | allow once, always allow when supported, or deny a permission request |
 | Ctrl+D | with an empty draft, ask to close; Ctrl+D again closes and Esc goes back |
-| Ctrl+C | while collab closes, leave without waiting for the members |
+| Ctrl+C | while Collab closes, leave without waiting for the members |
 
 ## Run a personal command
 
@@ -81,7 +81,7 @@ plain text. Pasted commands must start with `$ `, including the space.
 In Tern, type the space yourself; `$` alone is plain text.
 
 When only you can run a command, members in new managed conversations give
-it as a single `$ ` line in a code block that you can paste into collab.
+it as a single `$ ` line in a code block that you can paste into Collab.
 
 The advisor reads the command, how it ended and up to 4 KiB of its output
 with its next message; with no advisor running, every member does. The
