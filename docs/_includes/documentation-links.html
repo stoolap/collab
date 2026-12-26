@@ -1,0 +1,7 @@
+{% for group in site.data.documentation %}
+  <p class="group-label">{{ group.group | escape }}</p>
+  {% for entry in group.pages %}
+    {% assign doc = site.pages | where: 'url', entry.path | first %}
+    <a href="{{ entry.path | relative_url }}"{% if page.url == entry.path %} aria-current="page"{% endif %}>{{ doc.title | escape }}</a>
+  {% endfor %}
+{% endfor %}

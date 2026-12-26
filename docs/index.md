@@ -1,5 +1,6 @@
 ---
 title: Collab
+layout: default
 homepage: true
 chapters:
   - label: Ask
@@ -181,11 +182,11 @@ night:
   <h2 id="docs-title">Start, then look things up.</h2>
   <div class="docs-groups">
     {% for group in site.data.documentation %}<div>
-      <h3>{{ group.group | escape }}</h3>
+      <h3 class="group-label">{{ group.group | escape }}</h3>
       <ul>
         {% for entry in group.pages %}{% assign doc = site.pages | where: 'url', entry.path | first %}
-        <li><a href="{{ entry.path | relative_url }}">{{ doc.title | escape }}</a>{% if doc.after == site.collab_version %} <small class="docs-release">next release</small>{% endif %}
-          {% if entry.description %}<small>{{ entry.description | escape }}</small>{% endif %}
+        <li><a href="{{ entry.path | relative_url }}"><strong>{{ doc.title | escape }}</strong>{% if doc.after == site.collab_version %} <small class="docs-release">next release</small>{% endif %}
+          {% if entry.description %}<small>{{ entry.description | escape }}</small>{% endif %}</a>
         </li>{% endfor %}
       </ul>
     </div>{% endfor %}

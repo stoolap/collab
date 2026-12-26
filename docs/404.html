@@ -1,0 +1,13 @@
+---
+title: Page not found
+layout: default
+---
+<main class="wrap missing">
+  <div class="missing-mark" aria-hidden="true">{% include_relative assets/logo.svg %}</div>
+  <div>
+    <p class="missing-code">404</p>
+    <h1>This page is not here.</h1>
+    <p>The address may be old, or it has a typing mistake.</p>
+    <div class="missing-actions"><a href="{{ '/' | relative_url }}">Home</a><a href="{{ '/#documentation' | relative_url }}">Documentation</a></div>
+  </div>
+</main>

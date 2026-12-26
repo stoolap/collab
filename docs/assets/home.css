@@ -1,30 +1,14 @@
 .homepage {
-  --muted: light-dark(#59636e, #9198a1);
-  --faint: light-dark(#687079, #80878f);
-  --fill: #0073a3;
-  --white: #ffffff;
-  --bubble: light-dark(color-mix(in srgb, var(--text) 6.5%, var(--background)), color-mix(in srgb, var(--text) 8.5%, var(--background)));
   --band: light-dark(#f2c744, #e3b341);
   --band-ink: #1f2328;
   --good: light-dark(#1a7f37, #3fb950);
   --error: light-dark(#d1242f, #f85149);
-  --shadow: light-dark(rgb(0 0 0 / 10%), rgb(0 0 0 / 30%));
 }
-.homepage *, .homepage *::before, .homepage *::after { box-sizing: border-box; }
 .homepage [hidden] { display: none !important; }
-.homepage .wrap { width: auto; max-width: 1188px; padding-inline: 24px; }
 .homepage a { text-underline-offset: .2em; }
 .homepage button { font: inherit; cursor: pointer; color: inherit; }
-.homepage :focus-visible { outline: 2px solid var(--link); outline-offset: 3px; }
 .homepage button[aria-disabled="true"] { opacity: .55; cursor: default; }
 .homepage button[aria-busy="true"] { opacity: .6; cursor: wait; }
-.homepage :is(.site-header, nav) { background: var(--background); }
-.homepage nav { min-height: 56px; align-items: center; gap: 22px; font-size: 14px; }
-.homepage nav a, .homepage footer a { text-decoration: none; color: inherit; }
-.homepage nav a:hover, .homepage footer a:hover { text-decoration: underline; }
-.homepage .brand { display: flex; align-items: center; gap: 9px; font-size: 19px; font-weight: 650; }
-.version, .mobile-nav summary { padding: 4px 10px; border: 1px solid var(--border); border-radius: 14px; font: 12px/18px var(--mono); }
-.mobile-nav { display: none; }
 .homepage main { padding-block: 72px 0; overflow-wrap: normal; }
 .hero, .away { display: grid; grid-template-columns: minmax(0, 430px) minmax(0, 1fr); gap: 0 56px; align-items: start; }
 .hero { grid-template-areas: "copy player" "aside player"; grid-template-rows: auto 1fr; }
@@ -131,14 +115,15 @@
 .night-total { margin: 0; padding: 8px 15px; border-top: 1px solid var(--line); color: var(--muted); }
 .points, .docs-groups { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 32px; }
 .points { margin-top: 50px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; }
-.docs-groups h3 { margin: 6px 0 10px; font-size: 15px; }
+.docs-groups h3 { margin: 6px 0 10px; }
 .docs-groups ul { margin: 0; padding: 0; list-style: none; }
-.docs-groups li { padding-block: 6px; border-top: 1px solid var(--line); }
-.docs-groups small { display: block; color: var(--muted); }
+.docs-groups li { border-top: 1px solid var(--line); }
+.docs-groups a { display: block; padding-block: 9px; color: var(--text); text-decoration: none; font: 15px/22px var(--sans); }
+.docs-groups strong { font-weight: 600; }
+.docs-groups a:is(:hover, :focus) strong { color: var(--link); text-decoration: underline; }
+.docs-groups small { display: block; color: var(--muted); font: 400 13px/19px var(--sans); }
 .docs-groups .docs-release { display: inline; margin-inline-start: 4px; }
-.homepage footer { border-top: 1px solid var(--line); margin-top: 78px; color: var(--muted); font-size: 13px; }
-.homepage footer .wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; min-height: 64px; padding-block: 12px; }
-.homepage footer span { margin-inline-end: auto; }
+.homepage footer { margin-top: 78px; }
 
 @media (min-width: 1200px) {
   #site-chapters .chapter-label { min-height: 16px; white-space: nowrap; }
@@ -148,14 +133,7 @@
   .session, .away .window { margin-top: 24px; }
 }
 @media (max-width: 600px) {
-  .homepage .wrap { padding-inline: 16px; }
   .homepage main { padding-top: 35px; }
-  .homepage nav .nav-links { display: none; }
-  .mobile-nav { display: block; position: relative; }
-  .mobile-nav summary { cursor: pointer; list-style: none; }
-  .mobile-nav summary::-webkit-details-marker { display: none; }
-  .mobile-nav > div { position: absolute; z-index: 2; inset-inline-end: 0; top: calc(100% + 5px); padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--background); box-shadow: 0 4px 12px var(--shadow); }
-  .mobile-nav a { display: block; padding: 5px 0; }
   .homepage h1 { font-size: 32px; }
   .homepage h2:not(.eyebrow) { font-size: 25px; }
   .intro { font-size: 16px; line-height: 26px; }
@@ -178,5 +156,4 @@
   .away, .documentation { margin-top: 54px; padding-top: 42px; }
   .night-task small { display: block; float: none; margin-inline-start: 16px; }
   .homepage footer { margin-top: 44px; }
-  .homepage footer span { flex-basis: 100%; }
 }

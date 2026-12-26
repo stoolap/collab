@@ -1,0 +1,51 @@
+---
+layout: default
+---
+{% assign previous = nil %}
+{% assign next = nil %}
+{% assign group_name = nil %}
+{% for group in site.data.documentation %}
+  {% for entry in group.pages %}
+    {% if group_name %}
+      {% assign next = site.pages | where: 'url', entry.path | first %}
+      {% break %}
+    {% elsif entry.path == page.url %}
+      {% assign group_name = group.group %}
+    {% else %}
+      {% assign previous = site.pages | where: 'url', entry.path | first %}
+    {% endif %}
+  {% endfor %}
+  {% if next %}{% break %}{% endif %}
+{% endfor %}
+
+{% comment %}Read the h2 elements and IDs from the HTML Jekyll has rendered.{% endcomment %}
+{% assign headings = content | split: '<h2 ' %}
+{% assign heading_count = 0 %}
+{% capture heading_links %}
+  {% for heading in headings offset: 1 %}
+    {% assign tag = heading | split: '>' | first %}
+    {% assign attrs = tag | prepend: ' ' %}
+    {% if attrs contains ' id="' %}
+      {% assign id = attrs | split: ' id="' | last | split: '"' | first %}
+      {% assign label = heading | split: '</h2>' | first | remove_first: tag | remove_first: '>' %}
+      <li><a href="#{{ id }}">{{ label | strip_html }}</a></li>
+      {% assign heading_count = heading_count | plus: 1 %}
+    {% endif %}
+  {% endfor %}
+{% endcapture %}
+
+<main class="wrap document">
+  <nav class="doc-groups" aria-label="Documentation">{% include documentation-links.html %}</nav>
+  <p class="doc-crumb">{{ group_name | escape }} / {{ page.title | escape }}</p>
+  {% if heading_count > 0 %}
+    <nav class="doc-toc" aria-label="On this page"><p class="group-label">On this page</p><ul>{{ heading_links }}</ul></nav>
+    <details class="doc-toc-mobile"><summary>On this page <span>{{ heading_count }}</span></summary><ul>{{ heading_links }}</ul></details>
+  {% endif %}
+  <article>
+    {{ content }}
+    <nav class="doc-turn" aria-label="Adjacent pages">
+      {% if previous %}<a rel="prev" href="{{ previous.url | relative_url }}"><small>Previous</small>{{ previous.title | escape }}</a>{% endif %}
+      {% if next %}<a rel="next" href="{{ next.url | relative_url }}"><small>Next</small>{{ next.title | escape }}</a>{% endif %}
+    </nav>
+  </article>
+</main>
