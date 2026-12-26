@@ -446,6 +446,7 @@ type Draw<'a> = dyn FnMut(&mut App, u64, Option<usize>, bool) + 'a;
 #[serde(rename_all = "camelCase")]
 struct SiteTimes {
     step_times: [u64; 6],
+    type_time: u64,
     send_time: u64,
     back_time: u64,
     revised_time: u64,
@@ -479,6 +480,8 @@ fn record_site(path: &std::path::Path, send_back: bool) -> String {
     // The request goes to the advisor alone, so the others have no turn until the plan is approved.
     app.hub.set_roles([("cedar", Role::Writer), ("moss", Role::Advisor), ("reed", Role::Reviewer)].map(|(name, role)| (name.into(), role)).into());
     app.surface.browser = true;
+    app.surface.logo = logo_blob(&mut session);
+    assert!(app.surface.logo.is_some());
     let (tx, rx) = mpsc::channel();
     app.hub.set_listener(tx);
     let start = Instant::now();
@@ -540,7 +543,7 @@ fn record_site(path: &std::path::Path, send_back: bool) -> String {
     };
 
     draw(&mut app, 0, None, false);
-    let mut at = 600;
+    let mut at = times.type_time;
     for letter in SITE_REQUEST.chars() {
         app.input.insert(letter);
         draw(&mut app, at, None, false);

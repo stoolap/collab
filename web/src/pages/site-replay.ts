@@ -255,7 +255,8 @@ async function mountSiteReplay() {
     const stops = playing;
     newCommand();
     if (!stops) {
-      if (ended()) {
+      // The welcome may have been mounted off screen before the visitor saw it.
+      if (ended() || at === 0) {
         records = opening;
         mount(0);
       }

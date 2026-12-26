@@ -1,7 +1,8 @@
 {
-  "stepTimes": [0, 5000, 10700, 30000, 38000, 46600],
+  "stepTimes": [0, 6600, 12300, 31600, 39600, 48200],
   "planStep": 2,
-  "sendTime": 4200,
-  "backTime": 20000,
-  "revisedTime": 25000
+  "typeTime": 2200,
+  "sendTime": 5800,
+  "backTime": 21600,
+  "revisedTime": 26600
 }

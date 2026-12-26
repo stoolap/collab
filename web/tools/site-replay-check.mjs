@@ -6,7 +6,7 @@ import { extname, join } from "node:path";
 import { gzipSync, brotliCompressSync } from "node:zlib";
 import { chromium, webkit } from "playwright-core";
 
-const { backTime, planStep, revisedTime, sendTime, stepTimes } = JSON.parse(await readFile(new URL("../src/pages/site-steps.json", import.meta.url), "utf8"));
+const { backTime, planStep, revisedTime, sendTime, stepTimes, typeTime } = JSON.parse(await readFile(new URL("../src/pages/site-steps.json", import.meta.url), "utf8"));
 const [dir, shots] = process.argv.slice(2);
 assert(dir, "Pass the built site directory.");
 const types = { ".html": "text/html", ".js": "text/javascript", ".jsonl": "application/x-ndjson", ".css": "text/css", ".svg": "image/svg+xml", ".json": "application/json", ".png": "image/png" };
@@ -20,12 +20,16 @@ const sample = "Keep the report header visible when the preview is empty.";
 const names = ["Ask", "Plan", "You approve", "Members work", "Review", "Merged"];
 const revisedNote = "The revised plan waits for approval.";
 
-// The recordings hold each shared time, and no part stands still for more than two seconds.
-const times = name => files.get(`${session}/${name}.jsonl`).data.toString().trimEnd().split("\n")
-  .map(line => JSON.parse(line)).filter(({ verb }) => verb === "f").map(({ t }) => t);
+// The product animates at time zero. After that, no part stands still for more than two seconds.
+const recording = name => files.get(`${session}/${name}.jsonl`).data.toString().trimEnd().split("\n").map(line => JSON.parse(line));
+const times = name => recording(name).filter(({ verb }) => verb === "f").map(({ t }) => t);
 const opening = times("opening");
 const branches = { approve: times("approve"), "send-back": times("send-back") };
+const blobs = name => recording(name).filter(({ verb }) => verb === "b");
+assert.deepEqual(blobs("opening").map(({ t, params }) => [t, params.mime]), [[0, "image/svg+xml"]]);
+for (const name of Object.keys(branches)) assert.equal(blobs(name).length, 0);
 const [, , planTime, workTime] = stepTimes;
+assert.equal(opening.find(t => t > 0), typeTime);
 for (const time of [0, sendTime, ...stepTimes.slice(0, planStep + 1)]) assert(opening.includes(time), `${time} must be a recorded frame.`);
 for (const [name, frames] of Object.entries(branches)) {
   for (const time of stepTimes.slice(planStep + 1)) assert(frames.includes(time), `${name}: ${time} must be a recorded frame.`);
@@ -33,7 +37,7 @@ for (const [name, frames] of Object.entries(branches)) {
 }
 const revision = branches["send-back"].filter(t => t < workTime);
 assert.deepEqual([opening.at(-1), branches.approve[0], revision[0], revision.at(-1)], [planTime, workTime, backTime, revisedTime]);
-const played = [opening, revision, ...Object.values(branches).map(frames => frames.filter(t => t >= workTime))];
+const played = [opening.filter(t => t >= typeTime), revision, ...Object.values(branches).map(frames => frames.filter(t => t >= workTime))];
 const longest = Math.max(...played.flatMap(frames => frames.slice(1).map((t, i) => t - frames[i])));
 assert(longest <= 2000, `The window stands still for ${longest} ms.`);
 assert(planTime <= 15000 && stepTimes.at(-1) - workTime <= 30000);
@@ -121,6 +125,74 @@ const hide = (frame, hidden) => frame.locator("body").evaluate((_, hidden) => {
   Object.defineProperty(document, "hidden", { configurable: true, value: hidden });
   document.dispatchEvent(new Event("visibilitychange"));
 }, hidden);
+
+const welcome = frame => frame.locator('[data-role="collab.welcome"]');
+
+async function openingLogo(frame) {
+  const mark = welcome(frame).locator('[data-role="collab.logo"]');
+  await mark.locator("svg circle").first().waitFor();
+  const motion = await mark.evaluate(node => {
+    const welcome = node.parentElement;
+    const role = part => part.dataset.role;
+    const children = [...welcome.children].map(part => [part.tagName, role(part)]);
+    const animations = welcome.getAnimations({ subtree: true });
+    const name = animation => animation.animationName.split("collab-").at(-1);
+    const end = list => Math.max(...list.map(animation => animation.effect.getComputedTiming().endTime));
+    return {
+      children,
+      bloom: name(node.querySelector("circle").getAnimations()[0]),
+      logoEnd: end(animations.filter(animation => ["bloom", "gather"].includes(name(animation)))),
+      welcomeEnd: end(animations.filter(animation => ["in", "rise"].includes(name(animation)))),
+    };
+  });
+  // These are the Web renderer's welcome children in a newly paired product tab.
+  assert.deepEqual(motion.children, ["logo", "word", "version", "members", "tip"].map(part => ["DIV", `collab.${part}`]));
+  assert.equal(motion.bloom, "bloom");
+  assert(motion.logoEnd > 0 && motion.welcomeEnd > 0 && typeTime > Math.max(motion.logoEnd, motion.welcomeEnd));
+  return motion;
+}
+
+async function openingLayout() {
+  for (const [width, height, colorScheme] of [[1440, 900, "dark"], [1280, 800, "light"], [390, 844, "dark"]]) {
+    const { page, frame, play, row, shows, close, shot } = await open({ held: true, viewport: { width, height }, colorScheme });
+    if (width === 390) await frame.owner().evaluate(node => node.scrollIntoView({ block: "start" }));
+    await shows("[data-play]", "Pause");
+    await openingLogo(frame);
+    const seekAnimation = time => welcome(frame).evaluate((node, time) => {
+      for (const animation of node.getAnimations({ subtree: true })) {
+        animation.pause();
+        animation.currentTime = time;
+      }
+    }, time);
+    for (const [scene, time] of [["bloom", 750], ["rest", 2150]]) {
+      await seekAnimation(time);
+      assert(await welcome(frame).evaluate(node => {
+        const box = part => part.getBoundingClientRect();
+        const root = node.getRootNode();
+        const dock = root.querySelector(".cb-dock");
+        const viewport = root.querySelector(".cb-main-viewport");
+        const { innerWidth, innerHeight } = node.ownerDocument.defaultView;
+        const parts = [...node.children, dock].map(box);
+        return viewport.scrollHeight <= viewport.clientHeight + 1 && viewport.scrollWidth <= viewport.clientWidth + 1
+          && parts.every(({ left, right, top, bottom }, i) => left >= 0 && right <= innerWidth && top >= 0
+            && bottom <= innerHeight && (i === 0 || top >= parts[i - 1].bottom));
+      }), `The ${scene} and composer fit at ${width}×${height}.`);
+      await shot(`opening-${width}-${height}-${colorScheme}-${scene}`);
+    }
+    if (shots && engine === "chromium" && width === 1440) {
+      await row(planStep).press("Enter");
+      await page.clock.runFor(100);
+      await play.press("Enter");
+      await openingLogo(frame);
+      for (let time = 0; time <= 2500; time += 250) {
+        if (time > 0) await page.clock.runFor(250);
+        await seekAnimation(time);
+        await shot(`opening-strip-${String(time).padStart(4, "0")}`);
+      }
+    }
+    await close();
+  }
+}
 
 /** The steps and the plan buttons, with a recording that does not load. Reduced motion shows each state at once. */
 async function stepsAndBranches(options) {
@@ -221,7 +293,11 @@ async function focusOrder() {
 async function startsByItself() {
   const { page, frame, play, row, at, shows, draft, close } = await open({ held: true, viewport: { width: 1440, height: 900 } });
   await shows("[data-play]", "Pause");
+  const { logoEnd, welcomeEnd } = await openingLogo(frame);
+  console.log(`${engine}: product logo settles at ${logoEnd} ms, welcome text at ${welcomeEnd} ms, first letter at ${typeTime} ms.`);
   await page.clock.runFor(1500);
+  assert.equal(await draft(), "");
+  await page.clock.runFor(typeTime - 600);
   await at("Ask", "Pause");
   const typed = await draft();
   assert(typed && typed !== sample && sample.startsWith(typed), `The composer shows a part of the request, not "${typed}".`);
@@ -261,6 +337,7 @@ async function waitsForTheVisitor() {
   await page.clock.runFor(3000);
   await at("Ask", "Play");
   assert.equal(await draft(), "");
+  const offscreenWelcome = await welcome(frame).elementHandle();
   await shot("phone-open");
   await hide(frame, true);
   await page.locator(".session").evaluate(node =>
@@ -270,7 +347,9 @@ async function waitsForTheVisitor() {
   await at("Ask", "Play");
   await hide(frame, false);
   await shows("[data-play]", "Pause");
-  await page.clock.runFor(1500);
+  await openingLogo(frame);
+  assert(!await offscreenWelcome.evaluate(node => node.isConnected), "The visible playback starts a new bloom.");
+  await page.clock.runFor(typeTime + 900);
   assert(await draft());
   await close();
 }
@@ -324,6 +403,7 @@ async function playBranch(sendBack) {
       .observe(document.querySelector(".playback [role=status]"), { childList: true });
   });
   await play.press("Enter");
+  await openingLogo(frame);
   let now = 0;
   const playTo = async time => {
     await page.clock.runFor(time - now);
@@ -441,7 +521,7 @@ async function alone() {
 try {
   browser = engine === "webkit" ? await webkit.launch() : await chromium.launch({ executablePath: process.env.CHROMIUM });
   const cases = {
-    alone, focusOrder, startsByItself, waitsForTheVisitor, realPress, locales,
+    alone, focusOrder, startsByItself, waitsForTheVisitor, openingLayout, realPress, locales,
     "steps, wide": () => stepsAndBranches({ colorScheme: "light", viewport: { width: 1440, height: 900 } }),
     "steps, phone": () => stepsAndBranches({ colorScheme: "dark", viewport: { width: 390, height: 844 } }),
     "play, approve": () => playBranch(false),
