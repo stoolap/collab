@@ -109,6 +109,7 @@ try {
 
       await page.goto(`${origin}${prefix}/`);
       await button.click();
+      await status.getByText("Type a word from a guide.").waitFor();
       requests = [];
 
       // A heading comes before the same word in a text.
