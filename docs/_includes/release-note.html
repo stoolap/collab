@@ -1,0 +1,4 @@
+{% assign after = include.after | default: page.after %}
+{% if after == site.collab_version %}
+<p class="release-note" data-release-after="{{ after }}"><strong>Not in {{ site.collab_version }}.</strong> This comes with the next release.</p>
+{% endif %}

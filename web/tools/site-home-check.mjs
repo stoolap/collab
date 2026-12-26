@@ -75,6 +75,57 @@ for (const [file, html] of documents) {
   }
 }
 
+const docGroups = {
+  Start: ["desktop", "browser", "providers-and-sign-in"],
+  Guides: ["roles-and-plans", "docker", "screens-and-shells", "repository-trust"],
+  Reference: ["commands-and-keys", "member-tools", "mcp-servers", "data-and-maintenance", "openai-usage", "verification"],
+};
+const version = text(documents.get("/index.html").find(node => attr(node, "class") === "version")).slice(1);
+assert.match(version, /^\d+\.\d+\.\d+$/, "Set the published version in docs/_config.yml.");
+const groupsClass = "docs-groups";
+for (const prefix of ["", "/collab", "/static"]) {
+  const html = documents.get(`${prefix}/index.html`);
+  const groups = html.find(node => attr(node, "class") === groupsClass);
+  const columns = groups.childNodes.filter(node => node.tagName === "div");
+  assert.deepEqual(columns.map(column => text(column.childNodes.find(node => node.tagName === "h3"))), Object.keys(docGroups));
+  const listed = [];
+  for (const [i, [group, names]] of Object.entries(docGroups).entries()) {
+    const list = [...nodes(columns[i])];
+    const links = list.filter(node => node.tagName === "a");
+    assert.deepEqual(links.map(link => attr(link, "href")), names.map(name => `${prefix === "/static" ? "" : prefix}/${name}.html`), group);
+    assert.equal(list.filter(node => node.tagName === "small" && attr(node, "class") !== "docs-release").length, group === "Reference" ? 0 : names.length);
+    for (const [j, name] of names.entries()) {
+      const path = `${prefix}/${name}.html`;
+      const doc = documents.get(path);
+      assert(doc, `Missing documentation page ${path}.`);
+      assert.equal(text(links[j]), text(doc.find(node => node.tagName === "h1")), `Use the page title for ${path}.`);
+      assert(!doc.some(node => node.tagName === "script"), `Do not load scripts on ${path}.`);
+      listed.push(path);
+    }
+  }
+  const pages = [...documents.keys()].filter(path => path.startsWith(`${prefix}/`) &&
+    !(prefix === "" && /^\/(collab|static)\//.test(path)) && ![`${prefix}/index.html`, `${prefix}/404.html`].includes(path));
+  assert.deepEqual(listed.sort(), pages.sort(), "List every documentation page exactly once.");
+}
+
+for (const name of Object.values(docGroups).flat()) {
+  const path = `${name}.md`;
+  const source = await readFile(join(repo, "docs", path), "utf8");
+  const markers = [...source.matchAll(/^after:\s*'([^']+)'|{% include release-note\.html after="([^"]+)" %}/gm)];
+  for (const [, pageAfter, sectionAfter] of markers) {
+    assert.equal(pageAfter ?? sectionAfter, version, `Remove the stale release marker in ${path}.`);
+  }
+  for (const prefix of ["", "/collab", "/static"]) {
+    const notes = documents.get(`${prefix}/${name}.html`).filter(node => attr(node, "data-release-after") !== undefined);
+    assert.equal(notes.length, markers.length, `Render each release marker in ${path}.`);
+    for (const note of notes) assert.equal(text(note), `Not in ${version}. This comes with the next release.`);
+    const listing = documents.get(`${prefix}/index.html`).find(node => node.tagName === "li" &&
+      node.childNodes.some(child => attr(child, "href") === `${prefix === "/static" ? "" : prefix}/${name}.html`));
+    assert.equal(listing.childNodes.some(node => attr(node, "class") === "docs-release" && text(node) === "next release"),
+      markers.some(([, pageAfter]) => pageAfter), `Mark the link only when all of ${path} is new.`);
+  }
+}
+
 const primary = files.get("/assets/session/approve.jsonl").data.toString().trim().split("\n").map(line => JSON.parse(line));
 const rendered = documents.get("/index.html");
 const field = name => rendered.find(n => attr(n, name) !== undefined);
@@ -166,8 +217,11 @@ try {
     await fallback.goto(`${base}/static/index.html`);
     await checkCommand(fallback);
     if (shots) await fallback.screenshot({ path: join(shots, `homepage-static-${width}-${colorScheme}.png`), fullPage: true });
+    const groups = fallback.locator(`#documentation .${groupsClass}`);
+    assert.equal(await groups.evaluate(node => getComputedStyle(node).gridTemplateColumns.split(" ").length), width === 390 ? 1 : 3);
     const original = await Promise.all(["#site-surface", "#downloads", ".away"].map(selector => fallback.locator(selector).boundingBox()));
     const originalChapters = await chapterLayout(fallback);
+    if (shots) await fallback.locator("#documentation").screenshot({ path: join(shots, `documentation-${width}-${colorScheme}.png`) });
     await fallback.close();
     const reducedMotion = prefix && colorScheme === "dark" ? "reduce" : "no-preference";
     const page = await browser.newPage({ viewport, colorScheme, reducedMotion });
@@ -281,7 +335,12 @@ try {
     assert.deepEqual(errors, []);
 
     const docs = requests.length;
-    await page.goto(`${base}${prefix}/desktop.html`);
+    for (const name of ["desktop", "docker"]) {
+      const anchor = name === "desktop" ? "#start-a-group-on-the-host" : "";
+      await page.goto(`${base}${prefix}/${name}.html${anchor}`);
+      assert(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth));
+      if (shots) await page.screenshot({ path: join(shots, `release-note-${name}-${width}-${colorScheme}.png`) });
+    }
     assert(!requests.slice(docs).some(r => r.path.includes("/assets/session/")));
     assert.deepEqual(outside, []);
     await page.close();

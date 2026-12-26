@@ -1,14 +1,17 @@
 ---
 title: Projects in Docker
+after: '0.9.0'
 ---
 # Projects in Docker
+
+{% include release-note.html %}
 
 Collab Desktop can run a project's group in a container on your computer.
 The members' processes then see the project's folder and none of your other
 folders. You need no terminal and no Collab in the container.
 
-This works in Collab Desktop on Linux and macOS, not on Windows. Version
-0.9.0 does not have it. It was tried in real containers only with Podman
+This works in Collab Desktop on Linux and macOS, not on Windows.
+It was tried in real containers only with Podman
 5.7 without root, on Linux. See [Not measured](#not-measured).
 
 ## What the container limits

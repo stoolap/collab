@@ -39,9 +39,7 @@ Do not share these files.
 When collab runs on another computer than your browser, the browser
 cannot open the return page at the end of sign-in. This is expected.
 Copy the address from the address bar and paste it into the sign-in
-window. In an [SSH tab of the desktop app](desktop.md#connect-over-ssh)
-you need no paste: select **Open sign-in page** and sign in. Or connect
-with `ssh -L 1455:127.0.0.1:1455 HOST` before you open the sign-in link:
+window. Or connect with `ssh -L 1455:127.0.0.1:1455 HOST` before you open the sign-in link:
 the browser then comes back to collab, with no paste. You can also sign
 in on your own computer and copy `~/.collab/codex-login.json` to the same
 place on the host over SSH, with mode 0600.
@@ -107,6 +105,14 @@ more, for OpenAI members only. Both are off until you turn them on. Collab
 refuses a mode that the member's model does not have, and it never changes
 the model for one. On a Claude plan, fast turns use usage credits, not the
 plan.
+
+## Sign in to ChatGPT from a desktop SSH tab
+
+{% include release-note.html after="0.9.0" %}
+
+In a desktop SSH tab, select **Open sign-in page** and sign in. You do
+not need to paste the return address. See [Sign in to ChatGPT from an SSH tab](desktop.md#sign-in-to-chatgpt-from-an-ssh-tab)
+for what to do if a paste is still needed.
 
 ## Usage
 

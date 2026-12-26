@@ -5,7 +5,7 @@ title: Desktop app
 
 ## Open a project
 
-On the **Projects** screen, choose a recent project or select **Open Folder…**. If the folder is new to Collab, set up the group in its project tab. Use **Help** for the README or **What's New** for the release notes.
+On the start screen, choose a recent project or select **Open Folder…**. If the folder is new to Collab, set up the group in its project tab. Use **Help** for the README or **What's New** for the release notes.
 
 Each local project runs separately. You can stop or restart one project without quitting the app. Collab saves the window's position and size, not the open tabs or their order. On macOS, use the application menu or menu bar to reach the app. On Linux, **Quit Collab** is available on the projects screen.
 
@@ -38,6 +38,8 @@ Drop files into the composer on macOS or Windows. On Linux, paste them instead. 
 
 ## Start in Docker
 
+{% include release-note.html after="0.9.0" %}
+
 On Linux and macOS, **Start in Docker…** runs the group of a folder in a
 container on your computer. The agents see no other folder of yours, but
 the files they write are on your computer. See
@@ -50,9 +52,9 @@ The desktop app connects to a group on a remote host by itself. The host
 needs Collab 0.9.0 or later. On the start screen, select **Connect over SSH…**
 and type the host as for `ssh`: a name from your SSH settings,
 `user@host` or `ssh://user@host:port`. Then select a running group or
-[start one](#start-a-group-on-the-host). It stays in
-the list of the start screen. The **×** at the end of its row deletes only
-that entry. It shows when you point at the row or move the focus to it.
+[start one](#start-a-group-on-the-host) if your version supports it. The
+group stays in the start screen's list. Removing it from the list deletes
+only that entry.
 
 - The app starts the `ssh` of your system: `/usr/bin/ssh`, or on Windows
   `%SystemRoot%\System32\OpenSSH\ssh.exe`. Your keys and SSH settings apply.
@@ -71,12 +73,6 @@ that entry. It shows when you point at the row or move the focus to it.
   the file editor stays there, so you can copy it. The app notices a network
   that is cut after about a minute. You can reconnect before the host
   notices it too.
-- When you select **Open sign-in page** for ChatGPT in the tab, the browser
-  returns to an address on your computer. The app listens there, only on
-  `127.0.0.1` and only while that sign-in waits, for at most 10 minutes. It
-  gives the return to the group on the host. If the sign-in window still
-  tells you to copy the address, paste it there: the port is in use, Collab
-  on the host is older, or you used **Copy sign-in link**.
 - If your SSH settings have a `LocalForward` for this host, the app's `ssh`
   holds that port too while the tab is open.
 - The SSH server must allow the forward to a Unix socket. These settings
@@ -84,7 +80,20 @@ that entry. It shows when you point at the row or move the focus to it.
   `DisableForwarding yes`, a `PermitOpen` limit, and `restrict` or
   `no-port-forwarding` on your key.
 
+### Sign in to ChatGPT from an SSH tab
+
+{% include release-note.html after="0.9.0" %}
+
+When you select **Open sign-in page** for ChatGPT in the tab, the browser
+returns to an address on your computer. The app listens there, only on
+`127.0.0.1` and only while that sign-in waits, for at most 10 minutes. It
+gives the return to the group on the host. If the sign-in window still
+tells you to copy the address, paste it there: the port is in use, Collab
+on the host is older, or you used **Copy sign-in link**.
+
 ### Start a group on the host
+
+{% include release-note.html after="0.9.0" %}
 
 You need no terminal on the host. In **Connect over SSH…**, select
 **Start a group…** below the list of groups. If no group runs there, the
@@ -95,7 +104,7 @@ If that group is connected in another window, the app shows the list
 instead. Select the group there to disconnect the other window.
 
 The desktop app and Collab on the host must both have this feature.
-Version 0.9.0 does not have it. If only the host is older, the app says
+If only the host is older, the app says
 `Collab on trial cannot start a group yet`, with the name of your host. Run
 `collab update` there, or start the group there with `collab web serve DIR`.
 
@@ -129,7 +138,7 @@ The group keeps running after the SSH connection ends. To stop it, enter
 The desktop app can also open a running group's address in a tab. On the start screen,
 select **Open Address…** and enter `http://127.0.0.1:48123` or the group's
 HTTPS address. Then enter the code from the terminal of the group. The
-address stays under **Saved addresses**. The **×** at the end of its row deletes only that entry.
+address stays under **Saved addresses**. Removing it from the list deletes only that entry.
 Closing the tab does not stop the group.
 
 - For an address, the app does not start the SSH forward. Keep `ssh` running.
@@ -141,17 +150,22 @@ Closing the tab does not stop the group.
   The app shows them while the tab is not in front, with the address as
   their title. If none come, allow Collab in the notification settings of
   your system: the page cannot tell that they are off there.
-- The Dock and tray count waits for your permission, answers to questions,
-  plan approvals, and votes in polls. Finished tasks do not count. For a
-  remote tab, both the app and the remote group need a version newer than
-  0.9.0 that supports the count. Each tab counts separately, even if it
-  shows the same group as another tab. A remote tab counts at most 99.
-  Closing a tab or losing the connection removes its count. On Linux the
-  app shows waits in its tabs and project list, without a system tray badge.
 - If a file in the tab has unsaved changes, the app asks before the tab
   closes and before it quits.
 
 If the group is on another host and you use [manual SSH forwarding](browser.md#forward-a-remote-port), keep that forward running. A paired tab has the [full authority of the group](browser.md#what-pairing-allows).
+
+### Count waits from remote tabs
+
+{% include release-note.html after="0.9.0" %}
+
+The Dock and tray count waits for your permission, answers to questions,
+plan approvals, and votes in polls. Finished tasks do not count. Both
+the app and the remote group must support the count. Each tab counts
+separately, even if it shows the same group as another tab. A remote tab
+counts at most 99. Closing a tab or losing the connection removes its
+count. On Linux the app shows waits in its tabs and project list, without
+a system tray badge.
 
 ## Packages and updates
 
@@ -168,15 +182,21 @@ There is no desktop package for Intel Macs or for Linux on ARM64. Use the [stand
 
 On macOS and Windows, the app finds updates and installs them when you agree:
 
-1. The app asks GitHub for a new release a few seconds after it starts and every 4 hours while it runs. This check shows nothing unless there is an update. To check at once and see the result, select **Check for Updates…** at the bottom of the start screen on Windows, or in the application menu on macOS. A dialog shows the check and its result. **Cancel** stops the check.
+1. The app asks GitHub for a new release a few seconds after it starts and every 4 hours while it runs. This check shows nothing unless there is an update. To check at once and see the result, select **Check for Updates…** on the start screen, or in the application menu on macOS.
 2. If there is a newer release, the app downloads it and verifies its update signature and version. This signature is separate from the ones in the table. The app does not install a package that fails this check, or an older release. The start screen then shows that the update is ready. If it is not in view, a system notification can tell you.
-3. Select **Restart to update** to install it and reopen Collab, or **Cancel update** to drop it. In the dialog, **Later** keeps the update on the start screen. If projects still run, or a terminal session uses the bundled CLI, the app asks you to stop them first. After **Cancel update**, the app does not offer that version by itself again until you restart Collab.
-
-On Windows, if an update stops before replacing any files, setup closes without asking you to retry and tries to reopen the installed version. This can happen if a bundled CLI session still holds the package lock or if another program holds the bundled CLI file open for 30 seconds. If another installer holds the lock or Collab cannot open the lock, the app might not reopen until that problem is resolved. When the old version opens again, it checks for the update after a few seconds. It does not try to install it again until you select **Restart to update**.
+3. Select **Restart to update** to install it and reopen Collab, or **Cancel update** to drop it. If projects still run, or a terminal session uses the bundled CLI, the app asks you to stop them first. After **Cancel update**, the app does not offer that version by itself again until you restart Collab.
 
 On Linux, the app does not look for updates. Install the newer Debian package yourself.
 
 An update of the app includes its bundled `collab` command, so `collab update` refuses to run from that CLI. The standalone CLI is separate: while it runs, it checks for updates every hour and installs a new release by itself, and `collab update` updates it at once. `COLLAB_NO_UPDATE=1` in the environment turns off the hourly check of the CLI and all update checks of the app, also **Check for Updates…**.
+
+### Update dialog and Windows recovery
+
+{% include release-note.html after="0.9.0" %}
+
+When you select **Check for Updates…**, a dialog shows the check and its result. **Cancel** stops the check. **Later** keeps an available update on the start screen.
+
+On Windows, if an update stops before replacing any files, setup closes without asking you to retry and tries to reopen the installed version. This can happen if a bundled CLI session still holds the package lock or if another program holds the bundled CLI file open for 30 seconds. If another installer holds the lock or Collab cannot open the lock, the app might not reopen until that problem is resolved. When the old version opens again, it checks for the update after a few seconds. It does not try to install it again until you select **Restart to update**.
 
 ## Terminal command
 

@@ -14,6 +14,21 @@ Without Tern, stop the terminal session with `/quit`, then run
 `collab web serve [DIR]`. The conversation continues there. Open the
 address printed in the terminal and enter its code. Press Enter for a
 new code or Ctrl+C to stop the group. The group runs even without a tab.
+You can also run it without a terminal after you set up the project.
+
+You can also install the group as a desktop web app. Use **Install** in
+Chrome or Edge, or **File → Add to Dock** in Safari on macOS Sonoma or later. The
+app still needs a running group at the same address. A group keeps its port
+across starts. To choose it, add `--port N` to `collab web serve`, or to
+`collab` in Tern, where `/web` opens the page: Collab listens on
+127.0.0.1:N, or stops with an error if the port is in use. Later starts
+keep N. In a terminal without Tern, use `collab web serve --port N`. A new app window may
+ask for a pairing code. If both a tab and the app connect, the last window
+to complete authentication stays connected.
+
+### Set up a group without a terminal
+
+{% include release-note.html after="0.9.0" %}
 
 You can also run `collab web serve [DIR]` without a terminal, for example
 from a service. Collab has a terminal only when both its standard input and
@@ -31,16 +46,6 @@ its standard output are one. Without a terminal:
 
 The desktop app can [start a group on a host](desktop.md#start-a-group-on-the-host)
 over SSH. Such a group prints no code.
-
-You can also install the group as a desktop web app. Use **Install** in
-Chrome or Edge, or **File → Add to Dock** in Safari on macOS Sonoma or later. The
-app still needs a running group at the same address. A group keeps its port
-across starts. To choose it, add `--port N` to `collab web serve`, or to
-`collab` in Tern, where `/web` opens the page: Collab listens on
-127.0.0.1:N, or stops with an error if the port is in use. Later starts
-keep N. In a terminal without Tern, use `collab web serve --port N`. A new app window may
-ask for a pairing code. If both a tab and the app connect, the last window
-to complete authentication stays connected.
 
 ## Work in the browser
 

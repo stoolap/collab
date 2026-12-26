@@ -1,0 +1,26 @@
+- group: Start
+  pages:
+    - path: /desktop.html
+      description: Open a folder, connect over SSH, or update the app.
+    - path: /browser.html
+      description: Open your group in a browser or on a phone.
+    - path: /providers-and-sign-in.html
+      description: Set up Claude Code, OpenAI, Antigravity, or a compatible endpoint.
+- group: Guides
+  pages:
+    - path: /roles-and-plans.html
+      description: See who plans, who writes, and who reviews.
+    - path: /docker.html
+      description: See what the container limits and what it shares.
+    - path: /screens-and-shells.html
+      description: Use the terminal, Tern, and your own commands.
+    - path: /repository-trust.html
+      description: Decide whether to trust a repository before members start.
+- group: Reference
+  pages:
+    - path: /commands-and-keys.html
+    - path: /member-tools.html
+    - path: /mcp-servers.html
+    - path: /data-and-maintenance.html
+    - path: /openai-usage.html
+    - path: /verification.html

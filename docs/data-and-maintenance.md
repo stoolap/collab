@@ -18,15 +18,6 @@ data directory change the group:
   next start.
 - `roles`: the members' roles, as `/role` sets them.
 
-On Linux and macOS, `collab-run-bin/` is first in the PATH of a member's
-shell commands. Its `gh`, `cargo` and `go` run your own programs. For a
-test, a build or a CI watch they also tell Collab that it runs: which
-command, one `-p` package, the CI run's number and repository, and test
-counts. Collab keeps this in memory only. `COLLAB_RUN_WATCH=0` in
-`env/<name>` turns it off for one member, from its next start. The
-member's instructions follow in its next new conversation, or, for an
-OpenAI member, at its next compaction.
-
 `/restart` starts the members again; each keeps its conversation and
 tasks. When a Claude Code member resumes, collab removes duplicate
 launch settings from the session environment files it manages. If a
@@ -75,6 +66,19 @@ so. A restart removes a build there that has not changed for a day,
 or one over 10 GB. If `build-dir` cannot be used, builds stay in the
 data directory and `collab doctor` says why; it also lists the old
 builds in the data directory, which collab does not delete for you.
+
+## Show builds, tests, and CI runs
+
+{% include release-note.html after="0.9.0" %}
+
+On Linux and macOS, `collab-run-bin/` is first in the PATH of a member's
+shell commands. Its `gh`, `cargo` and `go` run your own programs. For a
+test, a build or a CI watch they also tell Collab that it runs: which
+command, one `-p` package, the CI run's number and repository, and test
+counts. Collab keeps this in memory only. `COLLAB_RUN_WATCH=0` in
+`env/<name>` turns it off for one member, from its next start. The
+member's instructions follow in its next new conversation, or, for an
+OpenAI member, at its next compaction.
 
 ## Standalone CLI updates and diagnostics
 

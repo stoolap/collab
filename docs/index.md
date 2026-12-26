@@ -179,19 +179,15 @@ night:
 <section id="documentation" class="documentation" aria-labelledby="docs-title">
   <p class="eyebrow">Documentation</p>
   <h2 id="docs-title">Start, then look things up.</h2>
-  <ul class="docs-list">
-    <li><a href="{{ '/desktop.html' | relative_url }}">Desktop app</a></li>
-    <li><a href="{{ '/docker.html' | relative_url }}">Projects in Docker</a></li>
-    <li><a href="{{ '/browser.html' | relative_url }}">Browser workspace</a></li>
-    <li><a href="{{ '/screens-and-shells.html' | relative_url }}">Screens and shells</a></li>
-    <li><a href="{{ '/commands-and-keys.html' | relative_url }}">Commands and keys</a></li>
-    <li><a href="{{ '/providers-and-sign-in.html' | relative_url }}">Providers and sign-in</a></li>
-    <li><a href="{{ '/roles-and-plans.html' | relative_url }}">Roles and plans</a></li>
-    <li><a href="{{ '/member-tools.html' | relative_url }}">Member tools</a></li>
-    <li><a href="{{ '/mcp-servers.html' | relative_url }}">MCP servers</a></li>
-    <li><a href="{{ '/repository-trust.html' | relative_url }}">Repository trust</a></li>
-    <li><a href="{{ '/data-and-maintenance.html' | relative_url }}">Data and maintenance</a></li>
-    <li><a href="{{ '/openai-usage.html' | relative_url }}">OpenAI usage data</a></li>
-    <li><a href="{{ '/verification.html' | relative_url }}">Verification notes</a></li>
-  </ul>
+  <div class="docs-groups">
+    {% for group in site.data.documentation %}<div>
+      <h3>{{ group.group | escape }}</h3>
+      <ul>
+        {% for entry in group.pages %}{% assign doc = site.pages | where: 'url', entry.path | first %}
+        <li><a href="{{ entry.path | relative_url }}">{{ doc.title | escape }}</a>{% if doc.after == site.collab_version %} <small class="docs-release">next release</small>{% endif %}
+          {% if entry.description %}<small>{{ entry.description | escape }}</small>{% endif %}
+        </li>{% endfor %}
+      </ul>
+    </div>{% endfor %}
+  </div>
 </section>

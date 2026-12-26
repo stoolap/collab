@@ -72,6 +72,12 @@ h2 {
 
 a { color: var(--link); }
 
+.release-note {
+  padding: .5rem .75rem;
+  border-inline-start: 2px solid var(--link);
+  background: var(--surface);
+}
+
 code {
   font-family: var(--mono);
   font-size: .9em;
