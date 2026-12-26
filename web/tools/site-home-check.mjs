@@ -449,7 +449,25 @@ try {
     await page.close();
   }
 
-  for (const [width, height] of [[1440, 900], [1280, 800], [390, 844]]) {
+  const header = await browser.newPage({ colorScheme: "dark", reducedMotion: "reduce" });
+  for (const width of [1440, 1280, 1024]) {
+    await header.setViewportSize({ width, height: 900 });
+    const edges = [];
+    for (const [scene, path] of [["home", "/"], ["doc", "/docker.html"], ["404", "/404.html"]]) {
+      await header.goto(`${base}${path}`);
+      edges.push(await header.locator(".site-header").evaluate(node => [".brand img", ".version"].flatMap(selector => {
+        const { left, right } = node.querySelector(selector).getBoundingClientRect();
+        return [left, right];
+      })));
+      if (shots && width === 1440 && scene !== "404") {
+        await header.locator(".site-header").screenshot({ path: join(shots, `header-${scene}-1440-dark.png`) });
+      }
+    }
+    assert.deepEqual(edges.slice(1), [edges[0], edges[0]], `Header edges at ${width} px.`);
+  }
+  await header.close();
+
+  for (const [width, height] of [[1440, 900], [1280, 800], [390, 844], [360, 800]]) {
     for (const colorScheme of ["light", "dark"]) {
       const page = await browser.newPage({ viewport: { width, height }, colorScheme, reducedMotion: "reduce" });
       await page.goto(`${base}/`);
@@ -474,12 +492,25 @@ try {
         }
       } else {
         assert(top < height / 2, "The top of the window is in the first screen.");
+        const lines = await page.locator(".hero h1").evaluate(node => {
+          const text = node.firstChild;
+          const range = document.createRange();
+          const counts = new Map();
+          for (const word of text.textContent.matchAll(/\S+/g)) {
+            range.setStart(text, word.index);
+            range.setEnd(text, word.index + word[0].length);
+            const { top } = range.getBoundingClientRect();
+            counts.set(top, (counts.get(top) ?? 0) + 1);
+          }
+          return [...counts.values()];
+        });
+        assert(lines.every(count => count > 1), `No word stands alone in the headline at ${width} px: ${lines}.`);
       }
       if (shots) await page.screenshot({ path: join(shots, `first-screen-${width}-${height}-${colorScheme}.png`) });
       if (width === 390) {
         await page.locator(".session").evaluate(node => window.scrollBy(0, node.getBoundingClientRect().top - document.querySelector(".site-header").offsetHeight));
       }
-      if (width !== 1280) {
+      if (width === 1440 || width === 390) {
         const composer = await frame.locator(".cb-editor").boundingBox();
         assert(composer.y + composer.height <= height, `The composer fits at ${width}×${height}.`);
       }

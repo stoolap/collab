@@ -51,7 +51,7 @@
 /* The product shows its rail from 788 px. With a 17 px scrollbar, the window still has 789 px at this width. */
 @media (scripting: enabled) and (min-width: 1264px) {
   .homepage:has(.with-player) {
-    .site-header .wrap, main.wrap { max-width: 1600px; padding-inline: 40px; }
+    main.wrap { max-width: 1600px; padding-inline: 40px; }
     main.wrap { padding-top: 14px; }
     main > section:not(.hero) { max-width: 1140px; margin-inline: auto; }
   }
@@ -130,7 +130,7 @@
 
 @media (max-width: 600px) {
   .homepage main { padding-top: 16px; }
-  .homepage h1 { margin-bottom: 8px; font-size: 24px; line-height: 28px; }
+  .homepage h1 { margin-bottom: 8px; font-size: 24px; line-height: 28px; text-wrap: balance; }
   .hero .intro { margin-bottom: 8px; font-size: 14px; line-height: 20px; }
   .hero .actions { margin-top: 12px; gap: 8px; }
   .homepage h2:not(.eyebrow) { font-size: 25px; }

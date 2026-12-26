@@ -37,6 +37,10 @@ body {
   border-bottom: 1px solid var(--line);
 }
 
+@media (min-width: 1264px) {
+  .site-header .wrap { max-width: 1600px; padding-inline: 40px; }
+}
+
 .site-header nav {
   display: flex;
   align-items: center;
