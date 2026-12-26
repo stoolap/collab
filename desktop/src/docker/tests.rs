@@ -41,7 +41,7 @@ info) case "$*" in *SECCOMP*) cat "$D/say/profile" 2>/dev/null || echo "true $D/
 images) if [ "$2" = --quiet ]; then [ -f "$D/image/$3" ] && echo abcdef; else ls "$D/image" | sed "s|^|$(podman && echo localhost/)|"; fi; exit 0;;
 rmi) name=${2#localhost/}; say "used-$name" && fail "Error: image is in use"; rm "$D/image/$name";;
 build) for last; do :; done
-  tag=$(option --tag "$@"); ls -A "$last" | tr '\n' ' ' > "$D/context"; cp "$last/collab" "$D/copied"
+  tag=$(option --tag "$@"); ls -1A "$last" > "$D/context"; cp "$last/collab" "$D/copied"
   echo "STEP 1/3: FROM debian"; echo "STEP 2/3: RUN apt-get"
   say build-error && { cat "$D/say/build-error" >&2; say build-later && { sleep 0.2; cat "$D/say/build-later"; }; exit 100; }
   if say build-waits; then
@@ -308,7 +308,10 @@ fn the_image_is_built_once_from_two_files() {
         let lines = Mutex::new(Vec::new());
         image::ready(&engine, fetch, &|line| lines.lock().unwrap().push(line), &never).unwrap();
         assert_eq!(*lines.lock().unwrap(), ["", "STEP 1/3: FROM debian", "STEP 2/3: RUN apt-get"]);
-        assert_eq!(fs::read_to_string(trial.path("state/context")).unwrap(), "Dockerfile collab ");
+        let context = fs::read_to_string(trial.path("state/context")).unwrap();
+        let mut files: Vec<_> = context.lines().collect();
+        files.sort_unstable();
+        assert_eq!(files, ["Dockerfile", "collab"]);
         assert_eq!(fs::read_to_string(trial.path("state/copied")).unwrap(), "x86_64");
         let log = trial.log();
         let build = log.iter().find(|line| line.starts_with("build")).unwrap();
