@@ -11,60 +11,38 @@ for (const button of document.querySelectorAll("[data-copy]")) {
   };
 }
 
-const session = document.querySelector("[data-session-module]");
+const session = document.querySelector("[data-session-frame]");
 if (session) {
+  const loader = session.querySelector(".session-loading");
   const error = session.querySelector(".player-error");
   const retry = session.querySelector("[data-session-retry]");
-  const loader = session.querySelector(".session-loading");
-  const still = session.querySelector("#site-still");
-  let pending = false;
-  let ready = false;
-  let attempt = 0;
-  let lastButton;
-  session.classList.add("is-enabled");
-  for (const label of session.querySelectorAll("[data-session-static]")) label.hidden = true;
-  for (const button of session.querySelectorAll("[data-session-action]")) button.hidden = false;
   loader.querySelectorAll("circle").forEach((dot, i) => dot.style.setProperty("--dot-delay", `${30 * i}ms`));
-  document.querySelector("[data-drawn-copy]").hidden = false;
-
-  async function load(button) {
-    if (pending || ready) return;
-    lastButton = button;
-    pending = true;
-    const wasFocused = [button, retry].includes(document.activeElement);
+  function load() {
+    const frame = document.createElement("iframe");
+    const restoreFocus = document.activeElement === retry;
+    frame.title = "Paper Kite sample session in Collab";
+    frame.src = session.dataset.sessionFrame;
+    frame.inert = true;
     error.hidden = true;
-    button.setAttribute("aria-busy", "true");
-    const motion = matchMedia("(prefers-reduced-motion: no-preference)").matches;
-    if (motion) {
-      session.classList.add("is-loading");
-      loader.hidden = false;
-      still.style.visibility = "hidden";
-    }
-    const bloom = motion ? new Promise(resolve => setTimeout(resolve, 900)) : undefined;
-    const module = new URL(session.dataset.sessionModule, location.href);
-    if (attempt++) module.searchParams.set("retry", attempt);
-    try {
-      const { mountSiteReplay } = await import(module.href);
-      await Promise.all([mountSiteReplay(button.dataset.sessionAction), bloom]);
-      ready = true;
-      if (wasFocused && document.activeElement === document.body) {
-        (button.closest("[hidden]") ? session.querySelector("[data-play]") : button).focus({ preventScroll: true });
-      }
-    } catch {
-      error.hidden = false;
-      retry.focus({ preventScroll: true });
-    } finally {
-      session.classList.remove("is-loading");
+    loader.hidden = false;
+    frame.addEventListener("replay-error", () => {
+      frame.remove();
       loader.hidden = true;
-      still.style.visibility = "";
-      pending = false;
-      button.removeAttribute("aria-busy");
-    }
+      error.hidden = false;
+      if (restoreFocus) retry.focus({ preventScroll: true });
+    }, { once: true });
+    frame.addEventListener("load", () => {
+      if (!frame.contentDocument?.querySelector("#site-playback[data-started]")) frame.dispatchEvent(new Event("replay-error"));
+    }, { once: true });
+    frame.addEventListener("replay-ready", () => {
+      loader.hidden = true;
+      frame.inert = false;
+      frame.dataset.ready = "";
+      document.querySelector("[data-drawn-copy]").hidden = false;
+      if (restoreFocus) frame.contentDocument.querySelector("[data-play]").focus({ preventScroll: true });
+    }, { once: true });
+    session.append(frame);
   }
-
-  session.addEventListener("click", event => {
-    const button = event.target.closest("[data-session-action]");
-    if (button) void load(button);
-  });
-  retry.onclick = () => { if (lastButton) void load(lastButton); };
+  retry.onclick = load;
+  requestAnimationFrame(() => requestAnimationFrame(load));
 }

@@ -1,15 +1,19 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { defaultClientConditions, defineConfig } from "vite";
 import { checkPublicReplay } from "./tools/public-replay.ts";
 
 export default defineConfig({
   base: "./",
   publicDir: false,
-  resolve: { conditions: ["worker", ...defaultClientConditions] },
+  resolve: {
+    conditions: ["worker", ...defaultClientConditions],
+    alias: [{ find: /^site-logo\.svg(?=\?)/, replacement: process.env.COLLAB_WEB_LOGO ?? fileURLToPath(new URL("../src/app/logo.svg", import.meta.url)) }],
+  },
   plugins: [{
     name: "paper-kite-recordings",
-    generateBundle(_, bundle) {
+    generateBundle() {
       const dir = process.env.COLLAB_SITE_RECORDINGS;
       if (!dir) throw new Error("Set COLLAB_SITE_RECORDINGS to the offline fixture directory.");
       for (const file of ["approve.jsonl", "send-back.jsonl"]) {
@@ -17,6 +21,8 @@ export default defineConfig({
         checkPublicReplay(file, source);
         this.emitFile({ type: "asset", fileName: file, source });
       }
+    },
+    writeBundle(_, bundle) {
       for (const file of Object.values(bundle)) {
         if (file.type === "chunk") checkPublicReplay(file.fileName, file.code);
         else if (/\.(?:html|js|css)$/.test(file.fileName)) checkPublicReplay(file.fileName, Buffer.from(file.source).toString("utf8"));
@@ -26,8 +32,7 @@ export default defineConfig({
   build: {
     manifest: true,
     rollupOptions: {
-      input: ["site-replay.html", "src/pages/site-replay.ts"],
-      preserveEntrySignatures: "strict",
+      input: "site-replay.html",
     },
   },
 });

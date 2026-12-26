@@ -9,7 +9,7 @@ const [dir, shots] = process.argv.slice(2);
 assert(dir, "Pass the Vite site replay output directory.");
 const files = new Map();
 for (const file of await readdir(dir, { recursive: true })) {
-  const type = { html: "text/html", js: "text/javascript", jsonl: "application/x-ndjson", css: "text/css" }[file.split(".").at(-1)];
+  const type = { html: "text/html", js: "text/javascript", jsonl: "application/x-ndjson", css: "text/css", svg: "image/svg+xml" }[file.split(".").at(-1)];
   if (type) files.set(`/${file}`, { type, data: await readFile(join(dir, file)) });
 }
 const requests = [];
@@ -29,7 +29,7 @@ try {
   const origin = `http://127.0.0.1:${server.address().port}`;
   const noScript = await browser.newPage({ javaScriptEnabled: false });
   await noScript.goto(`${origin}/site-replay.html`);
-  assert(await noScript.getByText("Plan waits for you.").isVisible());
+  assert.equal(await noScript.locator('meta[name="robots"]').getAttribute("content"), "noindex");
   assert.equal(await noScript.locator("#site-chapters li").count(), 6);
   assert.equal(await noScript.getByRole("button", { name: "Play" }).count(), 0);
   for (const chapter of await noScript.locator("#site-chapters [data-at]").all()) {
@@ -57,7 +57,7 @@ try {
     const approve = page.locator("#site-surface").getByRole("button", { name: /^Approve\b/ });
     await approve.waitFor();
     assert(await page.getByRole("button", { name: "Play", exact: true }).isVisible());
-    assert(await page.locator("#site-still").isHidden());
+    assert(await page.locator(".cb-dock").isVisible());
     assert(!requests.slice(start).includes("/send-back.jsonl"));
     if (shots) await page.screenshot({ path: join(shots, `site-replay-${base ? "phone-dark" : "desktop-light"}.png`) });
 
@@ -67,32 +67,33 @@ try {
     assert(requests.slice(start).includes("/send-back.jsonl"));
     if (shots) await page.screenshot({ path: join(shots, `site-replay-revised-${base ? "phone-dark" : "desktop-light"}.png`) });
     const approved = number => page.getByText(`Approved plan #${number}.`, { exact: true });
-    await page.getByRole("button", { name: "You approve", exact: true }).press("Enter");
+    const chapter = name => page.locator("#site-chapters").getByRole("button", { name });
+    await page.getByRole("button", { name: /^You approve/ }).press("Enter");
     await approve.click();
     await approved(2).first().waitFor();
     assert.equal(await approved(5).count(), 0);
     assert.equal(await page.getByText("Replaced by plan #5.", { exact: true }).count(), 0);
-    await page.getByRole("button", { name: "You approve", exact: true }).press("Enter");
+    await page.getByRole("button", { name: /^You approve/ }).press("Enter");
     await page.getByRole("button", { name: "Send back", exact: true }).click();
     await page.getByText("The revised plan waits for approval.").waitFor();
     await approve.click();
     await approved(5).first().waitFor();
     assert.equal(await approved(2).count(), 0);
-    assert.equal(await page.locator("[aria-current=step]").textContent(), "Members work");
+    assert.match(await page.locator("[aria-current=step]").textContent(), /^Members work/);
     assert(await page.locator(".cb-work-line").filter({ visible: true }).count(), "The work steps have visible labels.");
     assert(await page.getByText("Compare both reports first", { exact: false }).first().count());
     if (shots) await page.screenshot({ path: join(shots, `site-replay-revised-work-${base ? "phone-dark" : "desktop-light"}.png`) });
-    await page.getByRole("button", { name: "Next chapter" }).click();
+    await chapter(/^Review/).click();
     await page.getByText("The saved report is unchanged.", { exact: false }).first().waitFor();
-    await page.getByRole("button", { name: "Next chapter" }).click();
+    await chapter(/^Merged/).click();
     await page.getByText("merged collab/cedar into main", { exact: false }).first().waitFor();
-    await page.getByRole("button", { name: "Previous chapter" }).click();
-    assert.equal(await page.locator("[aria-current=step]").textContent(), "Review");
-    await page.getByRole("button", { name: "Start over" }).click();
-    assert.equal(await page.locator("[aria-current=step]").textContent(), "Ask");
-    await page.getByRole("button", { name: "You approve", exact: true }).press("Enter");
+    await chapter(/^Review/).click();
+    assert.match(await page.locator("[aria-current=step]").textContent(), /^Review/);
+    await chapter(/^Ask/).click();
+    assert.match(await page.locator("[aria-current=step]").textContent(), /^Ask/);
+    await page.getByRole("button", { name: /^You approve/ }).press("Enter");
     await approve.click();
-    assert.equal(await page.locator("[aria-current=step]").textContent(), "Members work");
+    assert.match(await page.locator("[aria-current=step]").textContent(), /^Members work/);
     assert.equal(await page.getByText("Compare both reports first", { exact: false }).count(), 0);
     await page.getByRole("button", { name: "Play", exact: true }).click();
     await page.getByRole("button", { name: "Pause", exact: true }).click();
@@ -100,6 +101,24 @@ try {
     assert.deepEqual(errors, []);
     assert.deepEqual(outside, []);
     await page.close();
+  }
+  const localeFrames = [];
+  for (const [locale, timezoneId] of [["en-US", "America/Los_Angeles"], ["tr-TR", "Europe/Istanbul"]]) {
+    const page = await browser.newPage({ viewport: { width: 1140, height: 700 }, locale, timezoneId, reducedMotion: "reduce", colorScheme: "light" });
+    await page.goto(`${origin}/site-replay.html`);
+    const chapters = page.locator("#site-chapters button");
+    await chapters.first().waitFor();
+    const snapshots = [];
+    for (const button of await chapters.all()) {
+      await button.click();
+      await page.locator(".cb-dock").waitFor();
+      snapshots.push(await page.locator("#site-surface").screenshot({ animations: "disabled" }));
+    }
+    localeFrames.push(snapshots);
+    await page.close();
+  }
+  for (const [i, image] of localeFrames[0].entries()) {
+    assert(image.equals(localeFrames[1][i]), `Chapter ${i + 1} must not use the browser's language or time zone.`);
   }
   for (const [path, { data }] of [...files].sort()) {
     console.log(`${path}: ${data.length} bytes; gzip ${gzipSync(data).length}; brotli ${brotliCompressSync(data).length}${requests.includes(path) ? "; requested" : ""}`);

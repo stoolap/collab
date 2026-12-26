@@ -8,8 +8,8 @@ const choices = {
   dark: { label: "Dark", icon: "moon-02" },
 };
 
-export function ThemeSwitch({ compact = false }: { compact?: boolean }) {
-  const { subscribe, snapshot, advance } = window.collabTheme;
+export function ThemeSwitch({ compact = false, theme = window.collabTheme }: { compact?: boolean; theme?: Window["collabTheme"] }) {
+  const { subscribe, snapshot, advance } = theme;
   const { choice, next } = useSyncExternalStore(subscribe, snapshot);
   const { label, icon } = choices[choice];
   const tip = useId();

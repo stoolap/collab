@@ -9,7 +9,7 @@ import { pageCameUnder } from "./tab-row";
 
 type RailSwitch = ComponentType<{ compact?: boolean }>;
 type RailSwitches = { notificationSwitch?: RailSwitch; themeSwitch?: RailSwitch; connectionSwitch?: RailSwitch; extras: string };
-export type RailOptions = RailSwitches & { name: string; logo: string; storageKey: string };
+export type RailOptions = RailSwitches & { name: string; logo: string; storageKey: string | false };
 export const RailExtras = createContext<string | undefined>(undefined);
 export const NarrowRailSwitches = createContext<RailSwitches | undefined>(undefined);
 type Entry = { key: string | RegExp; group: "doors" | "status" | "bottom"; label?: string; panel?: string; railIcon?: string; icon?: string; count?: boolean };
@@ -90,7 +90,7 @@ function slideShade(shade: HTMLElement, start: number, end: number) {
 }
 const animates = (el: HTMLElement | null | undefined): el is HTMLElement => !!el && typeof el.animate === "function" && !reduceSheetMotion(el);
 
-export function useRailWidth(surface: RefObject<HTMLElement | null>, storageKey?: string) {
+export function useRailWidth(surface: RefObject<HTMLElement | null>, storageKey?: string | false) {
   const [expanded, setExpanded] = useState(() => {
     if (!storageKey) return false;
     try { return localStorage.getItem(storageKey) === "open"; } catch { return false; }
@@ -98,7 +98,7 @@ export function useRailWidth(surface: RefObject<HTMLElement | null>, storageKey?
   const [max, setMax] = useState(0);
   useLayoutEffect(() => {
     const el = surface.current;
-    if (!storageKey || !el || typeof ResizeObserver === "undefined") return;
+    if (storageKey === undefined || !el || typeof ResizeObserver === "undefined") return;
     const measure = () => {
       const css = getComputedStyle(el);
       setMax(readerFits(css, el.clientWidth - open) ? open : readerFits(css, el.clientWidth - closed) ? closed : 0);
@@ -108,7 +108,7 @@ export function useRailWidth(surface: RefObject<HTMLElement | null>, storageKey?
     sizes.observe(el);
     return () => sizes.disconnect();
   }, [storageKey, surface]);
-  const width = storageKey && max ? expanded && max === open ? open : closed : 0;
+  const width = storageKey !== undefined && max ? expanded && max === open ? open : closed : 0;
   // Only a click moves the rail, with no layout on each frame: the rail keeps its open width and a clip shows it grow or
   // shrink, and the conversation, the dock and a left panel slide along by transform. Each start is where the eye sees
   // it, so a second click mid-way turns back from there.
@@ -216,7 +216,7 @@ export function Rail({ options, ids, item, version, expanded, canExpand, toggle 
     onKeyDown={event => { if (event.key === "Tab") event.stopPropagation(); }}>
     <div className="cb-rail-scroll">
       <div className="cb-rail-brand">
-        <i aria-hidden="true" style={{ maskImage: `url(${options.logo})` }} />
+        <i aria-hidden="true" style={{ maskImage: `url("${options.logo}")` }} />
         <span className="cb-rail-brand-line">
           <b>{options.name}</b>
           {version && <span className="cb-rail-brand-version">v{version}</span>}

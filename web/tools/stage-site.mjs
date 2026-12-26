@@ -1,11 +1,11 @@
-// Stage only the public player and its required files, not the proof page.
+// Stage the tested replay document and its local assets without changing them.
 import assert from "node:assert/strict";
 import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 const [bundle, source] = process.argv.slice(2);
 const manifest = JSON.parse(await readFile(join(bundle, ".vite/manifest.json"), "utf8"));
-const entry = "src/pages/site-replay.ts";
+const entry = "site-replay.html";
 const files = new Set(["approve.jsonl", "send-back.jsonl"]);
 
 function include(key) {
@@ -17,11 +17,12 @@ function include(key) {
 }
 
 include(entry);
+files.add(entry);
 for (const file of files) {
-  assert(/^(?:assets\/[\w.-]+|[\w-]+\.jsonl)$/.test(file), "Expected a local site asset.");
+  assert(file === entry || /^(?:assets\/[\w.-]+|[\w-]+\.jsonl)$/.test(file), "Expected a local site asset.");
   const dest = join(source, "assets/session", file);
   await mkdir(dirname(dest), { recursive: true });
   await copyFile(join(bundle, file), dest);
 }
 await mkdir(join(source, "_data"), { recursive: true });
-await writeFile(join(source, "_data/session.json"), JSON.stringify({ module: `/assets/session/${manifest[entry].file}` }));
+await writeFile(join(source, "_data/session.json"), JSON.stringify({ frame: `/assets/session/${entry}` }));

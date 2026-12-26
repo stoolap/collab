@@ -1,11 +1,41 @@
 import { createElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
 import { object } from "../engine";
 import { parseRecording } from "../link/recording";
 import { mountTsp } from "../tsp";
+import { passiveImage } from "../tsp/kinds/image";
+import { memberBar } from "../tsp/kinds/member-bar";
 import { webReplayRoles } from "../tsp/role-names";
+import { SystemNotices } from "./notify";
+import { notifySwitch } from "./notify-switch";
+import { ThemeSwitch } from "./theme-switch";
+import { workingMark } from "./working-mark";
 import programCss from "./program.css?inline";
-import { workingMarkView } from "./working-mark";
+import logo from "site-logo.svg?raw";
+
+const planButtons = 'button:is([data-id$=".plan.actions.approve"], [data-id$=".plan.actions.back"])';
+const inactiveParts = '.cb-dock, .cb-rail, .cb-main-floats, .cb-ime, .cb-layer, a, button, input, textarea, select, [contenteditable], [tabindex]';
+const nothing = () => {};
+const themeChoice = { choice: "system", dark: false, next: "light" } as const;
+const demoTheme = {
+  snapshot: () => themeChoice,
+  subscribe: () => nothing,
+  advance: nothing,
+};
+const DemoThemeSwitch = (props: { compact?: boolean }) => createElement(ThemeSwitch, { ...props, theme: demoTheme });
+const demoNotices = notifySwitch(new SystemNotices({ document, focus: nothing, returned: nothing }), nothing);
+const marks = workingMark(new DOMParser().parseFromString(logo, "image/svg+xml").documentElement as unknown as SVGSVGElement);
+const logoUrl = `data:image/svg+xml,${encodeURIComponent(logo)}`;
+
+function lockControls(shadow: ShadowRoot) {
+  const plan = shadow.querySelector(planButtons);
+  for (const control of shadow.querySelectorAll<HTMLElement>(inactiveParts)) {
+    if (control.matches(".cb-surface, .cb-main-viewport")) {
+      control.tabIndex = -1;
+    } else if (!control.matches(planButtons) && !control.contains(plan)) {
+      control.inert = true;
+    }
+  }
+}
 
 async function recording(path: string) {
   const response = await fetch(path, { credentials: "omit", redirect: "error" });
@@ -14,33 +44,22 @@ async function recording(path: string) {
     .filter(({ dir, verb }) => dir === "out" && verb !== "x");
 }
 
-export async function mountSiteReplay(action = "") {
+async function mountSiteReplay() {
   const host = document.querySelector<HTMLElement>("#site-surface")!;
-  const still = document.querySelector<HTMLElement>("#site-still")!;
   const bar = document.querySelector<HTMLElement>("#site-playback")!;
   const chapters = [...document.querySelectorAll<HTMLElement>("#site-chapters [data-at]")];
   const play = bar.querySelector<HTMLButtonElement>("[data-play]")!;
-  const previous = bar.querySelector<HTMLButtonElement>("[data-previous]")!;
-  const next = bar.querySelector<HTMLButtonElement>("[data-next]")!;
   const status = bar.querySelector<HTMLOutputElement>("output")!;
-  const count = bar.querySelector<HTMLElement>("#site-chapter-count");
-  const description = document.querySelector<HTMLElement>("#site-description");
-  const clock = document.querySelector<HTMLElement>("#site-chapter-time");
-  const mark = document.querySelector<HTMLElement>("#site-working");
-  const logo = host.querySelector<SVGSVGElement>(".session-loading svg");
-  const WorkingMark = logo && workingMarkView(logo);
-  let markRoot: Root | undefined;
   const clocks = chapters.map(chapter => Number(chapter.dataset.at));
-  const approve = await recording(host.dataset.approve!);
-  let alternate = action === "send-back" ? recording(host.dataset.sendBack!) : undefined;
-  const firstBranch = await (alternate ?? approve);
+  bar.dataset.started = "";
+  const approve = await recording("./approve.jsonl");
+  let alternate: Promise<typeof approve> | undefined;
   const initial = chapters.findIndex(chapter => chapter.hasAttribute("aria-current"));
   const panel = document.createElement("div");
   panel.className = "site-live";
   panel.style.visibility = "hidden";
   host.append(panel);
-  let ready!: () => void;
-  const drawn = new Promise<void>(resolve => { ready = resolve; });
+  let observer: MutationObserver | undefined;
   let surface: ReturnType<typeof mountTsp> | undefined;
   let chapter = initial;
   let records = approve;
@@ -53,17 +72,11 @@ export async function mountSiteReplay(action = "") {
     if (timer !== undefined) cancelAnimationFrame(timer);
     timer = undefined;
     play.textContent = "Play";
-    if (mark) mark.hidden = true;
-    markRoot?.render(null);
   }
 
   function paint(to: number) {
     at = to;
-    while (cursor < records.length && records[cursor].t <= to) {
-      const msg = records[cursor++];
-      if (msg.verb === "o" && object(msg.body)) surface!.accept({ ...msg, body: { ...msg.body, mode: "inline" } });
-      else surface!.accept(msg);
-    }
+    while (cursor < records.length && records[cursor].t <= to) surface!.accept(records[cursor++]);
     const later = clocks.findIndex(clock => clock > to);
     const index = later === -1 ? clocks.length - 1 : later - 1;
     if (index !== chapter || !status.value) {
@@ -72,31 +85,37 @@ export async function mountSiteReplay(action = "") {
         if (i === chapter) item.setAttribute("aria-current", "step");
         else item.removeAttribute("aria-current");
       });
-      previous.setAttribute("aria-disabled", String(chapter === 0));
-      next.setAttribute("aria-disabled", String(chapter === chapters.length - 1));
-      const { label, time, description: note } = chapters[chapter].dataset;
-      const progress = `${chapter + 1} of ${chapters.length}`;
-      status.value = `${label ?? chapters[chapter].textContent} · ${progress}`;
-      if (count) count.textContent = progress;
-      if (clock && time) clock.textContent = `${time} · ${label}`;
-      if (description && note) description.textContent = note;
+      const label = chapters[chapter].querySelector("button")!.firstChild!.textContent!.trim();
+      status.value = `${label} · ${chapter + 1} of ${chapters.length}`;
     }
   }
 
   function seek(to: number, branch = records) {
     pause();
+    observer?.disconnect();
     surface?.dispose();
     records = branch;
     cursor = 0;
     status.value = "";
     surface = mountTsp(panel, {
       reader: true,
-      css: `${programCss}\n:is(.cb-dock, .cb-toast-layer, button:not([data-id$=".plan.actions.approve"], [data-id$=".plan.actions.back"], .cb-work-line), a, input, textarea, select) { display: none !important; }`,
+      roles: { "collab.member-bar": memberBar, "collab.spin": passiveImage, "collab.view.working.mark": marks },
+      rail: { extras: "dock.line.bar.extras", name: "collab", logo: logoUrl,
+        storageKey: false, notificationSwitch: demoNotices, themeSwitch: DemoThemeSwitch },
+      css: `${programCss}
+        .cb-toast-layer { display: none !important; }
+        .cb-surface * { pointer-events: none !important; }
+        ${planButtons} { pointer-events: auto !important; }`,
       firstDraw() {
-        still.hidden = true;
+        const shadow = panel.firstElementChild?.shadowRoot;
+        if (shadow) {
+          lockControls(shadow);
+          observer = new MutationObserver(() => lockControls(shadow));
+          observer.observe(shadow, { childList: true, subtree: true });
+        }
         panel.style.visibility = "";
         bar.hidden = false;
-        ready();
+        window.frameElement?.dispatchEvent(new Event("replay-ready"));
       },
       send(message) {
         if (chapter !== initial || message.verb !== "e") return;
@@ -112,7 +131,7 @@ export async function mountSiteReplay(action = "") {
         if (id.endsWith(".plan.actions.back")) {
           pause();
           const current = surface;
-          alternate ??= recording(host.dataset.sendBack!).catch(error => {
+          alternate ??= recording("./send-back.jsonl").catch(error => {
             alternate = undefined;
             throw error;
           });
@@ -145,32 +164,15 @@ export async function mountSiteReplay(action = "") {
     if (at === clocks.at(-1)) seek(clocks[0], approve);
     started = performance.now() - at;
     play.textContent = "Pause";
-    if (mark && WorkingMark) {
-      mark.hidden = false;
-      markRoot ??= createRoot(mark);
-      markRoot.render(createElement(WorkingMark, { active: true }));
-    }
     timer = requestAnimationFrame(tick);
   };
-  previous.onclick = () => { if (chapter > 0) seek(clocks[chapter - 1]); };
-  next.onclick = () => { if (chapter < clocks.length - 1) seek(clocks[chapter + 1]); };
-  bar.querySelector<HTMLButtonElement>("[data-reset]")!.onclick = () => seek(clocks[0], approve);
   for (const [i, chapter] of chapters.entries()) {
-    let button = chapter.querySelector("button");
-    if (!button) {
-      button = document.createElement("button");
-      button.type = "button";
-      button.textContent = chapter.textContent;
-      chapter.replaceChildren(button);
-    }
-    button.onclick = () => seek(clocks[i]);
+    chapter.querySelector("button")!.onclick = () => seek(clocks[i], i === 0 ? approve : records);
   }
-  const index = action === "approve" || action === "next" ? initial + 1
-    : action === "previous" ? initial - 1
-    : action.startsWith("chapter-") ? Number(action.slice(8))
-    : action === "reset" ? 0 : initial;
-  seek(action === "send-back" ? revisedTime(firstBranch) : clocks[index], firstBranch);
-  if (action === "send-back") status.value = "The revised plan waits for approval.";
-  if (action === "play") play.click();
-  return drawn;
+  seek(clocks[initial]);
 }
+
+void mountSiteReplay().catch(error => {
+  window.frameElement?.dispatchEvent(new Event("replay-error"));
+  console.error(error);
+});
