@@ -17,6 +17,7 @@ REPO = "stoolap/collab"
 REMOTE = f"https://github.com/{REPO}.git"
 ROOT = Path(__file__).resolve().parent.parent
 KEY_PATH = "release/update-keys"
+SITE_CONFIG = "docs/_config.yml"
 SUMS = "SHA256SUMS"
 SIGNATURE = f"{SUMS}.minisig"
 DEB = "collab-desktop-x86_64-unknown-linux-gnu.deb"
@@ -24,7 +25,8 @@ DEB_SUMS = f"{DEB}.sha256"
 DEB_SIGNATURE = f"{DEB_SUMS}.minisig"
 MAC_UPDATE = "Collab.app.tar.gz"
 MANIFEST = "latest.json"
-TAG_PATTERN = r"v(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}"
+VERSION_PATTERN = r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}"
+TAG_PATTERN = f"v{VERSION_PATTERN}"
 ARCHIVES = {
     f"collab-{arch}-{os_name}{ext}"
     for arch in ("aarch64", "x86_64")
@@ -236,9 +238,18 @@ def check_snapshot(tag, expected_id, assets, added):
         raise ValueError("The draft changed. Do not publish it.")
 
 
+def site_version():
+    found = re.search(rf"^collab_version: '({VERSION_PATTERN})'$", (ROOT / SITE_CONFIG).read_text(), re.MULTILINE)
+    if not found:
+        raise ValueError(f"Set collab_version in {SITE_CONFIG} to the published version, for example '0.9.0'.")
+    return found[1]
+
+
 def publish(tag, expected, secret):
     if not re.fullmatch(TAG_PATTERN, tag) or not re.fullmatch(r"[0-9a-f]{40}", expected):
         raise ValueError("Use a vX.Y.Z tag and its full 40-character commit ID.")
+    # Read this first: an error after the release is public would look like a failed release.
+    site = site_version()
     check_tag(tag, expected)
     run("git", "fetch", "--no-tags", REMOTE, "refs/heads/main")
     try:
@@ -292,6 +303,11 @@ def publish(tag, expected, secret):
             check_tag(tag, expected)
             check_snapshot(tag, release_id, assets, added)
         run(*release("edit", tag, "--draft=false", "--latest", "--verify-tag"))
+    if site != version(tag):
+        print(f"{tag} is public. The site still offers {site}.\n"
+              f"In {SITE_CONFIG}, change collab_version from '{site}' to '{version(tag)}'.\n"
+              f"In the same commit, remove the release marks in docs/ that have after {site}.\n"
+              "The site shows the new downloads after you push that commit to main.")
 
 
 def main():

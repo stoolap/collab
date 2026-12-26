@@ -255,6 +255,12 @@ empties it. Release and signed builds do not use it. Run
    records. Enter your password only at the Minisign prompt. After you
    confirm, it uploads `latest.json` last and publishes. If you stop after an
    upload, run the same command to continue. Do not edit the draft separately.
+7. Move the site to the new release. The last lines of the command name the
+   change: set `collab_version` in `docs/_config.yml` to the published version.
+   In the same commit, remove the release marks in `docs/` that have the old
+   version (`after: 'X.Y.Z'` and `release-note.html after="X.Y.Z"`). Run
+   `tests/site-check.sh`, then push the commit to `main`. Do not change this
+   value before the release is public: its download links would not work.
 
 ### Sign an update
 

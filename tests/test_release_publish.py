@@ -131,8 +131,9 @@ class ReleaseTest(unittest.TestCase):
         self.enterContext(patch.object(subprocess, "run", self.tools.run))
 
     def sign_and_publish(self, confirmation=lambda _: "y"):
-        with patch("builtins.input", confirmation), contextlib.redirect_stdout(io.StringIO()):
+        with patch("builtins.input", confirmation), contextlib.redirect_stdout(io.StringIO()) as output:
             publish.publish(self.tools.tag, COMMIT, Path("/unused/test-key"))
+        return output.getvalue()
 
     def commands(self, *prefix):
         return [call for call in self.tools.calls if call[:len(prefix)] == prefix]
@@ -196,6 +197,30 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(len(self.commands("minisign", "-S")), 1)
         self.assertEqual(len(self.commands("gh", "release", "upload")), 1)
         self.assertEqual(len(self.commands("gh", "release", "edit")), 1)
+
+    def test_names_the_site_version_to_change_only_after_a_newer_release_is_public(self):
+        with patch.object(publish, "site_version", return_value="0.7.1"):
+            self.assertNotIn(publish.SITE_CONFIG, self.sign_and_publish(lambda _: "n"))
+            output = self.sign_and_publish()
+        self.assertFalse(self.tools.is_draft)
+        self.assertIn("In docs/_config.yml, change collab_version from '0.7.1' to '0.7.2'.\n", output)
+        self.assertIn("remove the release marks in docs/ that have after 0.7.1.\n", output)
+        self.assertTrue(output.endswith("after you push that commit to main.\n"))
+
+        self.tools.is_draft = True
+        with patch.object(publish, "site_version", return_value="0.7.2"):
+            self.assertEqual(self.sign_and_publish(), "")
+
+    def test_reads_the_site_version_before_it_signs(self):
+        self.assertRegex(publish.site_version(), r"^\d+\.\d+\.\d+$")
+        with tempfile.TemporaryDirectory() as temp:
+            config = Path(temp) / "_config.yml"
+            with patch.object(publish, "SITE_CONFIG", config):
+                for text in ("title: Collab\n", *(f"collab_version: '{value}'\n" for value in ("oops", "0.9", "v0.9.0", "0.9.0\n", ""))):
+                    config.write_text(text)
+                    with self.subTest(text=text), self.assertRaisesRegex(ValueError, "Set collab_version"):
+                        self.sign_and_publish()
+        self.assertFalse(self.tools.calls)
 
     def test_checks_assets_and_tag_again_before_publishing(self):
         def change_asset(_):
