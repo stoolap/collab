@@ -1,0 +1,30 @@
+{%- comment -%}
+  Search engines and link previews read these tags. The homepage describes itself;
+  a guide takes its description from _data/documentation.yml. No other page is indexed.
+{%- endcomment -%}
+{%- assign description = nil -%}
+{%- if page.homepage -%}{%- assign description = page.description -%}{%- endif -%}
+{%- for group in site.data.documentation -%}
+  {%- for entry in group.pages -%}
+    {%- if entry.path == page.url -%}{%- assign description = entry.description -%}{%- endif -%}
+  {%- endfor -%}
+{%- endfor -%}
+{%- if description -%}
+  <meta name="description" content="{{ description | escape }}">
+  <link rel="canonical" href="{{ page.url | absolute_url }}">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="{{ site.title | escape }}">
+  <meta property="og:title" content="{{ page.title | escape }}">
+  <meta property="og:description" content="{{ description | escape }}">
+  <meta property="og:url" content="{{ page.url | absolute_url }}">
+  <meta property="og:image" content="{{ '/assets/og-image.png' | absolute_url }}">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Collab: Your own development team. You decide what merges.">
+  <meta name="twitter:card" content="summary_large_image">
+  {%- if page.homepage %}
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":{{ site.title | jsonify }},"url":{{ '/' | absolute_url | jsonify }}}</script>
+  {%- endif -%}
+{%- else -%}
+  <meta name="robots" content="noindex">
+{%- endif -%}

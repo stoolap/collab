@@ -37,13 +37,6 @@ await site("static", "/static");
 assert.deepEqual(files.get("/assets/logo.svg").data, await readFile(join(repo, "assets/logo.svg")));
 assert.deepEqual([...files.keys()].filter(url => url.endsWith("site-replay.html")).sort(), ["/assets/session/site-replay.html", "/collab/assets/session/site-replay.html"]);
 assert.deepEqual(files.get("/assets/session/site-replay.html").data, await readFile(join(trial, "replay/site-replay.html")));
-for (const name of ["root", "sub"]) {
-  const sitemap = await readFile(join(trial, name, "sitemap.xml"), "utf8").catch(error => {
-    if (error.code !== "ENOENT") throw error;
-    return "";
-  });
-  assert(!sitemap.includes("site-replay.html"));
-}
 
 const colors = css => new Set(css.match(/#[a-f\d]{3,8}\b|(?:rgba?|hsla?|oklch)\([^()]*\)/gi));
 const theme = await readFile(join(repo, "web/src/tsp/theme.css"), "utf8");
@@ -78,7 +71,7 @@ for (const [file, html] of documents) {
   for (const node of html) {
     for (const name of ["href", "src"]) {
       const value = attr(node, name);
-      if (!value) continue;
+      if (!value || attr(node, "rel") === "canonical") continue;
       const url = new URL(value, new URL(file, origin));
       if (url.origin !== origin.origin) {
         assert(node.tagName === "a", `${file}: external resource ${value}`);
@@ -110,8 +103,6 @@ for (const prefix of ["", "/collab"]) {
   for (const [path, title] of [["index", "Your own development team"], ["docker", "Projects in Docker"], ["404", "Page not found"]]) {
     assert.equal(text(documents.get(`${prefix}/${path}.html`).find(node => node.tagName === "title")), `${title} | Collab`);
   }
-  assert.equal(text(documents.get(`${prefix}/index.html`).find(node => attr(node, "class") === "intro")),
-    "Your coding agents plan, write and review as one working group in your repository.");
 }
 const ico = files.get("/favicon.ico").data;
 assert.deepEqual([0, 2, 4].map(at => ico.readUInt16LE(at)), [0, 1, 3], "favicon.ico is an ICO file with three images.");
@@ -126,6 +117,66 @@ const version = text(documents.get("/index.html").find(node => attr(node, "class
 assert.match(version, /^\d+\.\d+\.\d+$/, "Set the published version in docs/_config.yml.");
 const groupsClass = "docs-groups";
 const docOrder = Object.values(docGroups).flat();
+
+const intro = "Your coding agents plan, write and review as one working group in your repository.";
+const descriptions = {
+  "desktop": "Open a folder, connect over SSH, or update the app.",
+  "browser": "Open your group in a browser or on a phone.",
+  "providers-and-sign-in": "Set up Claude Code, OpenAI, Antigravity, or a compatible endpoint.",
+  "roles-and-plans": "See who plans, who writes, and who reviews.",
+  "docker": "See what the container limits and what it shares.",
+  "screens-and-shells": "Use the terminal, Tern, and your own commands.",
+  "repository-trust": "Decide whether to trust a repository before members start.",
+  "commands-and-keys": "Look up Collab's commands and keys, and run a personal command.",
+  "member-tools": "See the tools that members use to post, take tasks, review work and ask you questions.",
+  "mcp-servers": "Add an MCP server for all members, and approve the tools it offers.",
+  "data-and-maintenance": "See where Collab keeps a project's data, and update or check the standalone CLI.",
+  "openai-usage": "Read the token counts that Collab keeps for OpenAI requests, and remove old request detail.",
+  "verification": "See which provider versions and environments were tested, and what the tests showed.",
+};
+const previewImage = "/assets/og-image.png";
+for (const [name, prefix, address] of [["root", "", "https://cllb.sh"], ["sub", "/collab", "https://cllb.sh/collab"], ["static", "/static", "https://cllb.sh"]]) {
+  const tags = path => documents.get(`${prefix}/${path}`).flatMap(node => {
+    if (node.tagName === "link" && attr(node, "rel") === "canonical") return [["canonical", attr(node, "href")]];
+    if (node.tagName !== "meta" || attr(node, "charset")) return [];
+    return [[attr(node, "name") ?? attr(node, "property"), attr(node, "content")]];
+  }).filter(([key]) => !["viewport", "color-scheme"].includes(key));
+  const indexed = (url, title, description) => [
+    ["description", description],
+    ["canonical", url],
+    ["og:type", "website"],
+    ["og:site_name", "Collab"],
+    ["og:title", title],
+    ["og:description", description],
+    ["og:url", url],
+    ["og:image", `${address}${previewImage}`],
+    ["og:image:width", "1200"],
+    ["og:image:height", "630"],
+    ["og:image:alt", "Collab: Your own development team. You decide what merges."],
+    ["twitter:card", "summary_large_image"],
+  ];
+  assert.equal(text(documents.get(`${prefix}/index.html`).find(node => attr(node, "class") === "intro")), intro);
+  assert.deepEqual(tags("index.html"), indexed(`${address}/`, "Your own development team", `${intro} You approve the plan and decide what merges.`));
+  for (const page of docOrder) {
+    assert(descriptions[page].length <= 160, `Shorten the description of ${page}.`);
+    const title = text(documents.get(`${prefix}/${page}.html`).find(node => node.tagName === "h1"));
+    assert.deepEqual(tags(`${page}.html`), indexed(`${address}/${page}.html`, title, descriptions[page]), page);
+  }
+  assert.deepEqual(tags("404.html"), [["robots", "noindex"]]);
+  if (name !== "static") assert.deepEqual(tags("assets/session/site-replay.html"), [["robots", "noindex"]]);
+
+  const data = [...documents].filter(([path]) => path.startsWith(`${prefix}/`) && (prefix || !/^\/(collab|static)\//.test(path)))
+    .flatMap(([path, html]) => html.filter(node => attr(node, "type") === "application/ld+json").map(node => [path, JSON.parse(text(node))]));
+  assert.deepEqual(data, [[`${prefix}/index.html`, { "@context": "https://schema.org", "@type": "WebSite", name: "Collab", url: `${address}/` }]]);
+
+  const sitemap = await readFile(join(trial, name, "sitemap.xml"), "utf8");
+  assert(sitemap.startsWith("<?xml "), "The XML declaration comes first in the sitemap.");
+  assert.deepEqual([...sitemap.matchAll(/<loc>(.*?)<\/loc>/g)].map(([, url]) => url),
+    [`${address}/`, ...docOrder.map(page => `${address}/${page}.html`)]);
+  assert.equal(await readFile(join(trial, name, "robots.txt"), "utf8"), `User-agent: *\nAllow: /\n\nSitemap: ${address}/sitemap.xml\n`);
+}
+assert(files.get(previewImage).data.length < 300 * 1024, "Keep the preview image under 300 KB.");
+
 for (const prefix of ["", "/collab", "/static"]) {
   const basePath = prefix === "/static" ? "" : prefix;
   const html = documents.get(`${prefix}/index.html`);
@@ -288,17 +339,19 @@ try {
 
   const plain = await browser.newPage();
   await plain.goto(`${base}/static/index.html`);
-  assert.equal(await plain.locator("script:not([src$='/assets/search.js']), [data-session-frame], [data-drawn-copy], iframe, .night, #site-still").count(), 0);
+  assert.equal(await plain.locator("script:not([src$='/assets/search.js'], [type='application/ld+json']),[data-session-frame], [data-drawn-copy], iframe, .night, #site-still").count(), 0);
   await plainSteps(plain);
+  const decoded = src => plain.evaluate(async src => {
+    const image = new Image();
+    image.src = src;
+    await image.decode();
+    return [image.naturalWidth, image.naturalHeight];
+  }, src);
   for (const prefix of ["", "/collab", "/static"]) {
     for (const [, , path, width] of icons) {
-      assert.equal(await plain.evaluate(async src => {
-        const image = new Image();
-        image.src = src;
-        await image.decode();
-        return image.naturalWidth;
-      }, `${prefix}${path}`), width, `Chromium decodes ${prefix}${path}.`);
+      assert.equal((await decoded(`${prefix}${path}`))[0], width, `Chromium decodes ${prefix}${path}.`);
     }
+    assert.deepEqual(await decoded(`${prefix}${previewImage}`), [1200, 630], `Chromium decodes ${prefix}${previewImage}.`);
   }
   await plain.close();
 

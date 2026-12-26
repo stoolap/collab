@@ -17,10 +17,18 @@
     - path: /repository-trust.html
       description: Decide whether to trust a repository before members start.
 - group: Reference
+  # The homepage lists this group by title. Search engines still get the descriptions.
+  titles_only: true
   pages:
     - path: /commands-and-keys.html
+      description: Look up Collab's commands and keys, and run a personal command.
     - path: /member-tools.html
+      description: See the tools that members use to post, take tasks, review work and ask you questions.
     - path: /mcp-servers.html
+      description: Add an MCP server for all members, and approve the tools it offers.
     - path: /data-and-maintenance.html
+      description: See where Collab keeps a project's data, and update or check the standalone CLI.
     - path: /openai-usage.html
+      description: Read the token counts that Collab keeps for OpenAI requests, and remove old request detail.
     - path: /verification.html
+      description: See which provider versions and environments were tested, and what the tests showed.

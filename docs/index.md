@@ -1,5 +1,6 @@
 ---
 title: Your own development team
+description: Your coding agents plan, write and review as one working group in your repository. You approve the plan and decide what merges.
 layout: default
 homepage: true
 steps:
@@ -112,7 +113,7 @@ systems:
       <ul>
         {% for entry in group.pages %}{% assign doc = site.pages | where: 'url', entry.path | first %}
         <li><a href="{{ entry.path | relative_url }}"><strong>{{ doc.title | escape }}</strong>{% if doc.after == site.collab_version %} <small class="docs-release">next release</small>{% endif %}
-          {% if entry.description %}<small>{{ entry.description | escape }}</small>{% endif %}</a>
+          {% unless group.titles_only %}<small>{{ entry.description | escape }}</small>{% endunless %}</a>
         </li>{% endfor %}
       </ul>
     </div>{% endfor %}
