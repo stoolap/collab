@@ -34,6 +34,7 @@ bundle exec jekyll build --disable-disk-cache -s "$trial/source" -d "$trial/stat
     bundle exec jekyll build --disable-disk-cache -s "$trial/source" -d "$trial/root"
     bundle exec jekyll build --disable-disk-cache -s "$trial/source" -d "$trial/sub" --baseurl /collab
     node tools/site-home-check.mjs "$repo" "$trial" "${COLLAB_SITE_SHOTS:-}"
+    node tools/site-search-check.mjs "$trial" "${COLLAB_SITE_SHOTS:-}"
 )
 if [ -n "$output" ]; then
     mkdir -- "$output"

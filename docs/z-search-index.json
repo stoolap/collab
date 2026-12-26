@@ -1,0 +1,34 @@
+---
+layout: null
+permalink: /assets/search-index.json
+---
+{% comment %}
+  Jekyll renders pages in name order. This name comes after every guide, so
+  `doc.content` below is HTML and not Markdown.
+  Each guide gives one entry for its introduction and one for each h2.
+{% endcomment %}[
+{%- assign comma = '' -%}
+{%- for group in site.data.documentation -%}
+  {%- for entry in group.pages -%}
+    {%- assign doc = site.pages | where: 'url', entry.path | first -%}
+    {%- assign sections = doc.content | split: '<h2 ' -%}
+    {%- for section in sections -%}
+      {%- assign heading = '' -%}
+      {%- assign id = '' -%}
+      {%- assign body = section -%}
+      {%- unless forloop.first -%}
+        {%- assign tag = section | split: '>' | first -%}
+        {%- assign id = tag | split: 'id="' | last | split: '"' | first -%}
+        {%- assign heading = section | split: '</h2>' | first | remove_first: tag | remove_first: '>' -%}
+        {%- assign body = section | split: '</h2>' | last -%}
+      {%- else -%}
+        {%- assign after_title = section | split: '</h1>' -%}
+        {%- assign body = after_title | last -%}
+      {%- endunless -%}
+      {{ comma }}
+{"page":{{ doc.title | jsonify }},"group":{{ group.group | jsonify }},"heading":{{ heading | strip_html | normalize_whitespace | replace: '&lt;', '<' | replace: '&gt;', '>' | replace: '&quot;', '"' | replace: '&amp;', '&' | jsonify }},"url":{{ entry.path | relative_url | jsonify }},"id":{{ id | jsonify }},"text":{{ body | strip_html | normalize_whitespace | replace: '&lt;', '<' | replace: '&gt;', '>' | replace: '&quot;', '"' | replace: '&amp;', '&' | jsonify }}}
+      {%- assign comma = ',' -%}
+    {%- endfor -%}
+  {%- endfor -%}
+{%- endfor %}
+]

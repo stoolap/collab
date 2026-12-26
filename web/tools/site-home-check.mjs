@@ -17,6 +17,7 @@ function* nodes(node) {
 }
 const attr = (node, name) => node.attrs?.find(a => a.name === name)?.value;
 const text = node => [...nodes(node)].filter(n => n.nodeName === "#text").map(n => n.value).join("").trim();
+const scripts = html => html.filter(node => node.tagName === "script").map(node => attr(node, "src"));
 const documents = new Map();
 
 async function site(name, prefix) {
@@ -44,9 +45,9 @@ assert(files.get("/assets/site.css").data.toString().includes(`.missing circle {
 for (const prefix of ["", "/collab"]) {
   const path = `${prefix}/404.html`;
   assert(files.get(path).data.toString().includes(files.get("/assets/logo.svg").data.toString().trim()));
-  assert(!documents.get(path).some(node => node.tagName === "script"));
+  assert.deepEqual(scripts(documents.get(path)), [`${prefix}/assets/search.js`]);
 }
-for (const path of ["/assets/site.css", "/assets/home.css"]) {
+for (const path of ["/assets/site.css", "/assets/home.css", "/assets/search.css"]) {
   const css = files.get(path).data.toString();
   for (const color of colors(css)) assert(palette.has(color), `${path}: ${color} is not in the Web palette.`);
   assert(!/@font-face\b/i.test(css), `${path}: do not load font files.`);
@@ -112,7 +113,7 @@ for (const prefix of ["", "/collab", "/static"]) {
       assert.equal(text(links[j].childNodes.find(node => node.tagName === "strong")), title, `Use the page title for ${path}.`);
       assert.equal([...nodes(links[j])].filter(node => node.tagName === "small" && attr(node, "class") !== "docs-release").length,
         group === "Reference" ? 0 : 1, "Keep the description in the same link as the title.");
-      assert(!doc.some(node => node.tagName === "script"), `Do not load scripts on ${path}.`);
+      assert.deepEqual(scripts(doc), [`${basePath}/assets/search.js`], `Load only the search on ${path}.`);
       for (const className of ["doc-groups", "mobile-nav"]) {
         const nav = [...nodes(doc.find(node => attr(node, "class") === className))];
         assert.deepEqual(nav.filter(node => attr(node, "href")?.endsWith(".html")).map(node => attr(node, "href")), docOrder.map(page => `${basePath}/${page}.html`));
@@ -248,7 +249,7 @@ try {
 
   const plain = await browser.newPage();
   await plain.goto(`${base}/static/index.html`);
-  assert.equal(await plain.locator("script, [data-session-module], [data-drawn-copy], [data-session-action], [data-approve], [data-send-back]").count(), 0);
+  assert.equal(await plain.locator("script:not([src$='/assets/search.js']), [data-session-module], [data-drawn-copy], [data-session-action], [data-approve], [data-send-back]").count(), 0);
   await plain.close();
 
   for (const [prefix, width, colorScheme] of [["", 1440, "light"], ["", 1440, "dark"], ["/collab", 390, "light"], ["/collab", 390, "dark"]]) {
@@ -450,7 +451,7 @@ try {
     assert(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth));
     if (shots) await page.screenshot({ path: join(shots, `404-${width}-${colorScheme}.png`) });
     assert(requests.slice(docs).some(r => r.path === `${prefix}/assets/site.css` && r.size > 0));
-    assert(!requests.slice(docs).some(r => r.path.endsWith(".js")));
+    assert(!requests.slice(docs).some(r => r.path.endsWith(".js") && r.path !== `${prefix}/assets/search.js`));
     assert.deepEqual(outside, []);
     await page.close();
   }
