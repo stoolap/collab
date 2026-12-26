@@ -18,6 +18,11 @@ function* nodes(node) {
 }
 const attr = (node, name) => node.attrs?.find(a => a.name === name)?.value;
 const text = node => [...nodes(node)].filter(n => n.nodeName === "#text").map(n => n.value).join("").trim();
+function* prose(node) {
+  if (["code", "pre", "script", "style", "template"].includes(node.tagName) || attr(node, "class") === "brand") return;
+  if (node.nodeName === "#text") yield node.value;
+  for (const child of node.childNodes ?? []) yield* prose(child);
+}
 const scripts = html => html.filter(node => node.tagName === "script").map(node => attr(node, "src"));
 const documents = new Map();
 
@@ -174,6 +179,14 @@ for (const [name, prefix, address] of [["root", "", "https://cllb.sh"], ["sub", 
   assert.deepEqual([...sitemap.matchAll(/<loc>(.*?)<\/loc>/g)].map(([, url]) => url),
     [`${address}/`, ...docOrder.map(page => `${address}/${page}.html`)]);
   assert.equal(await readFile(join(trial, name, "robots.txt"), "utf8"), `User-agent: *\nAllow: /\n\nSitemap: ${address}/sitemap.xml\n`);
+  for (const page of ["index", ...docOrder, "404"]) {
+    const path = `${prefix}/${page}.html`;
+    const html = documents.get(path);
+    assert.equal(text(html.find(node => attr(node, "class") === "brand")), "collab", `Wordmark in ${path}.`);
+    for (const line of prose(html.find(node => node.tagName === "body"))) {
+      assert.doesNotMatch(line, /\bcollab\b/, `Product name in ${path}: ${line.trim()}`);
+    }
+  }
 }
 assert(files.get(previewImage).data.length < 300 * 1024, "Keep the preview image under 300 KB.");
 
@@ -560,6 +573,9 @@ try {
       await page.goto(`${base}/`);
       const frame = page.frameLocator(".session iframe");
       await page.locator("[data-play]").waitFor();
+      if (shots && (width === 1440 || width === 390)) {
+        await page.locator(".site-header").screenshot({ path: join(shots, `wordmark-${width}-${colorScheme}.png`) });
+      }
       const inView = async (part, node) => {
         const box = await node.boundingBox();
         assert(box.y >= 0 && box.y + box.height <= height, `${part} fits in the first screen at ${width}×${height}.`);

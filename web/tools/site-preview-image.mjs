@@ -20,7 +20,7 @@ try {
   svg { width: 108px; height: 102px; color: var(--theme-brand); }
   h1 { margin: 0; font-size: 76px; line-height: 1.175; letter-spacing: -.022em; font-weight: 650; }
   em { display: block; font-style: normal; color: var(--theme-brand); }
-</style><p>${mark}Collab</p><h1>Your own development team. <em>You decide what merges.</em></h1></html>`);
+</style><p>${mark}collab</p><h1>Your own development team. <em>You decide what merges.</em></h1></html>`);
   await page.screenshot({ path: output });
 } finally {
   await browser.close();
