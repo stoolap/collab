@@ -200,12 +200,15 @@ impl Docker {
         if container::is_here(&engine, project, stopped)? { Ok(engine) } else { Err(Reason::OtherEngine.into()) }
     }
 
-    fn fetch(&self) -> image::Fetch {
+    fn image(&self, engine: &Engine) -> Result<image::Image, Trouble> {
         #[cfg(test)]
         if let Some((_, fetch)) = self.trial.get() {
-            return *fetch;
+            return Ok(image::Image::release(engine, *fetch));
         }
-        image::release
+        #[cfg(feature = "trial-docker-cli")]
+        return image::Image::bundled(engine);
+        #[cfg(not(feature = "trial-docker-cli"))]
+        Ok(image::Image::release(engine, image::release))
     }
 
     fn pages(&self, app: &AppHandle, project: &str, state: State) -> Vec<Webview> {
@@ -411,8 +414,9 @@ impl Run<'_> {
 
     /// The project's container of this version, new when none runs or its protection is lost.
     fn container(&mut self, restart: bool, docker: &Docker, say: &dyn Fn(Step), stopped: &dyn Fn() -> bool) -> Result<Found, Trouble> {
+        let image = docker.image(&self.engine)?;
         let found = container::find(&self.engine, &self.project, stopped)?;
-        let fits = |found: &Found| found.running && found.current && !restart && container::replaced(&self.folder, &found.parts).is_none();
+        let fits = |found: &Found| found.running && found.image == image.tag && !restart && container::replaced(&self.folder, &found.parts).is_none();
         if let Some(found) = found.filter(fits) {
             self.used = Some(false);
             say(Step::Starting);
@@ -421,7 +425,7 @@ impl Run<'_> {
         // Before anything is built or stopped.
         self.folder.check()?;
         Folder::picked(Path::new(self.folder.path()))?;
-        image::ready(&self.engine, docker.fetch(), &|line| say(Step::Building { line }), stopped)?;
+        image.ready(&self.engine, &|line| say(Step::Building { line }), stopped)?;
         say(Step::Starting);
         if self.fresh {
             container::begin(&self.engine, &self.project, &self.folder, stopped)?;
@@ -431,7 +435,7 @@ impl Run<'_> {
             self.made = Some(made);
             self.save(self.port)?;
         }
-        container::run(&self.engine, &self.project, &self.folder, self.port, stopped)?;
+        container::run(&self.engine, &self.project, &self.folder, self.port, &image.tag, stopped)?;
         self.used = Some(true);
         let made = container::find(&self.engine, &self.project, stopped)?.ok_or_else(|| Reason::Run.with("run · the container is gone"))?;
         profile::check(&self.engine, &made.id, stopped)?;

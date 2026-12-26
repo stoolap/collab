@@ -17,8 +17,15 @@ function Get-CacheSize {
 
 function Clear-Cache([string] $Reason) {
     Write-Output "cache: emptied, $Reason"
-    cmd.exe /d /c rmdir /s /q $Cache
-    if (Test-Path -LiteralPath $Cache) { throw "Could not empty $Cache." }
+    Get-ChildItem -LiteralPath $Cache -Force | Where-Object Name -ne 'for-semih' | ForEach-Object {
+        if ($_.PSIsContainer) {
+            cmd.exe /d /c rmdir /s /q $_.FullName
+            if ($LASTEXITCODE) { throw "Could not remove $($_.FullName)." }
+        } else {
+            Remove-Item -LiteralPath $_.FullName -Force
+        }
+    }
+    if ((Get-CacheSize) -gt $limit) { Write-Output "cache: kept for-semih above the $limit MB limit" }
 }
 
 $toolchain = & rustc -V

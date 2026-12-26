@@ -41,7 +41,7 @@ info) case "$*" in *SECCOMP*) cat "$D/say/profile" 2>/dev/null || echo "true $D/
 images) if [ "$2" = --quiet ]; then [ -f "$D/image/$3" ] && echo abcdef; else ls "$D/image" | sed "s|^|$(podman && echo localhost/)|"; fi; exit 0;;
 rmi) name=${2#localhost/}; say "used-$name" && fail "Error: image is in use"; rm "$D/image/$name";;
 build) for last; do :; done
-  tag=$(option --tag "$@"); ls -1A "$last" > "$D/context"; cp "$last/collab" "$D/copied"
+  tag=$(option --tag "$@"); ls -1A "$last" > "$D/context"; cp -p "$last/collab" "$D/copied"
   echo "STEP 1/3: FROM debian"; echo "STEP 2/3: RUN apt-get"
   say build-error && { cat "$D/say/build-error" >&2; say build-later && { sleep 0.2; cat "$D/say/build-later"; }; exit 100; }
   if say build-waits; then
@@ -212,7 +212,7 @@ impl Trial {
     fn runs(&self) -> Engine {
         let engine = self.engine();
         container::begin(&engine, PROJECT, &self.folder(), &never).unwrap();
-        container::run(&engine, PROJECT, &self.folder(), None, &never).unwrap();
+        container::run(&engine, PROJECT, &self.folder(), None, &image::tag(&engine), &never).unwrap();
         engine
     }
 }
@@ -300,13 +300,14 @@ fn the_image_is_built_once_from_two_files() {
     for trial in [Trial::new(), Trial::podman()] {
         let engine = trial.engine();
         let old = format!("collab-desktop:0.8.0-{}-{}", engine.user, engine.group);
+        let old_trial = format!("collab-desktop:0.9.0-trial-x86_64-ba7816bf-{}-{}", engine.user, engine.group);
         fs::create_dir_all(trial.path("state/image")).unwrap();
-        for name in [&old, "collab-desktop:0.8.0-77-77", "kite:latest"] {
+        for name in [&old, &old_trial, "collab-desktop:0.8.0-77-77", "kite:latest"] {
             fs::write(trial.path("state/image").join(name), "").unwrap();
         }
         trial.log();
         let lines = Mutex::new(Vec::new());
-        image::ready(&engine, fetch, &|line| lines.lock().unwrap().push(line), &never).unwrap();
+        image::Image::release(&engine, fetch).ready(&engine, &|line| lines.lock().unwrap().push(line), &never).unwrap();
         assert_eq!(*lines.lock().unwrap(), ["", "STEP 1/3: FROM debian", "STEP 2/3: RUN apt-get"]);
         let context = fs::read_to_string(trial.path("state/context")).unwrap();
         let mut files: Vec<_> = context.lines().collect();
@@ -322,8 +323,48 @@ fn the_image_is_built_once_from_two_files() {
         left.sort();
         assert_eq!(trial.has("image"), left);
 
-        image::ready(&engine, |_, _, _| panic!("no binary is needed"), &|_| panic!("nothing is built"), &never).unwrap();
+        image::Image::release(&engine, |_, _, _| panic!("no binary is needed")).ready(&engine, &|_| panic!("nothing is built"), &never).unwrap();
         assert_eq!(changes(&trial.log()), Vec::<String>::new());
+    }
+}
+
+#[cfg(feature = "trial-docker-cli")]
+#[test]
+fn a_trial_image_uses_the_packaged_cli_for_the_engine_and_names_its_bytes() {
+    let trial = Trial::new();
+    let resources = trial.path("Resources");
+    let binaries = resources.join("docker-cli");
+    fs::create_dir_all(&binaries).unwrap();
+    let resources = resources.canonicalize().unwrap();
+    for (arch, hash) in [("x86_64", "ba7816bf"), ("aarch64", "cb8379ac")] {
+        trial.says("info", &format!(r#"linux {arch} ["name=seccomp,profile=builtin","name=cgroupns"]"#));
+        let engine = trial.engine();
+        let missing = image::Image::trial(&engine, &resources).err().unwrap();
+        assert_eq!(missing, Reason::Build.with(format!("This trial package has no readable Linux collab for {arch}.")));
+        assert!(changes(&trial.log()).is_empty());
+
+        let cli = binaries.join(format!("collab-{arch}"));
+        let payload = if arch == "x86_64" { b"abc" } else { b"def" };
+        let outside = trial.path("outside");
+        fs::write(&outside, payload).unwrap();
+        std::os::unix::fs::symlink(outside, &cli).unwrap();
+        assert_eq!(image::Image::trial(&engine, &resources).err(), Some(missing));
+        fs::remove_file(&cli).unwrap();
+        fs::write(&cli, payload).unwrap();
+        let image = image::Image::trial(&engine, &resources).unwrap();
+        assert!(image.tag.ends_with(&format!("-trial-{arch}-{hash}-{}-{}", engine.user, engine.group)));
+        assert_ne!(image.tag, image::tag(&engine));
+        fs::write(&cli, b"new").unwrap();
+        assert_ne!(image.tag, image::Image::trial(&engine, &resources).unwrap().tag);
+        let lines = Mutex::new(Vec::new());
+        fs::create_dir_all(trial.path("state/image")).unwrap();
+        fs::write(trial.path("state/image").join(image::tag(&engine)), "").unwrap();
+        image.ready(&engine, &|line| lines.lock().unwrap().push(line), &never).unwrap();
+        assert_eq!(lines.lock().unwrap()[0], format!("Trial build with local collab ({hash})."));
+        assert_eq!(fs::read(trial.path("state/copied")).unwrap(), payload);
+        assert_eq!(fs::metadata(trial.path("state/copied")).unwrap().permissions().mode() & 0o777, 0o755);
+        assert_eq!(trial.has("image"), [image.tag]);
+        trial.log();
     }
 }
 
@@ -333,19 +374,23 @@ fn a_failed_build_says_where_and_why() {
     let engine = trial.engine();
     trial.log();
     let failed: image::Fetch = |_, _, _| Err("the signature of SHA256SUMS is wrong".into());
-    assert_eq!(image::ready(&engine, failed, &|_| (), &never), Err(Reason::Build.with("collab · the signature of SHA256SUMS is wrong")));
+    assert_eq!(
+        image::Image::release(&engine, failed).ready(&engine, &|_| (), &never),
+        Err(Reason::Build.with("collab · the signature of SHA256SUMS is wrong"))
+    );
     assert_eq!(changes(&trial.log()), Vec::<String>::new(), "a build started without a checked binary");
+    let image = image::Image::release(&engine, fetch);
     trial.says("build-error", "curl: (6) Could not resolve host\n");
-    assert_eq!(image::ready(&engine, fetch, &|_| (), &never), Err(Reason::Build.with("build · exit 100 · curl: (6) Could not resolve host")));
+    assert_eq!(image.ready(&engine, &|_| (), &never), Err(Reason::Build.with("build · exit 100 · curl: (6) Could not resolve host")));
     trial.says("build-error", "Get:4 libgpg-error0\nError: building at STEP 2\nlater\n");
-    assert_eq!(image::ready(&engine, fetch, &|_| (), &never), Err(Reason::Build.with("build · exit 100 · Error: building at STEP 2")));
+    assert_eq!(image.ready(&engine, &|_| (), &never), Err(Reason::Build.with("build · exit 100 · Error: building at STEP 2")));
 
     // No line names an error: the last one of stderr, also when stdout is read after it.
     trial.says("build-later", "STEP 3/3: COPY collab\n");
     trial.says("build-error", "Get:4 libgpg-error0\ncurl: (6) Could not resolve host\n");
-    assert_eq!(image::ready(&engine, fetch, &|_| (), &never), Err(Reason::Build.with("build · exit 100 · curl: (6) Could not resolve host")));
+    assert_eq!(image.ready(&engine, &|_| (), &never), Err(Reason::Build.with("build · exit 100 · curl: (6) Could not resolve host")));
     trial.says("build-error", "");
-    assert_eq!(image::ready(&engine, fetch, &|_| (), &never), Err(Reason::Build.with("build · exit 100 · STEP 3/3: COPY collab")));
+    assert_eq!(image.ready(&engine, &|_| (), &never), Err(Reason::Build.with("build · exit 100 · STEP 3/3: COPY collab")));
 }
 
 #[test]
@@ -367,7 +412,7 @@ fn a_cancel_ends_the_build() {
                 }
                 stop.store(true, Ordering::Release);
             });
-            image::ready(&engine, fetch, &|_| (), &|| stop.load(Ordering::Acquire))
+            image::Image::release(&engine, fetch).ready(&engine, &|_| (), &|| stop.load(Ordering::Acquire))
         });
         assert_eq!(built, Err(Reason::Cancelled.into()));
         assert_eq!(!mark.exists(), cleans);
@@ -382,7 +427,7 @@ fn a_container_starts_with_its_network_and_leaves_both_at_its_stop() {
     let (folder, name) = (trial.folder(), trial.folder().docker_name());
     assert_eq!(changes(&trial.log()), ["volume create", "network create", "run --detach"]);
     let found = container::find(&engine, PROJECT, &never).unwrap().unwrap();
-    assert!(found.running && found.current && found.id == name);
+    assert!(found.running && found.image == image::tag(&engine) && found.id == name);
     assert_eq!(container::port(&engine, &found.id, &never), Ok(45678));
     assert_eq!(container::states(&engine, &never).unwrap(), [(PROJECT.to_owned(), true)].into());
     assert_eq!(container::kept(&engine, &folder, &never), Ok(Some(PROJECT.into())));
@@ -412,7 +457,7 @@ fn no_container_gets_a_volume_that_is_not_the_projects() {
         fs::write(trial.path("state/volume").join(&name), label).unwrap();
         trial.log();
         assert_eq!(container::begin(&engine, PROJECT, &folder, &never), Err(refused.clone()));
-        assert_eq!(container::run(&engine, PROJECT, &folder, None, &never), Err(refused.clone()));
+        assert_eq!(container::run(&engine, PROJECT, &folder, None, &image::tag(&engine), &never), Err(refused.clone()));
         let kept = if label == other { Ok(Some("f".repeat(32))) } else { Err(refused.clone()) };
         assert_eq!(container::kept(&engine, &folder, &never), kept);
         container::delete_volume(&engine, PROJECT, &never).unwrap();
@@ -446,7 +491,7 @@ fn no_container_starts_without_a_profile_that_closes_namespaces() {
         (&format!("true {}", other.display()), "allows calls that it does not name"),
     ] {
         trial.says("profile", answer);
-        let refused = container::run(&engine, PROJECT, &trial.folder(), None, &never).unwrap_err();
+        let refused = container::run(&engine, PROJECT, &trial.folder(), None, &image::tag(&engine), &never).unwrap_err();
         assert!(refused.reason == Reason::Unprotected && refused.detail.contains(detail), "{refused:?}");
         assert_eq!((changes(&trial.log()), trial.has("container").len()), (Vec::<String>::new(), 1), "the old container was touched");
     }
@@ -490,12 +535,12 @@ fn a_failed_start_leaves_no_container_and_no_network() {
     let (engine, folder) = (trial.engine(), trial.folder());
     container::begin(&engine, PROJECT, &folder, &never).unwrap();
     trial.says("fail-network-create", "Error: no address is free\n");
-    let refused = container::run(&engine, PROJECT, &folder, None, &never);
+    let refused = container::run(&engine, PROJECT, &folder, None, &image::tag(&engine), &never);
     assert_eq!(refused, Err(Reason::Run.with("network · exit 125 · Error: no address is free")));
     assert!(!trial.log().iter().any(|line| line.starts_with("run")));
     trial.quiet("fail-network-create");
     trial.says("fail-run", "Error: no space left\n");
-    assert_eq!(container::run(&engine, PROJECT, &folder, None, &never), Err(Reason::Run.with("run · exit 125 · Error: no space left")));
+    assert_eq!(container::run(&engine, PROJECT, &folder, None, &image::tag(&engine), &never), Err(Reason::Run.with("run · exit 125 · Error: no space left")));
     assert_eq!((trial.has("container").len(), trial.has("network").len()), (0, 0));
 }
 
@@ -512,14 +557,14 @@ fn a_saved_port_that_another_program_has_gives_way() {
             log.iter().filter(|line| line.starts_with("run")).map(|line| line.split_once("--publish ").unwrap().1.split(' ').next().unwrap().to_owned());
         ports.collect::<Vec<_>>()
     };
-    container::run(&engine, PROJECT, &folder, Some(port), &never).unwrap();
+    container::run(&engine, PROJECT, &folder, Some(port), &image::tag(&engine), &never).unwrap();
     assert_eq!(published(&trial), ["127.0.0.1::18377"]);
     drop(taken);
-    container::run(&engine, PROJECT, &folder, Some(port), &never).unwrap();
+    container::run(&engine, PROJECT, &folder, Some(port), &image::tag(&engine), &never).unwrap();
     assert_eq!(published(&trial), [format!("127.0.0.1:{port}:18377")]);
     // The engine can still refuse it.
     trial.says("port-taken", "");
-    container::run(&engine, PROJECT, &folder, Some(port), &never).unwrap();
+    container::run(&engine, PROJECT, &folder, Some(port), &image::tag(&engine), &never).unwrap();
     assert_eq!(published(&trial), [format!("127.0.0.1:{port}:18377"), "127.0.0.1::18377".into()]);
     assert_eq!((trial.has("container").len(), trial.has("network").len()), (1, 1));
 }

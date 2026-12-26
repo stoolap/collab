@@ -25,8 +25,8 @@ pub(super) struct Found {
     pub(super) running: bool,
     /// How it ended.
     pub(super) exit: i32,
-    /// Its image is the one of this version.
-    pub(super) current: bool,
+    /// The image's tag, without an engine's local prefix.
+    pub(super) image: String,
     pub(super) parts: Vec<Part>,
 }
 
@@ -98,11 +98,11 @@ pub(super) fn find(engine: &Engine, project: &str, stopped: Stopped) -> Result<O
     // A paused one holds its port and its work too.
     let running = matches!(status, "running" | "paused" | "restarting");
     let parts = words.next().and_then(|parts| serde_json::from_str(parts).ok()).unwrap_or_default();
-    Ok(Some(Found { id: id.to_owned(), running, exit, current: image::plain_tag(name) == image::tag(engine), parts }))
+    Ok(Some(Found { id: id.to_owned(), running, exit, image: image::plain_tag(name).to_owned(), parts }))
 }
 
 /// The arguments of `run`. Tests hold them to the sandbox's rules.
-fn arguments(engine: &Engine, project: &str, folder: &Folder, (mounts, parts): (&[Mount], &str), profile: &str, port: Option<u16>) -> Vec<String> {
+fn arguments(engine: &Engine, project: &str, folder: &Folder, (mounts, parts): (&[Mount], &str), profile: &str, port: Option<u16>, tag: &str) -> Vec<String> {
     let name = folder.docker_name();
     let mut args: Vec<String> = ["run", "--detach", "--init", "--cap-drop", "ALL", "--security-opt", "no-new-privileges"].map(String::from).into();
     let mut add = |option: &str, value: String| args.extend([option.to_owned(), value]);
@@ -124,14 +124,14 @@ fn arguments(engine: &Engine, project: &str, folder: &Folder, (mounts, parts): (
     add("--workdir", folder.target());
     // Only this computer reaches it. Without a port of its own the engine picks one.
     add("--publish", format!("127.0.0.1:{}:{PORT}", port.map(|port| port.to_string()).unwrap_or_default()));
-    args.push(image::tag(engine));
+    args.push(tag.to_owned());
     args
 }
 
 /// Starts a new container for the folder, in the place of an old one, on
 /// `port` when it is free. The group of an old one that still runs stops by
 /// itself. A failure leaves neither a container nor a network.
-pub(super) fn run(engine: &Engine, project: &str, folder: &Folder, port: Option<u16>, stopped: Stopped) -> Result<(), Trouble> {
+pub(super) fn run(engine: &Engine, project: &str, folder: &Folder, port: Option<u16>, tag: &str, stopped: Stopped) -> Result<(), Trouble> {
     let profile = Profile::of(engine, stopped)?;
     owned(engine, project, folder, stopped)?;
     stop(engine, project, stopped)?;
@@ -142,7 +142,7 @@ pub(super) fn run(engine: &Engine, project: &str, folder: &Folder, port: Option<
     let port = port.filter(|&port| TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok());
     let start = |port: Option<u16>| {
         engine.ask(Reason::Run, &["network", "create", "--label", &label, &name], stopped)?;
-        engine.ask(Reason::Run, &arguments(engine, project, folder, (&mounts, &parts), &profile.option, port), stopped)
+        engine.ask(Reason::Run, &arguments(engine, project, folder, (&mounts, &parts), &profile.option, port, tag), stopped)
     };
     let mut result = start(port);
     if result.as_ref().is_err_and(|trouble| trouble.reason != Reason::Cancelled) && port.is_some() {
@@ -233,7 +233,8 @@ mod tests {
         let config = "type=bind,source=/home/robin/My Kite:1/.git/config,target=/work/My Kite:1/.git/config,readonly";
         for (podman, user, port) in [(true, "1000", None), (false, "1000", Some(40001)), (false, "0", None)] {
             let engine = engine(podman, user);
-            let args = arguments(&engine, &project, &folder, (&mounts, "[]"), "seccomp=x", port);
+            let tag = image::tag(&engine);
+            let args = arguments(&engine, &project, &folder, (&mounts, "[]"), "seccomp=x", port, &tag);
             assert_eq!(args[0], "run");
             assert_eq!(after(&args, "--cap-drop"), ["ALL"]);
             assert_eq!(after(&args, "--security-opt"), ["no-new-privileges", "seccomp=x"]);
@@ -265,7 +266,7 @@ mod tests {
                 assert!(known.contains(&option.as_str()), "{option} is not in the sandbox's rules");
             }
             // The image is the last word: the container runs its own command.
-            assert_eq!(args.last(), Some(&image::tag(&engine)));
+            assert_eq!(args.last(), Some(&tag));
         }
     }
 

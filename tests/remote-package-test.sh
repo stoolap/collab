@@ -34,6 +34,12 @@ chmod +x "$bin/tauri"
 echo 'fake npm install'
 EOF
 printf '#!/bin/sh\n' >"$tmp/bin/codesign"
+cat >"$tmp/bin/cargo" <<'EOF'
+#!/bin/sh
+set -eu
+[ "$*" = "build --locked --release --bin collab-desktop --features packaged,trial-docker-cli --target-dir $PWD/target/macos" ]
+printf 'trial desktop\n' >target/macos/release/collab-desktop
+EOF
 chmod +x "$tmp/bin/"*
 export PATH="$tmp/bin:$PATH"
 
@@ -52,7 +58,7 @@ if [ ! -e target/own ] || [ ../source -nt target/own ]; then
 fi
 ! grep -q fail ../source || exit 1
 ! grep -q hang ../source || sleep 300
-mkdir -p "$app"
+mkdir -p "$app/Contents/MacOS"
 cp target/own "$app/own"
 EOF
 cd "$tmp/repo"
@@ -75,7 +81,8 @@ trial=$tmp/home/collab-package-trial
 status=0
 run() {
     status=0
-    sh "$root/tests/remote-package.sh" mac "$1" "$tmp/out" >"$tmp/stdout" 2>&1 || status=$?
+    sha=$1; shift
+    sh "$root/tests/remote-package.sh" mac "$sha" "$tmp/out" "$@" >"$tmp/stdout" 2>&1 || status=$?
 }
 fail() {
     echo "FAIL: $1 (exit $status)" >&2
@@ -100,19 +107,36 @@ sleep 1
 run HEAD~3
 built old 'an older commit after a newer one' 0
 
+printf '\177ELF\002\001\000\000\000\000\000\000\000\000\000\000\003\000\267\000' >"$tmp/arm-cli"
+FAKE_BUSY=1 run HEAD~2 --linux-cli x86_64 "$tmp/arm-cli"
+[ "$status" = 2 ] || fail 'the wrong architecture'
+has 'not a .* ELF for x86_64' 'the wrong architecture was rejected before SSH'
+FAKE_BUSY=1 run HEAD~2 --linux-cli aarch64 "$tmp/bin/cargo"
+[ "$status" = 2 ] || fail 'a script is not an ELF'
+has 'not a .* ELF for aarch64' 'the script was rejected before SSH'
+run HEAD~2 --linux-cli aarch64 "$tmp/arm-cli"
+built new 'the trial package' 0
+tar -xzOf "$tmp/out/Collab.app.tgz" Collab.app/Contents/Resources/docker-cli/collab-aarch64 | cmp - "$tmp/arm-cli" || fail 'the package has another Linux CLI'
+[ "$(tar -xzOf "$tmp/out/Collab.app.tgz" Collab.app/Contents/MacOS/collab-desktop)" = 'trial desktop' ] || fail 'the app was not rebuilt with the trial feature'
+
 run HEAD~1
 [ "$status" = 1 ] || fail 'a build that fails'
 [ ! -e "$trial" ] || fail 'the trial folder of a failed build'
 [ ! -e "$tmp/out/Collab.app.tgz" ] || fail 'the last package after a failed build'
 [ -e "$cache/target/dep" ] || fail 'a failed build lost the cache'
 
+mkdir "$cache/for-semih"
+printf 'old package\n' >"$cache/for-semih/Collab.app.tgz"
+touch "$cache/.old-toolchain"
 FAKE_RUSTC='rustc 2' run HEAD~2
 built new 'another rustc' 1
 has '^cache: emptied, rustc changed$' 'the reason'
+[ "$(cat "$cache/for-semih/Collab.app.tgz")" = 'old package' ] || fail 'the rustc reset lost the old package'
+[ ! -e "$cache/.old-toolchain" ] || fail 'the rustc reset left an old entry'
 FAKE_RUSTC='rustc 2'
 export FAKE_RUSTC
-truncate -s 0 "$cache/large"
-dd if=/dev/zero of="$cache/large" bs=1M count=3 status=none
+touch "$cache/.old-size"
+dd if=/dev/zero of="$cache/for-semih/large" bs=1M count=3 status=none
 mkdir "$tmp/tests"
 cp "$root/tests/remote-package.sh" "$root/tests/remote-package-run.ps1" "$tmp/tests/"
 sed 's/^limit_mb=.*/limit_mb=2/' "$root/tests/remote-package-run.sh" >"$tmp/tests/remote-package-run.sh"
@@ -120,6 +144,9 @@ status=0
 sh "$tmp/tests/remote-package.sh" mac HEAD~2 "$tmp/out" >"$tmp/stdout" 2>&1 || status=$?
 built new 'a cache over its limit' 1
 has '^cache: emptied, .* over the limit' 'the limit'
+has '^cache: kept for-semih above the 2 MB limit$' 'the kept package size'
+[ "$(cat "$cache/for-semih/Collab.app.tgz")" = 'old package' ] || fail 'the size reset lost the old package'
+[ ! -e "$cache/.old-size" ] || fail 'the size reset left an old entry'
 
 FAKE_BUSY=1 run HEAD~2
 [ "$status" = 2 ] || fail 'a machine that builds'
@@ -164,7 +191,10 @@ wait "$pid" || status=$?
 [ -e "$cache/target/dep" ] || fail 'an interrupted run lost the cache'
 
 # A release, a signed build and the remote check start clean.
-cd "$root"
-! grep -rlE 'collab-package-cache|remote-package' .github/workflows desktop/*.sh desktop/*.ps1 tests/remote-check* ||
-    fail 'a clean build names the kept cache'
+if git -C "$root" grep -n -E 'collab-package-cache|remote-package|trial-docker-cli' -- \
+    .github/workflows desktop/package 'desktop/*.sh' 'desktop/*.ps1' 'tests/remote-check*'; then
+    fail 'a clean build uses trial packaging'
+else
+    [ "$?" = 1 ] || fail 'the release packaging check did not run'
+fi
 echo 'remote-package: all cases pass'

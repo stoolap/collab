@@ -4,6 +4,8 @@
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read};
 use std::os::unix::fs::DirBuilderExt;
+#[cfg(feature = "trial-docker-cli")]
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
@@ -25,13 +27,16 @@ const LINE_CHARS: usize = 200;
 const CLEAN_UP: Duration = Duration::from_secs(30);
 
 /// Puts the Linux collab of this version for an architecture into a folder.
+#[cfg(any(test, not(feature = "trial-docker-cli")))]
 pub(super) type Fetch = fn(&str, &Path, &dyn Fn() -> bool) -> Result<PathBuf, String>;
 
+#[cfg(not(feature = "trial-docker-cli"))]
 pub(super) fn release(arch: &str, folder: &Path, stopped: &dyn Fn() -> bool) -> Result<PathBuf, String> {
     update::linux_binary(update::current(), arch, folder, stopped)
 }
 
 /// Another user of the same engine has another image: the ids in it are this user's.
+#[cfg(any(test, not(feature = "trial-docker-cli")))]
 pub(super) fn tag(engine: &Engine) -> String {
     format!("{NAME}:{}{}", update::shown(update::current()), user_part(engine))
 }
@@ -45,24 +50,81 @@ pub(super) fn plain_tag(image: &str) -> &str {
     image.strip_prefix("localhost/").unwrap_or(image)
 }
 
-/// Builds the image when the engine has none of this version. `line` gets what the build says.
-pub(super) fn ready(engine: &Engine, fetch: Fetch, line: &dyn Fn(String), stopped: &dyn Fn() -> bool) -> Result<(), Trouble> {
-    let tag = tag(engine);
-    if !engine.ask(Reason::Build, &["images", "--quiet", &tag], stopped)?.is_empty() {
-        return Ok(());
+pub(super) struct Image {
+    pub(super) tag: String,
+    binary: Binary,
+}
+
+enum Binary {
+    #[cfg(any(test, not(feature = "trial-docker-cli")))]
+    Release(Fetch),
+    #[cfg(feature = "trial-docker-cli")]
+    Trial { bytes: Vec<u8>, hash: String },
+}
+
+impl Image {
+    #[cfg(any(test, not(feature = "trial-docker-cli")))]
+    pub(super) fn release(engine: &Engine, fetch: Fetch) -> Self {
+        Self { tag: tag(engine), binary: Binary::Release(fetch) }
     }
-    line(String::new());
-    let failed = |error: io::Error| Reason::Build.with(error.to_string());
-    let folder = Context::new().map_err(failed)?;
-    fs::write(folder.0.join("Dockerfile"), DOCKERFILE).map_err(failed)?;
-    let fetched = fetch(engine.arch, &folder.0, stopped);
-    if stopped() {
-        return Err(Reason::Cancelled.into());
+
+    #[cfg(feature = "trial-docker-cli")]
+    pub(super) fn bundled(engine: &Engine) -> Result<Self, Trouble> {
+        let exe = std::env::current_exe().and_then(fs::canonicalize).map_err(|error| Reason::Build.with(error.to_string()))?;
+        let bin = exe.parent().ok_or(Reason::Build)?;
+        #[cfg(target_os = "macos")]
+        let resources = bin.parent().ok_or(Reason::Build)?.join("Resources");
+        #[cfg(not(target_os = "macos"))]
+        let resources = bin.join("resources");
+        Self::trial(engine, &resources)
     }
-    fetched.map_err(|error| Reason::Build.with(format!("collab · {}", plain(&error, LINE_CHARS))))?;
-    build(engine, &tag, &folder.0, line, stopped)?;
-    remove_older(engine, &tag, stopped);
-    Ok(())
+
+    #[cfg(feature = "trial-docker-cli")]
+    pub(super) fn trial(engine: &Engine, resources: &Path) -> Result<Self, Trouble> {
+        use sha2::{Digest, Sha256};
+        let arch = engine.arch;
+        let path = resources.join("docker-cli").join(format!("collab-{arch}"));
+        let unavailable = || Reason::Build.with(format!("This trial package has no readable Linux collab for {arch}."));
+        if !path.canonicalize().is_ok_and(|actual| actual == path) || !path.is_file() {
+            return Err(unavailable());
+        }
+        let bytes = fs::read(path).map_err(|_| unavailable())?;
+        let hash = format!("{:x}", Sha256::digest(&bytes))[..8].to_owned();
+        let tag = format!("{NAME}:{}-trial-{arch}-{hash}{}", update::shown(update::current()), user_part(engine));
+        Ok(Self { tag, binary: Binary::Trial { bytes, hash } })
+    }
+
+    /// Builds the image when the engine has none of this version. `line` gets what the build says.
+    pub(super) fn ready(&self, engine: &Engine, line: &dyn Fn(String), stopped: &dyn Fn() -> bool) -> Result<(), Trouble> {
+        if !engine.ask(Reason::Build, &["images", "--quiet", &self.tag], stopped)?.is_empty() {
+            return Ok(());
+        }
+        line(match &self.binary {
+            #[cfg(any(test, not(feature = "trial-docker-cli")))]
+            Binary::Release(_) => String::new(),
+            #[cfg(feature = "trial-docker-cli")]
+            Binary::Trial { hash, .. } => format!("Trial build with local collab ({hash})."),
+        });
+        let failed = |error: io::Error| Reason::Build.with(error.to_string());
+        let folder = Context::new().map_err(failed)?;
+        fs::write(folder.0.join("Dockerfile"), DOCKERFILE).map_err(failed)?;
+        let fetched = match &self.binary {
+            #[cfg(any(test, not(feature = "trial-docker-cli")))]
+            Binary::Release(fetch) => fetch(engine.arch, &folder.0, stopped).map(|_| ()),
+            #[cfg(feature = "trial-docker-cli")]
+            Binary::Trial { bytes, .. } => {
+                let cli = folder.0.join("collab");
+                fs::write(&cli, bytes).and_then(|()| fs::set_permissions(cli, fs::Permissions::from_mode(0o755))).map_err(|error| error.to_string())
+            }
+        };
+        if stopped() {
+            return Err(Reason::Cancelled.into());
+        }
+        fetched.map_err(|error| Reason::Build.with(format!("collab · {}", plain(&error, LINE_CHARS))))?;
+        build(engine, &self.tag, &folder.0, line, stopped)?;
+        remove_older(engine, &self.tag, stopped);
+        Ok(())
+    }
 }
 
 /// The build's folder: the engine gets no other file.

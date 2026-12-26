@@ -8,9 +8,22 @@ set -eu
 trial=$HOME/collab-package-trial
 cache=$HOME/collab-package-cache
 limit_mb=8000
+arch=${1:-}
+feature=${2:-}
 export PATH="$cache/bundler/node_modules/.bin:/opt/homebrew/bin:$HOME/.cargo/bin:$PATH"
 
 cache_mb() { du -sm "$cache" | cut -f1; }
+
+clear_cache() (
+    echo "cache: emptied, $1"
+    shopt -s dotglob nullglob
+    for entry in "$cache"/*; do
+        [ "${entry##*/}" = for-semih ] || rm -rf -- "$entry"
+    done
+    if [ "$(cache_mb)" -gt "$limit_mb" ]; then
+        echo "cache: kept for-semih above the $limit_mb MB limit"
+    fi
+)
 
 build() {
     cd "$trial/src"
@@ -18,11 +31,9 @@ build() {
     if [ -d "$cache" ]; then
         size=$(cache_mb)
         if [ "$(cat "$cache/rustc" 2>/dev/null)" != "$toolchain" ]; then
-            echo 'cache: emptied, rustc changed'
-            rm -rf -- "${cache:?}"
+            clear_cache 'rustc changed'
         elif [ "$size" -gt "$limit_mb" ]; then
-            echo "cache: emptied, $size MB is over the limit of $limit_mb MB"
-            rm -rf -- "${cache:?}"
+            clear_cache "$size MB is over the limit of $limit_mb MB"
         fi
     fi
     mkdir -p "$cache/target"
@@ -35,6 +46,17 @@ build() {
         npm install --prefix "$cache/bundler" --no-audit --no-fund --save-exact "@tauri-apps/cli@$tauri"
     sh desktop/package/package-macos.sh
     app=desktop/target/macos/release/bundle/macos
+    if [ -n "$feature" ]; then
+        case $arch in x86_64|aarch64) ;; *) exit 2 ;; esac
+        # Only the trial builder takes this path. Keep the release packaging script unchanged.
+        target="$PWD/desktop/target/macos"
+        (cd desktop && cargo build --locked --release --bin collab-desktop --features "packaged,$feature" --target-dir "$target")
+        contents="$app/Collab.app/Contents"
+        install -m 755 "$target/release/collab-desktop" "$contents/MacOS/collab-desktop"
+        mkdir -p "$contents/Resources/docker-cli"
+        install -m 644 "$trial/linux-cli-$arch" "$contents/Resources/docker-cli/collab-$arch"
+        codesign --force --sign - "$app/Collab.app"
+    fi
     codesign --verify --deep --strict "$app/Collab.app"
     mkdir "$trial/package"
     tar -czf "$trial/package/Collab.app.tgz" -C "$app" Collab.app

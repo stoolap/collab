@@ -1,7 +1,7 @@
 #!/bin/sh
 # Build a trial desktop package of a commit on a Mac or Windows machine over SSH.
 #
-#   collab lock mac -- sh tests/remote-package.sh mac COMMIT OUT_DIR
+#   collab lock mac -- sh tests/remote-package.sh mac COMMIT OUT_DIR [--linux-cli ARCH FILE]
 #   collab lock win -- sh tests/remote-package.sh win COMMIT OUT_DIR
 #
 # OUT_DIR gets Collab.app.tgz (ad hoc signature) or Collab-setup.exe (unsigned
@@ -10,7 +10,8 @@
 #
 # The machine keeps one folder, ~/collab-package-cache: the cargo target and
 # registry, npm's downloads and the Tauri CLI. Crates that did not change are
-# not compiled again. The source goes to ~/collab-package-trial, always the
+# not compiled again. Cache resets leave its for-semih/ packages alone.
+# The source goes to ~/collab-package-trial, always the
 # same path, so cargo replaces the last build of collab and does not add one.
 # That folder is removed at the end, also when the build fails.
 #
@@ -18,10 +19,10 @@
 set -eu
 
 usage() {
-    echo 'usage: sh tests/remote-package.sh mac|win COMMIT OUT_DIR' >&2
+    echo 'usage: sh tests/remote-package.sh mac|win COMMIT OUT_DIR [--linux-cli ARCH FILE (Mac only)]' >&2
     exit 2
 }
-[ $# -eq 3 ] || usage
+[ $# -ge 3 ] || usage
 host=$1
 case $host in
 mac) package=Collab.app.tgz ;;
@@ -32,6 +33,26 @@ here=$(cd "$(dirname "$0")" && pwd)
 sha=$(git rev-parse --verify "$2^{commit}")
 out=$3
 trial=collab-package-trial
+linux_arch=
+case $# in
+3) ;;
+6)
+    [ "$host" = mac ] && [ "$4" = --linux-cli ] || usage
+    linux_arch=$5 linux_cli=$6
+    case $linux_arch in x86_64|aarch64) ;; *) usage ;; esac
+    if [ ! -f "$linux_cli" ] || [ ! -r "$linux_cli" ]; then
+        echo "Cannot read the Linux collab for $linux_arch." >&2
+        exit 2
+    fi
+    header=$(od -An -v -N 20 -tx1 <"$linux_cli" | tr -d '[:space:]')
+    if [ "${#header}" -ne 40 ]; then header=; fi
+    case $linux_arch:$header in
+        x86_64:7f454c460201*3e00|aarch64:7f454c460201*b700) ;;
+        *) echo "The Linux collab is not a 64-bit little-endian ELF for $linux_arch." >&2; exit 2 ;;
+    esac
+    ;;
+*) usage ;;
+esac
 mkdir -p "$out"
 rm -f "$out/$package" "$out/build.log"
 
@@ -115,13 +136,20 @@ claimed=true
 # -m gives each file the time of this copy. An archive carries the commit's
 # time, and cargo would take an older commit for already built.
 ssh_to "tar -xzmf - -C $trial" <"$out/source.tgz"
+if [ -n "$linux_arch" ]; then
+    ssh_to "cat > '$trial/linux-cli-$linux_arch'" <"$linux_cli"
+fi
 
 echo "building $sha on $host"
 start=$(date +%s)
 if [ "$host" = win ]; then
     ssh_to "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $trial\\remote-package-run.ps1"
 else
-    ssh_to "bash $trial/remote-package-run.sh"
+    if [ -n "$linux_arch" ]; then
+        ssh_to "bash $trial/remote-package-run.sh '$linux_arch' trial-docker-cli"
+    else
+        ssh_to "bash $trial/remote-package-run.sh"
+    fi
 fi </dev/null 2>&1 | sed -u 's/\r$//' | tee "$out/build.log"
 if [ "$(tail -n 1 "$out/build.log")" != 'package ready' ]; then
     echo "The build failed. Its log is $out/build.log." >&2
