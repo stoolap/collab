@@ -1,6 +1,16 @@
 #!/bin/sh
 # Build both Pages paths and the fallback. Check links, the sample and Chromium.
+# With an output directory, export the checked root build to that new directory.
 set -eu
+if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && [ -z "$1" ]; }; then
+    echo 'Usage: tests/site-check.sh [new-output-directory]' >&2
+    exit 2
+fi
+output=${1:-}
+case "$output" in
+    ''|/*) ;;
+    *) output=$PWD/$output ;;
+esac
 cd "$(dirname "$0")/.."
 repo=$PWD
 trial=$(mktemp -d /tmp/collab-site.XXXXXXXX)
@@ -15,6 +25,9 @@ bundle exec jekyll build --disable-disk-cache -s "$trial/source" -d "$trial/stat
 (
     cd web
     . ./deps.sh
+    if [ "${COLLAB_SITE_INSTALL_CHROMIUM:-}" = 1 ]; then
+        node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
+    fi
     node node_modules/vite/bin/vite.js build --config vite.site.config.ts --outDir "$trial/replay"
     node tools/site-replay-check.mjs "$trial/replay"
     node tools/stage-site.mjs "$trial/replay" "$trial/source"
@@ -22,3 +35,7 @@ bundle exec jekyll build --disable-disk-cache -s "$trial/source" -d "$trial/stat
     bundle exec jekyll build --disable-disk-cache -s "$trial/source" -d "$trial/sub" --baseurl /collab
     node tools/site-home-check.mjs "$repo" "$trial" "${COLLAB_SITE_SHOTS:-}"
 )
+if [ -n "$output" ]; then
+    mkdir -- "$output"
+    cp -R "$trial/root/." "$output/"
+fi
