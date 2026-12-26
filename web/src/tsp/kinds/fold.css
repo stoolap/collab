@@ -216,7 +216,8 @@ button.cb-work-line:hover .cb-fold-label { color: var(--t1); }
 }
 .cb-work-run .cb-step-head[data-trail] > .cb-step-name { padding-block-start: var(--cb-run-row-padding); }
 .cb-step-tool[data-tk="path"] .cb-step-head > .cb-work-line { flex: 0 1 auto; }
-.cb-step-tool .cb-step-head > .cb-tool-title { flex: none; max-inline-size: 45%; }
+/* The name keeps up to 45% beside a long detail, and takes free room before the spacer and the detail do. */
+.cb-step-tool .cb-step-head > .cb-tool-title { flex: 1000 0 45%; min-inline-size: 0; max-inline-size: max-content; }
 .cb-step-tool .cb-step-head > .cb-tool-target { min-inline-size: 0; }
 .cb-step-tool .cb-step-head > .cb-tool-target.command { flex: 1 1 8ch; }
 .cb-step-tool .cb-step-head > .cb-tool-target.path { min-inline-size: 4ch; flex: 0 1 auto; }
@@ -231,7 +232,9 @@ button.cb-work-line:hover .cb-fold-label { color: var(--t1); }
   .cb-step-head > .cb-step-name { position: static; flex: none; inline-size: auto; max-inline-size: 100%; white-space: normal; overflow-wrap: anywhere; }
   .cb-step-tool .cb-step-head[data-lead] > .cb-work-line:not(:has(+ .cb-tool-target.path)) { min-inline-size: min(12ch, 100%); }
 }
-.cb-work-step:not(.cb-step-tool) > .cb-tool-head > .cb-tool-sp { display: none; }
+.cb-work-step:not(.cb-step-tool) > .cb-tool-head > .cb-tool-sp,
+/* This line takes the free room itself. A spacer would take half of it. */
+.cb-work-step.cb-step-tool:not([data-tk="path"]) > .cb-step-head > .cb-work-line ~ .cb-tool-sp { display: none; }
 .cb-work-step > .cb-tool-head > :is(.cb-tool-exit, .cb-tool-time, .cb-tool-approved) { flex: none; white-space: nowrap; }
 .cb-work-step > .cb-tool-body:empty { display: none; }
 .cb-fold-icon, .cb-fold-older { position: relative; display: inline-flex; align-items: center; gap: var(--theme-space-3); }

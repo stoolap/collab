@@ -304,6 +304,47 @@ export async function verifyWorkRows({ evaluate, send, shots, capture }) {
   }
   assert.deepEqual(pitchFailures, [], "run rows have 35 px pitch before a face and 28 px before other rows or following text");
 
+  // The last step of an open tail draws its label outside the fold button.
+  const fits = "@robin · added task 1: Keep the header", wide = `${fits} visible while the preview is empty, at every width of the page and of its side panel`;
+  const noticeRow = (id, title, p = {}, c = []) => ({ id, k: "tool", p: { name: "notice", chatPart: "notice", title, status: "done", ...p }, c });
+  const detail = (id, title, targetKind, target) => tool(id, { name: "bash", title, targetKind, target, actor: undefined });
+  const longCommand = `cargo nextest run ${"report-and-preview-checks ".repeat(8)}`;
+  const folded = [
+    noticeRow("label-alone", fits),
+    noticeRow("label-long", wide),
+    detail("label-detail", "Checked the saved report", "text", "2 of 2"),
+    detail("label-command", "Bash", "command", longCommand),
+  ];
+  const tails = [
+    noticeRow("label-chevron", wide, { collapsible: true, collapsed: true }, [text("label-body", "The header stays.")]),
+    detail("label-last-command", "Bash", "command", longCommand),
+  ];
+  for (const width of [390, 650, 1024, 1440]) for (const tail of tails) {
+    const labels = [...folded, tail];
+    await dimensions(width, 700);
+    await draw(labels, false, 700);
+    const rows = await evaluate(`(() => {
+      const root = ${root}, box = el => el.getBoundingClientRect();
+      return Object.fromEntries(${JSON.stringify(labels.map(row => row.id))}.map(id => {
+        const head = root.querySelector('[data-id="' + id + '"] > .cb-tool-head'), title = head.querySelector('.cb-tool-title');
+        const style = getComputedStyle(head), gap = parseFloat(style.columnGap);
+        const others = [...head.children].filter(el => !el.contains(title) && !el.matches('.cb-tool-sp') && getComputedStyle(el).position !== 'absolute' && box(el).width > 0);
+        const room = box(head).width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        return [id, { label: box(title).width, natural: title.scrollWidth, cut: title.scrollWidth > title.clientWidth,
+          room, free: room - box(title).width - others.reduce((sum, el) => sum + box(el).width + gap, 0),
+          height: box(head).height, siblings: others.map(el => el.className) }];
+      }));
+    })()`);
+    for (const [id, row] of Object.entries(rows)) {
+      assert.ok(row.height <= 28.5, `${width}px ${id}: a step line is one line`);
+      const long = ["label-long", "label-chevron"].includes(id);
+      assert.ok(long || !row.cut, `${width}px ${id}: a label that fits beside its siblings is whole`);
+      assert.ok(!row.cut || row.free <= 8, `${width}px ${id}: a cut label leaves ${row.free} px of its row empty`);
+      if (long && width === 390) assert.ok(row.cut, `${id}: a label wider than its row ends in …`);
+    }
+    if (tail === tails[0]) assert.ok(rows[tail.id].siblings.some(name => name.includes("cb-chev")), "the last row has a chevron");
+  }
+
   const timedCommand = tool("timed-command", { ...command.p, status: "done", took: 3600, actor: cedar,
     target: `cargo nextest run --workspace --exclude ${"preview-and-export-checks ".repeat(6)}` }, command.c);
   const timedRead = tool("timed-read", { ...read.p, took: 6500 });
