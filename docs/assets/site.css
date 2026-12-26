@@ -199,5 +199,5 @@ blockquote {
   .doc-turn { grid-template-columns: minmax(0, 1fr); }
   .doc-turn [rel="next"] { grid-column: auto; text-align: start; }
   .missing { grid-template-columns: minmax(0, 1fr); place-content: center stretch; gap: 28px; min-height: 0; padding-block: 56px; }
-  .missing svg { width: 132px; }
+  .missing svg { width: 132px; margin-inline: auto; }
 }

@@ -441,6 +441,11 @@ try {
     assert.equal((await logo.boundingBox()).width, mobile ? 132 : 200);
     const [markBox, copyBox] = await Promise.all([logo.boundingBox(), page.locator(".missing h1").boundingBox()]);
     assert(mobile ? markBox.y + markBox.height < copyBox.y : markBox.x + markBox.width < copyBox.x);
+    if (mobile) {
+      assert.equal(markBox.x + markBox.width / 2, width / 2, "Center the 404 logo on phones.");
+      assert.equal(await page.locator(".missing h1").evaluate(node => getComputedStyle(node).textAlign), "start");
+      assert.equal((await page.locator(".missing-actions a").first().boundingBox()).x, copyBox.x);
+    }
     assert(await logo.evaluate(node => node.getAnimations({ subtree: true }).length === 0));
     assert(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth));
     if (shots) await page.screenshot({ path: join(shots, `404-${width}-${colorScheme}.png`) });
