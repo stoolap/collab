@@ -61,6 +61,15 @@ export function installWindowsIcons(svg: string) {
   ];
 }
 
+// The site's bitmap icons, at their paths under the site root.
+export function installSiteIcons(svg: string) {
+  const { brand } = installColors();
+  return [
+    { path: "favicon.ico", bytes: ico([16, 32, 48].map(size => ({ size, bytes: bareIcon(svg, brand, size) }))) },
+    ...installIcons(svg).filter(({ path }) => path === touchIcon),
+  ];
+}
+
 export function installManifest(theme?: string) {
   const { page, dockedPanel } = installColors(theme);
   return {

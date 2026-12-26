@@ -21,7 +21,6 @@ export BUNDLE_PATH="${BUNDLE_PATH:-$trial/gems}"
 bundle check >/dev/null || bundle install --jobs 6
 cargo nextest run --locked -E 'test(sdk_site_replay_fixture) or test(site_help_topics)'
 cp -R docs "$trial/source"
-bundle exec jekyll build --disable-disk-cache -s "$trial/source" -d "$trial/static"
 (
     cd web
     . ./deps.sh
@@ -29,6 +28,8 @@ bundle exec jekyll build --disable-disk-cache -s "$trial/source" -d "$trial/stat
         node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
     fi
     node node_modules/vite/bin/vite.js build --config vite.site.config.ts --outDir "$trial/replay"
+    cp -R "$trial/replay/icons/." "$trial/source/"
+    bundle exec jekyll build --disable-disk-cache -s "$trial/source" -d "$trial/static"
     node tools/stage-site.mjs "$trial/replay" "$trial/source"
     bundle exec jekyll build --disable-disk-cache -s "$trial/source" -d "$trial/root"
     bundle exec jekyll build --disable-disk-cache -s "$trial/source" -d "$trial/sub" --baseurl /collab

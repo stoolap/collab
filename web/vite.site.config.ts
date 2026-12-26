@@ -2,16 +2,27 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defaultClientConditions, defineConfig } from "vite";
+import { installSiteIcons } from "./tools/install.ts";
 import { checkPublicReplay } from "./tools/public-replay.ts";
+
+const logo = process.env.COLLAB_WEB_LOGO ?? fileURLToPath(new URL("../src/app/logo.svg", import.meta.url));
 
 export default defineConfig({
   base: "./",
   publicDir: false,
   resolve: {
     conditions: ["worker", ...defaultClientConditions],
-    alias: [{ find: /^site-logo\.svg(?=\?)/, replacement: process.env.COLLAB_WEB_LOGO ?? fileURLToPath(new URL("../src/app/logo.svg", import.meta.url)) }],
+    alias: [{ find: /^site-logo\.svg(?=\?)/, replacement: logo }],
   },
   plugins: [{
+    name: "site-icons",
+    // tests/site-check.sh copies the icons folder to the site root.
+    generateBundle() {
+      for (const { path, bytes } of installSiteIcons(readFileSync(logo, "utf8"))) {
+        this.emitFile({ type: "asset", fileName: `icons/${path}`, source: bytes });
+      }
+    },
+  }, {
     name: "paper-kite-recordings",
     generateBundle() {
       const dir = process.env.COLLAB_SITE_RECORDINGS;

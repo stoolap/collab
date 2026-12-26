@@ -5,6 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>{% if page.url != '/' %}{{ page.title | escape }} · {% endif %}Collab</title>
+  {% comment %}The site build draws favicon.ico and the touch icon (installSiteIcons in web/tools/install.ts).{% endcomment %}
+  <link rel="icon" sizes="32x32" href="{{ '/favicon.ico' | relative_url }}">
+  <link rel="icon" type="image/svg+xml" href="{{ '/assets/logo.svg' | relative_url }}">
+  <link rel="apple-touch-icon" href="{{ '/assets/apple-touch-icon.png' | relative_url }}">
   <link rel="stylesheet" href="{{ '/assets/site.css' | relative_url }}">
   <link rel="stylesheet" href="{{ '/assets/search.css' | relative_url }}">
   {% if page.homepage %}<link rel="stylesheet" href="{{ '/assets/home.css' | relative_url }}">{% endif %}

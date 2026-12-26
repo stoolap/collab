@@ -10,7 +10,7 @@ const { sendTime } = JSON.parse(await readFile(new URL("../src/pages/site-steps.
 const [repo, trial, shots] = process.argv.slice(2);
 const origin = new URL("https://site.test");
 const files = new Map();
-const types = { ".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml", ".png": "image/png", ".jsonl": "application/x-ndjson" };
+const types = { ".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".jsonl": "application/x-ndjson" };
 
 function* nodes(node) {
   yield node;
@@ -92,6 +92,23 @@ for (const [file, html] of documents) {
     }
   }
 }
+
+const icons = [
+  ["icon", undefined, "/favicon.ico", 48],
+  ["icon", "image/svg+xml", "/assets/logo.svg", 72],
+  ["apple-touch-icon", undefined, "/assets/apple-touch-icon.png", 180],
+];
+for (const [file, html] of documents) {
+  if (file.endsWith("/site-replay.html")) continue;
+  const prefix = file.startsWith("/collab/") ? "/collab" : "";
+  const links = html.filter(node => node.tagName === "link" && /icon/.test(attr(node, "rel")));
+  assert.deepEqual(links.map(node => [attr(node, "rel"), attr(node, "type"), attr(node, "href")]),
+    icons.map(([rel, type, path]) => [rel, type, `${prefix}${path}`]), `${file}: name the site icons.`);
+  assert.equal(attr(links[0], "sizes"), "32x32", `${file}: a browser with SVG icons must not prefer the ICO.`);
+}
+const ico = files.get("/favicon.ico").data;
+assert.deepEqual([0, 2, 4].map(at => ico.readUInt16LE(at)), [0, 1, 3], "favicon.ico is an ICO file with three images.");
+assert.deepEqual([6, 22, 38].map(at => [ico[at], ico[at + 1]]), [[16, 16], [32, 32], [48, 48]]);
 
 const docGroups = {
   Start: ["desktop", "browser", "providers-and-sign-in"],
@@ -266,6 +283,16 @@ try {
   await plain.goto(`${base}/static/index.html`);
   assert.equal(await plain.locator("script:not([src$='/assets/search.js']), [data-session-frame], [data-drawn-copy], iframe, .night, #site-still").count(), 0);
   await plainSteps(plain);
+  for (const prefix of ["", "/collab", "/static"]) {
+    for (const [, , path, width] of icons) {
+      assert.equal(await plain.evaluate(async src => {
+        const image = new Image();
+        image.src = src;
+        await image.decode();
+        return image.naturalWidth;
+      }, `${prefix}${path}`), width, `Chromium decodes ${prefix}${path}.`);
+    }
+  }
   await plain.close();
 
   for (const [prefix, width, colorScheme] of [["", 1440, "light"], ["", 1440, "dark"], ["/collab", 390, "light"], ["/collab", 390, "dark"]]) {
