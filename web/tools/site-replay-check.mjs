@@ -135,12 +135,20 @@ async function openingLogo(frame) {
     const welcome = node.parentElement;
     const role = part => part.dataset.role;
     const children = [...welcome.children].map(part => [part.tagName, role(part)]);
+    const circle = node.querySelector("circle");
+    const brand = document.createElement("span");
+    brand.style.color = "var(--theme-brand)";
+    node.append(brand);
+    const brandColor = getComputedStyle(brand).color;
+    brand.remove();
     const animations = welcome.getAnimations({ subtree: true });
     const name = animation => animation.animationName.split("collab-").at(-1);
     const end = list => Math.max(...list.map(animation => animation.effect.getComputedTiming().endTime));
     return {
       children,
-      bloom: name(node.querySelector("circle").getAnimations()[0]),
+      bloom: name(circle.getAnimations()[0]),
+      fill: getComputedStyle(circle).fill,
+      brandColor,
       logoEnd: end(animations.filter(animation => ["bloom", "gather"].includes(name(animation)))),
       welcomeEnd: end(animations.filter(animation => ["in", "rise"].includes(name(animation)))),
     };
@@ -148,6 +156,7 @@ async function openingLogo(frame) {
   // These are the Web renderer's welcome children in a newly paired product tab.
   assert.deepEqual(motion.children, ["logo", "word", "version", "members", "tip"].map(part => ["DIV", `collab.${part}`]));
   assert.equal(motion.bloom, "bloom");
+  assert.equal(motion.fill, motion.brandColor, "The welcome logo uses the product's brand color in each theme.");
   assert(motion.logoEnd > 0 && motion.welcomeEnd > 0 && typeTime > Math.max(motion.logoEnd, motion.welcomeEnd));
   return motion;
 }

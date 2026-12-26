@@ -1,4 +1,4 @@
 :root:has(> .site-replay) { height: 100%; color-scheme: light dark; }
 .site-replay { height: 100%; margin: 0; background: var(--theme-page); color: var(--theme-text); font-family: var(--theme-sans); }
-#site-surface { height: 100%; position: relative; }
+#site-surface { --collab-brand: var(--theme-brand); height: 100%; position: relative; }
 .site-live { position: absolute; inset: 0; pointer-events: none; }
