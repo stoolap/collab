@@ -64,8 +64,8 @@ pub(crate) struct News {
 pub(super) struct ReadOnReturn {
     /// They came back to the page, not to Tern.
     pub(super) page: bool,
-    /// The last event told at that time.
-    pub(super) event: u64,
+    /// The last event told at that time; none once its notice was clicked.
+    pub(super) event: Option<u64>,
     /// By serial.
     unread: Vec<u64>,
     /// By post, of those brought back after a restart.
@@ -199,13 +199,20 @@ impl App {
         let (unread, restored) = (self.unread.clone(), self.inbox_history.unread.clone());
         let result = read(self);
         if self.unread.len() < unread.len() {
-            self.news.returned = Some(ReadOnReturn {
+            let mut now = ReadOnReturn {
                 page,
-                event: self.news.event,
+                event: Some(self.news.event),
                 unread: unread.into_iter().filter(|ix| !self.unread.contains(ix)).map(|ix| self.entries[ix].serial).collect(),
                 restored: restored.difference(&self.inbox_history.unread).copied().collect(),
                 frame: Default::default(),
-            });
+            };
+            // They left and came back again with no input since: the screen
+            // may not have shown them the first yet.
+            if let Some(before) = self.news.returned.take().filter(|read| read.page == page) {
+                now.unread.extend(before.unread);
+                now.restored.extend(before.restored);
+            }
+            self.news.returned = Some(now);
         }
         result
     }

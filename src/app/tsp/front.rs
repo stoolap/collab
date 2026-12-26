@@ -105,7 +105,7 @@ impl App {
     }
 
     /// Whether the person made the current input before the page showed `frame`.
-    fn unshown(&self, frame: &Cell<Option<u64>>) -> bool {
+    pub(super) fn unshown(&self, frame: &Cell<Option<u64>>) -> bool {
         // A screen that counts no frames cannot tell: it takes every input.
         self.surface.input_acked.is_some_and(|acked| frame.get().is_none_or(|frame| acked < frame))
     }

@@ -483,15 +483,24 @@ impl App {
     /// it closes; a turn failure's line is revealed; the newest message
     /// opens, its draft set aside. Nothing is allowed, approved or sent.
     pub(super) fn return_to_status(&mut self, covered: bool, named: Option<u64>) -> Effect {
-        let mut effect = Effect::default();
         if self.close_screen.confirming || self.secret_window() {
-            return effect;
+            return Effect::default();
         }
         // The page showed itself before it sent the click: what that read may
         // not be what the notice told of.
-        if let Some(read) = self.news.returned.take().filter(|read| read.event == self.news.event) {
+        if let Some(read) = self.news.returned.take().filter(|read| read.event == Some(self.news.event) || self.unshown(&read.frame)) {
             self.unread_again(read);
         }
+        let effect = self.read_on_return(self.surface.browser, |app| app.show_told(covered, named));
+        if let Some(read) = &mut self.news.returned {
+            read.event = None;
+        }
+        effect
+    }
+
+    /// Shows what the notice told of, for `return_to_status`.
+    fn show_told(&mut self, covered: bool, named: Option<u64>) -> Effect {
+        let mut effect = Effect::default();
         let told = self.told_entry(named).filter(|i| !self.asks.contains(i) && !self.plan_waiting(*i));
         if let Some(i) = told.filter(|i| self.unread.contains(i)) {
             self.open_message(i);

@@ -113,6 +113,90 @@ fn an_input_from_before_the_message_showed_does_not_lose_it() {
     }
 }
 
+/// The click on the notice opened the message, before or after the page did,
+/// and a click or a key from before it showed arrives after that.
+#[test]
+fn an_input_from_before_the_notice_showed_its_message_does_not_lose_it() {
+    for way in ["tab, then notice", "tab, notice", "notice", "notice twice", "tab, another message, notice"] {
+        for input in ["escape", "inbox", "tasks"] {
+            let mut page = SlowPage::new("");
+            page.visible(false);
+            let mut came = vec![page.say(10, "While hidden.")];
+            page.status();
+            if way.starts_with("tab") {
+                page.visible(true);
+            }
+            if way == "tab, then notice" {
+                page.draw();
+            }
+            if way == "tab, another message, notice" {
+                came.push(page.say(11, "One more."));
+                page.status();
+            }
+            page.notice(false, came.last().copied());
+            if way == "notice twice" {
+                page.notice(false, came.last().copied());
+            }
+            assert_eq!(page.app.reading, came.last().copied(), "{way}");
+            assert!(page.lost(&came).is_empty(), "{way}");
+            match input {
+                "escape" => page.escape(),
+                "inbox" => page.click("dock.line.bar.extras.unread"),
+                _ => page.click("dock.line.bar.extras.tasks"),
+            }
+            assert!(page.lost(&came).is_empty(), "{way}, {input}");
+            assert_eq!(page.panel() == Some(Panel::Tasks), input == "tasks", "{way}");
+        }
+    }
+
+    // once it showed, the same click leaves it, read
+    let mut page = SlowPage::new("");
+    page.visible(false);
+    let came = page.say(10, "While hidden.");
+    page.status();
+    page.visible(true);
+    page.notice(false, Some(came));
+    page.show();
+    page.click("dock.line.bar.extras.tasks");
+    assert!(page.panel() == Some(Panel::Tasks) && page.app.unread.is_empty());
+}
+
+/// Each click on a notice opens the message that waits, not the one that the
+/// click before it opened.
+#[test]
+fn the_next_notice_click_goes_on_to_the_next_message() {
+    let mut page = SlowPage::new("");
+    page.visible(false);
+    let came = [page.say(10, "While hidden."), page.say(11, "One more.")];
+    page.status();
+    page.visible(true);
+    for ix in [came[1], came[0]] {
+        page.notice(false, None);
+        page.show();
+        assert_eq!(page.app.reading, Some(ix));
+    }
+    assert!(page.app.unread.is_empty());
+}
+
+/// The person left the open conversation again before the page showed what
+/// their first return read there.
+#[test]
+fn a_second_return_before_the_page_showed_the_first_loses_nothing() {
+    let mut page = SlowPage::new("");
+    let first = page.say(8, "Which lexer?");
+    page.app.open_message(first);
+    page.show();
+    let came = [9, 10].map(|id| {
+        page.app.seen_at(Seen::Away);
+        let came = page.say(id, "re://8 This one.");
+        page.app.seen_at(Seen::Here);
+        came
+    });
+    assert!(page.app.unread.is_empty());
+    page.click("dock.line.bar.extras.tasks");
+    assert!(page.lost(&came).is_empty());
+}
+
 /// The notice was for a plan that came after the message. Its click takes the
 /// message that opened by itself off the plan.
 #[test]
