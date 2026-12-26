@@ -255,7 +255,7 @@ fn the_group_goes_on_with_the_port_the_socket_and_the_paired_page() {
     assert!(kite.paths.data.join("root").exists() && !kite.paths.data.join("db").exists());
     assert_eq!(kite.ask("status"), "error: This group is starting. Try again when it runs.");
     assert_eq!(kite.json("web"), serde_json::json!({ "web": true, "connected": false, "port": port }));
-    let tab = kite.pair();
+    let mut tab = kite.pair();
     until("the page is connected", || kite.json("web")["connected"] == true);
     for (path, status, body) in tab.files(&kite.paths.root) {
         assert_eq!((status.as_str(), body.as_str()), ("HTTP/1.1 403 Forbidden", r#"{"error":"starting"}"#), "{path}");
@@ -264,8 +264,10 @@ fn the_group_goes_on_with_the_port_the_socket_and_the_paired_page() {
 
     kite.open(GIT);
     until("the group runs", || kite.runs());
-    until("the group serves files", || tab.files(&kite.paths.root)[2].1 == "HTTP/1.1 200 OK");
-    fs::write(kite.paths.root.join("note.txt"), "before").unwrap();
+    // When Git is slow, a start screen takes the page's first hello. The
+    // group's screen then asks for another one, and closes a page that does
+    // not answer in a second.
+    tab.shows("dock.line");
     for (path, status, body) in tab.files(&kite.paths.root) {
         assert_eq!(status, if path == "/attachment" { "HTTP/1.1 201 Created" } else { "HTTP/1.1 200 OK" }, "{path}: {body}");
     }
