@@ -1,6 +1,6 @@
 .homepage [hidden] { display: none !important; }
-.homepage a { text-underline-offset: .2em; }
-.homepage button { font: inherit; cursor: pointer; color: inherit; }
+.homepage :where(main) a { text-underline-offset: .2em; }
+.homepage :where(main) button { font: inherit; cursor: pointer; color: inherit; }
 .homepage main { padding-block: 20px 0; overflow-wrap: normal; }
 .away > div { max-width: 720px; }
 .eyebrow { margin: 0 0 14px; color: var(--faint); font: 11px/16px var(--mono); letter-spacing: .12em; text-transform: uppercase; }

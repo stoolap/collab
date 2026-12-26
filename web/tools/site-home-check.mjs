@@ -455,8 +455,8 @@ try {
     const edges = [];
     for (const [scene, path] of [["home", "/"], ["doc", "/docker.html"], ["404", "/404.html"]]) {
       await header.goto(`${base}${path}`);
-      edges.push(await header.locator(".site-header").evaluate(node => [".brand img", ".version"].flatMap(selector => {
-        const { left, right } = node.querySelector(selector).getBoundingClientRect();
+      edges.push(await header.locator(".site-header").evaluate(node => [...node.querySelectorAll(".brand img, .nav-links a, .search-open, .version")].map(control => {
+        const { left, right } = control.getBoundingClientRect();
         return [left, right];
       })));
       if (shots && width === 1440 && scene !== "404") {
