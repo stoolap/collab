@@ -91,7 +91,7 @@ export async function mountSiteReplay(action = "") {
     status.value = "";
     surface = mountTsp(panel, {
       reader: true,
-      css: `${programCss}\n:is(.cb-dock, .cb-toast-layer, button:not(.cb-tool-ask-btn, .cb-work-line), a, input, textarea, select) { display: none !important; }`,
+      css: `${programCss}\n:is(.cb-dock, .cb-toast-layer, button:not([data-id$=".plan.actions.approve"], [data-id$=".plan.actions.back"], .cb-work-line), a, input, textarea, select) { display: none !important; }`,
       firstDraw() {
         still.hidden = true;
         panel.style.visibility = "";
@@ -103,13 +103,13 @@ export async function mountSiteReplay(action = "") {
         const body: unknown = message.body;
         if (!object(body)) return;
         const { ev, id, act } = body;
-        if (ev !== "action" || typeof id !== "string" || !/\.plan\.approve\d+$/.test(id)) return;
-        if (act === "allow") {
+        if (ev !== "action" || act !== "click" || typeof id !== "string") return;
+        if (id.endsWith(".plan.actions.approve")) {
           // Rewinding the alternate recording can put the original plan back on screen.
           const branch = records !== approve && at >= revisedTime(records) ? records : approve;
           seek(clocks[initial + 1], branch);
         }
-        if (act === "deny") {
+        if (id.endsWith(".plan.actions.back")) {
           pause();
           const current = surface;
           alternate ??= recording(host.dataset.sendBack!).catch(error => {

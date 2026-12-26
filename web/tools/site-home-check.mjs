@@ -179,7 +179,7 @@ const review = titles(/approved task \d+/);
 const merge = titles(/^merged collab\//);
 const counts = {
   requests: added.filter(({ n, t }) => t === 0 && n.k === "message" && n.p?.chatPart === "prompt" && n.p.author === "@robin").length,
-  plans: added.filter(({ n }) => n.p?.name === "plan" && n.p?.ask?.allow === "Approve").length,
+  plans: added.filter(({ n }) => n.k === "button" && n.id.endsWith(".plan.actions.approve")).length,
   "early-merges": merge.filter(({ t }) => t < review[0].t).length,
   reviews: review.length,
   merges: merge.length,

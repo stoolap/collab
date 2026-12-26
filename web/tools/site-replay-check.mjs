@@ -54,7 +54,7 @@ try {
     });
     const start = requests.length;
     await page.goto(`${origin}${base}/site-replay.html`);
-    const approve = page.locator("#site-surface").getByRole("button", { name: "Approve", exact: true });
+    const approve = page.locator("#site-surface").getByRole("button", { name: /^Approve\b/ });
     await approve.waitFor();
     assert(await page.getByRole("button", { name: "Play", exact: true }).isVisible());
     assert(await page.locator("#site-still").isHidden());
