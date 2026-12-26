@@ -8,8 +8,12 @@ mod docker;
 #[cfg(any(all(test, target_os = "linux"), target_os = "macos"))]
 mod file_menu;
 mod files;
+#[cfg(any(test, target_os = "macos"))]
+mod help;
 mod launch;
 mod lifecycle;
+#[cfg(target_os = "macos")]
+mod macos_help;
 #[cfg(target_os = "macos")]
 mod menu;
 mod notices;

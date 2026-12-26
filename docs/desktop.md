@@ -9,6 +9,12 @@ On the start screen, choose a recent project or select **Open Folder…**. If th
 
 Each local project runs separately. You can stop or restart one project without quitting the app. Collab saves the window's position and size, not the open tabs or their order. On macOS, use the application menu or menu bar to reach the app. On Linux, **Quit Collab** is available on the projects screen.
 
+### Search the guides on macOS
+
+{% include release-note.html after="0.9.1" %}
+
+Type in the search field of the **Help** menu. The guides and their sections that have your words are listed under Help Topics, and the one you choose opens in your browser.
+
 ### Recent projects and connections
 
 The Projects screen lists local projects, SSH groups and saved addresses.

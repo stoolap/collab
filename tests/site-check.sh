@@ -19,7 +19,7 @@ export COLLAB_SITE_RECORDINGS="$trial"
 export BUNDLE_GEMFILE="$repo/docs/Gemfile" BUNDLE_FROZEN=true
 export BUNDLE_PATH="${BUNDLE_PATH:-$trial/gems}"
 bundle check >/dev/null || bundle install --jobs 6
-cargo nextest run --locked -E 'test(sdk_site_replay_fixture)'
+cargo nextest run --locked -E 'test(sdk_site_replay_fixture) or test(site_help_topics)'
 cp -R docs "$trial/source"
 bundle exec jekyll build --disable-disk-cache -s "$trial/source" -d "$trial/static"
 (

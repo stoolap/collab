@@ -147,7 +147,7 @@ pub(crate) fn open_external(window: Webview, id: u64, url: &str) -> Result<(), S
     browse(url)
 }
 
-const COLLAB_HELP: &str = "https://cllb.sh/";
+pub(crate) const COLLAB_HELP: &str = "https://cllb.sh/";
 const COLLAB_RELEASES: &str = "https://github.com/stoolap/collab/releases";
 
 pub(crate) fn collab_help() -> Result<(), String> {

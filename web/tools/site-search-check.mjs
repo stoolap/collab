@@ -32,6 +32,12 @@ let browser;
 try {
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
 
+  // The desktop app's Help topics name the same guides and sections at the same addresses.
+  const topics = (await readFile(join(trial, "help-topics.tsv"), "utf8")).trimEnd().split("\n");
+  const site = JSON.parse(await readFile(join(trial, "root", indexPath), "utf8"));
+  assert.deepEqual(topics, site.map(({ page, heading, url, id }) =>
+    `${url.slice(1)}${id && `#${id}`}\t${page}${heading && `: ${heading}`}`), "Make the topics of desktop/src/help.rs equal to the site's index.");
+
   // The index has the text of each guide as the browser shows it, and no other page.
   for (const { name, origin, prefix } of sites) {
     const index = JSON.parse(await readFile(join(trial, name, indexPath), "utf8"));

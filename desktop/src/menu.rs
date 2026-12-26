@@ -71,6 +71,9 @@ pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
     // Tauri registers this ID with AppKit so the menu has a command search field.
     let help = SubmenuBuilder::with_id(app, HELP_SUBMENU_ID, "Help").item(&documentation).separator().item(&releases).build()?;
     app.set_menu(MenuBuilder::new(app).items(&[&application, &file, &edit, &view, &window, &help]).build()?)?;
+    if let Some(main) = MainThreadMarker::new() {
+        crate::macos_help::register(main);
+    }
     app.manage(WindowMenu { window, previous, steps, shown: Mutex::default(), history: Mutex::default() });
     app.manage(StopItem(stop));
     if let Err(error) = file_menu::refresh(app) {
