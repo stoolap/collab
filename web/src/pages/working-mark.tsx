@@ -1,10 +1,10 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type HTMLAttributes } from "react";
 import type { Renderer, NodeView } from "../tsp/common";
 
 const phaseCount = 18;
 const phaseMs = 1300 / phaseCount;
 
-export function workingMark(logo: SVGSVGElement): Renderer {
+export function workingMarkView(logo: SVGSVGElement) {
   const dots = Array.from(logo.querySelectorAll("circle")).slice(0, 21).map(circle => ({
     cx: Number(circle.getAttribute("cx")),
     cy: Number(circle.getAttribute("cy")),
@@ -20,8 +20,7 @@ export function workingMark(logo: SVGSVGElement): Renderer {
   const light = Array.from({ length: phaseCount }, (_, step) => phases.map(phase =>
     (Math.max(20, 100 - 8 * ((step - phase + phaseCount) % phaseCount)) / 100).toString()));
 
-  function View({ attrs, node }: NodeView) {
-    const active = node.props.quiet === false;
+  return function View({ active, attrs }: { active: boolean; attrs?: HTMLAttributes<HTMLElement> }) {
     const svg = useRef<SVGSVGElement>(null);
     useEffect(() => {
       const el = svg.current;
@@ -64,6 +63,10 @@ export function workingMark(logo: SVGSVGElement): Renderer {
     return <span {...attrs} aria-hidden="true" data-active={active ? "" : undefined}>
       <svg ref={svg} viewBox={viewBox} width={22} height={22} fill="currentColor">{circles}</svg>
     </span>;
-  }
-  return { props: ["quiet"], View };
+  };
+}
+
+export function workingMark(logo: SVGSVGElement): Renderer {
+  const Mark = workingMarkView(logo);
+  return { props: ["quiet"], View: ({ attrs, node }: NodeView) => <Mark attrs={attrs} active={node.props.quiet === false} /> };
 }

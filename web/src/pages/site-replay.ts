@@ -1,18 +1,11 @@
+import { createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
 import { object } from "../engine";
 import { parseRecording } from "../link/recording";
 import { mountTsp } from "../tsp";
 import { webReplayRoles } from "../tsp/role-names";
 import programCss from "./program.css?inline";
-
-const host = document.querySelector<HTMLElement>("#site-surface")!;
-const still = document.querySelector<HTMLElement>("#site-still")!;
-const bar = document.querySelector<HTMLElement>("#site-playback")!;
-const chapters = [...document.querySelectorAll<HTMLElement>("#site-chapters [data-at]")];
-const play = bar.querySelector<HTMLButtonElement>("[data-play]")!;
-const previous = bar.querySelector<HTMLButtonElement>("[data-previous]")!;
-const next = bar.querySelector<HTMLButtonElement>("[data-next]")!;
-const status = bar.querySelector<HTMLOutputElement>("output")!;
-const clocks = chapters.map(chapter => Number(chapter.dataset.at));
+import { workingMarkView } from "./working-mark";
 
 async function recording(path: string) {
   const response = await fetch(path, { credentials: "omit", redirect: "error" });
@@ -21,13 +14,33 @@ async function recording(path: string) {
     .filter(({ dir, verb }) => dir === "out" && verb !== "x");
 }
 
-async function start() {
+export async function mountSiteReplay(action = "") {
+  const host = document.querySelector<HTMLElement>("#site-surface")!;
+  const still = document.querySelector<HTMLElement>("#site-still")!;
+  const bar = document.querySelector<HTMLElement>("#site-playback")!;
+  const chapters = [...document.querySelectorAll<HTMLElement>("#site-chapters [data-at]")];
+  const play = bar.querySelector<HTMLButtonElement>("[data-play]")!;
+  const previous = bar.querySelector<HTMLButtonElement>("[data-previous]")!;
+  const next = bar.querySelector<HTMLButtonElement>("[data-next]")!;
+  const status = bar.querySelector<HTMLOutputElement>("output")!;
+  const count = bar.querySelector<HTMLElement>("#site-chapter-count");
+  const description = document.querySelector<HTMLElement>("#site-description");
+  const clock = document.querySelector<HTMLElement>("#site-chapter-time");
+  const mark = document.querySelector<HTMLElement>("#site-working");
+  const logo = host.querySelector<SVGSVGElement>(".session-loading svg");
+  const WorkingMark = logo && workingMarkView(logo);
+  let markRoot: Root | undefined;
+  const clocks = chapters.map(chapter => Number(chapter.dataset.at));
   const approve = await recording(host.dataset.approve!);
-  let alternate: Promise<typeof approve> | undefined;
+  let alternate = action === "send-back" ? recording(host.dataset.sendBack!) : undefined;
+  const firstBranch = await (alternate ?? approve);
   const initial = chapters.findIndex(chapter => chapter.hasAttribute("aria-current"));
   const panel = document.createElement("div");
+  panel.className = "site-live";
   panel.style.visibility = "hidden";
   host.append(panel);
+  let ready!: () => void;
+  const drawn = new Promise<void>(resolve => { ready = resolve; });
   let surface: ReturnType<typeof mountTsp> | undefined;
   let chapter = initial;
   let records = approve;
@@ -40,6 +53,8 @@ async function start() {
     if (timer !== undefined) cancelAnimationFrame(timer);
     timer = undefined;
     play.textContent = "Play";
+    if (mark) mark.hidden = true;
+    markRoot?.render(null);
   }
 
   function paint(to: number) {
@@ -57,9 +72,14 @@ async function start() {
         if (i === chapter) item.setAttribute("aria-current", "step");
         else item.removeAttribute("aria-current");
       });
-      previous.disabled = chapter === 0;
-      next.disabled = chapter === chapters.length - 1;
-      status.value = `${chapters[chapter].textContent} · ${chapter + 1} of ${chapters.length}`;
+      previous.setAttribute("aria-disabled", String(chapter === 0));
+      next.setAttribute("aria-disabled", String(chapter === chapters.length - 1));
+      const { label, time, description: note } = chapters[chapter].dataset;
+      const progress = `${chapter + 1} of ${chapters.length}`;
+      status.value = `${label ?? chapters[chapter].textContent} · ${progress}`;
+      if (count) count.textContent = progress;
+      if (clock && time) clock.textContent = `${time} · ${label}`;
+      if (description && note) description.textContent = note;
     }
   }
 
@@ -76,6 +96,7 @@ async function start() {
         still.hidden = true;
         panel.style.visibility = "";
         bar.hidden = false;
+        ready();
       },
       send(message) {
         if (chapter !== initial || message.verb !== "e") return;
@@ -83,7 +104,11 @@ async function start() {
         if (!object(body)) return;
         const { ev, id, act } = body;
         if (ev !== "action" || typeof id !== "string" || !/\.plan\.approve\d+$/.test(id)) return;
-        if (act === "allow") seek(clocks[initial + 1]);
+        if (act === "allow") {
+          // Rewinding the alternate recording can put the original plan back on screen.
+          const branch = records !== approve && at >= revisedTime(records) ? records : approve;
+          seek(clocks[initial + 1], branch);
+        }
         if (act === "deny") {
           pause();
           const current = surface;
@@ -93,9 +118,7 @@ async function start() {
           });
           void alternate.then(branch => {
             if (surface !== current) return;
-            const revised = branch.find(({ t }) => t > clocks[initial] && t < clocks[initial + 1]);
-            if (!revised) return;
-            seek(revised.t, branch);
+            seek(revisedTime(branch), branch);
             status.value = "The revised plan waits for approval.";
           }).catch(() => {
             if (surface === current) status.value = "Collab could not open the revised plan. Try Send back again.";
@@ -104,6 +127,10 @@ async function start() {
       },
     });
     paint(to);
+  }
+
+  function revisedTime(branch: typeof approve) {
+    return branch.find(({ t }) => t > clocks[initial] && t < clocks[initial + 1])!.t;
   }
 
   function tick(now: number) {
@@ -118,19 +145,32 @@ async function start() {
     if (at === clocks.at(-1)) seek(clocks[0], approve);
     started = performance.now() - at;
     play.textContent = "Pause";
+    if (mark && WorkingMark) {
+      mark.hidden = false;
+      markRoot ??= createRoot(mark);
+      markRoot.render(createElement(WorkingMark, { active: true }));
+    }
     timer = requestAnimationFrame(tick);
   };
-  previous.onclick = () => seek(clocks[chapter - 1]);
-  next.onclick = () => seek(clocks[chapter + 1]);
+  previous.onclick = () => { if (chapter > 0) seek(clocks[chapter - 1]); };
+  next.onclick = () => { if (chapter < clocks.length - 1) seek(clocks[chapter + 1]); };
   bar.querySelector<HTMLButtonElement>("[data-reset]")!.onclick = () => seek(clocks[0], approve);
   for (const [i, chapter] of chapters.entries()) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.textContent = chapter.textContent;
+    let button = chapter.querySelector("button");
+    if (!button) {
+      button = document.createElement("button");
+      button.type = "button";
+      button.textContent = chapter.textContent;
+      chapter.replaceChildren(button);
+    }
     button.onclick = () => seek(clocks[i]);
-    chapter.replaceChildren(button);
   }
-  seek(clocks[initial]);
+  const index = action === "approve" || action === "next" ? initial + 1
+    : action === "previous" ? initial - 1
+    : action.startsWith("chapter-") ? Number(action.slice(8))
+    : action === "reset" ? 0 : initial;
+  seek(action === "send-back" ? revisedTime(firstBranch) : clocks[index], firstBranch);
+  if (action === "send-back") status.value = "The revised plan waits for approval.";
+  if (action === "play") play.click();
+  return drawn;
 }
-
-void start().catch(error => console.error(error));

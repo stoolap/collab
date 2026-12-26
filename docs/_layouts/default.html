@@ -6,18 +6,30 @@
   <meta name="color-scheme" content="light dark">
   <title>{% if page.url != '/' %}{{ page.title | escape }} · {% endif %}Collab</title>
   <link rel="stylesheet" href="{{ '/assets/site.css' | relative_url }}">
+  {% if page.homepage %}<link rel="stylesheet" href="{{ '/assets/home.css' | relative_url }}">{% endif %}
 </head>
-<body>
+<body{% if page.homepage %} class="homepage"{% endif %}>
   <header class="site-header">
     <nav class="wrap" aria-label="Main">
-      <a class="brand" href="{{ '/' | relative_url }}">Collab</a>
-      <a href="{{ '/#downloads' | relative_url }}">Downloads</a>
-      <a href="{{ '/#documentation' | relative_url }}">Docs</a>
-      <a href="https://github.com/stoolap/collab">GitHub</a>
+      <a class="brand" href="{{ '/' | relative_url }}"><img src="{{ '/assets/logo.svg' | relative_url }}" width="28" height="26" alt="">Collab</a>
+      {% capture links %}
+        <a href="{{ '/#documentation' | relative_url }}">Documentation</a>
+        <a href="{{ '/#downloads' | relative_url }}">Downloads</a>
+        <a href="https://github.com/stoolap/collab">Source</a>
+      {% endcapture %}
+      <div class="nav-links">{{ links }}</div>
+      {% if page.homepage %}
+        <a class="version" href="https://github.com/stoolap/collab/releases/tag/v{{ site.collab_version }}">v{{ site.collab_version }}</a>
+        <details class="mobile-nav"><summary>Menu</summary><div>{{ links }}</div></details>
+      {% endif %}
     </nav>
   </header>
-  <main class="wrap{% if page.url == '/' %} home{% endif %}">
+  <main class="wrap">
     {{ content }}
   </main>
+  {% if page.homepage %}
+  <footer><div class="wrap"><span>Collab · v{{ site.collab_version }}</span>{{ links | strip }}<a href="https://github.com/stoolap/collab/releases/latest">All releases</a></div></footer>
+  {% if site.data.session.module %}<script type="module" src="{{ '/assets/home.js' | relative_url }}"></script>{% endif %}
+  {% endif %}
 </body>
 </html>

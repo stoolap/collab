@@ -1,21 +1,14 @@
 :root {
   color-scheme: light dark;
-  --background: #f8fafc;
-  --surface: #eef2f7;
-  --text: #172033;
-  --link: #1655a2;
-  --line: #c9d3e1;
-  font: 100%/1.6 system-ui, sans-serif;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #11151e;
-    --surface: #1b2230;
-    --text: #e4eaf4;
-    --link: #a3c9ff;
-    --line: #3e4b60;
-  }
+  --background: light-dark(#ffffff, #0d1117);
+  --surface: light-dark(#fafafa, #151b23);
+  --text: light-dark(#1f2328, #f0f6fc);
+  --link: light-dark(#0073a3, #00b4ff);
+  --border: light-dark(#d1d9e0, #3d444d);
+  --line: color-mix(in srgb, var(--border), var(--background));
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  font: 100%/1.6 var(--sans);
 }
 
 body {
@@ -43,11 +36,21 @@ nav {
 }
 
 .brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
   margin-inline-end: auto;
   color: var(--text);
   font-weight: 750;
   text-decoration: none;
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  .brand img { animation: logo-turn 60s steps(600) infinite; }
+}
+@keyframes logo-turn { to { transform: rotate(360deg); } }
+
+.nav-links { display: flex; flex-wrap: wrap; gap: .4rem 1rem; }
 
 main {
   padding-block: clamp(1.5rem, 5vw, 3.5rem);
@@ -69,20 +72,8 @@ h2 {
 
 a { color: var(--link); }
 
-.home picture {
-  display: block;
-  margin-block: 1.5rem;
-}
-
-.home img {
-  display: block;
-  width: 100%;
-  height: auto;
-  border-radius: .6rem;
-}
-
 code {
-  font-family: ui-monospace, monospace;
+  font-family: var(--mono);
   font-size: .9em;
   background: var(--surface);
 }

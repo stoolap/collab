@@ -66,9 +66,18 @@ try {
     await page.getByText("Compare both reports first", { exact: false }).first().waitFor();
     assert(requests.slice(start).includes("/send-back.jsonl"));
     if (shots) await page.screenshot({ path: join(shots, `site-replay-revised-${base ? "phone-dark" : "desktop-light"}.png`) });
+    const approved = number => page.getByText(`Approved plan #${number}.`, { exact: true });
+    await page.getByRole("button", { name: "You approve", exact: true }).press("Enter");
+    await approve.click();
+    await approved(2).first().waitFor();
+    assert.equal(await approved(5).count(), 0);
+    assert.equal(await page.getByText("Replaced by plan #5.", { exact: true }).count(), 0);
+    await page.getByRole("button", { name: "You approve", exact: true }).press("Enter");
     await page.getByRole("button", { name: "Send back", exact: true }).click();
     await page.getByText("The revised plan waits for approval.").waitFor();
     await approve.click();
+    await approved(5).first().waitFor();
+    assert.equal(await approved(2).count(), 0);
     assert.equal(await page.locator("[aria-current=step]").textContent(), "Members work");
     assert(await page.locator(".cb-work-line").filter({ visible: true }).count(), "The work steps have visible labels.");
     assert(await page.getByText("Compare both reports first", { exact: false }).first().count());

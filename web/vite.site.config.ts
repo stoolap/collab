@@ -23,5 +23,11 @@ export default defineConfig({
       }
     },
   }],
-  build: { rollupOptions: { input: "site-replay.html" } },
+  build: {
+    manifest: true,
+    rollupOptions: {
+      input: ["site-replay.html", "src/pages/site-replay.ts"],
+      preserveEntrySignatures: "strict",
+    },
+  },
 });
