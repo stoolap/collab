@@ -504,10 +504,10 @@ fn record_site(path: &std::path::Path, send_back: bool) -> String {
     app.show_closed_plan(plan, PlanStep::Approved);
     app.hub.post("robin", "review", &format!("Approved plan #{plan}.")).unwrap();
     app.hub.write(|store| {
-        store.add_task(1, "Keep the preview header", "robin", None, None).unwrap();
+        store.add_task(1, "Keep the preview header", "moss", None, None).unwrap();
         assert!(store.claim(1, "cedar", &mut String::new()).unwrap().is_none());
     });
-    notice(&app, "task", "@robin added task 1: Keep the preview header", "robin", 1, None);
+    notice(&app, "task", "@moss added task 1: Keep the preview header", "moss", 1, None);
     notice(&app, "claim", "@cedar claimed task 1: Keep the preview header", "cedar", 1, None);
     draw(&mut app, 40_000, "09:08", Some("cedar"), false);
     app.hub.write(|store| {

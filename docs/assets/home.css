@@ -1,8 +1,8 @@
 .homepage [hidden] { display: none !important; }
 .homepage a { text-underline-offset: .2em; }
 .homepage button { font: inherit; cursor: pointer; color: inherit; }
-.homepage main { padding-block: 72px 0; overflow-wrap: normal; }
-.hero-copy, .away > div { max-width: 720px; }
+.homepage main { padding-block: 20px 0; overflow-wrap: normal; }
+.away > div { max-width: 720px; }
 .hero > .aside { margin-block-start: 18px; }
 .eyebrow { margin: 0 0 14px; color: var(--faint); font: 11px/16px var(--mono); letter-spacing: .12em; text-transform: uppercase; }
 .homepage h1 { margin: 0 0 16px; font-size: 40px; line-height: 1.175; letter-spacing: -.022em; font-weight: 650; }
@@ -15,7 +15,7 @@
 .button.primary { background: var(--fill); border-color: var(--fill); color: var(--white); }
 .aside { border-inline-start: 2px solid var(--link); padding: 2px 0 2px 14px; margin: 0; color: var(--muted); font-size: 14px; line-height: 22px; }
 .aside b, .points b { display: block; color: var(--text); }
-.session { display: none; position: relative; height: 700px; margin-block-start: 24px; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: var(--background); box-shadow: 0 6px 24px var(--shadow); }
+.session { display: none; position: relative; height: clamp(560px, 100svh - 193px, 700px); margin-block-start: 16px; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: var(--background); box-shadow: 0 6px 24px var(--shadow); }
 @media (scripting: enabled) { .session { display: block; } }
 .session iframe { display: block; width: 100%; height: 100%; border: 0; visibility: hidden; }
 .session iframe[data-ready] { visibility: visible; }
@@ -68,13 +68,18 @@
 .docs-groups .docs-release { display: inline; margin-inline-start: 4px; }
 .homepage footer { margin-top: 78px; }
 
+@media (min-width: 1200px) {
+  .hero-copy { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 24px; }
+  .hero-copy h1 { grid-column: 1 / -1; margin: 0; font-size: 32px; }
+  .hero-copy .intro { margin: 0; }
+}
+
 @media (max-width: 600px) {
-  .homepage main { padding-top: 35px; }
   .homepage h1 { font-size: 32px; }
   .homepage h2:not(.eyebrow) { font-size: 25px; }
   .intro { font-size: 16px; line-height: 26px; }
   .hero > .aside { margin-top: 14px; }
-  .session { height: 850px; }
+  .session { height: min(850px, 100svh - 64px); }
   .session-loading svg { width: 80px; }
   .start, .facts, .points, .docs-groups { grid-template-columns: minmax(0, 1fr); }
   .start { margin-top: 32px; }

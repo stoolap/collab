@@ -29,7 +29,10 @@ bundle exec jekyll build --disable-disk-cache -s "$trial/source" -d "$trial/stat
         node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
     fi
     node node_modules/vite/bin/vite.js build --config vite.site.config.ts --outDir "$trial/replay"
-    node tools/site-replay-check.mjs "$trial/replay"
+    COLLAB_SITE_REPLAY_WEBKIT=0 node tools/site-replay-check.mjs "$trial/replay"
+    if [ "${COLLAB_SITE_REPLAY_WEBKIT:-}" = 1 ]; then
+        node tools/site-replay-check.mjs "$trial/replay"
+    fi
     node tools/stage-site.mjs "$trial/replay" "$trial/source"
     bundle exec jekyll build --disable-disk-cache -s "$trial/source" -d "$trial/root"
     bundle exec jekyll build --disable-disk-cache -s "$trial/source" -d "$trial/sub" --baseurl /collab

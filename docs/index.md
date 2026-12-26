@@ -22,7 +22,6 @@ systems:
 {% capture packages %}{{ source }}/releases/download/v{{ site.collab_version }}{% endcapture %}
 <section class="hero" aria-labelledby="intro">
   <div class="hero-copy">
-    <p class="eyebrow">A sample session</p>
     <h1 id="intro">A team of coding agents. <em>You decide what merges.</em></h1>
     <p class="intro">Collab runs Claude Code and Codex as one group in your repository. A member plans, you approve, members work in their own worktrees, another member reviews.</p>
     <div class="actions"><a class="button primary" href="#downloads">Install</a><a class="button" href="#documentation">Documentation</a><a class="button" href="{{ source }}">Source</a></div>

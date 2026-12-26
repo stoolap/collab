@@ -407,6 +407,36 @@ try {
     await page.close();
   }
 
+  for (const [width, height] of [[1440, 900], [1280, 800], [390, 844]]) {
+    for (const colorScheme of ["light", "dark"]) {
+      const page = await browser.newPage({ viewport: { width, height }, colorScheme, reducedMotion: "reduce" });
+      await page.goto(`${base}/`);
+      const frame = page.frameLocator(".session iframe");
+      const chapters = frame.locator("#site-chapters");
+      await chapters.waitFor();
+      const box = await chapters.boundingBox();
+      assert(box.y + box.height <= height, "The chapter list fits in the first screen.");
+      if (width >= 1200) {
+        assert(await page.locator(".hero h1").evaluate(node => node.offsetHeight <= Math.ceil(parseFloat(getComputedStyle(node).lineHeight))), "Use one heading line on desktop.");
+        for (const name of [/^Approve\b/, /^Send back\b/]) {
+          const button = frame.getByRole("button", { name });
+          const action = await button.boundingBox({ timeout: 5000 });
+          assert(action.y + action.height <= height, `${name} fits in the first screen at ${width}×${height}.`);
+          await button.click({ trial: true, timeout: 5000 });
+        }
+      }
+      if (shots) await page.screenshot({ path: join(shots, `first-screen-${width}-${height}-${colorScheme}.png`) });
+      if (width === 390) {
+        await page.locator(".session").evaluate(node => window.scrollBy(0, node.getBoundingClientRect().top - document.querySelector(".site-header").offsetHeight));
+      }
+      if (width !== 1280) {
+        const composer = await frame.locator(".cb-editor").boundingBox();
+        assert(composer.y + composer.height <= height, `The composer fits at ${width}×${height}.`);
+      }
+      await page.close();
+    }
+  }
+
   for (const path of ["**/approve.jsonl", "**/assets/session/assets/site-replay-*.js"]) {
     const failed = await browser.newPage();
     await failed.route(path, route => route.fulfill({ status: 404 }), { times: 1 });

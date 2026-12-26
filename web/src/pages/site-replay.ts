@@ -13,7 +13,7 @@ import programCss from "./program.css?inline";
 import logo from "site-logo.svg?raw";
 
 const planButtons = 'button:is([data-id$=".plan.actions.approve"], [data-id$=".plan.actions.back"])';
-const inactiveParts = '.cb-dock, .cb-rail, .cb-main-floats, .cb-ime, .cb-layer, a, button, input, textarea, select, [contenteditable], [tabindex]';
+const inactiveParts = '.cb-dock, .cb-rail, .cb-main-floats, .cb-ime, .cb-layer, a, button, input, textarea, select, summary, [contenteditable], [tabindex]';
 const nothing = () => {};
 const themeChoice = { choice: "system", dark: false, next: "light" } as const;
 const demoTheme = {
@@ -26,12 +26,17 @@ const demoNotices = notifySwitch(new SystemNotices({ document, focus: nothing, r
 const marks = workingMark(new DOMParser().parseFromString(logo, "image/svg+xml").documentElement as unknown as SVGSVGElement);
 const logoUrl = `data:image/svg+xml,${encodeURIComponent(logo)}`;
 
-function lockControls(shadow: ShadowRoot) {
+function lockControls(shadow: ShadowRoot, playing: boolean, revised: boolean) {
   const plan = shadow.querySelector(planButtons);
   for (const control of shadow.querySelectorAll<HTMLElement>(inactiveParts)) {
     if (control.matches(".cb-surface, .cb-main-viewport")) {
       control.tabIndex = -1;
-    } else if (!control.matches(planButtons) && !control.contains(plan)) {
+    } else if (control.matches(planButtons)) {
+      control.inert = playing;
+      if (control instanceof HTMLButtonElement && control.dataset.id?.endsWith(".plan.actions.back")) {
+        control.disabled = revised;
+      }
+    } else if (!control.contains(plan)) {
       control.inert = true;
     }
   }
@@ -58,6 +63,10 @@ async function mountSiteReplay() {
   const panel = document.createElement("div");
   panel.className = "site-live";
   panel.style.visibility = "hidden";
+  // Let the browser move focus out of the reader at either end.
+  panel.addEventListener("keydown", event => {
+    if (event.key === "Tab") event.stopPropagation();
+  }, { capture: true });
   host.append(panel);
   let observer: MutationObserver | undefined;
   let surface: ReturnType<typeof mountTsp> | undefined;
@@ -66,11 +75,25 @@ async function mountSiteReplay() {
   let cursor = 0;
   let at = clocks[initial];
   let timer: number | undefined;
-  let started = 0;
+  let preview = true;
+  let pressed: HTMLElement | undefined;
+  const shadowRoot = () => panel.firstElementChild?.shadowRoot;
+  const isRevisedPlan = () => records !== approve && at >= revisedTime(records);
+  function lock() {
+    const shadow = shadowRoot();
+    if (shadow) lockControls(shadow, timer !== undefined, isRevisedPlan());
+  }
+
+  function releasePress() {
+    pressed?.removeAttribute("data-replay-pressed");
+    pressed = undefined;
+  }
 
   function pause() {
-    if (timer !== undefined) cancelAnimationFrame(timer);
+    clearTimeout(timer);
     timer = undefined;
+    releasePress();
+    lock();
     play.textContent = "Play";
   }
 
@@ -92,6 +115,7 @@ async function mountSiteReplay() {
 
   function seek(to: number, branch = records) {
     pause();
+    preview = false;
     observer?.disconnect();
     surface?.dispose();
     records = branch;
@@ -105,12 +129,14 @@ async function mountSiteReplay() {
       css: `${programCss}
         .cb-toast-layer { display: none !important; }
         .cb-surface * { pointer-events: none !important; }
-        ${planButtons} { pointer-events: auto !important; }`,
+        ${planButtons}:not([inert], :disabled) { pointer-events: auto !important; }
+        ${planButtons}:disabled { opacity: .55; }
+        [data-replay-pressed] { filter: brightness(.75); transform: translateY(1px); }`,
       firstDraw() {
-        const shadow = panel.firstElementChild?.shadowRoot;
+        const shadow = shadowRoot();
         if (shadow) {
-          lockControls(shadow);
-          observer = new MutationObserver(() => lockControls(shadow));
+          lock();
+          observer = new MutationObserver(lock);
           observer.observe(shadow, { childList: true, subtree: true });
         }
         panel.style.visibility = "";
@@ -118,29 +144,29 @@ async function mountSiteReplay() {
         window.frameElement?.dispatchEvent(new Event("replay-ready"));
       },
       send(message) {
-        if (chapter !== initial || message.verb !== "e") return;
+        if (timer !== undefined || chapter !== initial || message.verb !== "e") return;
         const body: unknown = message.body;
         if (!object(body)) return;
         const { ev, id, act } = body;
         if (ev !== "action" || act !== "click" || typeof id !== "string") return;
         if (id.endsWith(".plan.actions.approve")) {
           // Rewinding the alternate recording can put the original plan back on screen.
-          const branch = records !== approve && at >= revisedTime(records) ? records : approve;
-          seek(clocks[initial + 1], branch);
+          seek(clocks[initial + 1], isRevisedPlan() ? records : approve);
         }
-        if (id.endsWith(".plan.actions.back")) {
+        if (id.endsWith(".plan.actions.back") && !isRevisedPlan()) {
           pause();
           const current = surface;
+          const stillWaiting = () => surface === current && timer === undefined && chapter === initial;
           alternate ??= recording("./send-back.jsonl").catch(error => {
             alternate = undefined;
             throw error;
           });
           void alternate.then(branch => {
-            if (surface !== current) return;
+            if (!stillWaiting()) return;
             seek(revisedTime(branch), branch);
             status.value = "The revised plan waits for approval.";
           }).catch(() => {
-            if (surface === current) status.value = "Collab could not open the revised plan. Try Send back again.";
+            if (stillWaiting()) status.value = "Collab could not open the revised plan. Try Send back again.";
           });
         }
       },
@@ -152,24 +178,38 @@ async function mountSiteReplay() {
     return branch.find(({ t }) => t > clocks[initial] && t < clocks[initial + 1])!.t;
   }
 
-  function tick(now: number) {
-    const end = clocks.at(-1)!;
-    paint(Math.min(end, now - started));
-    if (at < end) timer = requestAnimationFrame(tick);
-    else pause();
+  function advance() {
+    let index = cursor;
+    while (index < records.length && records[index].verb !== "f") index++;
+    const next = records[index]?.t;
+    if (next === undefined) return pause();
+    const showApproval = chapter === initial && next === clocks[initial + 1];
+    const step = () => {
+      releasePress();
+      paint(next);
+      advance();
+    };
+    // Keep the recorded clock for chapter labels. Pace only the visible frames.
+    timer = window.setTimeout(() => {
+      if (!showApproval) return step();
+      pressed = shadowRoot()?.querySelector<HTMLElement>('button[data-id$=".plan.actions.approve"]') ?? undefined;
+      pressed?.setAttribute("data-replay-pressed", "");
+      timer = window.setTimeout(step, 200);
+    }, showApproval ? 2600 : 1750);
   }
 
   play.onclick = () => {
     if (timer !== undefined) return pause();
-    if (at === clocks.at(-1)) seek(clocks[0], approve);
-    started = performance.now() - at;
+    if (preview || at === clocks.at(-1)) seek(clocks[0], approve);
     play.textContent = "Pause";
-    timer = requestAnimationFrame(tick);
+    advance();
+    lock();
   };
   for (const [i, chapter] of chapters.entries()) {
     chapter.querySelector("button")!.onclick = () => seek(clocks[i], i === 0 ? approve : records);
   }
   seek(clocks[initial]);
+  preview = true;
 }
 
 void mountSiteReplay().catch(error => {
