@@ -119,8 +119,6 @@ each MCP client joins with `collab mcp --as NAME`.
 
 ## Dialogs and approval
 
-{% include release-note.html after="0.9.0" %}
-
 Provider choice, sign-in, saved endpoints, and close confirmations use
 the same order: title, contents, then actions. In a narrow Web window, a
 picker with a preview puts it below the list.
@@ -130,8 +128,6 @@ is long, scroll the command text above the answers. **Plan** and **Diff**
 put their actions in the footer. **Cancel plan** asks for confirmation.
 
 ## Check who receives a draft
-
-{% include release-note.html after="0.9.0" %}
 
 The recipient line below the composer names the active advisor for a
 message with no address. A misspelled name still shows a warning and the

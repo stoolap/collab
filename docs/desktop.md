@@ -11,8 +11,6 @@ Each local project runs separately. You can stop or restart one project without 
 
 ### Recent projects and connections
 
-{% include release-note.html after="0.9.0" %}
-
 The Projects screen lists local projects, SSH groups and saved addresses.
 On macOS, **File → Open Recent** groups the entries by type, with the most
 recent first in each group.
@@ -46,8 +44,6 @@ Drop files into the composer on macOS or Windows. On Linux, paste them instead. 
 
 ## Start in Docker
 
-{% include release-note.html after="0.9.0" %}
-
 On Linux and macOS, **Start in Docker…** runs the group of a folder in a
 container on your computer. The agents see no other folder of yours, but
 the files they write are on your computer. See
@@ -60,8 +56,7 @@ The desktop app connects to a group on a remote host by itself. The host
 needs Collab 0.9.0 or later. On the start screen, select **Connect over SSH…**
 and type the host as for `ssh`: a name from your SSH settings,
 `user@host` or `ssh://user@host:port`. Then select a running group or
-[start one](#start-a-group-on-the-host) if your version supports it. The
-group stays in the start screen's list. Removing it from the list deletes
+[start one](#start-a-group-on-the-host). The group stays in the start screen's list. Removing it from the list deletes
 only that entry.
 
 - The app starts the `ssh` of your system: `/usr/bin/ssh`, or on Windows
@@ -90,8 +85,6 @@ only that entry.
 
 ### Reconnect to an SSH group
 
-{% include release-note.html after="0.9.0" %}
-
 After a connection drops, select **Reconnect** in the disconnected tab.
 If several tabs lose their connection, each reconnects to its own group.
 If a group does not open, the dialog names the group and explains why.
@@ -100,8 +93,6 @@ Select **Try again** to retry that group.
 On macOS, external links from a remote tab open in your system browser.
 
 ### Sign in to ChatGPT from an SSH tab
-
-{% include release-note.html after="0.9.0" %}
 
 When you select **Open sign-in page** for ChatGPT in the tab, the browser
 returns to an address on your computer. The app listens there, only on
@@ -112,8 +103,6 @@ on the host is older, or you used **Copy sign-in link**.
 
 ### Start a group on the host
 
-{% include release-note.html after="0.9.0" %}
-
 You need no terminal on the host. In **Connect over SSH…**, select
 **Start a group…** below the list of groups. If no group runs there, the
 app asks for the folder at once. Type a path that starts with `/` or `~/`,
@@ -122,7 +111,7 @@ on the host. If its group already runs, the app opens that group.
 If that group is connected in another window, the app shows the list
 instead. Select the group there to disconnect the other window.
 
-The desktop app and Collab on the host must both have this feature.
+The desktop app and Collab on the host must both be 0.9.1 or later.
 If only the host is older, the app says
 `Collab on trial cannot start a group yet`, with the name of your host. Run
 `collab update` there, or start the group there with `collab web serve DIR`.
@@ -176,8 +165,6 @@ If the group is on another host and you use [manual SSH forwarding](browser.md#f
 
 ## Notifications and wait counts
 
-{% include release-note.html after="0.9.0" %}
-
 In a background project, a new message to you can produce a notification
 even if a decision already waits. When the group finishes a stretch of
 work, it sends one notice, such as **All members are idle** or
@@ -220,8 +207,6 @@ On Linux, the app does not look for updates. Install the newer Debian package yo
 An update of the app includes its bundled `collab` command, so `collab update` refuses to run from that CLI. The standalone CLI is separate: while it runs, it checks for updates every hour and installs a new release by itself, and `collab update` updates it at once. `COLLAB_NO_UPDATE=1` in the environment turns off the hourly check of the CLI and all update checks of the app, also **Check for Updates…**.
 
 ### Update dialog and Windows recovery
-
-{% include release-note.html after="0.9.0" %}
 
 When you select **Check for Updates…**, a dialog shows the check and its result. **Cancel** stops the check. **Later** keeps an available update on the start screen.
 

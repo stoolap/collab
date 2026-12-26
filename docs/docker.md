@@ -1,10 +1,7 @@
 ---
 title: Projects in Docker
-after: '0.9.0'
 ---
 # Projects in Docker
-
-{% include release-note.html %}
 
 Collab Desktop can run a project's group in a container on your computer.
 The members' processes then see the project's folder and none of your other

@@ -69,8 +69,6 @@ builds in the data directory, which collab does not delete for you.
 
 ## Show builds, tests, and CI runs
 
-{% include release-note.html after="0.9.0" %}
-
 On Linux and macOS, `collab-run-bin/` is first in the PATH of a member's
 shell commands. Its `gh`, `cargo` and `go` run your own programs. Collab
 shows a live row in the stream for a long test, build or CI watch. Open

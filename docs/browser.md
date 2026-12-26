@@ -29,8 +29,6 @@ to complete authentication stays connected.
 
 ### Set up a group without a terminal
 
-{% include release-note.html after="0.9.0" %}
-
 You can also run `collab web serve [DIR]` without a terminal, for example
 from a service. Collab has a terminal only when both its standard input and
 its standard output are one. Without a terminal:
@@ -63,8 +61,6 @@ When the page reconnects, it can return to the previous view and reading positio
 
 ### Connection, composer, and reading position
 
-{% include release-note.html after="0.9.0" %}
-
 - The rail shows **Slow connection** or **Very slow connection** with
   the measured delay. On a phone, use the connection icon. The notice
   does not move the composer or take focus from it.
@@ -80,8 +76,6 @@ When the page reconnects, it can return to the previous view and reading positio
   browser on the host.
 
 ### Notifications
-
-{% include release-note.html after="0.9.0" %}
 
 Turn on the bell and allow notifications in your browser. While the tab
 is hidden or the window is not focused, a new message to you can notify

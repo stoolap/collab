@@ -108,8 +108,6 @@ plan.
 
 ## Sign in to ChatGPT from a desktop SSH tab
 
-{% include release-note.html after="0.9.0" %}
-
 In a desktop SSH tab, select **Open sign-in page** and sign in. You do
 not normally need to paste the return address. This also works in a Docker
 tab opened by Collab Desktop. See [SSH sign-in](desktop.md#sign-in-to-chatgpt-from-an-ssh-tab)
@@ -117,8 +115,6 @@ or [Docker sign-in](docker.md#start-a-project) for what to do if a paste is
 still needed.
 
 ## Sign-in and model errors
-
-{% include release-note.html after="0.9.0" %}
 
 Setup and sign-in errors name the step that failed and tell you what to do.
 The model picker explains when it could not load the list. For an OpenAI
