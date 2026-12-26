@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>{% if page.url != '/' %}{{ page.title | escape }} · {% endif %}Collab</title>
+  <title>{{ page.title | escape }} | Collab</title>
   {% comment %}The site build draws favicon.ico and the touch icon (installSiteIcons in web/tools/install.ts).{% endcomment %}
   <link rel="icon" sizes="32x32" href="{{ '/favicon.ico' | relative_url }}">
   <link rel="icon" type="image/svg+xml" href="{{ '/assets/logo.svg' | relative_url }}">

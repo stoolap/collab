@@ -1,5 +1,5 @@
 ---
-title: Collab
+title: Your own development team
 layout: default
 homepage: true
 steps:
@@ -36,7 +36,7 @@ systems:
 <section class="hero{% if player %} with-player{% endif %}" aria-labelledby="intro">
   <div class="hero-copy">
     <h1 id="intro">Your own development team. <em>You decide what merges.</em></h1>
-    <p class="intro">Collab runs Claude Code and Codex as one group in your repository.</p>
+    <p class="intro">Your coding agents plan, write and review as one working group in your repository.</p>
     <div class="how">
       <ol class="steps" aria-label="How a change gets merged">
         {% for step in page.steps %}<li{% if forloop.first %} class="now"{% elsif step.name == 'You approve' %} data-still{% endif %}><span class="step">{{ step.name }}</span><p data-name="{{ step.name }}.">{{ step.text }}</p></li>

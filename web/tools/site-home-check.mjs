@@ -106,6 +106,13 @@ for (const [file, html] of documents) {
     icons.map(([rel, type, path]) => [rel, type, `${prefix}${path}`]), `${file}: name the site icons.`);
   assert.equal(attr(links[0], "sizes"), "32x32", `${file}: a browser with SVG icons must not prefer the ICO.`);
 }
+for (const prefix of ["", "/collab"]) {
+  for (const [path, title] of [["index", "Your own development team"], ["docker", "Projects in Docker"], ["404", "Page not found"]]) {
+    assert.equal(text(documents.get(`${prefix}/${path}.html`).find(node => node.tagName === "title")), `${title} | Collab`);
+  }
+  assert.equal(text(documents.get(`${prefix}/index.html`).find(node => attr(node, "class") === "intro")),
+    "Your coding agents plan, write and review as one working group in your repository.");
+}
 const ico = files.get("/favicon.ico").data;
 assert.deepEqual([0, 2, 4].map(at => ico.readUInt16LE(at)), [0, 1, 3], "favicon.ico is an ICO file with three images.");
 assert.deepEqual([6, 22, 38].map(at => [ico[at], ico[at + 1]]), [[16, 16], [32, 32], [48, 48]]);
