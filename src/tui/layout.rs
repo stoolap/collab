@@ -836,7 +836,7 @@ impl TerminalApp {
                 left.push((Span::styled(hint, dim), None));
             } else if let Some(to) = self.recipients() {
                 let color = match to.as_str() {
-                    t if t.starts_with("→ no one") => Color::Yellow,
+                    t if t.contains(NO_MEMBER) => Color::Yellow,
                     t if t.starts_with("interrupts") => Color::Magenta,
                     _ => Color::Cyan,
                 };

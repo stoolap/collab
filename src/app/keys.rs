@@ -665,11 +665,28 @@ impl App {
         let mut named = Vec::new();
         crate::runtime::hub::for_each_addressed(body, |n| named.push(n.to_owned()));
         let verb = if urgent && !named.is_empty() { "interrupts" } else { "→" };
-        if named.is_empty() || named.iter().any(|n| n == "all") {
+        if named.iter().any(|n| n == "all") {
             return Some(format!("{verb} everyone"));
         }
         let members: Vec<String> = named.iter().filter(|n| self.agents.iter().any(|a| !a.removed && a.name == **n)).map(|n| format!("@{n}")).collect();
-        Some(if members.is_empty() { format!("→ no one: no member is named @{}", named[0]) } else { format!("{verb} {}", members.join(" ")) })
+        if !members.is_empty() {
+            return Some(format!("{verb} {}", members.join(" ")));
+        }
+        // to no member: the advisors that run get it, else everyone, as
+        // on_post wakes them; a name no member has does not change that
+        let mut to = String::from("→");
+        for a in self.agents.iter().filter(|a| self.plans(a)) {
+            to.push_str(" @");
+            to.push_str(&a.name);
+        }
+        if to == "→" {
+            to.push_str(" everyone");
+        }
+        if let Some(unknown) = named.first() {
+            to.push_str(NO_MEMBER);
+            to.push_str(unknown);
+        }
+        Some(to)
     }
 
     /// The members (and `@all`) whose name starts with the `@name` the

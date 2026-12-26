@@ -462,7 +462,12 @@ fn the_composer_says_whom_the_message_goes_to() {
     assert_eq!(to(&app), styled("interrupts @alice", "accent"));
     // a name that is no member's stands out before it is sent
     app.input.set("@alcie look".into());
-    assert_eq!(to(&app), styled("→ no one: no member is named @alcie", "warning"));
+    assert_eq!(to(&app), styled("→ everyone: no member is named @alcie", "warning"));
+    // an advisor gets what names no member, a wrong name still stands out
+    app.hub.set_role("alice", Some(crate::runtime::hub::Role::Advisor));
+    assert_eq!(to(&app), styled("→ @alice: no member is named @alcie", "warning"));
+    app.input.set("hello".into());
+    assert_eq!(to(&app), Some(serde_json::json!("→ @alice")));
     // a command goes to no one
     app.input.set("/help".into());
     assert_eq!(to(&app), None);

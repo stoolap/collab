@@ -1290,6 +1290,42 @@ fn the_user_s_message_to_no_one_wakes_the_advisors_first() {
     assert_eq!(app.wakes(), "a message wakes the advisor, who answers or plans it; @name only that member");
 }
 
+/// The line under the composer names the members the message then wakes.
+#[test]
+fn the_recipient_line_names_the_members_the_message_wakes() {
+    let mut app = App::offline(&["alice", "bob", "carol"]);
+    for a in &mut app.agents {
+        a.status = Status::Working;
+    }
+    app.hub.set_roster(vec!["alice".into(), "bob".into(), "carol".into()]);
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.hub.set_listener(tx);
+    let all = ["alice", "bob", "carol"].as_slice();
+    for (advisors, draft, line, woken) in [
+        ([].as_slice(), "add a lexer", "→ everyone", all),
+        (&[], "@zed look", "→ everyone: no member is named @zed", all),
+        (&["bob"], "add a lexer", "→ @bob", &["bob"]),
+        (&["bob"], r#"example: "@alice""#, "→ @bob", &["bob"]),
+        (&["bob"], "fix @types/node", "→ @bob: no member is named @types", &["bob"]),
+        (&["bob"], "@alice fix it", "→ @alice", &["alice"]),
+        (&["bob"], "@all look", "→ everyone", all),
+        (&["bob", "carol"], "add a lexer", "→ @bob @carol", &["bob", "carol"]),
+    ] {
+        app.hub.set_roles(advisors.iter().map(|&name| (name.into(), Role::Advisor)).collect());
+        app.input.set(draft.into());
+        assert_eq!(app.recipients().as_deref(), Some(line), "{draft}");
+        app.hub.post("robin", "say", draft).unwrap();
+        app.posted(rx.try_recv().unwrap());
+        let got: Vec<String> = app.agents.iter_mut().filter_map(|a| (a.queue.drain(..).count() > 0).then(|| a.name.clone())).collect();
+        assert_eq!(got, woken, "{draft}");
+    }
+    // an advisor that ended gets nothing: everyone does
+    app.input.set("add a lexer".into());
+    app.agents[1].status = Status::Exited;
+    app.agents[2].removed = true;
+    assert_eq!(app.recipients().as_deref(), Some("→ everyone"));
+}
+
 /// A start as it came: the roles from the data's file, as a start loads
 /// them, the members not started (a restart) or idle, the post the hub's
 /// own. A message to no one wakes the advisor alone, and the tips say so.

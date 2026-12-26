@@ -18,7 +18,7 @@
 use super::*;
 use crate::app::decision::{Decision, DecisionFrame};
 use crate::app::help::deny_shortcut;
-use crate::app::{AGY_COMMAND_WARNING, Entry, RULE_ANSWERS, VISIBLE_SUGGESTIONS, suggestion_label, suggestion_placeholder};
+use crate::app::{AGY_COMMAND_WARNING, Entry, NO_MEMBER, RULE_ANSWERS, VISIBLE_SUGGESTIONS, suggestion_label, suggestion_placeholder};
 
 pub(super) const INVITE_SHEET: &str = "\
 [data-role='collab.web.code'] { margin-block-start: 8px; font-size: 22px; line-height: 28px; font-variant-numeric: tabular-nums; letter-spacing: 0.04em; }
@@ -1662,7 +1662,7 @@ impl App {
             && let Some(to) = self.recipients()
         {
             // the bar draws a seg's text, not its tone: the color is the span's
-            let text = if to.starts_with("→ no one") {
+            let text = if to.contains(NO_MEMBER) {
                 ui::span(to).style(ui::Token::Warning).into()
             } else if to.starts_with("interrupts") {
                 ui::span(to).style(ui::Token::Accent).into()

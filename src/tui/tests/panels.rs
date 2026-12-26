@@ -1487,7 +1487,7 @@ fn the_rule_above_the_message_says_who_it_goes_to() {
     assert_eq!(to(&mut app, "@all hi").as_deref(), Some("→ everyone"));
     assert_eq!(to(&mut app, "!@bob stop").as_deref(), Some("interrupts @bob"));
     assert_eq!(to(&mut app, "!no names").as_deref(), Some("→ everyone"));
-    assert_eq!(to(&mut app, "@zed hi").as_deref(), Some("→ no one: no member is named @zed"));
+    assert_eq!(to(&mut app, "@zed hi").as_deref(), Some("→ everyone: no member is named @zed"));
     assert_eq!(to(&mut app, "/merge @bob"), None);
 }
 

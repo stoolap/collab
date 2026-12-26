@@ -463,6 +463,9 @@ pub(super) static AGY_COMMAND_ANSWERS: std::sync::LazyLock<[(&str, bool, bool); 
     [("Allow once", true, false), (ALWAYS.as_str(), true, true), ("Deny", false, false)]
 });
 pub(crate) const AGY_COMMAND_WARNING: &str = "Scripts can write to paths that collab cannot check.";
+/// What the recipient line says before a name that no member has. Each
+/// screen draws a line with it as a warning.
+pub(crate) const NO_MEMBER: &str = ": no member is named @";
 pub(super) const MCP_ANSWERS: [(&str, bool, bool); 3] = [("Allow once", true, false), ("Always Allow", true, true), ("Deny", false, false)];
 
 /// The title and the previous target summary, separated when the ask arrives.
