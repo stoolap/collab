@@ -1,6 +1,7 @@
 //! The image of this version, built on the person's computer from the app's
 //! own Dockerfile and the release's Linux `collab`, whose signature the app checks.
 
+use std::collections::HashSet;
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read};
 use std::os::unix::fs::DirBuilderExt;
@@ -25,6 +26,10 @@ const LINE_BYTES: u64 = 64 << 10;
 const LINE_CHARS: usize = 200;
 /// How long podman has to clean up after a cancel.
 const CLEAN_UP: Duration = Duration::from_secs(30);
+/// How long a cancel waits for the line of podman's first step.
+const STEP_LINE: Duration = Duration::from_secs(1);
+/// How long podman has to say which containers are there after it was killed.
+const LOOK_AFTER: Duration = Duration::from_secs(3);
 
 /// Puts the Linux collab of this version for an architecture into a folder.
 #[cfg(any(test, not(feature = "trial-docker-cli")))]
@@ -148,24 +153,29 @@ impl Drop for Context {
 
 fn build(engine: &Engine, tag: &str, folder: &Path, line: &dyn Fn(String), stopped: &dyn Fn() -> bool) -> Result<(), Trouble> {
     let failed = |error: io::Error| Reason::Build.with(error.to_string());
+    let before = if engine.podman { containers(engine, stopped)? } else { HashSet::new() };
     let mut command = engine.command();
     command.args(["build", "--tag", tag, "--label", "collab.image=1"]);
     command.args(["--build-arg", &format!("UID={}", engine.user), "--build-arg", &format!("GID={}", engine.group)]).arg(folder);
     command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = proc::spawn_group(&mut command).map_err(failed)?;
     let lines = lines(&mut child);
-    // After the base image podman has a container for its steps.
     let mut works = false;
     // The outputs are read side by side: which line comes last says nothing.
     let (mut error, mut last_error, mut last_output) = (None, None, None);
     let status = loop {
         if stopped() {
-            let left = cancel(engine, &mut child, &lines, works);
-            return Err(left.map_or(Reason::Cancelled.into(), |text| Reason::Build.with(text)));
+            let forced = cancel(engine, &mut child, &lines, works, STEP_LINE);
+            let end = Instant::now() + LOOK_AFTER;
+            // No answer counts as a container that is left.
+            if forced && !containers(engine, &|| Instant::now() >= end).is_ok_and(|now| now.is_subset(&before)) {
+                return Err(Reason::Build.with("The build was ended by force. `podman ps --all --external` shows a container if one is left."));
+            }
+            return Err(Reason::Cancelled.into());
         }
         match lines.recv_timeout(Duration::from_millis(50)) {
             Ok((from, text)) => {
-                works |= text.starts_with("STEP 2");
+                works |= first_step(&text);
                 if error.is_none() && is_error(&text) {
                     error = Some(text.clone());
                 }
@@ -192,34 +202,49 @@ fn build(engine: &Engine, tag: &str, folder: &Path, line: &dyn Fn(String), stopp
     Err(Reason::Build.with(ended("build", status, &why)))
 }
 
+/// After the base image podman has a container for its steps.
+fn first_step(line: &str) -> bool {
+    line.starts_with("STEP 2")
+}
+
 /// Docker's engine stops a build whose client ended. Podman is the builder
 /// itself: killed, it leaves a container that nothing names. So only the step
-/// that runs is killed, and podman removes its container. Returns what the
-/// person must know.
-fn cancel(engine: &Engine, child: &mut Child, lines: &Receiver<(Source, String)>, works: bool) -> Option<String> {
-    let limit = Instant::now() + CLEAN_UP;
-    let mut left = None;
-    if engine.podman && works {
-        while child.try_wait().is_ok_and(|status| status.is_none()) {
-            if Instant::now() >= limit {
-                left = Some("The build was ended by force. `podman ps --all --external` shows a container if one is left.".to_owned());
-                break;
-            }
-            #[cfg(target_os = "linux")]
-            proc::kill_sessions_below(child.id());
-            // A step can end by itself, and then the next one starts.
-            while lines.try_recv().is_ok() {}
-            thread::sleep(Duration::from_millis(50));
+/// that runs is killed, and podman removes its container. Before the first step
+/// it can be killed, but that step's line can still be on its way: `step_line`
+/// is how long it has. Returns whether podman was killed.
+pub(super) fn cancel(engine: &Engine, child: &mut Child, lines: &Receiver<(Source, String)>, mut works: bool, step_line: Duration) -> bool {
+    let asked = Instant::now();
+    let mut forced = false;
+    while engine.podman && child.try_wait().is_ok_and(|status| status.is_none()) {
+        // The limit counts only after the lines that are here.
+        while let Ok((_, text)) = lines.try_recv() {
+            works |= first_step(&text);
         }
+        if asked.elapsed() >= if works { CLEAN_UP } else { step_line } {
+            forced = true;
+            break;
+        }
+        // A step can end by itself, and then the next one starts.
+        #[cfg(target_os = "linux")]
+        if works {
+            proc::kill_sessions_below(child.id());
+        }
+        thread::sleep(Duration::from_millis(50));
     }
     let _ = proc::kill_group(child.id());
     let _ = child.wait();
     proc::ended(child.id());
-    left
+    forced
+}
+
+/// The ids of podman's containers, also of those that its builds made.
+fn containers(engine: &Engine, stopped: &dyn Fn() -> bool) -> Result<HashSet<String>, Trouble> {
+    let ids = engine.ask(Reason::Build, &["ps", "--all", "--external", "--quiet"], stopped)?;
+    Ok(ids.lines().map(str::to_owned).collect())
 }
 
 #[derive(Clone, Copy)]
-enum Source {
+pub(super) enum Source {
     Output,
     Errors,
 }

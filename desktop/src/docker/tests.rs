@@ -42,10 +42,12 @@ images) if [ "$2" = --quiet ]; then [ -f "$D/image/$3" ] && echo abcdef; else ls
 rmi) name=${2#localhost/}; say "used-$name" && fail "Error: image is in use"; rm "$D/image/$name";;
 build) for last; do :; done
   tag=$(option --tag "$@"); ls -1A "$last" > "$D/context"; cp -p "$last/collab" "$D/copied"
-  echo "STEP 1/3: FROM debian"; echo "STEP 2/3: RUN apt-get"
+  echo "STEP 1/3: FROM debian"
+  say build-pulls && { echo $$ > "$D/build"; sleep 60; }
+  say build-waits && { echo $$ > "$D/build"; sleep 0.2; }
+  echo "STEP 2/3: RUN apt-get"
   say build-error && { cat "$D/say/build-error" >&2; say build-later && { sleep 0.2; cat "$D/say/build-later"; }; exit 100; }
   if say build-waits; then
-    echo $$ > "$D/build"
     if podman; then setsid sleep 60 & else sleep 60 & fi
     wait $!; echo "Error: exit status 137" >&2; rm "$D/build"; exit 137
   fi
@@ -395,13 +397,25 @@ fn a_failed_build_says_where_and_why() {
 
 #[test]
 fn a_cancel_ends_the_build() {
-    // Podman ends by itself after its step was killed, and Docker's client is killed.
-    for (trial, cleans) in [(Trial::podman(), true), (Trial::new(), false)] {
-        if cleans && cfg!(not(target_os = "linux")) {
+    // Podman ends by itself after its step was killed, also when the step's line
+    // comes after the cancel. While it pulls, it is killed, as Docker's client is.
+    // Then the person hears of a container that came with the build, or that podman does not answer.
+    let nothing: fn(&Trial) = |_| ();
+    let leaves: fn(&Trial) = |trial| fs::write(trial.path("state/container/left"), "").unwrap();
+    let silent: fn(&Trial) = |trial| trial.says("fail-ps", "Error: no answer\n");
+    for (trial, phase, before_the_kill, cleans, warns) in [
+        (Trial::podman(), "build-waits", nothing, true, false),
+        (Trial::podman(), "build-pulls", nothing, false, false),
+        (Trial::podman(), "build-pulls", leaves, false, true),
+        (Trial::podman(), "build-pulls", silent, false, true),
+        (Trial::new(), "build-waits", leaves, false, false),
+    ] {
+        let engine = trial.engine();
+        fs::write(trial.path("state/container/other"), "").unwrap();
+        if engine.podman && cfg!(not(target_os = "linux")) {
             continue; // There podman is a remote client, which is refused.
         }
-        let engine = trial.engine();
-        trial.says("build-waits", "");
+        trial.says(phase, "");
         let stop = AtomicBool::new(false);
         let mark = trial.path("state/build");
         let built = std::thread::scope(|scope| {
@@ -410,14 +424,31 @@ fn a_cancel_ends_the_build() {
                 while !mark.exists() && Instant::now() < end {
                     std::thread::sleep(Duration::from_millis(10));
                 }
+                before_the_kill(&trial);
                 stop.store(true, Ordering::Release);
             });
             image::Image::release(&engine, fetch).ready(&engine, &|_| (), &|| stop.load(Ordering::Acquire))
         });
-        assert_eq!(built, Err(Reason::Cancelled.into()));
+        let left = Reason::Build.with("The build was ended by force. `podman ps --all --external` shows a container if one is left.");
+        assert_eq!(built, Err(if warns { left } else { Reason::Cancelled.into() }));
         assert_eq!(!mark.exists(), cleans);
         assert_eq!(trial.has("image"), Vec::<String>::new());
     }
+}
+
+/// The wait for the step's line is over at once here, so no timing decides.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_cancel_at_its_limit_still_sees_podmans_first_step() {
+    let trial = Trial::podman();
+    let engine = trial.engine();
+    let (send, lines) = std::sync::mpsc::channel();
+    send.send((image::Source::Output, "STEP 2/3: RUN apt-get".to_owned())).unwrap();
+    let mut command = std::process::Command::new("sh");
+    command.args(["-c", "setsid sleep 60 & wait; touch cleaned"]).current_dir(trial.dir.path());
+    let mut build = collab::platform::proc::spawn_group(&mut command).unwrap();
+    assert!(!image::cancel(&engine, &mut build, &lines, false, Duration::ZERO));
+    assert!(trial.path("cleaned").exists(), "podman was killed");
 }
 
 #[test]
