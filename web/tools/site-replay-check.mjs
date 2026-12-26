@@ -98,6 +98,7 @@ try {
     await page.getByText("The saved report is unchanged.", { exact: false }).first().waitFor();
     await chapter(/^Merged/).click();
     await page.getByText("merged collab/cedar into main", { exact: false }).first().waitFor();
+    assert.equal(await page.locator(".cb-work-head strong").last().textContent(), "Worked", "No member works in the last scene.");
     await chapter(/^Review/).click();
     assert.match(await page.locator("[aria-current=step]").textContent(), /^Review/);
     await chapter(/^Ask/).click();

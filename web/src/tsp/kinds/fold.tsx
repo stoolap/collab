@@ -2,7 +2,7 @@ import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import type { Node } from "../../engine";
 import { classes, localButton, type NodeView, type WorkFold } from "../common";
 import { readThought, thoughtAfter, thoughtBefore, thoughtBodyId, thoughtLive, thoughtSection } from "./thought-model";
-import { foldLayout, mayFoldChildren, seconds, type FoldLayout, type Run, type Step } from "./fold-model";
+import { foldLayout, isFooter, mayFoldChildren, seconds, type FoldLayout, type Run, type Step } from "./fold-model";
 import type { ViewStore } from "../store";
 import { Icon } from "./symbols";
 import { ChangeCounts, WorkActor, waitingForPermission, workActor } from "./work-meta";
@@ -16,6 +16,7 @@ export type RevealFold = (id: string) => void;
 type Mark = (id: string, mark?: string, children?: FoldSlots, work?: WorkFold, trail?: boolean) => ReactNode;
 type Anchor = { item: HTMLElement; top: number; viewport: HTMLElement };
 const empty: readonly string[] = [];
+const memberBarId = "layer.member-bar";
 
 const foldProps = ["chatPart", "role", "head", "live", "interrupted", "hidden", "stream", "at", "took", "name", "icon", "access", "command", "target", "targetKind", "status", "title", "intent", "meta"];
 const same = (before: Node | undefined, next: Node | undefined) => before === next || !!before && !!next && before.kind === next.kind &&
@@ -32,7 +33,7 @@ const sameStep = (a: Step, b: Step) => a.id === b.id && sameIds(a.members, b.mem
   a.took === b.took && a.added === b.added && a.removed === b.removed && a.moved === b.moved && a.status === b.status &&
   sameThought(a.thought, b.thought);
 const sameFold = (a: FoldLayout, b: FoldLayout) => sameList(a.chains, b.chains, sameIds) && sameList(a.runs, b.runs, (x, y) =>
-  x.before === y.before && x.working === y.working && x.openTail === y.openTail &&
+  x.before === y.before && x.working === y.working && x.openTail === y.openTail && x.last === y.last &&
   x.took === y.took && x.added === y.added && x.removed === y.removed &&
   sameList(x.steps, y.steps, sameStep));
 
@@ -161,21 +162,40 @@ function OlderSteps({ steps }: { steps: readonly Step[] }) {
   return <span className="cb-fold-older">{steps.length} earlier {steps.length === 1 ? "step" : "steps"}{[...icons].map(name => <Icon key={name} name={name} />)}</span>;
 }
 
-function workTitle(run: Run, clock?: ReactNode) {
-  const status = clock ? "Compacting" : run.working ? "Working" : "Worked";
+function workTitle(run: Run, working = run.working, clock?: ReactNode) {
+  const status = clock ? "Compacting" : working ? "Working" : "Worked";
   const time = clock || (run.took > 0 ? <span>{seconds(run.took)}</span> : undefined);
   const count = run.steps.length;
-  return <span className="cb-work-head-line"><span className="cb-work-ring" data-running={clock || run.working ? true : undefined} aria-hidden="true" />
+  return <span className="cb-work-head-line"><span className="cb-work-ring" data-running={clock || working ? true : undefined} aria-hidden="true" />
     <strong>{status}</strong>{time}
     {count > 0 && <span>{`${time ? "· " : ""}${count} ${count === 1 ? "step" : "steps"}`}</span>}</span>;
 }
 
-function TailWorkTitle({ run, store, card, render }: { run: Run; store: ViewStore; card: string; render: Mark }) {
-  const subscribe = useCallback((notify: () => void) => store.subscribe(card, notify), [store, card]);
-  const compacting = useSyncExternalStore(subscribe, () => store.node(card)?.props.compacting === true);
+// The member cards say who works. A bar without cards, or a card without a status, tells nothing.
+const restStates = new Set<unknown>(["done", "queued", "stopped", "failed"]);
+function membersRest(store: ViewStore, bar: readonly string[]) {
+  let cards = false;
+  for (const id of bar) {
+    const props = store.node(id)?.props;
+    if (props?.role !== "collab.view.tray.card") continue;
+    if (!restStates.has(props.status)) return false;
+    cards = true;
+  }
+  return cards;
+}
+
+function TailWorkTitle({ run, store, card, render }: { run: Run; store: ViewStore; card?: string; render: Mark }) {
+  const subscribeBar = useCallback((notify: () => void) => store.subscribe(memberBarId, notify), [store]);
+  const bar = useSyncExternalStore(subscribeBar, () => store.node(memberBarId)?.children ?? empty);
+  const subscribe = useCallback((notify: () => void) => {
+    const off = bar.map(id => store.subscribe(id, notify));
+    return () => off.forEach(stop => stop());
+  }, [store, bar]);
+  const compacting = useSyncExternalStore(subscribe, () => !!card && store.node(card)?.props.compacting === true);
+  const rest = useSyncExternalStore(subscribe, () => membersRest(store, bar));
   const actor = run.steps.at(-1)?.actor;
   const show = compacting && !run.steps.some(step => step.actor !== actor && (step.status === "pending" || step.status === "running" || step.thought?.live));
-  return workTitle(run, show ? render(`${card}.head.time`) : undefined);
+  return workTitle(run, run.working || run.last && !rest, show ? render(`${card}.head.time`) : undefined);
 }
 
 function tailMemberCard(ids: readonly string[], run: Run | undefined, node: ViewStore["node"]) {
@@ -183,9 +203,8 @@ function tailMemberCard(ids: readonly string[], run: Run | undefined, node: View
   if (!last?.actor || last.status === "cancelled") return;
   for (let i = ids.length - 1; i >= 0; i--) {
     const id = ids[i], row = node(id);
-    // The review controls and activity footer are appended after the transcript.
-    if (!row || row.props.hidden === true || row.kind === "toast" || id === "main.reviews" || row.props.role === "collab.view.stream.activity") continue;
-    return id === (last.members.at(-1) ?? last.id) ? `layer.member-bar.${last.actor}` : undefined;
+    if (!row || row.props.hidden === true || row.kind === "toast" || isFooter(row)) continue;
+    return id === (last.members.at(-1) ?? last.id) ? `${memberBarId}.${last.actor}` : undefined;
   }
 }
 
@@ -289,7 +308,7 @@ export const FoldedMain = memo(function FoldedMain({ store, root, options, revea
       (step.status !== "ask" || !waitingForPermission(store.node(step.id))));
     const earlier = earlierSteps.length;
     const all = earlier > 0 && keys.some(id => rows.has(id));
-    const title = run === tailRun && tailCard ? <TailWorkTitle run={run} store={store} card={tailCard} render={render} /> : workTitle(run);
+    const title = run === tailRun ? <TailWorkTitle run={run} store={store} card={tailCard} render={render} /> : workTitle(run);
     // The toggle covers the head; the count is its own button above it, never inside it.
     mark(run.before, { before: <div className={classes("cb-work-head", earlier > 0 && "cb-work-toggles")} data-older={earlier > 0 && !all ? "" : undefined}>
       {earlier ? <button type="button" className="cb-work-toggle" aria-expanded={all} {...localButton(() => change(setRows, keys, !all))}>

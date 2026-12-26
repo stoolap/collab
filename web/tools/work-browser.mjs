@@ -567,6 +567,12 @@ export async function verifyWorkRows({ evaluate, send, shots, capture }) {
   assert.equal(await compactionClock(), undefined);
   await apply(frame(7, [["set", card, { compacting: true }], ["set", command.id, { status: "done" }], ["add", reply.id, "main", review.id, reply]]));
   assert.equal(await label(), "Worked", "a real reply closes the run even if the member compacts again");
+  await draw([read], false, 700, [["add", "layer", "work", null, layer], ["set", card, { status: "done" }]]);
+  assert.equal(await label(), "Worked", "no member works at the open end of the chat");
+  assert.equal(await query(runRing, "getAnimations().length"), 0, "the ring stands still while every member rests");
+  await apply(frame(2, [["set", card, { status: "running" }]]));
+  assert.equal(await label(), "Working", "a working member can still add to the run");
+  assert.equal(await query(runRing, "getAnimations().length"), 1);
 
   if (shots) {
     const trail = [tool("hidden"), tool("face"), tool("first-dot"), tool("second-dot"), tool("third-dot"),

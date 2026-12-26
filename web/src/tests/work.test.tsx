@@ -100,6 +100,78 @@ test("finishing the reply closes the tail presentation while its tool still runs
   expect(heading()).toBe("Worked");
 });
 
+test("the last run says Worked while every member rests", () => {
+  const { frame, shadow } = fixture(folded);
+  const heading = () => [...shadow.querySelectorAll(".cb-work-head")].at(-1)!;
+  const says = (label: string) => {
+    expect(heading().querySelector("strong")?.textContent).toBe(label);
+    expect(heading().querySelector(".cb-work-ring")?.hasAttribute("data-running")).toBe(label === "Working");
+  };
+  const notice = (id: string, title: string, text?: string) =>
+    ({ id, k: "tool", p: { chatPart: "notice", role: "collab.step.ok", name: "collab", status: "done", title, ...text && { actor: { text, seed: text } } } });
+  const card = (ref: string, status: string) =>
+    ({ id: `layer.member-bar.${ref}`, k: "col", p: { role: "collab.view.tray.card", item: "agent", ref, status } });
+  // No member cards, as in a recording without a member bar: the open tail still reads as work.
+  frame(2, [["del", "next-prompt"], ["del", "follow"], ["del", "answer"], ["del", "read"], ["del", "note"], ["del", "edit"], ["del", "test"],
+    ["add", "claim", "main", null, notice("claim", "claimed task 1", "cedar")],
+    ["add", "review", "main", null, notice("review", "approved task 1", "reed")],
+    ["add", "merge", "main", null, notice("merge", "merged collab/cedar into main")]]);
+  says("Working");
+  frame(3, [["add", "layer", "s1", null, { id: "layer", k: "col" }],
+    ["add", "layer.member-bar", "layer", null, { id: "layer.member-bar", k: "col", c: [card("cedar", "done"), card("reed", "stopped")] }]]);
+  says("Worked");
+  frame(4, [["set", "layer.member-bar.reed", { status: "running" }]]);
+  says("Working");
+  // The live page adds this row below the chat while a member works.
+  frame(5, [["add", "main.stream-activity", "main", null, { id: "main.stream-activity", k: "row", p: { role: "collab.view.stream.activity" } }]]);
+  says("Working");
+  frame(6, [["set", "layer.member-bar.reed", { status: "done" }]]);
+  says("Worked");
+  frame(7, [["del", "main.stream-activity"]]);
+  says("Worked");
+  frame(8, [["add", "layer.member-bar.moss", "layer.member-bar", null, card("moss", "running")]]);
+  says("Working");
+  frame(9, [["del", "layer.member-bar.moss"]]);
+  says("Worked");
+
+  const tool = { id: "late", k: "tool", p: { title: "Test", status: "running", actor: { text: "cedar", seed: "cedar" } } };
+  frame(10, [["add", "late", "main", null, tool]]);
+  says("Working");
+  frame(11, [["set", "late", { status: "pending" }]]);
+  says("Working");
+  frame(12, [["set", "late", { status: "done" }]]);
+  says("Worked");
+  frame(13, [["add", "reply", "main", null, { id: "reply", k: "col", p: { chatPart: "reply" }, c: [{ id: "reply-text", k: "md", p: { text: "Done", stream: true } }] }]]);
+  says("Working");
+  // The activity row stays below the reply while it streams.
+  frame(14, [["set", "layer.member-bar.reed", { status: "running" }],
+    ["add", "main.stream-activity", "main", null, { id: "main.stream-activity", k: "row", p: { role: "collab.view.stream.activity" } }]]);
+  says("Working");
+  frame(15, [["set", "reply-text", { stream: null }], ["del", "main.stream-activity"], ["set", "layer.member-bar.reed", { status: "done" }]]);
+  says("Worked");
+});
+
+test("each rename in an idle group leaves a Worked block at once", () => {
+  const { frame, shadow } = fixture(folded);
+  const heads = () => [...shadow.querySelectorAll(".cb-work-head")].map(head =>
+    [head.querySelector("strong")?.textContent, head.querySelector(".cb-work-ring")?.hasAttribute("data-running")]);
+  const card = (ref: string, status: string) =>
+    ({ id: `layer.member-bar.${ref}`, k: "col", p: { role: "collab.view.tray.card", item: "agent", ref, status } });
+  frame(2, [["del", "next-prompt"], ["del", "follow"], ["del", "answer"], ["del", "read"], ["del", "note"], ["del", "edit"], ["del", "test"],
+    ["add", "layer", "s1", null, { id: "layer", k: "col" }]]);
+  frame(3, [["add", "layer.member-bar", "layer", null, { id: "layer.member-bar", k: "col", c: [card("cedar", "done"), card("reed", "done")] }]]);
+  // The rows and the new card of `/rename @old new`, in the order collab sends them.
+  const rename = (seq: number, old: string, name: string) => frame(seq, [
+    ["add", `said-${name}`, "main", null, { id: `said-${name}`, k: "text", p: { spans: [{ t: `@${old} is now @${name}` }] } }],
+    ["add", `join-${name}`, "main", null, { id: `join-${name}`, k: "tool", p: { name: "collab", title: `@${old} · is now @${name}`, status: "done", collapsible: true, collapsed: true } }],
+    ["del", `layer.member-bar.${old}`],
+    ["add", `layer.member-bar.${name}`, "layer.member-bar", null, card(name, "queued")]]);
+  rename(4, "reed", "wren");
+  expect(heads()).toEqual([["Worked", false]]);
+  rename(5, "wren", "finch");
+  expect(heads()).toEqual([["Worked", false], ["Worked", false]]);
+});
+
 test.each([true, false])("review verdicts keep their label and toggle with work folding %s", async foldWork => {
   const { frame, node } = fixture(folded, undefined, { foldWork });
   const actor = { text: "cedar", seed: "cedar", variant: "pixel", palette: 4 };

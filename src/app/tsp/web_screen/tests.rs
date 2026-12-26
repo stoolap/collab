@@ -800,6 +800,43 @@ fn background_rows_keep_running_jobs_first_and_acknowledge_only_shown_failures()
     assert_eq!(rows.iter().filter(|row| row["p"]["status"] == "failed").count(), 2, "the overflow failures can now be opened");
 }
 
+/// The page says `Worked` on the last work block while these cards rest.
+#[test]
+fn a_rename_in_an_idle_group_ends_the_chat_with_its_notice_and_a_resting_card() {
+    use crate::{agents::Status, platform::paths::Paths};
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, now) = paper_kite_scene(false);
+    app.paths = Paths::new(dir.path().to_owned(), dir.path().join("sock"));
+    app.paths.make_data().unwrap();
+    app.asks.clear();
+    for agent in &mut app.agents {
+        agent.status = Status::Idle;
+    }
+    let (posts, received) = mpsc::channel();
+    app.hub.set_listener(posts);
+    for (n, (old, new)) in [("pebble", "jasper"), ("jasper", "robinia")].into_iter().enumerate() {
+        app.submit(&format!("/rename @{old} {new}"));
+        for post in received.try_iter() {
+            app.posted(post);
+        }
+        let stream = record_paper_kite(&mut app, now, Path::new("/projects/paper-kite"));
+        save_paper_kite(&format!("paper-kite-rename-{}", n + 1), &stream);
+        let view = app.view_for_web(None, now, &[]);
+        let main = view.regions()[0].unwrap().to_json();
+        let [.., reply, notice] = main["c"].as_array().unwrap().as_slice() else { panic!("{main}") };
+        // The reply above closes the block of the rename before it.
+        assert_eq!(reply["k"], "text");
+        assert_eq!((&notice["k"], &notice["p"]["status"]), (&json!("tool"), &json!("done")));
+        assert!(notice["p"]["title"].as_str().unwrap().contains(&format!("is now @{new}")), "{notice}");
+        let bar = view.regions()[2].unwrap().child_nodes().iter().find(|node| node.props().get("role") == Some(&json!("collab.member-bar"))).unwrap();
+        for card in bar.child_nodes().iter().filter(|node| node.props().get("item") == Some(&json!("agent"))) {
+            let props = card.props();
+            assert_eq!(props["status"], if props["ref"] == new { "queued" } else { "done" }, "{props:?}");
+        }
+    }
+}
+
 #[test]
 fn a_renamed_members_background_failure_keeps_its_owner_and_detail() {
     use crate::app::AgentEvent;

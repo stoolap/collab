@@ -25,7 +25,8 @@ export type Step = {
   thought?: { section: string; index: number; live: boolean; segmented: boolean };
 };
 
-export type Run = { steps: Step[]; working: boolean; openTail: boolean; took: number; added: number; removed: number; before: string };
+/** `working`: a step runs or the reply below streams. `openTail`: the last step shows open. `last`: a working member can still add to the run. */
+export type Run = { steps: Step[]; working: boolean; openTail: boolean; last: boolean; took: number; added: number; removed: number; before: string };
 export type FoldLayout = { runs: Run[]; chains: string[][] };
 
 export function isTool(node: Node) {
@@ -89,10 +90,15 @@ function streaming(node: Node, lookup: Lookup): boolean {
   });
 }
 
+/** The review controls and the activity row come after the transcript. */
+export const isFooter = (node: Node) => node.id === "main.reviews" || node.props.role === "collab.view.stream.activity";
 const countsAsRow = (node: Node | undefined): node is Node => !!node && node.props.hidden !== true && node.kind !== "toast";
 
-function lastVisibleRow(ids: readonly string[], lookup: Lookup) {
-  for (let i = ids.length - 1; i >= 0; i--) if (countsAsRow(lookup(ids[i]))) return ids[i];
+function lastRow(ids: readonly string[], lookup: Lookup, footers: boolean) {
+  for (let i = ids.length - 1; i >= 0; i--) {
+    const node = lookup(ids[i]);
+    if (countsAsRow(node) && (footers || !isFooter(node))) return ids[i];
+  }
 }
 
 /** Derive presentation only. Members always keep their original parent and order. */
@@ -100,9 +106,11 @@ export function foldLayout(ids: readonly string[], lookup: Lookup, foldWork: boo
   const runs: Run[] = [], chains: string[][] = [];
   let steps: Step[] = [], chain: string[] = [];
   let active = false;
-  const lastRow = foldWork ? lastVisibleRow(ids, lookup) : undefined;
+  // A footer row closes the last step's look. It does not end a reply that streams above it.
+  const lastChat = foldWork ? lastRow(ids, lookup, false) : undefined;
+  const footed = foldWork && lastChat !== lastRow(ids, lookup, true);
   const flushChain = () => { if (chain.length) chains.push(chain); chain = []; };
-  const end = (atTail: boolean, next?: Node, thoughts: Node[] = []) => {
+  const end = (replying: boolean, next?: Node, thoughts: Node[] = []) => {
     const last = steps.at(-1);
     const before = steps[0]?.id ?? (thoughts.length ? next?.id : undefined);
     if (!before) return;
@@ -111,8 +119,9 @@ export function foldLayout(ids: readonly string[], lookup: Lookup, foldWork: boo
     const stopAt = nextAt === undefined ? endAt : endAt === undefined ? nextAt : Math.max(nextAt, endAt);
     const took = (firstAt !== undefined && stopAt !== undefined && stopAt >= firstAt
       ? stopAt - firstAt : steps.reduce((sum, step) => sum + step.took, 0)) + thoughtTime(thoughts);
-    const openTail = atTail && last?.status !== "cancelled" && !(next && last?.status === "error");
-    runs.push({ steps, before, working: active || openTail, openTail, took,
+    const goesOn = (replying || !next) && last?.status !== "cancelled" && !(next && last?.status === "error");
+    runs.push({ steps, before, working: active || replying && goesOn, openTail: goesOn && !footed, took,
+      last: (!next || isFooter(next)) && last?.status !== "cancelled",
       added: steps.reduce((total, step) => total + step.added, 0), removed: steps.reduce((total, step) => total + step.removed, 0) });
     steps = [];
     active = false;
@@ -155,10 +164,10 @@ export function foldLayout(ids: readonly string[], lookup: Lookup, foldWork: boo
     } else {
       const interrupted = reply && node.props.interrupted === true;
       if (interrupted) { steps = []; active = false; }
-      else end(reply && id === lastRow && streaming(node, lookup), node, thoughts);
+      else end(reply && id === lastChat && streaming(node, lookup), node, thoughts);
     }
   }
-  end(true);
+  end(false);
   flushChain();
   return { runs, chains };
 }
