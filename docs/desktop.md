@@ -9,6 +9,14 @@ On the start screen, choose a recent project or select **Open Folder…**. If th
 
 Each local project runs separately. You can stop or restart one project without quitting the app. Collab saves the window's position and size, not the open tabs or their order. On macOS, use the application menu or menu bar to reach the app. On Linux, **Quit Collab** is available on the projects screen.
 
+### Recent projects and connections
+
+{% include release-note.html after="0.9.0" %}
+
+The Projects screen lists local projects, SSH groups and saved addresses.
+On macOS, **File → Open Recent** groups the entries by type, with the most
+recent first in each group.
+
 ## Tabs
 
 The desktop app has one window with a tab for each open project and remote
@@ -79,6 +87,17 @@ only that entry.
   refuse it: `AllowTcpForwarding no`, `AllowStreamLocalForwarding no`,
   `DisableForwarding yes`, a `PermitOpen` limit, and `restrict` or
   `no-port-forwarding` on your key.
+
+### Reconnect to an SSH group
+
+{% include release-note.html after="0.9.0" %}
+
+After a connection drops, select **Reconnect** in the disconnected tab.
+If several tabs lose their connection, each reconnects to its own group.
+If a group does not open, the dialog names the group and explains why.
+Select **Try again** to retry that group.
+
+On macOS, external links from a remote tab open in your system browser.
 
 ### Sign in to ChatGPT from an SSH tab
 
@@ -155,9 +174,19 @@ Closing the tab does not stop the group.
 
 If the group is on another host and you use [manual SSH forwarding](browser.md#forward-a-remote-port), keep that forward running. A paired tab has the [full authority of the group](browser.md#what-pairing-allows).
 
-### Count waits from remote tabs
+## Notifications and wait counts
 
 {% include release-note.html after="0.9.0" %}
+
+In a background project, a new message to you can produce a notification
+even if a decision already waits. When the group finishes a stretch of
+work, it sends one notice, such as **All members are idle** or
+**All work finished**. The latter means the task board is clear and at
+least one task finished. Collab does not send these notices for the tab
+you are using. Select a notice to return to the project and see what it
+reported. Your system notification settings still apply.
+
+### Count waits from remote tabs
 
 The Dock and tray count waits for your permission, answers to questions,
 plan approvals, and votes in polls. Finished tasks do not count. Both

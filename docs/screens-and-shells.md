@@ -116,3 +116,23 @@ each MCP client joins with `collab mcp --as NAME`.
   if the label is shorter. A member's suggestion disappears when you
   write to that member or it starts a new turn. In Tern, the × button on
   a suggestion removes it and leaves the draft as it is.
+
+## Dialogs and approval
+
+{% include release-note.html after="0.9.0" %}
+
+Provider choice, sign-in, saved endpoints, and close confirmations use
+the same order: title, contents, then actions. In a narrow Web window, a
+picker with a preview puts it below the list.
+
+A command approval shows the full command with its line breaks. If it
+is long, scroll the command text above the answers. **Plan** and **Diff**
+put their actions in the footer. **Cancel plan** asks for confirmation.
+
+## Check who receives a draft
+
+{% include release-note.html after="0.9.0" %}
+
+The recipient line below the composer names the active advisor for a
+message with no address. A misspelled name still shows a warning and the
+recipients that Collab will use.

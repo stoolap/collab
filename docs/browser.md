@@ -14,7 +14,8 @@ Without Tern, stop the terminal session with `/quit`, then run
 `collab web serve [DIR]`. The conversation continues there. Open the
 address printed in the terminal and enter its code. Press Enter for a
 new code or Ctrl+C to stop the group. The group runs even without a tab.
-You can also run it without a terminal after you set up the project.
+See [Set up a group without a terminal](#set-up-a-group-without-a-terminal)
+to start it from a service or another non-interactive environment.
 
 You can also install the group as a desktop web app. Use **Install** in
 Chrome or Edge, or **File → Add to Dock** in Safari on macOS Sonoma or later. The
@@ -38,9 +39,11 @@ its standard output are one. Without a terminal:
   code works once and expires in 2 minutes.
 - The paired page asks the setup questions: the provider and its sign-in,
   the first commit, the Git identity and trust in the repository. The
-  project opens on the same page after the last answer. On a Windows host,
-  the page shows how to sign in to Claude Code or Antigravity there and
-  does not start the sign-in itself.
+  project opens on the same page after the last answer. Open sign-in links
+  in your own browser; Collab does not open a browser on the host. If
+  Claude Code or Antigravity gives you a code, enter it in the paired page.
+  On a Windows host, the page shows how to sign in to these two providers
+  there and does not start the sign-in itself.
 - `/quit` on the page stops the group. On Linux and macOS, SIGTERM stops it
   in the same way.
 
@@ -57,6 +60,34 @@ over SSH. Such a group prints no code.
 - Open **Work Tape** to follow task stages and member steps. Load details for a time range or return to the live edge. The stream also shows commands, file changes, decision waits and turn receipts. Open a background job to see its owner, status and output. For costs and team activity, see [Usage](providers-and-sign-in.md#usage).
 
 When the page reconnects, it can return to the previous view and reading position. Text typed while the page is disconnected is not sent.
+
+### Connection, composer, and reading position
+
+{% include release-note.html after="0.9.0" %}
+
+- The rail shows **Slow connection** or **Very slow connection** with
+  the measured delay. On a phone, use the connection icon. The notice
+  does not move the composer or take focus from it.
+- The composer wraps at spaces. After you add an image, it shows the
+  pending upload and a **Cancel** button. A slow upload also shows a card
+  that does not block the composer.
+- Scroll up from the end to stop following new rows in the stream or a
+  scrolling panel. Scroll back to the end to follow again. The stream
+  keeps your place when a row above you grows.
+- The last work block says **Working** while a member is working and
+  **Worked** when that work ends.
+- An action button that opens a web address uses your browser, not the
+  browser on the host.
+
+### Notifications
+
+{% include release-note.html after="0.9.0" %}
+
+Turn on the bell and allow notifications in your browser. While the tab
+is hidden or the window is not focused, a new message to you can notify
+you even if a decision already waits. When the group becomes idle, an
+idle notice can appear if no decision or message takes priority. Select a
+notification to return to the tab.
 
 ## What pairing allows
 

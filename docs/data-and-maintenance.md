@@ -72,10 +72,12 @@ builds in the data directory, which collab does not delete for you.
 {% include release-note.html after="0.9.0" %}
 
 On Linux and macOS, `collab-run-bin/` is first in the PATH of a member's
-shell commands. Its `gh`, `cargo` and `go` run your own programs. For a
-test, a build or a CI watch they also tell Collab that it runs: which
-command, one `-p` package, the CI run's number and repository, and test
-counts. Collab keeps this in memory only. `COLLAB_RUN_WATCH=0` in
+shell commands. Its `gh`, `cargo` and `go` run your own programs. Collab
+shows a live row in the stream for a long test, build or CI watch. Open
+the row for progress details: test counts, Cargo's current crate and
+warning or error counts, or the jobs of the watched GitHub Actions run.
+The output of a background job is available from that job's row.
+Collab keeps its progress data in memory only. `COLLAB_RUN_WATCH=0` in
 `env/<name>` turns it off for one member, from its next start. The
 member's instructions follow in its next new conversation, or, for an
 OpenAI member, at its next compaction.
