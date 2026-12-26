@@ -14,7 +14,8 @@ use serde::{Deserialize, Serialize};
 use super::{files, paths, search_path};
 
 /// A test starts real shells, also on a loaded machine.
-const ASK_WAIT: Duration = Duration::from_secs(if cfg!(test) { 30 } else { 3 });
+const TEST_WAIT: Duration = Duration::from_secs(30);
+const ASK_WAIT: Duration = if cfg!(test) { TEST_WAIT } else { Duration::from_secs(3) };
 /// Ends our line, so that the person knows where it comes from.
 const SIGN: &str = "# added by Collab";
 
@@ -81,6 +82,12 @@ impl Shell {
             _ => Kind::Other,
         };
         Self { program, kind, home: home.into(), folder, wait: ASK_WAIT }
+    }
+
+    /// For a test of another crate: `cfg!(test)` is false here then.
+    #[cfg(feature = "package-lock-test")]
+    pub fn for_test(self) -> Self {
+        Self { wait: TEST_WAIT, ..self }
     }
 
     /// Make a new terminal find the folder. `store` keeps what to undo. An

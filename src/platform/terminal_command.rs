@@ -110,7 +110,8 @@ impl TerminalCommand {
     /// Use a disposable account directory in tests outside this crate.
     #[cfg(feature = "package-lock-test")]
     pub fn for_test(home: &Path, cli: &Path, shell: Option<PathBuf>) -> io::Result<Self> {
-        Self::in_home(home, cli, shell)
+        let command = Self::in_home(home, cli, shell)?;
+        Ok(Self { shell: command.shell.map(Shell::for_test), ..command })
     }
 
     fn in_home(home: &Path, cli: &Path, shell: Option<PathBuf>) -> io::Result<Self> {
