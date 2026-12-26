@@ -1,6 +1,6 @@
 title: Collab
 url: https://collab.stoolap.io
-collab_version: '0.9.0'
+collab_version: '0.9.1'
 plugins:
   - jekyll-relative-links
 defaults:
