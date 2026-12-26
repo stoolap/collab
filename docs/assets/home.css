@@ -19,7 +19,8 @@
 .steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 12px 24px; margin: 0; padding: 0; list-style: none; font-size: 15px; line-height: 22px; }
 .steps p { margin: 0; color: var(--muted); font-size: 14px; line-height: 20px; }
 .step { font-weight: 600; }
-.hero .actions { margin-top: 20px; }
+.hero .actions { margin-top: 20px; gap: 8px; }
+.hero .button { padding-inline: 12px; }
 .playback button { padding: 3px 0; border: 0; background: none; color: var(--link); font-size: 13px; line-height: 20px; font-weight: 600; }
 .playback button:hover { text-decoration: underline; }
 .playback [data-play="Replay"]::before { content: "↺ " / ""; }
@@ -132,7 +133,7 @@
   .homepage main { padding-top: 16px; }
   .homepage h1 { margin-bottom: 8px; font-size: 24px; line-height: 28px; text-wrap: balance; }
   .hero .intro { margin-bottom: 8px; font-size: 14px; line-height: 20px; }
-  .hero .actions { margin-top: 12px; gap: 8px; }
+  .hero .actions { margin-top: 12px; }
   .homepage h2:not(.eyebrow) { font-size: 25px; }
   .intro { font-size: 16px; line-height: 26px; }
   .session { height: min(850px, 100svh - 64px); margin-inline: -16px; border-inline: 0; border-radius: 0; }

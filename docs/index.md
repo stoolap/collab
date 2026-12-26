@@ -45,7 +45,7 @@ systems:
       </ol>
       {% if player %}<div class="playback"><button type="button" data-play hidden></button><p role="status"></p></div>{% endif %}
     </div>
-    <div class="actions"><a class="button primary" href="#downloads">Install</a><a class="button" href="#documentation">Documentation</a><a class="button" href="{{ source }}">Source</a></div>
+    <div class="actions"><a class="button primary" href="#downloads">Install</a><a class="button" href="#documentation">Documentation</a><a class="button" href="{{ source }}">{% include github.html %}</a></div>
   </div>
   {% if player %}<div class="session" data-session-frame="{{ player | relative_url }}">
     <div class="session-loading" role="status" aria-label="Loading the sample session">{% include_relative assets/logo.svg %}</div>

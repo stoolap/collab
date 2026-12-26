@@ -22,7 +22,7 @@
       {% capture links %}
         <a href="{{ '/#documentation' | relative_url }}"{% if page.layout == 'documentation' %} aria-current="true"{% endif %}>Documentation</a>
         <a href="{{ '/#downloads' | relative_url }}">Downloads</a>
-        <a href="https://github.com/stoolap/collab">Source</a>
+        <a href="https://github.com/stoolap/collab">{% include github.html %}</a>
       {% endcapture %}
       <div class="nav-links">{{ links }}</div>
       <button class="search-open" type="button" aria-label="Search documentation" aria-haspopup="dialog">Search<kbd aria-hidden="true"></kbd></button>

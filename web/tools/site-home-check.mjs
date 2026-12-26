@@ -186,6 +186,14 @@ for (const [name, prefix, address] of [["root", "", "https://cllb.sh"], ["sub", 
     for (const line of prose(html.find(node => node.tagName === "body"))) {
       assert.doesNotMatch(line, /\bcollab\b/, `Product name in ${path}: ${line.trim()}`);
     }
+    const links = html.filter(node => node.tagName === "a");
+    assert(links.every(node => text(node) !== "Source"), `Name the repository link GitHub in ${path}.`);
+    for (const className of ["nav-links", "mobile-nav", ...(page === "index" ? ["actions"] : [])]) {
+      const repository = [...nodes(html.find(node => attr(node, "class") === className))]
+        .filter(node => attr(node, "href") === "https://github.com/stoolap/collab");
+      assert.deepEqual(repository.map(node => [text(node), [...nodes(node)].filter(n => n.tagName === "svg").length]),
+        [["GitHub", 1]], `${className} in ${path}.`);
+    }
   }
 }
 assert(files.get(previewImage).data.length < 300 * 1024, "Keep the preview image under 300 KB.");
@@ -583,6 +591,10 @@ try {
       await inView("The step list", page.locator(".steps"));
       await inView("The play control", page.locator("[data-play]"));
       for (const link of await page.locator(".hero .actions a").all()) await inView("Each link", link);
+      if (width >= 390) {
+        const rows = await page.locator(".hero .actions a").evaluateAll(all => new Set(all.map(node => node.getBoundingClientRect().top)).size);
+        assert.equal(rows, 1, `The hero links are on one row at ${width} px.`);
+      }
       const top = await page.locator(".session").evaluate(node => node.getBoundingClientRect().top);
       if (width >= 1264) {
         assert(top < 80, "The window starts under the site header.");
