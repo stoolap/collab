@@ -823,7 +823,8 @@ impl Browser {
             if inbox.is_some() {
                 self.caret = Some(super::REPLY);
             }
-            reveal = inbox.or_else(|| self.reveal.take().and_then(|serial| app.reveal_target(serial)));
+            let conversation = app.conversation_reveal();
+            reveal = inbox.or(conversation).or_else(|| self.reveal.take().and_then(|serial| app.reveal_target(serial)));
         }
         let focus = self.caret.take().map(|id| {
             app.surface.check_keys = id == super::CHECK_FIELD;

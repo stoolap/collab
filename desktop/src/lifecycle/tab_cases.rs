@@ -471,7 +471,17 @@ fn a_message_in_a_local_project_gives_a_notice_that_opens_it() {
         let (build, life) = project(app, "Build");
         let (review, _) = project(app, "Review");
         row_shows(app, "message-ready", "NAMES === 'Projects|Build|Review' && FRONT === 'Review'");
-        build.eval("window.__collabNoticeClick = (...named) => { document.title = `named ${named}`; }").unwrap();
+        build
+            .eval(
+                "window.told = []; window.__collabNoticeClick = (...named) => { told.push(`named ${named}`); };
+                 document.addEventListener('visibilitychange', () => told.push(document.hidden ? 'hidden' : 'shown'))",
+            )
+            .unwrap();
+        // The tab's click tells the page only that it shows again.
+        press(app, &tab("Build", ".tab-name"));
+        page_shows(&build, "tab-shown", "told.join() === 'shown' && document.hasFocus()");
+        press(app, &tab("Review", ".tab-name"));
+        page_shows(&build, "tab-hidden", "told.join() === 'shown,hidden'");
         let message = |serial| UnreadMessage { serial, text: "@ada: Is the report ready?".into(), failed: false };
         life.worker_notice(&build, 0, StatusEvent::Changed, ProjectStatus { message: Some(message(41)), ..ProjectStatus::default() });
         let marked = format!("{}.dataset.dot === 'notice'", tab("Build", ".tab-dot"));
@@ -482,7 +492,9 @@ fn a_message_in_a_local_project_gives_a_notice_that_opens_it() {
         assert_eq!(Notifications::waiting(&build, 0), 0, "a message is on no badge");
         on_main(app, move |app| Notifications::activate(app, id));
         until(|| build.is_front());
-        page_shows(&build, "message-opened", "document.title === 'named 41'");
+        // The page can show itself, and collab open a message there, before the click names one: collab takes either order
+        // (`src/app/tsp/web_screen/tests/returns.rs`).
+        page_shows(&build, "message-opened", "told.length === 4 && told.slice(2).sort().join() === 'named 41,shown'");
 
         // What each page tells collab, `here` in `web/src/pages/here.ts`: only the front one, while its window has the focus.
         let here = "!document.hidden && document.hasFocus()";

@@ -79,31 +79,49 @@ impl App {
         }
         // The address is part of the draft, so only an `Esc` that removes it counts.
         let addressed = is_escape(&input) && self.draft_address().is_some();
+        let read = self.news.returned.take().filter(|read| self.unshown(&read.frame));
+        let open = self.reply_index();
         let from = self.front();
         let result = run(self, input);
         let to = self.front();
         if from != to || (addressed && self.draft_address().is_none()) {
             self.surface.front_change = Some(FrontChange { from, to, frame: Cell::new(None) });
         }
+        if let Some(read) = read {
+            if self.reply_index() == open {
+                self.news.returned = Some(read);
+            } else {
+                self.unread_again(read);
+            }
+        }
         result
+    }
+
+    /// Runs a change of `Front` that no input of this screen made.
+    pub(super) fn changing_front(&mut self, run: impl FnOnce(&mut Self)) {
+        let from = self.front();
+        run(self);
+        self.surface.front_change = Some(FrontChange { from, to: self.front(), frame: Cell::new(None) });
+    }
+
+    /// Whether the person made the current input before the page showed `frame`.
+    fn unshown(&self, frame: &Cell<Option<u64>>) -> bool {
+        // A screen that counts no frames cannot tell: it takes every input.
+        self.surface.input_acked.is_some_and(|acked| frame.get().is_none_or(|frame| acked < frame))
     }
 
     /// Notes the frame that shows the last change first.
     pub(super) fn front_drawn(&self, frame: DecisionFrame) {
-        if let Some(change) = &self.surface.front_change
-            && change.frame.get().is_none()
-            && let DecisionFrame::AwaitingAck(seq) = frame
-        {
-            change.frame.set(Some(seq));
+        let DecisionFrame::AwaitingAck(seq) = frame else { return };
+        let change = self.surface.front_change.as_ref().map(|change| &change.frame);
+        let read = self.news.returned.as_ref().filter(|read| read.page == self.surface.browser).map(|read| &read.frame);
+        for first in change.into_iter().chain(read).filter(|first| first.get().is_none()) {
+            first.set(Some(seq));
         }
     }
 
     fn repeats_unshown(&self, input: &Input<Msg>) -> bool {
-        // A screen that counts no frames cannot tell: it takes every input.
-        let (Some(change), Some(acked)) = (&self.surface.front_change, self.surface.input_acked) else { return false };
-        if change.frame.get().is_some_and(|frame| acked >= frame) {
-            return false;
-        }
+        let Some(change) = self.surface.front_change.as_ref().filter(|change| self.unshown(&change.frame)) else { return false };
         is_escape(input)
             || matches!(input, Input::Msg(Msg::ClosePanel, _))
             || self.door(input).is_some_and(|(panel, steps)| {

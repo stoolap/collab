@@ -771,13 +771,10 @@ impl App {
                     }
                 });
                 let posts = if from_search { ui::scroll().key("thread").gap(ui::Gap::Sm).prop("grow", true) } else { panel_stream("thread") }.children(posts);
-                let waiting = board.lines().filter_map(board_item).filter_map(|(id, _, title)| {
-                    let question = super::super::task_wait_question(title)?;
-                    (question == self.surface.task_wait_reply.unwrap_or(self.entries[i].post)).then(|| {
-                        ui::text(format!("Task {id} · {}", super::super::task_title_wait(title).1.unwrap_or_default())).key(format!("wait-{id}")).into()
-                    })
+                let waiting = self.conversation_waits(i, board).map(|(id, title)| {
+                    ui::text(format!("Task {id} · {}", super::super::task_title_wait(title).1.unwrap_or_default())).key(format!("wait-{id}"))
                 });
-                let waiting: Vec<Node<Msg>> = waiting.collect();
+                let waiting: Vec<Node<Msg>> = waiting.map(Into::into).collect();
                 // the reply answers its newest post not the person's
                 let e = self.replying().unwrap_or(&self.entries[i]);
                 // under it the reply, written in the composer's text: tern

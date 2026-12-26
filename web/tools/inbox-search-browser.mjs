@@ -240,6 +240,44 @@ export async function verifyInboxSearch({ corpus, shots, send, evaluate, capture
   console.log("Chromium: My messages search states and in-place Markdown highlights in both themes");
   await verifyInboxRowEdges({ corpus, shots, send, evaluate, capture }, root);
   await verifyInboxGeometry({ corpus, shots, send, evaluate, capture }, root);
+  await verifyConversationReveal({ corpus, shots, send, evaluate, capture }, root);
+}
+
+// The person left a conversation open, scrolled up. What came in it, or another conversation opened in its place,
+// keeps that scroll position, so collab reveals the message.
+async function verifyConversationReveal({ corpus, shots, send, evaluate, capture }, root) {
+  const id = "layer.inbox.thread", view = `${root}.querySelector('[data-id="${id}"] .cb-scroll-view')`;
+  const message = (key, lines) => ({ id: `${id}.${key}`, k: "message", p: { key, author: "@cedar", side: "start", chatPart: "reply", time: "21:08" },
+    c: [{ id: `${id}.${key}.t`, k: "md", p: { text: Array.from({ length: lines }, (_, i) => `- Line ${i + 1} of ${key}.`).join("\n") } }] });
+  const place = key => evaluate(`(() => {
+    const row = ${root}.querySelector('[data-id="${id}.${key}"]').getBoundingClientRect(), box = ${view}.getBoundingClientRect();
+    return { top: row.top - box.top, height: box.height };
+  })()`);
+  await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
+  for (const way of ["same", "other"]) {
+    const records = corpusScene(corpus, "browser-reply");
+    const frame = records.findLast(record => record.verb === "f").body;
+    const find = node => node.id === id ? node : node.c?.map(find).find(Boolean);
+    const thread = frame.ops.filter(op => op[0] === "add").map(op => find(op[4])).find(Boolean);
+    thread.c = [message("before", 40), message("open", 40)];
+    const update = (step, ...ops) => evaluate(`(async () => {
+      window.recording.accept(${JSON.stringify({ dir: "out", verb: "f", body: { sf: frame.sf, s: frame.s + step, ops } })});
+      for (let i = 0; i < 4; i++) await new Promise(r => requestAnimationFrame(r));
+    })()`);
+    await evaluate(`window.drawRecording(${JSON.stringify(records)}, null, false, true)`);
+    const box = await evaluate(`${view}.getBoundingClientRect().toJSON()`);
+    await send("Input.dispatchMouseEvent", { type: "mouseWheel", x: box.x + box.width / 2, y: box.y + box.height / 2, deltaX: 0, deltaY: -400 });
+    await evaluate(`new Promise(r => setTimeout(r, 300))`);
+    const gone = way === "same" ? [] : ["before", "open"].map(key => ["del", `${id}.${key}`]);
+    await update(1, ...["first", "second"].map(key => ["add", `${id}.${key}`, id, null, message(key, way === "same" ? 40 : 90)]), ...gone);
+    const kept = await place("second");
+    assert.ok(kept.top >= kept.height, `${way}: the view follows no end that the person left: ${JSON.stringify(kept)}`);
+    await update(2, ["reveal", `${id}.first`, "start"]);
+    const shown = await place("first");
+    assert.ok(shown.top >= -1 && shown.top < 40, `${way}: the first new message starts in view: ${JSON.stringify(shown)}`);
+    if (shots) await capture(`conversation-reveal-${way}`);
+  }
+  console.log("Chromium: a conversation left scrolled up shows the first message that came in it");
 }
 
 export async function verifyInboxSearchKeys({ corpus, evaluate }, { clickKind, harness }) {

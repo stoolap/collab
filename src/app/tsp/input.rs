@@ -229,6 +229,26 @@ impl App {
         Some(format!("layer.inbox.conversation.thread.{serial}"))
     }
 
+    /// The post that came to the open conversation while the person was away,
+    /// or the one opened over another conversation.
+    pub(super) fn conversation_reveal(&mut self) -> Option<String> {
+        let serial = self.revealed_post(self.surface.browser)?;
+        let mut board = String::new();
+        let _ = self.hub.board(&mut board);
+        let above = self.surface.inbox_search.opened.is_some() || self.conversation_waits(self.reply_index()?, &board).next().is_some();
+        Some(format!("layer.inbox.{}thread.{serial}", if above { "conversation." } else { "" }))
+    }
+
+    /// The board's tasks that wait for the reply to conversation `i`: id and title.
+    pub(super) fn conversation_waits<'a>(&self, i: usize, board: &'a str) -> impl Iterator<Item = (&'a str, &'a str)> + use<'a> {
+        let question = self.surface.task_wait_reply.unwrap_or(self.entries[i].post);
+        board
+            .lines()
+            .filter_map(board_item)
+            .filter(move |(_, _, title)| super::super::task_wait_question(title) == Some(question))
+            .map(|(id, _, title)| (id, title))
+    }
+
     fn entry_action_index(&mut self, serial: u64, action: EntryAction) -> Option<usize> {
         let index = self.entry_index(serial);
         let target = index.filter(|&i| {
@@ -1282,7 +1302,8 @@ impl App {
                         if inbox.is_some() {
                             caret = Some(REPLY);
                         }
-                        if let Some(target) = inbox.or_else(|| reveal.take().and_then(|serial| self.reveal_target(serial))) {
+                        let conversation = self.conversation_reveal();
+                        if let Some(target) = inbox.or(conversation).or_else(|| reveal.take().and_then(|serial| self.reveal_target(serial))) {
                             super::frames::drawn(s.reveal(*sf, &target, RevealAt::Start))?;
                         }
                     }

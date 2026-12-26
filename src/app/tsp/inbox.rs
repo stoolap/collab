@@ -360,9 +360,12 @@ impl App {
                     self.surface.task_wait_reply = thread.iter().rev().map(|&j| self.entries[j].post).find(|post| waiting.contains(post));
                 }
             }
-            let had = self.unread.len();
+            let first = self.unread.iter().copied().filter(|u| thread.contains(u)).min();
             self.unread.retain(|u| !thread.contains(u));
-            let mut was_unread = self.unread.len() < had;
+            let mut was_unread = first.is_some();
+            if self.reply_index().is_some() {
+                self.news.reveal = Some((self.surface.browser, self.entries[first.unwrap_or(i)].serial));
+            }
             for j in &thread {
                 was_unread |= self.inbox_history.unread.remove(&self.entries[*j].post);
             }
@@ -468,7 +471,7 @@ impl App {
         let from = self.surface.hidden_from.take()?;
         let i = self.unread.iter().copied().filter(|&i| self.entries[i].serial >= from && preview.is_none_or(|s| self.entries[i].serial == s)).max();
         let i = i.filter(|_| self.can_open_returned())?;
-        self.open_message(i);
+        self.read_on_return(self.surface.browser, |app| app.changing_front(|app| app.open_message(i)));
         self.surface.returned = true;
         Some(self.editor_focus())
     }
@@ -483,6 +486,11 @@ impl App {
         let mut effect = Effect::default();
         if self.close_screen.confirming || self.secret_window() {
             return effect;
+        }
+        // The page showed itself before it sent the click: what that read may
+        // not be what the notice told of.
+        if let Some(read) = self.news.returned.take().filter(|read| read.event == self.news.event) {
+            self.unread_again(read);
         }
         let told = self.told_entry(named).filter(|i| !self.asks.contains(i) && !self.plan_waiting(*i));
         if let Some(i) = told.filter(|i| self.unread.contains(i)) {
@@ -502,6 +510,8 @@ impl App {
             self.surface.returned = true;
             effect.caret = Some(self.editor_focus());
         }
+        // its conversation still shows, beside what the notice told of
+        self.read_open();
         effect
     }
 

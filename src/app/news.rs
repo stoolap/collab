@@ -16,6 +16,7 @@
 //! event, told once by a notification, whatever else already waits.
 
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::*;
@@ -52,6 +53,25 @@ pub(crate) struct News {
     pub(super) read_in_tern: Option<u64>,
     /// The last message or failed turn, for a local desktop project.
     last: Option<u64>,
+    /// The post to scroll to in a conversation that was already open: its
+    /// view keeps the place where it was. True for the page, false for Tern.
+    pub(super) reveal: Option<(bool, u64)>,
+    /// Until an input that the person made after the screen showed it.
+    pub(super) returned: Option<ReadOnReturn>,
+}
+
+/// What was read because the person came back, with no input of theirs.
+pub(super) struct ReadOnReturn {
+    /// They came back to the page, not to Tern.
+    pub(super) page: bool,
+    /// The last event told at that time.
+    pub(super) event: u64,
+    /// By serial.
+    unread: Vec<u64>,
+    /// By post, of those brought back after a restart.
+    restored: Vec<i64>,
+    /// The first frame that shows them; none until it is drawn.
+    pub(super) frame: Cell<Option<u64>>,
 }
 
 impl App {
@@ -165,27 +185,67 @@ impl App {
     /// what came there while they were away: true if that changed the count.
     pub(super) fn seen_at(&mut self, seen: Seen) -> bool {
         let unread = self.unread.len();
-        if std::mem::replace(&mut self.news.seen, seen) != seen {
-            self.read_open();
+        if std::mem::replace(&mut self.news.seen, seen) != seen && seen != Seen::Away && !self.unread.is_empty() {
+            let page = seen == Seen::Here;
+            if let Some(first) = self.read_on_return(page, Self::read_open) {
+                self.news.reveal = Some((page, first));
+            }
         }
         self.unread.len() != unread
     }
 
-    /// The messages of the open conversation are read while the person is there.
-    pub(super) fn read_open(&mut self) {
-        if self.news.seen == Seen::Away || self.unread.is_empty() {
-            return;
+    /// Notes what `read` reads because the person came back.
+    pub(super) fn read_on_return<R>(&mut self, page: bool, read: impl FnOnce(&mut Self) -> R) -> R {
+        let (unread, restored) = (self.unread.clone(), self.inbox_history.unread.clone());
+        let result = read(self);
+        if self.unread.len() < unread.len() {
+            self.news.returned = Some(ReadOnReturn {
+                page,
+                event: self.news.event,
+                unread: unread.into_iter().filter(|ix| !self.unread.contains(ix)).map(|ix| self.entries[ix].serial).collect(),
+                restored: restored.difference(&self.inbox_history.unread).copied().collect(),
+                frame: Default::default(),
+            });
         }
-        let Some(open) = self.reply_index() else { return };
+        result
+    }
+
+    /// The conversation gave way before the person saw what came in it.
+    pub(super) fn unread_again(&mut self, read: ReadOnReturn) {
+        for serial in read.unread {
+            if let Some(ix) = self.entry_index(serial).filter(|ix| !self.unread.contains(ix)) {
+                self.unread.push(ix);
+            }
+        }
+        self.inbox_history.unread.extend(read.restored);
+    }
+
+    /// The post of the open conversation that the page, or Tern, scrolls to
+    /// in the frame it draws now.
+    pub(super) fn revealed_post(&mut self, page: bool) -> Option<u64> {
+        let (_, serial) = self.news.reveal.take_if(|(at, _)| *at == page)?;
+        let (open, ix) = (self.reply_index()?, self.entry_index(serial)?);
+        self.thread(open).contains(&ix).then_some(serial)
+    }
+
+    /// The messages of the open conversation are read while the person is
+    /// there. Returns the first of them, by serial.
+    pub(super) fn read_open(&mut self) -> Option<u64> {
+        // One opened from a search shows the match and does not follow its end.
+        if self.news.seen == Seen::Away || self.unread.is_empty() || self.surface.inbox_search.opened.is_some() {
+            return None;
+        }
+        let open = self.reply_index()?;
         let thread = self.thread(open);
-        let newest = self.unread.iter().copied().filter(|ix| thread.contains(ix)).max();
-        let Some(newest) = newest else { return };
+        let came = self.unread.iter().copied().filter(|ix| thread.contains(ix));
+        let (first, newest) = (came.clone().min()?, came.max()?);
         self.unread.retain(|ix| !thread.contains(ix));
         // Tern gets it all the same, and notifies if its window is in the background
         if self.news.seen == Seen::Tern {
             self.surface.held = Some(self.entries[open].serial);
             self.news.read_in_tern = Some(self.entries[newest].serial);
         }
+        Some(self.entries[first].serial)
     }
 
     /// For a local desktop project: the last message or failed turn while it
