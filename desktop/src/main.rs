@@ -3,9 +3,9 @@
 mod address;
 #[cfg(target_os = "macos")]
 mod caption;
-#[cfg(all(unix, feature = "trial-console"))]
+#[cfg(unix)]
 mod console;
-#[cfg(not(all(unix, feature = "trial-console")))]
+#[cfg(not(unix))]
 #[path = "console/off.rs"]
 mod console;
 #[cfg(unix)]

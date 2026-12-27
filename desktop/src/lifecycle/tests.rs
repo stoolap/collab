@@ -11,7 +11,6 @@ use super::*;
 
 #[path = "address_cases.rs"]
 mod address_cases;
-#[cfg(feature = "trial-console")]
 #[path = "console_cases.rs"]
 mod console_cases;
 #[path = "docker_cases.rs"]

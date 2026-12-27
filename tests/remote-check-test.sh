@@ -67,7 +67,6 @@ EOF
 cargo generate-lockfile -q --offline
 mkdir -p desktop/src
 cp Cargo.toml Cargo.lock desktop/
-printf '\n[features]\ntrial-console = []\n' >>desktop/Cargo.toml
 cp src/lib.rs desktop/src/lib.rs
 mkdir src/bin
 cat >src/bin/collab.rs <<'EOF'

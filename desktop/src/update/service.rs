@@ -77,7 +77,7 @@ impl Updates {
     }
 
     /// Offer an update that `install` installs.
-    #[cfg(all(test, target_os = "linux", feature = "trial-console"))]
+    #[cfg(all(test, target_os = "linux"))]
     pub fn offer(app: &AppHandle, install: impl FnOnce() -> tauri_plugin_updater::Result<()> + Send + 'static) {
         app.state::<Self>().state().flow.package = Some(Box::new(install));
         Self::show_fixture(app, Status::Ready, Some("1.2.3"), None);

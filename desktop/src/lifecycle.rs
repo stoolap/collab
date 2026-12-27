@@ -508,11 +508,11 @@ pub(crate) enum DialogChoice {
     StopAll,
     Force,
     Discard,
-    #[cfg(all(unix, feature = "trial-console"))]
+    #[cfg(unix)]
     CloseTerminal,
-    #[cfg(all(unix, feature = "trial-console"))]
+    #[cfg(unix)]
     Quit,
-    #[cfg(all(unix, feature = "trial-console", any(test, not(target_os = "linux"))))]
+    #[cfg(all(unix, any(test, not(target_os = "linux"))))]
     Restart,
 }
 
@@ -532,11 +532,11 @@ impl DialogChoice {
             Self::StopAll => "Stop projects",
             Self::Force => "Force stop",
             Self::Discard => "Discard changes",
-            #[cfg(all(unix, feature = "trial-console"))]
+            #[cfg(unix)]
             Self::CloseTerminal => "Close terminal",
-            #[cfg(all(unix, feature = "trial-console"))]
+            #[cfg(unix)]
             Self::Quit => "Quit",
-            #[cfg(all(unix, feature = "trial-console", any(test, not(target_os = "linux"))))]
+            #[cfg(all(unix, any(test, not(target_os = "linux"))))]
             Self::Restart => "Restart",
         }
     }

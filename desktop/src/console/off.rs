@@ -1,4 +1,4 @@
-//! What the app calls in the place of console.rs when it has no terminal tab: on Windows, and without the feature `trial-console`.
+//! What the app calls in the place of console.rs on Windows, where it has no terminal tab yet.
 
 use tauri::{AppHandle, Webview};
 
@@ -19,11 +19,6 @@ pub(crate) fn guard(_: &AppHandle, _: Ending, end: impl FnOnce() + Send + 'stati
 }
 
 pub(crate) fn selected(_: &AppHandle, _: &str) -> bool {
-    false
-}
-
-#[cfg(target_os = "macos")]
-pub(crate) fn select_all(_: &Webview) -> bool {
     false
 }
 

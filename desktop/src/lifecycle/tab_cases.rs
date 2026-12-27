@@ -783,10 +783,8 @@ fn the_row_shows_the_state_of_each_project_and_seven_tabs_fit() {
         });
         let names: Vec<_> = rows.iter().map(|row| row.split(" — ").next().unwrap()).collect();
         let longer: Vec<_> = (4..=7).map(|i| format!("a-longer-project-name-{i}")).collect();
-        let mut expected: Vec<_> = longer.iter().map(String::as_str).chain(["website", "", "Projects…", "Open Project…", "Connect over SSH…"]).collect();
-        if crate::console::HERE {
-            expected.extend(["", "New Terminal (Ctrl+Shift+T)"]);
-        }
+        let rest = ["website", "", "Projects…", "Open Project…", "Connect over SSH…", "", "New Terminal (Ctrl+Shift+T)"];
+        let expected: Vec<_> = longer.iter().map(String::as_str).chain(rest).collect();
         assert_eq!(names, expected, "a project without a tab is not last");
         if let Some(directory) = std::env::var_os("COLLAB_DESKTOP_SHOTS") {
             screenshot_pixels(directory, "tabs-menu");

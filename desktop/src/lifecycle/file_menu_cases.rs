@@ -106,25 +106,22 @@ fn open_recent_shows_headings_only_between_groups() {
     });
 }
 
-/// check.sh runs it with and without the feature `trial-console`.
 #[test]
-fn only_a_build_with_the_terminal_tab_has_its_rows() {
-    run("lifecycle::tests::file_menu_cases::only_a_build_with_the_terminal_tab_has_its_rows", 0, |app, start| {
+fn each_menu_has_a_row_that_opens_a_terminal() {
+    run("lifecycle::tests::file_menu_cases::each_menu_has_a_row_that_opens_a_terminal", 0, |app, start| {
         page_shows(start, "rows-start", "!document.getElementById('project-empty').hidden");
         let _search = child::find_search_path(|_, _| {}).unwrap();
         let (file, row) = on_main(app, |app| {
             let texts = |items: Vec<MenuItemKind<tauri::Wry>>| items.iter().filter_map(|item| Some(item.as_menuitem()?.text().unwrap())).collect::<Vec<_>>();
             (texts(file_menu::build(app).unwrap().0.items().unwrap()), texts(crate::switcher::menu(app).unwrap().items().unwrap()))
         });
-        let here = cfg!(feature = "trial-console");
-        assert_eq!(file.iter().position(|text| text.contains("Terminal")), here.then_some(1), "{file:?}");
-        assert_eq!(row.iter().position(|text| text.contains("Terminal")), here.then(|| row.len() - 1), "{row:?}");
-        // A row that is not in the menu opens nothing.
+        assert_eq!(file.iter().position(|text| text == "New Terminal"), Some(1), "{file:?}");
+        assert_eq!(row.last().map(String::as_str), Some("New Terminal (Ctrl+Shift+T)"), "{row:?}");
         let before = tabs::order(app).len();
-        assert_eq!(on_main(app, |app| file_menu::selected(app, "collab-menu-new-terminal")), here);
+        assert!(on_main(app, |app| file_menu::selected(app, "collab-menu-new-terminal")));
+        until(|| tabs::order(app).len() == before + 1);
         on_main(app, |app| crate::switcher::selected(app, MenuEvent { id: "switcher-terminal".into() }));
-        super::tab_cases::settled(app);
-        until(|| tabs::order(app).len() == before + if here { 2 } else { 0 });
+        until(|| tabs::order(app).len() == before + 2);
         app.exit(0);
     });
 }
@@ -139,8 +136,9 @@ fn the_file_menu_opens_a_tab_and_each_recent_project() {
             file
         });
         let wanted = |recent| {
-            let new = [on("New Tab")].into_iter().chain(crate::console::HERE.then(|| on("New Terminal")));
-            let rest = [
+            [
+                on("New Tab"),
+                on("New Terminal"),
                 on("Open Folder…"),
                 on("Open Address…"),
                 on("Connect over SSH…"),
@@ -149,8 +147,7 @@ fn the_file_menu_opens_a_tab_and_each_recent_project() {
                 on("Close Tab"),
                 on("Close Window"),
                 off("Stop Project…"),
-            ];
-            new.chain(rest).collect::<Vec<_>>()
+            ]
         };
         assert_eq!(rows(&file), wanted(false));
 

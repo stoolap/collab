@@ -798,7 +798,7 @@ pub(crate) fn pick_folder(window: &Webview, chosen: impl FnOnce(&Webview, Folder
 pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
     #[cfg(unix)]
     let builder = builder.manage(crate::docker::Docker::default());
-    #[cfg(all(unix, feature = "trial-console"))]
+    #[cfg(unix)]
     let builder = builder.manage(crate::console::Consoles::default());
     builder
         .manage(crate::remote::Remote::default())
@@ -839,21 +839,21 @@ pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
             crate::docker::docker_restart,
             #[cfg(unix)]
             crate::docker::docker_remove,
-            #[cfg(all(unix, feature = "trial-console"))]
+            #[cfg(unix)]
             crate::console::console_open,
-            #[cfg(all(unix, feature = "trial-console"))]
+            #[cfg(unix)]
             crate::console::console_next,
-            #[cfg(all(unix, feature = "trial-console"))]
+            #[cfg(unix)]
             crate::console::console_input,
-            #[cfg(all(unix, feature = "trial-console"))]
+            #[cfg(unix)]
             crate::console::console_resize,
-            #[cfg(all(unix, feature = "trial-console"))]
+            #[cfg(unix)]
             crate::console::console_title,
-            #[cfg(all(unix, feature = "trial-console"))]
+            #[cfg(unix)]
             crate::console::console_link,
-            #[cfg(all(unix, feature = "trial-console"))]
+            #[cfg(unix)]
             crate::console::console_menu,
-            #[cfg(all(unix, feature = "trial-console"))]
+            #[cfg(unix)]
             crate::console::console_close,
             crate::switcher::tab_menu,
             tabs::tab_list,

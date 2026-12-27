@@ -14,9 +14,7 @@ desktop=$PWD
 )
 sh tests/measure/check.sh
 cargo fmt --check
-# No release has the terminal tab yet. So check the app without it, and test the app with it.
-cargo clippy -q -- -D warnings
-cargo clippy -q --all-targets --features trial-console -- -D warnings
+cargo clippy -q --all-targets -- -D warnings
 node --test tests/window-theme.mjs tests/window-buttons.mjs tests/address-notice.mjs tests/address-link.mjs tests/page-requests.mjs tests/tab-tip.mjs tests/verify-update.mjs
 case $(uname -s) in
     MINGW*|MSYS*) powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/windows-nsis-stage.ps1 ;;
@@ -34,7 +32,4 @@ MINGW* | MSYS*) ;;
 esac
 # The repository's nextest limits: a test that hangs ends with its name.
 # On Linux each window test starts its own display. Without this one, a test that forgets it fails.
-if [ "$(uname -s)" = Linux ]; then
-    env -u DISPLAY -u WAYLAND_DISPLAY cargo nextest run --config-file ../.config/nextest.toml only_a_build_with_the_terminal_tab
-fi
-exec env -u DISPLAY -u WAYLAND_DISPLAY cargo nextest run --features trial-console --config-file ../.config/nextest.toml "$@"
+exec env -u DISPLAY -u WAYLAND_DISPLAY cargo nextest run --config-file ../.config/nextest.toml "$@"

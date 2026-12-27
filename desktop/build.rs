@@ -23,7 +23,7 @@ const FILES: [&str; 12] = [
     "tab-hover.js",
     "window-buttons.js",
 ];
-/// The page of the terminal tab and its files. Only the feature `trial-console` puts them in the app.
+/// The page of the terminal tab and its files. The app on Windows does not have them.
 const CONSOLE_PAGE: &str = "console.html";
 const CONSOLE_FILES: [&str; 2] = ["console.css", "console.js"];
 /// What build-web.mjs makes for that page.
@@ -42,7 +42,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let out = PathBuf::from(env::var_os("OUT_DIR").ok_or("Cargo did not set OUT_DIR")?);
     write_changed(&out.join("tauri.windows.conf.json"), include_bytes!("tauri.windows.conf.json"))?;
     let web = out.join("web");
-    let console = (env::var_os("CARGO_FEATURE_TRIAL_CONSOLE").is_some() && env::var_os("CARGO_CFG_UNIX").is_some()).then(|| out.join("console"));
+    let console = env::var_os("CARGO_CFG_UNIX").map(|_| out.join("console"));
     let (mut names, mut files) = (PAGES.to_vec(), FILES.to_vec());
     let mut build = Command::new("node");
     build.arg("build-web.mjs").arg(&out).env_remove("COLLAB_CONSOLE_DIR");

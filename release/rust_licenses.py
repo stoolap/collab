@@ -102,19 +102,18 @@ def render(*graphs):
     return RULE.join(parts) + "\n"
 
 
-def desktop_notices(target, features=()):
-    return render(metadata(target, directory=ROOT / "desktop", features=",".join(["packaged", *features])),
+def desktop_notices(target):
+    return render(metadata(target, directory=ROOT / "desktop", features="packaged"),
                   metadata(target, features=f"packaged-cli,{FEATURES}"))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--desktop", action="store_true", help="include the desktop app and its bundled CLI")
-    parser.add_argument("--desktop-feature", action="append", default=[], help="with --desktop: a feature that this build of the app also has")
     parser.add_argument("--output", type=Path, help="write UTF-8 to this file instead of stdout")
     parser.add_argument("target", help="Rust target triple")
     args = parser.parse_args()
-    text = desktop_notices(args.target, args.desktop_feature) if args.desktop else render(metadata(args.target))
+    text = desktop_notices(args.target) if args.desktop else render(metadata(args.target))
     if args.output:
         args.output.write_text(text, encoding="utf-8", newline="\n")
     else:

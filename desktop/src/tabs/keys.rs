@@ -169,12 +169,12 @@ mod tests {
         }
     }
 
-    /// check.sh runs it with and without the feature `trial-console`.
+    /// Windows has no terminal tab yet, so no key for one.
     #[cfg(not(target_os = "macos"))]
     #[test]
-    fn only_a_build_with_the_terminal_tab_has_its_keys() {
+    fn the_terminal_tab_has_its_keys_except_on_windows() {
         let read = |key, shift, at_terminal| shortcut(key, &Held { ctrl: true, alt: false, shift }, at_terminal);
-        let ours = |shortcut| cfg!(all(unix, feature = "trial-console")).then_some(shortcut);
+        let ours = |shortcut| cfg!(unix).then_some(shortcut);
         for at_terminal in [false, true] {
             let keys = [Key::T, Key::N, Key::W].map(|key| read(key, true, at_terminal));
             assert_eq!(keys, [ours(Shortcut::Terminal), ours(Shortcut::New), ours(Shortcut::Close)]);
