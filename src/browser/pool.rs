@@ -255,6 +255,9 @@ fn steps(page: &mut Page, steps: Vec<Value>, until: Instant, stopped: &dyn Fn() 
             }
         }
     }
+    for notice in page.take_guard_notices() {
+        let _ = writeln!(notices, "{notice}");
+    }
     for (target, n) in page.proxy.take_blocked() {
         let _ = writeln!(notices, "Blocked: {target}, {n} requests.");
     }

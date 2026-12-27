@@ -6,6 +6,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use serde_json::json;
+
 use super::cdp::{Error, Wait};
 use super::page::{Page, Step};
 use super::process::{Executable, FLAGS};
@@ -64,6 +66,11 @@ fn reply(socket: &mut TcpStream) {
     let url = request.split_ascii_whitespace().nth(1).unwrap_or_default();
     if let Some(to) = url.strip_prefix("/redirect?to=") {
         let _ = write!(socket, "HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    } else if url == "/download" {
+        let _ = write!(
+            socket,
+            "HTTP/1.1 200 OK\r\nContent-Disposition: attachment; filename=luna-fixture-download.txt\r\nContent-Length: 3\r\nConnection: close\r\n\r\nabc"
+        );
     } else {
         let body = "<!doctype html><title>Local fixture</title>";
         let _ = write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
@@ -91,6 +98,137 @@ fn page(exe: &Executable, root: &Path) -> Page {
 
 fn eval(page: &mut Page, js: &str) -> String {
     page.step(Step::Eval { js: js.into() }, wait()).unwrap()
+}
+
+#[test]
+fn browser_guard_dialogs_and_choosers_do_not_hold_steps() {
+    let Some(exe) = Executable::installed() else { return };
+    let root = tempfile::tempdir().unwrap();
+    let mut page = page(exe, root.path());
+    let http = Http::new();
+    let address = format!("http://{}/", http.at);
+    page.step(Step::Open { url: Some(address.clone()), file: None }, wait()).unwrap();
+    let quick = || Wait { until: Instant::now() + Duration::from_secs(2), ..wait() };
+    assert_eq!(page.step(Step::Eval { js: "[alert('One'), confirm('Two'), prompt('Three')]".into() }, quick()).unwrap(), "[null,false,null]");
+    assert_eq!(page.take_guard_notices(), ["Dialog alert dismissed: One", "Dialog confirm dismissed: Two", "Dialog prompt dismissed: Three"]);
+
+    let reply = page.call("Runtime.evaluate", json!({
+        "expression": "(async () => { const input = document.body.appendChild(document.createElement('input')); input.type = 'file'; const done = new Promise(resolve => input.oncancel = resolve); input.click(); await done; return input.files.length; })()",
+        "userGesture": true, "awaitPromise": true, "returnByValue": true
+    }), quick()).unwrap();
+    assert_eq!(reply["result"]["value"], 0, "{reply}");
+    assert_eq!(page.take_guard_notices(), ["File chooser canceled"]);
+
+    page.call(
+        "Runtime.evaluate",
+        json!({
+            "expression": "addEventListener('beforeunload', e => { e.preventDefault(); e.returnValue = true; });",
+            "userGesture": true
+        }),
+        quick(),
+    )
+    .unwrap();
+    // Chromium requires sticky activation for a beforeunload dialog.
+    for kind in ["mousePressed", "mouseReleased"] {
+        page.call("Input.dispatchMouseEvent", json!({"type":kind, "x":400, "y":400, "button":"left", "clickCount":1}), quick()).unwrap();
+    }
+    let next = format!("{address}next");
+    assert!(page.step(Step::Open { url: Some(next.clone()), file: None }, quick()).unwrap().contains(&next));
+    assert_eq!(page.take_guard_notices(), ["Dialog beforeunload accepted"]);
+}
+
+#[test]
+fn browser_guard_closes_popups_without_pausing_iframes_or_workers() {
+    let Some(exe) = Executable::installed() else { return };
+    let root = tempfile::tempdir().unwrap();
+    let mut page = page(exe, root.path());
+    let http = Http::new();
+    let popup = Http::new();
+    let url = format!("http://{}/popup", popup.at);
+    let main = format!("http://{}/", http.at);
+    page.step(Step::Open { url: Some(main.clone()), file: None }, wait()).unwrap();
+    let quick = || Wait { until: Instant::now() + Duration::from_secs(2), ..wait() };
+    // window.open uses a fresh top-level target; leave the main target alone.
+    page.call(
+        "Runtime.evaluate",
+        json!({
+            "expression": format!("(async () => {{ window.open({url:?}); await new Promise(resolve => setTimeout(resolve, 150)); return 1; }})()"),
+            "userGesture": true, "awaitPromise": true, "returnByValue": true
+        }),
+        quick(),
+    )
+    .unwrap();
+    assert_eq!(page.take_guard_notices(), [format!("Popup closed: {url}")]);
+    assert_eq!(popup.connections(), 0, "popup reached its origin");
+    assert_eq!(page.targets(quick())["targetInfos"].as_array().unwrap().iter().filter(|t| t["type"] == "page").count(), 1);
+    assert_eq!(eval(&mut page, "location.href"), main);
+    assert_eq!(
+        page.step(
+            Step::Eval {
+                js: format!(
+                    r#"(async () => {{
+        const frame = document.createElement('iframe');
+        frame.src = {main:?} + 'frame';
+        const loaded = new Promise(resolve => frame.onload = resolve);
+        document.body.append(frame);
+        const worker = new Worker(URL.createObjectURL(new Blob(['postMessage(42)'])));
+        const value = await new Promise(resolve => worker.onmessage = e => resolve(e.data));
+        await loaded;
+        return [frame.contentDocument.title, value];
+    }})()"#
+                )
+            },
+            quick()
+        )
+        .unwrap(),
+        r#"["Local fixture",42]"#
+    );
+    page.step(Step::Open { url: Some(url), file: None }, quick()).unwrap();
+    assert!(popup.connections() >= 1, "control did not reach the popup origin");
+}
+
+#[test]
+fn browser_guard_refuses_downloads_instead_of_writing_files() {
+    let Some(exe) = Executable::installed() else { return };
+    let root = tempfile::tempdir().unwrap();
+    let mut page = page(exe, root.path());
+    let http = Http::new();
+    let address = format!("http://{}/", http.at);
+    page.step(Step::Open { url: Some(address), file: None }, wait()).unwrap();
+    let before = http.connections();
+    let until = Instant::now() + Duration::from_secs(2);
+    let quick = Wait { until, ..wait() };
+    page.call("Runtime.evaluate", json!({
+        "expression": "const download = document.body.appendChild(document.createElement('a')); download.href = '/download'; download.download = ''; download.click();",
+        "userGesture": true
+    }), quick).unwrap();
+    let mut notices = Vec::new();
+    assert!(
+        eventually(|| {
+            page.call("Runtime.getIsolateId", json!({}), quick).unwrap();
+            notices.extend(page.take_guard_notices());
+            notices.iter().any(|line| line == "Download refused: luna-fixture-download.txt")
+        }),
+        "{notices:?}"
+    );
+    assert!(http.connections() > before);
+    assert_eq!(root.path().read_dir().unwrap().count(), 0);
+
+    fn downloads(dir: &Path) -> usize {
+        dir.read_dir()
+            .unwrap()
+            .map(|entry| {
+                let entry = entry.unwrap();
+                if entry.file_type().unwrap().is_dir() {
+                    downloads(&entry.path())
+                } else {
+                    let name = entry.file_name();
+                    usize::from(name.to_string_lossy().contains("luna-fixture-download") || name.to_string_lossy().ends_with(".crdownload"))
+                }
+            })
+            .sum()
+    }
+    assert_eq!(downloads(page.profile()), 0);
 }
 
 fn command_line(page: &Page) -> String {

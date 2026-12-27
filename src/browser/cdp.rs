@@ -77,6 +77,12 @@ impl std::fmt::Display for Error {
     }
 }
 
+pub(super) struct EventCommand {
+    pub(super) session: Option<String>,
+    pub(super) method: &'static str,
+    pub(super) params: Value,
+}
+
 pub(super) struct Cdp {
     from_chrome: BufReader<PipeReader>,
     to_chrome: PipeWriter,
@@ -117,6 +123,29 @@ impl Cdp {
     }
 
     pub(super) fn call(&mut self, session: Option<&str>, method: &str, params: Value, wait: Wait<'_>, mut event: impl FnMut(Value)) -> Result<Value, Error> {
+        self.call_with_events(session, method, params, wait, |message| {
+            event(message);
+            None
+        })
+    }
+
+    pub(super) fn call_with_events(
+        &mut self,
+        session: Option<&str>,
+        method: &str,
+        params: Value,
+        wait: Wait<'_>,
+        event: impl FnMut(Value) -> Option<EventCommand>,
+    ) -> Result<Value, Error> {
+        let id = self.send(session, method, params, wait)?;
+        self.dispatch(Some((id, method)), None, wait, event)
+    }
+
+    pub(super) fn handle_event(&mut self, message: Value, wait: Wait<'_>, event: impl FnMut(Value) -> Option<EventCommand>) -> Result<(), Error> {
+        self.dispatch(None, Some(message), wait, event).map(|_| ())
+    }
+
+    fn send(&mut self, session: Option<&str>, method: &str, params: Value, wait: Wait<'_>) -> Result<u64, Error> {
         let id = self.next;
         self.next += 1;
         let mut request = json!({"id": id, "method": method, "params": params});
@@ -136,18 +165,45 @@ impl Cdp {
                 Err(e) => return Err(transport(e)),
             }
         }
-        loop {
-            let mut message = self.receive(wait).map_err(|why| Error::Transport { why, sent: true })?;
-            if message["id"].as_u64() == Some(id) {
-                if let Some(why) = message["error"]["message"].as_str() {
-                    return Err(Error::Rejected(format!("Chromium refused {method}: {why}")));
+        Ok(id)
+    }
+
+    fn dispatch(
+        &mut self,
+        primary: Option<(u64, &str)>,
+        mut first: Option<Value>,
+        wait: Wait<'_>,
+        mut event: impl FnMut(Value) -> Option<EventCommand>,
+    ) -> Result<Value, Error> {
+        let mut reply = None;
+        let mut pending = Vec::new();
+        let mut guard_error = None;
+        while first.is_some() || (primary.is_some() && reply.is_none()) || !pending.is_empty() {
+            let mut message = first.take().map_or_else(|| self.receive(wait), Ok).map_err(|why| Error::Transport { why, sent: true })?;
+            if let Some(id) = message["id"].as_u64() {
+                if let Some((_, method)) = primary.filter(|(wanted, _)| *wanted == id) {
+                    reply = Some(result(method, &mut message));
+                } else if let Some(index) = pending.iter().position(|(wanted, _)| *wanted == id) {
+                    let (_, method) = pending.swap_remove(index);
+                    if let Err(error) = result(method, &mut message) {
+                        guard_error = Some(error);
+                    }
                 }
-                return Ok(message["result"].take());
-            }
-            if message["method"].is_string() {
-                event(message);
+            } else if message["method"].is_string()
+                && let Some(action) = event(message)
+            {
+                let sent = self.send(action.session.as_deref(), action.method, action.params, wait);
+                let id = sent.map_err(|e| match e {
+                    Error::Transport { why, .. } => Error::Transport { why, sent: true },
+                    e => e,
+                })?;
+                pending.push((id, action.method));
             }
         }
+        if let Some(error) = guard_error {
+            return Err(Error::Transport { why: io::Error::other(error.to_string()), sent: true });
+        }
+        reply.unwrap_or(Ok(Value::Null))
     }
 
     pub(super) fn receive(&mut self, wait: Wait<'_>) -> io::Result<Value> {
@@ -175,6 +231,14 @@ impl Cdp {
                 return message.map_err(io::Error::other);
             }
         }
+    }
+}
+
+fn result(method: &str, message: &mut Value) -> Result<Value, Error> {
+    if let Some(why) = message["error"]["message"].as_str() {
+        Err(Error::Rejected(format!("Chromium refused {method}: {why}")))
+    } else {
+        Ok(message["result"].take())
     }
 }
 
@@ -221,6 +285,33 @@ mod tests {
             assert_eq!(e["method"], "Runtime.consoleAPICalled");
         });
         assert_eq!(answer.unwrap()["result"]["value"], "Fixture");
+        fake.join().unwrap();
+    }
+
+    #[test]
+    fn browser_cdp_keeps_the_primary_reply_while_acknowledging_a_guard() {
+        let (chrome_in, to_chrome) = io::pipe().unwrap();
+        let (from_chrome, mut chrome_out) = io::pipe().unwrap();
+        let fake = std::thread::spawn(move || {
+            let mut reader = BufReader::new(chrome_in);
+            let mut read_command = || {
+                let mut request = Vec::new();
+                reader.read_until(0, &mut request).unwrap();
+                assert_eq!(request.pop(), Some(0));
+                serde_json::from_slice::<Value>(&request).unwrap()
+            };
+            assert_eq!(read_command()["method"], "Runtime.evaluate");
+            chrome_out.write_all(b"{\"method\":\"Page.javascriptDialogOpening\",\"sessionId\":\"PAGE\"}\0").unwrap();
+            assert_eq!(read_command(), json!({"id":2, "method":"Page.handleJavaScriptDialog", "sessionId":"PAGE", "params":{"accept":false}}));
+            chrome_out.write_all(b"{\"id\":1,\"result\":{\"value\":42}}\0{\"id\":2,\"result\":{}}\0").unwrap();
+        });
+        let mut cdp = Cdp::new(from_chrome, to_chrome).unwrap();
+        let wait = Wait { until: Instant::now() + Duration::from_secs(2), stopped: &|| false };
+        let result = cdp.call_with_events(Some("PAGE"), "Runtime.evaluate", json!({}), wait, |event| {
+            assert_eq!(event["method"], "Page.javascriptDialogOpening");
+            Some(EventCommand { session: Some("PAGE".into()), method: "Page.handleJavaScriptDialog", params: json!({"accept":false}) })
+        });
+        assert_eq!(result.unwrap()["value"], 42);
         fake.join().unwrap();
     }
 

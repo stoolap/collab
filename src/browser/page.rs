@@ -22,9 +22,12 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::CheckFile;
-use super::cdp::{Error, Wait};
+use super::cdp::{Error, EventCommand, Wait};
 use super::process::{Executable, Process};
 use super::proxy::Proxy;
+
+mod guards;
+use guards::Guards;
 
 const PROBE: &str = "collab-browser-check.invalid";
 const SETTLE: Duration = Duration::from_secs(2);
@@ -72,6 +75,7 @@ pub(super) struct Page {
     pub(super) proxy: Proxy,
     session: String,
     events: Events,
+    guards: Guards,
     width: u32,
     height: u32,
     #[cfg(test)]
@@ -96,7 +100,7 @@ impl Page {
 
     pub(super) fn attach(mut process: Process, proxy: Proxy, wait: Wait<'_>) -> Result<Self, String> {
         let call = |process: &mut Process, method, params| process.cdp.call(None, method, params, wait, |_| {}).map_err(|e| e.to_string());
-        call(&mut process, "Browser.setDownloadBehavior", json!({"behavior":"deny"}))?;
+        call(&mut process, "Browser.setDownloadBehavior", json!({"behavior":"deny", "eventsEnabled":true}))?;
         let mut targets = call(&mut process, "Target.getTargets", json!({}))?;
         let target = targets["targetInfos"].as_array_mut().and_then(|targets| targets.iter_mut().find(|t| t["type"] == "page"));
         let target = if let Some(target) = target {
@@ -111,14 +115,33 @@ impl Page {
             proxy,
             session,
             events: Events::default(),
+            guards: Guards::new(target),
             width: 1280,
             height: 800,
             #[cfg(test)]
             webrtc_time: Duration::ZERO,
         };
         page.check_proxy(wait)?;
+        page.call_in(
+            false,
+            "Target.setAutoAttach",
+            json!({
+                "autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true,
+                "filter": [{"type":"page", "exclude":false}, {"exclude":true}]
+            }),
+            wait,
+        )
+        .map_err(|e| e.to_string())?;
+        page.call("Page.enable", json!({}), wait).map_err(|e| e.to_string())?;
+        // Older CDP agents silently ignore unknown fields and then use legacy
+        // interception, which does not cancel browser-side file pickers.
+        match page.call("Page.setInterceptFileChooserDialog", json!({"enabled":true, "mode":"invalid"}), wait) {
+            Err(Error::Rejected(_)) => {}
+            Err(error) => return Err(error.to_string()),
+            Ok(_) => return Err("Chromium does not support canceling browser file choosers. No page opened.".into()),
+        }
         for (method, params) in [
-            ("Page.enable", json!({})),
+            ("Page.setInterceptFileChooserDialog", json!({"enabled":true, "mode":"cancel"})),
             ("Page.setLifecycleEventsEnabled", json!({"enabled": true})),
             ("Network.enable", json!({})),
             ("Runtime.enable", json!({})),
@@ -137,6 +160,10 @@ impl Page {
     #[cfg(test)]
     pub(super) fn profile(&self) -> &Path {
         self.process.profile()
+    }
+
+    pub(super) fn take_guard_notices(&mut self) -> Vec<String> {
+        self.guards.take()
     }
 
     fn check_proxy(&mut self, wait: Wait<'_>) -> Result<(), String> {
@@ -262,7 +289,10 @@ impl Page {
         loop {
             while loader.is_some_and(|id| !self.events.loaded.iter().any(|loaded| loaded == id)) || !self.events.pending.is_empty() {
                 match self.process.cdp.receive(limit) {
-                    Ok(event) => self.events.keep(&self.session, event),
+                    Ok(event) => {
+                        let handler = Self::handle(&self.session, &mut self.events, &mut self.guards);
+                        self.process.cdp.handle_event(event, limit, handler)?;
+                    }
                     Err(e) if e.kind() == io::ErrorKind::TimedOut => return Ok(false),
                     Err(why) => return Err(Error::Transport { why, sent: true }),
                 }
@@ -288,9 +318,27 @@ impl Page {
         Ok(if result.get("value").is_some() { result["value"].take() } else { result["description"].as_str().unwrap_or("undefined").into() })
     }
 
-    fn call(&mut self, method: &str, params: Value, wait: Wait<'_>) -> Result<Value, Error> {
-        let events = &mut self.events;
-        self.process.cdp.call(Some(&self.session), method, params, wait, |event| events.keep(&self.session, event))
+    pub(super) fn call(&mut self, method: &str, params: Value, wait: Wait<'_>) -> Result<Value, Error> {
+        self.call_in(true, method, params, wait)
+    }
+
+    fn call_in(&mut self, page: bool, method: &str, params: Value, wait: Wait<'_>) -> Result<Value, Error> {
+        let session = self.session.as_str();
+        let handler = Self::handle(session, &mut self.events, &mut self.guards);
+        self.process.cdp.call_with_events(page.then_some(session), method, params, wait, handler)
+    }
+
+    #[cfg(test)]
+    pub(super) fn targets(&mut self, wait: Wait<'_>) -> Value {
+        self.call_in(false, "Target.getTargets", json!({}), wait).unwrap()
+    }
+
+    fn handle<'a>(session: &'a str, events: &'a mut Events, guards: &'a mut Guards) -> impl FnMut(Value) -> Option<EventCommand> + 'a {
+        move |event| {
+            let action = guards.keep(session, &event);
+            events.keep(session, event);
+            action
+        }
     }
 }
 
