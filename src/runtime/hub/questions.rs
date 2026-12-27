@@ -159,11 +159,14 @@ impl Hub {
         id.map_or(Ok(false), |id| self.answer_question(id, person, None, false))
     }
 
-    pub(crate) fn report_uncertain_question_delivery(&self, answer: i64, member: &str) -> stoolap::Result<()> {
+    pub(crate) fn report_uncertain_question_delivery(&self, answer: i64, member: &str, quick: Option<i64>) -> stoolap::Result<()> {
         let Some(st) = self.lock_until(&self.state, || false) else { return Ok(()) };
-        let body = format!(
-            "Delivery of answer #{answer} to @{member} is uncertain. Collab did not send it again. If @{member} did not use it, mention @{member} with the answer."
-        );
+        let body = match quick {
+            Some(task) => format!("Delivery of quick task {task} to @{member} is uncertain. Collab did not send it again."),
+            None => format!(
+                "Delivery of answer #{answer} to @{member} is uncertain. Collab did not send it again. If @{member} did not use it, mention @{member} with the answer."
+            ),
+        };
         if st.session.question_write_uncertain(answer, st.next_msg, &body)? {
             let about = About { step: Some(questions::UNCERTAIN.into()), ..About::default() };
             self.publish_locked(st, SYSTEM, "ask", &body, None, None, &about, false);

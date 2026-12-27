@@ -251,6 +251,7 @@ impl App {
                     }
                 }
                 let task_post = (p.author == SYSTEM && p.kind == "task" && !p.mentions.is_empty()).then_some(p.id);
+                let quick = self.hub.quick_due() && matches!(p.kind.as_str(), "task" | "done" | "drop" | "merge" | "leave" | "review" | "claim" | "join");
                 self.posted(p);
                 if let Some(id) = task_post {
                     self.hub.task_post_delivered(id);
@@ -259,10 +260,15 @@ impl App {
                     self.hub.report_changed();
                     self.idle.task_changed();
                 }
+                if quick {
+                    self.dispatch_quick();
+                }
             }
             Ev::Agent(i, e) => self.agent_event(i, e),
             Ev::Forwarded(name, card) => self.forwarded_card(&name, card),
             Ev::EffortClaimed(claimed) => self.effort_claimed(claimed),
+            Ev::Quick(call) => self.quick_call(call),
+            Ev::QuickReady(task, ahead, stop) => self.quick_ready(task, ahead, stop),
             Ev::Report(wake) => self.send_report(wake),
             Ev::IdleTasks(ticket) => self.send_idle_tasks(ticket),
             // as Retry, unless the person pressed it or a turn ended since

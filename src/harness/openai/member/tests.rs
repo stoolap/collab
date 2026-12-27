@@ -15,9 +15,9 @@ fn the_brief_names_the_edit_and_plan_tools() {
     use crate::runtime::mcp::tests::{check_managed_workflow, check_workflow};
     check_workflow(
         |name| brief(name, false).replace(crate::runtime::mcp::PERSONAL_COMMAND, ""),
-        "30f201e37b5b2fa263af1b43f538cef3c5316a3398cfbc7c4b38814d63564aed",
+        "983d297ff70f485b6ee69872be0415696fba79113c95e261875b748866d9bf4f",
     );
-    let b = check_managed_workflow(|name| brief(name, false), "69bd704c830acdbf96bf8f917066286b2f12fcf14f0fdfe61db0797e26a240a3");
+    let b = check_managed_workflow(|name| brief(name, false), "0b0ec5ad6110d104c6524b2f10293d4680d6512991deafac87f5946bf976633e");
     assert!(b.contains("Change files with apply_patch,") && b.contains("call `plan_mode`"));
     const OLD: &str = "Start a CI watch or a long test run with run_in_background, as a plain command. Do not send its output \
 to /dev/null or a pipe: collab shows the user its progress from that output. Then end your turn: collab wakes you when it ends. ";
@@ -1622,7 +1622,7 @@ fn compaction_keeps_current_tools_and_answers_them_without_rejoining() {
             _ => {}
         }
     }
-    for name in ["job_status", "compare_shots", "task_accept.add", "task.rename", "post.retry", "ask"] {
+    for name in ["job_status", "compare_shots", "task_accept.add", "task.rename", "post.retry", "ask", "task.quick"] {
         assert!(added.iter().any(|tool| tool == name), "missing {name}: {added:?}");
     }
     member.send("Use the new tools.", &NO_MODEL).unwrap();

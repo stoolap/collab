@@ -44,11 +44,11 @@ pub fn give_back(hub: &Hub, gone: &str, left: &str) {
 
 /// The members a reviewer is picked from, taken before the writer lock,
 /// which `Hub::members` takes too.
-pub(super) struct Crew {
-    pub(super) names: Vec<String>,
-    pub(super) warm: Vec<String>,
-    pub(super) plan: Vec<String>,
-    pub(super) roles: Vec<(String, Role)>,
+pub(crate) struct Crew {
+    pub(crate) names: Vec<String>,
+    pub(crate) warm: Vec<String>,
+    pub(crate) plan: Vec<String>,
+    pub(crate) roles: Vec<(String, Role)>,
 }
 
 impl Crew {
@@ -70,7 +70,7 @@ impl Crew {
 /// among equals one in `plan`, whose turns cost no API dollars,
 /// then one in `warm`, whose prompt cache it need not write again,
 /// then by name. None when there is no one.
-pub(super) fn pick_reviewer(s: &Session, crew: &Crew, job: Role, owner: &str, not: &str) -> stoolap::Result<Option<String>> {
+pub(crate) fn pick_reviewer(s: &Session, crew: &Crew, job: Role, owner: &str, not: &str) -> stoolap::Result<Option<String>> {
     let mut names = crew.names.clone();
     names.retain(|n| n != owner && n != not);
     let kept: &[Role] = match job {
@@ -109,7 +109,7 @@ pub(super) fn reviews(hub: &Hub, reviewer: &str, id: i64) -> String {
 /// The member woken to take an open task that `from` put on the board: a
 /// writer first, as `pick_reviewer` chooses. With `writer`, only a member
 /// with the writer role. None when there is no one.
-pub(super) fn taker(hub: &Hub, from: &str, writer: bool) -> Option<String> {
+pub(crate) fn taker(hub: &Hub, from: &str, writer: bool) -> Option<String> {
     let crew = Crew::of(hub);
     let to = hub.write(|s| pick_reviewer(s, &crew, Role::Writer, from, "")).ok().flatten()?;
     (!writer || hub::role_of(&crew.roles, &to) == Some(Role::Writer)).then_some(to)

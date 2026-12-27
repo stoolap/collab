@@ -605,8 +605,9 @@ impl Agent {
             let ids: Vec<_> = fresh.iter().filter(|(id, text)| is_question_reply(*id, text)).map(|(id, _)| *id).collect();
             (!ids.is_empty()).then(|| QuestionWake::new(hub, &self.name, ids))
         });
-        let due = std::mem::take(&mut self.read_due);
-        let (text, mark) = match (due || fresh.iter().any(|(id, _)| *id > 0)).then(read).flatten() {
+        let quick = fresh.iter().all(|(_, text)| crate::runtime::wake::is_quick(text));
+        let due = !quick && std::mem::take(&mut self.read_due);
+        let (text, mark) = match (!quick && (due || fresh.iter().any(|(id, _)| *id > 0))).then(read).flatten() {
             Some((r, mark)) => (woken(&fresh, &r), Some(mark)),
             None => (fresh.into_iter().map(|(_, t)| t).collect::<Vec<_>>().join("\n\n") + if due { READ_FIRST } else { "" }, None),
         };

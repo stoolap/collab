@@ -128,6 +128,6 @@ mod tests {
         let session = Session::new(db).unwrap();
         let change = QuestionChange::Ask { person: "robin", preview: "Ready?" };
         assert!(session.post_with_question(1, "ann", "question", "@robin Ready?", &About::default(), change).is_err());
-        assert!(session.wait_question(1).unwrap().is_none());
+        assert!(session.message_at(1).unwrap().is_none());
     }
 }

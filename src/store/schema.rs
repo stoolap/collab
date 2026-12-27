@@ -166,6 +166,8 @@ const LATER: &[&str] = &[
     "ALTER TABLE tasks ADD COLUMN check_passed BOOLEAN",
     // The group has already been told about this opening of the task.
     "ALTER TABLE tasks ADD COLUMN idle_wake INTEGER",
+    "ALTER TABLE tasks ADD COLUMN quick BOOLEAN",
+    "ALTER TABLE tasks ADD COLUMN quick_source TEXT",
     // NULL identifies an older request made with a ChatGPT plan.
     "ALTER TABLE openai_requests ADD COLUMN api BOOLEAN",
     // the speed the request was served at, as openai_accounting::Tier keeps

@@ -73,6 +73,7 @@ mod program_resume;
 pub(crate) mod project_check;
 pub mod prompt;
 pub(crate) mod question;
+mod quick;
 mod recap;
 pub(crate) mod refs;
 pub(crate) mod screen_data;
@@ -179,6 +180,8 @@ pub(crate) enum Ev {
     Agent(usize, AgentEvent),
     Forwarded(String, crate::runtime::forward::Card),
     EffortClaimed(hub::Claimed),
+    Quick(hub::QuickCall),
+    QuickReady(Option<hub::QuickTask>, Option<String>, Arc<AtomicBool>),
     Report(hub::ReportWake),
     IdleTasks(u64),
     /// /restart's build ended: its error output if it failed.

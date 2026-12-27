@@ -127,6 +127,15 @@ pub(crate) enum Idle<'a> {
 pub(crate) const WATCH_CI: &str = "Watch a CI run with `gh run watch ID --exit-status -i 30`. \
 Watch a pull request's checks with `gh pr checks N --watch -i 30`. ";
 
+pub(crate) const QUICK_RULE: &str = "\n- For a quick task, follow its wake instead of calling `read` or `query` or replying after merge.";
+const QUERY_RULE: &str = "- Before you decide, `query` the group's history for what was said, tried or found before.";
+
+/// A native session can change its prefix at compaction. Leave unrelated briefs alone.
+pub(crate) fn renew_quick_rule(prompt: &str) -> Option<String> {
+    let end = prompt.find(QUERY_RULE)? + QUERY_RULE.len();
+    (!prompt[end..].starts_with(QUICK_RULE)).then(|| format!("{}{QUICK_RULE}{}", &prompt[..end], &prompt[end..]))
+}
+
 /// How a member starts a long run, so that the user sees its progress.
 /// A `native` member's shell tool has `run_in_background`.
 pub(crate) fn long_runs(watched: bool, native: bool) -> String {
@@ -164,6 +173,7 @@ impl Brief<'_> {
         let Self { agents, plan, edits, moves, idle } = self;
         let moves = if moves { " Move a block of lines with `move_lines`: collab moves the bytes, you do not write them again." } else { "" };
         let shell = if personal_command { PERSONAL_COMMAND } else { "" };
+        let quick = if matches!(idle, Idle::Wait) { "" } else { QUICK_RULE };
         // collab holds the `task` of a member it runs until its plan's
         // approval; a member that joined on its own keeps the short line,
         // under Claude Code's cut
@@ -184,7 +194,7 @@ read the same messages and task board via collab tools.
 
 - Call `read` before you decide what to do, and again after a long stretch of work; a wake that \
 says it carries your read is that read. Build on the others' findings; do not redo their work.
-- Before you decide, `query` the group's history for what was said, tried or found before.
+{QUERY_RULE}{quick}
 - Split the work: put each piece on the board with `task`, and `claim` a task before you start it; \
 one you say you will do later, now: a restart wakes only those holding one. Never work on a \
 task someone else holds; if you think it is wrong or can help, tell its owner.
@@ -244,11 +254,14 @@ pub fn tools(managed: bool, plan_mode: bool, moves: bool, questions: bool, query
             Query::BeforeAsks => before_asks(tools),
             Query::Asks => tools.iter_mut().filter(|t| t["name"] == "query").for_each(|t| t["description"] = QUERY_BEFORE_REFUSALS.into()),
             Query::Refusals => {}
-            Query::TaskEdits | Query::CompareShots | Query::HoldReply => with_task_edits(tools),
+            Query::TaskEdits | Query::CompareShots | Query::HoldReply | Query::Quick => with_task_edits(tools),
         }
-        with_task_waits(tools, query == Query::HoldReply);
-        if matches!(query, Query::CompareShots | Query::HoldReply) {
+        with_task_waits(tools, matches!(query, Query::HoldReply | Query::Quick));
+        if matches!(query, Query::CompareShots | Query::HoldReply | Query::Quick) {
             tools.push(serde_json::from_str(super::media::shots::SPEC).expect("compare_shots spec is JSON"));
+        }
+        if query == Query::Quick {
+            with_quick(tools);
         }
     }
     list.to_string()
@@ -263,6 +276,22 @@ pub enum Query {
     TaskEdits,
     CompareShots,
     HoldReply,
+    Quick,
+}
+
+pub(crate) fn with_quick(tools: &mut [serde_json::Value]) {
+    for tool in tools {
+        match tool["name"].as_str() {
+            Some("task") => {
+                tool["inputSchema"]["properties"]["quick"] = serde_json::json!({"type":"boolean", "description":"Assign a small task to a writer."})
+            }
+            Some("query") => {
+                tool["description"] =
+                    tool["description"].as_str().unwrap_or_default().replace("due, no_commit); polls", "due, no_commit, quick); polls").into();
+            }
+            _ => {}
+        }
+    }
 }
 
 /// query's description before the refusals table, byte for byte.
@@ -481,5 +510,32 @@ pub(crate) mod tests {
             assert_eq!(field["type"], "boolean");
         }
         assert_eq!(before, after);
+    }
+
+    #[test]
+    fn only_the_new_tool_set_lists_quick_tasks() {
+        let list = |at| serde_json::from_str::<serde_json::Value>(&tools(true, false, true, true, at)).unwrap();
+        let before = list(Query::HoldReply);
+        let mut after = list(Query::Quick);
+        for tool in after["tools"].as_array_mut().unwrap() {
+            if tool["name"] == "task" {
+                let field = tool["inputSchema"]["properties"].as_object_mut().unwrap().remove("quick").unwrap();
+                assert_eq!(field["type"], "boolean");
+            } else if tool["name"] == "query" {
+                let description = tool["description"].as_str().unwrap();
+                assert!(description.contains("due, no_commit, quick); polls"));
+                tool["description"] = description.replace("due, no_commit, quick); polls", "due, no_commit); polls").into();
+            }
+        }
+        assert_eq!(before, after);
+    }
+
+    #[test]
+    fn a_compacted_managed_brief_can_gain_the_quick_rule_once() {
+        let old = format!("Earlier.\n{QUERY_RULE}\nLater.");
+        let new = renew_quick_rule(&old).unwrap();
+        assert_eq!(new, format!("Earlier.\n{QUERY_RULE}{QUICK_RULE}\nLater."));
+        assert_eq!(renew_quick_rule(&new), None);
+        assert_eq!(renew_quick_rule("Other instructions.\n"), None);
     }
 }

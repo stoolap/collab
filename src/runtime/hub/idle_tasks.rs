@@ -19,7 +19,7 @@ use crate::store::{IDLE_TASK_ADVISOR, IDLE_TASK_WAKE};
 pub(super) struct IdleTasks {
     pub(super) pending_posts: Vec<i64>,
     pub(super) held: bool,
-    held_members: Vec<String>,
+    pub(super) held_members: Vec<String>,
     serial: u64,
     prepared: Option<u64>,
     advisor: Option<(String, i64)>,

@@ -37,7 +37,7 @@ pub(super) fn validate(st: &State, id: i64, new_parent: Option<i64>, wait: TaskW
         },
         TaskWait::Reply(question) | TaskWait::HeldReply { question, .. } => {
             let Some(person) = st.person.as_deref() else { return Ok(Err("There is no user to answer the question.".into())) };
-            let record = if question <= seen { s.wait_question(question)? } else { None };
+            let record = if question <= seen { s.message_at(question)? } else { None };
             if !record.is_some_and(|(by, kind, body)| {
                 let mut to_person = false;
                 for_each_addressed(&body, |n| to_person |= n == person);
@@ -151,7 +151,7 @@ impl Hub {
             let body = format!("@{who} set a wait on task {id}: {reason}.");
             self.insert_locked(st, SYSTEM, "task", &body, Some(who), None, &About::of(who, Some(id), Some("task.wait.set")))?;
         } else if let Some(old) = old {
-            let mut to = recipients(&st, owner.as_deref(), &title, &author, open_writer);
+            let mut to = self.wait_recipients(&st, id, owner.as_deref(), &title, &author, open_writer)?;
             to.retain(|to| to != who);
             let body = format!("@{who} cleared the wait for task {id}.");
             let notices = wait_notices(id, who, to);
@@ -201,13 +201,20 @@ impl Hub {
             return Ok(());
         }
         let author = st.session.author(id)?;
-        let to = recipients(&st, owner.as_deref(), &title, &author, open_writer);
+        let to = self.wait_recipients(&st, id, owner.as_deref(), &title, &author, open_writer)?;
         let body = format!("Task {id} is no longer waiting. {outcome}");
         let notices = wait_notices(id, SYSTEM, to);
         if stop() {
             return Ok(());
         }
         self.publish_wait(st, id, wait, None, &body, &notices, live, status == "open")
+    }
+
+    fn wait_recipients(&self, st: &State, id: i64, owner: Option<&str>, title: &str, author: &str, writer: Option<&str>) -> stoolap::Result<Vec<String>> {
+        if owner.is_none() && self.quick_due() && st.session.is_queued_quick(id)? {
+            return Ok(Vec::new());
+        }
+        Ok(recipients(st, owner, title, author, writer))
     }
 
     pub(crate) fn note_task_wait_reply(&self, id: i64, question: i64, reply: i64, live: bool) -> stoolap::Result<()> {

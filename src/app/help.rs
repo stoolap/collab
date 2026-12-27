@@ -130,6 +130,7 @@ pub(super) const COMMAND_GROUPS: &[(&str, &str, &[Command])] = &[
         "Assign work, review it and make decisions.",
         &[
             (10, "/task title", words("Add a task now or schedule it", "/task at 18:00 @bob title")),
+            (42, "/quick text", words("Give a small task to a writer", "The task waits if the writer is busy.")),
             (11, "/assign 4 @bob", words("Give task 4 to bob and wake him", "")),
             (
                 36,

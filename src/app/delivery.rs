@@ -351,6 +351,19 @@ impl App {
         if p.author == SYSTEM && p.mentions.is_empty() {
             return;
         }
+        if p.author == SYSTEM && p.about.step.as_deref() == Some(crate::store::QUICK_TAKEN) {
+            if let Some((name, task)) = p.about.whom.as_deref().zip(p.about.task)
+                && let Some(i) = agents::find(&self.agents, name)
+                && let Some(text) = self.make_quick_wake(p.id, task, name)
+            {
+                if self.hub.quick_blocked(name) {
+                    self.held.push((name.to_owned(), p.id, text));
+                } else {
+                    self.tell(i, p.id, text);
+                }
+            }
+            return;
+        }
         // A review posted before cancellation can reach the screen after it.
         // Do not wake the author with instructions for the closed plan.
         if p.author == SYSTEM
@@ -1238,17 +1251,22 @@ impl App {
         }
     }
 
-    pub(super) fn recover_question_answers(&mut self, told: &mut Vec<(String, i64, String)>) {
+    pub(crate) fn recover_question_answers(&mut self, told: &mut Vec<(String, i64, String)>) {
         // The saved delivery, not the restart's queue or read cursor, owns
         // this wake. In particular a held wake cannot replay an uncertain write.
         told.retain(|(_, id, text)| !wake::is_question_reply(*id, text));
         match self.hub.read(|s| s.question_deliveries()) {
             Ok(answers) => {
                 for answer in answers {
-                    let crate::store::QuestionDelivery { id, member, author, body, writing, step } = answer;
+                    let crate::store::QuestionDelivery { id, member, author, body, writing, step, task } = answer;
+                    let quick = task.filter(|_| step.as_deref() == Some(crate::store::QUICK_TAKEN));
                     if writing {
-                        if let Err(e) = self.hub.report_uncertain_question_delivery(id, &member) {
-                            self.error(format!("could not report delivery of answer #{id}: {e}"));
+                        if let Err(e) = self.hub.report_uncertain_question_delivery(id, &member, quick) {
+                            self.error(format!("could not report delivery of wake #{id}: {e}"));
+                        }
+                    } else if let Some(task) = quick {
+                        if let Some(text) = self.make_quick_wake(id, task, &member) {
+                            told.push((member, id, text));
                         }
                     } else {
                         let marker = match step.as_deref() {
@@ -1463,9 +1481,28 @@ impl App {
         self.tell_inner(i, about, text, false);
     }
 
+    fn make_quick_wake(&mut self, id: i64, task: i64, member: &str) -> Option<String> {
+        match self.hub.read(|s| s.quick_request(task, member)) {
+            Ok(Some(request)) => Some(wake::quick(id, task, &request.title, request.accept.as_deref(), request.source.as_deref())),
+            Ok(None) => None,
+            Err(e) => {
+                self.error(format!("could not read quick task {task}: {e}"));
+                None
+            }
+        }
+    }
+
     fn tell_inner(&mut self, i: usize, about: i64, text: String, report: bool) {
         if self.agents[i].removed {
             return;
+        }
+        let quick = wake::is_quick(&text);
+        if quick {
+            match self.hub.read(|s| s.pending_quick_delivery(about, &self.agents[i].name)) {
+                Ok(true) => {}
+                Ok(false) => return,
+                Err(e) => return self.error(format!("could not read quick delivery #{about}: {e}")),
+            }
         }
         // signed out on purpose, here or outside: it waits for the sign-in;
         // only the person's own message opens the window;
@@ -1523,12 +1560,12 @@ impl App {
         let now = a.status == Status::Idle && a.joining.is_none() && !a.limited;
         let wake = (now && wake::is_question_reply(about, &text)).then(|| crate::runtime::hub::QuestionWake::new(&self.hub, &a.name, vec![about]));
         let (text, mark) =
-            match ((about > 0 || a.read_due) && now).then(|| server::read_for(&self.hub, &a.name, a.harness.features().diff_by_command)).flatten() {
+            match (!quick && (about > 0 || a.read_due) && now).then(|| server::read_for(&self.hub, &a.name, a.harness.features().diff_by_command)).flatten() {
                 Some((read, mark)) => (wake::woken(&[(about, text)], &read), Some(mark)),
-                None if now && std::mem::take(&mut a.read_due) => (text + wake::READ_FIRST, None),
+                None if !quick && now && std::mem::take(&mut a.read_due) => (text + wake::READ_FIRST, None),
                 None => (text, None),
             };
-        if now {
+        if now && !quick {
             a.read_due = false;
         }
         let waited = a.joining;

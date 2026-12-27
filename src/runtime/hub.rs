@@ -36,7 +36,9 @@ mod open_questions;
 mod plan_delegation;
 mod polls;
 mod questions;
+mod quick;
 pub use questions::QuestionWake;
+pub(crate) use quick::{QuickCall, QuickSource, QuickTask, quick_ahead};
 mod auto_effort;
 mod held_calls;
 pub(crate) use auto_effort::{AUTO_EFFORT, Claimed, auto_news};
@@ -95,6 +97,8 @@ pub struct Hub {
     redraw: Mutex<Option<Sender<()>>>,
     /// Personal MCP calls from Antigravity wait for their card in the TUI.
     forwarded: std::sync::OnceLock<(Sender<(String, super::forward::Card)>, bool)>,
+    quick_calls: std::sync::OnceLock<Sender<QuickCall>>,
+    quick_due: AtomicBool,
     /// The person's MCP server settings, whose tools members are offered:
     /// set by collab's own start only, so a test never reads the person's.
     mcp: std::sync::OnceLock<std::path::PathBuf>,
@@ -477,6 +481,7 @@ impl Hub {
         session.commits(&mut approved, &mut done_at)?;
         let report = report::Reports::new(session.last_report_seq()?);
         let idle_tasks = idle_tasks::IdleTasks::recover(&session)?;
+        let quick_due = session.has_queued_quick()?;
         Ok(Hub {
             pr_main_flow,
             pr_poll: Default::default(),
@@ -519,6 +524,8 @@ impl Hub {
             listener: Mutex::new(None),
             redraw: Mutex::new(None),
             forwarded: std::sync::OnceLock::new(),
+            quick_calls: std::sync::OnceLock::new(),
+            quick_due: AtomicBool::new(quick_due),
             mcp: std::sync::OnceLock::new(),
             stopping: AtomicBool::new(false),
             report_due: AtomicBool::new(true),
@@ -1290,6 +1297,9 @@ impl Hub {
     ) -> (bool, Option<Posted>) {
         let id = st.next_msg;
         st.next_msg += 1;
+        if author == SYSTEM && kind == "leave" {
+            self.quick_due.store(true, Ordering::Release);
+        }
         if author == SYSTEM
             && matches!(kind, "task" | "done" | "review" | "check" | "merge" | "drop" | "leave")
             && !matches!(about.step.as_deref(), Some(crate::store::IDLE_TASK_WAKE | crate::store::IDLE_TASK_ADVISOR))

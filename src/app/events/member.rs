@@ -691,6 +691,7 @@ impl App {
         {
             self.error(format!("could not reach @{name}: {e}"));
         }
+        self.dispatch_quick();
     }
 
     pub(super) fn member_compacted(&mut self, i: usize, name: String, auto: bool, before: u64, after: u64, summary: Option<String>) {

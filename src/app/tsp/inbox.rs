@@ -433,7 +433,7 @@ impl App {
             if !matches!(s.task_wait(task)?, Some(TaskWait::Reply(n) | TaskWait::HeldReply { question: n, reply: None }) if n == question) {
                 return Ok(None);
             }
-            s.wait_question(question)
+            s.message_at(question)
         });
         let Ok(Some((author, kind, body))) = record else { return false };
         let i = self.entries.iter().position(|e| e.post == question).unwrap_or_else(|| {

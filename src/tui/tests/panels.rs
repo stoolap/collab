@@ -718,7 +718,7 @@ fn help_groups_cover_each_command_once() {
     grouped.sort_unstable();
     choices.sort_unstable();
     assert_eq!(grouped, choices);
-    assert_eq!(choices.len(), 42);
+    assert_eq!(choices.len(), 43);
     assert_eq!(
         COMMANDS.iter().map(|(usage, _)| usage.split(' ').next().unwrap()).collect::<Vec<_>>(),
         [
@@ -764,6 +764,7 @@ fn help_groups_cover_each_command_once() {
             "/task-wait",
             "/fast",
             "/ultrafast",
+            "/quick",
         ]
     );
 }

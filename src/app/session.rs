@@ -262,6 +262,9 @@ fn begin(
     let (claim_tx, claim_rx) = mpsc::channel();
     hub.set_effort_claims(claim_tx);
     event_workers.forward(claim_rx, tx.clone(), Ev::EffortClaimed)?;
+    let (quick_tx, quick_rx) = mpsc::channel();
+    hub.set_quick_calls(quick_tx);
+    event_workers.forward(quick_rx, tx.clone(), Ev::Quick)?;
 
     // in tern the session reads the keys
     let terminal = input.terminal();
@@ -511,6 +514,7 @@ fn begin(
             app.tell(i, about, msg);
         }
     }
+    app.dispatch_quick();
     Ok(Some(Started { app, rx, tsp, wire, web, starting, update, headless, terminal }))
 }
 

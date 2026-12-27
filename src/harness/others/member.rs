@@ -891,7 +891,8 @@ impl Turn<'_> {
         let questions = self.own.collab.0.is_some();
         let specs = tools(questions, true).map_err(|e| e.to_string())?;
         let changed = specs.get() != self.own.specs.get();
-        let prefix = changed.then_some((self.own.instructions.as_str(), specs.get()));
+        let renewed = crate::runtime::mcp::renew_quick_rule(&self.own.instructions);
+        let prefix = (changed || renewed.is_some()).then_some((renewed.as_deref().unwrap_or(&self.own.instructions), specs.get()));
         if !self
             .own
             .store
@@ -899,6 +900,10 @@ impl Turn<'_> {
             .map_err(|e| format!("collab cannot keep the conversation summary: {e}"))?
         {
             return Err(String::new());
+        }
+        if let Some(renewed) = renewed {
+            self.own.system = system(&renewed);
+            self.own.instructions = renewed;
         }
         let added = if changed {
             let added = prompt::added_tools(&self.own.specs, &specs);

@@ -130,7 +130,7 @@ impl Conn {
         if call.name == "ask" && self.questions {
             return self.tool_async(id_str, call.arguments, false, b);
         }
-        if call.name == "compare_shots" && matches!(self.query, mcp::Query::CompareShots | mcp::Query::HoldReply) {
+        if call.name == "compare_shots" && matches!(self.query, mcp::Query::CompareShots | mcp::Query::HoldReply | mcp::Query::Quick) {
             return self.tool_async(id_str, call.arguments, true, b);
         }
         let ok = match self.tool(call, id_str, Some(jobs), None, b) {
@@ -533,6 +533,9 @@ impl Conn {
                     return Ok(Some(true));
                 }
                 let wait = super::task_waits::wait_arg(a.wait_for_task, a.wait_for_reply, a.hold_after_reply)?;
+                if a.quick && (a.claim || a.at.is_some() || wait.is_some()) {
+                    return Err("Use `quick` without `claim`, `at`, or a wait.".into());
+                }
                 if wait.is_some() && (a.claim || a.at.is_some()) {
                     return Err("Add a waiting task without claim or at.".into());
                 }
@@ -588,14 +591,34 @@ impl Conn {
                 let others = self.hub.said_since(&self.name, seen);
                 // an open task from a non-writer wakes the writer with the
                 // least in hand, unless its title names whom it is for
-                let wake = match a.claim || due.is_some() || wait.is_some() || self.hub.addresses(&title) || self.hub.role(&self.name) == Some(Role::Writer) {
+                let wake = match a.quick
+                    || a.claim
+                    || due.is_some()
+                    || wait.is_some()
+                    || self.hub.addresses(&title)
+                    || self.hub.role(&self.name) == Some(Role::Writer)
+                {
                     true => None,
                     false => taker(&self.hub, &self.name, true),
                 };
                 let due = due.map(|at| (at, a.claim.then_some(self.name.as_str())));
                 let mut news = String::new();
                 let Some(n) = self.write_or_show_news(seen, cancelled, &mut news, &mut b.read, |seen| {
-                    self.hub.add_task_wait(&title, &self.name, a.parent, &accept, seen, due, wake.as_deref(), &mut b.scratch, wait, cancelled).map_err(db)?
+                    if a.quick {
+                        let spec = hub::QuickTask {
+                            title: title.to_string(),
+                            author: self.name.clone(),
+                            accept: accept.join("\n"),
+                            parent: a.parent,
+                            seen,
+                            source: a.from.map(hub::QuickSource::Message),
+                        };
+                        self.hub.call_quick(spec, &self.root, cancelled)
+                    } else {
+                        self.hub
+                            .add_task_wait(&title, &self.name, a.parent, &accept, seen, due, wake.as_deref(), &mut b.scratch, wait, cancelled)
+                            .map_err(db)?
+                    }
                 })?
                 else {
                     b.text.push_str(
@@ -1208,6 +1231,8 @@ struct TaskArgs<'a> {
     from: Option<i64>,
     #[serde(default)]
     claim: bool,
+    #[serde(default)]
+    quick: bool,
     at: Option<String>,
     wait_for_task: Option<i64>,
     wait_for_reply: Option<i64>,

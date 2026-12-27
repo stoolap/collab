@@ -32,10 +32,11 @@ pub(crate) struct QuestionDelivery {
     pub body: String,
     pub writing: bool,
     pub step: Option<String>,
+    pub task: Option<i64>,
 }
 
 const DELIVERY_TABLE: &str = "CREATE TABLE ask_delivery (answer_id INTEGER PRIMARY KEY, writing BOOLEAN NOT NULL DEFAULT FALSE)";
-const DELIVERIES: &str = "SELECT a.answer_id, m.whom, m.author, m.body, a.writing, m.step FROM ask_delivery a \
+const DELIVERIES: &str = "SELECT a.answer_id, m.whom, m.author, m.body, a.writing, m.step, m.task FROM ask_delivery a \
                           LEFT JOIN messages m ON m.id = a.answer_id ORDER BY a.answer_id";
 const COMPLETE_PENDING: &str = "DELETE FROM ask_delivery WHERE answer_id = $1 AND writing = FALSE";
 const COMPLETE_WRITE: &str = "DELETE FROM ask_delivery WHERE answer_id = $1 AND writing = TRUE";
@@ -160,9 +161,30 @@ impl Session {
             .query(DELIVERIES, ())?
             .map(|row| {
                 let row = row?;
-                Ok(QuestionDelivery { id: row.get(0)?, member: row.get(1)?, author: row.get(2)?, body: row.get(3)?, writing: row.get(4)?, step: row.get(5)? })
+                Ok(QuestionDelivery {
+                    id: row.get(0)?,
+                    member: row.get(1)?,
+                    author: row.get(2)?,
+                    body: row.get(3)?,
+                    writing: row.get(4)?,
+                    step: row.get(5)?,
+                    task: row.get(6)?,
+                })
             })
             .collect()
+    }
+
+    pub(crate) fn pending_quick_delivery(&self, id: i64, owner: &str) -> stoolap::Result<bool> {
+        Ok(self
+            .db
+            .query(
+                "SELECT a.answer_id FROM ask_delivery a JOIN messages m ON m.id = a.answer_id \
+             WHERE a.answer_id = $1 AND a.writing = FALSE AND m.step = $2 AND m.whom = $3",
+                (id, super::QUICK_TAKEN, owner),
+            )?
+            .next()
+            .transpose()?
+            .is_some())
     }
 
     /// Claim a batch just before its first transport write. If any answer

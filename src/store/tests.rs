@@ -977,6 +977,7 @@ fn idle_tasks_migrate_an_existing_open_task() {
     }
     db.execute("INSERT INTO tasks (id, title, author) VALUES (5, 'Open before upgrade', 'alice')", ()).unwrap();
     init_schema(&db).unwrap();
+    assert_eq!(db.query_one::<Option<bool>, _>("SELECT quick FROM tasks WHERE id = 5", ()).unwrap(), None);
     let session = Session::new(db.clone()).unwrap();
     session.init_question_deliveries().unwrap();
     let tasks = session.idle_tasks(0).unwrap();

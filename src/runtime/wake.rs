@@ -14,6 +14,8 @@
 
 //! Text that wakes a member and the read that accompanies it.
 
+use std::fmt::Write as _;
+
 /// What a member does while its context is compacted: its card, and the
 /// others' `read`.
 pub const COMPACTING: &str = "compacting";
@@ -53,11 +55,41 @@ pub(crate) const TASK_WAIT_ENDED: &str = " ended a task wait";
 pub(crate) const TASK_WAIT_ANSWERED: &str = " recorded a reply to a held task";
 pub(crate) const PR_WAIT_UPDATED: &str = " updated a PR wait";
 pub(crate) const OPEN_TASKS: &str = " has open tasks";
+const QUICK_TASK: &str = " has a quick task";
 pub(crate) const SKILL_HINT_START: &str = " (use the ";
 pub(crate) const SKILL_HINT_END: &str = " skill for this request)";
 
 fn saved_wake_header(head: &str) -> bool {
-    [QUESTION_REPLY, TASK_WAIT_ENDED, TASK_WAIT_ANSWERED, PR_WAIT_UPDATED, OPEN_TASKS].iter().any(|suffix| head.ends_with(suffix))
+    [QUESTION_REPLY, TASK_WAIT_ENDED, TASK_WAIT_ANSWERED, PR_WAIT_UPDATED, OPEN_TASKS, QUICK_TASK].iter().any(|suffix| head.ends_with(suffix))
+}
+
+pub(crate) fn quick(id: i64, task: i64, title: &str, accept: Option<&str>, source: Option<&str>) -> String {
+    let mut out = format!(
+        "[collab] #{id} @{SYSTEM}{QUICK_TASK}:\nQuick task {task}.\nDo only this task.\nFollow the repository rules.\n\
+         Before editing, call `drop` with `reopen: true` if the work is not small or needs a design note, plan, approval or named commit.\n\
+         Rebase your branch onto the main branch before editing.\nRun the related check.\nCommit the change.\nCall `done` with one line.\n\nRequest:\n{title}",
+        SYSTEM = crate::names::SYSTEM,
+    );
+    for line in accept.unwrap_or_default().lines() {
+        let _ = write!(out, "\n- accept: {line}");
+    }
+    if let Some((head, text)) = source.and_then(|s| s.split_once('\n')) {
+        let end = text.floor_char_boundary(4_000);
+        let _ = write!(out, "\n\n{head}\n{}", &text[..end]);
+        if text.contains("[image: ") && text.contains(" (open it with Read)]") {
+            out.push_str("\nThe source has an image. The wake does not include it.");
+        }
+        if end < text.len()
+            && let Some(before) = head.split_whitespace().next().and_then(|s| s.strip_prefix('#')).and_then(|s| s.parse::<i64>().ok())
+        {
+            let _ = write!(out, "\nSource cut. Use `read` with `before: {}` for the full message.", before + 1);
+        }
+    }
+    out
+}
+
+pub(crate) fn is_quick(text: &str) -> bool {
+    text.starts_with("[collab] #") && text.split_once(":\n").is_some_and(|(head, _)| head.ends_with(QUICK_TASK))
 }
 
 pub(crate) fn is_question_reply(id: i64, text: &str) -> bool {
@@ -87,7 +119,7 @@ pub fn woken(items: &[(i64, String)], read: &str) -> String {
     let mut out = String::new();
     for (about, t) in items {
         match t.split_once(":\n").filter(|_| *about > 0) {
-            Some((head, body)) if saved_wake_header(head) && !read.contains(body.strip_suffix(READ_FIRST).unwrap_or(body)) => {
+            Some((head, body)) if saved_wake_header(head) && (head.ends_with(QUICK_TASK) || !read.contains(body.strip_suffix(READ_FIRST).unwrap_or(body))) => {
                 // A catch-up can omit or cut a saved delivery. Keep it if
                 // the read did not carry its exact text.
                 out.push_str(t.strip_suffix(READ_FIRST).unwrap_or(t));

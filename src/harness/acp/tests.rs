@@ -711,7 +711,7 @@ fn acp_question_wake_marks_failed_flush_as_uncertain() {
     let mut out = Vec::new();
     assert_eq!(write_frame(&mut out, prompt(id), None, |_| {}).unwrap_err().kind(), io::ErrorKind::Interrupted);
     assert!(out.is_empty());
-    hub.report_uncertain_question_delivery(id, "ann").unwrap();
+    hub.report_uncertain_question_delivery(id, "ann", None).unwrap();
     let another = saved_test_answer(&hub, "ann");
     write_frame(&mut out, prompt(another), None, |_| {}).unwrap();
     assert!(std::str::from_utf8(&out).unwrap().contains("saved answer"));

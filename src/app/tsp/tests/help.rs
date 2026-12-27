@@ -26,7 +26,7 @@ fn help_opens_the_keys_panel() {
     let sections = keyed(layout, "sections")["c"].as_array().unwrap().iter().filter(|node| node["p"]["role"] == "collab.help.section").collect::<Vec<_>>();
     assert_eq!(
         sections.iter().map(|node| node["p"]["text"].as_str().unwrap()).collect::<Vec<_>>(),
-        ["Writing  11", "Panels  6", "A member asks  3", "Group  9", "Members  16", "Tasks  13", "Session  4", "Rules  5"]
+        ["Writing  11", "Panels  6", "A member asks  3", "Group  9", "Members  16", "Tasks  14", "Session  4", "Rules  5"]
     );
     assert_eq!(sections[0]["p"]["on"], true);
     let writing = keyed(layout, "detail0").to_string();

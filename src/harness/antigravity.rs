@@ -119,13 +119,17 @@ fn start_with(mut cmd: Command, l: &Launch, exe: &Path, old_dir: Option<PathBuf>
     let files = Arc::new(hooks::HookFiles::install(&data, l.name, &cwd, exe, fixed_plan)?);
     const TASK_EDITS: &str = "\ncollab tool set: task edits";
     const COMPARE_SHOTS: &str = "\ncollab tool set: task edits compare shots";
+    const QUICK: &str = "\ncollab tool set: task edits compare shots quick";
     let kept = previous.and_then(|_| std::fs::read_to_string(prompt_file(l.paths, l.name)).ok()).unwrap_or_default();
     let personal_command = previous.is_none() || kept.contains(crate::runtime::mcp::PERSONAL_COMMAND);
     let system = format!("{}\n\n{}", brief(l.name, personal_command), l.place);
-    let compare_shots = previous.is_none() || kept.ends_with(COMPARE_SHOTS);
+    let quick = previous.is_none() || kept.ends_with(QUICK);
+    let compare_shots = kept.ends_with(COMPARE_SHOTS);
     let task_edits = kept.ends_with(TASK_EDITS);
     let mut args = vec![json!("mcp"), json!("--as"), json!(l.name), json!("--acp")];
-    if compare_shots {
+    if quick {
+        args.push(json!("--quick"));
+    } else if compare_shots {
         args.push(json!("--compare-shots"));
     } else if task_edits {
         args.push(json!("--task-edits"));
@@ -198,7 +202,9 @@ fn start_with(mut cmd: Command, l: &Launch, exe: &Path, old_dir: Option<PathBuf>
     for key in keys {
         let _ = write!(prompt, "\nproject settings: {key}");
     }
-    if compare_shots {
+    if quick {
+        prompt.push_str(QUICK);
+    } else if compare_shots {
         prompt.push_str(COMPARE_SHOTS);
     } else if task_edits {
         prompt.push_str(TASK_EDITS);

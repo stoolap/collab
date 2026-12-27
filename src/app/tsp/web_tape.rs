@@ -510,7 +510,7 @@ impl App {
                 held.entry(owner).and_modify(|id: &mut i64| *id = (*id).max(task)).or_insert(task);
             }
             if let Some(post) = super::super::task_wait_question(title)
-                && let Some((author, _, _)) = self.hub.try_read(|s| s.wait_question(post)).and_then(Result::ok).flatten()
+                && let Some((author, _, _)) = self.hub.try_read(|s| s.message_at(post)).and_then(Result::ok).flatten()
             {
                 doors.entry(author).or_insert(Door::Reply(task, post));
             }

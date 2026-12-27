@@ -144,13 +144,14 @@ pub(crate) const TOOLS: &str = "Bash,Read,Edit,Write,EnterPlanMode,ExitPlanMode,
 // `ask` added the ask tool, `ask asks` the asks table in query's description,
 // `ask asks refusals` the refusals table there, and `task edits` the task
 // edits and retries.
-const TOOL_SETS: [(&str, &str); 6] = [
+const TOOL_SETS: [(&str, &str); 7] = [
     ("\ncollab tool set: ask", "--ask"),
     ("\ncollab tool set: ask asks", "--asks"),
     ("\ncollab tool set: ask asks refusals", "--refusals"),
     ("\ncollab tool set: ask asks refusals task edits", "--task-edits"),
     ("\ncollab tool set: ask asks refusals task edits compare shots", "--compare-shots"),
     ("\ncollab tool set: ask asks refusals task edits compare shots hold reply", "--hold-reply"),
+    ("\ncollab tool set: ask asks refusals task edits compare shots hold reply quick", "--quick"),
 ];
 
 /// The tool set `l`'s conversation began with: none before the ask tool,
@@ -2094,10 +2095,10 @@ mod tests {
         };
         let system = |cmd: &Command| cmd.get_args().skip_while(|a| *a != "--append-system-prompt").nth(1).unwrap().to_str().unwrap().to_owned();
         let (fresh, prompt, ..) = member(&l).unwrap();
-        assert_eq!(&mcp_args(&fresh).as_array().unwrap()[3..5], ["--managed", "--hold-reply"]);
+        assert_eq!(&mcp_args(&fresh).as_array().unwrap()[3..5], ["--managed", "--quick"]);
         assert!(contains(&fresh, "--disallowedTools") && contains(&fresh, "AskUserQuestion") && contains(&fresh, "plan"));
         assert!(!fresh.get_args().any(|a| a.to_string_lossy().contains("collab tool set")));
-        assert!(prompt.ends_with(TOOL_SETS[5].0));
+        assert!(prompt.ends_with(TOOL_SETS[6].0));
         l.session = Some("old");
         l.mode = "auto";
         let (old, ..) = member(&l).unwrap();
@@ -2122,23 +2123,23 @@ mod tests {
         std::fs::write(kept, &prompt).unwrap();
         l.session = Some("new");
         let (resumed, same, ..) = member(&l).unwrap();
-        assert_eq!(mcp_args(&resumed)[4], "--hold-reply");
-        assert_eq!(&mcp_args(&command(&l, "--btw").unwrap().0).as_array().unwrap()[3..5], ["--btw", "--hold-reply"]);
+        assert_eq!(mcp_args(&resumed)[4], "--quick");
+        assert_eq!(&mcp_args(&command(&l, "--btw").unwrap().0).as_array().unwrap()[3..5], ["--btw", "--quick"]);
         assert!(contains(&resumed, "--resume") && contains(&resumed, "new") && contains(&resumed, "--disallowedTools"));
         assert_eq!(same, prompt);
         assert_eq!(system(&resumed), system(&fresh));
         assert_eq!(system(&command(&l, "--btw").unwrap().0), system(&fresh));
         crate::runtime::worktree::rename_tree(&paths, "alice", "newname").unwrap();
         l.name = "newname";
-        assert_eq!(mcp_args(&member(&l).unwrap().0)[4], "--hold-reply");
+        assert_eq!(mcp_args(&member(&l).unwrap().0)[4], "--quick");
         crate::runtime::worktree::finish_tree(&paths, "newname", "alice").unwrap();
         l.name = "alice";
-        assert_eq!(mcp_args(&member(&l).unwrap().0)[4], "--hold-reply");
+        assert_eq!(mcp_args(&member(&l).unwrap().0)[4], "--quick");
 
         // a conversation that began before the asks table, or before the
         // refusals table, keeps its list and its kept prompt, byte for byte
-        for (set, flag) in TOOL_SETS[..5].iter().copied() {
-            let before = prompt.replace(TOOL_SETS[5].0, set);
+        for (set, flag) in TOOL_SETS[..6].iter().copied() {
+            let before = prompt.replace(TOOL_SETS[6].0, set);
             std::fs::write(prompt_file(&paths, "alice"), &before).unwrap();
             let (older, same, ..) = member(&l).unwrap();
             assert_eq!(mcp_args(&older)[4], flag);
@@ -2369,8 +2370,8 @@ command, with no pipe or redirect. ";
     #[test]
     fn the_brief_names_the_default_edit_and_plan_tools() {
         use crate::runtime::mcp::tests::{check_managed_workflow, check_workflow};
-        check_workflow(|name| brief(name, false, false), "aef6b5cc30e0d6fc21f1dd7b3e258b068e26a7533f69354c3af2c784392541d9");
-        let b = check_managed_workflow(|name| brief(name, true, false), "5236d1b4577eca1de12591e0b2334e268cf37a7c4640a43d7fa8d059646d63ee");
+        check_workflow(|name| brief(name, false, false), "97a70dae78858e1ad21ad72744be2e32791f2e4492013266b3bd9d0111bd4645");
+        let b = check_managed_workflow(|name| brief(name, true, false), "6548d791d3aab228777fb53e0edd7b1481696a49018100ef101939a0b02f4a72");
         for tool in ["Edit", "Write", "EnterPlanMode", "ExitPlanMode"] {
             assert!(TOOLS.split(',').any(|t| t == tool) && b.contains(tool), "{tool}");
         }

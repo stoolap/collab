@@ -111,7 +111,7 @@ impl Session {
         // the owner is the task's row, not a name in the notice: a failed
         // check's return names no `whom`
         let mut rows = self.db.query(
-            "SELECT t.id, t.accept FROM tasks t LEFT JOIN messages m ON m.task = t.id \
+            "SELECT t.id, t.accept, t.quick FROM tasks t LEFT JOIN messages m ON m.task = t.id \
              AND (m.kind IN ('claim', 'assign') OR m.step IN ('review.back', 'check.back', 'task.due')) \
              WHERE t.owner = $1 AND t.status = 'claimed' ORDER BY COALESCE(m.id, 0) DESC, t.id DESC LIMIT 1",
             (name,),
@@ -120,18 +120,28 @@ impl Session {
             return rows.error().map_or(Ok(None), Err);
         }
         let row = rows.current_row();
-        Ok(task_effort(text(row, 1)).map(|effort| (int(row, 0), effort)))
+        Ok(effective_effort(text(row, 1), quick(row, 2)).map(|effort| (int(row, 0), effort)))
     }
 
     /// The effort of each task on the board that has one.
     pub(crate) fn board_efforts(&self) -> stoolap::Result<HashMap<i64, &'static str>> {
-        let mut rows =
-            self.db.query("SELECT id, accept FROM tasks WHERE status IN ('open', 'claimed', 'review', 'scheduled') AND accept LIKE 'effort: %'", ())?;
+        let mut rows = self.db.query(
+            "SELECT id, accept, quick FROM tasks WHERE status IN ('open', 'claimed', 'review', 'scheduled') AND (accept LIKE 'effort: %' OR quick = TRUE)",
+            (),
+        )?;
         let mut efforts = HashMap::new();
         while rows.advance() {
             let row = rows.current_row();
-            efforts.extend(task_effort(text(row, 1)).map(|effort| (int(row, 0), effort)));
+            efforts.extend(effective_effort(text(row, 1), quick(row, 2)).map(|effort| (int(row, 0), effort)));
         }
         rows.error().map_or(Ok(efforts), Err)
     }
+}
+
+fn quick(row: &stoolap::Row, at: usize) -> bool {
+    row.get(at).and_then(stoolap::Value::as_boolean).unwrap_or(false)
+}
+
+fn effective_effort(accept: &str, quick: bool) -> TaskEffort {
+    task_effort(accept).or(quick.then_some("low"))
 }

@@ -1042,6 +1042,9 @@ fn mcp(args: &[String]) -> std::io::Result<()> {
         [m, flag, rest @ ..] if flag == "--compare-shots" && m == "--acp" => (Some("acp compare-shots"), rest),
         [m, flag, rest @ ..] if flag == "--hold-reply" && m == "--managed" => (Some("managed hold-reply"), rest),
         [m, flag, rest @ ..] if flag == "--hold-reply" && m == "--btw" => (Some("btw hold-reply"), rest),
+        [m, flag, rest @ ..] if flag == "--quick" && m == "--managed" => (Some("managed quick"), rest),
+        [m, flag, rest @ ..] if flag == "--quick" && m == "--acp" => (Some("acp quick"), rest),
+        [m, flag, rest @ ..] if flag == "--quick" && m == "--btw" => (Some("btw quick"), rest),
         [m, rest @ ..] if matches!(m.as_str(), "--managed" | "--acp" | "--btw") => (Some(&m[2..]), rest),
         _ => (None, rest),
     };

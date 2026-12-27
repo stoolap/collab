@@ -44,7 +44,7 @@ mod merge;
 mod news;
 pub(crate) mod pr_flow;
 pub(crate) mod project_check;
-mod review;
+pub(crate) mod review;
 mod task_waits;
 mod tools;
 
@@ -511,13 +511,17 @@ fn serve(shared: &door::Shared, mut stream: Stream) -> io::Result<()> {
             | "acp compare-shots"
             | "btw compare-shots"
             | "managed hold-reply"
-            | "btw hold-reply"),
+            | "btw hold-reply"
+            | "managed quick"
+            | "acp quick"
+            | "btw quick"),
         )) => (n, m),
         _ => (hello.trim_end(), ""),
     };
     let acp = mode.starts_with("acp");
     let managed = mode.starts_with("managed") || acp;
     let query = match mode {
+        _ if mode.ends_with(" quick") => mcp::Query::Quick,
         _ if mode.ends_with(" hold-reply") => mcp::Query::HoldReply,
         _ if mode.ends_with(" compare-shots") => mcp::Query::CompareShots,
         _ if mode.ends_with(" task-edits") => mcp::Query::TaskEdits,
@@ -552,7 +556,7 @@ fn serve(shared: &door::Shared, mut stream: Stream) -> io::Result<()> {
         acp,
         questions,
         query,
-        task_edits: matches!(query, mcp::Query::TaskEdits | mcp::Query::CompareShots | mcp::Query::HoldReply),
+        task_edits: matches!(query, mcp::Query::TaskEdits | mcp::Query::CompareShots | mcp::Query::HoldReply | mcp::Query::Quick),
         mcp: hub.mcp().map(Path::to_owned),
         slot,
         writer: Some(Mutex::new(stream)),

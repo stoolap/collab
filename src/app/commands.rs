@@ -38,6 +38,7 @@ pub(crate) struct State {
     /// The /btw threads still running when the group closes.
     pub(super) side_runs: Vec<SideWork>,
     task_wait_stop: Option<Arc<AtomicBool>>,
+    pub(super) quick: super::quick::State,
     /// Tool IDs ended by /stop $. On Windows their exit code does not say why.
     pub(super) stopped: HashSet<String>,
     /// When a requested restart began waiting for members to finish.
@@ -186,6 +187,8 @@ impl App {
                 self.panel = Some((Panel::Copy, 0));
             }
             "/task" if rest.is_empty() => self.command_reply(format!("/task title adds a task now. {TASK_AT_USAGE}")),
+            "/quick" if rest.is_empty() => self.command_reply("Use /quick TEXT to give a small task to a writer.".into()),
+            "/quick" => self.submit_quick(rest, human),
             // the user sees everything, so is never behind
             "/task" => {
                 let (due, title) = match scheduled(rest, chrono::Local::now()) {
@@ -747,6 +750,9 @@ impl App {
         self.hub.stop_fills(named);
         self.hub.stop_report(named);
         self.hub.stop_idle_tasks(named);
+        if named.iter().any(|n| n == "all") {
+            self.commands.quick.stop();
+        }
         self.idle.disarm();
         self.interrupt(named);
     }
@@ -911,6 +917,9 @@ impl App {
                     self.deliver_held();
                 }
             }
+        }
+        if !on && !self.waiting {
+            self.resume_quick();
         }
     }
 

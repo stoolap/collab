@@ -213,7 +213,7 @@ impl Cache {
 // The built-in add_task notice places the parent before the title. Read it
 // only for a new task, so no per-notice database lookup is needed.
 fn added_part_of(post: &Posted, id: i64) -> Option<i64> {
-    if post.kind != "task" || post.author != crate::runtime::hub::SYSTEM || post.about.step.is_some() {
+    if post.kind != "task" || post.author != crate::runtime::hub::SYSTEM || !matches!(post.about.step.as_deref(), None | Some(crate::store::QUICK_TAKEN)) {
         return None;
     }
     let (_, rest) = post.body.split_once(" added task ")?;

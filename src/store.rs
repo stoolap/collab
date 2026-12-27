@@ -65,7 +65,7 @@ pub use schema::{MESSAGES_WARN, create, init_schema, table_rows};
 pub(crate) use task_effort::{TaskEffort, changed_effort, effort_change, effort_refused, effort_value, take_effort, task_criteria, task_effort, with_effort};
 pub use task_panel::{PanelTask, PanelTaskDetail, PanelTaskEvent, PanelTaskStage, PanelTasks};
 pub(crate) use tasks::DeliveryCommands;
-pub(crate) use tasks::{IDLE_TASK_ADVISOR, IDLE_TASK_WAKE, PR_WAIT_CHANGE, PrObservation, TaskWait, WAIT_RELEASE, WAIT_REPLY, WaitTarget};
+pub(crate) use tasks::{IDLE_TASK_ADVISOR, IDLE_TASK_WAKE, PR_WAIT_CHANGE, PrObservation, QUICK_TAKEN, TaskWait, WAIT_RELEASE, WAIT_REPLY, WaitTarget};
 pub(crate) use tasks::{NO_COMMIT_CHECK_END, NO_COMMIT_END, PR_APPROVAL_END, PR_APPROVAL_START, finished_without_commit};
 pub(crate) use tasks::{PlanState, PlanStep, PrWaits, TapeNotice};
 pub use tasks::{TaskState, task_states};
@@ -585,7 +585,7 @@ impl Session {
             recent_msgs: db.prepare("SELECT id, author, kind, body, at, actor, task, sha, step, whom FROM messages WHERE kind <> 'join' AND kind <> 'leave' AND kind <> 'shell' AND kind <> 'effort' ORDER BY id DESC LIMIT $1")?,
             last_msg: db.prepare("SELECT MAX(id) FROM messages")?,
             last_task: db.prepare("SELECT MAX(id) FROM tasks")?,
-            open_leaves: db.prepare("SELECT COUNT(*) FROM tasks t WHERE t.status = 'open' AND NOT EXISTS (SELECT 1 FROM tasks p WHERE p.parent = t.id) AND NOT EXISTS (SELECT 1 FROM task_waits w WHERE w.task = t.id)")?,
+            open_leaves: db.prepare("SELECT COUNT(*) FROM tasks t WHERE t.status = 'open' AND (t.quick IS NULL OR t.quick = FALSE) AND NOT EXISTS (SELECT 1 FROM tasks p WHERE p.parent = t.id) AND NOT EXISTS (SELECT 1 FROM task_waits w WHERE w.task = t.id)")?,
             prs: db.prepare("SELECT body, at, actor, task, sha, step, whom FROM messages WHERE kind = 'pr' ORDER BY id DESC LIMIT $1")?,
             merges: db.prepare("SELECT body, actor, task, sha, step, whom FROM messages WHERE kind = 'merge' AND body LIKE 'merged %' ORDER BY id DESC LIMIT $1")?,
             flow: db.prepare(
@@ -616,7 +616,7 @@ impl Session {
             task_pr: db.prepare("SELECT pr FROM tasks WHERE id = $1")?,
             task_author: db.prepare("SELECT author FROM tasks WHERE id = $1")?,
             last_pr: db.prepare("SELECT id, pr FROM tasks WHERE owner = $1 AND pr IS NOT NULL ORDER BY id DESC LIMIT 1")?,
-            claim: db.prepare("UPDATE tasks SET status = 'claimed', owner = $1, idle_wake = NULL WHERE id = $2 AND status = 'open' AND id NOT IN (SELECT task FROM task_waits)")?,
+            claim: db.prepare("UPDATE tasks SET status = 'claimed', owner = $1, idle_wake = NULL WHERE id = $2 AND status = 'open' AND (quick IS NULL OR quick = FALSE) AND id NOT IN (SELECT task FROM task_waits)")?,
             task_get: db.prepare("SELECT status, owner, title, reviewer, parent, note FROM tasks WHERE id = $1")?,
             // to review when there is a reviewer, else done; a done task
             // goes to review again when its branch changed after approval,
