@@ -101,6 +101,8 @@ function issues(html, scripts, styles, theme, sharedEditorClass, terminal = "") 
     for (const [prefix, name] of found.reads) {
       // edit-menu.js runs on the shared Web scene; view.tsx supplies its key box.
       if (file === "edit-menu.js" && prefix === "." && name === "cb-ime" && sharedEditorClass) continue;
+      // xterm.js makes the parts of the terminal.
+      if (file === "console.js" && prefix === "." && terminal.includes(name)) continue;
       const available = prefix === "#" ? page.ids : page.classes;
       if (!available.has(name)) invalid.push(`${file}: no HTML element for ${prefix}${name}`);
     }

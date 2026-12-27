@@ -20,6 +20,7 @@ export class Terminal {
   scrollToBottom(): void;
   clear(): void;
   hasSelection(): boolean;
+  getSelection(): string;
   selectAll(): void;
   clearSelection(): void;
   /** Counted from 0, and the end is after the last cell. */

@@ -7,7 +7,7 @@ use gtk::glib;
 use gtk::prelude::ObjectExt;
 
 use super::address_cases::{enter, opened, page, run, site};
-use super::tab_cases::{CANCEL, KEEP, STOP, dark, on_main, popup, project, send_key, settled};
+use super::tab_cases::{CANCEL, KEEP, STOP, dark, mouse_at, on_main, popup, project, send_key, settled};
 use super::*;
 use crate::console::{self, CLOSE_TITLE, QUIT_TITLE, UPDATE_TITLE};
 use crate::update::{Action, Updates};
@@ -774,8 +774,8 @@ fn a_right_click_has_the_terminals_own_menu() {
         press(app, (keys::Escape, 9), ModifierType::empty());
 
         // A program that takes the mouse gets the click itself.
-        line(app, &page, "printf '\\033[?1000h'; echo > ~/said");
-        written("said");
+        line(app, &page, "printf '\\033[?1000h'");
+        page_shows(&page, "menu-mouse", "document.querySelector('.xterm.enable-mouse-events')");
         click();
         settled(app);
         thread::sleep(Duration::from_millis(200));
@@ -808,11 +808,16 @@ fn a_terminal_copies_its_selection_and_pastes_without_running_an_escape() {
         )
         .unwrap();
         page_shows(&page, "selected", "document.querySelector('.xterm-selection')?.childElementCount");
+        let copied = || until(|| on_main(app, |_| clipboard().wait_for_text().is_some_and(|text| text == "selected")));
+        // The end of the selection copied it. The key does it again.
+        copied();
+        on_main(app, |_| clipboard().set_text("other"));
         press(app, (keys::C, 54), held);
-        until(|| on_main(app, |_| clipboard().wait_for_text().is_some_and(|text| text == "selected")));
+        copied();
 
-        // `Ctrl+C` belongs to the shell.
-        line(app, &page, "sleep 600; echo no");
+        // `Ctrl+C` belongs to the shell. A key that comes before the job has the terminal ends nothing.
+        line(app, &page, "(echo > ~/runs; exec sleep 600); echo no");
+        written("runs");
         press(app, (keys::c, 54), ModifierType::CONTROL_MASK);
         page_shows(&page, "interrupted", &format!("({TEXT}).endsWith('^C\\ntrial$')"));
         assert_eq!(on_main(app, |_| clipboard().wait_for_text()).unwrap(), "selected");
@@ -831,6 +836,84 @@ fn a_terminal_copies_its_selection_and_pastes_without_running_an_escape() {
         page_shows(&page, "pasted-end", &format!("({TEXT}).endsWith('\\ntrial$')"));
         close_tab(&page);
         until(|| tabs::page(app, page.label()).is_none());
+        app.exit(0);
+    });
+}
+
+/// The mouse events are the window's own: the browser lets a page copy only for those.
+#[test]
+fn the_end_of_a_mouse_selection_copies_it() {
+    run("lifecycle::tests::console_cases::the_end_of_a_mouse_selection_copies_it", 0, |app, _| {
+        use gtk::gdk::EventType::{ButtonPress, ButtonRelease, MotionNotify};
+        let _search = child::find_search_path(|_, _| {}).unwrap();
+        let page = open(app, "");
+        page_shows(&page, "drag-webgl", "document.querySelector('.xterm-screen canvas')");
+        without_webgl(&page);
+        line(app, &page, "clear; echo dra''gged words; echo; echo; echo");
+        page_shows(&page, "drag-text", &format!("({TEXT}) === 'dragged words\\n\\n\\n\\ntrial$'"));
+        // The left edge of a cell, in the middle of its height.
+        let cell = |column: usize, row: usize| -> (f64, f64) {
+            let place = answer(
+                &page,
+                &format!(
+                    "(() => {{ const box = document.querySelector('.xterm-screen').getBoundingClientRect(), rows = document.querySelectorAll('.xterm-rows > div');
+                       const height = box.height / rows.length, probe = document.createRange();
+                       probe.selectNodeContents(rows[0]);
+                       return [box.left + probe.getBoundingClientRect().width / 'dragged words'.length * {column} + 1, box.top + height * ({row} + .5)]; }})()"
+                ),
+            );
+            serde_json::from_str(&place).unwrap()
+        };
+        let set = |text: &'static str| on_main(app, move |_| clipboard().set_text(text));
+        let has = |text: &'static str| on_main(app, move |_| clipboard().wait_for_text().is_some_and(|now| now == text));
+        let drag = |from, to| {
+            for (kind, at) in [(ButtonPress, from), (MotionNotify, to), (ButtonRelease, to)] {
+                mouse_at(&page, kind, at);
+            }
+        };
+        // What must not copy has no sign of its own: the page gets time to do it.
+        let stays = |text: &'static str| {
+            assert!(page_has(&page, "true"));
+            thread::sleep(Duration::from_millis(200));
+            assert!(has(text));
+        };
+        let selected = "document.querySelector('.xterm-selection')?.childElementCount";
+
+        set("before");
+        let (start, end) = (cell(0, 0), cell(7, 0));
+        // From the space beside the text, where a drag often begins.
+        mouse_at(&page, ButtonPress, (start.0 - 6., start.1));
+        mouse_at(&page, MotionNotify, end);
+        page_shows(&page, "drag-held", selected);
+        stays("before");
+        mouse_at(&page, ButtonRelease, end);
+        until(|| has("dragged"));
+        assert!(page_has(&page, selected));
+
+        // A click takes the selection away, and empty rows have nothing to copy.
+        set("kept");
+        drag(start, start);
+        page_shows(&page, "drag-clicked", &format!("!({selected})"));
+        stays("kept");
+        drag(cell(0, 1), cell(0, 3));
+        page_shows(&page, "drag-empty", selected);
+        stays("kept");
+
+        // The hit of a search is a selection too, but not one of the mouse.
+        press(app, (keys::F, 41), ModifierType::CONTROL_MASK | ModifierType::SHIFT_MASK);
+        page_shows(&page, "drag-find", "document.activeElement?.id === 'console-query'");
+        page.eval("{ const field = document.getElementById('console-query'); field.value = 'words'; field.dispatchEvent(new Event('input')); }").unwrap();
+        page_shows(&page, "drag-found", "document.getElementById('console-count').textContent === '1 of 1'");
+        let button: (f64, f64) = serde_json::from_str(&answer(
+            &page,
+            "(() => { const box = document.getElementById('console-next').getBoundingClientRect(); return [box.left + box.width / 2, box.top + box.height / 2]; })()",
+        ))
+        .unwrap();
+        drag(button, button);
+        stays("kept");
+        press(app, (keys::Escape, 9), ModifierType::empty());
+        close_tab(&page);
+        until(|| !is_open(app, &page));
         app.exit(0);
     });
 }

@@ -861,33 +861,37 @@ fn send_key_at(app: &tauri::AppHandle, time: u32, (value, place): &(gtk::gdk::ke
 
 /// Press, move or release the main button of the mouse in the row, at `x` from its left edge.
 fn mouse(app: &tauri::AppHandle, kind: gtk::gdk::EventType, x: f64) {
+    mouse_at(&row(app), kind, (x, 20.0));
+}
+
+/// Press, move or release the main button of the mouse at a point of `page`.
+pub(super) fn mouse_at(page: &Webview, kind: gtk::gdk::EventType, (x, y): (f64, f64)) {
     let (send, done) = channel();
-    row(app)
-        .with_webview(move |view| {
-            use gtk::gdk::{self, ffi};
-            use gtk::glib::translate::ToGlibPtr;
-            use gtk::prelude::*;
-            let window = view.inner().window().unwrap();
-            let mut event = gdk::Event::new(kind);
-            event.set_device(window.display().default_seat().and_then(|seat| seat.pointer()).as_ref());
-            let raw: *mut ffi::GdkEvent = event.to_glib_none().0;
-            let held = if kind == gdk::EventType::ButtonPress { 0 } else { ffi::GDK_BUTTON1_MASK };
-            // SAFETY: the event is of the kind that each branch writes, and it owns the reference to its window.
-            unsafe {
-                if kind == gdk::EventType::MotionNotify {
-                    let motion = &mut (*raw).motion;
-                    motion.window = window.to_glib_full();
-                    (motion.x, motion.y, motion.x_root, motion.y_root, motion.state) = (x, 20.0, x, 20.0, held);
-                } else {
-                    let button = &mut (*raw).button;
-                    button.window = window.to_glib_full();
-                    (button.x, button.y, button.x_root, button.y_root, button.state, button.button) = (x, 20.0, x, 20.0, held, 1);
-                }
+    page.with_webview(move |view| {
+        use gtk::gdk::{self, ffi};
+        use gtk::glib::translate::ToGlibPtr;
+        use gtk::prelude::*;
+        let window = view.inner().window().unwrap();
+        let mut event = gdk::Event::new(kind);
+        event.set_device(window.display().default_seat().and_then(|seat| seat.pointer()).as_ref());
+        let raw: *mut ffi::GdkEvent = event.to_glib_none().0;
+        let held = if kind == gdk::EventType::ButtonPress { 0 } else { ffi::GDK_BUTTON1_MASK };
+        // SAFETY: the event is of the kind that each branch writes, and it owns the reference to its window.
+        unsafe {
+            if kind == gdk::EventType::MotionNotify {
+                let motion = &mut (*raw).motion;
+                motion.window = window.to_glib_full();
+                (motion.x, motion.y, motion.x_root, motion.y_root, motion.state) = (x, y, x, y, held);
+            } else {
+                let button = &mut (*raw).button;
+                button.window = window.to_glib_full();
+                (button.x, button.y, button.x_root, button.y_root, button.state, button.button) = (x, y, x, y, held, 1);
             }
-            gtk::main_do_event(&mut event);
-            send.send(()).unwrap();
-        })
-        .unwrap();
+        }
+        gtk::main_do_event(&mut event);
+        send.send(()).unwrap();
+    })
+    .unwrap();
     done.recv_timeout(LIMIT).unwrap();
 }
 

@@ -253,6 +253,20 @@ term.attachCustomKeyEventHandler(event => {
   return false;
 });
 
+/** The main button went down in the terminal, and not on its scrollbar, so its release ends a selection of the person. */
+let selecting = false;
+document.addEventListener("mousedown", event => {
+  const { button, target } = event;
+  selecting = button === 0 && target instanceof Element && screen.contains(target) && !target.closest(".scrollbar");
+}, { capture: true });
+// On the window, so that xterm.js ended the selection first. The browser lets a page copy only while it handles the person's own event.
+addEventListener("mouseup", event => {
+  if (!selecting || event.button !== 0) return;
+  selecting = false;
+  // Empty rows must not take the place of what the clipboard has.
+  if (term.getSelection().trim()) document.execCommand("copy");
+});
+
 /** The most hits that the terminal tints and counts. */
 const HITS = 1000;
 let finder = newFinder();
