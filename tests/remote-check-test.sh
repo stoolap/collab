@@ -16,6 +16,16 @@ test "$1" = mac || exit 255
 shift
 # FAKE_WAIT keeps a run at its first call to the machine, with its bundle made.
 test -z "${FAKE_WAIT:-}" || exec sleep 5
+# FAKE_STALL is a file with one line for each copy that loses its connection.
+# The machine does not notice: its tar gets no more bytes and no end.
+if [[ $* = *'tar -xzf'* && -s ${FAKE_STALL:-} ]]; then
+    sed 1d "$FAKE_STALL" >"$FAKE_STALL.next"
+    mv "$FAKE_STALL.next" "$FAKE_STALL"
+    exec 3<&0
+    { head -c 1000 <&3; exec sh -c 'echo $$ >>"$0"; exec sleep 600' "$FAKE_STALL.open"; } | bash -c "$*" &
+    sleep 1
+    exit 255
+fi
 exec bash -c "$*"
 EOF
 # The machine running this test builds other things: only FAKE_BUSY makes it busy.
@@ -101,7 +111,7 @@ summary() { grep -A20 "^$(git rev-parse --short=8 HEAD) · " "$tmp/stdout"; }
 log_dir() { summary | sed -n 's/^log: //p'; }
 remote_gone() {
     test ! -e "$TMPDIR/collab-check" || fail 'the remote directory is left'
-    ps -axo command= | awk -v d="$TMPDIR/collab-check/" 'index($1, d) == 1 { found = 1 } END { exit found }' ||
+    ps -axo command= | awk -v d="$TMPDIR/collab-check" 'index($1, d "/") == 1 || $0 == "tar -xzf - -C " d { found = 1 } END { exit found }' ||
         fail 'a process is left'
 }
 # bundles: the local bundle directories, of this and of earlier runs.
@@ -140,6 +150,35 @@ for kept in "$live" "$other" "$notes" "$linked"; do
 done
 rm -r "${live%/*}" "${notes%/*}" "$tmp/linked" "$tmp/out/remote-check-mac-00000000.link00"
 test -z "$(bundles)" || fail 'the bundle of a passing run'
+
+# A copy whose connection dies starts again, and gives up after the last try.
+# A copy into a neighbour directory is not the run's: it goes on.
+mkdir "$TMPDIR/collab-check-old"
+mkfifo "$tmp/open"
+tar -xzf - -C "$TMPDIR/collab-check-old" <"$tmp/open" 2>/dev/null &
+neighbour=$!
+exec 4>"$tmp/open"
+export FAKE_STALL=$tmp/stalls
+for stalls in 1 3; do
+    seq "$stalls" >"$FAKE_STALL"
+    run pass --only 'test(=passes)'
+    xargs kill <"$FAKE_STALL.open"
+    test "$(wc -l <"$FAKE_STALL.open" | tr -d ' ')" = "$stalls" || fail 'the number of copies'
+    rm "$FAKE_STALL.open"
+    test "$(summary | grep -c '^copy: the connection stalled or was lost, try [123] of 3$')" = "$stalls" || fail 'the stalled copies'
+    if [ "$stalls" = 1 ]; then
+        test $status = 0 || fail 'a copy that came at the second try'
+    else
+        test $status = 2 || fail 'a copy that never came'
+        summary | head -1 | grep -q ' · copy · incomplete · .* · removed · ' || fail 'the summary of the copy'
+    fi
+    remote_gone
+done
+unset FAKE_STALL
+kill "$neighbour" || fail 'cleanup stopped the copy into a neighbour directory'
+wait "$neighbour" 2>/dev/null || true
+exec 4>&-
+rm -r "$TMPDIR/collab-check-old" "$tmp/open"
 
 for stage in test desktop; do
     filter='test(=passes) | test(/does "not" exist/)'

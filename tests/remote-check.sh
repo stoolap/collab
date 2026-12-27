@@ -175,6 +175,9 @@ fi
 remote=''
 cleaned='none'
 ssh_opts=(-T -o LogLevel=ERROR -o BatchMode=yes -o ConnectTimeout=8 -o ServerAliveInterval=30 -o ServerAliveCountMax=4)
+# A copy can start again, so it gives a silent connection up after 30 s. ssh takes the first value of an option.
+copy_opts=(-o ServerAliveInterval=10 -o ServerAliveCountMax=3 "${ssh_opts[@]}")
+copy_tries=3
 
 # on_host SCRIPT: run SCRIPT on the machine.
 on_host() {
@@ -183,6 +186,21 @@ on_host() {
             printf '$ProgressPreference = "SilentlyContinue"\n%s' "$1" | iconv -f UTF-8 -t UTF-16LE | base64 | tr -d '\n')"
     else
         printf '%s\n' "$1" | ssh "${ssh_opts[@]}" "$host" 'bash -s'
+    fi
+}
+
+# stop_copy: the script that stops the tar of a copy on the machine. The
+# machine does not notice a dead connection, so that tar waits for more.
+stop_copy() {
+    if [ "$host" = win ]; then
+        echo "foreach (\$p in @(Get-CimInstance Win32_Process -Filter \"Name = 'tar.exe'\")) {
+    if (\$p.CommandLine -and \$p.CommandLine.TrimEnd().EndsWith(' -xzf - -C \"$remote\"', [StringComparison]::Ordinal)) {
+        Stop-Process -Id \$p.ProcessId -Force -ErrorAction SilentlyContinue
+    }
+}"
+    else
+        echo "dir=$(printf '%q' "$remote")
+ps -axo pid=,command= | while read -r p command; do [ \"\$command\" != \"tar -xzf - -C \$dir\" ] || kill -KILL \"\$p\"; done"
     fi
 }
 
@@ -211,6 +229,7 @@ if ((Test-Path -LiteralPath \$file) -and ([IO.File]::ReadAllText(\$file) -match 
         } finally { \$p.Dispose() }
     }
 }
+$(stop_copy)
 Start-Sleep -Seconds 1
 # Remove-Item stops at a path that is too long for it.
 \$ErrorActionPreference = 'Continue'
@@ -223,7 +242,7 @@ if (\$left.Count) { \$remaining += 'unverified processes ' + (\$left -join ', ')
 if (\$remaining.Count) { 'left: ' + (\$remaining -join '; ') }
 else { 'removed' }" | tr -d '\r') || r='left: unknown, ssh failed'
     else
-        r=$(on_host "dir=$(printf '%q' "$remote")
+        r=$(on_host "$(stop_copy)
 owned() { ps -axo pid=,command= | while read -r p exe _; do case \$exe in \"\$dir/\"*) echo \"\$p\" ;; esac; done; }
 runner=\$(cat \"\$dir/runner.pid\" 2>/dev/null) && case \$(ps -o comm= -p \"\$runner\") in *bash) kill -KILL \"\$runner\" ;; esac
 group=\$(cat \"\$dir/stage.pgid\" 2>/dev/null) && kill -KILL -- \"-\$group\" 2>/dev/null
@@ -263,7 +282,7 @@ report() {
         printf '%s · %s · %s · %s · %ss · %s' "$short" "$host" "$stage" "$result" "$SECONDS" "$cleaned"
         if [ -n "$filter" ]; then printf ' · filter: %s' "$filter"; fi
         printf '\n'
-        cat "$out/details" 2>/dev/null || true
+        cat "$out/copy" "$out/details" 2>/dev/null || true
         echo "log: $out"
     } | tee "$out/summary"
     rm -rf -- "$stage_dir"
@@ -315,10 +334,24 @@ case $lock in
 esac
 echo "$short on $host in $remote"
 
-if ! tar -czf - -C "$stage_dir" . | ssh "${ssh_opts[@]}" "$host" "tar -xzf - -C \"$remote\""; then
+unpack="tar -xzf - -C \"$remote\""
+# No shell that waits for tar stays behind.
+if [ "$host" = mac ]; then unpack="exec $unpack"; fi
+for ((try = 1; ; try++)); do
+    copied=(0 0)
+    tar -czf - -C "$stage_dir" . | ssh "${copy_opts[@]}" "$host" "$unpack" || copied=("${PIPESTATUS[@]}")
+    [ "${copied[*]}" != '0 0' ] || break
+    # 255 is ssh's own error. Every other failure would come again.
+    if [ "${copied[1]}" = 255 ]; then
+        echo "copy: the connection stalled or was lost, try $try of $copy_tries" | tee -a "$out/copy"
+        if [ "$try" -lt "$copy_tries" ]; then
+            on_host "$(stop_copy)" || true
+            continue
+        fi
+    fi
     echo 'copy: the bundle did not reach the machine' >"$out/details"
     report copy incomplete
-fi
+done
 
 if [ "$host" = win ]; then
     # The execution policy may refuse a script file: run its text instead.
