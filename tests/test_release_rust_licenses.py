@@ -1,6 +1,8 @@
 """Test the Rust licence notices that each release archive carries."""
 
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -13,6 +15,12 @@ TARGETS = [
     "aarch64-unknown-linux-gnu",
     "aarch64-apple-darwin",
     "x86_64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+    "aarch64-pc-windows-msvc",
+]
+DESKTOP_TARGETS = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-apple-darwin",
     "x86_64-pc-windows-msvc",
     "aarch64-pc-windows-msvc",
 ]
@@ -41,8 +49,8 @@ class Fake:
         })
         self.nodes.append({"id": name, "deps": list(deps)})
 
-    def meta(self):
-        return {"packages": self.packages, "resolve": {"root": "collab", "nodes": self.nodes}}
+    def meta(self, root="collab"):
+        return {"packages": self.packages, "resolve": {"root": root, "nodes": self.nodes}}
 
 
 class RenderTest(unittest.TestCase):
@@ -76,12 +84,37 @@ class RenderTest(unittest.TestCase):
 
     def test_crate_without_a_licence_file_takes_the_kept_one_or_fails(self):
         self.fake.add("collab", [dep("bare", None)])
-        self.fake.add("bare")
+        self.fake.add("bare", files=["LICENSE"])
+        (self.fake.base / "bare" / "LICENSE").write_text("\n")
         with self.assertRaisesRegex(SystemExit, "no licence file for bare 1.0.0"):
             rust_licenses.render(self.fake.meta())
         (self.extra / "bare").mkdir()
         (self.extra / "bare" / "LICENSE").write_text("kept MIT\n")
         self.assertIn("bare 1.0.0 · MIT\n\nkept MIT", rust_licenses.render(self.fake.meta()))
+
+    def test_kept_notice_does_not_replace_the_licence_text(self):
+        self.fake.add("collab", [dep("bare", None)])
+        self.fake.add("bare")
+        kept = self.extra / "bare"
+        kept.mkdir()
+        (kept / "NOTICE").write_text("source address\n")
+        (kept / "LICENSE").write_text("\n")
+        with self.assertRaisesRegex(SystemExit, "no licence file for bare 1.0.0"):
+            rust_licenses.render(self.fake.meta())
+        (kept / "LICENSE").write_text("kept MIT\n")
+        self.assertIn("bare 1.0.0 · MIT\n\nkept MIT\n\nsource address", rust_licenses.render(self.fake.meta()))
+
+    def test_desktop_and_cli_notices_have_one_entry_per_linked_package(self):
+        f = self.fake
+        f.add("desktop", [dep("shared", None), dep("desktop-only", None)])
+        f.add("collab", [dep("shared", None), dep("cli-only", None)])
+        for name in ("shared", "desktop-only", "cli-only"):
+            f.add(name, files=["LICENSE"])
+        out = rust_licenses.render(f.meta("desktop"), f.meta())
+        titles = [part.split("\n", 1)[0] for part in out.rstrip().split(rust_licenses.RULE)]
+        self.assertEqual(titles, ["Rust standard library · MIT OR Apache-2.0",
+                                  "cli-only 1.0.0 · MIT", "desktop-only 1.0.0 · MIT", "shared 1.0.0 · MIT"])
+        self.assertNotIn(str(f.base), out)
 
     def test_metadata_resolves_with_the_release_features(self):
         with patch.object(rust_licenses.subprocess, "check_output", return_value=b"{}") as run:
@@ -107,6 +140,22 @@ class RepositoryTest(unittest.TestCase):
                     self.assertIn("\n" + name, out)
                 self.assertIn("Copyright (c) 2026 Stencil Labs, Inc.", out)
                 self.assertIn("Copyright (c) The Rust Project Contributors", out)
+
+    def test_each_desktop_release_target(self):
+        for target in DESKTOP_TARGETS:
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "rust-licenses.txt"
+                subprocess.run([sys.executable, rust_licenses.ROOT / "release/rust_licenses.py",
+                                "--desktop", target, "--output", path], check=True)
+                out = path.read_bytes().decode("utf-8")
+                self.assertIn("\ntauri ", out)
+                self.assertIn("\ntern-sdk ", out)
+                self.assertEqual(out.count("\nserde "), 1)
+                self.assertNotIn("\nportable-pty ", out)
+                self.assertNotIn(str(Path.home()), out)
+                self.assertIn("https://crates.io/api/v1/crates/selectors/0.38.0/download", out)
+                self.assertEqual("\ngtk " in out, target.endswith("linux-gnu"))
+                self.assertEqual("\nwebview2-com " in out, target.endswith("windows-msvc"))
 
 
 if __name__ == "__main__":
