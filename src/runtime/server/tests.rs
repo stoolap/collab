@@ -2681,6 +2681,35 @@ fn post_and_task_retry_only_the_original_call_for_this_member_and_turn() {
 }
 
 #[test]
+fn recalled_messages_do_not_hold_post_or_task() {
+    use serde_json::json;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = Paths::new(tmp.path().to_owned(), tmp.path().join("sock"));
+    let (hub, _server) = start(&paths).unwrap();
+    hub.set_person("robin");
+    let mut ann = Local::join(hub.clone(), &paths, "ann").unwrap();
+    let call = |ann: &mut Local, name, args: &serde_json::Value| {
+        let raw = RawValue::from_string(args.to_string()).unwrap();
+        let result = ann.call(name, Some(&raw), "1", &AtomicBool::new(false));
+        ann.kept(true);
+        result
+    };
+    for (tool, args) in [("post", json!({"body":"Ready to proceed","kind":"decision"})), ("task", json!({"title":"Split the parser"}))] {
+        let live = hub.post("robin", "say", "@ann keep this update").unwrap();
+        let recalled = hub.post("robin", "say", "@ann recall this update").unwrap();
+        hub.unpost(recalled, "robin").unwrap();
+        let (text, err) = call(&mut ann, tool, &args);
+        assert!(err && text.contains(&format!("#{live} robin [say] @ann keep this update")), "{tool}: {text}");
+        assert!(!text.contains("recall this update"), "{tool}: {text}");
+        let (text, err) = call(&mut ann, "read", &json!({}));
+        assert!(!err && text.contains("New messages:\n(none)"), "{tool}: {text}");
+        let (text, err) = call(&mut ann, tool, &args);
+        assert!(!err, "{tool}: {text}");
+    }
+}
+
+#[test]
 fn task_approval_notices_keep_the_verdict_and_commit_without_repeating_criteria() {
     let tmp = tempfile::tempdir().unwrap();
     let paths = Paths::new(tmp.path().to_owned(), tmp.path().join("sock"));

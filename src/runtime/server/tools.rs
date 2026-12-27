@@ -452,8 +452,12 @@ impl Conn {
                     }
                     None => a.body,
                 };
-                let seen = self.seen();
-                let Some(n) = self.hub.post_unless_behind(&self.name, &a.kind, &body, seen).map_err(db)? else {
+                let cancelled = || self.hub.is_stopping() || stop.is_some_and(|s| s.load(Ordering::Acquire));
+                let mut news = String::new();
+                let Some(n) = self.write_or_show_news(self.seen(), cancelled, &mut news, &mut b.read, |seen| {
+                    self.hub.post_unless_behind(&self.name, &a.kind, &body, seen).map_err(db)
+                })?
+                else {
                     // someone wrote since this member last read, to it or on
                     // what it posts about: show it first; it is marked read,
                     // so posting again goes through
@@ -463,7 +467,7 @@ impl Conn {
                          now marked read: no read call is needed. Read them; then post again, changed or as it was, or not at all if they made it moot.\n\n",
                     );
                     hold(b);
-                    self.news(&mut b.text, &mut b.read).map_err(db)?;
+                    b.text.push_str(&news);
                     return Ok(Some(false));
                 };
                 let _ = write!(b.text, "posted #{n}");
@@ -589,7 +593,10 @@ impl Conn {
                     false => taker(&self.hub, &self.name, true),
                 };
                 let due = due.map(|at| (at, a.claim.then_some(self.name.as_str())));
-                let Some(n) = self.hub.add_task_wait(&title, &self.name, a.parent, &accept, seen, due, wake.as_deref(), &mut b.scratch, wait).map_err(db)??
+                let mut news = String::new();
+                let Some(n) = self.write_or_show_news(seen, cancelled, &mut news, &mut b.read, |seen| {
+                    self.hub.add_task_wait(&title, &self.name, a.parent, &accept, seen, due, wake.as_deref(), &mut b.scratch, wait).map_err(db)?
+                })?
                 else {
                     b.text.push_str(
                         "Not added: the group has new messages since your last read that bear on it \
@@ -599,7 +606,7 @@ impl Conn {
                          at all if it is there.\n\n",
                     );
                     hold(b);
-                    self.news(&mut b.text, &mut b.read).map_err(db)?;
+                    b.text.push_str(&news);
                     return Ok(Some(false));
                 };
                 super::task_waits::wait_saved(&self.hub, &self.root, wait, &cancelled).map_err(db)?;
@@ -1020,6 +1027,37 @@ impl Conn {
         let _ = write!(notice, "@{name} marked {} ready to merge into {base}: {count} commit(s), at {head}", worktree::branch(name));
         hub.notice_to("ready", notice, None, About { sha: Some(commit.to_owned()), ..About::of(name, None, None) })?;
         Ok(())
+    }
+
+    /// Hold a write only when there is news to show. A recalled message can
+    /// still be in the hub's index. Read the store before retrying past it.
+    fn write_or_show_news(
+        &self,
+        mut seen: i64,
+        cancelled: impl Fn() -> bool,
+        out: &mut String,
+        read: &mut Option<hub::ReadMark>,
+        mut write: impl FnMut(i64) -> Result<Option<i64>, String>,
+    ) -> Result<Option<i64>, String> {
+        loop {
+            if let Some(id) = write(seen)? {
+                return Ok(Some(id));
+            }
+            // Take the bound before reading. A later post must still be
+            // checked by the next write, even if it arrived during the read.
+            let through = self.hub.next_msg() - 1;
+            let autos = self.hub.autos_for(&self.name);
+            let members = self.hub.members();
+            let last = self.hub.read(|s| news(s, &self.name, autos.as_deref(), &members, seen, out)).map_err(|e| format!("database error: {e}"))?;
+            if !out.is_empty() {
+                *read = Some(self.hub.mark_own_read(self.slot, last));
+                return Ok(None);
+            }
+            if cancelled() {
+                return Err("Stopped before writing.".into());
+            }
+            seen = through;
+        }
     }
 
     /// Writes what is new for this member to `out`, its read in `read`.
