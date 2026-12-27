@@ -119,7 +119,7 @@ fn stage(kind: &str, step: &str) -> Option<PanelTaskStage> {
         ("done", "done.review") | ("check", "check.pass") => Review,
         ("done", "done.alone") | ("review", "review.approve") | ("check", "check.alone") => Approved,
         ("merge", "merge.ok") => Merged,
-        ("drop", "drop.drop") => Dropped,
+        ("drop", "drop.drop" | super::DROP_QUICK) => Dropped,
         _ => return None,
     })
 }
@@ -181,7 +181,7 @@ impl Session {
         let finished_today = match today {
             Some(today) => self.db.query_one(
                 "SELECT COUNT(DISTINCT t.id) FROM messages m JOIN tasks t ON t.id = m.task WHERE m.at >= $1 \
-                 AND t.parent IS NULL AND t.status IN ('done', 'dropped') AND m.step IN ('done.alone','check.alone','review.approve','merge.ok','drop.drop')",
+                 AND t.parent IS NULL AND t.status IN ('done', 'dropped') AND m.step IN ('done.alone','check.alone','review.approve','merge.ok','drop.drop','drop.quick')",
                 (Value::Timestamp(today.to_utc()),),
             )?,
             None => 0,

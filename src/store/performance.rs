@@ -16,10 +16,10 @@ const WORK: &str = "WITH candidates AS (
 )
 SELECT id, at, task, kind, step, actor, whom, sha, body FROM messages
  WHERE at >= $1 AND at < $2 AND task IS NOT NULL
-   AND (step IN ('merge.ok', 'review.back', 'review.approve', 'done.alone', 'check.alone', 'drop.give', 'drop.drop', 'drop.reopen') OR kind IN ('claim', 'assign'))
+   AND (step IN ('merge.ok', 'review.back', 'review.approve', 'done.alone', 'check.alone', 'drop.give', 'drop.drop', 'drop.quick', 'drop.reopen') OR kind IN ('claim', 'assign'))
 UNION ALL
 SELECT m.id, m.at, m.task, m.kind, m.step, m.actor, m.whom, m.sha, m.body FROM candidates JOIN messages m ON m.task = candidates.task
- WHERE m.at < $1 AND (m.step IN ('merge.ok', 'review.back', 'review.approve', 'done.alone', 'check.alone', 'drop.give', 'drop.drop', 'drop.reopen') OR m.kind IN ('claim', 'assign'))";
+ WHERE m.at < $1 AND (m.step IN ('merge.ok', 'review.back', 'review.approve', 'done.alone', 'check.alone', 'drop.give', 'drop.drop', 'drop.quick', 'drop.reopen') OR m.kind IN ('claim', 'assign'))";
 
 // Reports in turns are cumulative. The preceding row sets the opening
 // balance; a reset does not count as negative spend.
@@ -164,11 +164,11 @@ pub(crate) fn work(db: &Database, from: At, until: At, day_starts: &[i64], perso
                 }
             }
             "drop.reopen" => h.claim = None,
-            "drop.drop" => {
+            "drop.drop" | super::DROP_QUICK => {
                 h.claim = None;
                 // The person's drop carries the prior owner, if there was one.
                 if in_period {
-                    if !e.whom.is_empty() {
+                    if e.step == "drop.drop" && !e.whom.is_empty() {
                         members.entry(e.whom).or_default().dropped += 1;
                     } else if name && e.actor != person {
                         members.entry(e.actor).or_default().dropped += 1;

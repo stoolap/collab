@@ -122,6 +122,12 @@ pub(super) fn back_taker(hub: &Hub, gone: &str, body: &mut String) -> Option<Str
     Some(to)
 }
 
+pub(super) fn back_advisor(hub: &Hub, from: &str) -> Option<String> {
+    let crew = Crew::of(hub);
+    let to = hub.write(|s| pick_reviewer(s, &crew, Role::Advisor, from, "")).ok().flatten()?;
+    (hub::role_of(&crew.roles, &to) == Some(Role::Advisor)).then_some(to)
+}
+
 /// Gives the reviews `gone` was to do to other members, and wakes them: it
 /// left the group, or is not a member any more. Returns the tasks moved.
 pub fn hand_over_reviews(hub: &Hub, gone: &str) -> stoolap::Result<Vec<i64>> {
@@ -772,6 +778,65 @@ const CHANGE_TOTAL: usize = 1500;
 /// minified file or a one-line JSON is lines few but bytes many.
 const CHANGE_BYTES: usize = 40_000;
 const CHANGE_LINE_BYTES: usize = 400;
+
+/// Read the whole task diff, not just the fix when this is a second delivery.
+/// It must fit the same bounds as the diff in an ordinary review.
+pub(super) fn quick_change(root: &Path, range: &str, stop: &dyn Fn() -> bool) -> Result<String, String> {
+    const MISSING: &str = "collab cannot give the reviewer the whole diff as text";
+    // Match the stats and patch. In particular, never hide a submodule
+    // change or let a text converter replace a binary change.
+    let args = ["diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", "--submodule=short", "--no-color", "-M"];
+    let read = |mode: &[&str]| {
+        let mut cmd = args.to_vec();
+        cmd.extend(mode.iter().copied());
+        cmd.extend([range, "--"]);
+        hub::git_text_within(root, &cmd, CHANGE_BYTES as u64, HINT_GIT_TIME, stop).ok_or_else(|| MISSING.to_owned())
+    };
+    let stats = read(&["--numstat", "-z"])?;
+    let mut rows = stats.strip_suffix('\0').ok_or_else(|| MISSING.to_owned())?.split('\0');
+    let (mut files, mut lines, mut guarded, mut binary) = (0, 0usize, false, false);
+    while let Some(row) = rows.next() {
+        let Some((added, rest)) = row.split_once('\t') else { return Err(MISSING.into()) };
+        let Some((removed, path)) = rest.split_once('\t') else { return Err(MISSING.into()) };
+        let guarded_path = |p: &str| p.starts_with(".github/workflows/");
+        guarded |= if path.is_empty() {
+            let Some((from, to)) = rows.next().zip(rows.next()) else { return Err(MISSING.into()) };
+            guarded_path(from) || guarded_path(to)
+        } else {
+            guarded_path(path)
+        };
+        files += 1;
+        if added == "-" && removed == "-" {
+            binary = true;
+        } else {
+            let Some((a, d)) = added.parse::<usize>().ok().zip(removed.parse::<usize>().ok()) else { return Err(MISSING.into()) };
+            lines = lines.saturating_add(a).saturating_add(d);
+        }
+    }
+    let reasons: Vec<_> = [
+        (lines > 40, "its diff changes more than 40 lines"),
+        (files > 4, "its diff changes more than 4 files"),
+        (guarded, "its diff touches .github/workflows/"),
+        (binary, "its diff changes a binary file"),
+    ]
+    .into_iter()
+    .filter_map(|(yes, reason)| yes.then_some(reason))
+    .collect();
+    if !reasons.is_empty() {
+        return Err(reasons.join("; "));
+    }
+    let diff = read(&["--patch", "--src-prefix=a/", "--dst-prefix=b/"])?;
+    if !diff.starts_with("diff --git ")
+        || diff.contains('\0')
+        || diff.len() + 11 > CHANGE_BYTES
+        || diff.lines().any(|line| line.len() > CHANGE_LINE_BYTES)
+        || diff.split("\ndiff --git ").any(|file| file.lines().count() > CHANGE_LINES)
+        || diff.lines().count() > CHANGE_TOTAL
+    {
+        return Err(MISSING.into());
+    }
+    Ok(format!("```diff\n{diff}```"))
+}
 
 /// The main checkout's commit now, which a review's diff is against: its
 /// branch's name would move on with a merge before the reviewer runs the

@@ -60,7 +60,7 @@ pub(crate) use questions::Ask;
 #[cfg(all(test, unix))]
 pub(crate) use report::INSTRUCTION as REPORT_INSTRUCTION;
 pub(crate) use report::git_blob_within;
-pub(crate) use report::{ReportWake, busy, git_out_within, in_head, report_notice};
+pub(crate) use report::{ReportWake, busy, git_out_within, git_text_within, in_head, report_notice};
 pub(crate) use review::Check;
 
 /// A member's state at a report or idle-task scheduling check.

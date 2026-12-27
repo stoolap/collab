@@ -76,6 +76,363 @@ fn git(root: &Path, args: &[&str]) {
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 }
 
+type Local = crate::runtime::server::Local;
+
+struct Records(Arc<Mutex<Vec<String>>>);
+
+impl crate::harness::Harness for Records {
+    fn send(&mut self, text: &str, _: &crate::harness::Turn) -> std::io::Result<()> {
+        self.0.lock().unwrap().push(text.into());
+        Ok(())
+    }
+
+    fn send_question(&mut self, text: &str, turn: &crate::harness::Turn, wake: crate::runtime::hub::QuestionWake) -> std::io::Result<()> {
+        wake.write_local(|| self.send(text, turn))
+    }
+
+    fn compact(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+
+    fn interrupt(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+
+    fn set_model(&mut self, _: Option<&str>) -> std::io::Result<()> {
+        Ok(())
+    }
+
+    fn set_effort(&mut self, _: Option<&str>) -> std::io::Result<()> {
+        Ok(())
+    }
+
+    fn set_mode(&mut self, _: &str) -> std::io::Result<()> {
+        Ok(())
+    }
+
+    fn answer(&mut self, _: &str, _: crate::harness::Answer) -> std::io::Result<()> {
+        Ok(())
+    }
+
+    fn kill(&mut self) {}
+    fn wait(&mut self) -> bool {
+        true
+    }
+}
+
+fn tool(local: &mut Local, name: &str, args: serde_json::Value) -> String {
+    let args = serde_json::value::to_raw_value(&args).unwrap();
+    let (reply, err) = local.call(name, Some(&args), name, &std::sync::atomic::AtomicBool::new(false));
+    assert!(!err, "{name}: {reply}");
+    reply
+}
+
+fn add_fixture(tree: &Path, path: &str, bytes: impl AsRef<[u8]>) {
+    let file = tree.join(path);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(file, bytes).unwrap();
+}
+
+impl Group {
+    fn connect(&self, name: &str) -> Local {
+        Local::join(self.app.hub.clone(), &self.app.paths, name).unwrap()
+    }
+
+    fn start_review_fixture(&mut self, request: &str) -> (Local, Local, std::path::PathBuf) {
+        self.app.sync_roster();
+        self.app.hub.set_role("reviewer", Some(Role::Reviewer));
+        let writer = self.connect("writer");
+        let reviewer = self.connect("reviewer");
+        self.app.submit(&format!("/quick {request}"));
+        self.posts();
+        let branch = crate::platform::git::branch("writer").to_string();
+        let tree = self.app.paths.data.join("worktrees/writer");
+        git(self.dir.path(), &["worktree", "add", "-b", &branch, tree.to_str().unwrap(), "main"]);
+        (writer, reviewer, tree)
+    }
+
+    fn commit_review_fixture(&mut self, writer: &mut Local, tree: &Path) {
+        git(tree, &["add", "."]);
+        git(tree, &["commit", "--allow-empty", "-m", "Fixture change"]);
+        tool(writer, "done", serde_json::json!({"id":1,"note":"Updated fixture"}));
+        self.end(1);
+    }
+
+    fn merge_review_fixture(&mut self, reviewer: &mut Local) {
+        tool(reviewer, "review", serde_json::json!({"id":1,"approve":true,"note":"The new text matches the request"}));
+        let merged = crate::runtime::server::merge(&self.app.hub, &self.app.paths, "writer", None);
+        assert!(matches!(merged, crate::runtime::server::Merged::Done { task: Some(1), .. }));
+        self.end(2);
+    }
+}
+
+#[test]
+fn quick_review_gets_the_whole_change_and_merges_without_waking_the_advisor() {
+    let mut g = Group::new(&["advisor", "writer", "reviewer"]);
+    g.app.agents[2].harness = crate::harness::Kind::OpenAi;
+    let received = Arc::new(Mutex::new(Vec::new()));
+    g.app.agents[2].run_on(Box::new(Records(received.clone())));
+    let request = "Add a label.\nUse the word Apricot.";
+    let (mut writer, mut reviewer, tree) = g.start_review_fixture(request);
+    // Also test that an accepted `done` waits for the usual project check.
+    g.app.hub.write(|s| s.add_accept(1, "$ git diff --check")).unwrap();
+    add_fixture(&tree, "label.txt", "Apricot\n");
+    g.commit_review_fixture(&mut writer, &tree);
+    while g.app.agents[2].turns.is_empty() {
+        let post = g.posts.recv_timeout(Duration::from_secs(3)).unwrap();
+        g.app.handle(Ev::Post(post));
+    }
+    {
+        let wakes = received.lock().unwrap();
+        assert_eq!(wakes.len(), 1);
+        let wake = &wakes[0];
+        for text in ["Quick review of task 1.", crate::runtime::wake::QUICK_REVIEW, request, "diff --git a/label.txt b/label.txt", "+Apricot"] {
+            assert!(wake.contains(text), "missing {text}: {wake}");
+        }
+    }
+    assert_eq!(g.app.agents[1].turns.len(), 1);
+    assert!(g.app.entries.iter().any(|e| e.text.starts_with("@writer got quick task 1: Add a label.")));
+    g.merge_review_fixture(&mut reviewer);
+    assert!(g.app.entries.iter().any(|e| e.text.starts_with("merged ") && e.text.contains("; quick task 1 (")));
+    assert!(g.app.agents[0].turns.is_empty());
+    assert!(g.app.hub.read(|s| s.report_batch()).unwrap().is_none());
+    assert_eq!(std::fs::read_to_string(g.dir.path().join("label.txt")).unwrap(), "Apricot\n");
+}
+
+#[test]
+fn quick_review_falls_back_for_large_guarded_binary_or_incomplete_diffs() {
+    type Files<'a> = &'a [(&'a str, &'a [u8])];
+    let large = "a\n".repeat(41);
+    let cut = "a".repeat(401);
+    let cases: &[(&str, Files<'_>)] = &[
+        ("more than 40 lines", &[("label.txt", large.as_bytes())]),
+        ("more than 4 files", &[("a", b"a\n"), ("b", b"b\n"), ("c", b"c\n"), ("d", b"d\n"), ("e", b"e\n")]),
+        ("touches .github/workflows/", &[(".github/workflows/ci.yml", b"name: CI\n")]),
+        ("a binary file", &[("fixture.bin", b"\0\x01\x02")]),
+        ("the whole diff as text", &[("label.txt", cut.as_bytes())]),
+        ("the whole diff as text", &[]),
+    ];
+    for (reason, files) in cases {
+        let mut g = Group::new(&["advisor", "writer", "reviewer"]);
+        let received = Arc::new(Mutex::new(Vec::new()));
+        g.app.agents[2].run_on(Box::new(Records(received.clone())));
+        let (mut writer, mut reviewer, tree) = g.start_review_fixture("Update the fixture");
+        for (path, bytes) in *files {
+            add_fixture(&tree, path, bytes);
+        }
+        g.commit_review_fixture(&mut writer, &tree);
+        assert_eq!(g.app.hub.read(|s| s.quick_kind(1)).unwrap(), Some(false), "{reason}");
+        {
+            let wakes = received.lock().unwrap();
+            assert_eq!(wakes.len(), 1);
+            let text = &wakes[0];
+            assert!(!text.contains(crate::runtime::wake::QUICK_REVIEW), "{text}");
+            assert!(text.contains("reviews it"), "{text}");
+        }
+        let notice = g.app.entries.iter().find(|e| e.text.starts_with("Task 1 needs ordinary review:")).unwrap();
+        assert!(notice.text.contains(reason), "{}", notice.text);
+        if *reason == "more than 40 lines" {
+            tool(&mut reviewer, "review", serde_json::json!({"id":1,"approve":false,"note":"Keep it short","findings":["label.txt:1 Use one line"]}));
+            g.end(2);
+            add_fixture(&tree, "label.txt", "Apricot\n");
+            g.commit_review_fixture(&mut writer, &tree);
+            assert_eq!(g.app.hub.read(|s| s.quick_kind(1)).unwrap(), Some(false));
+            let wakes = received.lock().unwrap();
+            assert_eq!(wakes.len(), 2);
+            assert!(!wakes[1].contains(crate::runtime::wake::QUICK_REVIEW));
+            assert_eq!(g.app.entries.iter().filter(|e| e.text.starts_with("Task 1 needs ordinary review:")).count(), 1);
+        }
+        g.merge_review_fixture(&mut reviewer);
+        assert!(g.app.entries.iter().any(|e| e.text.starts_with("merged ") && e.text.contains("; quick task 1 (")));
+        assert!(g.app.agents[0].turns.is_empty());
+        assert!(g.app.hub.read(|s| s.report_batch()).unwrap().is_none());
+    }
+}
+
+#[test]
+fn quick_review_checks_both_paths_of_a_workflow_rename() {
+    for (from, to) in [(".github/workflows/ci.yml", "old-ci.yml"), ("old-ci.yml", ".github/workflows/ci.yml")] {
+        let mut g = Group::new(&["advisor", "writer", "reviewer"]);
+        add_fixture(g.dir.path(), from, "name: CI\n");
+        git(g.dir.path(), &["add", from]);
+        git(g.dir.path(), &["commit", "-m", "Base fixture"]);
+        let (mut writer, _reviewer, tree) = g.start_review_fixture("Move the CI file");
+        std::fs::create_dir_all(tree.join(to).parent().unwrap()).unwrap();
+        git(&tree, &["mv", from, to]);
+        g.commit_review_fixture(&mut writer, &tree);
+        assert_eq!(g.app.hub.read(|s| s.quick_kind(1)).unwrap(), Some(false));
+        assert!(g.app.entries.iter().any(|e| e.text == "Task 1 needs ordinary review: its diff touches .github/workflows/."));
+    }
+}
+
+#[test]
+fn quick_review_send_back_keeps_the_writer_and_the_quick_mark() {
+    let mut g = Group::new(&["advisor", "writer", "reviewer"]);
+    let (mut writer, mut reviewer, tree) = g.start_review_fixture("Add a label");
+    add_fixture(&tree, "label.txt", "Apricot\n");
+    g.commit_review_fixture(&mut writer, &tree);
+    tool(&mut reviewer, "review", serde_json::json!({"id":1,"approve":false,"note":"Use a capital letter","findings":["label.txt:1 Use APPLE"]}));
+    g.end(2);
+    assert_eq!(g.owner(1).as_deref(), Some("writer"));
+    assert_eq!(g.app.hub.read(|s| s.quick_kind(1)).unwrap(), Some(true));
+    assert!(g.app.entries.iter().any(|e| e.text.contains("sent back task 1") && e.text.contains("Use a capital letter")));
+    assert!(g.app.agents[1].turns[1].text.contains("Use APPLE"));
+    assert!(g.app.agents[0].turns.is_empty());
+}
+
+#[test]
+fn giving_back_quick_work_closes_it_for_an_advisor_or_reopens_it_without_one() {
+    for has_advisor in [true, false] {
+        let names: &[&str] = if has_advisor { &["advisor", "writer", "other"] } else { &["writer", "other"] };
+        let mut g = Group::new(names);
+        let received = Arc::new(Mutex::new(Vec::new()));
+        if has_advisor {
+            g.app.agents[0].run_on(Box::new(Records(received.clone())));
+        }
+        g.app.sync_roster();
+        let mut writer = g.connect("writer");
+        g.app.submit("/quick Change the label.\nUse the word Apricot.");
+        g.posts();
+        let reply = tool(&mut writer, "drop", serde_json::json!({"id":1,"reopen":true,"note":"It also changes stored data"}));
+        g.posts();
+        let (status, owner, ..) = g.app.hub.read(|s| s.task(1)).unwrap().unwrap();
+        if has_advisor {
+            assert!(reply.contains("closed it and sent its request to @advisor"), "{reply}");
+            assert_eq!(status, "dropped");
+            assert_eq!(g.app.hub.read(|s| s.quick_kind(1)).unwrap(), None);
+            assert!(g.app.hub.read(|s| s.idle_tasks(i64::MAX)).unwrap().is_empty());
+            assert!(g.app.hub.read(|s| s.report_batch()).unwrap().is_none());
+            assert!(g.app.agents[2].turns.is_empty());
+            let mut advisor = g.connect("advisor");
+            {
+                let wakes = received.lock().unwrap();
+                assert_eq!(wakes.len(), 1);
+                let turn = &wakes[0];
+                for text in ["Handle its request as an ordinary request.", "It also changes stored data", "Use the word Apricot."] {
+                    assert!(turn.contains(text), "missing {text}: {turn}");
+                }
+            }
+            tool(&mut advisor, "task", serde_json::json!({"title":"Change the stored label","accept":["Keep both labels readable"]}));
+            assert_eq!(g.app.hub.read(|s| s.task(1)).unwrap().unwrap().0, "dropped");
+            assert_eq!(g.app.hub.read(|s| s.accept(2)).unwrap(), "Keep both labels readable");
+        } else {
+            assert!(reply.contains("open for ordinary work"), "{reply}");
+            assert_eq!((status.as_str(), owner), ("open", None));
+            assert_eq!(g.app.hub.read(|s| s.quick_kind(1)).unwrap(), None);
+            let mut other = g.connect("other");
+            tool(&mut other, "claim", serde_json::json!({"id":1}));
+            assert_eq!(g.owner(1).as_deref(), Some("other"));
+        }
+    }
+}
+
+#[test]
+fn a_quick_return_with_a_failed_notice_leaves_the_task_with_the_writer() {
+    let mut g = Group::new(&["advisor", "writer"]);
+    g.app.sync_roster();
+    let mut writer = g.connect("writer");
+    g.app.submit("/quick Change the label.");
+    let db = g.app.hub.read(crate::store::Session::database);
+    let next = db.query_one::<i64, _>("SELECT MAX(id) + 1 FROM messages", ()).unwrap();
+    // Reserve the hub's next notice id, so the notice INSERT must fail.
+    db.execute("INSERT INTO messages (id, author, kind, body) VALUES ($1, 'fixture', 'say', 'Reserved id')", (next,)).unwrap();
+    let args = serde_json::value::to_raw_value(&serde_json::json!({"id":1,"reopen":true,"note":"Stored data"})).unwrap();
+    let (reply, err) = writer.call("drop", Some(&args), "drop", &std::sync::atomic::AtomicBool::new(false));
+    assert!(err && reply.contains("database error"), "{reply}");
+    assert_eq!(g.owner(1).as_deref(), Some("writer"));
+    assert_eq!(g.app.hub.read(|s| s.quick_kind(1)).unwrap(), Some(true));
+    let deliveries = g.app.hub.read(|s| s.question_deliveries()).unwrap();
+    assert_eq!(deliveries.len(), 1);
+    assert_eq!(deliveries[0].member, "writer");
+    let post = g.posts.recv_timeout(Duration::from_secs(1)).unwrap();
+    assert_eq!(post.about.step.as_deref(), Some(crate::store::QUICK_TAKEN));
+    assert!(g.posts.try_recv().is_err());
+}
+
+#[test]
+fn a_quick_return_survives_restart_and_never_repeats_an_uncertain_write() {
+    for writing in [false, true] {
+        let mut g = Group::new(&["advisor", "writer", "other"]);
+        let received = Arc::new(Mutex::new(Vec::new()));
+        g.app.agents[0].run_on(Box::new(Records(received.clone())));
+        g.app.sync_roster();
+        let mut writer = g.connect("writer");
+        g.app.submit("/quick Change the label.\nUse the word Apricot.");
+        let source = g.app.hub.read(|s| s.question_deliveries()).unwrap()[0].id;
+        g.posts();
+        tool(&mut writer, "drop", serde_json::json!({"id":1,"reopen":true,"note":"It changes stored data"}));
+        let deliveries = g.app.hub.read(|s| s.question_deliveries()).unwrap();
+        assert_eq!(deliveries.len(), 1);
+        let id = deliveries[0].id;
+        assert_eq!(deliveries[0].step.as_deref(), Some(crate::store::DROP_QUICK));
+        if writing {
+            let wake = crate::runtime::hub::QuestionWake::new(&g.app.hub, "advisor", vec![id]);
+            assert!(wake.begin().unwrap());
+        }
+        g.reopen();
+        let mut told = Vec::new();
+        g.app.recover_question_answers(&mut told);
+        let mut advisor = g.connect("advisor");
+        let expected = ["It changes stored data".to_owned(), format!("#{source} {}", g.app.opts.human), "Use the word Apricot.".to_owned()];
+        if writing {
+            assert!(told.is_empty());
+            let (read, err) = advisor.call("read", None, "read", &std::sync::atomic::AtomicBool::new(false));
+            assert!(!err, "{read}");
+            assert!(read.contains(&format!("#{id} collab [drop]")), "{read}");
+            for needle in &expected {
+                assert!(read.contains(needle), "missing {needle}: {read}");
+            }
+        } else {
+            assert_eq!(told.len(), 1);
+            let (to, about, text) = told.pop().unwrap();
+            assert_eq!((to.as_str(), about), ("advisor", id));
+            g.app.tell(0, about, text);
+            {
+                let wakes = received.lock().unwrap();
+                assert_eq!(wakes.len(), 1);
+                for needle in &expected {
+                    assert!(wakes[0].contains(needle), "missing {needle}: {}", wakes[0]);
+                }
+            }
+            tool(&mut advisor, "task", serde_json::json!({"title":"Change the saved label","accept":["Keep both labels readable"]}));
+            assert!(g.app.hub.read(|s| s.task(2)).unwrap().is_some());
+            assert!(g.app.hub.read(|s| s.task(3)).unwrap().is_none());
+        }
+        assert_eq!(received.lock().unwrap().len(), usize::from(!writing));
+        assert_eq!(g.app.hub.read(|s| s.task(1)).unwrap().unwrap().0, "dropped");
+        assert!(g.app.hub.read(|s| s.report_batch()).unwrap().is_none());
+        assert!(g.app.agents[2].turns.is_empty());
+        g.app.recover_question_answers(&mut told);
+        assert!(told.is_empty());
+    }
+}
+
+#[test]
+fn a_quick_return_uses_the_drop_row_in_each_front_end_even_with_an_unknown_step() {
+    let mut app = app();
+    let body = "@alice gave quick task 1 back: It changes stored data";
+    let row = app.entry(SYSTEM, None, Kind::Notice, body.into(), String::new());
+    app.entries[row].topic = "drop".into();
+    for (tern, browser) in [(false, false), (true, false), (true, true)] {
+        app.tern = tern;
+        app.surface.browser = browser;
+        let mut render = |step: &str| {
+            app.entries[row].about.step = Some(step.into());
+            if tern {
+                app.view().regions()[0].unwrap().to_json().to_string()
+            } else {
+                let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(110, 25)).unwrap();
+                term.draw(|f| app.draw(f)).unwrap();
+                buffer_text(term.backend().buffer(), false)
+            }
+        };
+        let old = render("drop.drop");
+        assert!(old.contains(body), "{old}");
+        assert_eq!(render(crate::store::DROP_QUICK), old);
+        assert_eq!(render("drop.unknown"), old);
+    }
+}
+
 #[test]
 fn quick_command_assigns_at_birth_and_wakes_only_the_writer_with_the_full_request() {
     let mut g = Group::new(&["advisor", "writer"]);
@@ -111,6 +468,7 @@ fn quick_waits_for_the_first_writer_to_finish_not_the_idle_advisor() {
     assert_eq!(g.owner(1).as_deref(), Some("other"));
     assert!(g.app.agents[0].turns.is_empty() && g.app.agents[1].turns.is_empty());
     assert!(g.app.agents[2].turns[0].text.contains("Fix the typo"));
+    assert!(g.app.entries.iter().any(|e| e.text.starts_with("@other got quick task 1: Fix the typo")));
 }
 
 #[test]

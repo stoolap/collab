@@ -157,13 +157,16 @@ pub(super) fn merge_within(hub: &Hub, paths: &Paths, who: &str, notice: Option<&
     }
     let range = format!("{before}..{after}");
     let stat = head(git(&["diff", "--shortstat", &range])).unwrap_or_default();
-    let task = hub.write(|s| s.done_with(who, &target)).ok().flatten();
+    let (task, quick) = hub.read(|s| s.done_with(who, &target)).unwrap_or_default();
     let about = About { sha: head(git(&["rev-parse", "HEAD"])), ..About::of(who, task, Some("merge.ok")) };
     // how far a push is behind, so no one has to look
     let ahead = head(git(&["rev-parse", "--abbrev-ref", "@{upstream}"]))
         .zip(head(git(&["rev-list", "--count", "@{upstream}..HEAD"])))
         .map_or(String::new(), |(up, n)| format!("; {base} is {n} commit{} ahead of {up}", if n == "1" { "" } else { "s" }));
-    let _ = hub.notice_to("merge", &format!("merged {branch} into {base} ({range}): {stat}{ahead}{cut}"), None, about);
+    // The folded notice shows the head and range, but not the stats.
+    let task_label = task.filter(|_| quick).map_or_else(String::new, |id| format!("; quick task {id}"));
+    let text = format!("merged {branch} into {base}{task_label} ({range}): {stat}{ahead}{cut}");
+    let _ = hub.notice_to("merge", &text, None, about);
     if let Err(e) = super::task_waits::task_wait_merges(hub, &paths.root, &|| stop() || start.elapsed() >= limit, true) {
         crate::log!("collab: could not update waits after merge: {e}");
     }

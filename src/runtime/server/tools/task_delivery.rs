@@ -380,6 +380,26 @@ impl Conn {
         // Fix the commit before accepting the done. A check on a
         // no-commit delivery runs on the main checkout's commit.
         let head = if claim || none { None } else { git(&self.root, &["rev-parse", "--verify", "--quiet", &branch]) };
+        let (quick, ordinary) = if !claim && self.hub.read(|s| s.quick_kind(a.id)).map_err(db)? == Some(true) {
+            let stopped = || self.hub.is_stopping() || stop.is_some_and(|s| s.load(Ordering::Acquire));
+            let diff = match &head {
+                Some(c) => {
+                    let range = format!("{}...{c}", main_at(&self.root));
+                    super::super::review::quick_change(&self.root, &range, &stopped).map(|diff| (diff, format!("git diff {range}")))
+                }
+                None => Err("collab cannot give the reviewer the whole diff as text".into()),
+            };
+            if stopped() {
+                b.text.push_str("Done was stopped before it was accepted. Call done again.");
+                return Ok(Some(false));
+            }
+            match diff {
+                Ok(diff) => (Some(diff), None),
+                Err(reason) => (None, Some(reason)),
+            }
+        } else {
+            (None, None)
+        };
         let check_at =
             if none && accept.lines().any(|l| l.starts_with("$ ")) { git(&self.root, &["rev-parse", "--verify", "--quiet", "HEAD"]) } else { head.clone() };
         #[cfg(test)]
@@ -441,6 +461,7 @@ impl Conn {
                     Some(record.as_ref().map(|(sha, commands)| (*sha, commands.as_str()))),
                     pr,
                     offer_check,
+                    ordinary.is_some(),
                     title,
                 )?;
                 if refused.is_none() && record.is_some() {
@@ -505,6 +526,21 @@ impl Conn {
                     self.hub.notice_to(call.name, &b.scratch, None, about).map_err(db)?;
                     self.hub.await_effort(&self.name, a.id, self.program.as_ref(), stop);
                 } else {
+                    // The wake can run as soon as the notice is published.
+                    // Keep its diff first, even when there is no check.
+                    if let Some(r) = &reviewer {
+                        if let Some((diff, cmd)) = quick {
+                            self.hub.set_change(a.id, r, diff, cmd, !checked);
+                        } else if let Some(c) = &head {
+                            let args = changed.unwrap_or_else(|| vec!["diff".into(), format!("{}...{c}", main_at(&self.root))]);
+                            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+                            if let Some(diff) = change(&self.root, &args) {
+                                self.hub.set_change(a.id, r, diff, format!("git {}", args.join(" ")), !checked);
+                            } else {
+                                self.hub.forget_change(a.id);
+                            }
+                        }
+                    }
                     if let Some(r) = &reviewer {
                         if checked {
                             let _ = write!(b.scratch, "; @{r} reviews it once its check passes");
@@ -543,28 +579,22 @@ impl Conn {
                         let _ = write!(b.scratch, "\nshot: {}", to.display());
                     }
                     evidence.write_sources(&mut b.scratch);
+                    if let Some(reason) = ordinary {
+                        let text = format!("Task {} needs ordinary review: {reason}.", a.id);
+                        self.hub.notice_to("task", &text, None, About::of(SYSTEM, Some(a.id), Some("task.quick.ordinary"))).map_err(db)?;
+                    }
                     let wake = if checked { None } else { reviewer.as_deref() };
                     self.hub.notice_to("done", &b.scratch, wake, about).map_err(db)?;
                 }
                 // alone, a finished task is approved as it is, or
                 // once its check passes
                 if let Some(c) = head {
-                    // what its reviewer's read carries once it is woken:
-                    // now, or when the check passes
-                    if let Some(r) = &reviewer {
-                        let args = changed.unwrap_or_else(|| vec!["diff".into(), format!("{}...{c}", main_at(&self.root))]);
-                        let args: Vec<&str> = args.iter().map(String::as_str).collect();
-                        if let Some(diff) = change(&self.root, &args) {
-                            self.hub.set_change(a.id, r, diff, format!("git {}", args.join(" ")), !checked);
-                        }
-                    }
                     if pr.is_none() && reviewer.is_none() && !carry && pending.is_none() {
                         self.hub.set_approved(&self.name, &c).map_err(db)?;
                     }
                 } else if none {
                     // done_as kept it with no done commit, as its review opened
                     self.hub.forget_done_at(a.id);
-                    // an earlier done's diff is not this one's
                     self.hub.forget_change(a.id);
                 }
                 if let Some((pending, cmd)) = pending {

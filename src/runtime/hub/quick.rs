@@ -80,6 +80,24 @@ impl Hub {
         st.idle_tasks.held || st.idle_tasks.held_members.iter().any(|n| n == name)
     }
 
+    pub(crate) fn return_quick(&self, id: i64, who: &str, to: &str, reason: &str, stopped: impl Fn() -> bool) -> Result<bool, String> {
+        let stopped = || stopped() || self.is_stopping();
+        let Some(mut st) = self.lock_until(&self.state, stopped) else { return Err("Stopped before returning the task.".into()) };
+        let Some(request) = st.session.quick_request(id, who).map_err(database)? else { return Ok(false) };
+        let about = About { whom: Some(to.into()), ..About::of(who, Some(id), Some(crate::store::DROP_QUICK)) };
+        let mut body = format!("@{who} gave quick task {id} back: {reason}\n@{to}: Handle its request as an ordinary request.");
+        crate::runtime::wake::quick_request(&mut body, &request.title, request.accept.as_deref(), request.source.as_deref());
+        if stopped() {
+            return Err("Stopped before returning the task.".into());
+        }
+        if !st.session.return_quick(id, st.next_msg, reason, &body, &about).map_err(database)? {
+            return Ok(false);
+        }
+        st.board_ok = false;
+        self.publish_locked(st, SYSTEM, "drop", &body, None, Some(to), &about, false);
+        Ok(true)
+    }
+
     pub(crate) fn add_quick(
         &self,
         task: QuickTask,
@@ -127,15 +145,16 @@ impl Hub {
         let id = st.next_task;
         let step = owner.as_ref().map(|_| crate::store::QUICK_TAKEN);
         let about = About { whom: owner, ..About::of(&task.author, Some(id), step) };
-        let mut body = format!("@{} added task {id}", task.author);
+        let mut body = match &about.whom {
+            Some(owner) => format!("@{owner} got quick task {id}"),
+            None => format!("@{} added task {id}", task.author),
+        };
         if let Some(parent) = task.parent {
             let _ = write!(body, " (part of {parent})");
         }
         let _ = write!(body, ": {}", task.title);
         criteria(&mut body, &task.accept);
-        if let Some(owner) = &about.whom {
-            let _ = write!(body, "\n@{owner} got quick task {id}.");
-        } else {
+        if about.whom.is_none() {
             body.push_str("\nQuick task waits for a writer.");
         }
         // `read before` can show the full direct request even when its wake is cut.
@@ -169,7 +188,7 @@ impl Hub {
             return Ok(());
         }
         let (kind, who, step, mut body) = match owner {
-            Some(owner) => ("claim", Some(owner.clone()), Some(crate::store::QUICK_TAKEN), format!("@{owner} claimed task {id}: {title}")),
+            Some(owner) => ("claim", Some(owner.clone()), Some(crate::store::QUICK_TAKEN), format!("@{owner} got quick task {id}: {title}")),
             None => ("task", None, None, format!("Task {id} opened as an ordinary task: {title}")),
         };
         criteria(&mut body, &accept);

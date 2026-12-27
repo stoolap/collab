@@ -65,7 +65,9 @@ pub use schema::{MESSAGES_WARN, create, init_schema, table_rows};
 pub(crate) use task_effort::{TaskEffort, changed_effort, effort_change, effort_refused, effort_value, take_effort, task_criteria, task_effort, with_effort};
 pub use task_panel::{PanelTask, PanelTaskDetail, PanelTaskEvent, PanelTaskStage, PanelTasks};
 pub(crate) use tasks::DeliveryCommands;
-pub(crate) use tasks::{IDLE_TASK_ADVISOR, IDLE_TASK_WAKE, PR_WAIT_CHANGE, PrObservation, QUICK_TAKEN, TaskWait, WAIT_RELEASE, WAIT_REPLY, WaitTarget};
+pub(crate) use tasks::{
+    DROP_QUICK, IDLE_TASK_ADVISOR, IDLE_TASK_WAKE, PR_WAIT_CHANGE, PrObservation, QUICK_TAKEN, TaskWait, WAIT_RELEASE, WAIT_REPLY, WaitTarget,
+};
 pub(crate) use tasks::{NO_COMMIT_CHECK_END, NO_COMMIT_END, PR_APPROVAL_END, PR_APPROVAL_START, finished_without_commit};
 pub(crate) use tasks::{PlanState, PlanStep, PrWaits, TapeNotice};
 pub use tasks::{TaskState, task_states};
@@ -173,13 +175,14 @@ pub struct About {
     /// review.approve,
     /// review.back, review.hand (a review handed to another member);
     /// merge.ok, merge.fail; rebase.left (a rebase's move a stop cut, its
-    /// worktree's files not moved); drop.drop, drop.give, drop.reopen; restart.ask,
+    /// worktree's files not moved); drop.drop, drop.give, drop.quick (an advisor
+    /// gets the request), drop.reopen; restart.ask,
     /// restart.wait (whose turns it waits for), restart.failed (its build),
     /// restart.giveup (it waited too long).
     pub step: Option<String>,
     /// The other member: the reviewer a done or a check's pass wakes, the
-    /// owner a review goes to, the member a review is handed to, or the
-    /// former owner when the user drops or reopens a task.
+    /// owner a review goes to, the member a review is handed to, the advisor
+    /// a quick request goes to, or the former owner when the user drops or reopens a task.
     pub whom: Option<String>,
     /// For a live merge or review return, the same timestamp as messages.at.
     #[serde(skip)]
@@ -627,7 +630,7 @@ impl Session {
             done: db.prepare(
                 "UPDATE tasks SET status = $4, note = $1, reviewer = $5, no_commit = $6, done_at = CASE WHEN $6 THEN NULL ELSE COALESCE($7, done_at) END, \
                  delivery = CASE WHEN $8 THEN COALESCE(delivery, 0) + 1 ELSE NULL END, check_sha = $9, check_commands = $10, check_passed = false, \
-                 pr = COALESCE($11, pr), \
+                 pr = COALESCE($11, pr), quick = CASE WHEN $12 AND quick = TRUE THEN FALSE ELSE quick END, \
                  plan_delegate_through = CASE WHEN $4 = 'done' THEN NULL ELSE plan_delegate_through END, \
                  report_seq = CASE WHEN $4 = 'done' AND status <> 'done' THEN (SELECT COALESCE(MAX(report_seq), 0) + 1 FROM tasks) ELSE report_seq END \
                  WHERE id = $2 AND owner = $3 AND (status = 'claimed' OR status = 'done' OR status = 'review')",
@@ -813,7 +816,7 @@ impl Session {
             use_add: db.prepare("INSERT INTO uses (name, n) VALUES ($1, 1) ON CONFLICT (name) DO UPDATE SET n = n + 1")?,
             uses_all: db.prepare("SELECT name, n FROM uses ORDER BY n DESC, name")?,
             last_done: db.prepare("SELECT id FROM tasks WHERE owner = $1 AND status = 'done' ORDER BY id DESC LIMIT 1")?,
-            done_with: db.prepare("SELECT id FROM tasks WHERE owner = $1 AND status = 'done' AND done_at = $2 ORDER BY id DESC LIMIT 1")?,
+            done_with: db.prepare("SELECT id, quick IS NOT NULL FROM tasks WHERE owner = $1 AND status = 'done' AND done_at = $2 ORDER BY id DESC LIMIT 1")?,
             // a member's verdict: collab's send-back of a failed check reviews
             // no code, and a review handed over is no verdict
             last_review: db.prepare(

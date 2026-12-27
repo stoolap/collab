@@ -356,7 +356,7 @@ impl Day {
             ("review", "review.approve") if notice.no_commit => task.finish(at, "approved"),
             ("review", "review.approve") => task.advance(at, Some(Stage::Merge)),
             ("merge", "merge.ok") => task.finish(at, "merged"),
-            ("drop", "drop.drop") => task.finish(at, "dropped"),
+            ("drop", "drop.drop" | crate::store::DROP_QUICK) => task.finish(at, "dropped"),
             ("drop", "drop.give" | "drop.reopen") => task.finish(at, "released"),
             _ => return,
         }
@@ -374,7 +374,7 @@ impl Day {
             "review.back" => "review-back",
             "review.approve" => "approved",
             "merge.ok" => "merged",
-            "drop.drop" => "dropped",
+            "drop.drop" | crate::store::DROP_QUICK => "dropped",
             _ => return,
         };
         if let Some(period) = closing.and_then(|i| task.periods.get_mut(i)).filter(|period| period.to.is_some())

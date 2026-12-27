@@ -140,7 +140,7 @@ impl Hub {
     pub(crate) fn take_finished(&self) -> stoolap::Result<(i64, bool)> {
         let mut st = self.lock();
         let clear = st.session.board_clear()?;
-        let (_, done, through) = st.session.settled_tasks(st.report.notified_through)?;
+        let (_, done, through) = st.session.settled_tasks(st.report.notified_through, false)?;
         st.report.notified_through = st.report.notified_through.max(through);
         Ok((done, clear))
     }
@@ -326,13 +326,22 @@ pub(crate) fn git_out_within(root: &Path, args: &[&str], limit: Duration, stoppe
 /// Read an immutable blob whose size the caller checked. Spool the output
 /// while Git runs, so it does not stop at the capacity of a pipe.
 pub(crate) fn git_blob_within(root: &Path, oid: &str, size: u64, limit: Duration, stopped: &dyn Fn() -> bool) -> Option<String> {
+    let text = git_text_within(root, &["--no-replace-objects", "cat-file", "blob", oid], size, limit, stopped)?;
+    (text.len() as u64 == size).then_some(text)
+}
+
+/// Read the whole UTF-8 output or return nothing if it exceeds the limit.
+pub(crate) fn git_text_within(root: &Path, args: &[&str], bytes: u64, limit: Duration, stopped: &dyn Fn() -> bool) -> Option<String> {
     use std::io::{Read, Seek, SeekFrom};
     let mut out = tempfile::tempfile().ok()?;
-    git_within(root, &["--no-replace-objects", "cat-file", "blob", oid], out.try_clone().ok()?.into(), limit, stopped)?;
+    git_within(root, args, out.try_clone().ok()?.into(), limit, stopped)?;
+    if out.metadata().ok()?.len() > bytes {
+        return None;
+    }
     out.seek(SeekFrom::Start(0)).ok()?;
     let mut text = String::new();
-    out.take(size + 1).read_to_string(&mut text).ok()?;
-    (text.len() as u64 == size && !stopped()).then_some(text)
+    out.take(bytes + 1).read_to_string(&mut text).ok()?;
+    (text.len() as u64 <= bytes && !stopped()).then_some(text)
 }
 
 fn git_within(root: &Path, args: &[&str], stdout: Stdio, limit: Duration, stopped: &dyn Fn() -> bool) -> Option<std::process::Output> {

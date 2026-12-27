@@ -109,12 +109,14 @@ fn history_verb(key: &str) -> Option<&'static str> {
         "task.due" => "opened the scheduled task",
         "task.idle.wake" => "offered the task to idle members",
         "task.idle.advisor" => "asked the advisor about the idle task",
+        "task.quick.taken" => "assigned it as a quick task",
+        "task.quick.ordinary" => "sent it to ordinary review",
         "task.wait.set" => "set a wait",
         "task.wait.pr" => "updated the pull request wait",
         "task.wait.reply" => "recorded a reply and kept the wait",
         "task.wait.release" => "ended the wait",
         "parts.done" => "reported that all parts finished",
-        "drop" | "drop.drop" => "dropped it",
+        "drop" | "drop.drop" | crate::store::DROP_QUICK => "dropped it",
         "drop.give" => "gave it back",
         "drop.reopen" => "reopened it",
         "plan" | "plan.review" | "plan.user" => "posted a plan",
@@ -216,7 +218,8 @@ fn added_part_of(post: &Posted, id: i64) -> Option<i64> {
     if post.kind != "task" || post.author != crate::runtime::hub::SYSTEM || !matches!(post.about.step.as_deref(), None | Some(crate::store::QUICK_TAKEN)) {
         return None;
     }
-    let (_, rest) = post.body.split_once(" added task ")?;
+    let (_, rest) = post.body.split_once(' ')?;
+    let rest = rest.strip_prefix("added task ").or_else(|| rest.strip_prefix("got quick task "))?;
     let (task, rest) = rest.split_once(" (part of ")?;
     (task.parse().ok() == Some(id)).then_some(())?;
     rest.split_once(')')?.0.parse().ok()
@@ -573,6 +576,19 @@ mod tests {
     use super::*;
     use crate::app::{SYSTEM, tests};
     use crate::store::About;
+
+    #[test]
+    fn quick_assignment_keeps_the_parent_in_task_history() {
+        let post = Posted {
+            id: 1,
+            author: SYSTEM.into(),
+            kind: "task".into(),
+            body: "@cedar got quick task 9 (part of 3): Add a label".into(),
+            mentions: vec!["cedar".into()],
+            about: About::of("maple", Some(9), Some(crate::store::QUICK_TAKEN)),
+        };
+        assert_eq!(added_part_of(&post, 9), Some(3));
+    }
 
     #[test]
     fn task_notice_steps_have_a_history_sentence() {

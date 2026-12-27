@@ -696,11 +696,29 @@ impl Conn {
                 };
                 b.scratch.clear();
                 let title = &mut b.scratch;
+                let quick = if a.reopen { self.hub.read(|s| s.quick_request(a.id, &self.name)).map_err(db)? } else { None };
+                if let Some(to) = quick.as_ref().and_then(|_| back_advisor(&self.hub, &self.name)) {
+                    let stopped = || stop.is_some_and(|s| s.load(Ordering::Acquire));
+                    if !self.hub.return_quick(a.id, &self.name, &to, reason, stopped)? {
+                        let _ = write!(b.text, "You no longer hold quick task {}.", a.id);
+                        return Ok(Some(false));
+                    }
+                    self.hub.forget_change(a.id);
+                    super::task_waits::task_wait_closed(&self.hub, a.id).map_err(db)?;
+                    parts_finished(&self.hub, &self.root, a.id).map_err(db)?;
+                    let _ = write!(b.text, "Gave back task {}. Collab closed it and sent its request to @{to}.", a.id);
+                    return Ok(Some(true));
+                }
+                let reopen = a.reopen;
                 // reopened, the note is a handoff: what was tried, what is next
                 // with where its work so far is, which a note may forget
-                let refused = match a.reopen {
+                let refused = match reopen {
                     true => {
-                        let handoff = format!("@{} gave it back; its work so far is on {} unless merged:\n{reason}", self.name, worktree::branch(&self.name));
+                        let mut handoff =
+                            format!("@{} gave it back; its work so far is on {} unless merged:\n{reason}", self.name, worktree::branch(&self.name));
+                        if let Some(request) = &quick {
+                            crate::runtime::wake::quick_request(&mut handoff, &request.title, request.accept.as_deref(), request.source.as_deref());
+                        }
                         self.hub.write(|s| s.hand_off(a.id, &self.name, &handoff, title))
                     }
                     false => self.hub.write(|s| s.drop_task(a.id, &self.name, reason, title)),
@@ -711,14 +729,18 @@ impl Conn {
                         let title = std::mem::take(&mut b.scratch);
                         let verb = if a.reopen { "gave back" } else { "dropped" };
                         let _ = write!(b.scratch, "@{} {verb} task {} ({title}): {reason}", self.name, a.id);
-                        let to = if a.reopen { back_taker(&self.hub, &self.name, &mut b.scratch) } else { None };
-                        let about = About { whom: to.clone(), ..About::of(&self.name, Some(a.id), Some(if a.reopen { "drop.give" } else { "drop.drop" })) };
+                        let to = if reopen { back_taker(&self.hub, &self.name, &mut b.scratch) } else { None };
+                        let step = if reopen { "drop.give" } else { "drop.drop" };
+                        let about = About { whom: to.clone().filter(|_| reopen), ..About::of(&self.name, Some(a.id), Some(step)) };
                         self.hub.notice_to("drop", &b.scratch, to.as_deref(), about).map_err(db)?;
-                        if !a.reopen {
+                        if !reopen {
                             super::task_waits::task_wait_closed(&self.hub, a.id).map_err(db)?;
                             parts_finished(&self.hub, &self.root, a.id).map_err(db)?;
                         }
                         let _ = write!(b.text, "{verb} task {}", a.id);
+                        if quick.is_some() {
+                            b.text.push_str(". No advisor is available. The task is open for ordinary work.");
+                        }
                         Ok(Some(true))
                     }
                     Some(Refusal::NoSuchTask) => {

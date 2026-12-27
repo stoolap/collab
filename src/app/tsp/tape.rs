@@ -165,9 +165,9 @@ pub(super) fn task_lanes(flow: &[(String, String, i64, crate::runtime::hub::Abou
                 l.end(at, true, Some(label));
                 l.begin(format!("@{} fixes it", l.owner), at);
             }
-            "drop.drop" | "drop.give" | "drop.reopen" => {
+            "drop.drop" | "drop.give" | "drop.reopen" | crate::store::DROP_QUICK => {
                 l.end(at, true, None);
-                l.dropped = step == "drop.drop";
+                l.dropped = matches!(step, "drop.drop" | crate::store::DROP_QUICK);
             }
             // a review handed to another member is still in review
             _ => {}

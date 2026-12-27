@@ -111,7 +111,11 @@ pub(super) fn digest(hub: &Hub, name: &str, slot: usize, codex: bool, news: &str
     // its compaction keeps a wake's text whole but drops a tool's output
     let changes = hub.take_changes(slot);
     for (id, _, diff, cmd, _) in &changes {
-        if codex {
+        if let Some(request) = hub.read(|s| s.quick_review_request(*id, name))? {
+            let _ = write!(out, "\nQuick review of task {id}. {}", crate::runtime::wake::QUICK_REVIEW);
+            crate::runtime::wake::quick_request(out, &request.title, request.accept.as_deref(), request.source.as_deref());
+            let _ = write!(out, "\n\n{diff}\n");
+        } else if codex {
             let _ = writeln!(out, "\nThe change of task {id} to review: run `{cmd}` in your worktree");
         } else {
             let _ = write!(out, "\nThe change of task {id} to review:\n{diff}\n");
@@ -235,7 +239,7 @@ fn task_results(session: &Session, reader: &str, first: i64, last: i64) -> stool
         let result = match n.step {
             "merge.ok" if !n.sha.is_empty() => "merged",
             "review.back" | "check.back" => "sent back",
-            "drop.drop" => "dropped",
+            "drop.drop" | store::DROP_QUICK => "dropped",
             step if store::finished_without_commit(step, n.sha, n.body) => "done, no commit",
             _ => return,
         };

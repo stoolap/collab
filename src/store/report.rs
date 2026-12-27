@@ -23,9 +23,9 @@ const ADVANCE: &str = "INSERT INTO report_state (id, through, message_through) V
 const REPORT_MESSAGES: &str = "SELECT id, kind, body FROM messages WHERE id > $1 AND id <= $2 \
     AND author <> $3 AND author <> 'collab' ORDER BY id DESC";
 const TOTALS: &str = "SELECT COUNT(*), COUNT(CASE WHEN status = 'done' THEN 1 END), MAX(report_seq) \
-    FROM tasks WHERE report_seq > $1 AND status IN ('done', 'dropped')";
+    FROM tasks WHERE report_seq > $1 AND (NOT $2 OR quick IS NULL) AND status IN ('done', 'dropped')";
 const TASKS: &str = "SELECT id, title, COALESCE(owner, author), note, done_at, status, pr \
-    FROM tasks WHERE report_seq > $1 AND status IN ('done', 'dropped') ORDER BY status, report_seq DESC, id DESC LIMIT $2";
+    FROM tasks WHERE report_seq > $1 AND quick IS NULL AND status IN ('done', 'dropped') ORDER BY status, report_seq DESC, id DESC LIMIT $2";
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct ReportTask {
@@ -61,8 +61,8 @@ impl Session {
 
     /// The tasks settled after `since`: all, the done ones, and the last one's
     /// place in the order.
-    pub(crate) fn settled_tasks(&self, since: i64) -> Result<(i64, i64, i64)> {
-        let mut rows = self.db.query(TOTALS, (since,))?;
+    pub(crate) fn settled_tasks(&self, since: i64, advisor_report: bool) -> Result<(i64, i64, i64)> {
+        let mut rows = self.db.query(TOTALS, (since, advisor_report))?;
         if !rows.advance() {
             return rows.error().map_or(Ok((0, 0, since)), Err);
         }
@@ -86,7 +86,7 @@ impl Session {
                 (0, None)
             }
         };
-        let (total, done, through) = self.settled_tasks(since)?;
+        let (total, done, through) = self.settled_tasks(since, true)?;
         if done == 0 {
             return Ok(None);
         }

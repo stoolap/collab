@@ -95,6 +95,7 @@ pub(crate) const PR_WAIT_CHANGE: &str = "task.wait.pr";
 pub(crate) const IDLE_TASK_WAKE: &str = "task.idle.wake";
 pub(crate) const IDLE_TASK_ADVISOR: &str = "task.idle.advisor";
 pub(crate) const QUICK_TAKEN: &str = "task.quick.taken";
+pub(crate) const DROP_QUICK: &str = "drop.quick";
 const QUICK_QUEUE: &str = "status = 'open' AND owner IS NULL AND quick = TRUE";
 
 /// The commands (or the preparation error) saved with a delivery.
@@ -167,7 +168,7 @@ const TASK_NOTICES: &str = "SELECT m.task, m.step, m.sha, \
     COALESCE(CASE WHEN m.step IN ('review.approve', 'review.back') THEN m.whom ELSE m.actor END, t.owner, t.author) \
     FROM messages m JOIN tasks t ON t.id = m.task \
     WHERE m.id BETWEEN $1 AND $2 AND m.author = 'collab' AND \
-    m.step IN ('merge.ok', 'review.back', 'check.back', 'review.approve', 'done.alone', 'check.alone', 'drop.drop') ORDER BY m.id DESC";
+    m.step IN ('merge.ok', 'review.back', 'check.back', 'review.approve', 'done.alone', 'check.alone', 'drop.drop', 'drop.quick') ORDER BY m.id DESC";
 
 pub(crate) struct TapeNotice {
     pub task: i64,
@@ -902,7 +903,7 @@ impl Session {
                 (about.task, title, about.actor.as_deref(), parent, accept, status, owner, source),
             )?;
         } else {
-            tx.execute("UPDATE tasks SET status = $1, owner = $2, quick = $3 WHERE id = $4", (status, owner, owner.is_some(), about.task))?;
+            tx.execute("UPDATE tasks SET status = $1, owner = $2, quick = $3 WHERE id = $4", (status, owner, owner.map(|_| true), about.task))?;
         }
         tx.execute(INSERT_MESSAGE, (msg, SYSTEM, kind, body, about.actor.as_deref(), about.task, None::<&str>, about.step.as_deref(), owner))?;
         if owner.is_some() {
@@ -912,11 +913,29 @@ impl Session {
     }
 
     pub(crate) fn quick_request(&self, task: i64, owner: &str) -> Result<Option<QuickRequest>> {
+        self.quick_request_for(task, Some(owner), None)
+    }
+
+    pub(crate) fn quick_review_request(&self, task: i64, reviewer: &str) -> Result<Option<QuickRequest>> {
+        self.quick_request_for(task, None, Some(reviewer))
+    }
+
+    fn quick_request_for(&self, task: i64, owner: Option<&str>, reviewer: Option<&str>) -> Result<Option<QuickRequest>> {
         self.db
-            .query("SELECT title, accept, quick_source FROM tasks WHERE id = $1 AND status = 'claimed' AND owner = $2 AND quick = TRUE", (task, owner))?
+            .query(
+                "SELECT title, accept, quick_source FROM tasks WHERE id = $1 AND quick = TRUE \
+                 AND ((status = 'claimed' AND owner = $2) OR (status = 'review' AND reviewer = $3))",
+                (task, owner, reviewer),
+            )?
             .next()
             .map(|row| row.and_then(|r| Ok(QuickRequest { title: r.get(0)?, accept: r.get(1)?, source: r.get(2)? })))
             .transpose()
+    }
+
+    /// `false` marks a quick task that now needs ordinary review. Collab
+    /// still reports its result. An ordinary task has no mark.
+    pub(crate) fn quick_kind(&self, id: i64) -> Result<Option<bool>> {
+        Ok(self.db.query_opt::<Option<bool>, _>("SELECT quick FROM tasks WHERE id = $1", (id,))?.flatten())
     }
 
     /// A scheduled task starts off the board, held for its owner if given.
@@ -1098,7 +1117,7 @@ impl Session {
         at: Option<&str>,
         title: &mut String,
     ) -> Result<Option<Refusal>> {
-        self.done_delivery(id, owner, note, reviewer, no_commit, at, None, None, false, title)
+        self.done_delivery(id, owner, note, reviewer, no_commit, at, None, None, false, false, title)
     }
 
     /// `delivery` is absent for callers that do not submit product checks;
@@ -1116,16 +1135,18 @@ impl Session {
         delivery: Option<Option<(&str, &str)>>,
         pr: Option<i64>,
         offer_check: bool,
+        ordinary_review: bool,
         title: &mut String,
     ) -> Result<Option<Refusal>> {
         let status = if reviewer.is_some() { "review" } else { "done" };
         let (sha, commands) = delivery.flatten().unzip();
         self.task_change_without_wait(
             &self.done,
-            (note, id, owner, status, reviewer, no_commit, at, delivery.is_some(), sha, commands, pr),
+            (note, id, owner, status, reviewer, no_commit, at, delivery.is_some(), sha, commands, pr, ordinary_review),
             id,
             title,
             at.filter(|_| offer_check),
+            false,
         )
     }
 
@@ -1274,13 +1295,33 @@ impl Session {
 
     /// Drops task `id`: `who` holds it, or wrote it and no one took it.
     pub fn drop_task(&self, id: i64, who: &str, reason: &str, title: &mut String) -> Result<Option<Refusal>> {
-        self.task_change_without_wait(&self.drop_task, (reason, id, who), id, title, None)
+        self.task_change_without_wait(&self.drop_task, (reason, id, who), id, title, None, false)
+    }
+
+    /// Close the quick task and save the advisor's wake together. The return
+    /// is not a task outcome for a second advisor report.
+    pub(crate) fn return_quick(&self, id: i64, msg: i64, reason: &str, body: &str, about: &About) -> Result<bool> {
+        let mut tx = self.db.begin()?;
+        cancel_quick_delivery(&mut tx, id)?;
+        if tx.execute(
+            "UPDATE tasks SET status = 'dropped', note = $1, plan_delegate_through = NULL, quick = NULL, report_seq = NULL \
+             WHERE id = $2 AND status = 'claimed' AND owner = $3 AND quick = TRUE",
+            (reason, id, about.actor.as_deref()),
+        )? != 1
+        {
+            return Ok(false);
+        }
+        clear_task_wait(&mut tx, id)?;
+        tx.execute(INSERT_MESSAGE, (msg, SYSTEM, "drop", body, about.actor.as_deref(), Some(id), None::<&str>, Some(DROP_QUICK), about.whom.as_deref()))?;
+        tx.execute("INSERT INTO ask_delivery (answer_id) VALUES ($1)", (msg,))?;
+        tx.commit()?;
+        Ok(true)
     }
 
     /// Gives task `id`, which `who` holds, back to the board with `note`
     /// for whoever claims it next.
     pub fn hand_off(&self, id: i64, who: &str, note: &str, title: &mut String) -> Result<Option<Refusal>> {
-        self.task_change_without_wait(&self.hand_off, (note, id, who), id, title, None)
+        self.task_change_without_wait(&self.hand_off, (note, id, who), id, title, None, true)
     }
 
     fn task_change_without_wait(
@@ -1290,18 +1331,16 @@ impl Session {
         id: i64,
         title: &mut String,
         offer_at: Option<&str>,
+        clear_quick: bool,
     ) -> Result<Option<Refusal>> {
         let mut tx = self.db.begin()?;
         let changed = statement.execute_in(&mut tx, args)? == 1;
         if changed {
             cancel_quick_delivery(&mut tx, id)?;
-            tx.execute(CLEAR_PR_OBSERVATION, (id,))?;
-            tx.execute("DELETE FROM pr_task_observations WHERE task IN (SELECT task FROM task_waits WHERE target_task = $1)", (id,))?;
-            // Giving work back changes the owner, not a hold set for the author.
-            tx.execute(
-                "DELETE FROM task_waits WHERE task = $1 AND (COALESCE(hold_after_reply, FALSE) = FALSE OR NOT EXISTS (SELECT 1 FROM tasks WHERE id = $1 AND status = 'open'))",
-                (id,),
-            )?;
+            if clear_quick {
+                tx.execute("UPDATE tasks SET quick = NULL WHERE id = $1 AND quick IS NOT NULL", (id,))?;
+            }
+            clear_task_wait(&mut tx, id)?;
             if let Some(at) = offer_at {
                 tx.execute("INSERT INTO project_check_offer (id, state, sha) VALUES (1, 'pending', $1) ON CONFLICT (id) DO NOTHING", (at,))?;
             }
@@ -1397,16 +1436,18 @@ impl Session {
     }
 
     /// The task `owner` finished at commit `sha` (a full id), else the one
-    /// it finished last: a merge names the task its commit is from.
-    pub fn done_with(&self, owner: &str, sha: &str) -> Result<Option<i64>> {
+    /// it finished last: a merge names the task its commit is from. Say
+    /// whether it is quick only when the commit matches the task exactly.
+    pub(crate) fn done_with(&self, owner: &str, sha: &str) -> Result<(Option<i64>, bool)> {
         let mut rows = self.done_with.query((owner, sha))?;
         if rows.advance() {
-            return Ok(rows.current_row().get(0).and_then(Value::as_int64));
+            let row = rows.current_row();
+            return Ok((row.get(0).and_then(Value::as_int64), row.get(1).and_then(Value::as_boolean).unwrap_or(false)));
         }
         if let Some(e) = rows.error() {
             return Err(e);
         }
-        self.last_done(owner)
+        self.last_done(owner).map(|id| (id, false))
     }
 
     /// Who sent task `id` back, when its last member's review did: that
@@ -1498,9 +1539,20 @@ impl Session {
     }
 }
 
+fn clear_task_wait(tx: &mut stoolap::ApiTransaction, id: i64) -> Result<()> {
+    tx.execute(CLEAR_PR_OBSERVATION, (id,))?;
+    tx.execute("DELETE FROM pr_task_observations WHERE task IN (SELECT task FROM task_waits WHERE target_task = $1)", (id,))?;
+    // Giving work back changes the owner, not a hold set for the author.
+    tx.execute(
+        "DELETE FROM task_waits WHERE task = $1 AND (COALESCE(hold_after_reply, FALSE) = FALSE OR NOT EXISTS (SELECT 1 FROM tasks WHERE id = $1 AND status = 'open'))",
+        (id,),
+    )?;
+    Ok(())
+}
+
 fn cancel_quick_delivery(tx: &mut stoolap::ApiTransaction, id: i64) -> Result<()> {
     // A store without a hub can manage ordinary tasks before it has a delivery ledger.
-    if tx.query("SELECT id FROM tasks WHERE id = $1 AND quick = TRUE", (id,))?.next().transpose()?.is_some() {
+    if tx.query("SELECT id FROM tasks WHERE id = $1 AND quick IS NOT NULL", (id,))?.next().transpose()?.is_some() {
         tx.execute(
             "DELETE FROM ask_delivery WHERE writing = FALSE AND answer_id IN (SELECT id FROM messages WHERE task = $1 AND step = $2)",
             (id, QUICK_TAKEN),

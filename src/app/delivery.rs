@@ -182,11 +182,12 @@ impl App {
         if p.about.task.is_some() || p.kind == "leave" {
             self.sync_efforts();
         }
-        if matches!(p.about.step.as_deref(), Some("merge.ok" | "review.approve" | "review.back" | "drop.drop" | "drop.give" | "drop.reopen"))
-            || p.about.step.as_deref().is_some_and(|step| {
-                matches!(step, "done.alone" | "check.alone") && crate::store::finished_without_commit(step, p.about.sha.as_deref().unwrap_or_default(), &p.body)
-            })
-        {
+        if matches!(
+            p.about.step.as_deref(),
+            Some("merge.ok" | "review.approve" | "review.back" | "drop.drop" | "drop.give" | "drop.reopen" | crate::store::DROP_QUICK)
+        ) || p.about.step.as_deref().is_some_and(|step| {
+            matches!(step, "done.alone" | "check.alone") && crate::store::finished_without_commit(step, p.about.sha.as_deref().unwrap_or_default(), &p.body)
+        }) {
             self.surface.performance_revision = p.id as u64;
         }
         let skill = if self.delivery.skill_wakes.is_empty() { None } else { self.delivery.skill_wakes.remove(&p.id) };
@@ -453,6 +454,7 @@ impl App {
                 Some(crate::store::WAIT_RELEASE) => Some(wake::TASK_WAIT_ENDED),
                 Some(crate::store::WAIT_REPLY) => Some(wake::TASK_WAIT_ANSWERED),
                 Some(crate::store::PR_WAIT_CHANGE) => Some(wake::PR_WAIT_UPDATED),
+                Some(crate::store::DROP_QUICK) => Some(wake::QUICK_RETURN),
                 Some(crate::store::IDLE_TASK_WAKE | crate::store::IDLE_TASK_ADVISOR) => Some(wake::OPEN_TASKS),
                 _ => None,
             } {
@@ -1259,20 +1261,22 @@ impl App {
             Ok(answers) => {
                 for answer in answers {
                     let crate::store::QuestionDelivery { id, member, author, body, writing, step, task } = answer;
-                    let quick = task.filter(|_| step.as_deref() == Some(crate::store::QUICK_TAKEN));
+                    let step = step.as_deref();
+                    let quick = task.filter(|_| matches!(step, Some(crate::store::QUICK_TAKEN | crate::store::DROP_QUICK)));
                     if writing {
                         if let Err(e) = self.hub.report_uncertain_question_delivery(id, &member, quick) {
                             self.error(format!("could not report delivery of wake #{id}: {e}"));
                         }
-                    } else if let Some(task) = quick {
+                    } else if let Some(task) = quick.filter(|_| step == Some(crate::store::QUICK_TAKEN)) {
                         if let Some(text) = self.make_quick_wake(id, task, &member) {
                             told.push((member, id, text));
                         }
                     } else {
-                        let marker = match step.as_deref() {
+                        let marker = match step {
                             Some(crate::store::IDLE_TASK_WAKE | crate::store::IDLE_TASK_ADVISOR) => wake::OPEN_TASKS,
                             Some(crate::store::WAIT_REPLY) => wake::TASK_WAIT_ANSWERED,
                             Some(crate::store::PR_WAIT_CHANGE) => wake::PR_WAIT_UPDATED,
+                            Some(crate::store::DROP_QUICK) => wake::QUICK_RETURN,
                             _ if author == SYSTEM => wake::TASK_WAIT_ENDED,
                             _ => wake::QUESTION_REPLY,
                         };
@@ -1496,12 +1500,13 @@ impl App {
         if self.agents[i].removed {
             return;
         }
-        let quick = wake::is_quick(&text);
-        if quick {
-            match self.hub.read(|s| s.pending_quick_delivery(about, &self.agents[i].name)) {
+        let task_step = wake::saved_task_step(&text);
+        let quick = task_step == Some(crate::store::QUICK_TAKEN);
+        if let Some(step) = task_step {
+            match self.hub.read(|s| s.pending_task_delivery(about, &self.agents[i].name, step)) {
                 Ok(true) => {}
                 Ok(false) => return,
-                Err(e) => return self.error(format!("could not read quick delivery #{about}: {e}")),
+                Err(e) => return self.error(format!("could not read task delivery #{about}: {e}")),
             }
         }
         // signed out on purpose, here or outside: it waits for the sign-in;

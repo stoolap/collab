@@ -118,7 +118,7 @@ fn delivery_to_merge_uses_one_initial_and_one_changed_tip_github_request() {
     hub.write(|s| {
         s.add_task(1, "PR delivery", "ann", None, None)?;
         s.claim(1, "ann", &mut String::new())?;
-        s.done_delivery(1, "ann", None, None, false, Some(&approved), None, Some(7), false, &mut String::new())?;
+        s.done_delivery(1, "ann", None, None, false, Some(&approved), None, Some(7), false, false, &mut String::new())?;
         s.add_task(2, "Dependent task", "bob", None, None)?;
         s.set_task_wait(2, wait)
     })
@@ -187,7 +187,7 @@ fn pr_wait_depends_on_the_approved_head_and_published_merge() {
     hub.write(|s| {
         s.add_task(1, "PR", "ann", None, None)?;
         s.claim(1, "ann", &mut String::new())?;
-        s.done_delivery(1, "ann", None, None, false, Some(&approved), None, Some(7), false, &mut String::new())?;
+        s.done_delivery(1, "ann", None, None, false, Some(&approved), None, Some(7), false, false, &mut String::new())?;
         s.add_task(2, "Later", "bob", None, None)?;
         s.set_task_wait(2, wait)
     })
@@ -230,7 +230,7 @@ fn a_saved_pr_observation_is_not_posted_again_after_restart_and_clears_with_the_
     hub.write(|s| {
         s.add_task(1, "PR", "ann", None, None)?;
         s.claim(1, "ann", &mut String::new())?;
-        s.done_delivery(1, "ann", None, None, false, Some(&approved), None, Some(7), false, &mut String::new())?;
+        s.done_delivery(1, "ann", None, None, false, Some(&approved), None, Some(7), false, false, &mut String::new())?;
         s.add_task(2, "Later", "bob", None, None)?;
         s.set_task_wait(2, wait)
     })

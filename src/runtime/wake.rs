@@ -56,20 +56,29 @@ pub(crate) const TASK_WAIT_ANSWERED: &str = " recorded a reply to a held task";
 pub(crate) const PR_WAIT_UPDATED: &str = " updated a PR wait";
 pub(crate) const OPEN_TASKS: &str = " has open tasks";
 const QUICK_TASK: &str = " has a quick task";
+pub(crate) const QUICK_RETURN: &str = " returned a quick request";
+pub(crate) const QUICK_REVIEW: &str = "The request and the whole diff are below. Check that the change does what the request asks and nothing else. \
+    Call `review` once. If the change touches an area that the repository rules protect, do an ordinary review and name those rules.";
 pub(crate) const SKILL_HINT_START: &str = " (use the ";
 pub(crate) const SKILL_HINT_END: &str = " skill for this request)";
 
 fn saved_wake_header(head: &str) -> bool {
-    [QUESTION_REPLY, TASK_WAIT_ENDED, TASK_WAIT_ANSWERED, PR_WAIT_UPDATED, OPEN_TASKS, QUICK_TASK].iter().any(|suffix| head.ends_with(suffix))
+    [QUESTION_REPLY, TASK_WAIT_ENDED, TASK_WAIT_ANSWERED, PR_WAIT_UPDATED, OPEN_TASKS, QUICK_TASK, QUICK_RETURN].iter().any(|suffix| head.ends_with(suffix))
 }
 
 pub(crate) fn quick(id: i64, task: i64, title: &str, accept: Option<&str>, source: Option<&str>) -> String {
     let mut out = format!(
         "[collab] #{id} @{SYSTEM}{QUICK_TASK}:\nQuick task {task}.\nDo only this task.\nFollow the repository rules.\n\
          Before editing, call `drop` with `reopen: true` if the work is not small or needs a design note, plan, approval or named commit.\n\
-         Rebase your branch onto the main branch before editing.\nRun the related check.\nCommit the change.\nCall `done` with one line.\n\nRequest:\n{title}",
+         Rebase your branch onto the main branch before editing.\nRun the related check.\nCommit the change.\nCall `done` with one line.",
         SYSTEM = crate::names::SYSTEM,
     );
+    quick_request(&mut out, title, accept, source);
+    out
+}
+
+pub(crate) fn quick_request(out: &mut String, title: &str, accept: Option<&str>, source: Option<&str>) {
+    let _ = write!(out, "\n\nRequest:\n{title}");
     for line in accept.unwrap_or_default().lines() {
         let _ = write!(out, "\n- accept: {line}");
     }
@@ -85,11 +94,21 @@ pub(crate) fn quick(id: i64, task: i64, title: &str, accept: Option<&str>, sourc
             let _ = write!(out, "\nSource cut. Use `read` with `before: {}` for the full message.", before + 1);
         }
     }
-    out
 }
 
 pub(crate) fn is_quick(text: &str) -> bool {
-    text.starts_with("[collab] #") && text.split_once(":\n").is_some_and(|(head, _)| head.ends_with(QUICK_TASK))
+    saved_task_step(text) == Some(crate::store::QUICK_TAKEN)
+}
+
+pub(crate) fn saved_task_step(text: &str) -> Option<&'static str> {
+    let (head, _) = text.strip_prefix("[collab] #")?.split_once(":\n")?;
+    if head.ends_with(QUICK_TASK) {
+        Some(crate::store::QUICK_TAKEN)
+    } else if head.ends_with(QUICK_RETURN) {
+        Some(crate::store::DROP_QUICK)
+    } else {
+        None
+    }
 }
 
 pub(crate) fn is_question_reply(id: i64, text: &str) -> bool {

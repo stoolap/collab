@@ -174,13 +174,13 @@ impl Session {
             .collect()
     }
 
-    pub(crate) fn pending_quick_delivery(&self, id: i64, owner: &str) -> stoolap::Result<bool> {
+    pub(crate) fn pending_task_delivery(&self, id: i64, member: &str, step: &str) -> stoolap::Result<bool> {
         Ok(self
             .db
             .query(
                 "SELECT a.answer_id FROM ask_delivery a JOIN messages m ON m.id = a.answer_id \
              WHERE a.answer_id = $1 AND a.writing = FALSE AND m.step = $2 AND m.whom = $3",
-                (id, super::QUICK_TAKEN, owner),
+                (id, step, member),
             )?
             .next()
             .transpose()?
