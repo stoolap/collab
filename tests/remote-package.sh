@@ -2,7 +2,7 @@
 # Build a trial desktop package of a commit on a Mac or Windows machine over SSH.
 #
 #   collab lock mac -- sh tests/remote-package.sh mac COMMIT OUT_DIR [--linux-cli ARCH FILE]
-#   collab lock win -- sh tests/remote-package.sh win COMMIT OUT_DIR
+#   collab lock win -- sh tests/remote-package.sh win COMMIT OUT_DIR [--rust-licenses FILE]
 #
 # OUT_DIR gets Collab.app.tgz (ad hoc signature) or Collab-setup.exe (unsigned
 # NSIS installer), and build.log. `git stash create` prints a commit for
@@ -19,7 +19,7 @@
 set -eu
 
 usage() {
-    echo 'usage: sh tests/remote-package.sh mac|win COMMIT OUT_DIR [--linux-cli ARCH FILE (Mac only)]' >&2
+    echo 'usage: sh tests/remote-package.sh mac|win COMMIT OUT_DIR [--linux-cli ARCH FILE (Mac) | --rust-licenses FILE (Windows)]' >&2
     exit 2
 }
 [ $# -ge 3 ] || usage
@@ -34,8 +34,14 @@ sha=$(git rev-parse --verify "$2^{commit}")
 out=$3
 trial=collab-package-trial
 linux_arch=
+rust_licenses=
 case $# in
 3) ;;
+5)
+    [ "$host" = win ] && [ "$4" = --rust-licenses ] || usage
+    rust_licenses=$5
+    [ -f "$rust_licenses" ] && [ -s "$rust_licenses" ] || { echo 'The desktop Rust licence file is missing or empty.' >&2; exit 2; }
+    ;;
 6)
     [ "$host" = mac ] && [ "$4" = --linux-cli ] || usage
     linux_arch=$5 linux_cli=$6
@@ -94,10 +100,12 @@ if [ -e \"\$dir\" ]; then echo \"left: \$dir\"; else echo removed; fi"
 }
 
 claimed=false
+licence_transfer=
 finish() {
     status=$?
     trap - EXIT
     rm -f "$out/source.tgz"
+    if [ -n "$licence_transfer" ]; then rm -rf -- "$licence_transfer"; fi
     if "$claimed"; then
         left=$(remove_trial) || left='left: unknown, ssh failed'
         echo "trial folder: $left"
@@ -138,6 +146,13 @@ claimed=true
 ssh_to "tar -xzmf - -C $trial" <"$out/source.tgz"
 if [ -n "$linux_arch" ]; then
     ssh_to "cat > '$trial/linux-cli-$linux_arch'" <"$linux_cli"
+fi
+if [ -n "$rust_licenses" ]; then
+    # Use tar instead of PowerShell redirection, which can change the encoding.
+    licence_transfer=$(mktemp -d "$out/licence-transfer.XXXXXXXX")
+    cp "$rust_licenses" "$licence_transfer/rust-licenses.txt"
+    tar -cf "$licence_transfer/input.tar" -C "$licence_transfer" rust-licenses.txt
+    ssh_to "tar -xf - -C $trial" <"$licence_transfer/input.tar"
 fi
 
 echo "building $sha on $host"

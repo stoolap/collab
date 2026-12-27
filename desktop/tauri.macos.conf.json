@@ -5,6 +5,7 @@
     "targets": ["app"],
     "icon": ["target/macos/icon@2x.png"],
     "externalBin": ["target/macos/sidecars/collab"],
+    "resources": { "target/macos/rust-licenses.txt": "rust-licenses.txt" },
     "macOS": { "signingIdentity": "-" }
   }
 }

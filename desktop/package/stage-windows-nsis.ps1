@@ -5,6 +5,7 @@ param(
     [Parameter(Mandatory = $true)][string] $Cli,
     [Parameter(Mandatory = $true)][string] $Icon,
     [Parameter(Mandatory = $true)][string] $NoticeIcon,
+    [Parameter(Mandatory = $true)][string] $RustLicenses,
     [Parameter(Mandatory = $true)][string] $Output
 )
 
@@ -15,6 +16,7 @@ $inputs = @{
     'collab.exe' = $Cli
     'icon.ico' = $Icon
     'notice-icon.png' = $NoticeIcon
+    'rust-licenses.txt' = $RustLicenses
     'notices.nsh' = Join-Path $PSScriptRoot 'notices.nsh'
     'English.nsh' = Join-Path $Generated 'English.nsh'
 }

@@ -18,7 +18,7 @@ The window tests need `Xvfb`. Each one starts its own display, so no window open
 
 The unsigned local package adds **Collab** to your applications menu. It puts `collab-desktop` in `/usr/bin` and its private CLI in `/usr/lib/collab-desktop`. If `/usr/bin/collab` does not exist, the package links it to that CLI, so `collab` works in a new terminal.
 
-On each system, the package script builds the app first and then embeds the app's Web page in the CLI. The packaged `collab` can do what the release CLI can do, `collab web serve` included. The script then runs `tests/release-smoke.sh` on that CLI: it starts a trial group in a temporary folder and compares each file of the page over loopback. The check needs Git and `curl`; on Windows it uses the Git Bash of Git for Windows.
+On each system, the package script builds the app first and then embeds the app's Web page in the CLI. The packaged `collab` can do what the release CLI can do, `collab web serve` included. The script then runs `tests/release-smoke.sh` on that CLI: it starts a trial group in a temporary folder and compares each file of the page over loopback. The check needs Git and `curl`; on Windows it uses the Git Bash of Git for Windows. Package builds also need Python 3 to generate `rust-licenses.txt` for the app and CLI. On Windows, the build can take a file already generated for that target with `-RustLicenses FILE` instead.
 
 The Linux app does not attach dropped files; paste them into the composer instead.
 

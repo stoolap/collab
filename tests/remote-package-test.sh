@@ -158,6 +158,14 @@ has '^busy: .* another run builds' 'the reason of the second run'
 [ -d "$trial" ] || fail 'the second run removed the folder of the first'
 rmdir "$trial"
 
+touch "$tmp/empty-licenses.txt"
+for licenses in "$tmp/missing-licenses.txt" "$tmp/empty-licenses.txt"; do
+    status=0
+    sh "$root/tests/remote-package.sh" win HEAD "$tmp/out" --rust-licenses "$licenses" >"$tmp/stdout" 2>&1 || status=$?
+    [ "$status" = 2 ] || fail 'a missing or empty Windows Rust licence file'
+    has '^The desktop Rust licence file is missing or empty\.$' 'refusal before SSH'
+done
+
 # No argument makes the helper empty another folder of the home.
 mkdir -p "$trial/src/desktop" "$tmp/home/other"
 echo mine >"$tmp/home/other/file"

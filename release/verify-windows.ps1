@@ -76,6 +76,10 @@ try {
     Assert-Signed $app $machine
     Assert-Signed (Join-Path $work.FullName 'bin/collab.exe') $machine
     Assert-Signed (Join-Path $work.FullName 'uninstall.exe')
+    $licenses = Join-Path $work.FullName 'rust-licenses.txt'
+    if (!(Test-Path -PathType Leaf -LiteralPath $licenses) -or !(Get-Item -LiteralPath $licenses).Length) {
+        throw 'The installer did not install the desktop Rust licence file.'
+    }
     Assert-ReleaseUpdaterConfig $app "$PSScriptRoot/../desktop/updater.conf.json"
 } finally {
     $work.Delete($true)

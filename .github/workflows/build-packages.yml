@@ -119,7 +119,7 @@ jobs:
           test "$(uname -m)" = arm64
           npm install --prefix "$RUNNER_TEMP/bundler" --no-save --package-lock=false @tauri-apps/cli@2.12.6
           PATH="$RUNNER_TEMP/bundler/node_modules/.bin:$PATH" sh desktop/package/package-macos.sh --stage
-          tar -czf unsigned-mac-desktop.tar.gz -C desktop/target/macos release/collab-desktop sidecars icon@2x.png
+          tar -czf unsigned-mac-desktop.tar.gz -C desktop/target/macos release/collab-desktop sidecars icon@2x.png rust-licenses.txt
       - uses: actions/upload-artifact@v7
         with:
           name: unsigned-mac-desktop
@@ -148,6 +148,7 @@ jobs:
           dpkg-deb --contents "$dest" > contents.txt
           grep -F './usr/share/applications/collab-desktop.desktop' contents.txt
           grep -F './usr/share/icons/hicolor/192x192/apps/collab-desktop.png' contents.txt
+          grep -F './usr/share/doc/collab-desktop/rust-licenses.txt' contents.txt
       - uses: actions/upload-artifact@v7
         with:
           name: desktop-linux
@@ -184,6 +185,9 @@ jobs:
           mkdir rust-licenses
           for t in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu aarch64-apple-darwin x86_64-apple-darwin x86_64-pc-windows-msvc aarch64-pc-windows-msvc; do
             python3 release/rust_licenses.py "$t" > "rust-licenses/$t.txt"
+          done
+          for t in x86_64-pc-windows-msvc aarch64-pc-windows-msvc; do
+            python3 release/rust_licenses.py --desktop "$t" --output "rust-licenses/desktop-$t.txt"
           done
       - uses: actions/upload-artifact@v7
         with:

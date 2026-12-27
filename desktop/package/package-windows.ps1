@@ -1,12 +1,15 @@
 # Build an unsigned local NSIS installer, not a release artifact.
 # Put @tauri-apps/cli 2.12.6 on PATH before running this script.
-param([string] $StageDirectory)
+param([string] $StageDirectory, [string] $RustLicenses)
 
 $ErrorActionPreference = 'Stop'
 
 if ($StageDirectory) {
     $StageDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($StageDirectory)
     if (Test-Path -LiteralPath $StageDirectory) { throw 'The NSIS stage directory must not exist.' }
+}
+if ($RustLicenses) {
+    $RustLicenses = (Get-Item -LiteralPath $RustLicenses).FullName
 }
 
 $desktop = Split-Path -Parent $PSScriptRoot
@@ -35,6 +38,16 @@ try {
     $icon = Join-Path $build.out_dir 'icon.ico'
     $noticeIcon = Join-Path $build.out_dir 'notice-icon.png'
     $release = Split-Path -Parent $app.executable
+    $licenses = Join-Path $release 'rust-licenses.txt'
+    if ($RustLicenses) {
+        Copy-Item -LiteralPath $RustLicenses -Destination $licenses
+    } else {
+        & python.exe ../release/rust_licenses.py --desktop $target --output $licenses
+        if ($LASTEXITCODE -ne 0) { throw 'Could not make the desktop Rust licence file.' }
+    }
+    if (!(Test-Path -PathType Leaf -LiteralPath $licenses) -or !(Get-Item -LiteralPath $licenses).Length) {
+        throw 'The desktop Rust licence file is missing or empty.'
+    }
 
     # The CLI embeds the page that the desktop build made, so the package holds one version of it.
     $env:COLLAB_WEB_PACKAGE = Join-Path $build.out_dir 'web'
@@ -62,7 +75,7 @@ try {
             useLocalToolsDir = $true
             icon = @($icon)
             # The CLI's own folder goes on PATH. externalBin would put it beside the app.
-            resources = @{ $cli = 'bin/collab.exe'; $noticeIcon = 'notice-icon.png' }
+            resources = @{ $cli = 'bin/collab.exe'; $noticeIcon = 'notice-icon.png'; $licenses = 'rust-licenses.txt' }
             windows = @{
                 webviewInstallMode = @{ type = 'skip' }
                 nsis = @{ installerIcon = $icon }
@@ -75,7 +88,7 @@ try {
     if ($StageDirectory) {
         $arch = if ($target -eq 'aarch64-pc-windows-msvc') { 'arm64' } else { 'x64' }
         & "$PSScriptRoot/stage-windows-nsis.ps1" -Generated (Join-Path $release "nsis/$arch") `
-            -Desktop $app.executable -Cli $cli -Icon $icon -NoticeIcon $noticeIcon -Output $StageDirectory
+            -Desktop $app.executable -Cli $cli -Icon $icon -NoticeIcon $noticeIcon -RustLicenses $licenses -Output $StageDirectory
     }
 } finally {
     $env:CARGO_TARGET_DIR = $previousTarget

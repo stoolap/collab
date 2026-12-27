@@ -41,15 +41,16 @@ fi
 cd "$here"
 export CARGO_TARGET_DIR="$PWD/target/macos"
 # Build scripts do not need the signing secrets.
-build() {
+without_signing_keys() {
     env -u TAURI_SIGNING_PRIVATE_KEY -u TAURI_SIGNING_PRIVATE_KEY_PASSWORD -u APPLE_CERTIFICATE -u APPLE_CERTIFICATE_PASSWORD \
-        -u APPLE_ID -u APPLE_PASSWORD -u APPLE_API_ISSUER -u APPLE_API_KEY -u APPLE_API_KEY_PATH cargo build --release --locked "$@"
+        -u APPLE_ID -u APPLE_PASSWORD -u APPLE_API_ISSUER -u APPLE_API_KEY -u APPLE_API_KEY_PATH "$@"
 }
 target=$(rustc --print host-tuple)
+licenses="$CARGO_TARGET_DIR/rust-licenses.txt"
 if ! "$staged"; then
 mkdir -p "$CARGO_TARGET_DIR/sidecars"
 messages="$CARGO_TARGET_DIR/collab-desktop-build.json"
-build --bin collab-desktop --features packaged --message-format=json-render-diagnostics > "$messages"
+without_signing_keys cargo build --release --locked --bin collab-desktop --features packaged --message-format=json-render-diagnostics > "$messages"
 # Take the icon and the Web page that this build's script made, not an older build's.
 out=$(node -e '
 const lines = require("fs").readFileSync(process.argv[1], "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line));
@@ -60,8 +61,10 @@ console.log(build.out_dir);' "$messages") || fail 'The desktop build reported no
 # The CLI embeds the page that the desktop build made, so the app holds one version of it.
 [ -f "$out/web/SHA256SUMS" ] || fail 'The desktop build made no Web page for the CLI.'
 export COLLAB_WEB_PACKAGE="$out/web"
-build --manifest-path ../Cargo.toml --bin collab --features packaged-cli,embedded-web
+without_signing_keys cargo build --release --locked --manifest-path ../Cargo.toml --bin collab --features packaged-cli,embedded-web
 install -m 755 "$CARGO_TARGET_DIR/release/collab" "$CARGO_TARGET_DIR/sidecars/collab-$target"
+without_signing_keys python3 ../release/rust_licenses.py --desktop "$target" --output "$licenses"
+[ -s "$licenses" ] || fail 'The desktop Rust licence file is missing or empty.'
 # The Dock and notifications show the bundle's icon.
 # icns keeps a 1024 px image only as 512 pt at 2x. The bundler reads the scale from the @2x name.
 install -m 644 "$out/icon-macos.png" "$CARGO_TARGET_DIR/icon@2x.png"
@@ -73,6 +76,7 @@ if "$stage"; then
     exit
 fi
 fi
+[ -s "$licenses" ] || fail 'The staged desktop Rust licence file is missing or empty.'
 # An older build's packages must not pass for this one's.
 rm -rf "$CARGO_TARGET_DIR/release/bundle"
 if "$release"; then
@@ -82,6 +86,8 @@ else
     unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID APPLE_API_ISSUER APPLE_API_KEY APPLE_API_KEY_PATH
     tauri bundle --bundles app --ci --no-binary-patching
 fi
+cmp -s "$licenses" "$CARGO_TARGET_DIR/release/bundle/macos/Collab.app/Contents/Resources/rust-licenses.txt" ||
+    fail 'Collab.app does not contain the staged Rust licence file.'
 if ! "$staged"; then
     sh ../tests/release-smoke.sh "$CARGO_TARGET_DIR/release/bundle/macos/Collab.app/Contents/MacOS/collab" "$COLLAB_WEB_PACKAGE"
 fi

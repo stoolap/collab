@@ -17,6 +17,9 @@ got=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
 [ "$got" = "$version" ] || fail "Collab.app has version $got, not $version."
 got=$("$bin/collab" --version)
 [ "$got" = "collab $version" ] || fail "The packaged CLI prints '$got', not 'collab $version'."
+licenses="$app/Contents/Resources/rust-licenses.txt"
+[ -s "$licenses" ] && cmp -s "$licenses" "$bundle/../../rust-licenses.txt" ||
+    fail 'Collab.app does not contain the staged Rust licence file.'
 
 # Without these values in the binary, the installed app never looks for an update and says nothing.
 node -e '

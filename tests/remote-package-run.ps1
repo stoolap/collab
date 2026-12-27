@@ -61,7 +61,9 @@ try {
     # An older version's installer must not pass for this one's.
     $bundle = 'desktop\target\windows\' + (& rustc --print host-tuple) + '\release\bundle'
     if (Test-Path -LiteralPath $bundle) { Remove-Item -LiteralPath $bundle -Recurse -Force }
-    powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File desktop\package\package-windows.ps1
+    $licenses = Join-Path $Trial 'rust-licenses.txt'
+    $packageArgs = if (Test-Path -PathType Leaf -LiteralPath $licenses) { @('-RustLicenses', $licenses) }
+    powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File desktop\package\package-windows.ps1 @packageArgs
     if ($LASTEXITCODE) { throw 'Build the package' }
     New-Item -ItemType Directory -Path (Join-Path $Trial 'package') | Out-Null
     Copy-Item -Path "$bundle\nsis\*-setup.exe" -Destination (Join-Path $Trial 'package\Collab-setup.exe')

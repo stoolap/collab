@@ -39,6 +39,11 @@ install -Dm755 "$CARGO_TARGET_DIR/release/collab" "$stage/usr/lib/collab-desktop
 install -Dm755 "$CARGO_TARGET_DIR/release/collab-desktop" "$stage/usr/bin/collab-desktop"
 install -Dm644 package/collab-desktop.desktop "$stage/usr/share/applications/collab-desktop.desktop"
 install -Dm644 "$out/web/assets/icon-192.png" "$stage/usr/share/icons/hicolor/192x192/apps/collab-desktop.png"
+licenses="$stage/rust-licenses.txt"
+python3 ../release/rust_licenses.py --desktop "$(rustc --print host-tuple)" --output "$licenses"
+[ -s "$licenses" ] || { echo 'The desktop Rust licence file is missing or empty.' >&2; exit 1; }
+install -Dm644 "$licenses" "$stage/usr/share/doc/collab-desktop/rust-licenses.txt"
+rm "$licenses"
 version=$("$stage/usr/lib/collab-desktop/collab" --version)
 version=${version#collab }
 app=$(cargo pkgid --locked)

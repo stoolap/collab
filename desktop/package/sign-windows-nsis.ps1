@@ -9,7 +9,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $stage = (Get-Item -LiteralPath $StageDirectory).FullName
 $nsis = (Get-Item -LiteralPath $NsisDirectory).FullName
-$names = @('collab-desktop.exe', 'collab.exe', 'icon.ico', 'notice-icon.png', 'installer.nsi',
+$names = @('collab-desktop.exe', 'collab.exe', 'icon.ico', 'notice-icon.png', 'rust-licenses.txt', 'installer.nsi',
     'notices.nsh', 'package-lock.nsh', 'utils.nsh', 'FileAssociation.nsh', 'English.nsh')
 $expected = (ConvertFrom-Json -InputObject $Hashes).PSObject.Properties
 $entries = @(Get-ChildItem -Force -LiteralPath $stage)
@@ -24,6 +24,9 @@ foreach ($entry in $entries) {
         (Get-FileHash -LiteralPath $entry.FullName -Algorithm SHA256).Hash -ne $hash) {
         throw "Unexpected NSIS stage entry: $name."
     }
+}
+if (!(Get-Item -LiteralPath (Join-Path $stage 'rust-licenses.txt')).Length) {
+    throw 'The staged desktop Rust licence file is empty.'
 }
 
 # Build-output hashes authenticate transport, not the NSIS instructions. Pin the
@@ -44,7 +47,7 @@ $program = $program.Replace("$rootDir`n$binDir`n", "$binDir`n$rootDir`n")
 $sha256 = [Security.Cryptography.SHA256]::Create()
 try { $programHash = [BitConverter]::ToString($sha256.ComputeHash($utf8.GetBytes($program))).Replace('-', '') }
 finally { $sha256.Dispose() }
-if ($programHash -ne 'bcf52787a3ce138779130f83de9cadaa14e6fc4e28fe9e4db6f5296f4e3acdf4') {
+if ($programHash -ne '5631a141ceb21b57ee82f5232e702bf77785c088ec8d6e21ee0c0b8c5e0a1148') {
     throw 'The NSIS program does not match the pinned Tauri template.'
 }
 $includes = @{
