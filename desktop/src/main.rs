@@ -3,10 +3,6 @@
 mod address;
 #[cfg(target_os = "macos")]
 mod caption;
-#[cfg(unix)]
-mod console;
-#[cfg(not(unix))]
-#[path = "console/off.rs"]
 mod console;
 #[cfg(unix)]
 mod docker;

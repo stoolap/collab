@@ -13,7 +13,7 @@ const source = join(root, 'web');
 const logo = 'src/app/logo.svg';
 const windows = process.env.CARGO_CFG_TARGET_OS === 'windows';
 const macos = process.env.CARGO_CFG_TARGET_OS === 'macos';
-// build.rs names this directory, outside the Web page, for an app with the terminal tab.
+// build.rs names this directory, outside the Web page, for the parts of the terminal tab.
 const terminal = process.env.COLLAB_CONSOLE_DIR;
 const dest = join(out, 'web');
 const stamp = join(out, 'web-build-key');
@@ -43,14 +43,14 @@ function fingerprint(base, paths, context = []) {
 function inputKey(files) {
   const environment = ['NODE_ENV', 'NODE_OPTIONS', 'BROWSERSLIST', 'BROWSERSLIST_ENV', 'BROWSERSLIST_CONFIG'].map(name => process.env[name]);
   return fingerprint(root, [logo, 'desktop/build.rs', 'desktop/build-web.mjs', 'web/build.sh', 'web/deps.sh',
-    ...files.map(name => join('web', name))], [process.version, process.platform, process.arch, windows, macos, Boolean(terminal), ...environment]);
+    ...files.map(name => join('web', name))], [process.version, process.platform, process.arch, windows, macos, ...environment]);
 }
 
 function record(key) {
   const files = readdirSync(dest).filter(name => !desktopFiles.has(name)).map(name => join('web', name));
+  files.push(relative(out, terminal));
   if (windows) files.push('icon.ico', 'notice-icon.png');
   if (macos) files.push('icon-macos.png');
-  if (terminal) files.push(relative(out, terminal));
   return `${key}\n${fingerprint(out, files)}\n`;
 }
 
@@ -87,10 +87,8 @@ if (!cached(key)) {
   // The package scripts bundle these app icons. They stay out of the Web package.
   if (macos) process.env.COLLAB_MACOS_ICON = join(out, 'icon-macos.png');
   if (windows) process.env.COLLAB_WINDOWS_ICONS = out;
-  if (terminal) {
-    rmSync(terminal, { recursive: true, force: true });
-    mkdirSync(terminal);
-  }
+  rmSync(terminal, { recursive: true, force: true });
+  mkdirSync(terminal);
   if (windows) buildWindows(files);
   else execFileSync('sh', [join(source, 'build.sh'), dest], { stdio: 'inherit' });
   if (key === inputKey(webFiles())) {

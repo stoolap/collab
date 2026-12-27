@@ -87,6 +87,52 @@ fn force_dialog_only_targets_the_project_that_is_still_stopping() {
     }
 }
 
+/// On Windows nothing starts while the shell of a terminal does.
+#[test]
+fn a_stop_during_the_wait_for_a_terminals_shell_starts_no_project() {
+    let busy = || io::Error::new(io::ErrorKind::ResourceBusy, "a shell starts");
+    let lifecycle = Lifecycle::default();
+    let mut tries = 0;
+    let started = lifecycle.start_unless_stopped(
+        || {
+            tries += 1;
+            if tries < 3 { Err(busy()) } else { Ok(tries) }
+        },
+        || (),
+    );
+    assert_eq!(started.unwrap(), Some(3));
+
+    let mut tries = 0;
+    let started = lifecycle.start_unless_stopped(
+        || {
+            tries += 1;
+            if tries == 1 { Err(busy()) } else { Ok(()) }
+        },
+        || lifecycle.lock().phase = Phase::Stopping,
+    );
+    assert_eq!((started.unwrap(), tries), (None, 1));
+}
+
+#[test]
+fn a_project_argument_counts_from_the_folder_of_the_start() {
+    const HERE: &str = "COLLAB_TEST_START_FOLDER";
+    if std::env::var_os(HERE).is_some() {
+        let start = std::env::current_dir().unwrap();
+        assert_eq!(project_in(["one".into()].into_iter()).unwrap(), Some(start.join("one")));
+        let now = std::env::current_dir().unwrap();
+        assert_eq!(now, if cfg!(windows) { std::env::current_exe().unwrap().parent().unwrap().to_owned() } else { start });
+        assert!(project_in(["one".into(), "two".into()].into_iter()).is_err());
+        assert_eq!(project_in(std::iter::empty()).unwrap(), None);
+        return;
+    }
+    // The current folder belongs to the whole process.
+    let dir = tempfile::tempdir().unwrap();
+    let mut test = std::process::Command::new(std::env::current_exe().unwrap());
+    test.args(["--exact", "lifecycle::unit_tests::a_project_argument_counts_from_the_folder_of_the_start"]);
+    let output = test.env(HERE, "1").current_dir(dir.path()).output().unwrap();
+    assert!(output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"), "{output:?}");
+}
+
 /// How long a case waits for the app. A new page takes more than 10 seconds on a loaded machine.
 #[cfg(target_os = "linux")]
 pub(super) const LIMIT: Duration = Duration::from_secs(25);

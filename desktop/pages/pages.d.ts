@@ -178,6 +178,8 @@ interface Window {
   /** page-requests.js. `done` gets the app's answer. */
   __collabRequest(kind: PageRequestKind, address: string, done?: (open: boolean) => void): void;
   collabWindowTheme?: boolean;
+  /** src/console.rs, only in a terminal page on Windows: the build number of the system. */
+  collabWindowsBuild?: number;
   /** window-theme.js, only in the Windows row. */
   collabWindowButtons?: boolean;
   /** window-buttons.js on Windows. */

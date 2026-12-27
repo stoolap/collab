@@ -12,6 +12,7 @@ app src/main.rs:GLOBAL
 app src/platform/ipc/project/ends.rs:STARTING
 app src/platform/proc.rs:EXITING
 app src/platform/proc.rs:GROUPS
+app src/platform/proc.rs:INSTALLING
 app src/platform/proc.rs:JOBS
 app src/platform/proc.rs:OWNER_JOB
 app src/platform/proc.rs:UI_LAUNCH

@@ -77,7 +77,8 @@ opens.
 
 The three keys with Shift for a new terminal, a new tab and to close the tab
 work in every tab on Linux. In a terminal, Ctrl+N and Ctrl+W go to the shell,
-and Ctrl+C always interrupts. The keys that switch tabs stay the same.
+and so does Ctrl+C, even when text is selected. The keys that switch tabs
+stay the same.
 
 When you select text with the mouse, the terminal copies it. A right-click
 opens a menu to copy, paste, select all, clear, find and open the settings. A

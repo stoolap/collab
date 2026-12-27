@@ -313,6 +313,14 @@ pub fn spawn_project_worker(cmd: &mut Command) -> io::Result<Child> {
     job::spawn_hidden(cmd)
 }
 
+/// Whether `spawn_hidden` or `spawn_project_worker` started nothing because the
+/// shell of a terminal starts at this moment, on Windows. The caller lets its
+/// locks go, looks for a stop and tries again.
+pub fn shell_starts(error: &io::Error) -> bool {
+    // An error of the system has a number.
+    error.kind() == io::ErrorKind::ResourceBusy && error.raw_os_error().is_none()
+}
+
 /// Start a cancellable command without creating a console window.
 pub fn spawn_hidden(cmd: &mut Command) -> io::Result<Child> {
     #[cfg(windows)]
@@ -443,6 +451,22 @@ pub fn own_ui_children() -> std::io::Result<()> {
 pub fn with_update_installer<T>(install: impl FnOnce() -> T) -> io::Result<T> {
     job::with_update_installer(install)
 }
+
+/// Run `start`. What it starts goes on after the UI's exit, as a program that
+/// the person opened from a terminal must not lose its unsaved work. Ctrl+C
+/// works in it, also when the UI's own launcher turned that off. Nothing
+/// starts once `stopped`, which also ends the wait for another such start.
+#[cfg(windows)]
+pub fn outside_ui_job<T>(stopped: impl Fn() -> bool, start: impl FnOnce() -> T) -> io::Result<T> {
+    // SAFETY: without a handler this only sets a flag of this process, which its children get.
+    if unsafe { windows_sys::Win32::System::Console::SetConsoleCtrlHandler(None, 0) } == 0 {
+        eprintln!("Could not turn on Ctrl+C for a Collab terminal: {}", io::Error::last_os_error());
+    }
+    job::outside_ui_job(stopped, start)
+}
+
+#[cfg(windows)]
+pub use job::Family;
 
 #[cfg(target_os = "linux")]
 fn exit_descendants() -> Vec<i32> {
@@ -614,15 +638,19 @@ mod job {
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use std::os::windows::process::CommandExt;
     use std::process::{Child, Command};
-    use std::sync::atomic::Ordering;
-    use std::sync::{Mutex, OnceLock, RwLock, RwLockWriteGuard};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Mutex, OnceLock, RwLock, RwLockWriteGuard, TryLockError};
+    use std::thread;
+    use std::time::Duration;
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK,
         JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation,
         QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
     };
-    use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED, GetCurrentProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    use windows_sys::Win32::System::Threading::{
+        CREATE_NO_WINDOW, CREATE_SUSPENDED, GetCurrentProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA, PROCESS_TERMINATE,
+    };
 
     #[link(name = "ntdll")]
     unsafe extern "system" {
@@ -636,6 +664,8 @@ mod job {
     static OWNER_JOB: OnceLock<Result<OwnedHandle, i32>> = OnceLock::new();
     // True if the job still allows new children to leave it.
     static UI_LAUNCH: RwLock<bool> = RwLock::new(false);
+    /// The updater has that lock, or takes it. It can hold it for long, and a terminal only while its shell starts.
+    static INSTALLING: AtomicBool = AtomicBool::new(false);
 
     fn tie(job: HANDLE) -> bool {
         set_limits(job, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)
@@ -667,12 +697,28 @@ mod job {
         owned.as_ref().map(|_| ()).map_err(|&e| io::Error::from_raw_os_error(e))
     }
 
-    struct InstallerLaunch {
+    /// The time in which new children can leave the UI's job.
+    struct Leave {
         allowed: RwLockWriteGuard<'static, bool>,
         job: HANDLE,
     }
 
-    impl InstallerLaunch {
+    impl Leave {
+        /// Children already in the job stay in it.
+        fn run<T>(mut allowed: RwLockWriteGuard<'static, bool>, job: HANDLE, start: impl FnOnce() -> T) -> io::Result<T> {
+            if *allowed {
+                return Err(not_restored());
+            }
+            if !set_limits(job, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK) {
+                return Err(io::Error::last_os_error());
+            }
+            *allowed = true;
+            let mut leave = Self { allowed, job };
+            let result = start();
+            leave.restore()?;
+            Ok(result)
+        }
+
         fn restore(&mut self) -> io::Result<()> {
             if *self.allowed {
                 if !tie(self.job) {
@@ -684,7 +730,7 @@ mod job {
         }
     }
 
-    impl Drop for InstallerLaunch {
+    impl Drop for Leave {
         fn drop(&mut self) {
             if let Err(error) = self.restore() {
                 eprintln!("Could not restore the Collab child process limit: {error}");
@@ -692,21 +738,93 @@ mod job {
         }
     }
 
+    fn not_restored() -> io::Error {
+        io::Error::other("Collab's child process limit was not restored")
+    }
+
+    fn ui_job() -> Option<HANDLE> {
+        OWNER_JOB.get()?.as_ref().ok().map(AsRawHandle::as_raw_handle)
+    }
+
+    fn updating() -> io::Error {
+        io::Error::new(io::ErrorKind::WouldBlock, "The Collab updater is starting")
+    }
+
     pub(super) fn with_update_installer<T>(install: impl FnOnce() -> T) -> io::Result<T> {
-        let job = OWNER_JOB.get().and_then(|result| result.as_ref().ok()).ok_or_else(|| io::Error::other("No Collab UI job"))?.as_raw_handle();
-        let mut allowed = UI_LAUNCH.try_write().map_err(|_| io::Error::new(io::ErrorKind::WouldBlock, "A Collab process is starting"))?;
-        if *allowed {
-            return Err(io::Error::other("Collab's child process limit was not restored"));
+        struct Installing;
+        impl Drop for Installing {
+            fn drop(&mut self) {
+                INSTALLING.store(false, Ordering::Release);
+            }
         }
-        // Children already in the job stay in it. Tauri starts NSIS and exits on success.
-        if !set_limits(job, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK) {
-            return Err(io::Error::last_os_error());
+
+        let job = ui_job().ok_or_else(|| io::Error::other("No Collab UI job"))?;
+        if INSTALLING.swap(true, Ordering::AcqRel) {
+            return Err(updating());
         }
-        *allowed = true;
-        let mut launch = InstallerLaunch { allowed, job };
-        let result = install();
-        launch.restore()?;
-        Ok(result)
+        // It ends after the lock.
+        let _installing = Installing;
+        let allowed = UI_LAUNCH.try_write().map_err(|_| io::Error::new(io::ErrorKind::WouldBlock, "A Collab process is starting"))?;
+        // Tauri starts NSIS and exits on success.
+        Leave::run(allowed, job, install)
+    }
+
+    pub(super) fn outside_ui_job<T>(stopped: impl Fn() -> bool, start: impl FnOnce() -> T) -> io::Result<T> {
+        // Without the job there is nothing to leave.
+        let Some(job) = ui_job() else { return Ok(start()) };
+        // Wait while another shell starts, but not behind the updater.
+        let allowed = loop {
+            let lock = UI_LAUNCH.try_write();
+            if stopped() {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            match lock {
+                Ok(allowed) => break allowed,
+                Err(TryLockError::WouldBlock) if !INSTALLING.load(Ordering::Acquire) => thread::sleep(Duration::from_millis(1)),
+                Err(_) => return Err(updating()),
+            }
+        };
+        Leave::run(allowed, job, start)
+    }
+
+    /// A process and all that it starts. This only counts them: no limit and no drop ends one.
+    pub struct Family(OwnedHandle);
+
+    impl Family {
+        /// `pid` must be a process that the caller holds, so that no other one has its id. What it started before this call does not count.
+        pub fn of(pid: u32) -> io::Result<Self> {
+            // SAFETY: null asks for a private job. Both new handles are owned at once and live through the calls below.
+            let (job, process) = unsafe {
+                let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+                if job.is_null() {
+                    return Err(io::Error::last_os_error());
+                }
+                let job = OwnedHandle::from_raw_handle(job);
+                let process = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, pid);
+                if process.is_null() {
+                    return Err(io::Error::last_os_error());
+                }
+                (job, OwnedHandle::from_raw_handle(process))
+            };
+            // SAFETY: both handles are open.
+            if unsafe { AssignProcessToJobObject(job.as_raw_handle(), process.as_raw_handle()) } == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(Self(job))
+        }
+
+        /// How many of them still run.
+        pub fn count(&self) -> io::Result<u32> {
+            running(self.0.as_raw_handle())
+        }
+    }
+
+    fn running(job: HANDLE) -> io::Result<u32> {
+        let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
+        let size = std::mem::size_of_val(&info) as u32;
+        // SAFETY: the caller's handle is open, and info is as large as the size given.
+        let read = unsafe { QueryInformationJobObject(job, JobObjectBasicAccountingInformation, (&raw mut info).cast(), size, std::ptr::null_mut()) };
+        if read == 0 { Err(io::Error::last_os_error()) } else { Ok(info.ActiveProcesses) }
     }
 
     #[cfg(test)]
@@ -727,11 +845,15 @@ mod job {
 
     pub(super) fn spawn_hidden(cmd: &mut Command) -> io::Result<Child> {
         // Both the desktop project worker and SSH use this path. Do not wait
-        // behind the updater while the caller holds its own cancellation lock.
-        let allowed = UI_LAUNCH.try_read().map_err(|_| io::Error::new(io::ErrorKind::WouldBlock, "The Collab updater is starting"))?;
-        if *allowed {
-            return Err(io::Error::other("Collab's child process limit was not restored"));
-        }
+        // while the caller holds its own cancellation lock.
+        let _allowed = match UI_LAUNCH.try_read() {
+            Ok(allowed) if *allowed => return Err(not_restored()),
+            Ok(allowed) => allowed,
+            Err(TryLockError::WouldBlock) if !INSTALLING.load(Ordering::Acquire) => {
+                return Err(io::Error::new(io::ErrorKind::ResourceBusy, "A Collab terminal is starting"));
+            }
+            Err(_) => return Err(updating()),
+        };
         spawn_with_flags(cmd, true, CREATE_NO_WINDOW, |_| ())
     }
 
@@ -789,12 +911,8 @@ mod job {
     pub fn active(pid: u32) -> bool {
         let jobs = JOBS.lock().unwrap_or_else(|e| e.into_inner());
         let Some(&(_, job)) = jobs.iter().find(|(p, _)| *p == pid) else { return false };
-        // SAFETY: the handle is open until close takes it out; info is as
-        // large as the size given
-        let mut info: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION = unsafe { std::mem::zeroed() };
-        let size = std::mem::size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>() as u32;
-        let ok = unsafe { QueryInformationJobObject(job as HANDLE, JobObjectBasicAccountingInformation, (&raw mut info).cast(), size, std::ptr::null_mut()) };
-        ok == 0 || info.ActiveProcesses > 0
+        // The handle is open until close takes it out.
+        running(job as HANDLE).map_or(true, |count| count > 0)
     }
 
     /// The group whose job `pid` is in. A parent's pid would not say it: the
@@ -1327,6 +1445,97 @@ mod windows_tests {
             assert!(Instant::now() < deadline, "ping {pid} outlived its owner");
             std::thread::sleep(Duration::from_millis(50));
         }
+    }
+
+    #[test]
+    fn what_starts_outside_the_ui_job_outlives_the_ui() {
+        const PID_FILE: &str = "COLLAB_TEST_OUTSIDE_PID";
+        let ping = || Command::new("ping.exe").args(["-n", "60", "127.0.0.1"]).stdout(Stdio::null()).spawn();
+        if let Some(file) = std::env::var_os(PID_FILE) {
+            own_ui_children().unwrap();
+            let child = outside_ui_job(|| false, ping).unwrap().unwrap();
+            let own = ping().unwrap();
+            std::fs::write(file, format!("{} {}", child.id(), own.id())).unwrap();
+            assert_eq!(job::owner_limits(), windows_sys::Win32::System::JobObjects::JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE);
+            std::process::exit(0);
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("pid");
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "platform::proc::windows_tests::what_starts_outside_the_ui_job_outlives_the_ui"])
+            .env(PID_FILE, &file)
+            .stdout(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let pids = std::fs::read_to_string(file).unwrap();
+        let (outside, own) = pids.split_once(' ').unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while running(own) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let left = (running(outside), running(own));
+        let _ = Command::new("taskkill").args(["/F", "/PID", outside]).stdout(Stdio::null()).status();
+        assert_eq!(left, (true, false));
+    }
+
+    #[test]
+    fn nothing_else_starts_while_a_shell_leaves_the_ui_job() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+
+        const CHILD: &str = "COLLAB_TEST_SHELL_STARTS";
+        if std::env::var_os(CHILD).is_some() {
+            own_ui_children().unwrap();
+            let never = || panic!("it started after the stop");
+            assert_eq!(outside_ui_job(|| true, never).unwrap_err().kind(), io::ErrorKind::Interrupted);
+            // A try to start it would not find it, which is another error.
+            let absent = &mut Command::new("collab-test-command-that-must-not-start");
+            let shell = || {
+                // The stop comes while another shell waits for this one.
+                let asked = AtomicU32::new(0);
+                let stopped = || asked.fetch_add(1, Ordering::Relaxed) == 20;
+                assert_eq!(outside_ui_job(stopped, never).unwrap_err().kind(), io::ErrorKind::Interrupted);
+                assert_eq!(asked.into_inner(), 21);
+                assert!(shell_starts(&spawn_project_worker(absent).unwrap_err()));
+                assert!(shell_starts(&crate::runtime::askpass::Askpass::default().start_hidden(absent, |_| ()).unwrap_err()));
+            };
+            outside_ui_job(|| false, shell).unwrap();
+            let mut later = spawn_hidden(Command::new("cmd.exe").args(["/C", "exit 0"])).unwrap();
+            assert!(later.wait().unwrap().success());
+            ended(later.id());
+            std::process::exit(0);
+        }
+
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "platform::proc::windows_tests::nothing_else_starts_while_a_shell_leaves_the_ui_job"])
+            .env(CHILD, "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
+    #[test]
+    fn a_family_counts_what_a_process_starts_and_ends_nothing() {
+        use std::io::Write;
+
+        let mut shell = Command::new("cmd.exe").args(["/Q", "/K"]).stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+        let family = Family::of(shell.id()).unwrap();
+        let until = |count| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while family.count().unwrap() != count {
+                assert!(Instant::now() < deadline, "not {count}");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        until(1);
+        let mut input = shell.stdin.take().unwrap();
+        input.write_all(b"start /b ping.exe -n 4 127.0.0.1 >nul\r\n").unwrap();
+        until(2);
+        input.write_all(b"exit\r\n").unwrap();
+        shell.wait().unwrap();
+        assert_eq!(family.count().unwrap(), 1, "the command ended with its shell");
+        until(0);
     }
 
     #[test]

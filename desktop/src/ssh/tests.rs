@@ -806,6 +806,37 @@ fn cancel_ends_the_wait_for_a_foreign_listener() {
     });
 }
 
+/// On Windows nothing starts while the shell of a terminal does.
+#[test]
+fn an_attempt_waits_for_the_shell_of_a_terminal_until_a_cancel() {
+    let busy = || io::Error::new(io::ErrorKind::ResourceBusy, "a shell starts");
+    let mut tries = 0;
+    let attempt = Attempt::default();
+    let started = attempt.start(None, || {
+        tries += 1;
+        if tries < 3 {
+            return Err(busy());
+        }
+        proc::spawn_group(Command::new("sleep").arg("60").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()))
+    });
+    assert!(attempt.runs(started.ok().unwrap().pid));
+    attempt.cancel();
+
+    let attempt = Attempt::default();
+    let (tried, busy_once) = channel();
+    thread::scope(|scope| {
+        let starting = scope.spawn(|| {
+            attempt.start(None, || {
+                let _ = tried.send(());
+                Err(busy())
+            })
+        });
+        busy_once.recv_timeout(WAIT).unwrap();
+        attempt.cancel();
+        assert_eq!(starting.join().unwrap().err(), Some(Failure::Cancelled));
+    });
+}
+
 #[test]
 fn only_a_closed_connection_is_a_proof() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();

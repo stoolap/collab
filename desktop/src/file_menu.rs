@@ -30,12 +30,10 @@ pub(crate) fn build(app: &AppHandle) -> tauri::Result<(Submenu<Wry>, MenuItem<Wr
     let item = |id, text, enabled, key: Option<&str>| MenuItem::with_id(app, id, text, enabled, key);
     let recent = SubmenuBuilder::new(app, "Open Recent").enabled(false).build()?;
     let stop = item(STOP, "Stop Project…", false, None)?;
-    let mut file = SubmenuBuilder::new(app, "File").item(&item(NEW_TAB, "New Tab", true, Some("Cmd+N"))?);
-    if console::HERE {
-        file = file.item(&item(NEW_TERMINAL, "New Terminal", true, Some("Cmd+T"))?);
-    }
-    let file = file
+    let file = SubmenuBuilder::new(app, "File")
         .items(&[
+            &item(NEW_TAB, "New Tab", true, Some("Cmd+N"))?,
+            &item(NEW_TERMINAL, "New Terminal", true, Some("Cmd+T"))?,
             &item(OPEN_FOLDER, "Open Folder…", true, Some("Cmd+O"))?,
             &item(OPEN_ADDRESS, "Open Address…", true, None)?,
             &item(CONNECT_SSH, "Connect over SSH…", true, None)?,
@@ -90,7 +88,7 @@ fn row_id(target: &Target) -> String {
 pub(crate) fn selected(app: &AppHandle, id: &str) -> bool {
     match id {
         NEW_TAB => crate::show_projects(app),
-        NEW_TERMINAL if console::HERE => console::new_tab(app),
+        NEW_TERMINAL => console::new_tab(app),
         OPEN_FOLDER => transport::open_start_action(app, StartAction::OpenProject),
         OPEN_ADDRESS => transport::open_start_action(app, StartAction::OpenAddress),
         CONNECT_SSH => transport::open_start_action(app, StartAction::ConnectSsh),

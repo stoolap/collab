@@ -30,13 +30,15 @@ use settings::Settings;
 #[cfg(test)]
 mod tests;
 
-/// Whether the menus and the keys offer a terminal. off.rs says no.
-pub(crate) const HERE: bool = true;
+/// Whether the menus and the keys offer a terminal. Not yet on Windows, where no real window has shown one.
+pub(crate) const HERE: bool = !cfg!(windows);
 const TITLE_CHARS: usize = 80;
 
 pub(crate) const CLOSE_TITLE: &str = "Close this terminal?";
 const RUNNING: &str = "A process is still running in this terminal. Closing the tab ends it.";
 const UNKNOWN: &str = "Collab cannot tell whether a process is running in this terminal. Closing the tab ends what runs in it.";
+/// Windows counts such a program as one of the terminal, and does not end it with the console.
+const WINDOWED: &str = if cfg!(windows) { " A program with its own window stays open." } else { "" };
 pub(crate) const QUIT_TITLE: &str = "Quit Collab?";
 #[cfg(any(test, not(target_os = "linux")))]
 pub(crate) const UPDATE_TITLE: &str = "Restart to update?";
@@ -46,7 +48,7 @@ const MENU: &str = "console-menu:";
 
 /// What the app got from its own start, or from the terminal it was started in, and the shell does not.
 /// A `*` stands for the rest of a name. The person's own settings, as `COLLAB_HOME`, pass.
-const KEPT: [&str; 35] = [
+const KEPT: [&str; 36] = [
     "COLLAB_ASKPASS_SOCKET",
     "COLLAB_CONTAINER",
     "COLLAB_JOB_LOCK_FD",
@@ -82,7 +84,9 @@ const KEPT: [&str; 35] = [
     "WEZTERM_*",
     "WINDOWID",
     "WINDOWPATH",
+    "WT_*",
 ];
+#[cfg(unix)]
 const UTF8: &str = if cfg!(target_os = "macos") { "en_US.UTF-8" } else { "C.UTF-8" };
 
 #[derive(Default)]
@@ -130,7 +134,7 @@ impl Consoles {
         leave: impl FnOnce(u64) + Send + 'static,
     ) -> Result<(u64, String), String> {
         self.hang_up(label);
-        let (flow, woken) = Flow::new(size, output, ended).map_err(|error| error.to_string())?;
+        let flow = Flow::new(size, output, ended).map_err(|error| error.to_string())?;
         let mut state = self.state();
         state.last += 1;
         let id = state.last;
@@ -141,7 +145,7 @@ impl Consoles {
             let path = lifecycle::search_path(closed)?;
             Some(shell(&dir, path, std::env::vars_os()))
         };
-        let thread = session::start(flow.clone(), woken, make, move || leave(id)).map_err(|error| error.to_string())?;
+        let thread = session::start(flow.clone(), make, move || leave(id)).map_err(|error| error.to_string())?;
         page.session = Some(Session { id, flow, thread });
         Ok((id, page.name.clone()))
     }
@@ -204,7 +208,7 @@ pub(crate) fn close_tab(page: &Webview) {
     }
     tabs::raise(page);
     let target = page.clone();
-    close_dialog(page, CLOSE_TITLE, message, &[DialogChoice::CloseTerminal], move |choice| {
+    close_dialog(page, CLOSE_TITLE, &format!("{message}{WINDOWED}"), &[DialogChoice::CloseTerminal], move |choice| {
         target.state::<Projects>().finish_question(target.label());
         if choice == DialogChoice::CloseTerminal {
             tabs::close(&target);
@@ -237,8 +241,8 @@ pub(crate) fn guard(app: &AppHandle, ending: Ending, end: impl FnOnce() + Send +
 
 fn all_end(terminals: usize, doing: &str) -> String {
     match terminals {
-        1 => format!("1 terminal has a running process. {doing} ends it."),
-        _ => format!("{terminals} terminals have running processes. {doing} ends them."),
+        1 => format!("1 terminal has a running process. {doing} ends it.{WINDOWED}"),
+        _ => format!("{terminals} terminals have running processes. {doing} ends them.{WINDOWED}"),
     }
 }
 
@@ -274,6 +278,9 @@ pub(crate) fn open(app: &AppHandle) -> tauri::Result<Webview> {
     let builder = WebviewBuilder::from_config(&config).background_color(blank).initialization_script_for_all_frames(transport::context_menu_script());
     #[cfg(not(target_os = "linux"))]
     let builder = builder.initialization_script("window.collabWindowTheme = true;");
+    // console.js needs it: older consoles of Windows wrap their lines another way.
+    #[cfg(windows)]
+    let builder = builder.initialization_script(format!("window.collabWindowsBuild = {};", windows_build()));
     let builder = builder.on_navigation(at_console).on_new_window(|_, _| NewWindowResponse::Deny).on_page_load(|page, payload| {
         if payload.event() == PageLoadEvent::Started {
             page.state::<Consoles>().hang_up(page.label());
@@ -295,16 +302,55 @@ fn at_console(url: &Url) -> bool {
     transport::is_app(url, transport::APP_ORIGIN) && url.path() == CONSOLE_PAGE
 }
 
+/// 0 when Windows does not tell. xterm.js then takes it for an old one.
+#[cfg(windows)]
+fn windows_build() -> u32 {
+    let version = windows_registry::LOCAL_MACHINE.open(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion");
+    version.and_then(|version| version.get_string("CurrentBuildNumber")).ok().and_then(|build| build.parse().ok()).unwrap_or_default()
+}
+
+/// Windows does not tell large letters from small ones in the name of a variable.
+fn kept(name: &OsStr) -> bool {
+    let same = |name: &str, kept: &str| if cfg!(windows) { name.eq_ignore_ascii_case(kept) } else { name == kept };
+    let Some(name) = name.to_str() else { return false };
+    KEPT.iter().any(|kept| match kept.strip_suffix('*') {
+        Some(start) => name.get(..start.len()).is_some_and(|name| same(name, start)),
+        None => same(name, kept),
+    })
+}
+
+/// PowerShell in `dir`, with this app's environment `vars` but not what belongs to the app alone.
+#[cfg(windows)]
+fn shell(dir: &Path, path: &OsStr, vars: impl Iterator<Item = (OsString, OsString)>) -> CommandBuilder {
+    let find = |name| std::env::split_paths(path).filter(|dir| dir.is_absolute()).map(|dir| dir.join(name)).find(|file| file.is_file());
+    let program = find("pwsh.exe").or_else(|| find("powershell.exe")).unwrap_or_else(|| "powershell.exe".into());
+    let mut shell = CommandBuilder::new(program);
+    shell.env_clear();
+    for (name, value) in vars.filter(|(name, _)| !kept(name)) {
+        shell.env(name, value);
+    }
+    shell.env("PATH", path);
+    name_terminal(&mut shell);
+    shell.cwd(dir);
+    shell
+}
+
+fn name_terminal(shell: &mut CommandBuilder) {
+    for (name, value) in [("TERM", "xterm-256color"), ("COLORTERM", "truecolor"), ("TERM_PROGRAM", "Collab")] {
+        shell.env(name, value);
+    }
+}
+
 /// The login shell of the account in `dir`, with this app's environment `vars` but not what belongs to the app alone.
+#[cfg(unix)]
 fn shell(dir: &Path, path: &OsStr, vars: impl Iterator<Item = (OsString, OsString)>) -> CommandBuilder {
     let mut shell = CommandBuilder::new_default_prog();
     shell.env_clear();
     let mut utf8 = false;
     for (name, value) in vars {
-        let kept = name.to_str().is_some_and(|name| KEPT.iter().any(|kept| kept.strip_suffix('*').map_or(name == *kept, |start| name.starts_with(start))));
         // `CommandBuilder` takes the account's own shell when there is no SHELL that it can run.
         let shell_file = || Path::new(&value).is_absolute() && Path::new(&value).is_file();
-        if kept || (name == "SHELL" && !shell_file()) {
+        if kept(&name) || (name == "SHELL" && !shell_file()) {
             continue;
         }
         utf8 |= !value.is_empty() && ["LC_ALL", "LC_CTYPE", "LANG"].iter().any(|locale| name == *locale);
@@ -315,9 +361,7 @@ fn shell(dir: &Path, path: &OsStr, vars: impl Iterator<Item = (OsString, OsStrin
     }
     shell.env("PATH", path);
     shell.env("PWD", dir);
-    shell.env("TERM", "xterm-256color");
-    shell.env("COLORTERM", "truecolor");
-    shell.env("TERM_PROGRAM", "Collab");
+    name_terminal(&mut shell);
     shell.cwd(dir);
     shell
 }
@@ -404,8 +448,13 @@ pub(crate) fn console_menu(window: Webview, selection: bool) -> Result<(), &'sta
 
 fn menu(app: &AppHandle, label: &str, selection: bool) -> tauri::Result<Menu<Wry>> {
     let item = |action: &str, text, enabled| MenuItem::with_id(app, format!("{MENU}{action}:{label}"), text, enabled, None::<&str>);
-    MenuBuilder::new(app)
-        .items(&[&item("copy", "Copy", selection)?, &item("paste", "Paste", true)?, &item("select-all", "Select All", true)?])
+    let menu = MenuBuilder::new(app);
+    // These two press the page's own keys. Without a selection that key interrupts the command.
+    #[cfg(windows)]
+    let menu = if selection { menu.copy_with_text("Copy") } else { menu.item(&item("copy", "Copy", false)?) }.paste_with_text("Paste");
+    #[cfg(unix)]
+    let menu = menu.items(&[&item("copy", "Copy", selection)?, &item("paste", "Paste", true)?]);
+    menu.item(&item("select-all", "Select All", true)?)
         .separator()
         .items(&[&item("clear", "Clear", true)?, &item("find", "Find…", true)?])
         .separator()
@@ -418,6 +467,7 @@ pub(crate) fn selected(app: &AppHandle, id: &str) -> bool {
     let Some((action, label)) = id.strip_prefix(MENU).and_then(|rest| rest.split_once(':')) else { return false };
     if let Some(page) = tabs::page(app, label) {
         match action {
+            #[cfg(unix)]
             "copy" | "paste" => edit(&page, action == "copy"),
             _ => tell(&page, action),
         }

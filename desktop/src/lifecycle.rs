@@ -4,10 +4,12 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
+use std::time::Duration;
 
 use collab::app::{ProjectStatus, StatusEvent};
 use collab::platform::ipc::project::{Kind, Parts};
 use collab::platform::paths::Paths;
+use collab::platform::proc;
 use collab::platform::search_path::Search;
 #[cfg(target_os = "linux")]
 use gtk::prelude::*;
@@ -279,6 +281,18 @@ impl Lifecycle {
         }
     }
 
+    /// Run `start` again after each `wait` while the shell of a terminal starts.
+    /// Nothing starts after a stop, also one that came during the wait.
+    fn start_unless_stopped<T>(&self, mut start: impl FnMut() -> io::Result<T>, mut wait: impl FnMut()) -> io::Result<Option<T>> {
+        while self.lock().phase != Phase::Stopping {
+            match start() {
+                Err(error) if proc::shell_starts(&error) => wait(),
+                started => return started.map(Some),
+            }
+        }
+        Ok(None)
+    }
+
     fn run_worker(&self, window: &Webview, paths: &Paths, cli: &Path, page: &str, generation: u64) -> io::Result<bool> {
         let Some(path) = child::search_path(|| self.lock().phase == Phase::Stopping) else { return Ok(false) };
         if cfg!(target_os = "macos") {
@@ -288,7 +302,8 @@ impl Lifecycle {
             }
             access?;
         }
-        let mut worker = child::Worker::start(cli, &paths.root, path)?;
+        let start = || child::Worker::start(cli, &paths.root, path);
+        let Some(mut worker) = self.start_unless_stopped(start, || thread::sleep(Duration::from_millis(5)))? else { return Ok(false) };
         transport::install_child(window, Some(worker.signal.out.clone()));
         {
             let mut state = self.lock();
@@ -508,11 +523,9 @@ pub(crate) enum DialogChoice {
     StopAll,
     Force,
     Discard,
-    #[cfg(unix)]
     CloseTerminal,
-    #[cfg(unix)]
     Quit,
-    #[cfg(all(unix, any(test, not(target_os = "linux"))))]
+    #[cfg(any(test, not(target_os = "linux")))]
     Restart,
 }
 
@@ -532,11 +545,9 @@ impl DialogChoice {
             Self::StopAll => "Stop projects",
             Self::Force => "Force stop",
             Self::Discard => "Discard changes",
-            #[cfg(unix)]
             Self::CloseTerminal => "Close terminal",
-            #[cfg(unix)]
             Self::Quit => "Quit",
-            #[cfg(all(unix, any(test, not(target_os = "linux"))))]
+            #[cfg(any(test, not(target_os = "linux")))]
             Self::Restart => "Restart",
         }
     }
@@ -683,12 +694,19 @@ pub(super) fn installed_cli() -> io::Result<PathBuf> {
 }
 
 pub fn project_argument() -> io::Result<Option<PathBuf>> {
-    let mut args = std::env::args_os().skip(1);
-    let project = args.next();
-    if args.next().is_some() {
-        return Err(io::Error::other("Usage: collab-desktop [PROJECT]"));
-    }
-    project.map(std::path::absolute).transpose()
+    project_in(std::env::args_os().skip(1))
+}
+
+fn project_in(mut args: impl Iterator<Item = std::ffi::OsString>) -> io::Result<Option<PathBuf>> {
+    let project = match (args.next(), args.next()) {
+        (_, Some(_)) => return Err(io::Error::other("Usage: collab-desktop [PROJECT]")),
+        (project, None) => project.map(std::path::absolute).transpose()?,
+    };
+    // Windows looks for a library in the current folder too, and `portable-pty` asks for one by its name.
+    // The app can start in any folder, also in a repository, so it goes to its own once it has the path.
+    #[cfg(windows)]
+    std::env::set_current_dir(std::env::current_exe()?.parent().ok_or_else(|| io::Error::other("Could not locate the Collab desktop package"))?)?;
+    Ok(project)
 }
 
 pub fn prepare_runtime() -> io::Result<()> {
@@ -696,7 +714,6 @@ pub fn prepare_runtime() -> io::Result<()> {
 }
 
 /// The PATH of every program that a project uses. None once `stopped`.
-#[cfg(unix)]
 pub(crate) fn search_path(stopped: impl Fn() -> bool) -> Option<&'static std::ffi::OsStr> {
     child::search_path(stopped)
 }

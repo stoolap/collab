@@ -798,9 +798,8 @@ pub(crate) fn pick_folder(window: &Webview, chosen: impl FnOnce(&Webview, Folder
 pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
     #[cfg(unix)]
     let builder = builder.manage(crate::docker::Docker::default());
-    #[cfg(unix)]
-    let builder = builder.manage(crate::console::Consoles::default());
     builder
+        .manage(crate::console::Consoles::default())
         .manage(crate::remote::Remote::default())
         .manage(Windows::default())
         .manage(crate::terminal_cli::Terminal::default())
@@ -839,27 +838,16 @@ pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
             crate::docker::docker_restart,
             #[cfg(unix)]
             crate::docker::docker_remove,
-            #[cfg(unix)]
             crate::console::console_open,
-            #[cfg(unix)]
             crate::console::console_next,
-            #[cfg(unix)]
             crate::console::console_input,
-            #[cfg(unix)]
             crate::console::console_resize,
-            #[cfg(unix)]
             crate::console::console_title,
-            #[cfg(unix)]
             crate::console::console_settings,
-            #[cfg(unix)]
             crate::console::console_save,
-            #[cfg(unix)]
             crate::console::console_fonts,
-            #[cfg(unix)]
             crate::console::console_link,
-            #[cfg(unix)]
             crate::console::console_menu,
-            #[cfg(unix)]
             crate::console::console_close,
             crate::switcher::tab_menu,
             tabs::tab_list,

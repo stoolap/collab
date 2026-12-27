@@ -12,7 +12,7 @@ const find = /** @type {HTMLElement} */ (document.getElementById("console-find")
 const query = /** @type {HTMLInputElement} */ (document.getElementById("console-query"));
 const count = /** @type {HTMLOutputElement} */ (document.getElementById("console-count"));
 const panel = /** @type {HTMLElement} */ (document.getElementById("console-settings"));
-const mac = navigator.platform.startsWith("Mac");
+const mac = navigator.platform.startsWith("Mac"), windowsBuild = window.collabWindowsBuild;
 const encoder = new TextEncoder();
 /** The most typed bytes in one call. src/console/session.rs takes at least this much. */
 const PIECE = 64 * 1024;
@@ -119,6 +119,8 @@ const term = new Terminal({
   logLevel: "off",
   macOptionClickForcesSelection: true, // in a program that takes the mouse; elsewhere the key is Shift
   overviewRuler: { width: 10 },
+  // The console of Windows wraps its lines itself after a new size, each version in its way.
+  ...windowsBuild !== undefined && { windowsPty: { backend: "conpty", buildNumber: windowsBuild } },
 });
 const fit = new FitAddon();
 term.loadAddon(fit);
@@ -294,14 +296,18 @@ term.onTitleChange(text => {
 });
 
 // On macOS the Edit menu has ⌘C and ⌘V. On Linux `Ctrl+C` belongs to the shell, so both keys take Shift too.
+// On Windows they work without it as well, and `Ctrl+C` belongs to the shell only when nothing is selected.
 term.attachCustomKeyEventHandler(event => {
-  const key = event.key.toLowerCase();
-  if (mac || !event.ctrlKey || !event.shiftKey || event.altKey || event.metaKey || (key !== "c" && key !== "v")) return true;
+  const key = event.key.toLowerCase(), plain = !event.shiftKey;
+  if (mac || !event.ctrlKey || event.altKey || event.metaKey || (key !== "c" && key !== "v")) return true;
+  if (plain && (windowsBuild === undefined || key === "c" && !term.hasSelection())) return true;
   if (key === "c" && event.type === "keydown") {
     event.preventDefault();
     if (term.hasSelection()) document.execCommand("copy");
+    // The same key again interrupts the command.
+    if (plain) term.clearSelection();
   }
-  // WebKitGTK pastes for the other key itself.
+  // The browser pastes for the other key itself.
   return false;
 });
 

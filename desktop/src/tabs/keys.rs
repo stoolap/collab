@@ -169,7 +169,7 @@ mod tests {
         }
     }
 
-    /// Windows has no terminal tab yet, so no key for one.
+    /// Windows opens no terminal tab yet, so no key for one.
     #[cfg(not(target_os = "macos"))]
     #[test]
     fn the_terminal_tab_has_its_keys_except_on_windows() {

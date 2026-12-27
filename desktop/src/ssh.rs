@@ -234,7 +234,10 @@ impl Hosts {
         windows::prepare(&mut command, &self.ssh)?;
         // On Windows the questions end when the person is signed in.
         let (askpass, _questions) = self.questions(&mut command)?;
-        let ssh = attempt.start(Some(&askpass), || askpass.start_hidden(&mut command, move |question| asked(question.into())))?;
+        let ssh = attempt.start(Some(&askpass), || {
+            let asked = asked.clone();
+            askpass.start_hidden(&mut command, move |question| asked(question.into()))
+        })?;
         let mut connection = Connection::new(ssh, attempt, port, false);
         connection.hello(None)?;
         connection.prove(&name)?;
@@ -475,13 +478,21 @@ impl Attempt {
         }
     }
 
-    fn start(&self, askpass: Option<&Arc<Askpass>>, spawn: impl FnOnce() -> io::Result<Child>) -> Result<Started, Failure> {
-        let mut state = lock(&self.0);
-        if state.cancelled {
-            return Err(Failure::Cancelled);
-        }
-        state.exit = None;
-        let mut child = spawn()?;
+    fn start(&self, askpass: Option<&Arc<Askpass>>, mut spawn: impl FnMut() -> io::Result<Child>) -> Result<Started, Failure> {
+        let (mut state, mut child) = loop {
+            let mut state = lock(&self.0);
+            if state.cancelled {
+                return Err(Failure::Cancelled);
+            }
+            state.exit = None;
+            match spawn() {
+                Err(error) if proc::shell_starts(&error) => {}
+                child => break (state, child?),
+            }
+            // A cancel can come now.
+            drop(state);
+            thread::sleep(Duration::from_millis(5));
+        };
         let (pid, pipes) = (child.id(), (child.stdin.take(), child.stdout.take(), child.stderr.take()));
         state.running = Some(Running { child, askpass: askpass.cloned() });
         let (Some(input), Some(output), Some(errors)) = pipes else {

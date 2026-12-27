@@ -128,6 +128,8 @@ fn a_change_reaches_every_open_terminal_at_once_and_is_saved() {
         // Only so many lines stay.
         line(app, page, "seq 3000; echo > ~/counted");
         written("counted");
+        // The page draws what the shell wrote after that.
+        page_shows(page, "settings-counted", "document.querySelector('.xterm-rows').textContent.includes('2999')");
         page.eval("dispatchEvent(new CustomEvent('collab-console', { detail: 'select-all' })); document.execCommand('copy')").unwrap();
         tabs::raise(page);
         press(app, (keys::C, 54), ctrl_shift());

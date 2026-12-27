@@ -66,13 +66,17 @@ pub(crate) fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     for (id, text) in [(PROJECTS, "Projects…"), (OPEN, "Open Project…"), (SSH, "Connect over SSH…")] {
         menu.append(&MenuItem::with_id(app, id, text, true, None::<&str>)?)?;
     }
-    if console::HERE {
+    if let Some(text) = terminal_row() {
         menu.append(&PredefinedMenuItem::separator(app)?)?;
-        // A menu that opens in a page shows no key of its own on Linux.
-        let text = if cfg!(target_os = "macos") { "New Terminal" } else { "New Terminal (Ctrl+Shift+T)" };
         menu.append(&MenuItem::with_id(app, TERMINAL, text, true, None::<&str>)?)?;
     }
     Ok(menu)
+}
+
+fn terminal_row() -> Option<&'static str> {
+    // A menu that opens in a page shows no key of its own on Linux.
+    let text = if cfg!(target_os = "macos") { "New Terminal" } else { "New Terminal (Ctrl+Shift+T)" };
+    console::HERE.then_some(text)
 }
 
 pub(crate) fn selected(app: &AppHandle, event: MenuEvent) {
@@ -152,6 +156,12 @@ mod tests {
         rows[0].1 = "2 waiting".into();
         by_place(&mut rows, &[]);
         assert_eq!(rows.each_ref().map(|row| row.0.as_str()), ["address-3", "project-4", "project-5", "address-10"]);
+    }
+
+    /// The window trial has to pass on Windows first.
+    #[test]
+    fn the_menu_offers_a_terminal_except_on_windows() {
+        assert_eq!(terminal_row().is_some(), cfg!(unix));
     }
 
     #[test]
