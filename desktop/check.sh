@@ -34,4 +34,7 @@ MINGW* | MSYS*) ;;
 esac
 # The repository's nextest limits: a test that hangs ends with its name.
 # On Linux each window test starts its own display. Without this one, a test that forgets it fails.
+if [ "$(uname -s)" = Linux ]; then
+    env -u DISPLAY -u WAYLAND_DISPLAY cargo nextest run --config-file ../.config/nextest.toml only_a_build_with_the_terminal_tab
+fi
 exec env -u DISPLAY -u WAYLAND_DISPLAY cargo nextest run --features trial-console --config-file ../.config/nextest.toml "$@"

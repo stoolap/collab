@@ -213,6 +213,37 @@ fn closing_a_tab_ends_its_jobs_but_not_a_process_that_left_the_session() {
 }
 
 #[test]
+fn a_shell_works_while_a_command_runs_in_front_or_behind() {
+    let mut trial = Trial::new();
+    trial.pid("$$");
+    // A prompt can still run a command of its own.
+    until("a new shell works", || trial.flow().work() == Work::Idle);
+    trial.type_in("echo st''art; sleep 600\r");
+    trial.see("start\r\n");
+    until("no command in front", || trial.flow().work() == Work::Running);
+    trial.seen.clear();
+    trial.type_in("\x03");
+    trial.see("trial$ ");
+    until("the command in front ended", || trial.flow().work() == Work::Idle);
+    trial.type_in("sleep 600 &\r");
+    let behind = trial.pid("$!");
+    until("no job behind", || trial.flow().work() == Work::Running);
+    trial.type_in(&format!("kill {behind}\r"));
+    until("the job behind ended", || trial.flow().work() == Work::Idle);
+    trial.type_in("exit 3\r");
+    trial.end();
+    assert_eq!(trial.flow().work(), Work::Idle, "a shell that ended works");
+}
+
+#[test]
+fn a_state_that_cannot_be_read_is_neither_work_nor_rest() {
+    let refused = || Err(io::Error::other("refused"));
+    let of = |front, children: fn() -> io::Result<bool>| Work::of(7, front, children);
+    assert_eq!([of(Some(7), || Ok(false)), of(Some(7), || Ok(true)), of(Some(7), refused)], [Work::Idle, Work::Running, Work::Unknown]);
+    assert_eq!([of(Some(8), refused), of(None, || Ok(false))], [Work::Running, Work::Unknown]);
+}
+
+#[test]
 fn closing_a_tab_does_not_run_the_line_that_the_person_did_not_send() {
     let mut trial = Trial::new();
     trial.type_in("touch mark");

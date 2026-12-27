@@ -4,6 +4,9 @@
   --console-foreground: var(--theme-text);
   --console-cursor: var(--theme-accent);
   --console-selection: color-mix(in srgb, var(--theme-accent) 25%, transparent);
+  --console-hit: color-mix(in srgb, var(--theme-warning) 28%, var(--theme-page));
+  --console-hit-now: var(--theme-warning);
+  --console-hit-now-text: var(--theme-page);
   --console-scroll: color-mix(in srgb, var(--theme-text) 28%, transparent);
   --console-scroll-held: color-mix(in srgb, var(--theme-text) 42%, transparent);
   --console-0: light-dark(var(--theme-text), var(--theme-border));
@@ -51,7 +54,67 @@
   background-clip: padding-box !important; /* xterm.js sets `background` on it. */
 }
 
-/* The shell ended.Its output stays above to read and to copy. */
+/* Find covers a corner of the terminal, so no program draws again for it. */
+.console-find {
+  position: absolute;
+  inset: 8px 18px auto auto;
+  z-index: 20; /* above the parts of xterm.js */
+  display: flex;
+  align-items: center;
+  gap: var(--theme-space-4);
+  padding: var(--theme-space-4);
+  border-radius: 8px;
+  background: var(--theme-floating);
+  box-shadow: 0 0 0 1px var(--theme-line), var(--theme-elevation-raised);
+  color: var(--theme-text);
+  font: var(--theme-detail-size)/var(--theme-detail-line) var(--theme-sans);
+}
+.console-find[hidden] { display: none; }
+.console-find > input {
+  box-sizing: border-box;
+  width: 180px;
+  height: 24px;
+  margin: 0;
+  padding: 0 var(--theme-space-8);
+  border: 1px solid var(--theme-line);
+  border-radius: var(--theme-radius-small);
+  background: var(--theme-page);
+  color: inherit;
+  font: inherit;
+}
+.console-find > input:focus { outline: 2px solid var(--theme-focus-ring); outline-offset: -1px; }
+.console-find > output {
+  min-width: 56px;
+  padding-inline: var(--theme-space-4);
+  color: var(--theme-muted);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.console-icon {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--theme-radius-small);
+  background: none;
+  color: var(--theme-muted);
+}
+.console-icon:hover { background: var(--theme-hover-fill); color: var(--theme-text); }
+.console-icon:focus-visible { outline: 2px solid var(--theme-focus-ring); outline-offset: -1px; }
+.console-icon > svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* The shell ended. Its output stays above to read and to copy. */
 .console-ended {
   flex: none;
   display: flex;

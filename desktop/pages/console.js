@@ -1,11 +1,14 @@
 // A terminal tab. xterm.js draws, and the shell runs in the app (src/console.rs). Nothing here keeps or logs what it shows.
-import { FitAddon, Terminal, Unicode11Addon, WebLinksAddon, WebglAddon } from "/console-xterm.js";
+import { FitAddon, SearchAddon, Terminal, Unicode11Addon, WebLinksAddon, WebglAddon } from "/console-xterm.js";
 
 const { invoke, transformCallback, unregisterCallback } = window.__TAURI_INTERNALS__;
 const screen = /** @type {HTMLElement} */ (document.getElementById("console-screen"));
 const ended = /** @type {HTMLElement} */ (document.getElementById("console-ended"));
 const reason = /** @type {HTMLElement} */ (document.getElementById("console-reason"));
 const restart = /** @type {HTMLButtonElement} */ (document.getElementById("console-restart"));
+const find = /** @type {HTMLElement} */ (document.getElementById("console-find"));
+const query = /** @type {HTMLInputElement} */ (document.getElementById("console-query"));
+const count = /** @type {HTMLOutputElement} */ (document.getElementById("console-count"));
 const mac = navigator.platform.startsWith("Mac");
 const encoder = new TextEncoder();
 /** The most typed bytes in one call. src/console/session.rs takes at least this much. */
@@ -14,6 +17,10 @@ const PIECE = 64 * 1024;
 const AGAIN = 20, TITLE = 100;
 const COLORS = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white",
   "brightBlack", "brightRed", "brightGreen", "brightYellow", "brightBlue", "brightMagenta", "brightCyan", "brightWhite"];
+
+const NONE = "#00000000";
+/** The colours of what `Find` found: every hit, and the current one with its text. */
+let hit = { all: NONE, now: NONE, text: NONE };
 
 /** The scheme of console.css as plain colours: the terminal does not read `color-mix` or `light-dark`. */
 function theme() {
@@ -34,8 +41,9 @@ function theme() {
   Object.assign(colors, {
     background, foreground: color("foreground"), cursor: color("cursor"), cursorAccent: background, selectionBackground: color("selection"),
     scrollbarSliderBackground: color("scroll"), scrollbarSliderHoverBackground: held, scrollbarSliderActiveBackground: held,
-    overviewRulerBorder: "#00000000",
+    overviewRulerBorder: NONE,
   });
+  hit = { all: color("hit"), now: color("hit-now"), text: color("hit-now-text") };
   probe.remove();
   return colors;
 }
@@ -79,7 +87,10 @@ term.unicode.activeVersion = "11";
 term.loadAddon(new WebLinksAddon(openLink));
 term.open(screen);
 drawWithGpu();
-window.collabTheme?.subscribe(() => { term.options.theme = theme(); });
+window.collabTheme?.subscribe(() => {
+  term.options.theme = theme();
+  if (!find.hidden) refind();
+});
 
 /** Without WebGL, or after its context is lost, the terminal draws with its own elements. */
 function drawWithGpu() {
@@ -242,9 +253,133 @@ term.attachCustomKeyEventHandler(event => {
   return false;
 });
 
+/** The most hits that the terminal tints and counts. */
+const HITS = 1000;
+let finder = newFinder();
+/** The parts of the current hit: one for each row. @type {{ dispose(): void }[]} */
+let filled = [];
+
+function newFinder() {
+  const addon = new SearchAddon({ highlightLimit: HITS });
+  term.loadAddon(addon);
+  addon.onDidChangeResults(showHits);
+  return addon;
+}
+
+/** @param {{ resultIndex: number, resultCount: number }} results */
+function showHits({ resultIndex, resultCount }) {
+  const all = resultCount < HITS ? String(resultCount) : `${HITS}+`;
+  count.textContent = !resultCount ? "No results" : resultIndex < 0 ? all : `${resultIndex + 1} of ${all}`;
+  unfill();
+  // The search selects the current hit. The fill covers the selection, and it changes the colour of the text too.
+  const at = resultCount ? term.getSelectionPosition() : undefined;
+  if (!at) return;
+  const { baseY, cursorY } = term.buffer.active;
+  for (let y = at.start.y; y <= at.end.y; y++) {
+    const x = y === at.start.y ? at.start.x : 0, width = (y === at.end.y ? at.end.x : term.cols) - x;
+    if (width <= 0) continue;
+    const marker = term.registerMarker(y - baseY - cursorY);
+    const part = term.registerDecoration({ marker, x, width, layer: "top", backgroundColor: hit.now, foregroundColor: hit.text });
+    // The marker goes last: xterm.js finds a decoration by the line of its marker.
+    filled.push(...part ? [part] : [], marker);
+  }
+}
+
+function unfill() {
+  for (const part of filled) part.dispose();
+  filled = [];
+}
+
+/** While the person types, the current hit stays the last one that still fits: the newest output comes first.
+ * @param {"next" | "previous" | "typed"} step
+ */
+function search(step) {
+  if (!query.value) {
+    finder.clearDecorations();
+    unfill();
+    term.clearSelection();
+    count.textContent = "";
+    return;
+  }
+  const options = { incremental: step === "typed", decorations: { matchBackground: hit.all, matchOverviewRuler: NONE, activeMatchColorOverviewRuler: NONE } };
+  if (step === "next") finder.findNext(query.value, options);
+  else finder.findPrevious(query.value, options);
+}
+
+/** Tint the hits again: their colours or the output changed. */
+function refind() {
+  finder.clearDecorations();
+  search("typed");
+}
+
+function openFind() {
+  if (find.hidden) {
+    find.hidden = false;
+    refind();
+  }
+  query.focus();
+  query.select();
+}
+
+function closeFind() {
+  find.hidden = true;
+  finder.clearDecorations();
+  unfill();
+  term.focus();
+}
+
+query.addEventListener("input", () => search("typed"));
+find.addEventListener("keydown", event => {
+  if (event.isComposing) return;
+  if (event.key === "Escape") closeFind();
+  else if (event.key === "Enter" && event.target === query) search(event.shiftKey ? "previous" : "next");
+  else return;
+  event.preventDefault();
+});
+document.getElementById("console-previous")?.addEventListener("click", () => search("previous"));
+document.getElementById("console-next")?.addEventListener("click", () => search("next"));
+document.getElementById("console-find-close")?.addEventListener("click", closeFind);
+
+/** Only the line of the cursor stays. A program with its own screen draws that itself. */
+function clear() {
+  if (term.buffer.active.type !== "normal") return;
+  unfill();
+  // The search keeps the lines that it read for a while, and does not see that they go.
+  finder.dispose();
+  term.clear();
+  term.clearSelection();
+  finder = newFinder();
+  markScroll();
+  if (!find.hidden) search("typed");
+}
+
+document.addEventListener("keydown", event => {
+  const held = mac ? event.metaKey && !event.ctrlKey && !event.shiftKey : event.ctrlKey && event.shiftKey && !event.metaKey;
+  const key = event.key.toLowerCase(), act = key === "f" ? openFind : mac && key === "k" ? clear : undefined;
+  if (!held || event.altKey || !act) return;
+  event.preventDefault();
+  event.stopPropagation();
+  act();
+}, { capture: true });
+
+screen.addEventListener("contextmenu", event => {
+  event.preventDefault();
+  // A program that takes the mouse got the click. With Shift the click is the terminal's, as in the selection.
+  if (event.shiftKey || term.modes.mouseTrackingMode === "none") invoke("console_menu", { selection: term.hasSelection() }).catch(console.error);
+});
+
+// The rows of that menu, and `Select All` of the macOS menu bar. The system copies and pastes itself.
+addEventListener("collab-console", event => {
+  const action = /** @type {CustomEvent<string>} */ (event).detail;
+  if (action === "find") openFind();
+  else if (action === "clear") clear();
+  else if (action === "select-all") document.activeElement === query ? query.select() : term.selectAll();
+});
+
 // The selection is not one of the document. Without this answer the browser has nothing to copy.
-document.addEventListener("beforecopy", event => { if (term.hasSelection()) event.preventDefault(); });
+document.addEventListener("beforecopy", event => { if (event.target !== query && term.hasSelection()) event.preventDefault(); });
 document.addEventListener("paste", event => {
+  if (event.target === query) return;
   event.preventDefault();
   event.stopPropagation();
   // An escape in the text could end a bracketed paste, and the shell would then run the rest.
@@ -252,6 +387,6 @@ document.addEventListener("paste", event => {
   if (text && !over) term.paste(text);
 }, { capture: true });
 
-addEventListener("focus", () => term.focus());
+addEventListener("focus", () => { if (document.activeElement !== query) term.focus(); });
 term.focus();
 open();

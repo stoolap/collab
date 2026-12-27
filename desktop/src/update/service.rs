@@ -10,12 +10,15 @@ use tauri::async_runtime::{self, JoinHandle};
 use tauri::{AppHandle, Manager};
 
 use super::{Action, Flow, Status, Verified, View, download, install_under_lock};
-use crate::{projects::Projects, transport};
+use crate::{console, lifecycle::Ending, projects::Projects, transport};
 
 pub struct Updates(Mutex<State>);
 
+/// Installs the verified package that it holds.
+type Installer = Box<dyn FnOnce() -> tauri_plugin_updater::Result<()> + Send>;
+
 struct State {
-    flow: Flow<Verified>,
+    flow: Flow<Installer>,
     package: Option<Package>,
     running: Option<File>,
     installed: Option<File>,
@@ -73,6 +76,13 @@ impl Updates {
         refresh(app);
     }
 
+    /// Offer an update that `install` installs.
+    #[cfg(all(test, target_os = "linux", feature = "trial-console"))]
+    pub fn offer(app: &AppHandle, install: impl FnOnce() -> tauri_plugin_updater::Result<()> + Send + 'static) {
+        app.state::<Self>().state().flow.package = Some(Box::new(install));
+        Self::show_fixture(app, Status::Ready, Some("1.2.3"), None);
+    }
+
     pub fn blocks_projects(&self) -> bool {
         let state = self.state();
         state.package.is_some() && state.running.is_none()
@@ -115,6 +125,23 @@ impl Updates {
     // Run actions on the app thread so a project cannot start between the
     // last project check and the transfer to the installation task.
     pub fn act(app: &AppHandle, action: Action) {
+        let ends_app = match action {
+            Action::Install => !app.state::<Projects>().has_projects(),
+            #[cfg(target_os = "macos")]
+            Action::Relaunch => true,
+            _ => false,
+        };
+        if !ends_app {
+            return Self::run(app, action);
+        }
+        // Until the person agrees, no terminal ends and nothing is installed.
+        if app.state::<Self>().state().flow.actions().contains(&action) {
+            let target = app.clone();
+            console::guard(app, Ending::Update, move || Self::run(&target, action));
+        }
+    }
+
+    fn run(app: &AppHandle, action: Action) {
         let updates = app.state::<Self>();
         let mut state = updates.state();
         let projects = app.state::<Projects>();
@@ -140,9 +167,9 @@ impl Updates {
             Action::Install => {
                 let State { flow, package, running, .. } = &mut *state;
                 let Some(package) = package else { return };
-                if let Some((verified, exclusive)) = flow.take_install(projects.has_projects(), || package.try_handoff(running)) {
+                if let Some((install, exclusive)) = flow.take_install(projects.has_projects(), || package.try_handoff(running)) {
                     let app = app.clone();
-                    async_runtime::spawn_blocking(move || Self::install(&app, verified, exclusive));
+                    async_runtime::spawn_blocking(move || Self::install(&app, install, exclusive));
                 }
             }
             #[cfg(target_os = "macos")]
@@ -175,7 +202,7 @@ impl Updates {
             state.check = Some(async_runtime::spawn(async move {
                 let wants = |version: &str| app.state::<Self>().state().flow.wants(check, version);
                 let result = match download(&app, wants).await {
-                    Ok(update) => Ok(update.map(|update| (update.update.version.clone(), update))),
+                    Ok(update) => Ok(update.map(|update| (update.update.version.clone(), installer(update)))),
                     Err(error) => {
                         eprintln!("Could not check the Collab update: {error}");
                         Err(())
@@ -206,12 +233,7 @@ impl Updates {
         }
     }
 
-    fn install(app: &AppHandle, verified: Verified, exclusive: File) {
-        // macOS replaces the bundle here. Windows starts NSIS and exits on
-        // success; NSIS must acquire this lock before its first write.
-        let install = || verified.update.install(verified.bytes);
-        #[cfg(windows)]
-        let install = || collab::platform::proc::with_update_installer(install)?;
+    fn install(app: &AppHandle, install: Installer, exclusive: File) {
         let result = install_under_lock(exclusive, install);
         let installed = app.state::<Self>().state().finish_install(result);
         if installed {
@@ -231,6 +253,15 @@ impl Updates {
         }
         app.exit(0);
     }
+}
+
+fn installer(verified: Verified) -> Installer {
+    // macOS replaces the bundle here. Windows starts NSIS and exits on
+    // success; NSIS must acquire the package lock before its first write.
+    let install = move || verified.update.install(verified.bytes);
+    #[cfg(windows)]
+    let install = move || collab::platform::proc::with_update_installer(install)?;
+    Box::new(install)
 }
 
 fn refresh(app: &AppHandle) {

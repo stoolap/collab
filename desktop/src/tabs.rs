@@ -386,7 +386,6 @@ fn ended(app: &AppHandle, label: &str) {
         remote::closed(app, label);
     }
     transport::closed(app, label);
-    #[cfg(all(unix, feature = "trial-console"))]
     crate::console::closed(app, label);
     #[cfg(target_os = "macos")]
     crate::menu::closed(app, label);

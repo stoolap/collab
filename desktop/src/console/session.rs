@@ -43,6 +43,28 @@ pub(crate) enum End {
     Error(String),
 }
 
+/// What a session does now, for the question before its tab closes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Work {
+    /// The shell waits for a command, or none runs.
+    Idle,
+    /// A command runs in front, or a job behind.
+    Running,
+    /// The system does not tell.
+    Unknown,
+}
+
+impl Work {
+    /// `front` is the process group that has the terminal. A job behind leaves it to the shell, and is a child of the shell.
+    pub(super) fn of(shell: u32, front: Option<i32>, children: impl FnOnce() -> io::Result<bool>) -> Self {
+        match front.map(u32::try_from) {
+            Some(Ok(front)) if front == shell => children().map_or(Self::Unknown, |some| if some { Self::Running } else { Self::Idle }),
+            Some(Ok(_)) => Self::Running,
+            _ => Self::Unknown,
+        }
+    }
+}
+
 /// What the page and the thread of a session share. No lock is held while a channel sends or drops: both call the web view.
 pub(super) struct Flow {
     shared: Mutex<Shared>,
@@ -57,6 +79,8 @@ struct Shared {
     input: VecDeque<u8>,
     size: PtySize,
     master: Option<Box<dyn MasterPty + Send>>,
+    /// The process of the shell until it ended.
+    shell: Option<u32>,
     page: Option<(Channel, Channel<End>)>,
 }
 
@@ -66,7 +90,7 @@ impl Flow {
         let (wake, woken) = UnixStream::pair()?;
         wake.set_nonblocking(true)?;
         woken.set_nonblocking(true)?;
-        let shared = Shared { closed: false, asked: false, input: VecDeque::new(), size, master: None, page: Some((output, ended)) };
+        let shared = Shared { closed: false, asked: false, input: VecDeque::new(), size, master: None, shell: None, page: Some((output, ended)) };
         Ok((Arc::new(Self { shared: Mutex::new(shared), wake }), woken))
     }
 
@@ -107,6 +131,15 @@ impl Flow {
             self.wake();
         }
         Ok(fits)
+    }
+
+    pub(super) fn work(&self) -> Work {
+        let (shell, front) = {
+            let shared = self.lock();
+            let (Some(shell), Some(master)) = (shared.shell, &shared.master) else { return Work::Idle };
+            (shell, master.process_group_leader())
+        };
+        Work::of(shell, front, || proc::has_children(shell))
     }
 
     pub(super) fn resize(&self, size: PtySize) -> Result<(), String> {
@@ -174,12 +207,14 @@ impl Shell {
         let mut pty = FileDescriptor::dup(&pair.master.as_raw_fd().ok_or("The pty has no descriptor")?)?;
         pty.set_non_blocking(true)?;
         let child: Box<dyn Child> = pair.slave.spawn_command(command)?;
-        let child = child.downcast().map_err(|_| "The pty started no process")?;
+        let child: Box<std::process::Child> = child.downcast().map_err(|_| "The pty started no process")?;
         let mut shared = flow.lock();
         if shared.size != size {
             let _ = pair.master.resize(shared.size);
         }
         shared.master = Some(pair.master);
+        shared.shell = Some(child.id());
+        drop(shared);
         Ok(Self { child, pty, started: Instant::now(), ended: None })
     }
 
@@ -202,6 +237,9 @@ impl Shell {
             if self.ended.is_none() {
                 let early = self.started.elapsed() < EARLY;
                 self.ended = self.child.try_wait()?.map(|status| (end(status), early));
+                if self.ended.is_some() {
+                    flow.lock().shell = None;
+                }
             }
             // The tab closes at once, also when its page hangs.
             if self.ended == Some((End::Code(0), false)) {

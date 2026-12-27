@@ -54,6 +54,7 @@ pub(super) fn run(test: &str, exit: i32, case: fn(&tauri::AppHandle, &Webview)) 
             if let Some(hosts) = app.try_state::<Hosts>() {
                 hosts.stop();
             }
+            crate::console::stop(app);
         }
         tauri::RunEvent::Ready => {
             let start = app.state::<Projects>().chooser(app).unwrap();

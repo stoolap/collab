@@ -9,8 +9,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use collab::platform::paths::{Paths, session_name};
 use tauri::{AppHandle, Manager, Url, Webview};
 
-use crate::lifecycle::{self, DialogChoice, Lifecycle};
-use crate::{address, tabs, transport, unsaved};
+use crate::lifecycle::{self, DialogChoice, Ending, Lifecycle};
+use crate::{address, console, tabs, transport, unsaved};
 
 /// The label of a remote page starts with this.
 pub const ADDRESS: &str = "address";
@@ -340,7 +340,7 @@ impl Projects {
                 tabs::close(page);
             }
         } else if page.label().starts_with(CONSOLE) {
-            tabs::close(page);
+            console::close_tab(page);
         } else if page.label().starts_with(ADDRESS) {
             #[cfg(unix)]
             if crate::docker::close_tab(page) {
@@ -388,7 +388,10 @@ impl Projects {
             return;
         }
         let target = app.clone();
-        unsaved::guard(app, "quit", tabs::pages(app), move || target.exit(0));
+        unsaved::guard(app, "quit", tabs::pages(app), move || {
+            let app = target.clone();
+            console::guard(&target, Ending::Quit, move || app.exit(0));
+        });
     }
 
     pub fn begin_question(&self, key: &str) -> bool {

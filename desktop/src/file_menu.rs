@@ -8,9 +8,10 @@ use tauri::{AppHandle, Manager, Wry};
 use crate::address::saved::readable;
 use crate::recent::{self, MenuRow, Target};
 use crate::transport::{self, StartAction};
-use crate::{address, remote, switcher};
+use crate::{address, console, remote, switcher};
 
 const NEW_TAB: &str = "collab-menu-new-tab";
+const NEW_TERMINAL: &str = "collab-menu-new-terminal";
 const OPEN_FOLDER: &str = "collab-menu-open-folder";
 const OPEN_ADDRESS: &str = "collab-menu-open-address";
 const CONNECT_SSH: &str = "collab-menu-connect-ssh";
@@ -29,9 +30,12 @@ pub(crate) fn build(app: &AppHandle) -> tauri::Result<(Submenu<Wry>, MenuItem<Wr
     let item = |id, text, enabled, key: Option<&str>| MenuItem::with_id(app, id, text, enabled, key);
     let recent = SubmenuBuilder::new(app, "Open Recent").enabled(false).build()?;
     let stop = item(STOP, "Stop Project…", false, None)?;
-    let file = SubmenuBuilder::new(app, "File")
+    let mut file = SubmenuBuilder::new(app, "File").item(&item(NEW_TAB, "New Tab", true, Some("Cmd+N"))?);
+    if console::HERE {
+        file = file.item(&item(NEW_TERMINAL, "New Terminal", true, Some("Cmd+T"))?);
+    }
+    let file = file
         .items(&[
-            &item(NEW_TAB, "New Tab", true, Some("Cmd+N"))?,
             &item(OPEN_FOLDER, "Open Folder…", true, Some("Cmd+O"))?,
             &item(OPEN_ADDRESS, "Open Address…", true, None)?,
             &item(CONNECT_SSH, "Connect over SSH…", true, None)?,
@@ -86,6 +90,7 @@ fn row_id(target: &Target) -> String {
 pub(crate) fn selected(app: &AppHandle, id: &str) -> bool {
     match id {
         NEW_TAB => crate::show_projects(app),
+        NEW_TERMINAL if console::HERE => console::new_tab(app),
         OPEN_FOLDER => transport::open_start_action(app, StartAction::OpenProject),
         OPEN_ADDRESS => transport::open_start_action(app, StartAction::OpenAddress),
         CONNECT_SSH => transport::open_start_action(app, StartAction::ConnectSsh),

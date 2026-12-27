@@ -7,7 +7,7 @@ use gtk::glib::{Propagation, WeakRef};
 use gtk::prelude::*;
 use tauri::{Manager, Webview, Window};
 
-use super::{Held, Key, shortcut};
+use super::{Held, Key, at_terminal, shortcut};
 
 /// GTK gives a key to the window before the page in it. Tauri has no event for a key.
 pub(in crate::tabs) fn listen(window: &Window) -> tauri::Result<()> {
@@ -22,7 +22,7 @@ pub(in crate::tabs) fn listen(window: &Window) -> tauri::Result<()> {
             return end;
         }
         let repeated = !keys.borrow_mut().insert(event.hardware_keycode());
-        let Some(shortcut) = read(event) else {
+        let Some(shortcut) = read(event, at_terminal(&app)) else {
             give(&pages, window, event);
             return Propagation::Proceed;
         };
@@ -162,7 +162,7 @@ fn end_back(given: &RefCell<Given<Page>>, window: &gtk::ApplicationWindow, event
     Some(Propagation::Stop)
 }
 
-fn read(event: &EventKey) -> Option<super::Shortcut> {
+fn read(event: &EventKey, at_terminal: bool) -> Option<super::Shortcut> {
     let state = event.state();
     let held = Held {
         ctrl: state.contains(ModifierType::CONTROL_MASK),
@@ -174,10 +174,11 @@ fn read(event: &EventKey) -> Option<super::Shortcut> {
         (code @ 10..=18, _) => Key::Digit(usize::from(code) - 9),
         (_, key::Tab | key::ISO_Left_Tab) => Key::Tab,
         (_, key::n | key::N) => Key::N,
+        (_, key::t | key::T) => Key::T,
         (_, key::w | key::W) => Key::W,
         _ => return None,
     };
-    shortcut(key, &held)
+    shortcut(key, &held, at_terminal)
 }
 
 #[cfg(test)]

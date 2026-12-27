@@ -129,6 +129,7 @@ type NativeArgs = {
   console_resize: { id: number; rows: number; cols: number };
   console_title: { id: number; title: string };
   console_link: { url: string };
+  console_menu: { selection: boolean };
   console_close: undefined;
   // Tauri's window plugin.
   "plugin:window|set_theme": { value: Exclude<ThemeChoice, "system"> | null };

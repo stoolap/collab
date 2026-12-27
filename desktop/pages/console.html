@@ -10,6 +10,13 @@
 <script type="module" src="/console.js"></script>
 <body class="console">
 <div id="console-screen" class="console-screen"></div>
+<div id="console-find" class="console-find" role="search" hidden>
+  <input id="console-query" type="text" aria-label="Find" autocomplete="off" autocapitalize="off" spellcheck="false">
+  <output id="console-count"></output>
+  <button id="console-previous" class="console-icon" type="button" aria-label="Previous"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="m3.500 8.500 3.500-3.500 3.500 3.500"/></svg></button>
+  <button id="console-next" class="console-icon" type="button" aria-label="Next"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="m3.500 5.500 3.500 3.500 3.500-3.500"/></svg></button>
+  <button id="console-find-close" class="console-icon" type="button" aria-label="Close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="m3.500 3.500 7 7m0-7-7 7"/></svg></button>
+</div>
 <div id="console-ended" class="console-ended" role="status" hidden>
   <span id="console-reason"></span>
   <button id="console-restart" class="console-main" type="button">Restart</button>

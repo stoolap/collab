@@ -34,7 +34,8 @@ fn running(pgid: i32) -> impl Iterator<Item = i32> {
 #[cfg(target_os = "macos")]
 fn running(pgid: i32) -> impl Iterator<Item = i32> {
     // SAFETY: list_pids gives a buffer of that many writable bytes.
-    super::list_pids(|buffer, bytes| unsafe { libc::proc_listpgrppids(pgid, buffer, bytes) }).into_iter().filter(move |&pid| runs_in(pid, pgid))
+    let pids = super::list_pids(|buffer, bytes| unsafe { libc::proc_listpgrppids(pgid, buffer, bytes) });
+    pids.unwrap_or_default().into_iter().filter(move |&pid| runs_in(pid, pgid))
 }
 
 /// A group that can still have a missed process.

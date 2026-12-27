@@ -508,6 +508,19 @@ pub(crate) enum DialogChoice {
     StopAll,
     Force,
     Discard,
+    #[cfg(all(unix, feature = "trial-console"))]
+    CloseTerminal,
+    #[cfg(all(unix, feature = "trial-console"))]
+    Quit,
+    #[cfg(all(unix, feature = "trial-console", any(test, not(target_os = "linux"))))]
+    Restart,
+}
+
+/// What ends every terminal at once, after `console::guard` asked.
+pub(crate) enum Ending {
+    Quit,
+    #[cfg(any(test, not(target_os = "linux")))]
+    Update,
 }
 
 impl DialogChoice {
@@ -519,6 +532,12 @@ impl DialogChoice {
             Self::StopAll => "Stop projects",
             Self::Force => "Force stop",
             Self::Discard => "Discard changes",
+            #[cfg(all(unix, feature = "trial-console"))]
+            Self::CloseTerminal => "Close terminal",
+            #[cfg(all(unix, feature = "trial-console"))]
+            Self::Quit => "Quit",
+            #[cfg(all(unix, feature = "trial-console", any(test, not(target_os = "linux"))))]
+            Self::Restart => "Restart",
         }
     }
 
@@ -527,7 +546,7 @@ impl DialogChoice {
         match self {
             Self::Cancel => gtk::ResponseType::Cancel,
             Self::KeepRunning => gtk::ResponseType::Accept,
-            Self::Stop | Self::StopAll | Self::Force | Self::Discard => gtk::ResponseType::Reject,
+            _ => gtk::ResponseType::Reject,
         }
     }
 }
@@ -574,7 +593,7 @@ pub(crate) fn close_dialog(
     };
     let cancel = DialogChoice::Cancel.label().into();
     let buttons = match actions {
-        [choice @ (DialogChoice::Stop | DialogChoice::Discard)] => {
+        [choice] if *choice != DialogChoice::Force => {
             // With Cancel first, Enter presses it on Windows and nothing on macOS. The plugin reports Esc and
             // the close box as the second button, so its library `rfd` is asked: it tells them from a press.
             let buttons = rfd::MessageButtons::OkCancelCustom(cancel, choice.label().into());

@@ -6,7 +6,7 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_MENU, VK_SHIFT};
 use windows::core::Interface;
 
-use super::{Held, Shortcut, shortcut, windows_key};
+use super::{Held, Shortcut, at_terminal, shortcut, windows_key};
 
 /// Read the shortcuts while `page` has the keyboard. WebView2 releases the handler when the page closes.
 /// The browser takes the keys of its own process, so the window gets none, and Tauri has no event for one.
@@ -17,7 +17,7 @@ pub(in crate::tabs) fn listen(page: &Webview) -> tauri::Result<()> {
             let Some(args) = args else { return Ok(()) };
             // WebView2 waits for this handler: only read the key and return.
             // SAFETY: WebView2 calls the handler on the page's own thread, and `args` lives for the call.
-            if let Some((shortcut, repeated)) = unsafe { read(&args)? } {
+            if let Some((shortcut, repeated)) = unsafe { read(&args, at_terminal(&app))? } {
                 unsafe { args.SetHandled(true)? };
                 if !repeated {
                     shortcut.run(&app);
@@ -47,7 +47,7 @@ pub(in crate::tabs) fn turn_off_browser_keys(page: &Webview) -> tauri::Result<()
 }
 
 /// The shortcut, and whether its key was down before.
-unsafe fn read(args: &ICoreWebView2AcceleratorKeyPressedEventArgs) -> windows::core::Result<Option<(Shortcut, bool)>> {
+unsafe fn read(args: &ICoreWebView2AcceleratorKeyPressedEventArgs, at_terminal: bool) -> windows::core::Result<Option<(Shortcut, bool)>> {
     let (mut kind, mut key, mut status) = (COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, 0, COREWEBVIEW2_PHYSICAL_KEY_STATUS::default());
     unsafe {
         args.KeyEventKind(&raw mut kind)?;
@@ -60,5 +60,5 @@ unsafe fn read(args: &ICoreWebView2AcceleratorKeyPressedEventArgs) -> windows::c
     let Some(key) = windows_key(key) else { return Ok(None) };
     let down = |key: VIRTUAL_KEY| unsafe { GetKeyState(i32::from(key.0)) } < 0;
     let held = Held { ctrl: down(VK_CONTROL), alt: down(VK_MENU), shift: down(VK_SHIFT) };
-    Ok(shortcut(key, &held).map(|shortcut| (shortcut, status.WasKeyDown.as_bool())))
+    Ok(shortcut(key, &held, at_terminal).map(|shortcut| (shortcut, status.WasKeyDown.as_bool())))
 }

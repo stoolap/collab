@@ -1,14 +1,16 @@
 //! The terminal tab in the real window. `console/tests.rs` has the shell without a page.
 
+use collab::platform::package::Package;
 use gtk::gdk::ModifierType;
 use gtk::gdk::keys::constants as keys;
 use gtk::glib;
 use gtk::prelude::ObjectExt;
 
 use super::address_cases::{enter, opened, page, run, site};
-use super::tab_cases::{dark, key, on_main, project};
+use super::tab_cases::{CANCEL, KEEP, STOP, dark, on_main, popup, project, send_key, settled};
 use super::*;
-use crate::console;
+use crate::console::{self, CLOSE_TITLE, QUIT_TITLE, UPDATE_TITLE};
+use crate::update::{Action, Updates};
 
 /// What the terminal shows when it draws with elements. WebGL has no text to read.
 const TEXT: &str = "[...document.querySelectorAll('.xterm-rows > div')].map(row => row.textContent.trimEnd()).join('\\n').trimEnd()";
@@ -46,9 +48,9 @@ fn put(page: &Webview, text: &str) {
     .unwrap();
 }
 
+/// Both in one turn: a question that the key opens would take the release.
 fn press(app: &tauri::AppHandle, code: (gtk::gdk::keys::Key, u16), held: ModifierType) {
-    key(app, code, held, true);
-    key(app, code, held, false);
+    on_main(app, move |app| [true, false].into_iter().for_each(|down| send_key(app, &code, held, down)));
 }
 
 /// Type a line in the terminal in front.
@@ -109,7 +111,7 @@ fn call(page: &Webview, command: &str, args: &str) -> String {
     text
 }
 
-const COMMANDS: [(&str, &str); 7] = [
+const COMMANDS: [(&str, &str); 8] = [
     ("console_open", "{ rows: 24, cols: 80, output: CHANNEL, ended: CHANNEL }"),
     ("console_next", "{ id: ID }"),
     ("console_input", "new Uint8Array([120]), { headers: { 'collab-console': 'ID' } }"),
@@ -117,6 +119,7 @@ const COMMANDS: [(&str, &str); 7] = [
     ("console_title", "{ id: ID, title: 'taken' }"),
     ("console_link", "{ url: 'https://collab.example/' }"),
     ("console_close", "{}"),
+    ("console_menu", "{ selection: false }"),
 ];
 
 #[test]
@@ -354,6 +357,435 @@ fn a_restart_keeps_nothing_of_the_last_session() {
     });
 }
 
+const CTRL: ModifierType = ModifierType::CONTROL_MASK;
+
+fn ctrl_shift() -> ModifierType {
+    CTRL | ModifierType::SHIFT_MASK
+}
+
+/// Start a `sleep` in the terminal in front, or with `end` behind it. Return its process.
+#[track_caller]
+fn sleep(app: &tauri::AppHandle, page: &Webview, end: &str) -> u32 {
+    line(app, page, &format!("sh -c 'echo $$ > ~/job; exec sleep 600'{end}"));
+    let pid = written("job").parse().unwrap();
+    // The shell shows its prompt again after it put the job behind.
+    until(|| fs::read_to_string(format!("/proc/{pid}/comm")).is_ok_and(|name| name == "sleep\n"));
+    pid
+}
+
+fn is_open(app: &tauri::AppHandle, page: &Webview) -> bool {
+    tabs::page(app, page.label()).is_some()
+}
+
+#[test]
+fn a_terminal_asks_before_it_closes_only_while_something_can_run_in_it() {
+    run("lifecycle::tests::console_cases::a_terminal_asks_before_it_closes_only_while_something_can_run_in_it", 0, |app, _| {
+        let _search = child::find_search_path(|_, _| {}).unwrap();
+        let asked = |text: &str, answer| until(|| project_dialog_text(app, CLOSE_TITLE, Some(text.into()), answer));
+        let nothing_asks = || {
+            settled(app);
+            assert!(!project_dialog(app, CLOSE_TITLE, None));
+        };
+        let idle = open(app, "");
+        let pid = shell(app, &idle);
+        close_tab(&idle);
+        until(|| !is_open(app, &idle) && !process_is_alive(pid));
+        nothing_asks();
+
+        const RUNNING: &str = "A process is still running in this terminal. Closing the tab ends it.";
+        for end in ["", " &"] {
+            let page = open(app, "");
+            let job = sleep(app, &page, end);
+            // The row's button, the key and the page's own command ask the same question, and only once.
+            close_tab(&page);
+            close_tab(&page);
+            asked(RUNNING, CANCEL);
+            until(|| !project_dialog(app, CLOSE_TITLE, None));
+            press(app, (keys::W, 25), ctrl_shift());
+            asked(RUNNING, CANCEL);
+            until(|| !project_dialog(app, CLOSE_TITLE, None));
+            page.eval("window.__TAURI_INTERNALS__.invoke('console_close')").unwrap();
+            asked(RUNNING, CANCEL);
+            nothing_asks();
+            assert!(is_open(app, &page) && process_is_alive(job), "`sleep 600{end}` ended before the person agreed");
+            close_tab(&page);
+            asked(RUNNING, STOP);
+            until(|| !is_open(app, &page) && !process_is_alive(job));
+        }
+
+        // A program that gives its terminal away leaves no process group to read.
+        let page = open(app, "");
+        line(
+            app,
+            &page,
+            "exec python3 -c 'import fcntl, os, signal, termios, time; signal.signal(signal.SIGHUP, signal.SIG_IGN); fcntl.ioctl(0, termios.TIOCNOTTY); print(os.getpid(), file=open(\"job\", \"w\"), flush=True); time.sleep(600)'",
+        );
+        let job = written("job").parse().unwrap();
+        close_tab(&page);
+        const UNKNOWN: &str = "Collab cannot tell whether a process is running in this terminal. Closing the tab ends what runs in it.";
+        asked(UNKNOWN, CANCEL);
+        nothing_asks();
+        assert!(is_open(app, &page) && process_is_alive(job));
+        close_tab(&page);
+        asked(UNKNOWN, STOP);
+        until(|| !is_open(app, &page) && !process_is_alive(job));
+        app.exit(0);
+    });
+}
+
+const QUITTING: &str = "2 terminals have running processes. Quitting ends them.";
+const RESTARTING: &str = "2 terminals have running processes. Restarting ends them.";
+
+/// A `sleep` in front in one terminal and behind in another.
+#[track_caller]
+fn jobs(app: &tauri::AppHandle) -> [u32; 2] {
+    ["", " &"].map(|end| {
+        let page = open(app, "");
+        sleep(app, &page, end)
+    })
+}
+
+/// Give the app the lock of a package in the returned folder, as an installed app has.
+fn updates(app: &tauri::AppHandle) -> tempfile::TempDir {
+    let home = tempfile::tempdir().unwrap();
+    let package = Package::for_test(home.path());
+    let running = package.running().unwrap();
+    app.manage(Updates::new(Some((package, running)), app.config()));
+    home
+}
+
+#[test]
+fn a_quit_and_an_update_ask_once_for_all_terminals_and_a_hidden_window_keeps_them() {
+    run("lifecycle::tests::console_cases::a_quit_and_an_update_ask_once_for_all_terminals_and_a_hidden_window_keeps_them", 0, |app, start| {
+        page_shows(start, "ask-start", "!document.getElementById('project-empty').hidden");
+        let _search = child::find_search_path(|_, _| {}).unwrap();
+        let package = updates(app);
+        // A package that does not install.
+        let offer = || Updates::offer(app, || Err(tauri_plugin_updater::Error::UnsupportedOs));
+        offer();
+        let quit = || on_main(app, Projects::quit);
+        let install = || on_main(app, |app| Updates::act(app, Action::Install));
+        let asked = |title: &str, text: &str, answer| {
+            until(|| project_dialog_text(app, title, Some(text.into()), answer));
+            until(|| !project_dialog(app, title, None));
+        };
+        let first = open(app, "");
+        let front = sleep(app, &first, "");
+        install();
+        asked(UPDATE_TITLE, "1 terminal has a running process. Restarting ends it.", CANCEL);
+        quit();
+        asked(QUIT_TITLE, "1 terminal has a running process. Quitting ends it.", CANCEL);
+        let second = open(app, "");
+        let behind = sleep(app, &second, " &");
+        let idle = open(app, "");
+        shell(app, &idle);
+        let live = || {
+            assert!(process_is_alive(front) && process_is_alive(behind));
+            assert!([&first, &second, &idle].iter().all(|page| is_open(app, page)));
+            assert!(![UPDATE_TITLE, QUIT_TITLE, CLOSE_TITLE].iter().any(|title| project_dialog(app, title, None)));
+        };
+
+        quit();
+        quit();
+        asked(QUIT_TITLE, QUITTING, CANCEL);
+        close_window(app);
+        asked(QUIT_TITLE, QUITTING, CANCEL);
+        live();
+
+        // Also the person's yes ends no terminal before the restart, which a failed install does not reach.
+        let status = || serde_json::to_value(app.state::<Updates>().view()).unwrap()["status"].as_str().unwrap().to_owned();
+        for (answer, ended) in [(CANCEL, "ready"), (STOP, "failed")] {
+            install();
+            asked(UPDATE_TITLE, RESTARTING, answer);
+            until(|| status() == ended);
+            settled(app);
+            live();
+        }
+        offer();
+
+        // A window that hides for its projects asks nothing about its terminals.
+        let (kite, _) = project(app, "kite");
+        install();
+        settled(app);
+        live();
+        close_window(app);
+        until(|| project_dialog(app, CLOSE_WINDOW_TITLE, KEEP));
+        let hidden = |app: &tauri::AppHandle| !app.get_window(tabs::window::LABEL).unwrap().is_visible().unwrap();
+        until(|| on_main(app, hidden));
+        settled(app);
+        live();
+        on_main(app, crate::show_window);
+        until(|| !on_main(app, hidden));
+        app.state::<Projects>().release(&kite);
+
+        quit();
+        until(|| project_dialog_text(app, QUIT_TITLE, Some(QUITTING.into()), STOP));
+        until(|| !process_is_alive(front) && !process_is_alive(behind));
+        drop(package);
+    });
+}
+
+#[test]
+fn a_window_close_that_quits_ends_the_jobs_after_a_yes() {
+    run("lifecycle::tests::console_cases::a_window_close_that_quits_ends_the_jobs_after_a_yes", 0, |app, _| {
+        let _search = child::find_search_path(|_, _| {}).unwrap();
+        let [front, behind] = jobs(app);
+        close_window(app);
+        until(|| project_dialog_text(app, QUIT_TITLE, Some(QUITTING.into()), STOP));
+        until(|| !process_is_alive(front) && !process_is_alive(behind));
+    });
+}
+
+#[test]
+fn an_update_ends_the_jobs_after_a_yes_and_only_when_it_is_installed() {
+    run("lifecycle::tests::console_cases::an_update_ends_the_jobs_after_a_yes_and_only_when_it_is_installed", 0, |app, _| {
+        let _search = child::find_search_path(|_, _| {}).unwrap();
+        let _package = updates(app);
+        let [front, behind] = jobs(app);
+        let (send, installed) = channel();
+        Updates::offer(app, move || {
+            send.send(process_is_alive(front) && process_is_alive(behind)).unwrap();
+            Ok(())
+        });
+        on_main(app, |app| Updates::act(app, Action::Install));
+        until(|| project_dialog(app, UPDATE_TITLE, None));
+        assert!(installed.try_recv().is_err(), "the update was installed before the person agreed");
+        until(|| project_dialog_text(app, UPDATE_TITLE, Some(RESTARTING.into()), STOP));
+        assert!(installed.recv_timeout(LIMIT).unwrap(), "a job ended before the update was installed");
+        until(|| !process_is_alive(front) && !process_is_alive(behind));
+    });
+}
+
+#[test]
+fn the_shell_gets_the_keys_that_the_app_has_in_other_tabs() {
+    run("lifecycle::tests::console_cases::the_shell_gets_the_keys_that_the_app_has_in_other_tabs", 0, |app, start| {
+        page_shows(start, "keys-start", "!document.getElementById('project-empty').hidden");
+        let _search = child::find_search_path(|_, _| {}).unwrap();
+        let front = || tabs::front(app).unwrap().label().to_owned();
+        let count = || tabs::order(app).len();
+        let (kite, _) = project(app, "kite");
+        // From a project's tab, and in its folder.
+        press(app, (keys::T, 28), ctrl_shift());
+        until(|| front().starts_with("console"));
+        let page = tabs::front(app).unwrap();
+        line(app, &page, "pwd -P > ~/place");
+        assert!(written("place").ends_with("/work/kite"));
+
+        line(app, &page, "echo > ~/reads; IFS= read -rsn2 typed; printf %s \"$typed\" | od -An -tx1 > ~/typed");
+        written("reads");
+        thread::sleep(Duration::from_millis(200));
+        press(app, (keys::w, 25), CTRL);
+        press(app, (keys::n, 57), CTRL);
+        assert_eq!(written("typed").trim(), "17 0e");
+        settled(app);
+        assert!(page.is_front() && count() == 3, "a key of the shell changed the tabs");
+
+        press(app, (keys::Tab, 23), CTRL);
+        until(|| start.is_front());
+        press(app, (keys::_3, 12), CTRL);
+        until(|| page.is_front());
+        press(app, (keys::N, 57), ctrl_shift());
+        until(|| start.is_front());
+        // The same keys in the Projects tab, and Ctrl+W as before.
+        press(app, (keys::T, 28), ctrl_shift());
+        until(|| count() == 4 && front().starts_with("console") && !page.is_front());
+        let other = tabs::front(app).unwrap();
+        shell(app, &other);
+        press(app, (keys::W, 25), ctrl_shift());
+        until(|| count() == 3 && !is_open(app, &other));
+        tabs::raise(start);
+        until(|| start.is_front());
+        press(app, (keys::w, 25), CTRL);
+        until(|| count() == 2);
+        tabs::raise(&kite);
+        until(|| kite.is_front());
+        press(app, (keys::N, 57), ctrl_shift());
+        until(|| count() == 3 && front().starts_with("project-") && !kite.is_front());
+        press(app, (keys::W, 25), ctrl_shift());
+        until(|| count() == 2);
+        app.state::<Projects>().release(&kite);
+        app.exit(0);
+    });
+}
+
+/// The tinted text of each row. The part with the colours of the current hit is in brackets.
+const TINTS: &str = "(() => { const probe = document.createElement('i');
+    probe.style.cssText = 'color: var(--console-hit-now-text); background: var(--console-hit-now)';
+    document.body.append(probe);
+    const colors = part => { const { color, backgroundColor } = getComputedStyle(part); return color + backgroundColor; }, now = colors(probe);
+    probe.remove();
+    return [...document.querySelectorAll('.xterm-rows > div')]
+      .map(row => [...row.querySelectorAll('span[style*=background]')].map(cell => colors(cell) === now ? '[' + cell.textContent + ']' : cell.textContent).join('').replaceAll('][', ''))
+      .filter(Boolean).join(' '); })()";
+
+#[test]
+fn find_tints_every_hit_and_gives_the_keys_back_to_the_shell() {
+    run("lifecycle::tests::console_cases::find_tints_every_hit_and_gives_the_keys_back_to_the_shell", 0, |app, _| {
+        let _search = child::find_search_path(|_, _| {}).unwrap();
+        let page = open(app, "");
+        page_shows(&page, "find-webgl", "document.querySelector('.xterm-screen canvas')");
+        without_webgl(&page);
+        line(app, &page, "clear; printf 'a %s\\n' wi''nd WI''ND wi''nd");
+        page_shows(&page, "find-text", &format!("({TEXT}) === 'a wind\\na WIND\\na wind\\ntrial$'"));
+        let shows = |step: &str, count: &str, tints: &str| {
+            let find = "!document.getElementById('console-find').hidden && document.activeElement?.id === 'console-query'";
+            page_shows(&page, step, &format!("{find} && document.getElementById('console-count').textContent === '{count}' && {TINTS} === '{tints}'"));
+        };
+        let query = |text: &str| {
+            page.eval(format!(
+                "{{ const field = document.getElementById('console-query'); field.value = '{text}'; field.dispatchEvent(new Event('input')); }}"
+            ))
+            .unwrap();
+        };
+        press(app, (keys::F, 41), ctrl_shift());
+        shows("find-open", "", "");
+        query("wi");
+        shows("find-typed", "3 of 3", "wi WI [wi]");
+        query("wind");
+        shows("find-last", "3 of 3", "wind WIND [wind]");
+        press(app, (keys::Return, 36), ModifierType::empty());
+        shows("find-next", "1 of 3", "[wind] WIND wind");
+        press(app, (keys::Return, 36), ModifierType::empty());
+        shows("find-second", "2 of 3", "wind [WIND] wind");
+        press(app, (keys::Return, 36), ModifierType::SHIFT_MASK);
+        shows("find-previous", "1 of 3", "[wind] WIND wind");
+        page.eval("document.getElementById('console-next').click()").unwrap();
+        shows("find-button", "2 of 3", "wind [WIND] wind");
+        query("no such text");
+        shows("find-none", "No results", "");
+        // What is typed and pasted here is not for the shell.
+        press(app, (keys::a, 38), CTRL);
+        on_main(app, |_| clipboard().set_text("wind"));
+        press(app, (keys::v, 55), CTRL);
+        shows("find-pasted", "3 of 3", "wind WIND [wind]");
+        press(app, (keys::Escape, 9), ModifierType::empty());
+        // The current hit stays as the selection.
+        page_shows(
+            &page,
+            "find-closed",
+            &format!(
+                "document.getElementById('console-find').hidden && document.activeElement?.classList.contains('xterm-helper-textarea') && {TINTS} === 'wind'"
+            ),
+        );
+        line(app, &page, "echo in the shell > ~/said");
+        assert_eq!(written("said"), "in the shell");
+
+        // A hit can go over the end of its row.
+        line(app, &page, "clear; printf \"%$((COLUMNS - 2))s%s\\n\" '' wi''nd; read; echo; echo wi''nd; read");
+        press(app, (keys::F, 41), ctrl_shift());
+        shows("find-wrapped", "1 of 1", "[wi] [nd]");
+        // The count follows new output, and the clear of the menu.
+        page.eval("dispatchEvent(new Event('focus')); document.querySelector('.xterm-helper-textarea').focus()").unwrap();
+        press(app, (keys::Return, 36), ModifierType::empty());
+        page_shows(
+            &page,
+            "find-more",
+            &format!("document.getElementById('console-count').textContent.endsWith('2') && {TINTS}.replaceAll(/[[\\]]/g, '') === 'wi nd wind'"),
+        );
+        press(app, (keys::F, 41), ctrl_shift());
+        page.eval("dispatchEvent(new CustomEvent('collab-console', { detail: 'clear' }))").unwrap();
+        shows("find-cleared", "No results", "");
+        press(app, (keys::Escape, 9), ModifierType::empty());
+        close_tab(&page);
+        until(|| !is_open(app, &page));
+        app.exit(0);
+    });
+}
+
+/// The page reads the system from the browser, so its keys on macOS can be tried here. The menu bar has `⌘T`, `⌘N` and `⌘W`.
+#[test]
+fn on_macos_find_and_clear_have_the_command_key_and_the_shell_every_ctrl_key() {
+    run("lifecycle::tests::console_cases::on_macos_find_and_clear_have_the_command_key_and_the_shell_every_ctrl_key", 0, |app, _| {
+        use webkit2gtk::{UserContentInjectedFrames, UserContentManagerExt, UserScript, UserScriptInjectionTime, WebViewExt};
+        let _search = child::find_search_path(|_, _| {}).unwrap();
+        let page = open(app, "");
+        page_shows(&page, "mac-webgl", "document.querySelector('.xterm-screen canvas')");
+        page.with_webview(|view| {
+            let script = "Object.defineProperty(navigator, 'platform', { value: 'MacIntel' })";
+            let script = UserScript::new(script, UserContentInjectedFrames::TopFrame, UserScriptInjectionTime::Start, &[], &[]);
+            view.inner().user_content_manager().unwrap().add_script(&script);
+        })
+        .unwrap();
+        without_webgl(&page);
+        assert!(page_has(&page, "navigator.platform === 'MacIntel'"));
+        let command = |key: &str| {
+            page.eval(format!(
+                "document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {{ key: '{key}', metaKey: true, bubbles: true, cancelable: true }}))"
+            ))
+            .unwrap();
+        };
+        line(app, &page, "echo wi''nd; echo > ~/reads; IFS= read -rsn3 typed; printf %s \"$typed\" | od -An -tx1 > ~/typed");
+        written("reads");
+        thread::sleep(Duration::from_millis(200));
+        for code in [(keys::f, 41), (keys::k, 45), (keys::t, 28)] {
+            press(app, code, CTRL);
+        }
+        assert_eq!(written("typed").trim(), "06 0b 14");
+        assert!(page_has(&page, "document.getElementById('console-find').hidden"));
+        command("f");
+        page_shows(&page, "mac-find", "document.activeElement?.id === 'console-query'");
+        press(app, (keys::Escape, 9), ModifierType::empty());
+        page_shows(&page, "mac-found", "document.getElementById('console-find').hidden && document.activeElement?.classList.contains('xterm-helper-textarea')");
+        command("k");
+        page_shows(&page, "mac-cleared", &format!("({TEXT}) === 'trial$'"));
+        close_tab(&page);
+        until(|| !is_open(app, &page));
+        app.exit(0);
+    });
+}
+
+#[test]
+fn a_right_click_has_the_terminals_own_menu() {
+    run("lifecycle::tests::console_cases::a_right_click_has_the_terminals_own_menu", 0, |app, _| {
+        let _search = child::find_search_path(|_, _| {}).unwrap();
+        let page = open(app, "");
+        page_shows(&page, "menu-webgl", "document.querySelector('.xterm-screen canvas')");
+        without_webgl(&page);
+        let click = || {
+            page.eval("document.querySelector('.xterm-screen').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 60, clientY: 60 }))")
+                .unwrap();
+        };
+        let choose = |copy: &str, row: &str| {
+            click();
+            let mut rows = Vec::new();
+            until(|| {
+                rows = popup(None);
+                !rows.is_empty()
+            });
+            assert_eq!(rows, [copy, "Paste", "Select All", "", "Clear", "Find…", "", "!Settings…"]);
+            popup(Some(row));
+            until(|| popup(None).is_empty());
+        };
+        line(app, &page, "seq 100; echo ki''te");
+        page_shows(&page, "menu-text", &format!("({TEXT}).endsWith('\\nkite\\ntrial$')"));
+        choose("!Copy", "Select All");
+        page_shows(&page, "menu-selected", "document.querySelector('.xterm-selection')?.childElementCount");
+        choose("Copy", "Copy");
+        until(|| on_main(app, |_| clipboard().wait_for_text().is_some_and(|text| text.contains("\n1\n2\n") && text.contains("\nkite\ntrial$"))));
+        choose("Copy", "Clear");
+        page_shows(&page, "menu-cleared", &format!("({TEXT}) === 'trial$' && !document.querySelector('[data-scrolls]')"));
+        on_main(app, |_| clipboard().set_text("echo pasted > ~/said"));
+        choose("!Copy", "Paste");
+        page_shows(&page, "menu-pasted", &format!("({TEXT}) === 'trial$ echo pasted > ~/said'"));
+        line(app, &page, "");
+        assert_eq!(written("said"), "pasted");
+        choose("!Copy", "Find…");
+        page_shows(&page, "menu-find", "document.activeElement?.id === 'console-query'");
+        press(app, (keys::Escape, 9), ModifierType::empty());
+
+        // A program that takes the mouse gets the click itself.
+        line(app, &page, "printf '\\033[?1000h'; echo > ~/said");
+        written("said");
+        click();
+        settled(app);
+        thread::sleep(Duration::from_millis(200));
+        assert!(popup(None).is_empty());
+        close_tab(&page);
+        until(|| !is_open(app, &page));
+        app.exit(0);
+    });
+}
+
 fn clipboard() -> gtk::Clipboard {
     gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD)
 }
@@ -386,7 +818,8 @@ fn a_terminal_copies_its_selection_and_pastes_without_running_an_escape() {
         assert_eq!(on_main(app, |_| clipboard().wait_for_text()).unwrap(), "selected");
 
         // The end of a bracketed paste in the text does not end it.
-        line(app, &page, "printf '\\033[?2004h'; cat -v > pasted");
+        line(app, &page, "printf '\\033[?2004hbrack''eted\\n'; cat -v > pasted");
+        page_shows(&page, "bracketed", &format!("({TEXT}).endsWith('\\nbracketed')"));
         until(|| home().join("pasted").exists());
         on_main(app, |_| clipboard().set_text("a\u{1b}[201~b"));
         press(app, (keys::V, 55), held);
@@ -394,6 +827,8 @@ fn a_terminal_copies_its_selection_and_pastes_without_running_an_escape() {
         press(app, (keys::Return, 36), ModifierType::empty());
         press(app, (keys::d, 40), ModifierType::CONTROL_MASK);
         assert_eq!(written("pasted"), "^[[200~a[201~b^[[201~");
+        // Until `cat` ended, the close asks.
+        page_shows(&page, "pasted-end", &format!("({TEXT}).endsWith('\\ntrial$')"));
         close_tab(&page);
         until(|| tabs::page(app, page.label()).is_none());
         app.exit(0);
@@ -475,10 +910,10 @@ fn a_terminal_has_the_colours_of_the_app() {
             ),
         )
         .unwrap();
-        // Earlier output is above the screen.
+        // Earlier output is above the screen, and a process runs behind.
         let page = open(
             app,
-            "seq 60; printf '\\033[H\\033[J'\nshow() { cat ~/$1; echo shown > ~/shown; }\ngit() { show status; }\nls() { show files; }\ncargo() { show tests; }",
+            "sleep 600 & seq 60; printf '\\033[H\\033[J'\nshow() { cat ~/$1; echo shown > ~/shown; }\ngit() { show status; }\nls() { show files; }\ncargo() { show tests; }",
         );
         // The colours come from the app's theme, and each is one that the terminal can read.
         page_shows(&page, "webgl-draws", "document.querySelector('.xterm-screen canvas')");
@@ -493,6 +928,36 @@ fn a_terminal_has_the_colours_of_the_app() {
         page_shows(&page, "scene-colours", background);
         page_shows(&page, "scene-scrolls", "getComputedStyle(document.querySelector('.xterm-scrollable-element > .scrollbar.vertical')).opacity === '1'");
         screenshot(&page, "terminal", "true");
+
+        press(app, (keys::F, 41), ctrl_shift());
+        page_shows(&page, "scene-find", "document.activeElement?.id === 'console-query'");
+        page.eval("{ const field = document.getElementById('console-query'); field.value = 'test'; field.dispatchEvent(new Event('input')); }").unwrap();
+        press(app, (keys::Return, 36), ModifierType::empty());
+        press(app, (keys::Return, 36), ModifierType::empty());
+        screenshot(&page, "terminal-find", "document.getElementById('console-count').textContent === '2 of 7'");
+        press(app, (keys::Escape, 9), ModifierType::empty());
+
+        // The system draws these. The display of a test has no window manager to put them over the window.
+        if let Some(folder) = std::env::var_os("COLLAB_DESKTOP_SHOTS") {
+            close_tab(&page);
+            until(|| project_dialog(app, CLOSE_TITLE, None));
+            on_main(app, |_| {
+                let dialog = gtk::Window::list_toplevels().into_iter().find_map(|window| window.downcast::<gtk::MessageDialog>().ok()).unwrap();
+                dialog.move_(150, 150);
+                dialog.window().unwrap().raise();
+                let pointer = dialog.display().default_seat().unwrap().pointer().unwrap();
+                pointer.warp(&dialog.display().default_screen(), 420, 250);
+            });
+            screenshot_pixels(folder.clone(), "terminal-close");
+            until(|| project_dialog(app, CLOSE_TITLE, CANCEL));
+            until(|| !project_dialog(app, CLOSE_TITLE, None));
+            page.eval("window.__TAURI_INTERNALS__.invoke('console_menu', { selection: true })").unwrap();
+            until(|| !popup(None).is_empty());
+            screenshot_pixels(folder, "terminal-menu");
+            popup(Some("Select All"));
+            until(|| popup(None).is_empty());
+        }
+
         line(app, &page, "exit 1");
         page_shows(&page, "scene-ended", &format!("({ENDED}) === 'The shell ended with exit code 1.'"));
         screenshot(&page, "terminal-ended", "true");

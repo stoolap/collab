@@ -8,9 +8,9 @@ use super::address_cases::{addresses, enter, opened, page, run, site};
 use super::start_button_cases::point;
 use super::*;
 
-const CANCEL: Option<gtk::ResponseType> = Some(gtk::ResponseType::Cancel);
-const KEEP: Option<gtk::ResponseType> = Some(gtk::ResponseType::Accept);
-const STOP: Option<gtk::ResponseType> = Some(gtk::ResponseType::Reject);
+pub(super) const CANCEL: Option<gtk::ResponseType> = Some(gtk::ResponseType::Cancel);
+pub(super) const KEEP: Option<gtk::ResponseType> = Some(gtk::ResponseType::Accept);
+pub(super) const STOP: Option<gtk::ResponseType> = Some(gtk::ResponseType::Reject);
 
 /// Run `act` on the main thread and wait for its answer.
 pub(super) fn on_main<T: Send + 'static>(app: &tauri::AppHandle, act: impl FnOnce(&tauri::AppHandle) -> T + Send + 'static) -> T {
@@ -783,7 +783,10 @@ fn the_row_shows_the_state_of_each_project_and_seven_tabs_fit() {
         });
         let names: Vec<_> = rows.iter().map(|row| row.split(" — ").next().unwrap()).collect();
         let longer: Vec<_> = (4..=7).map(|i| format!("a-longer-project-name-{i}")).collect();
-        let expected: Vec<_> = longer.iter().map(String::as_str).chain(["website", "", "Projects…", "Open Project…", "Connect over SSH…"]).collect();
+        let mut expected: Vec<_> = longer.iter().map(String::as_str).chain(["website", "", "Projects…", "Open Project…", "Connect over SSH…"]).collect();
+        if crate::console::HERE {
+            expected.extend(["", "New Terminal (Ctrl+Shift+T)"]);
+        }
         assert_eq!(names, expected, "a project without a tab is not last");
         if let Some(directory) = std::env::var_os("COLLAB_DESKTOP_SHOTS") {
             screenshot_pixels(directory, "tabs-menu");
@@ -797,8 +800,9 @@ fn the_row_shows_the_state_of_each_project_and_seven_tabs_fit() {
     });
 }
 
-/// The rows of the open menu. Choose the one named `pick`. The menu holds the main thread's turn, so this does not wait for one.
-fn popup(pick: Option<&str>) -> Vec<String> {
+/// The rows of the open menu, with `!` before one that is off. Choose the one named `pick`.
+/// The menu holds the main thread's turn, so this does not wait for one.
+pub(super) fn popup(pick: Option<&str>) -> Vec<String> {
     use gtk::prelude::*;
     let (send, seen) = channel();
     let pick = pick.map(str::to_owned);
@@ -810,7 +814,10 @@ fn popup(pick: Option<&str>) -> Vec<String> {
             .filter_map(|window| window.downcast::<gtk::Window>().ok()?.child()?.downcast::<gtk::Menu>().ok())
             .next();
         let items: Vec<_> = menu.iter().flat_map(ContainerExt::children).filter_map(|item| item.downcast::<gtk::MenuItem>().ok()).collect();
-        let name = |item: &gtk::MenuItem| item.label().map(|name| name.replace('_', "")).unwrap_or_default();
+        let name = |item: &gtk::MenuItem| {
+            let name = item.label().map(|name| name.replace('_', "")).unwrap_or_default();
+            if item.is_sensitive() { name } else { format!("!{name}") }
+        };
         send.send(items.iter().map(name).collect()).unwrap();
         if let (Some(menu), Some(item)) = (menu, items.iter().find(|item| pick.as_ref() == Some(&name(item)))) {
             menu.activate_item(item, true);
@@ -825,7 +832,7 @@ pub(super) fn key(app: &tauri::AppHandle, code: (gtk::gdk::keys::Key, u16), held
 }
 
 /// `key` on the main thread.
-fn send_key(app: &tauri::AppHandle, code: &(gtk::gdk::keys::Key, u16), held: gtk::gdk::ModifierType, down: bool) {
+pub(super) fn send_key(app: &tauri::AppHandle, code: &(gtk::gdk::keys::Key, u16), held: gtk::gdk::ModifierType, down: bool) {
     send_key_at(app, key_time(), code, held, down);
 }
 
@@ -983,7 +990,7 @@ fn a_drag_moves_a_tab_along_the_row_and_the_shortcuts_follow() {
 }
 
 /// Every turn that was asked for before has run, and each turn that one of them asked for: Ctrl+N opens the list in a second one.
-fn settled(app: &tauri::AppHandle) {
+pub(super) fn settled(app: &tauri::AppHandle) {
     let (send, ran) = channel();
     tabs::later(app, move |app| tabs::later(app, move |_| send.send(()).unwrap()));
     ran.recv_timeout(LIMIT).unwrap();
@@ -1196,7 +1203,7 @@ fn ctrl_n_opens_one_list_and_no_page_gets_the_key() {
             }
             press(ModifierType::empty());
             page_shows(page, "new-typed", "window.keys.join() === 'n' && window.draft.value === 'n'");
-            for held in [CTRL | ModifierType::SHIFT_MASK, CTRL | ModifierType::MOD1_MASK, CTRL | ModifierType::MOD5_MASK] {
+            for held in [ModifierType::SHIFT_MASK, CTRL | ModifierType::MOD1_MASK, CTRL | ModifierType::MOD5_MASK] {
                 press(held);
             }
             page_shows(page, "new-others", "window.keys.length === 4");

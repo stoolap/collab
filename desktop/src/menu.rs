@@ -2,6 +2,7 @@
 
 use std::sync::{Mutex, PoisonError};
 
+use objc2::runtime::Sel;
 use objc2::{MainThreadMarker, sel};
 use objc2_app_kit::NSApplication;
 use tauri::menu::{AboutMetadata, HELP_SUBMENU_ID, MenuBuilder, MenuItem, Submenu, SubmenuBuilder, WINDOW_SUBMENU_ID};
@@ -11,7 +12,7 @@ use crate::lifecycle::{DialogChoice, STOP_DETAIL, close_dialog};
 use crate::projects::Projects;
 use crate::recent::{Active, Status};
 use crate::tabs::keys::Shortcut;
-use crate::{file_menu, switcher, tabs, transport};
+use crate::{console, file_menu, switcher, tabs, transport};
 
 const PROJECTS: &str = "collab-menu-projects";
 const PREVIOUS: &str = "collab-menu-previous-project";
@@ -133,6 +134,9 @@ impl Edit {
         let native = NSApplication::sharedApplication(main);
         let has_panel = native.modalWindow().is_some() || native.keyWindow().is_some_and(|key| key.attachedSheet().is_some());
         if !has_panel && let Some(page) = front(app) {
+            if matches!(self, Self::SelectAll) && console::select_all(&page) {
+                return;
+            }
             let command = match self {
                 Self::Undo => "undo",
                 Self::Redo => "redo",
@@ -140,15 +144,25 @@ impl Edit {
             };
             let _ = page.eval(format!("({})({command:?})", include_str!("../pages/edit-menu.js")));
         } else {
-            let action = match self {
+            send(match self {
                 Self::Undo => sel!(undo:),
                 Self::Redo => sel!(redo:),
                 Self::SelectAll => sel!(selectAll:),
-            };
-            // SAFETY: These are the predefined Edit menu selectors. AppKit finds their target in the active responder chain.
-            unsafe { native.sendAction_to_from(action, None, None) };
+            });
         }
     }
+}
+
+/// `Copy` or `Paste`, as the rows of the Edit menu do it.
+pub(crate) fn use_clipboard(copy: bool) {
+    send(if copy { sel!(copy:) } else { sel!(paste:) });
+}
+
+/// `action` is the selector of a predefined row of the Edit menu.
+fn send(action: Sel) {
+    let Some(main) = MainThreadMarker::new() else { return };
+    // SAFETY: These are the predefined Edit menu selectors. AppKit finds their target in the active responder chain.
+    unsafe { NSApplication::sharedApplication(main).sendAction_to_from(action, None, None) };
 }
 
 /// The running project whose tab the person sees.

@@ -14,19 +14,33 @@ use collab::platform::paths;
 use collab::text::plain;
 use portable_pty::{CommandBuilder, PtySize};
 use tauri::ipc::{Channel, InvokeBody, Request};
+use tauri::menu::{Menu, MenuBuilder, MenuItem};
 use tauri::webview::{NewWindowResponse, PageLoadEvent, WebviewBuilder};
-use tauri::{AppHandle, Manager, Url, Webview, WebviewUrl};
+use tauri::{AppHandle, Manager, Url, Webview, WebviewUrl, Wry};
 
+use crate::lifecycle::{DialogChoice, Ending, close_dialog};
 use crate::projects::{CONSOLE, Projects, shown_name};
 use crate::transport::{self, CONSOLE_PAGE};
-use crate::{files, lifecycle, tabs};
+use crate::{files, lifecycle, switcher, tabs};
 
 mod session;
-use session::{CLOSED, End, Flow};
+use session::{CLOSED, End, Flow, Work};
 #[cfg(test)]
 mod tests;
 
+/// Whether the menus and the keys offer a terminal. off.rs says no.
+pub(crate) const HERE: bool = true;
 const TITLE_CHARS: usize = 80;
+
+pub(crate) const CLOSE_TITLE: &str = "Close this terminal?";
+const RUNNING: &str = "A process is still running in this terminal. Closing the tab ends it.";
+const UNKNOWN: &str = "Collab cannot tell whether a process is running in this terminal. Closing the tab ends what runs in it.";
+pub(crate) const QUIT_TITLE: &str = "Quit Collab?";
+#[cfg(any(test, not(target_os = "linux")))]
+pub(crate) const UPDATE_TITLE: &str = "Restart to update?";
+
+/// A row of the menu that a right click opens: this, what it does and the page's label.
+const MENU: &str = "console-menu:";
 
 /// What the app got from its own start, or from the terminal it was started in, and the shell does not.
 /// A `*` stands for the rest of a name. The person's own settings, as `COLLAB_HOME`, pass.
@@ -147,6 +161,11 @@ impl Consoles {
         self.state().pages.remove(label);
     }
 
+    fn work(&self, label: &str) -> Work {
+        let flow = self.state().pages.get(label).and_then(|page| page.session.as_ref()).map(|session| session.flow.clone());
+        flow.map_or(Work::Idle, |flow| flow.work())
+    }
+
     /// End every session, and wait for all of them together.
     fn stop(&self) {
         let labels: Vec<_> = self.state().pages.keys().cloned().collect();
@@ -170,11 +189,76 @@ pub(crate) fn stop(app: &AppHandle) {
     app.state::<Consoles>().stop();
 }
 
+/// The person closes the tab of `page`. A terminal in which something runs, or can run, asks first.
+pub(crate) fn close_tab(page: &Webview) {
+    let app = page.app_handle();
+    let message = match app.state::<Consoles>().work(page.label()) {
+        Work::Idle => return tabs::close(page),
+        Work::Running => RUNNING,
+        Work::Unknown => UNKNOWN,
+    };
+    if !app.state::<Projects>().begin_question(page.label()) {
+        return;
+    }
+    tabs::raise(page);
+    let target = page.clone();
+    close_dialog(page, CLOSE_TITLE, message, &[DialogChoice::CloseTerminal], move |choice| {
+        target.state::<Projects>().finish_question(target.label());
+        if choice == DialogChoice::CloseTerminal {
+            tabs::close(&target);
+        }
+    });
+}
+
+/// Run `end`, which ends every terminal, on the app thread. One question comes first when something runs, or can run, in some of them.
+pub(crate) fn guard(app: &AppHandle, ending: Ending, end: impl FnOnce() + Send + 'static) {
+    let consoles = app.state::<Consoles>();
+    let busy: Vec<_> = tabs::order(app).into_iter().filter(|label| consoles.work(label) != Work::Idle).collect();
+    let Some(page) = busy.first().and_then(|label| tabs::page(app, label)) else { return end() };
+    let (key, title, action, doing): (_, _, &'static [DialogChoice], _) = match ending {
+        Ending::Quit => ("quit", QUIT_TITLE, &[DialogChoice::Quit], "Quitting"),
+        #[cfg(any(test, not(target_os = "linux")))]
+        Ending::Update => ("update", UPDATE_TITLE, &[DialogChoice::Restart], "Restarting"),
+    };
+    if !app.state::<Projects>().begin_question(key) {
+        return;
+    }
+    tabs::raise(&page);
+    let app = app.clone();
+    close_dialog(&page, title, &all_end(busy.len(), doing), action, move |choice| {
+        app.state::<Projects>().finish_question(key);
+        if action.contains(&choice) {
+            end();
+        }
+    });
+}
+
+fn all_end(terminals: usize, doing: &str) -> String {
+    match terminals {
+        1 => format!("1 terminal has a running process. {doing} ends it."),
+        _ => format!("{terminals} terminals have running processes. {doing} ends them."),
+    }
+}
+
+/// `New Terminal`, from a menu or its key.
+pub(crate) fn new_tab(app: &AppHandle) {
+    tabs::later(app, |app| {
+        if let Err(error) = open(app) {
+            eprintln!("Could not open a Collab terminal: {error}");
+        }
+    });
+}
+
 /// Open a terminal tab in front. Call it as `tabs::add` says.
 pub(crate) fn open(app: &AppHandle) -> tauri::Result<Webview> {
     let projects = app.state::<Projects>();
     if projects.quitting() {
         return Err(io::Error::other("Collab is quitting").into());
+    }
+    // The restart after an installation would end it without a question.
+    #[cfg(any(test, not(target_os = "linux")))]
+    if app.try_state::<crate::update::Updates>().is_some_and(|updates| updates.blocks_projects()) {
+        return Err(io::Error::other("Collab is updating. Try again when installation finishes.").into());
     }
     let front = tabs::front(app).and_then(|front| projects.claimed().into_iter().find(|(_, label)| label == front.label()));
     let dir = front.map(|(root, _)| root).filter(|root| root.is_dir()).unwrap_or_else(home);
@@ -301,6 +385,70 @@ pub(crate) fn console_title(window: Webview, id: u64, title: &str) -> Result<(),
     }
     tabs::retitle(&window, &title);
     Ok(())
+}
+
+/// The person clicks with the right button. The menu opens at the pointer.
+#[tauri::command]
+pub(crate) fn console_menu(window: Webview, selection: bool) -> Result<(), &'static str> {
+    authorize(&window)?;
+    // The menu holds its turn until it closes, so it is not inside the page's own command.
+    tabs::later(&window.app_handle().clone(), move |_| {
+        if let Err(error) = switcher::show(&window, None, |app| menu(app, window.label(), selection)) {
+            eprintln!("Could not show the menu of a Collab terminal: {error}");
+        }
+    });
+    Ok(())
+}
+
+fn menu(app: &AppHandle, label: &str, selection: bool) -> tauri::Result<Menu<Wry>> {
+    let item = |action: &str, text, enabled| MenuItem::with_id(app, format!("{MENU}{action}:{label}"), text, enabled, None::<&str>);
+    MenuBuilder::new(app)
+        .items(&[&item("copy", "Copy", selection)?, &item("paste", "Paste", true)?, &item("select-all", "Select All", true)?])
+        .separator()
+        .items(&[&item("clear", "Clear", true)?, &item("find", "Find…", true)?])
+        .separator()
+        // The settings come with a later part.
+        .item(&item("settings", "Settings…", false)?)
+        .build()
+}
+
+/// Return false for a row that is not one of a terminal's menu.
+pub(crate) fn selected(app: &AppHandle, id: &str) -> bool {
+    let Some((action, label)) = id.strip_prefix(MENU).and_then(|rest| rest.split_once(':')) else { return false };
+    if let Some(page) = tabs::page(app, label) {
+        match action {
+            "copy" | "paste" => edit(&page, action == "copy"),
+            _ => tell(&page, action),
+        }
+    }
+    true
+}
+
+/// `Select All` of the menu bar. Return false for a page that is not a terminal.
+#[cfg(target_os = "macos")]
+pub(crate) fn select_all(page: &Webview) -> bool {
+    let terminal = page.label().starts_with(CONSOLE);
+    if terminal {
+        tell(page, "select-all");
+    }
+    terminal
+}
+
+/// console.js does it.
+fn tell(page: &Webview, action: &str) {
+    let _ = page.eval(format!("dispatchEvent(new CustomEvent('collab-console', {{ detail: {action:?} }}))"));
+}
+
+/// Copy or paste as the system's own keys do. A script of the page may not read the clipboard.
+#[cfg(target_os = "linux")]
+fn edit(page: &Webview, copy: bool) {
+    use webkit2gtk::WebViewExt;
+    let _ = page.with_webview(move |view| view.inner().execute_editing_command(if copy { "Copy" } else { "Paste" }));
+}
+
+#[cfg(target_os = "macos")]
+fn edit(_: &Webview, copy: bool) {
+    crate::menu::use_clipboard(copy);
 }
 
 /// Open a link of the terminal in the person's browser. `browse` takes only a complete `http` or `https` address.

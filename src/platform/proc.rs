@@ -392,6 +392,27 @@ fn parent_of(pid: u32) -> Option<u32> {
     }
 }
 
+/// Whether a process that `pid` started still runs. An error means that the
+/// system did not give the list, and says nothing about `pid`.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub fn has_children(pid: u32) -> io::Result<bool> {
+    let pid = i32::try_from(pid).map_err(io::Error::other)?;
+    #[cfg(target_os = "linux")]
+    return has_child("/proc".as_ref(), pid);
+    #[cfg(target_os = "macos")]
+    return Ok(!children(pid)?.is_empty());
+}
+
+#[cfg(target_os = "linux")]
+fn has_child(procs: &std::path::Path, pid: i32) -> io::Result<bool> {
+    for process in linux_processes(procs)? {
+        if process?.1 == pid {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Whether a signal stopped `pid` for now, as Ctrl+Z does.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) fn suspended(pid: u32) -> bool {
@@ -430,14 +451,28 @@ fn exit_descendants() -> Vec<i32> {
 
 #[cfg(target_os = "linux")]
 fn linux_descendants(pid: u32) -> Vec<i32> {
-    let Ok(procs) = std::fs::read_dir("/proc") else { return Vec::new() };
-    let pairs = procs.filter_map(|entry| {
-        let entry = entry.ok()?;
-        let pid: i32 = entry.file_name().to_str()?.parse().ok()?;
-        let (_, parent) = linux_stat(&std::fs::read(entry.path().join("stat")).ok()?)?;
-        Some((pid, parent))
-    });
+    // What cannot be read is left out: the rest must still end.
+    let pairs = linux_processes("/proc".as_ref()).into_iter().flatten().filter_map(Result::ok);
     tree(pid as i32, &pairs.collect::<Vec<_>>())
+}
+
+/// Each process in `procs`, the system's `/proc`, with its parent. One that
+/// ends during the walk is no error.
+#[cfg(target_os = "linux")]
+fn linux_processes(procs: &std::path::Path) -> io::Result<impl Iterator<Item = io::Result<(i32, i32)>>> {
+    let process = |entry: io::Result<std::fs::DirEntry>| {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => return Some(Err(error)),
+        };
+        let pid: i32 = entry.file_name().to_str()?.parse().ok()?;
+        match std::fs::read(entry.path().join("stat")) {
+            Ok(stat) => linux_stat(&stat).map(|(_, parent)| Ok((pid, parent))),
+            Err(error) if error.kind() == io::ErrorKind::NotFound || error.raw_os_error() == Some(libc::ESRCH) => None,
+            Err(error) => Some(Err(error)),
+        }
+    };
+    Ok(std::fs::read_dir(procs)?.filter_map(process))
 }
 
 /// Kills what `pid`, a group that `spawn_group` started, runs in sessions of
@@ -468,24 +503,37 @@ fn exit_descendants() -> Vec<i32> {
     while i < out.len() {
         let pid = out[i];
         i += 1;
-        // SAFETY: list_pids gives a buffer of that many writable bytes.
-        out.extend(list_pids(|buffer, bytes| unsafe { libc::proc_listchildpids(pid, buffer, bytes) }));
+        out.extend(children(pid).unwrap_or_default());
     }
     out.remove(0);
     out
 }
 
+#[cfg(target_os = "macos")]
+fn children(pid: i32) -> io::Result<Vec<i32>> {
+    // SAFETY: list_pids gives a buffer of that many writable bytes.
+    list_pids(|buffer, bytes| unsafe { libc::proc_listchildpids(pid, buffer, bytes) })
+}
+
 /// The pids that one of libproc's list calls gives. `list` takes a buffer and
 /// its size in bytes, and returns how many pids it wrote.
 #[cfg(target_os = "macos")]
-fn list_pids(list: impl Fn(*mut libc::c_void, i32) -> i32) -> Vec<i32> {
+fn list_pids(list: impl Fn(*mut libc::c_void, i32) -> i32) -> io::Result<Vec<i32>> {
     let mut pids = vec![0i32; 32];
     loop {
-        let n = list(pids.as_mut_ptr().cast(), std::mem::size_of_val(pids.as_slice()) as i32).max(0) as usize;
+        // libproc gives 0 for an empty list and for a failure. Only `errno` tells them apart.
+        // SAFETY: __error gives this thread's own `errno`.
+        unsafe { *libc::__error() = 0 };
+        let n = list(pids.as_mut_ptr().cast(), std::mem::size_of_val(pids.as_slice()) as i32);
+        let error = io::Error::last_os_error();
+        if n < 0 || n == 0 && error.raw_os_error() != Some(0) {
+            return Err(error);
+        }
+        let n = n as usize;
         if n < pids.len() {
             pids.truncate(n);
             pids.retain(|&pid| pid > 0);
-            return pids;
+            return Ok(pids);
         }
         pids.resize(pids.len() * 2, 0);
     }
@@ -999,6 +1047,41 @@ pub(super) mod tests {
         for unknown in [45, 50, 60] {
             assert_eq!(descends(unknown, 20, parent), None);
         }
+    }
+
+    #[test]
+    fn a_process_has_children_only_while_one_that_it_started_runs() {
+        let mut parent = Command::new("sh")
+            .args(["-c", "sleep 600 & echo $!; read -r line; kill $!; wait; echo; read -r line"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut said = BufReader::new(parent.stdout.take().unwrap()).lines();
+        said.next().unwrap().unwrap();
+        assert!(has_children(parent.id()).unwrap());
+        use std::io::Write;
+        parent.stdin.as_mut().unwrap().write_all(b"\n").unwrap();
+        said.next().unwrap().unwrap();
+        assert!(!has_children(parent.id()).unwrap());
+        drop(parent.stdin.take());
+        parent.wait().unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_process_list_that_cannot_be_read_is_not_an_empty_one() {
+        let procs = tempfile::tempdir().unwrap();
+        assert!(!has_child(procs.path(), 7).unwrap());
+        // A process that ended during the walk has no file any more.
+        std::fs::create_dir(procs.path().join("8")).unwrap();
+        assert!(!has_child(procs.path(), 7).unwrap());
+        std::fs::create_dir(procs.path().join("9")).unwrap();
+        std::fs::write(procs.path().join("9/stat"), "9 (a) b) S 7 9 9").unwrap();
+        assert!(has_child(procs.path(), 7).unwrap() && !has_child(procs.path(), 9).unwrap());
+        std::fs::create_dir(procs.path().join("8/stat")).unwrap();
+        assert!(has_child(procs.path(), 9).is_err());
+        assert!(has_child(&procs.path().join("missing"), 7).is_err());
     }
 
     /// Whether what `start` starts can open the terminal, as sudo does.

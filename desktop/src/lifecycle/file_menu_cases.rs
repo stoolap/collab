@@ -4,7 +4,7 @@ use super::address_cases::{addresses, opened, page, run, site};
 use super::tab_cases::{on_main, project};
 use super::*;
 use crate::file_menu;
-use tauri::menu::{MenuItemKind, Submenu};
+use tauri::menu::{MenuEvent, MenuItemKind, Submenu};
 
 #[derive(Clone, Debug, PartialEq)]
 enum Row {
@@ -36,6 +36,10 @@ fn rows(menu: &Submenu<tauri::Wry>) -> Vec<Row> {
     menu.items().unwrap().into_iter().map(row).collect()
 }
 
+pub(super) fn open_recent(file: &Submenu<tauri::Wry>) -> Submenu<tauri::Wry> {
+    file.items().unwrap().iter().find_map(|item| item.as_submenu().cloned()).unwrap()
+}
+
 /// The project folder `name` as an earlier run left it.
 fn used(name: &str, last_opened: u64) {
     let root = collab::platform::paths::collab_home().unwrap().join("work").join(name);
@@ -54,7 +58,7 @@ fn open_recent_shows_headings_only_between_groups() {
         let recent = on_main(app, |app| {
             let (file, _) = file_menu::build(app).unwrap();
             file_menu::refresh(app).unwrap();
-            file.items().unwrap()[4].as_submenu().unwrap().clone()
+            open_recent(&file)
         });
         let shown = || {
             on_main(app, |app| file_menu::refresh(app).unwrap());
@@ -102,6 +106,29 @@ fn open_recent_shows_headings_only_between_groups() {
     });
 }
 
+/// check.sh runs it with and without the feature `trial-console`.
+#[test]
+fn only_a_build_with_the_terminal_tab_has_its_rows() {
+    run("lifecycle::tests::file_menu_cases::only_a_build_with_the_terminal_tab_has_its_rows", 0, |app, start| {
+        page_shows(start, "rows-start", "!document.getElementById('project-empty').hidden");
+        let _search = child::find_search_path(|_, _| {}).unwrap();
+        let (file, row) = on_main(app, |app| {
+            let texts = |items: Vec<MenuItemKind<tauri::Wry>>| items.iter().filter_map(|item| Some(item.as_menuitem()?.text().unwrap())).collect::<Vec<_>>();
+            (texts(file_menu::build(app).unwrap().0.items().unwrap()), texts(crate::switcher::menu(app).unwrap().items().unwrap()))
+        });
+        let here = cfg!(feature = "trial-console");
+        assert_eq!(file.iter().position(|text| text.contains("Terminal")), here.then_some(1), "{file:?}");
+        assert_eq!(row.iter().position(|text| text.contains("Terminal")), here.then(|| row.len() - 1), "{row:?}");
+        // A row that is not in the menu opens nothing.
+        let before = tabs::order(app).len();
+        assert_eq!(on_main(app, |app| file_menu::selected(app, "collab-menu-new-terminal")), here);
+        on_main(app, |app| crate::switcher::selected(app, MenuEvent { id: "switcher-terminal".into() }));
+        super::tab_cases::settled(app);
+        until(|| tabs::order(app).len() == before + if here { 2 } else { 0 });
+        app.exit(0);
+    });
+}
+
 #[test]
 fn the_file_menu_opens_a_tab_and_each_recent_project() {
     run("lifecycle::tests::file_menu_cases::the_file_menu_opens_a_tab_and_each_recent_project", 0, |app, start| {
@@ -111,27 +138,29 @@ fn the_file_menu_opens_a_tab_and_each_recent_project() {
             file_menu::refresh(app).unwrap();
             file
         });
-        let mut wanted = [
-            on("New Tab"),
-            on("Open Folder…"),
-            on("Open Address…"),
-            on("Connect over SSH…"),
-            Row::Menu("Open Recent".to_owned(), false),
-            separator(),
-            on("Close Tab"),
-            on("Close Window"),
-            off("Stop Project…"),
-        ];
-        assert_eq!(rows(&file), wanted);
+        let wanted = |recent| {
+            let new = [on("New Tab")].into_iter().chain(crate::console::HERE.then(|| on("New Terminal")));
+            let rest = [
+                on("Open Folder…"),
+                on("Open Address…"),
+                on("Connect over SSH…"),
+                Row::Menu("Open Recent".to_owned(), recent),
+                separator(),
+                on("Close Tab"),
+                on("Close Window"),
+                off("Stop Project…"),
+            ];
+            new.chain(rest).collect::<Vec<_>>()
+        };
+        assert_eq!(rows(&file), wanted(false));
 
         for (age, name) in ["gone", "website", "orders"].into_iter().enumerate() {
             used(name, age as u64);
         }
         fs::remove_dir(collab::platform::paths::collab_home().unwrap().join("work/gone")).unwrap();
         on_main(app, |app| file_menu::refresh(app).unwrap());
-        wanted[4] = Row::Menu("Open Recent".to_owned(), true);
-        assert_eq!(rows(&file), wanted);
-        let recent = file.items().unwrap()[4].as_submenu().unwrap().clone();
+        assert_eq!(rows(&file), wanted(true));
+        let recent = open_recent(&file);
         let row = |name: &str| {
             let root = collab::platform::paths::collab_home().unwrap().join("work").join(name);
             on(&format!("{name} — {}", crate::recent::display_path(&root, collab::platform::paths::user_home().as_deref())))

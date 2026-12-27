@@ -852,6 +852,8 @@ pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
             #[cfg(all(unix, feature = "trial-console"))]
             crate::console::console_link,
             #[cfg(all(unix, feature = "trial-console"))]
+            crate::console::console_menu,
+            #[cfg(all(unix, feature = "trial-console"))]
             crate::console::console_close,
             crate::switcher::tab_menu,
             tabs::tab_list,

@@ -5,12 +5,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tauri::{AppHandle, LogicalPosition, Manager, Webview};
 
-use crate::{notices::Notifications, projects::Projects, recent, remote, tabs, transport};
+use crate::{console, notices::Notifications, projects::Projects, recent, remote, tabs, transport};
 
 const ROW: &str = "switcher-row:";
 const PROJECTS: &str = "switcher-projects";
 const OPEN: &str = "switcher-open";
 const SSH: &str = "switcher-ssh";
+const TERMINAL: &str = "switcher-terminal";
 
 #[derive(Default)]
 pub(crate) struct Switcher(AtomicBool);
@@ -26,25 +27,28 @@ pub(crate) fn tab_menu(window: Webview, left: f64) -> Result<(), &'static str> {
     let row = window.clone();
     // The menu holds its turn until it closes, so it is not inside the row's own command.
     tabs::later(window.app_handle(), move |_| {
-        if let Err(error) = popup(&row, left) {
+        if let Err(error) = show(&row, Some(LogicalPosition::new(left, tabs::HEIGHT)), menu) {
             eprintln!("Could not show the Collab project menu: {error}");
         }
     });
     Ok(())
 }
 
-fn popup(row: &Webview, left: f64) -> tauri::Result<()> {
-    let showing = row.state::<Switcher>();
-    if row.state::<Projects>().quitting() || showing.0.swap(true, Ordering::Relaxed) {
+/// Show a menu at `place` in the window, or at the pointer, and return when it closed. There is one at a time.
+pub(crate) fn show(page: &Webview, place: Option<LogicalPosition<f64>>, menu: impl FnOnce(&AppHandle) -> tauri::Result<Menu<tauri::Wry>>) -> tauri::Result<()> {
+    let showing = page.state::<Switcher>();
+    if page.state::<Projects>().quitting() || showing.0.swap(true, Ordering::Relaxed) {
         return Ok(());
     }
-    let place = LogicalPosition::new(left, tabs::HEIGHT);
-    let result = menu(row.app_handle()).and_then(|menu| row.window().popup_menu_at(&menu, place));
+    let result = menu(page.app_handle()).and_then(|menu| match place {
+        Some(place) => page.window().popup_menu_at(&menu, place),
+        None => page.window().popup_menu(&menu),
+    });
     showing.0.store(false, Ordering::Relaxed);
     result
 }
 
-fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+pub(crate) fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let menu = Menu::new(app)?;
     let rows = rows(app);
     let front = tabs::front(app);
@@ -62,6 +66,12 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     for (id, text) in [(PROJECTS, "Projects…"), (OPEN, "Open Project…"), (SSH, "Connect over SSH…")] {
         menu.append(&MenuItem::with_id(app, id, text, true, None::<&str>)?)?;
     }
+    if console::HERE {
+        menu.append(&PredefinedMenuItem::separator(app)?)?;
+        // A menu that opens in a page shows no key of its own on Linux.
+        let text = if cfg!(target_os = "macos") { "New Terminal" } else { "New Terminal (Ctrl+Shift+T)" };
+        menu.append(&MenuItem::with_id(app, TERMINAL, text, true, None::<&str>)?)?;
+    }
     Ok(menu)
 }
 
@@ -70,6 +80,8 @@ pub(crate) fn selected(app: &AppHandle, event: MenuEvent) {
         PROJECTS => crate::show_projects(app),
         OPEN => transport::open_start_action(app, transport::StartAction::OpenProject),
         SSH => transport::open_start_action(app, transport::StartAction::ConnectSsh),
+        TERMINAL => console::new_tab(app),
+        id if console::selected(app, id) => {}
         id => {
             if let Some(label) = id.strip_prefix(ROW) {
                 raise(app, label);
