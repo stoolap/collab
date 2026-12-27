@@ -512,7 +512,7 @@ mod tests {
         let wake = ready_wake(&hub, &agents);
         assert_eq!(hub.dispatch_report(&wake, &agents, true).unwrap(), Some(0));
         hub.stop_report(&["all".to_owned()]);
-        assert!(hub.post_unless_behind("ann", "answer", "Late report", i64::MAX).is_err());
+        assert!(hub.post_unless_behind("ann", "answer", "Late report", i64::MAX, || false).is_err());
         hub.report_turn_ended("ann", false).unwrap();
         assert!(hub.prepare_report(&agents).unwrap().is_none());
         hub.report_changed();
@@ -585,8 +585,8 @@ mod tests {
         let wake = ready_wake(&hub, &agents);
         assert_eq!(hub.dispatch_report(&wake, &agents, true).unwrap(), Some(0));
         hub.write(|s| s.add_task(2, "New", "sam", None, None)).unwrap();
-        assert_eq!(hub.post_unless_behind("ann", "answer", "First report, includes @bob's work", 0).unwrap(), Some(1));
-        assert_eq!(hub.post_unless_behind("ann", "answer", "Repeated report", 0).unwrap(), Some(1));
+        assert_eq!(hub.post_unless_behind("ann", "answer", "First report, includes @bob's work", 0, || false).unwrap(), Some(1));
+        assert_eq!(hub.post_unless_behind("ann", "answer", "Repeated report", 0, || false).unwrap(), Some(1));
         let post = rx.try_recv().unwrap();
         assert_eq!(post.mentions, ["sam"]);
         assert!(rx.try_recv().is_err());

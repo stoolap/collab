@@ -719,7 +719,7 @@ impl Hub {
         wake: Option<&str>,
         body: &mut String,
     ) -> stoolap::Result<Option<i64>> {
-        self.add_task_wait(title, author, parent, accept, seen, due, wake, body, None).map(|result| result.ok().flatten())
+        self.add_task_wait(title, author, parent, accept, seen, due, wake, body, None, || false).map(|result| result.ok().flatten())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -734,21 +734,27 @@ impl Hub {
         wake: Option<&str>,
         body: &mut String,
         wait: Option<TaskWait>,
+        stop: impl Fn() -> bool,
     ) -> stoolap::Result<Result<Option<i64>, String>> {
-        let mut st = self.lock();
+        let Some(mut st) = self.lock_until(&self.state, &stop) else { return Ok(Err("Stopped before adding the task.".into())) };
         // the same work: what it comes from, or a part of the same task
         let (re, mut tasks) = refs(title);
         tasks.extend(parent);
         if behind(&st, author, seen, re, None, &tasks) {
             return Ok(Ok(None));
         }
-        st.board_ok = false;
         let id = st.next_task;
         let criteria = (!accept.is_empty()).then(|| accept.join("\n"));
+        if let Some(wait) = wait
+            && let Err(why) = task_waits::validate(&st, id, parent, wait, seen, self.pr_main_flow)?
+        {
+            return Ok(Err(why));
+        }
+        if stop() || self.is_stopping() {
+            return Ok(Err("Stopped before adding the task.".into()));
+        }
+        st.board_ok = false;
         if let Some(wait) = wait {
-            if let Err(why) = task_waits::validate(&st, id, parent, wait, seen, self.pr_main_flow)? {
-                return Ok(Err(why));
-            }
             st.session.add_waiting_task(id, title, author, parent, criteria.as_deref(), wait)?;
         } else {
             st.session.add_task_due(id, title, author, parent, criteria.as_deref(), due)?;
@@ -1110,12 +1116,12 @@ impl Hub {
 
     /// Inserts a message, records whom it mentions and wakes them.
     pub fn post(&self, author: &str, kind: &str, body: &str) -> stoolap::Result<i64> {
-        Ok(self.insert(author, kind, body, i64::MAX, None, None, &About::default())?.expect("never behind"))
+        self.post_about(author, kind, body, &About::default())
     }
 
     /// `post` with what it is about: a plan from plan mode, its step and reviewer.
     pub fn post_about(&self, author: &str, kind: &str, body: &str, about: &About) -> stoolap::Result<i64> {
-        Ok(self.insert(author, kind, body, i64::MAX, None, None, about)?.expect("never behind"))
+        Ok(self.insert(self.lock(), author, kind, body, i64::MAX, None, None, about)?.expect("never behind"))
     }
 
     /// Takes back `author`'s message `id`: no `read` shows it any more.
@@ -1137,13 +1143,17 @@ impl Hub {
     /// someone may have taken the work; collab's other notices (a done, a
     /// review, a claim, a join) do not: a post rarely answers them, and each
     /// refusal sends the whole post again.
-    pub fn post_unless_behind(&self, author: &str, kind: &str, body: &str, seen: i64) -> stoolap::Result<Option<i64>> {
-        self.insert(author, kind, body, seen, None, None, &About::default())
+    pub(crate) fn post_unless_behind(&self, author: &str, kind: &str, body: &str, seen: i64, stop: impl Fn() -> bool) -> Result<Option<i64>, String> {
+        let Some(st) = self.lock_until(&self.state, &stop) else { return Err("Stopped before posting.".into()) };
+        if stop() || self.is_stopping() {
+            return Err("Stopped before posting.".into());
+        }
+        self.insert(st, author, kind, body, seen, None, None, &About::default()).map_err(|e| format!("database error: {e}"))
     }
 
     /// collab's notice about `about`; it wakes `wake` and holds back no one's post.
     pub fn notice_to(&self, kind: &str, body: &str, wake: Option<&str>, about: About) -> stoolap::Result<i64> {
-        Ok(self.insert(SYSTEM, kind, body, i64::MAX, None, wake, &about)?.expect("never behind"))
+        Ok(self.insert(self.lock(), SYSTEM, kind, body, i64::MAX, None, wake, &about)?.expect("never behind"))
     }
 
     /// Keeps the result of `person`'s `$` command, for the advisors or for
@@ -1167,8 +1177,17 @@ impl Hub {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn insert(&self, author: &str, kind: &str, body: &str, seen: i64, actor: Option<&str>, wake: Option<&str>, about: &About) -> stoolap::Result<Option<i64>> {
-        let st = self.lock();
+    fn insert(
+        &self,
+        st: MutexGuard<'_, State>,
+        author: &str,
+        kind: &str,
+        body: &str,
+        seen: i64,
+        actor: Option<&str>,
+        wake: Option<&str>,
+        about: &About,
+    ) -> stoolap::Result<Option<i64>> {
         if kind == "plan" && st.cancelled_plan_turns.iter().any(|(name, _)| name == author) {
             return Err(stoolap::Error::internal(PLAN_TURN_CANCELLED));
         }
@@ -1433,6 +1452,10 @@ impl Hub {
 
     fn mark_read(self: &Arc<Self>, slot: usize, from: i64, id: i64, own: bool) -> ReadMark {
         let mut st = self.marks();
+        self.mark_read_locked(&mut st, slot, from, id, own)
+    }
+
+    fn mark_read_locked(self: &Arc<Self>, st: &mut State, slot: usize, from: i64, id: i64, own: bool) -> ReadMark {
         let s = &mut st.agents[slot];
         if !own {
             s.seen = s.seen.max(id);

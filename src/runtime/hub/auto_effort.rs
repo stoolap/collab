@@ -102,6 +102,26 @@ impl Hub {
         (self.role(reader) == Some(Role::Advisor)).then(|| self.auto_effort.members().clone())
     }
 
+    /// Check the store for news before holding a write. A read with no
+    /// news gives the last checked id, but does not move the read position.
+    pub(crate) fn news_before_write(
+        self: &Arc<Self>,
+        slot: usize,
+        stop: impl Fn() -> bool,
+        read: impl FnOnce(&Session, Option<&[String]>, &[String]) -> stoolap::Result<Option<i64>>,
+    ) -> stoolap::Result<Option<(i64, Option<ReadMark>)>> {
+        let Some(autos) = self.lock_until(&self.auto_effort.members, &stop).map(|names| names.clone()) else { return Ok(None) };
+        let Some(mut st) = self.marks_until(&stop) else { return Ok(None) };
+        let member = &st.agents[slot].name;
+        let advisor = (role_of(&st.roles, member) == Some(Role::Advisor)).then_some(autos.as_slice());
+        let last = read(&st.session, advisor, &voters(&st))?;
+        if stop() || self.is_stopping() {
+            return Ok(None);
+        }
+        let mark = last.map(|id| self.mark_read_locked(&mut st, slot, 0, id, true));
+        Ok(Some((st.next_msg - 1, mark)))
+    }
+
     /// Tells the advisors, in their next read, that `name` went on `auto`.
     /// It wakes no one. With no advisor it writes nothing.
     pub(crate) fn auto_effort_on(&self, name: &str) -> stoolap::Result<()> {

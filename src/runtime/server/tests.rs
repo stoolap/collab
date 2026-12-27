@@ -2710,6 +2710,48 @@ fn recalled_messages_do_not_hold_post_or_task() {
 }
 
 #[test]
+fn guarded_write_stops_before_writing_and_while_waiting_for_news() {
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = Paths::new(tmp.path().to_owned(), tmp.path().join("sock"));
+    let (hub, _server) = start(&paths).unwrap();
+    let ann = Local::join(hub.clone(), &paths, "ann").unwrap();
+    let mut news = String::new();
+    let mut read = None;
+    let err = "Stopped before writing.";
+    assert_eq!(ann.conn.write_or_show_news(0, || true, &mut news, &mut read, |_| panic!("cancelled write")), Err(err.into()));
+
+    let (waiting, at_lock) = mpsc::channel();
+    let (finished, reply) = mpsc::channel();
+    let stop = AtomicBool::new(false);
+    thread::scope(|scope| {
+        hub.read(|_| {
+            scope.spawn(|| {
+                let checks = std::cell::Cell::new(0);
+                let cancelled = || {
+                    let check = checks.get() + 1;
+                    checks.set(check);
+                    if check == 4 {
+                        waiting.send(()).unwrap();
+                    }
+                    stop.load(Ordering::Acquire)
+                };
+                let mut attempts = 0;
+                let result = ann.conn.write_or_show_news(0, cancelled, &mut news, &mut read, |_| {
+                    attempts += 1;
+                    assert_eq!(attempts, 1, "cancelled retry");
+                    Ok(None)
+                });
+                finished.send(result).unwrap();
+            });
+            at_lock.recv_timeout(Duration::from_secs(5)).unwrap();
+            stop.store(true, Ordering::Release);
+            assert_eq!(reply.recv_timeout(Duration::from_secs(5)).unwrap(), Err(err.into()));
+        });
+    });
+    assert!(news.is_empty() && read.is_none());
+}
+
+#[test]
 fn task_approval_notices_keep_the_verdict_and_commit_without_repeating_criteria() {
     let tmp = tempfile::tempdir().unwrap();
     let paths = Paths::new(tmp.path().to_owned(), tmp.path().join("sock"));

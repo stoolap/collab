@@ -749,7 +749,7 @@ fn answers_to_a_question_to_all_hold_back_only_the_asker_s() {
     let db = stoolap::Database::open_in_memory().unwrap();
     crate::store::init_schema(&db).unwrap();
     let hub = Hub::new(Session::new(db).unwrap()).unwrap();
-    let post = |by: &str, body: &str, seen: i64| hub.post_unless_behind(by, "answer", body, seen).unwrap();
+    let post = |by: &str, body: &str, seen: i64| hub.post_unless_behind(by, "answer", body, seen, || false).unwrap();
     let q = hub.post("cem", "question", "@all what slows you down?").unwrap();
     assert!(post("bob", &format!("re #{q} the shots"), q).is_some());
     assert!(post("ann", &format!("re #{q} the builds"), q).is_some(), "another's answer to @all");

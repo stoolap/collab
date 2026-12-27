@@ -55,7 +55,7 @@ fn the_advisor_alone_reads_the_result_with_the_next_message() {
     assert!(app.agents.iter().all(|a| a.status == Status::Idle && a.queue.is_empty()));
     assert!(matches!(app.hub.wait(slot, 1, seen, Duration::ZERO), Woke::TimedOut));
     assert!(posted.try_recv().is_err());
-    assert!(app.hub.post_unless_behind("bob", "finding", "task 7 is slow", seen).unwrap().is_some());
+    assert!(app.hub.post_unless_behind("bob", "finding", "task 7 is slow", seen, || false).unwrap().is_some());
     assert!(rows(&app).contains(SHELL_ADVISOR));
 
     let person = app.opts.human.clone();

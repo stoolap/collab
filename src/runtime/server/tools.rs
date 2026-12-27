@@ -455,7 +455,7 @@ impl Conn {
                 let cancelled = || self.hub.is_stopping() || stop.is_some_and(|s| s.load(Ordering::Acquire));
                 let mut news = String::new();
                 let Some(n) = self.write_or_show_news(self.seen(), cancelled, &mut news, &mut b.read, |seen| {
-                    self.hub.post_unless_behind(&self.name, &a.kind, &body, seen).map_err(db)
+                    self.hub.post_unless_behind(&self.name, &a.kind, &body, seen, cancelled)
                 })?
                 else {
                     // someone wrote since this member last read, to it or on
@@ -595,7 +595,7 @@ impl Conn {
                 let due = due.map(|at| (at, a.claim.then_some(self.name.as_str())));
                 let mut news = String::new();
                 let Some(n) = self.write_or_show_news(seen, cancelled, &mut news, &mut b.read, |seen| {
-                    self.hub.add_task_wait(&title, &self.name, a.parent, &accept, seen, due, wake.as_deref(), &mut b.scratch, wait).map_err(db)?
+                    self.hub.add_task_wait(&title, &self.name, a.parent, &accept, seen, due, wake.as_deref(), &mut b.scratch, wait, cancelled).map_err(db)?
                 })?
                 else {
                     b.text.push_str(
@@ -1031,7 +1031,7 @@ impl Conn {
 
     /// Hold a write only when there is news to show. A recalled message can
     /// still be in the hub's index. Read the store before retrying past it.
-    fn write_or_show_news(
+    pub(super) fn write_or_show_news(
         &self,
         mut seen: i64,
         cancelled: impl Fn() -> bool,
@@ -1040,22 +1040,27 @@ impl Conn {
         mut write: impl FnMut(i64) -> Result<Option<i64>, String>,
     ) -> Result<Option<i64>, String> {
         loop {
-            if let Some(id) = write(seen)? {
-                return Ok(Some(id));
-            }
-            // Take the bound before reading. A later post must still be
-            // checked by the next write, even if it arrived during the read.
-            let through = self.hub.next_msg() - 1;
-            let autos = self.hub.autos_for(&self.name);
-            let members = self.hub.members();
-            let last = self.hub.read(|s| news(s, &self.name, autos.as_deref(), &members, seen, out)).map_err(|e| format!("database error: {e}"))?;
-            if !out.is_empty() {
-                *read = Some(self.hub.mark_own_read(self.slot, last));
-                return Ok(None);
-            }
             if cancelled() {
                 return Err("Stopped before writing.".into());
             }
+            if let Some(id) = write(seen)? {
+                return Ok(Some(id));
+            }
+            let Some((through, mark)) = self
+                .hub
+                .news_before_write(self.slot, &cancelled, |s, autos, members| {
+                    let last = news(s, &self.name, autos, members, seen, out)?;
+                    Ok((!out.is_empty()).then_some(last))
+                })
+                .map_err(|e| format!("database error: {e}"))?
+            else {
+                return Err("Stopped before writing.".into());
+            };
+            if let Some(mark) = mark {
+                *read = Some(mark);
+                return Ok(None);
+            }
+            // The read held the hub lock. Check any later message on retry.
             seen = through;
         }
     }
