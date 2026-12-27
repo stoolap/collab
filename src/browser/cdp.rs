@@ -207,15 +207,23 @@ impl Cdp {
     }
 
     pub(super) fn receive(&mut self, wait: Wait<'_>) -> io::Result<Value> {
+        self.read_message(wait, true)
+    }
+
+    pub(super) fn receive_ready(&mut self, wait: Wait<'_>) -> io::Result<Value> {
+        self.read_message(wait, false)
+    }
+
+    fn read_message(&mut self, wait: Wait<'_>, block: bool) -> io::Result<Value> {
         loop {
             wait.check()?;
-            if self.from_chrome.buffer().is_empty() {
+            if block && self.from_chrome.buffer().is_empty() {
                 wait.ready(self.from_chrome.get_ref().as_raw_fd(), libc::POLLIN)?;
             }
             let chunk = match self.from_chrome.fill_buf() {
                 Ok([]) => return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "Chromium closed the DevTools pipe.")),
                 Ok(chunk) => chunk,
-                Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted) => continue,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted || (block && e.kind() == io::ErrorKind::WouldBlock) => continue,
                 Err(e) => return Err(e),
             };
             let end = chunk.iter().position(|b| *b == 0);
@@ -313,6 +321,20 @@ mod tests {
         });
         assert_eq!(result.unwrap()["value"], 42);
         fake.join().unwrap();
+    }
+
+    #[test]
+    fn browser_cdp_nonblocking_drain_keeps_a_partial_event_and_honors_stop() {
+        let (_chrome_in, to_chrome) = io::pipe().unwrap();
+        let (from_chrome, mut chrome_out) = io::pipe().unwrap();
+        let mut cdp = Cdp::new(from_chrome, to_chrome).unwrap();
+        let wait = Wait { until: Instant::now() + Duration::from_secs(2), stopped: &|| false };
+        chrome_out.write_all(b"{\"method\":\"Page.windowOpen").unwrap();
+        assert_eq!(cdp.receive_ready(wait).unwrap_err().kind(), io::ErrorKind::WouldBlock);
+        chrome_out.write_all(b"\"}\0").unwrap();
+        let stopped = Wait { stopped: &|| true, ..wait };
+        assert_eq!(cdp.receive_ready(stopped).unwrap_err().kind(), io::ErrorKind::Interrupted);
+        assert_eq!(cdp.receive_ready(wait).unwrap()["method"], "Page.windowOpen");
     }
 
     #[test]

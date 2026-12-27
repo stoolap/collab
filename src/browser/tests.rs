@@ -10,8 +10,10 @@ use serde_json::json;
 
 use super::cdp::{Error, Wait};
 use super::page::{Page, Step};
+use super::pool::Pool;
 use super::process::{Executable, FLAGS};
 use super::proxy::Proxy;
+use super::{Call, Output};
 
 struct Http {
     at: SocketAddr,
@@ -100,6 +102,20 @@ fn eval(page: &mut Page, js: &str) -> String {
     page.step(Step::Eval { js: js.into() }, wait()).unwrap()
 }
 
+fn browser_call(pool: &Pool, root: &Path, steps: serde_json::Value) -> Output {
+    let output = pool.run(Call {
+        member: "fixture",
+        tree: root,
+        scratch: root,
+        input: json!({"steps": steps}),
+        earlier: false,
+        stop: &|| false,
+        check_file: Box::new(|_| None),
+    });
+    assert!(!output.is_error, "{}", output.text);
+    output
+}
+
 #[test]
 fn browser_guard_dialogs_and_choosers_do_not_hold_steps() {
     let Some(exe) = Executable::installed() else { return };
@@ -139,34 +155,38 @@ fn browser_guard_dialogs_and_choosers_do_not_hold_steps() {
 
 #[test]
 fn browser_guard_closes_popups_without_pausing_iframes_or_workers() {
-    let Some(exe) = Executable::installed() else { return };
+    if Executable::installed().is_none() {
+        return;
+    }
     let root = tempfile::tempdir().unwrap();
-    let mut page = page(exe, root.path());
+    let pool = Pool::default();
     let http = Http::new();
     let popup = Http::new();
     let url = format!("http://{}/popup", popup.at);
     let main = format!("http://{}/", http.at);
-    page.step(Step::Open { url: Some(main.clone()), file: None }, wait()).unwrap();
-    let quick = || Wait { until: Instant::now() + Duration::from_secs(2), ..wait() };
-    // window.open uses a fresh top-level target; leave the main target alone.
-    page.call(
-        "Runtime.evaluate",
-        json!({
-            "expression": format!("(async () => {{ window.open({url:?}); await new Promise(resolve => setTimeout(resolve, 150)); return 1; }})()"),
-            "userGesture": true, "awaitPromise": true, "returnByValue": true
-        }),
-        quick(),
-    )
-    .unwrap();
-    assert_eq!(page.take_guard_notices(), [format!("Popup closed: {url}")]);
+    browser_call(&pool, root.path(), json!([{"op":"open", "url": main}]));
+    // Chromium allows a popup only after trusted input. Activate the page before
+    // the measured tool call, with no CDP work or fixture wait after the eval.
+    pool.with_page("fixture", |page| {
+        for kind in ["mousePressed", "mouseReleased"] {
+            page.call("Input.dispatchMouseEvent", json!({"type":kind, "x":400, "y":400, "button":"left", "clickCount":1}), wait()).unwrap();
+        }
+    });
+    let result = browser_call(
+        &pool,
+        root.path(),
+        json!([
+            {"op":"eval", "js":format!("window.fixturePopup = window.open({url:?}); location.href")}
+        ]),
+    );
+    let popup_notice = format!("Popup closed: {url}");
+    assert_eq!(result.text.lines().filter(|line| *line == popup_notice).count(), 1, "{}", result.text);
     assert_eq!(popup.connections(), 0, "popup reached its origin");
-    assert_eq!(page.targets(quick())["targetInfos"].as_array().unwrap().iter().filter(|t| t["type"] == "page").count(), 1);
-    assert_eq!(eval(&mut page, "location.href"), main);
-    assert_eq!(
-        page.step(
-            Step::Eval {
-                js: format!(
-                    r#"(async () => {{
+    let result = browser_call(
+        &pool,
+        root.path(),
+        json!([
+            {"op":"eval", "js":format!(r#"(async () => {{
         const frame = document.createElement('iframe');
         frame.src = {main:?} + 'frame';
         const loaded = new Promise(resolve => frame.onload = resolve);
@@ -174,44 +194,35 @@ fn browser_guard_closes_popups_without_pausing_iframes_or_workers() {
         const worker = new Worker(URL.createObjectURL(new Blob(['postMessage(42)'])));
         const value = await new Promise(resolve => worker.onmessage = e => resolve(e.data));
         await loaded;
-        return [frame.contentDocument.title, value];
-    }})()"#
-                )
-            },
-            quick()
-        )
-        .unwrap(),
-        r#"["Local fixture",42]"#
+        return [location.href, frame.contentDocument.title, value, window.fixturePopup.closed];
+    }})()"#)}
+        ]),
     );
-    page.step(Step::Open { url: Some(url), file: None }, quick()).unwrap();
+    let main_retained = format!(r#"1. eval: [{main:?},"Local fixture",42,true]"#);
+    assert!(result.text.lines().any(|line| line == main_retained), "{}", result.text);
+    assert!(!result.text.contains("Popup closed"), "{}", result.text);
+    browser_call(&pool, root.path(), json!([{"op":"open", "url": url}]));
     assert!(popup.connections() >= 1, "control did not reach the popup origin");
 }
 
 #[test]
 fn browser_guard_refuses_downloads_instead_of_writing_files() {
-    let Some(exe) = Executable::installed() else { return };
+    if Executable::installed().is_none() {
+        return;
+    }
     let root = tempfile::tempdir().unwrap();
-    let mut page = page(exe, root.path());
+    let pool = Pool::default();
     let http = Http::new();
     let address = format!("http://{}/", http.at);
-    page.step(Step::Open { url: Some(address), file: None }, wait()).unwrap();
-    let before = http.connections();
-    let until = Instant::now() + Duration::from_secs(2);
-    let quick = Wait { until, ..wait() };
-    page.call("Runtime.evaluate", json!({
-        "expression": "const download = document.body.appendChild(document.createElement('a')); download.href = '/download'; download.download = ''; download.click();",
-        "userGesture": true
-    }), quick).unwrap();
-    let mut notices = Vec::new();
-    assert!(
-        eventually(|| {
-            page.call("Runtime.getIsolateId", json!({}), quick).unwrap();
-            notices.extend(page.take_guard_notices());
-            notices.iter().any(|line| line == "Download refused: luna-fixture-download.txt")
-        }),
-        "{notices:?}"
+    let result = browser_call(
+        &pool,
+        root.path(),
+        json!([
+            {"op":"open", "url": address},
+            {"op":"eval", "js":"const a = document.body.appendChild(document.createElement('a')); a.href = '/download'; a.download = ''; a.click(); 'started'"}
+        ]),
     );
-    assert!(http.connections() > before);
+    assert_eq!(result.text.lines().filter(|line| *line == "Download refused: luna-fixture-download.txt").count(), 1, "{}", result.text);
     assert_eq!(root.path().read_dir().unwrap().count(), 0);
 
     fn downloads(dir: &Path) -> usize {
@@ -228,7 +239,9 @@ fn browser_guard_refuses_downloads_instead_of_writing_files() {
             })
             .sum()
     }
-    assert_eq!(downloads(page.profile()), 0);
+    assert_eq!(downloads(&pool.process("fixture").unwrap().1), 0);
+    let next = browser_call(&pool, root.path(), json!([{"op":"console"}]));
+    assert!(!next.text.contains("Download refused"), "{}", next.text);
 }
 
 fn command_line(page: &Page) -> String {

@@ -176,6 +176,12 @@ impl Pool {
     }
 
     #[cfg(test)]
+    pub(super) fn with_page(&self, member: &str, f: impl FnOnce(&mut Page)) {
+        let slot = lock(&self.slots).members[member].clone();
+        f(lock(&slot.state).page.as_mut().unwrap());
+    }
+
+    #[cfg(test)]
     pub(super) fn webrtc_time(&self, member: &str) -> Duration {
         let slot = lock(&self.slots).members[member].clone();
         lock(&slot.state).page.as_ref().unwrap().webrtc_time
@@ -218,9 +224,16 @@ impl Slot {
 }
 
 fn steps(page: &mut Page, steps: Vec<Value>, until: Instant, stopped: &dyn Fn() -> bool, mut text: Text) -> (Output, bool) {
+    let call_wait = Wait { until, stopped };
+    // Handle events already in the pipe, but don't attribute them to this call.
+    if let Err(error) = page.drain_guard_events(call_wait, false) {
+        return (Output::error(format!("{error} No step ran.")), true);
+    }
+    page.take_guard_notices();
     let mut notices = Text::default();
     let mut failed = false;
     let mut broken = false;
+    let mut wait_for_guards = false;
     for (i, input) in steps.into_iter().enumerate() {
         let wait = Wait { until: until.min(Instant::now() + STEP_LIMIT), stopped };
         if let Err(error) = wait.check() {
@@ -237,6 +250,7 @@ fn steps(page: &mut Page, steps: Vec<Value>, until: Instant, stopped: &dyn Fn() 
             }
         };
         let name = step.name();
+        wait_for_guards |= name == "eval";
         match page.step(step, wait) {
             Ok(result) => {
                 let _ = writeln!(text, "{}. {name}: {result}", i + 1);
@@ -254,6 +268,11 @@ fn steps(page: &mut Page, steps: Vec<Value>, until: Instant, stopped: &dyn Fn() 
                 break;
             }
         }
+    }
+    if !broken && let Err(error) = page.drain_guard_events(call_wait, wait_for_guards) {
+        let _ = writeln!(notices, "Could not finish checking for browser side effects: {error} Collab did not repeat any step.");
+        failed = true;
+        broken = true;
     }
     for notice in page.take_guard_notices() {
         let _ = writeln!(notices, "{notice}");

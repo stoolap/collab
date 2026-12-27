@@ -31,6 +31,7 @@ use guards::Guards;
 
 const PROBE: &str = "collab-browser-check.invalid";
 const SETTLE: Duration = Duration::from_secs(2);
+const GUARD_WINDOW: Duration = Duration::from_millis(100);
 
 const STABLE: &str = "new Promise(resolve => {\
     let timer;\
@@ -166,6 +167,20 @@ impl Page {
         self.guards.take()
     }
 
+    pub(super) fn drain_guard_events(&mut self, wait: Wait<'_>, await_events: bool) -> Result<(), Error> {
+        // A renderer reply can precede a popup or a download event from the
+        // browser process. Wait only after an eval that could start one.
+        let wait = Wait { until: wait.until.min(Instant::now() + GUARD_WINDOW), ..wait };
+        loop {
+            let event = if await_events { self.process.cdp.receive(wait) } else { self.process.cdp.receive_ready(wait) };
+            match event {
+                Ok(event) => self.handle_event(event, wait)?,
+                Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => return Ok(()),
+                Err(why) => return Err(Error::Transport { why, sent: false }),
+            }
+        }
+    }
+
     fn check_proxy(&mut self, wait: Wait<'_>) -> Result<(), String> {
         let reply = self.call("Page.navigate", json!({"url": format!("http://{PROBE}/")}), wait);
         wait.check().map_err(|e| e.to_string())?;
@@ -289,10 +304,7 @@ impl Page {
         loop {
             while loader.is_some_and(|id| !self.events.loaded.iter().any(|loaded| loaded == id)) || !self.events.pending.is_empty() {
                 match self.process.cdp.receive(limit) {
-                    Ok(event) => {
-                        let handler = Self::handle(&self.session, &mut self.events, &mut self.guards);
-                        self.process.cdp.handle_event(event, limit, handler)?;
-                    }
+                    Ok(event) => self.handle_event(event, limit)?,
                     Err(e) if e.kind() == io::ErrorKind::TimedOut => return Ok(false),
                     Err(why) => return Err(Error::Transport { why, sent: true }),
                 }
@@ -328,9 +340,9 @@ impl Page {
         self.process.cdp.call_with_events(page.then_some(session), method, params, wait, handler)
     }
 
-    #[cfg(test)]
-    pub(super) fn targets(&mut self, wait: Wait<'_>) -> Value {
-        self.call_in(false, "Target.getTargets", json!({}), wait).unwrap()
+    fn handle_event(&mut self, event: Value, wait: Wait<'_>) -> Result<(), Error> {
+        let handler = Self::handle(&self.session, &mut self.events, &mut self.guards);
+        self.process.cdp.handle_event(event, wait, handler)
     }
 
     fn handle<'a>(session: &'a str, events: &'a mut Events, guards: &'a mut Guards) -> impl FnMut(Value) -> Option<EventCommand> + 'a {
