@@ -139,10 +139,17 @@ pub(super) const LIMIT: Duration = Duration::from_secs(25);
 
 #[cfg(target_os = "linux")]
 #[track_caller]
-pub(super) fn until(mut ready: impl FnMut() -> bool) {
+pub(super) fn until(ready: impl FnMut() -> bool) {
+    until_or(ready, || "desktop test did not reach the expected state".into());
+}
+
+/// `state` tells what there is in place of what the case waits for.
+#[cfg(target_os = "linux")]
+#[track_caller]
+pub(super) fn until_or(mut ready: impl FnMut() -> bool, state: impl Fn() -> String) {
     let deadline = Instant::now() + LIMIT;
     while !ready() {
-        assert!(Instant::now() < deadline, "desktop test did not reach the expected state");
+        assert!(Instant::now() < deadline, "{}", state());
         thread::sleep(Duration::from_millis(20));
     }
 }

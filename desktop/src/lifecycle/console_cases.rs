@@ -79,14 +79,22 @@ fn answer(page: &Webview, script: &str) -> String {
     answer.recv_timeout(LIMIT).unwrap_or_default()
 }
 
-/// What a line of the shell writes to the file `name`.
+/// What a line of the shell in `page` writes to the file `name`.
 #[track_caller]
-fn written(name: &str) -> String {
+fn written(page: &Webview, name: &str) -> String {
     let file = home().join(name);
     let mut text = String::new();
-    until(|| {
+    let ready = || {
         text = fs::read_to_string(&file).unwrap_or_default();
         text.ends_with('\n')
+    };
+    // Without its text a line did not come to the shell, and without a new row its key did not.
+    until_or(ready, || {
+        let state = format!(
+            "({{ text: {TEXT}, webgl: Boolean(document.querySelector('.xterm-screen canvas')), focus: document.hasFocus(),
+                active: document.activeElement?.id || document.activeElement?.className, ended: {ENDED} }})"
+        );
+        format!("the shell did not write `{name}`; front: {}, page: {}", page.is_front(), answer(page, &state))
     });
     fs::remove_file(file).unwrap();
     text.trim_end().to_owned()
@@ -96,7 +104,7 @@ fn written(name: &str) -> String {
 #[track_caller]
 fn shell(app: &tauri::AppHandle, page: &Webview) -> u32 {
     line(app, page, "echo $$ > ~/pid");
-    written("pid").parse().unwrap()
+    written(page, "pid").parse().unwrap()
 }
 
 /// Call a command from a page. The answer is `ran` or the error.
@@ -160,7 +168,7 @@ fn a_terminal_answers_only_its_own_page_and_keeps_nothing() {
         until(|| live.is_front());
         let first = open(app, "");
         line(app, &first, "pwd -P > ~/place");
-        assert!(written("place").ends_with("/work/kite"));
+        assert!(written(&first, "place").ends_with("/work/kite"));
         row_shows(
             app,
             "terminal-named",
@@ -171,7 +179,7 @@ fn a_terminal_answers_only_its_own_page_and_keeps_nothing() {
         // Another terminal has its own session, and no call reaches the first one.
         let second = open(app, "");
         line(app, &second, "pwd -P > ~/place");
-        assert_eq!(written("place"), home().canonicalize().unwrap().to_str().unwrap(), "no project was in front");
+        assert_eq!(written(&second, "place"), home().canonicalize().unwrap().to_str().unwrap(), "no project was in front");
         let second_shell = shell(app, &second);
         for (command, args) in &COMMANDS[1..5] {
             assert_eq!(call(&second, command, &args.replace("ID", "1")), "This terminal session is closed", "{command}");
@@ -222,7 +230,7 @@ fn a_terminal_answers_only_its_own_page_and_keeps_nothing() {
 
         // What the shell printed is in no file.
         line(app, &second, "echo mar''ker-of-the-out''put; echo done > said");
-        written("said");
+        written(&second, "said");
         thread::sleep(Duration::from_millis(300));
         assert_eq!(files_with(&home(), b"marker-of-the-output"), Vec::<PathBuf>::new());
         page_shows(&second, "nothing-stored", "sessionStorage.length === 0 && Object.keys(localStorage).every(key => !localStorage[key].includes('marker'))");
@@ -258,7 +266,7 @@ fn a_terminal_draws_without_webgl_and_shows_how_its_shell_ended() {
         page_shows(&page, "webgl", "document.querySelector('.xterm-screen canvas')");
         // vim asks for modes as it starts. A minified xterm.js once lost this answer.
         line(app, &page, "printf '\\033[?2026$p'; IFS= read -rsd y mode; echo \"${mode:1}\" > ~/mode");
-        assert_eq!(written("mode"), "[?2026;2$");
+        assert_eq!(written(&page, "mode"), "[?2026;2$");
         line(app, &page, "echo be''fore");
         page.eval("for (const canvas of document.querySelectorAll('.xterm-screen canvas')) canvas.getContext('webgl2')?.getExtension('WEBGL_lose_context').loseContext()")
             .unwrap();
@@ -312,7 +320,7 @@ fn a_restart_keeps_nothing_of_the_last_session() {
         let page = open(app, "[ -e ~/named ] && printf '\\033]2;its own\\007'");
         let ready = |step: &str| {
             line(app, &page, "echo > ~/ready");
-            written("ready");
+            written(&page, "ready");
             // The two channels of the session.
             page_shows(&page, step, "window.__TAURI_INTERNALS__.callbacks.size === 2");
         };
@@ -375,7 +383,7 @@ fn ctrl_shift() -> ModifierType {
 #[track_caller]
 fn sleep(app: &tauri::AppHandle, page: &Webview, end: &str) -> u32 {
     line(app, page, &format!("sh -c 'echo $$ > ~/job; exec sleep 600'{end}"));
-    let pid = written("job").parse().unwrap();
+    let pid = written(page, "job").parse().unwrap();
     // The shell shows its prompt again after it put the job behind.
     until(|| fs::read_to_string(format!("/proc/{pid}/comm")).is_ok_and(|name| name == "sleep\n"));
     pid
@@ -428,7 +436,7 @@ fn a_terminal_asks_before_it_closes_only_while_something_can_run_in_it() {
             &page,
             "exec python3 -c 'import fcntl, os, signal, termios, time; signal.signal(signal.SIGHUP, signal.SIG_IGN); fcntl.ioctl(0, termios.TIOCNOTTY); print(os.getpid(), file=open(\"job\", \"w\"), flush=True); time.sleep(600)'",
         );
-        let job = written("job").parse().unwrap();
+        let job = written(&page, "job").parse().unwrap();
         close_tab(&page);
         const UNKNOWN: &str = "Collab cannot tell whether a process is running in this terminal. Closing the tab ends what runs in it.";
         asked(UNKNOWN, CANCEL);
@@ -577,14 +585,14 @@ fn the_shell_gets_the_keys_that_the_app_has_in_other_tabs() {
         until(|| front().starts_with("console"));
         let page = tabs::front(app).unwrap();
         line(app, &page, "pwd -P > ~/place");
-        assert!(written("place").ends_with("/work/kite"));
+        assert!(written(&page, "place").ends_with("/work/kite"));
 
         line(app, &page, "echo > ~/reads; IFS= read -rsn2 typed; printf %s \"$typed\" | od -An -tx1 > ~/typed");
-        written("reads");
+        written(&page, "reads");
         thread::sleep(Duration::from_millis(200));
         press(app, (keys::w, 25), CTRL);
         press(app, (keys::n, 57), CTRL);
-        assert_eq!(written("typed").trim(), "17 0e");
+        assert_eq!(written(&page, "typed").trim(), "17 0e");
         settled(app);
         assert!(page.is_front() && count() == 3, "a key of the shell changed the tabs");
 
@@ -676,7 +684,7 @@ fn find_tints_every_hit_and_gives_the_keys_back_to_the_shell() {
             ),
         );
         line(app, &page, "echo in the shell > ~/said");
-        assert_eq!(written("said"), "in the shell");
+        assert_eq!(written(&page, "said"), "in the shell");
 
         // A hit can go over the end of its row.
         line(app, &page, "clear; printf \"%$((COLUMNS - 2))s%s\\n\" '' wi''nd; read; echo; echo wi''nd; read");
@@ -723,12 +731,12 @@ fn on_macos_find_and_clear_have_the_command_key_and_the_shell_every_ctrl_key() {
             .unwrap();
         };
         line(app, &page, "echo wi''nd; echo > ~/reads; IFS= read -rsn3 typed; printf %s \"$typed\" | od -An -tx1 > ~/typed");
-        written("reads");
+        written(&page, "reads");
         thread::sleep(Duration::from_millis(200));
         for code in [(keys::f, 41), (keys::k, 45), (keys::t, 28)] {
             press(app, code, CTRL);
         }
-        assert_eq!(written("typed").trim(), "06 0b 14");
+        assert_eq!(written(&page, "typed").trim(), "06 0b 14");
         assert!(page_has(&page, "document.getElementById('console-find').hidden"));
         command("f");
         page_shows(&page, "mac-find", "document.activeElement?.id === 'console-query'");
@@ -781,7 +789,7 @@ fn a_right_click_has_the_terminals_own_menu() {
         choose("!Copy", "Paste");
         page_shows(&page, "menu-pasted", &format!("({TEXT}) === 'trial$ echo pasted > ~/said'"));
         line(app, &page, "");
-        assert_eq!(written("said"), "pasted");
+        assert_eq!(written(&page, "said"), "pasted");
         choose("!Copy", "Find…");
         page_shows(&page, "menu-find", "document.activeElement?.id === 'console-query'");
         press(app, (keys::Escape, 9), ModifierType::empty());
@@ -830,7 +838,7 @@ fn a_terminal_copies_its_selection_and_pastes_without_running_an_escape() {
 
         // `Ctrl+C` belongs to the shell. A key that comes before the job has the terminal ends nothing.
         line(app, &page, "(echo > ~/runs; exec sleep 600); echo no");
-        written("runs");
+        written(&page, "runs");
         press(app, (keys::c, 54), ModifierType::CONTROL_MASK);
         page_shows(&page, "interrupted", &format!("({TEXT}).endsWith('^C\\ntrial$')"));
         assert_eq!(on_main(app, |_| clipboard().wait_for_text()).unwrap(), "selected");
@@ -844,7 +852,7 @@ fn a_terminal_copies_its_selection_and_pastes_without_running_an_escape() {
         page_shows(&page, "pasted-once", &format!("({TEXT}).includes('a[201~b')"));
         press(app, (keys::Return, 36), ModifierType::empty());
         press(app, (keys::d, 40), ModifierType::CONTROL_MASK);
-        assert_eq!(written("pasted"), "^[[200~a[201~b^[[201~");
+        assert_eq!(written(&page, "pasted"), "^[[200~a[201~b^[[201~");
         // Until `cat` ended, the close asks.
         page_shows(&page, "pasted-end", &format!("({TEXT}).endsWith('\\ntrial$')"));
         close_tab(&page);
@@ -978,7 +986,7 @@ fn a_link_of_a_terminal_opens_only_with_the_key_held() {
             &page,
             "clear; echo https://collab.example/te''xt; printf '\\033]8;;https://collab.example/word\\033\\\\word\\033]8;;\\033\\\\\\n'; echo > ~/drawn",
         );
-        written("drawn");
+        written(&page, "drawn");
         let click = |row: u32, held: bool| page.eval(format!("for (const kind of ['mousedown', 'mouseup']) window.linkAt({row}, kind, {held})")).unwrap();
         page.eval(
             "window.linkAt = (row, kind, ctrlKey) => { const screen = document.querySelector('.xterm-screen'), box = screen.getBoundingClientRect();
@@ -1047,7 +1055,7 @@ fn a_terminal_has_the_colours_of_the_app() {
         page_shows(&page, "webgl-draws", "document.querySelector('.xterm-screen canvas')");
         for text in ["git status -sb", "ls -la", "cargo test"] {
             line(app, &page, text);
-            written("shown");
+            written(&page, "shown");
         }
         row_shows(app, "scene-row", "NAMES === 'kite|moss|kite' && FRONT === 'kite'");
         let background =

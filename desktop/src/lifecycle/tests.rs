@@ -6,7 +6,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
-use super::unit_tests::{LIMIT, build_cli, until};
+use super::unit_tests::{LIMIT, build_cli, until, until_or};
 use super::*;
 
 #[path = "address_cases.rs"]

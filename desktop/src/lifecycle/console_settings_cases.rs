@@ -127,7 +127,7 @@ fn a_change_reaches_every_open_terminal_at_once_and_is_saved() {
         }
         // Only so many lines stay.
         line(app, page, "seq 3000; echo > ~/counted");
-        written("counted");
+        written(page, "counted");
         // The page draws what the shell wrote after that.
         page_shows(page, "settings-counted", "document.querySelector('.xterm-rows').textContent.includes('2999')");
         page.eval("dispatchEvent(new CustomEvent('collab-console', { detail: 'select-all' })); document.execCommand('copy')").unwrap();
@@ -288,7 +288,7 @@ fn a_paste_goes_to_the_shell_only_from_the_terminal() {
         page_shows(&page, "paste-terminal", &format!("({TEXT}).endsWith('echo pasted > ~/said')"));
         assert!(page_has(&page, &format!("({TEXT}) === 'trial$ echo pasted > ~/said' && !document.getElementById('console-settings').hidden")));
         line(app, &page, "");
-        assert_eq!(written("said"), "pasted");
+        assert_eq!(written(&page, "said"), "pasted");
         close_tab(&page);
         until(|| !is_open(app, &page));
         app.exit(0);
