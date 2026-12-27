@@ -289,6 +289,37 @@ fn browser_proxy_streams_open_http_and_keeps_idle_websocket() {
 }
 
 #[test]
+fn browser_proxy_closes_a_silent_http_stream_when_its_client_leaves() {
+    let tmp = tempfile::tempdir().unwrap();
+    let proxy = start(tmp.path(), tmp.path());
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let target = listener.local_addr().unwrap();
+    let (released, eof) = mpsc::channel();
+    thread::scope(|scope| {
+        scope.spawn(move || {
+            let mut first = BufReader::new(accept(listener.try_clone().unwrap()));
+            assert!(line_head(&mut first).starts_with("GET /events "));
+            first.get_mut().write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n4\r\ndata\r\n").unwrap();
+            assert_eq!(first.read(&mut [0]).unwrap(), 0, "the proxy must release the origin without another event");
+            released.send(()).unwrap();
+
+            let mut second = BufReader::new(accept(listener));
+            assert!(line_head(&mut second).starts_with("GET /next "));
+            second.get_mut().write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nnext").unwrap();
+        });
+        let mut client = BufReader::new(connect(proxy.address()));
+        client.get_mut().write_all(format!("GET http://{target}/events HTTP/1.1\r\n\r\n").as_bytes()).unwrap();
+        assert!(line_head(&mut client).starts_with("HTTP/1.1 200"));
+        let mut chunk = [0; 9];
+        client.read_exact(&mut chunk).unwrap();
+        assert_eq!(&chunk, b"4\r\ndata\r\n");
+        drop(client);
+        eof.recv_timeout(LIMIT).expect("the origin did not see EOF while the proxy was running");
+        assert!(get(&proxy, &format!("http://{target}/next")).ends_with("\r\nnext"));
+    });
+}
+
+#[test]
 fn browser_proxy_file_rule_refuses_subresources_by_resolved_path_once() {
     let dir = tempfile::tempdir().unwrap();
     let page = dir.path().join("index.html");

@@ -79,7 +79,7 @@ impl Files {
         send(stream, format!("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: {mime}\r\nContent-Length: {size}\r\nReferrer-Policy: no-referrer\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n").as_bytes(), state)?;
         if head.method == "GET" {
             use std::io::Read;
-            pump(&mut file.by_ref().take(size), stream, state)?;
+            pump(&mut file.by_ref().take(size), stream, state, false)?;
         }
         Ok(())
     }

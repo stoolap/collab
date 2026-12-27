@@ -322,8 +322,11 @@ fn relay(mut client: BufReader<TcpStream>, mut server: TcpStream, length: Option
     thread::scope(|scope| -> io::Result<()> {
         // Read the response while forwarding a body (including 100 Continue).
         let up = thread::Builder::new().name("browser upload".into()).spawn_scoped(scope, || {
-            let result =
-                if let Some(length) = length { pump(&mut client.by_ref().take(length), &mut request, state) } else { pump(&mut client, &mut request, state) };
+            let result = if let Some(length) = length {
+                pump(&mut client.by_ref().take(length), &mut request, state, false)
+            } else {
+                pump(&mut client, &mut request, state, false)
+            };
             if result.is_err() {
                 let _ = request.shutdown(Shutdown::Both);
                 let _ = client.get_ref().shutdown(Shutdown::Both);
@@ -331,7 +334,7 @@ fn relay(mut client: BufReader<TcpStream>, mut server: TcpStream, length: Option
                 let _ = request.shutdown(Shutdown::Write);
             }
         })?;
-        let result = pump(&mut server, &mut response, state);
+        let result = pump(&mut server, &mut response, state, length.is_some());
         let how = if length.is_some() || result.is_err() { Shutdown::Both } else { Shutdown::Write };
         let _ = response.shutdown(how);
         if result.is_err() || length.is_some() {
@@ -346,17 +349,30 @@ fn retry(e: &io::Error) -> bool {
     matches!(e.kind(), io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut)
 }
 
-fn pump(input: &mut impl Read, output: &mut TcpStream, state: &State) -> io::Result<()> {
+fn pump(input: &mut impl Read, output: &mut TcpStream, state: &State, watch_http_client: bool) -> io::Result<()> {
     let mut buf = [0; 16 * 1024];
     while !state.stopped() {
         match input.read(&mut buf) {
             Ok(0) => break,
             Ok(n) => send(output, &buf[..n], state)?,
-            Err(e) if retry(&e) => (),
+            Err(e) if retry(&e) => {
+                // A Chromium HTTP client closes its connection to abandon a reply.
+                // Check only when the origin is silent. Tunnels preserve half-closes.
+                if watch_http_client && read_ended(output) {
+                    break;
+                }
+            }
             Err(e) => return Err(e),
         }
     }
     Ok(())
+}
+
+fn read_ended(stream: &TcpStream) -> bool {
+    let mut fd = libc::pollfd { fd: stream.as_raw_fd(), events: libc::POLLRDHUP, revents: 0 };
+    // SAFETY: stream keeps the descriptor open and poll writes to one live entry.
+    let ready = unsafe { libc::poll(&mut fd, 1, 0) };
+    ready > 0 && fd.revents & (libc::POLLRDHUP | libc::POLLHUP | libc::POLLERR) != 0
 }
 
 fn send(stream: &mut TcpStream, mut bytes: &[u8], state: &State) -> io::Result<()> {
