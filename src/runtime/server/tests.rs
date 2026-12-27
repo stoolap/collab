@@ -50,6 +50,151 @@ fn a_stopped_start_makes_no_new_database() {
     assert!(db.exists());
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn browser_sessions_keep_their_calls_and_do_not_repeat_an_interrupted_step() {
+    use serde_json::json;
+    if !crate::browser::available() {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let paths = Paths::new(temp.path().to_owned(), temp.path().join("sock"));
+    std::fs::write(temp.path().join("fixture.html"), "<title>Browser fixture</title>").unwrap();
+    let stop = AtomicBool::new(false);
+    let invoke = |member: &mut Local, id: &str, input: serde_json::Value| {
+        let input = serde_json::value::to_raw_value(&input).unwrap();
+        member.call("browser", Some(&input), id, &stop)
+    };
+    let open = json!({"steps":[{"op":"open","file":"fixture.html"}]});
+    let eval = json!({"steps":[{"op":"eval","js":"document.title"}]});
+    let (hub, server) = start(&paths).unwrap();
+    let mut member = Local::join(hub.clone(), &paths, "alice").unwrap();
+    let plan = crate::platform::paths::planning_file(&paths.data, "alice");
+    std::fs::create_dir_all(plan.parent().unwrap()).unwrap();
+    std::fs::write(&plan, "").unwrap();
+    let rejected = invoke(&mut member, "plan-eval", json!({"steps":[open["steps"][0],eval["steps"][0]]}));
+    assert!(rejected.1 && rejected.0.contains("No browser step ran"), "{rejected:?}");
+    let journal = crate::store::mcp_calls("alice");
+    assert!(!hub.read(|s| s.browser_called(&journal)).unwrap());
+    let opened = invoke(&mut member, "plan-open", open.clone());
+    assert!(!opened.1 && opened.0.contains("Browser fixture"), "{opened:?}");
+    std::fs::remove_file(plan).unwrap();
+    assert_eq!(invoke(&mut member, "plan-open", open), opened);
+    hub.write(|s| s.call_started(&journal, "browser:cut", "browser")).unwrap();
+    drop(member);
+    server.close().unwrap();
+
+    let (hub, server) = start(&paths).unwrap();
+    let mut member = Local::join(hub, &paths, "alice").unwrap();
+    let cut = invoke(&mut member, "cut", eval.clone());
+    assert!(cut.1 && cut.0.contains("did not repeat"), "{cut:?}");
+    let next = invoke(&mut member, "next", eval);
+    assert!(!next.1 && next.0.contains("previous pages are gone") && !next.0.contains("Browser fixture"), "{next:?}");
+    drop(member);
+    server.close().unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn browser_long_output_keeps_the_interrupted_step_and_boundary_denials() {
+    use serde_json::{json, value::to_raw_value};
+    use std::net::{Ipv4Addr, TcpListener};
+    use std::thread;
+    use std::time::Instant;
+    if !crate::browser::available() {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let paths = Paths::new(temp.path().to_owned(), temp.path().join("sock"));
+    std::fs::write(temp.path().join("fixture.html"), "<title>Browser fixture</title>").unwrap();
+    std::fs::write(temp.path().join("hidden.txt"), "Hidden fixture").unwrap();
+    let (hub, server) = start(&paths).unwrap();
+    std::fs::write(paths.data.join(crate::rules::FILE), "Read | hidden.txt | Fixture read denied.\n").unwrap();
+    let mut member = Local::join(hub, &paths, "alice").unwrap();
+    let stop = AtomicBool::new(false);
+    let open = to_raw_value(&json!({"steps":[{"op":"open","file":"fixture.html"}]})).unwrap();
+    let opened = member.call("browser", Some(&open), "open", &stop);
+    assert!(!opened.1 && opened.0.contains("Browser fixture"), "{opened:?}");
+
+    let effect = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    effect.set_nonblocking(true).unwrap();
+    let js = format!(
+        "(async () => {{ await fetch('hidden.txt'); await fetch('http://report-block.invalid/', {{mode:'no-cors'}}).catch(() => {{}}); await fetch('http://{}/effect', {{mode:'no-cors'}}); }})()",
+        effect.local_addr().unwrap(),
+    );
+    let call = to_raw_value(&json!({"steps":[{"op":"eval","js":"'🙂'.repeat(3500)"},{"op":"eval","js":js}]})).unwrap();
+    let (text, failed) = thread::scope(|scope| {
+        let observed = scope.spawn(|| {
+            let until = Instant::now() + Duration::from_secs(5);
+            loop {
+                if let Ok((socket, _)) = effect.accept() {
+                    stop.store(true, Ordering::Release);
+                    return Some(socket);
+                }
+                if Instant::now() >= until {
+                    stop.store(true, Ordering::Release);
+                    return None;
+                }
+                thread::sleep(Duration::from_millis(5));
+            }
+        });
+        let answer = member.call("browser", Some(&call), "long", &stop);
+        assert!(observed.join().unwrap().is_some(), "The effect did not reach the local listener.");
+        answer
+    });
+    assert!(failed && text.len() <= 12_000 && text.starts_with("1. eval: 🙂") && text.contains("[Output cut"));
+    assert!(text.contains("2. eval: The step may have taken effect. Collab did not repeat it.\nThe person stopped the call."));
+    assert!(text.contains("Blocked: report-block.invalid:80"));
+    assert!(text.lines().any(|line| line.starts_with("File rule: ") && line.contains("hidden.txt: Fixture read denied.")));
+    stop.store(false, Ordering::Release);
+    assert_eq!(member.call("browser", Some(&call), "long", &stop), (text, failed));
+    drop(member);
+    server.close().unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn browser_dispatches_on_the_new_claude_and_acp_tool_lists_only() {
+    use serde_json::{Value, json};
+    if !crate::browser::available() {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let paths = Paths::new(temp.path().to_owned(), temp.path().join("sock"));
+    let (hub, server) = start(&paths).unwrap();
+    hub.write(|s| s.save_session("bob", "fixture-session", None)).unwrap();
+    let claude = json!({"claudecode/toolUseId":"toolu_fixture"});
+    let acp = json!({"antigravity.google/conversation_id":"fixture-session","antigravity.google/root_conversation_id":"fixture-session"});
+    for (member, mode, meta, offered, allowed) in [
+        ("ann", "managed browser", &claude, true, true),
+        ("bob", "acp browser", &acp, true, true),
+        ("old", "managed quick", &claude, false, false),
+        ("aside", "btw browser", &claude, true, false),
+    ] {
+        let socket = ipc::connect(&paths.sock).unwrap();
+        ipc::read_timeout(&socket, Some(Duration::from_secs(5))).unwrap();
+        let mut tx = ipc::clone(&socket).unwrap();
+        writeln!(tx, "collab-hello {member} {mode}").unwrap();
+        let mut rx = BufReader::new(socket);
+        let mut request = |id, method, params| {
+            writeln!(tx, "{}", json!({"jsonrpc":"2.0","id":id,"method":method,"params":params})).unwrap();
+            let mut line = String::new();
+            rx.read_line(&mut line).unwrap();
+            let reply: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(reply["id"], id);
+            reply
+        };
+        let list = request(1, "tools/list", json!({}));
+        let tools = list["result"]["tools"].as_array().unwrap();
+        assert_eq!(tools.iter().any(|tool| tool["name"] == "browser"), offered, "{mode}");
+        let response = request(2, "tools/call", json!({"name":"browser","arguments":{"steps":[{"op":"eval","js":"4 + 5"}]},"_meta":meta}));
+        let answered = response["result"]["content"][0]["text"].as_str().is_some_and(|text| text.lines().next() == Some("1. eval: 9"));
+        assert_eq!(answered, allowed, "{mode}: {response}");
+        assert_eq!(hub.personal_mcp.browser.process(member).is_some(), allowed, "{mode}: {response}");
+    }
+    server.close().unwrap();
+}
+
 #[test]
 fn compare_shots_keeps_permissions_and_returns_images_or_paths() {
     use serde_json::{Value, json};

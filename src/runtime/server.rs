@@ -514,13 +514,17 @@ fn serve(shared: &door::Shared, mut stream: Stream) -> io::Result<()> {
             | "btw hold-reply"
             | "managed quick"
             | "acp quick"
-            | "btw quick"),
+            | "btw quick"
+            | "managed browser"
+            | "acp browser"
+            | "btw browser"),
         )) => (n, m),
         _ => (hello.trim_end(), ""),
     };
     let acp = mode.starts_with("acp");
     let managed = mode.starts_with("managed") || acp;
     let query = match mode {
+        _ if mode.ends_with(" browser") => mcp::Query::Browser,
         _ if mode.ends_with(" quick") => mcp::Query::Quick,
         _ if mode.ends_with(" hold-reply") => mcp::Query::HoldReply,
         _ if mode.ends_with(" compare-shots") => mcp::Query::CompareShots,
@@ -556,7 +560,7 @@ fn serve(shared: &door::Shared, mut stream: Stream) -> io::Result<()> {
         acp,
         questions,
         query,
-        task_edits: matches!(query, mcp::Query::TaskEdits | mcp::Query::CompareShots | mcp::Query::HoldReply | mcp::Query::Quick),
+        task_edits: query == mcp::Query::TaskEdits || query.compare_shots(),
         mcp: hub.mcp().map(Path::to_owned),
         slot,
         writer: Some(Mutex::new(stream)),
@@ -722,6 +726,14 @@ impl Local {
     /// `stop` set (the member's /stop) stops a fetch it waits on.
     pub fn call(&mut self, name: &str, args: Option<&RawValue>, id: &str, stop: &AtomicBool) -> (String, bool) {
         let Some(_work) = self.conn.hub.admit() else { return ("Collab is closing.".into(), true) };
+        if name == "browser" {
+            let input = match tools::args(args) {
+                Ok(input) => input,
+                Err(e) => return (format!("Invalid browser input: {e}"), true),
+            };
+            let result = self.conn.browser(input, &format!("browser:{id}"), stop);
+            return (result.text, result.is_error);
+        }
         let b = &mut self.b;
         b.text.clear();
         let ok = match self.conn.tool(Call { name, arguments: args, meta: None }, id, None, Some(stop), b) {

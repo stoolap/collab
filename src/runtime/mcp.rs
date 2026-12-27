@@ -254,14 +254,17 @@ pub fn tools(managed: bool, plan_mode: bool, moves: bool, questions: bool, query
             Query::BeforeAsks => before_asks(tools),
             Query::Asks => tools.iter_mut().filter(|t| t["name"] == "query").for_each(|t| t["description"] = QUERY_BEFORE_REFUSALS.into()),
             Query::Refusals => {}
-            Query::TaskEdits | Query::CompareShots | Query::HoldReply | Query::Quick => with_task_edits(tools),
+            Query::TaskEdits | Query::CompareShots | Query::HoldReply | Query::Quick | Query::Browser => with_task_edits(tools),
         }
-        with_task_waits(tools, matches!(query, Query::HoldReply | Query::Quick));
-        if matches!(query, Query::CompareShots | Query::HoldReply | Query::Quick) {
+        with_task_waits(tools, matches!(query, Query::HoldReply | Query::Quick | Query::Browser));
+        if query.compare_shots() {
             tools.push(serde_json::from_str(super::media::shots::SPEC).expect("compare_shots spec is JSON"));
         }
-        if query == Query::Quick {
+        if matches!(query, Query::Quick | Query::Browser) {
             with_quick(tools);
+        }
+        if query == Query::Browser {
+            tools.push(browser_spec());
         }
     }
     list.to_string()
@@ -277,6 +280,34 @@ pub enum Query {
     CompareShots,
     HoldReply,
     Quick,
+    Browser,
+}
+
+impl Query {
+    pub(crate) fn compare_shots(self) -> bool {
+        matches!(self, Self::CompareShots | Self::HoldReply | Self::Quick | Self::Browser)
+    }
+}
+
+pub(crate) fn browser_spec() -> serde_json::Value {
+    serde_json::json!({
+        "name": "browser",
+        "description": "Use a local browser. Run steps in order. Stop on error. Open a loopback URL or a file in your worktree or scratch. Eval JavaScript in the page. Console reads recent messages. Set the viewport or theme.",
+        "inputSchema": {
+            "type": "object",
+            "properties": { "steps": { "type": "array", "minItems": 1, "items": {
+                "type": "object",
+                "properties": {
+                    "op": { "enum": ["open", "eval", "console", "set"] },
+                    "url": { "type": "string" }, "file": { "type": "string" }, "js": { "type": "string" },
+                    "width": { "type": "integer" }, "height": { "type": "integer" },
+                    "theme": { "enum": ["light", "dark"] }
+                },
+                "required": ["op"], "additionalProperties": false
+            } } },
+            "required": ["steps"], "additionalProperties": false
+        }
+    })
 }
 
 pub(crate) fn with_quick(tools: &mut [serde_json::Value]) {
@@ -528,6 +559,17 @@ pub(crate) mod tests {
             }
         }
         assert_eq!(before, after);
+    }
+
+    #[test]
+    fn the_browser_tool_set_keeps_quick_and_survives_a_missing_executable() {
+        let list = |at| serde_json::from_str::<serde_json::Value>(&tools(true, false, true, true, at)).unwrap();
+        let quick = list(Query::Quick);
+        let mut browser = list(Query::Browser);
+        let added = browser["tools"].as_array_mut().unwrap().pop().unwrap();
+        assert_eq!(added, browser_spec());
+        assert_eq!(quick, browser);
+        assert!(browser["tools"].as_array().unwrap().iter().any(|t| t["inputSchema"]["properties"]["quick"]["type"] == "boolean"));
     }
 
     #[test]

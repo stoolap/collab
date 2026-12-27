@@ -130,8 +130,11 @@ impl Conn {
         if call.name == "ask" && self.questions {
             return self.tool_async(id_str, call.arguments, false, b);
         }
-        if call.name == "compare_shots" && matches!(self.query, mcp::Query::CompareShots | mcp::Query::HoldReply | mcp::Query::Quick) {
+        if call.name == "compare_shots" && self.query.compare_shots() {
             return self.tool_async(id_str, call.arguments, true, b);
+        }
+        if call.name == "browser" && self.query == mcp::Query::Browser {
+            return self.browser_async(id_str, call, b);
         }
         let ok = match self.tool(call, id_str, Some(jobs), None, b) {
             Ok(Some(ok)) => ok,
@@ -164,6 +167,107 @@ impl Conn {
         let mut workers = self.workers.lock().unwrap_or_else(PoisonError::into_inner);
         workers.retain(|worker| !worker.is_finished());
         workers.push(worker);
+    }
+
+    fn browser_async(self: &Arc<Self>, id: &str, call: Call<'_>, b: &mut Bufs) {
+        let input = match args::<serde_json::Value>(call.arguments) {
+            Ok(input) => input,
+            Err(e) => return mcp::tool_text(&mut b.out, id, &format!("Invalid browser input: {e}"), true),
+        };
+        let call_id = if self.acp {
+            let session = self.session.saved_session(&self.name).ok().flatten().map(|(id, _)| id);
+            let caller = call.meta.as_ref().map(CallMeta::caller);
+            if let Err(why) = crate::runtime::forward::acp_caller(caller.as_ref(), session.as_deref()) {
+                return mcp::tool_text(&mut b.out, id, why, true);
+            }
+            match crate::runtime::forward::browser_acp_key(&input) {
+                Ok(key) => key,
+                Err(why) => return mcp::tool_text(&mut b.out, id, why, true),
+            }
+        } else {
+            let Some(key) = call.meta.and_then(|m| m.tool_use_id).filter(|key| !key.is_empty()) else {
+                return mcp::tool_text(&mut b.out, id, "Claude Code did not give the browser call an ID. No step ran.", true);
+            };
+            format!("browser:{key}")
+        };
+        let key = id.to_owned();
+        let conn = self.clone();
+        let work = self.hub.question_call(&self.name);
+        let flag = work.stop.clone();
+        self.forwarding().push((key.clone(), flag.clone()));
+        let worker = crate::platform::log::spawn(thread::Builder::new().name("browser".into()), move || {
+            let result = match conn.hub.admit() {
+                Some(_admitted) => conn.browser(input, &call_id, &work.stop),
+                None => crate::browser::Output::error("Collab is closing."),
+            };
+            {
+                let mut running = conn.forwarding();
+                let Some(at) = running.iter().position(|(_, stop)| Arc::ptr_eq(stop, &work.stop)) else { return };
+                running.remove(at);
+            }
+            drop(work);
+            let mut out = Vec::new();
+            mcp::tool_text(&mut out, &key, &result.text, result.is_error);
+            conn.write(&out);
+        });
+        match worker {
+            Ok(worker) => self.own_worker(worker),
+            Err(e) => {
+                self.forwarding().retain(|(_, stop)| !Arc::ptr_eq(stop, &flag));
+                mcp::tool_text(&mut b.out, id, &format!("Cannot start the browser call: {e}"), true);
+            }
+        }
+    }
+
+    pub(super) fn browser(&self, input: serde_json::Value, id: &str, stop: &AtomicBool) -> crate::browser::Output {
+        use crate::browser::{Call, Output};
+        use crate::platform::{paths, scratch};
+        let stopped = || stop.load(Ordering::Acquire) || self.hub.is_stopping();
+        if stopped() {
+            return Output::error("The person stopped the browser call. No step ran.");
+        }
+        if (paths::planning_file(&self.data, &self.name).is_file() || (self.acp && self.hub.fixed_acp_plan()))
+            && let Some(why) = crate::rules::browser_plan_refusal(&input)
+        {
+            return Output::error(why);
+        }
+        let journal = crate::store::mcp_calls(&self.name);
+        match self.session.call_of(&journal, id) {
+            Ok(Some(crate::store::Call::Done { text, is_error })) => return Output { text, is_error },
+            Ok(Some(crate::store::Call::Started(_))) => return Output::error("The browser call may have taken effect. Collab did not repeat it."),
+            Err(e) => return Output::error(format!("Collab cannot read the browser call: {e}")),
+            Ok(None) => {}
+        }
+        let earlier = match self.session.browser_called(&journal) {
+            Ok(earlier) => earlier,
+            Err(e) => return Output::error(format!("Collab cannot read the browser history: {e}")),
+        };
+        let tree = self.data.join("worktrees").join(&self.name);
+        let tree = if tree.is_dir() { tree } else { self.root.to_path_buf() };
+        let scratch = match scratch::root(&self.data).and_then(|root| scratch::member_dir(&root, &self.name).map_err(|e| e.to_string())) {
+            Ok(scratch) => scratch,
+            Err(e) => return Output::error(format!("Cannot find the browser's scratch directory: {e}")),
+        };
+        if stopped() {
+            return Output::error("The person stopped the browser call. No step ran.");
+        }
+        if let Err(e) = self.session.call_started(&journal, id, "browser") {
+            return Output::error(format!("Collab cannot keep the browser call: {e}. No step ran."));
+        }
+        let (data, name, cwd, codex) = (self.data.clone(), self.name.clone(), tree.clone(), self.codex);
+        let check_file = Box::new(move |path: &Path| {
+            let input = serde_json::json!({"file_path":path});
+            match crate::rules::verdict(&data, Some(&name), "Read", &input, &cwd, codex, false) {
+                Some(crate::rules::Verdict::Deny(denial)) => Some(denial.reason),
+                Some(crate::rules::Verdict::Ask(reason)) => Some(reason),
+                None => None,
+            }
+        });
+        let result = self.hub.personal_mcp.browser.run(Call { member: &self.name, tree: &tree, scratch: &scratch, input, earlier, stop: &stopped, check_file });
+        if let Err(e) = self.session.call_done(&journal, id, &result.text, result.is_error) {
+            return Output::error(format!("Collab cannot keep the browser result: {e}. A step may have taken effect. Collab did not repeat it."));
+        }
+        result
     }
 
     /// Read cancellation and connection close while a question waits for

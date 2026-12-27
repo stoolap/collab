@@ -1,5 +1,27 @@
 use super::*;
 
+#[cfg(target_os = "linux")]
+#[test]
+fn clear_ends_the_members_browser_and_deletes_its_profile() {
+    use crate::browser::{Call, available};
+    if !available() {
+        return;
+    }
+    let mut app = App::offline(&["alice"]);
+    let root = tempfile::tempdir().unwrap();
+    let browser = &app.hub.personal_mcp.browser;
+    let input = serde_json::json!({"steps":[{"op":"eval","js":"document.title = 'Fixture'"}]});
+    let result =
+        browser.run(Call { member: "alice", tree: root.path(), scratch: root.path(), input, earlier: false, stop: &|| false, check_file: Box::new(|_| None) });
+    assert!(!result.is_error, "{}", result.text);
+    let (pid, profile) = browser.process("alice").unwrap();
+    assert!(profile.is_dir());
+    app.submit("/clear @alice");
+    assert!(app.hub.personal_mcp.browser.process("alice").is_none());
+    assert!(!Path::new("/proc").join(pid.to_string()).exists());
+    assert!(!profile.exists());
+}
+
 /// A /clear says its notice at once while git hangs; the branch with
 /// unmerged commits is named under it once a read started after the clear
 /// ends, not from one that began before. The held git is on the PATH of a

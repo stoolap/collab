@@ -138,13 +138,16 @@ fn message(v: &Value) -> Box<RawValue> {
 /// The tools the model is given, as Chat Completions takes them: a command
 /// and a patch, then collab's in `mcp::TOOLS`'s order, but `wait` and, with
 /// no `questions`, `ask`. A shot comparison returns paths, not images.
-fn tools(questions: bool, job_status: bool) -> io::Result<Box<RawValue>> {
+fn tools(questions: bool, job_status: bool, browser: bool) -> io::Result<Box<RawValue>> {
     let mut own: Vec<Value> = serde_json::from_str(&format!("[{}]", prompt::OWN_TOOLS)).map_err(io::Error::other)?;
     if job_status {
         own.push(serde_json::from_str(prompt::JOB_STATUS).map_err(io::Error::other)?);
     }
     let own = own.iter().map(|t| (&t["name"], &t["description"], &t["parameters"]));
-    let collab = prompt::collab_tools(true, questions, job_status, job_status);
+    let mut collab = prompt::collab_tools(true, questions, job_status, job_status);
+    if browser {
+        collab.push(crate::runtime::mcp::browser_spec());
+    }
     let list: Vec<Value> = own
         .chain(collab.iter().map(|t| (&t["name"], &t["description"], &t["inputSchema"])))
         .map(|(name, description, parameters)| json!({"type": "function", "function": {"name": name, "description": description, "parameters": parameters}}))
@@ -220,7 +223,8 @@ fn start_in(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>, home: PathB
     let (instructions, specs) = prompt_kept(&store, &session, || {
         let brief = prompt::brief(l.name, runs_watched(&l.paths.data, l.name));
         let fresh = prompt::instructions_with_skills(BASE, &brief, l.place, l.dir, &l.paths.root, skills.prompt());
-        Ok((fresh, tools(items.is_empty() && l.hub.is_some(), items.is_empty())?))
+        let managed = items.is_empty() && l.hub.is_some();
+        Ok((fresh, tools(managed, items.is_empty(), managed && crate::browser::available())?))
     })?;
     let questions = has_questions(&specs);
     let task_edits = has_task_edits(&specs);
@@ -891,7 +895,7 @@ impl Turn<'_> {
         let mut new = retained(&self.own.store, items, kept_summary);
         new.extend(next.map(RawValue::to_owned));
         let questions = self.own.collab.0.is_some();
-        let specs = tools(questions, true).map_err(|e| e.to_string())?;
+        let specs = tools(questions, true, self.own.collab.0.is_some() && crate::browser::available()).map_err(|e| e.to_string())?;
         let changed = specs.get() != self.own.specs.get();
         let renewed = crate::runtime::mcp::renew_quick_rule(&self.own.instructions);
         let prefix = (changed || renewed.is_some()).then_some((renewed.as_deref().unwrap_or(&self.own.instructions), specs.get()));

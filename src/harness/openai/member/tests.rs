@@ -1591,15 +1591,20 @@ fn compaction_keeps_current_tools_and_answers_them_without_rejoining() {
     let (job, _) = jobs.start("echo built", dir.path(), Default::default(), Duration::from_secs(5), &AtomicBool::new(false)).unwrap();
     job_ended(&events);
     let questions: Value = serde_json::from_str(include_str!("../../../app/question-example.json")).unwrap();
-    let (url, got) = server(vec![
+    let browser = crate::browser::available().then(browser_spec);
+    let mut replies = vec![
         Some(answer("before compaction")),
         Some(answer("summary")),
         Some(calls("status", "job_status", json!({"id":job}))),
         Some(calls("shot", "compare_shots", json!({"before":shot,"after":shot}))),
         Some(calls("edit", "task_accept", json!({"id":1,"add":["another check"]}))),
         Some(calls("ask", "ask", json!({"questions":questions}))),
-        Some(answer("done")),
-    ]);
+    ];
+    if browser.is_some() {
+        replies.push(Some(calls("browser", "browser", json!({"steps":[{"op":"eval","js":"2 + 3"}]}))));
+    }
+    replies.push(Some(answer("done")));
+    let (url, got) = server(replies);
     let (mut own, items) = own_of(&url, Some("openai/gpt-test"), db, Box::new(auth::Token("sk-test".into())), "s1", dir.path(), &tx);
     let mut local = crate::runtime::server::Local::join(hub.clone(), &paths, "ann").unwrap().with_questions(false).with_task_edits(false);
     let args = serde_json::value::to_raw_value(&json!({"title":"Check the parser"})).unwrap();
@@ -1630,7 +1635,8 @@ fn compaction_keeps_current_tools_and_answers_them_without_rejoining() {
     member.send("Use the new tools.", &NO_MODEL).unwrap();
     assert_eq!(turn_and_next(&events, Duration::ZERO).0.last().map(String::as_str), Some("end: false "));
     let got = got.lock().unwrap();
-    let new = tools_with(true, false, &[], true, true, true, true);
+    assert_eq!(added.iter().any(|tool| tool == "browser"), browser.is_some());
+    let new = tools_with(true, false, browser.as_slice(), true, true, true, true);
     for request in &got[..2] {
         assert_eq!(request["tools"], serde_json::from_str::<Value>(old.get()).unwrap());
     }
@@ -1642,6 +1648,9 @@ fn compaction_keeps_current_tools_and_answers_them_without_rejoining() {
     assert_eq!(output(&got[4], "shot"), "Same pixels (1x1).");
     assert!(output(&got[5], "edit").contains("Changed acceptance criteria"));
     assert!(output(&got[6], "ask").contains("sent. The answer comes as a message."));
+    if browser.is_some() {
+        assert_eq!(output(&got[7], "browser").lines().next(), Some("1. eval: 5"));
+    }
     assert_eq!(store.accept(1).unwrap(), "another check");
     assert_eq!(store.pending_questions().unwrap().len(), 1);
     assert_eq!(store.prompt_of("s1").unwrap().unwrap().1.as_deref(), Some(new.get()));

@@ -417,6 +417,12 @@ impl Runner<'_> {
         if let Some(pinned) = pinned {
             return self.mcp(p, args, mode, pinned, emit);
         }
+        if p.name == "browser"
+            && self.live.mode(mode) == "plan"
+            && let Some(why) = crate::rules::browser_plan_refusal(args)
+        {
+            return error(why.into());
+        }
         if p.name == "job_status" {
             let id = args["id"].as_str().unwrap_or_default();
             let lines = args.get("lines").map(|n| n.as_u64().unwrap_or(0));

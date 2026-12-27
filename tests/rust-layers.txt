@@ -1,8 +1,10 @@
 # Lowest to highest. Imports may point down, not up.
-order names model_names openai_accounting text platform settings_paths http mcp mcp_config nextest store trust rules mcp_tools runtime harness agents web update app tui cli
+order names model_names openai_accounting text platform settings_paths http mcp mcp_config nextest store trust rules mcp_tools browser runtime harness agents web update app tui cli
 
 # Conditions in production src/ modules outside the platform module.
 # Count one per cfg attribute, cfg_attr attribute or cfg! call with an OS predicate.
+cfg src/browser.rs 5 # Linux CDP, Chromium and local file opening. Other platforms do not expose the tool.
+cfg src/browser/tool.rs 6 # The interface stays available to the harnesses without a Chromium implementation.
 cfg src/cli.rs 2 # The SSH relay and the watched tools need Unix sockets.
 cfg src/cli/locks.rs 2 # Local advisory file locks.
 cfg src/cli/shim.rs 2 # Socket shutdown and process exit.

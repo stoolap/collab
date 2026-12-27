@@ -14,7 +14,6 @@
 
 pub mod agents;
 pub mod app;
-#[cfg(target_os = "linux")]
 mod browser;
 pub mod cli;
 pub mod harness;

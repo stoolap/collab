@@ -160,6 +160,10 @@ pub(crate) struct Limits<'a> {
 pub(crate) struct Killer(Arc<Mutex<Option<Child>>>);
 
 impl Killer {
+    pub(crate) fn new(child: Child) -> Self {
+        Self(Arc::new(Mutex::new(Some(child))))
+    }
+
     pub(crate) fn kill(&self) {
         let child = self.0.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(mut child) = child {
@@ -249,7 +253,7 @@ impl Process {
             }
         };
         Ok(Self {
-            child: Killer(Arc::new(Mutex::new(Some(child)))),
+            child: Killer::new(child),
             #[cfg(unix)]
             stop_pipes,
             jobs: Some(jobs),

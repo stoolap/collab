@@ -1,0 +1,397 @@
+// Copyright 2026 Stoolap Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+use std::collections::BTreeMap;
+use std::fmt::{self, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, TryLockError};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use serde::Deserialize;
+use serde_json::Value;
+
+use super::cdp::{Error, Wait};
+use super::page::{Page, Step};
+use super::process::Executable;
+use super::tool::{CUT, TEXT_LIMIT};
+use super::{Call, Output};
+
+const IDLE: Duration = Duration::from_secs(10 * 60);
+const STEP_LIMIT: Duration = Duration::from_secs(15);
+const TOTAL_LIMIT: Duration = Duration::from_secs(60);
+
+#[derive(Default)]
+pub(crate) struct Pool {
+    slots: Mutex<Slots>,
+}
+
+#[derive(Default)]
+struct Slots {
+    closed: bool,
+    members: BTreeMap<String, Arc<Slot>>,
+}
+
+#[derive(Default)]
+struct Slot {
+    retired: AtomicBool,
+    state: Mutex<State>,
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct State {
+    page: Option<Page>,
+    opened: bool,
+    idle: Option<Instant>,
+    reaping: bool,
+    reaper: Option<JoinHandle<()>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Input {
+    steps: Vec<Value>,
+}
+
+fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
+    value.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Pool {
+    pub(crate) fn run(&self, call: Call<'_>) -> Output {
+        let exe = Executable::installed_for(call.stop);
+        if (call.stop)() {
+            return Output::error("The person stopped the browser call. No step ran.");
+        }
+        let Some(exe) = exe else {
+            return Output::error("No Chromium executable was found.");
+        };
+        self.run_with(call, exe)
+    }
+
+    fn run_with(&self, call: Call<'_>, exe: &Executable) -> Output {
+        let Call { member, tree, scratch, input, earlier, stop, check_file } = call;
+        let input: Input = match serde_json::from_value(input) {
+            Ok(input) => input,
+            Err(e) => return Output::error(format!("Invalid browser input: {e}")),
+        };
+        if input.steps.is_empty() {
+            return Output::error("Give at least one browser step.");
+        }
+        let slot = {
+            let mut slots = lock(&self.slots);
+            if slots.closed {
+                return Output::error("Collab is closing.");
+            }
+            slots.members.entry(member.into()).or_default().clone()
+        };
+        let stopped = || stop() || slot.retired.load(Ordering::Acquire);
+        let until = Instant::now() + TOTAL_LIMIT;
+        let start = Wait { until: until.min(Instant::now() + STEP_LIMIT), stopped: &stopped };
+        let mut state = loop {
+            if let Err(e) = start.check() {
+                return Output::error(e.to_string());
+            }
+            match slot.state.try_lock() {
+                Ok(state) => break state,
+                Err(TryLockError::Poisoned(e)) => break e.into_inner(),
+                Err(TryLockError::WouldBlock) => thread::park_timeout(Duration::from_millis(10)),
+            }
+        };
+        let mut text = Text::default();
+        if state.page.is_none() {
+            let page = match Page::start(exe, tree, scratch, check_file, start) {
+                Ok(page) => page,
+                Err(why) => return Output::error(why),
+            };
+            if !state.reaping {
+                if let Some(finished) = state.reaper.take() {
+                    let _ = finished.join();
+                }
+                let watched = slot.clone();
+                match thread::Builder::new().name("browser-idle".into()).spawn(move || watched.reap()) {
+                    Ok(reaper) => state.reaper = Some(reaper),
+                    Err(error) => return Output::error(format!("Cannot watch the browser's idle time: {error}")),
+                }
+                state.reaping = true;
+            }
+            if state.opened || earlier {
+                let _ = writeln!(text, "The browser reopened. Its previous pages are gone.");
+            }
+            state.opened = true;
+            state.page = Some(page);
+        }
+        let (output, broken) = if let Some(page) = state.page.as_mut() {
+            steps(page, input.steps, until, &stopped, text)
+        } else {
+            return Output::error("Chromium did not start.");
+        };
+        if broken {
+            state.page = None;
+            state.idle = None;
+        } else {
+            state.idle = Some(Instant::now() + IDLE);
+        }
+        slot.changed.notify_one();
+        output
+    }
+
+    pub(crate) fn end_member(&self, member: &str) {
+        let slot = lock(&self.slots).members.remove(member);
+        if let Some(slot) = slot {
+            slot.end();
+        }
+    }
+
+    pub(crate) fn close(&self) {
+        let members = {
+            let mut slots = lock(&self.slots);
+            slots.closed = true;
+            std::mem::take(&mut slots.members)
+        };
+        for slot in members.values() {
+            slot.retired.store(true, Ordering::Release);
+        }
+        for (_, slot) in members {
+            slot.end();
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn process(&self, member: &str) -> Option<(u32, std::path::PathBuf)> {
+        let slot = lock(&self.slots).members.get(member)?.clone();
+        lock(&slot.state).page.as_ref().map(|page| (page.pid(), page.profile().to_owned()))
+    }
+
+    #[cfg(test)]
+    pub(super) fn webrtc_time(&self, member: &str) -> Duration {
+        let slot = lock(&self.slots).members[member].clone();
+        lock(&slot.state).page.as_ref().unwrap().webrtc_time
+    }
+}
+
+impl Drop for Pool {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+impl Slot {
+    fn end(&self) {
+        self.retired.store(true, Ordering::Release);
+        let reaper = {
+            let mut state = lock(&self.state);
+            state.page = None;
+            self.changed.notify_one();
+            state.reaper.take()
+        };
+        if let Some(reaper) = reaper {
+            let _ = reaper.join();
+        }
+    }
+
+    fn reap(&self) {
+        let mut state = lock(&self.state);
+        while let Some(until) = state.idle.filter(|_| state.page.is_some() && !self.retired.load(Ordering::Acquire)) {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                state.page = None;
+                state.idle = None;
+                break;
+            }
+            state = self.changed.wait_timeout(state, left).unwrap_or_else(PoisonError::into_inner).0;
+        }
+        state.reaping = false;
+    }
+}
+
+fn steps(page: &mut Page, steps: Vec<Value>, until: Instant, stopped: &dyn Fn() -> bool, mut text: Text) -> (Output, bool) {
+    let mut notices = Text::default();
+    let mut failed = false;
+    let mut broken = false;
+    for (i, input) in steps.into_iter().enumerate() {
+        let wait = Wait { until: until.min(Instant::now() + STEP_LIMIT), stopped };
+        if let Err(error) = wait.check() {
+            let _ = writeln!(notices, "{}. {error}", i + 1);
+            failed = true;
+            break;
+        }
+        let step = match serde_json::from_value::<Step>(input) {
+            Ok(step) => step,
+            Err(e) => {
+                let _ = writeln!(notices, "{}. Invalid step: {e}", i + 1);
+                failed = true;
+                break;
+            }
+        };
+        let name = step.name();
+        match page.step(step, wait) {
+            Ok(result) => {
+                let _ = writeln!(text, "{}. {name}: {result}", i + 1);
+            }
+            Err(error) => {
+                let _ = write!(notices, "{}. {name}: ", i + 1);
+                if let Error::Transport { sent, .. } = error {
+                    broken = true;
+                    if sent && name != "console" {
+                        let _ = writeln!(notices, "The step may have taken effect. Collab did not repeat it.");
+                    }
+                }
+                let _ = writeln!(notices, "{error}");
+                failed = true;
+                break;
+            }
+        }
+    }
+    for (target, n) in page.proxy.take_blocked() {
+        let _ = writeln!(notices, "Blocked: {target}, {n} requests.");
+    }
+    for (path, why) in page.proxy.take_file_refusals() {
+        let _ = writeln!(notices, "File rule: {}: {why}", path.display());
+    }
+    (Output { text: text.finish(notices), is_error: failed }, broken)
+}
+
+#[derive(Default)]
+struct Text {
+    text: String,
+    cut: bool,
+}
+
+impl fmt::Write for Text {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        if !self.cut {
+            let n = text.floor_char_boundary(TEXT_LIMIT - self.text.len());
+            self.text.push_str(&text[..n]);
+            self.cut = n < text.len();
+        }
+        Ok(())
+    }
+}
+
+impl Text {
+    fn finish(mut self, mut notices: Self) -> String {
+        self.text.truncate(self.text.trim_end().len());
+        notices.text.truncate(notices.text.trim_end().len());
+        let separator = usize::from(!self.text.is_empty() && !notices.text.is_empty());
+        let cut = self.cut || notices.cut || self.text.len() + separator + notices.text.len() > TEXT_LIMIT;
+        if cut {
+            // Keep notices even when an earlier step fills the result.
+            let limit = TEXT_LIMIT - CUT.len();
+            notices.text.truncate(notices.text.floor_char_boundary(limit));
+            let left = limit.saturating_sub(notices.text.len() + separator);
+            self.text.truncate(self.text.floor_char_boundary(left));
+            self.text.truncate(self.text.trim_end().len());
+        }
+        if !self.text.is_empty() && !notices.text.is_empty() {
+            self.text.push('\n');
+        }
+        self.text.push_str(&notices.text);
+        if cut {
+            self.text.push_str(CUT);
+        }
+        self.text
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    use std::path::Path;
+
+    fn fixture<'a>(member: &'a str, root: &'a Path, input: Value) -> Call<'a> {
+        Call { member, tree: root, scratch: root, input, earlier: false, stop: &|| false, check_file: Box::new(|_| None) }
+    }
+
+    fn pid(pool: &Pool, member: &str) -> u32 {
+        lock(&lock(&pool.slots).members[member].state).page.as_ref().unwrap().pid()
+    }
+
+    #[test]
+    fn browser_keeps_separate_pages_and_ends_a_members_process_and_idle_profile() {
+        let Some(exe) = Executable::installed() else { return };
+        let root = tempfile::tempdir().unwrap();
+        let pool = Pool::default();
+        for (member, title) in [("alice", "Blue fixture"), ("bob", "Green fixture")] {
+            std::fs::write(root.path().join(format!("{member}.html")), format!("<!doctype html><title>{title}</title>")).unwrap();
+            let input = json!({"steps":[{"op":"open","file":format!("{member}.html")}]});
+            let result = pool.run_with(fixture(member, root.path(), input), exe);
+            assert!(!result.is_error && result.text.contains(title), "{}", result.text);
+            assert!(!result.text.contains("collab-browser-check.invalid"), "{}", result.text);
+        }
+        let (alice, bob) = (pid(&pool, "alice"), pid(&pool, "bob"));
+        assert_ne!(alice, bob);
+        let input = json!({"steps":[
+            {"op":"set","width":560,"height":480,"theme":"dark"},
+            {"op":"eval","js":"console.log(document.title); [document.title, innerWidth, matchMedia('(prefers-color-scheme: dark)').matches]"},
+            {"op":"console"}
+        ]});
+        let result = pool.run_with(fixture("alice", root.path(), input), exe);
+        assert!(!result.is_error && result.text.contains(r#"["Blue fixture",560,true]"#) && result.text.contains("log Blue fixture"), "{}", result.text);
+        assert_eq!(pid(&pool, "alice"), alice);
+        let open = |id| Path::new("/proc").join(format!("{id}")).exists();
+        pool.end_member("alice");
+        assert!(!open(alice) && open(bob));
+        // Advance only the test's deadline. The timer must end the process
+        // without a request to it and without ending another slot.
+        let slot = lock(&pool.slots).members["bob"].clone();
+        lock(&slot.state).idle = Some(Instant::now());
+        slot.changed.notify_one();
+        let until = Instant::now() + Duration::from_secs(3);
+        while open(bob) && Instant::now() < until {
+            thread::park_timeout(Duration::from_millis(10));
+        }
+        assert!(!open(bob));
+        let result = pool.run_with(fixture("bob", root.path(), json!({"steps":[{"op":"eval","js":"document.title"}]})), exe);
+        assert!(result.text.contains("previous pages are gone") && !result.text.contains("Green fixture"), "{}", result.text);
+    }
+
+    #[test]
+    fn browser_stops_before_start_and_does_not_run_a_step_after_failure() {
+        let Some(exe) = Executable::installed() else { return };
+        let root = tempfile::tempdir().unwrap();
+        let pool = Pool::default();
+        let input = json!({"steps":[{"op":"open","url":"file:///fixture.html"},{"op":"eval","js":"'Must not run'"}]});
+        let mut call = fixture("alice", root.path(), input.clone());
+        call.stop = &|| true;
+        let result = pool.run_with(call, exe);
+        assert!(result.is_error && result.text.contains("stopped"));
+        assert!(lock(&lock(&pool.slots).members["alice"].state).page.is_none());
+        let result = pool.run_with(fixture("alice", root.path(), input), exe);
+        assert!(result.is_error && result.text.contains("HTTP or HTTPS") && !result.text.contains("Must not run"), "{}", result.text);
+    }
+
+    #[test]
+    fn browser_text_cut_keeps_the_result_utf8_and_within_its_limit() {
+        let mut text = Text::default();
+        let _ = write!(text, "{}", "🙂".repeat(3500));
+        let result = text.finish(Text::default());
+        assert!((TEXT_LIMIT - 4..=TEXT_LIMIT).contains(&result.len()) && result.ends_with(CUT));
+    }
+
+    #[test]
+    fn browser_text_notices_report_a_cut_even_when_they_fill_the_result() {
+        let mut text = Text::default();
+        let mut notices = Text::default();
+        let _ = writeln!(text, "Successful step");
+        let _ = writeln!(notices, "Blocked: {}", "🙂".repeat(3500));
+        let result = text.finish(notices);
+        assert!((TEXT_LIMIT - 4..=TEXT_LIMIT).contains(&result.len()) && result.ends_with(CUT));
+        assert!(result.contains("Blocked: 🙂") && !result.contains("Successful step"));
+    }
+}

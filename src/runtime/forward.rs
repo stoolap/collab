@@ -64,11 +64,18 @@ pub(crate) struct State {
     offers: Mutex<Offers>,
     listing: Mutex<Listing>,
     pub(crate) pool: mcp::procs::Pool,
+    pub(crate) browser: crate::browser::Pool,
 }
 
 impl Default for State {
     fn default() -> Self {
-        Self { grants: Mutex::new(Grants::new()), offers: Mutex::default(), listing: Mutex::default(), pool: mcp::procs::Pool::default() }
+        Self {
+            grants: Mutex::new(Grants::new()),
+            offers: Mutex::default(),
+            listing: Mutex::default(),
+            pool: mcp::procs::Pool::default(),
+            browser: crate::browser::Pool::default(),
+        }
     }
 }
 
@@ -337,12 +344,14 @@ pub(crate) fn stop_all(state: &State) {
         stop.store(true, Ordering::SeqCst);
     }
     state.pool.close();
+    state.browser.close();
 }
 
 pub(crate) fn end_member(state: &State, name: &str) {
     revoke(state, name);
     state.offers().retain(|(n, _)| n != name);
     state.pool.end_member(name);
+    state.browser.end_member(name);
 }
 
 /// The output of call `full` that was running when collab stopped.
@@ -534,6 +543,10 @@ impl AcpKey {
     fn prefix(&self) -> &str {
         &self.id[..self.fingerprint_end]
     }
+}
+
+pub(crate) fn browser_acp_key(input: &Value) -> Result<String, &'static str> {
+    AcpKey::new("browser", input).map(|key| key.id)
 }
 
 /// A live approval and send belong to this worker, not to the ACP permission

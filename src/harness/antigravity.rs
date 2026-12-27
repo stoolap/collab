@@ -120,14 +120,18 @@ fn start_with(mut cmd: Command, l: &Launch, exe: &Path, old_dir: Option<PathBuf>
     const TASK_EDITS: &str = "\ncollab tool set: task edits";
     const COMPARE_SHOTS: &str = "\ncollab tool set: task edits compare shots";
     const QUICK: &str = "\ncollab tool set: task edits compare shots quick";
+    const BROWSER: &str = "\ncollab tool set: task edits compare shots quick browser";
     let kept = previous.and_then(|_| std::fs::read_to_string(prompt_file(l.paths, l.name)).ok()).unwrap_or_default();
     let personal_command = previous.is_none() || kept.contains(crate::runtime::mcp::PERSONAL_COMMAND);
     let system = format!("{}\n\n{}", brief(l.name, personal_command), l.place);
-    let quick = previous.is_none() || kept.ends_with(QUICK);
+    let browser = if previous.is_none() { crate::browser::available() } else { kept.ends_with(BROWSER) };
+    let quick = previous.is_none() || browser || kept.ends_with(QUICK);
     let compare_shots = kept.ends_with(COMPARE_SHOTS);
     let task_edits = kept.ends_with(TASK_EDITS);
     let mut args = vec![json!("mcp"), json!("--as"), json!(l.name), json!("--acp")];
-    if quick {
+    if browser {
+        args.push(json!("--browser"));
+    } else if quick {
         args.push(json!("--quick"));
     } else if compare_shots {
         args.push(json!("--compare-shots"));
@@ -204,7 +208,7 @@ fn start_with(mut cmd: Command, l: &Launch, exe: &Path, old_dir: Option<PathBuf>
     }
     if quick {
         client.quick_tasks = true;
-        prompt.push_str(QUICK);
+        prompt.push_str(if browser { BROWSER } else { QUICK });
     } else if compare_shots {
         prompt.push_str(COMPARE_SHOTS);
     } else if task_edits {

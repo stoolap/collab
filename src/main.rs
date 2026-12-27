@@ -1045,6 +1045,9 @@ fn mcp(args: &[String]) -> std::io::Result<()> {
         [m, flag, rest @ ..] if flag == "--quick" && m == "--managed" => (Some("managed quick"), rest),
         [m, flag, rest @ ..] if flag == "--quick" && m == "--acp" => (Some("acp quick"), rest),
         [m, flag, rest @ ..] if flag == "--quick" && m == "--btw" => (Some("btw quick"), rest),
+        [m, flag, rest @ ..] if flag == "--browser" && m == "--managed" => (Some("managed browser"), rest),
+        [m, flag, rest @ ..] if flag == "--browser" && m == "--acp" => (Some("acp browser"), rest),
+        [m, flag, rest @ ..] if flag == "--browser" && m == "--btw" => (Some("btw browser"), rest),
         [m, rest @ ..] if matches!(m.as_str(), "--managed" | "--acp" | "--btw") => (Some(&m[2..]), rest),
         _ => (None, rest),
     };

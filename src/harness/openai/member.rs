@@ -143,6 +143,12 @@ fn tools_with(images: bool, web: bool, mcp: &[Value], questions: bool, job_statu
     super::turn::specs(&collab, images, web)
 }
 
+fn browser_spec() -> Value {
+    let mut spec = crate::runtime::mcp::browser_spec();
+    let parameters = spec["inputSchema"].take();
+    serde_json::json!({"type":"function", "name":spec["name"], "description":spec["description"], "strict":false, "parameters":parameters})
+}
+
 pub(super) fn has_questions(specs: &RawValue) -> bool {
     has_function(specs, "ask")
 }
@@ -410,7 +416,8 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         let web = super::turn::web_offer(&store, login.as_ref().ok().and_then(|l| l.sign_in()).as_deref(), &session);
         let brief = prompt::brief(l.name, runs_watched(&l.paths.data, l.name));
         let instructions = prompt::instructions_with_skills(&instruction_base(web, true), &brief, l.place, l.dir, &l.paths.root, skills.prompt());
-        (instructions, tools_with(true, web, &[], items.is_empty() && l.hub.is_some(), items.is_empty(), items.is_empty(), items.is_empty()))
+        let browser = (items.is_empty() && l.hub.is_some() && crate::browser::available()).then(browser_spec);
+        (instructions, tools_with(true, web, browser.as_slice(), items.is_empty() && l.hub.is_some(), items.is_empty(), items.is_empty(), items.is_empty()))
     })?;
     let (cmds, rx) = mpsc::channel();
     let (answers, answered) = mpsc::channel();
@@ -934,7 +941,11 @@ fn offer_mcp(own: &mut Own, items: &[Box<RawValue>], stop: &AtomicBool, emit: &m
     for note in &offer.notes {
         emit(AgentEvent::Text(format!("[collab] {note}\n")));
     }
-    let mcp: Vec<Value> = offer.tools.iter().map(|(full, tool)| super::turn::mcp_spec(full, tool)).collect();
+    let mcp: Vec<Value> = has_function(&own.specs, "browser")
+        .then(browser_spec)
+        .into_iter()
+        .chain(offer.tools.iter().map(|(full, tool)| super::turn::mcp_spec(full, tool)))
+        .collect();
     let specs = tools_with(
         true,
         super::turn::has_web(&own.specs),
@@ -1007,7 +1018,9 @@ fn turn(
         instructions: &mut own.instructions,
         specs: &mut own.specs,
         fresh: &|web, mcp| {
-            (instructions(&own.name, &own.data, &own.place, &own.dir, &own.root, web, sources), tools_with(true, web, mcp, questions, true, true, true))
+            let browser = questions && crate::browser::available();
+            let mcp = browser.then(browser_spec).into_iter().chain(mcp.iter().cloned()).collect::<Vec<_>>();
+            (instructions(&own.name, &own.data, &own.place, &own.dir, &own.root, web, sources), tools_with(true, web, &mcp, questions, true, true, true))
         },
         web_ok: &mut own.web_ok,
         no_images: &mut own.no_images,

@@ -1,5 +1,18 @@
-//! The local browser boundary.
+//! Managed members' local browser sessions.
 
-// Task 3901 attaches this boundary to the Chromium session.
-#[allow(dead_code)]
-pub(crate) mod proxy;
+#[cfg(target_os = "linux")]
+mod cdp;
+#[cfg(target_os = "linux")]
+mod page;
+#[cfg(target_os = "linux")]
+mod pool;
+#[cfg(target_os = "linux")]
+mod process;
+#[cfg(target_os = "linux")]
+mod proxy;
+mod tool;
+
+pub(crate) use tool::{Call, CheckFile, Output, Pool, available};
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests;

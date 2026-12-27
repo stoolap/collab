@@ -2415,6 +2415,13 @@ pub fn hook_with_lock(data: &Path, name: Option<&str>, event: &str, held: impl F
     let main_turn = e["permission_mode"] != "plan" && e["agent_id"].is_null() && e["agent_type"].is_null();
     let mode = e["permission_mode"].as_str().unwrap_or_default();
     let input = &e["tool_input"];
+    if tool == "mcp__collab__browser"
+        && mode == "plan"
+        && let Some(reason) = browser_plan_refusal(input)
+    {
+        keep(tool, input, "turn", reason);
+        return Some(decided("deny", reason));
+    }
     let (decision, reason) = match refused.or_else(|| verdict(data, name, tool, input, cwd, false, false)) {
         Some(Verdict::Ask(why)) if main_turn => ("ask", format!("{RULE_ASK}collab's rule: {why}")),
         Some(Verdict::Deny(denial)) => {
@@ -2522,6 +2529,10 @@ impl Denial {
 pub(crate) enum Verdict {
     Deny(Denial),
     Ask(String),
+}
+
+pub(crate) fn browser_plan_refusal(input: &serde_json::Value) -> Option<&'static str> {
+    input["steps"].as_array()?.iter().any(|step| step["op"] == "eval").then_some("Browser eval does not run in plan mode. No browser step ran.")
 }
 
 /// The verdict on member `name`'s call, decided once: `refusal` and `hook`

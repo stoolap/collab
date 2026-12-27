@@ -64,6 +64,12 @@ impl Session {
         Ok(())
     }
 
+    pub(crate) fn browser_called(&self, session: &str) -> Result<bool> {
+        let mut rows = self.db.query("SELECT call FROM calls WHERE session = $1 AND tool = 'browser' LIMIT 1", (session,))?;
+        let found = rows.advance();
+        rows.error().map_or(Ok(found), Err)
+    }
+
     /// Keeps `calls` of `session`, a `tool`'s, all or none: each not kept
     /// yet as started, then each with a reply as done. A call kept done
     /// already keeps its result; one kept as started gets its reply. A
