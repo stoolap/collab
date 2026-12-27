@@ -1053,6 +1053,8 @@ fn a_terminal_has_the_colours_of_the_app() {
             "((color, of) => color(of('.xterm-scrollable-element')) === color(of('#console-screen')) && color(of('.xterm-viewport')) === 'rgba(0, 0, 0, 0)')(
             element => getComputedStyle(element).backgroundColor, name => document.querySelector(name))";
         page_shows(&page, "scene-colours", background);
+        // On Windows an element that may scroll shows a bar, also with nothing to scroll.
+        page_shows(&page, "scene-one-bar", "getComputedStyle(document.querySelector('.xterm-viewport')).overflowY === 'hidden'");
         page_shows(&page, "scene-scrolls", "getComputedStyle(document.querySelector('.xterm-scrollable-element > .scrollbar.vertical')).opacity === '1'");
         screenshot(&page, "terminal", "true");
 

@@ -128,16 +128,11 @@ fn shortcut(key: Key, held: &Held, at_terminal: bool) -> Option<Shortcut> {
         (Key::Digit(digit), false) => Some(Shortcut::Tab(digit - 1)),
         (Key::Tab, false) => Some(Shortcut::Next),
         (Key::Tab, true) => Some(Shortcut::Previous),
-        (Key::N, shift) if app_has(shift, at_terminal) => Some(Shortcut::New),
-        (Key::W, shift) if app_has(shift, at_terminal) => Some(Shortcut::Close),
-        (Key::T, true) if console::HERE => Some(Shortcut::Terminal),
+        (Key::N, shift) if shift || !at_terminal => Some(Shortcut::New),
+        (Key::W, shift) if shift || !at_terminal => Some(Shortcut::Close),
+        (Key::T, true) => Some(Shortcut::Terminal),
         _ => None,
     }
-}
-
-#[cfg(not(target_os = "macos"))]
-fn app_has(shift: bool, at_terminal: bool) -> bool {
-    if shift { console::HERE } else { !at_terminal }
 }
 
 #[cfg(test)]
@@ -169,15 +164,13 @@ mod tests {
         }
     }
 
-    /// Windows opens no terminal tab yet, so no key for one.
     #[cfg(not(target_os = "macos"))]
     #[test]
-    fn the_terminal_tab_has_its_keys_except_on_windows() {
+    fn a_terminal_takes_ctrl_n_and_w_and_the_app_has_them_with_shift() {
         let read = |key, shift, at_terminal| shortcut(key, &Held { ctrl: true, alt: false, shift }, at_terminal);
-        let ours = |shortcut| cfg!(unix).then_some(shortcut);
         for at_terminal in [false, true] {
             let keys = [Key::T, Key::N, Key::W].map(|key| read(key, true, at_terminal));
-            assert_eq!(keys, [ours(Shortcut::Terminal), ours(Shortcut::New), ours(Shortcut::Close)]);
+            assert_eq!(keys, [Shortcut::Terminal, Shortcut::New, Shortcut::Close].map(Some));
             assert_eq!([read(Key::Tab, false, at_terminal), read(Key::Digit(1), false, at_terminal)], [Some(Shortcut::Next), Some(Shortcut::Tab(0))]);
         }
         assert_eq!([Key::N, Key::W].map(|key| read(key, false, true)), [None; 2]);

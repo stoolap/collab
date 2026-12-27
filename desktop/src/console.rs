@@ -25,13 +25,13 @@ use crate::{files, lifecycle, switcher, tabs};
 
 mod session;
 mod settings;
+#[cfg(windows)]
+pub(crate) use session::trust_only_own_and_system_libraries;
 use session::{CLOSED, End, Flow, Work};
 use settings::Settings;
 #[cfg(test)]
 mod tests;
 
-/// Whether the menus and the keys offer a terminal. Not yet on Windows, where no real window has shown one.
-pub(crate) const HERE: bool = !cfg!(windows);
 const TITLE_CHARS: usize = 80;
 
 pub(crate) const CLOSE_TITLE: &str = "Close this terminal?";

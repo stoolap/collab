@@ -10,6 +10,7 @@ use std::time::Instant;
 use collab::platform::proc::{self, Family};
 use portable_pty::{Child, CommandBuilder, native_pty_system};
 use tauri::ipc::InvokeResponseBody;
+use windows::Win32::System::LibraryLoader::{LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, SetDefaultDllDirectories};
 
 use super::{BLOCK, EARLY, End, Flow, GRACE, Last, Shared, Work};
 
@@ -145,7 +146,17 @@ impl Flow {
     }
 }
 
+/// Look for a library that has no path only in the folder of the app and of the system, for the whole process and until it ends.
+/// portable-pty prefers any `conpty.dll` that it finds, and another terminal can have its own on the PATH.
+///
+/// The app does this at its start, so every later load is the same. No terminal opens without it.
+pub(crate) fn trust_only_own_and_system_libraries() -> ::windows::core::Result<()> {
+    // SAFETY: the call takes only a flag.
+    unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS) }
+}
+
 pub(super) fn run(flow: &Flow, command: CommandBuilder) -> Result<Last, Box<dyn Error>> {
+    trust_only_own_and_system_libraries()?;
     let size = flow.lock().size;
     // The console's own process starts here too. It ends the programs in it when its other end is gone, also after a crash of the app.
     let start = || {

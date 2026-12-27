@@ -98,7 +98,7 @@ impl Trial {
         let deadline = Instant::now() + LIMIT;
         loop {
             if let Some(pid) = found(&self.seen) {
-                self.see("trial$ ");
+                self.see("trial$");
                 return pid;
             }
             assert!(Instant::now() < deadline, "no process id in {:?}", self.seen);

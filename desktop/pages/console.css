@@ -43,8 +43,8 @@
 }
 /* The fit addon knows only the padding of this element. The terminal's own scroll bar is at the right edge. */
 .console-screen > .xterm { padding: var(--theme-space-8) 0 var(--theme-space-8) var(--theme-space-12); }
-/* xterm.js makes it black, and it is behind the padding too. */
-.console-screen > .xterm .xterm-viewport { background: none; }
+/* xterm.js makes it black, and it is behind the padding too. It scrolls nothing, but Windows draws the arrows of its empty scroll bar. */
+.console-screen > .xterm .xterm-viewport { overflow: hidden; background: none; }
 /* xterm.js hides it after a while. Here it stays as long as there is something to scroll. */
 .console-screen[data-scrolls] .xterm-scrollable-element > .scrollbar {
   opacity: 1;

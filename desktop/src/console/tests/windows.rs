@@ -1,3 +1,5 @@
+use ::windows::Win32::{Foundation::FreeLibrary, System::LibraryLoader::LoadLibraryW};
+use ::windows::core::w;
 use collab::platform::proc;
 
 use super::*;
@@ -31,7 +33,8 @@ impl Trial {
 
     pub(super) fn new() -> Self {
         let mut trial = Self::start();
-        trial.see("trial$ ");
+        // The console can send the space after it as a move of the cursor.
+        trial.see("trial$");
         trial
     }
 
@@ -73,6 +76,27 @@ fn a_shell_takes_what_is_typed_and_has_the_size_of_its_page() {
     trial.type_in("$Host.UI.RawUI.WindowSize.ToString()\r");
     trial.see("101,31");
     trial.close();
+}
+
+/// The `conpty.dll` of another terminal is found that way too, and its console is not the system's.
+#[test]
+fn a_terminal_takes_no_library_from_the_path_or_the_current_folder() {
+    let [on_path, current] = [(); 2].map(|()| tempfile::tempdir().unwrap());
+    for (dir, name) in [(&on_path, "on-path.dll"), (&current, "current.dll"), (&on_path, "conpty.dll"), (&current, "conpty.dll")] {
+        fs::copy(r"C:\Windows\System32\version.dll", dir.path().join(name)).unwrap();
+    }
+    let path = std::env::join_paths([on_path.path().to_owned()].into_iter().chain(std::env::split_paths(&std::env::var_os("PATH").unwrap()))).unwrap();
+    // SAFETY: nextest runs each test in its own process, and nothing else runs in this one yet.
+    unsafe { std::env::set_var("PATH", path) };
+    let start = std::env::current_dir().unwrap();
+    std::env::set_current_dir(current.path()).unwrap();
+    // SAFETY: each library is a copy of one of Windows, and nothing uses it.
+    let found =
+        || [w!("on-path.dll"), w!("current.dll"), w!("conpty.dll")].map(|name| unsafe { LoadLibraryW(name).and_then(|library| FreeLibrary(library)) }.is_ok());
+    assert_eq!(found(), [true; 3]);
+    Trial::new().close();
+    assert_eq!(found(), [false; 3]);
+    std::env::set_current_dir(start).unwrap();
 }
 
 #[test]
@@ -130,7 +154,7 @@ fn a_shell_works_while_a_program_that_it_started_runs() {
     assert_eq!(trial.flow().work(), Work::Running, "no program in front");
     trial.seen.clear();
     trial.type_in("\x03");
-    trial.see("trial$ ");
+    trial.see("trial$");
     until("the program in front ended", || trial.flow().work() == Work::Idle);
     let outside = trial.pid(&format!("({BESIDE} -WindowStyle Hidden).Id"));
     assert_eq!(trial.flow().work(), Work::Running, "no program with a window");
@@ -202,7 +226,7 @@ fn a_shell_waits_while_its_page_does_not_ask() {
     trial.type_in("\x03");
     trial.seen.clear();
     let start = Instant::now();
-    trial.see("trial$ ");
+    trial.see("trial$");
     measured(&format!("Ctrl+C to the prompt, {} bytes", trial.seen.len()), start);
     assert!(trial.seen.len() < 8 * BLOCK, "{} bytes came after Ctrl+C", trial.seen.len());
     assert_eq!(trial.flow().input(&vec![0; INPUT + 1]), Err(CLOSED));

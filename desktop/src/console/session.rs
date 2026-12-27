@@ -23,6 +23,8 @@ use windows as system;
 
 #[cfg(all(test, unix))]
 pub(super) use unix::work;
+#[cfg(windows)]
+pub(crate) use windows::trust_only_own_and_system_libraries;
 
 /// The most output that waits for the page, which is also the largest block that it gets.
 pub(super) const BLOCK: usize = 128 * 1024;

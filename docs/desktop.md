@@ -44,8 +44,8 @@ Collab 0.9.0 or later. A hover tip identifies the tab and can show its shortcut 
 | last project you used | ⇧⌘P | |
 
 The app keeps these keys: in the tab of a project, Ctrl+W does not delete a
-word as it does in a terminal. A [terminal tab](#terminal-tab) on Linux has
-other keys for a new tab and to close the tab.
+word as it does in a terminal. A [terminal tab](#terminal-tab) on Linux and
+Windows has other keys for a new tab and to close the tab.
 
 Drop files into the composer on macOS or Windows. On Linux, paste them instead. The Linux editor supports dead keys and input methods. On macOS and X11, right-click selected text for the native selection menu.
 
@@ -53,18 +53,19 @@ Drop files into the composer on macOS or Windows. On Linux, paste them instead. 
 
 {% include release-note.html after="0.9.1" %}
 
-On macOS and Linux, a tab can run your own shell on this computer. Windows
-does not have it yet. The shell starts in the folder of the local project in
-front. If the tab in front is not a local project, it starts in your home
-folder. No terminal tab runs a shell on a remote host or in a container. You
-can start `ssh` in it, as in any terminal.
+A tab can run your own shell on this computer. On Windows this is PowerShell
+7 (`pwsh`) if it is on your PATH, else Windows PowerShell. The shell starts
+in the folder of the local project in front. If the tab in front is not a
+local project, it starts in your home folder. No terminal tab runs a shell on
+a remote host or in a container. You can start `ssh` in it, as in any
+terminal.
 
-To open one, press ⌘T on macOS or Ctrl+Shift+T on Linux. **New Terminal** is
-also in the **File** menu on macOS, and in the list of projects that the row
-shows when the tabs do not fit. While an update installs, no new terminal
-opens.
+To open one, press ⌘T on macOS or Ctrl+Shift+T on Linux and Windows. **New
+Terminal** is also in the **File** menu on macOS, and in the list of projects
+that the row shows when the tabs do not fit. While an update installs, no new
+terminal opens.
 
-| In a terminal tab | macOS | Linux |
+| In a terminal tab | macOS | Linux and Windows |
 |---|---|---|
 | new terminal | ⌘T | Ctrl+Shift+T |
 | new tab | ⌘N | Ctrl+Shift+N |
@@ -76,15 +77,18 @@ opens.
 | open a link | ⌘ and click | Ctrl and click |
 
 The three keys with Shift for a new terminal, a new tab and to close the tab
-work in every tab on Linux. In a terminal, Ctrl+N and Ctrl+W go to the shell,
-and so does Ctrl+C, even when text is selected. The keys that switch tabs
-stay the same.
+work in every tab on Linux and Windows. In a terminal, Ctrl+N and Ctrl+W go
+to the shell. The keys that switch tabs stay the same.
+
+On macOS and Linux, Ctrl+C goes to the shell, even when text is selected. On
+Windows, Ctrl+C copies the selected text, and goes to the shell when nothing
+is selected. Ctrl+V pastes there too.
 
 When you select text with the mouse, the terminal copies it. A right-click
 opens a menu to copy, paste, select all, clear, find and open the settings. A
 program that uses the mouse, such as `vim` or `htop`, gets your clicks itself.
-To select text there, hold Option on macOS or Shift on Linux while you drag.
-To open the menu there, hold Shift and right-click.
+To select text there, hold Option on macOS or Shift on Linux and Windows
+while you drag. To open the menu there, hold Shift and right-click.
 
 If the shell ends with exit code 0, its tab closes. If it ends with another
 code, by a signal or within two seconds of its start, the tab stays and
@@ -139,6 +143,14 @@ does. These cases are different:
 - If you close the tab in the moment after a command starts or ends, `bash`
   can leave a background job running. This is rare.
 
+On Windows, these cases are different too:
+
+- Collab sees only the programs that the shell started. A command of
+  PowerShell itself, such as `Copy-Item`, a loop or a `.ps1` script, is not
+  one. The tab closes without a question and ends it.
+- A program with its own window that you started from the shell stays open.
+  While it runs, the tab asks at every close.
+
 ### What the terminal does not have yet
 
 - shells that live on after you quit, or tabs and output that come back after
@@ -152,7 +164,8 @@ does. These cases are different:
 - a mark on the tab for work or for the bell
 
 Not measured: the drawing speed on a real graphics card, input methods for
-languages such as Chinese or Japanese, and everything on Windows.
+languages such as Chinese or Japanese, and how a terminal closes on versions
+before Windows 11 24H2.
 
 ## Start in Docker
 

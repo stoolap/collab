@@ -55,6 +55,10 @@ fn main() -> tauri::Result<()> {
         }
         return Ok(());
     }
+    #[cfg(windows)]
+    if let Err(error) = console::trust_only_own_and_system_libraries() {
+        eprintln!("Collab cannot open terminals: {error}");
+    }
     let package = if cfg!(feature = "packaged") {
         // Do not hold the executable open with a dialog during installation.
         let package = collab::platform::package::Package::at(&lifecycle::installed_cli()?)?;
