@@ -728,6 +728,7 @@ fn on_macos_find_and_clear_have_the_command_key_and_the_shell_every_ctrl_key() {
         page_shows(&page, "mac-found", "document.getElementById('console-find').hidden && document.activeElement?.classList.contains('xterm-helper-textarea')");
         command("k");
         page_shows(&page, "mac-cleared", &format!("({TEXT}) === 'trial$'"));
+        copies_in_a_program_with_the_mouse(app, &page, "altKey");
         close_tab(&page);
         until(|| !is_open(app, &page));
         app.exit(0);
@@ -840,6 +841,28 @@ fn a_terminal_copies_its_selection_and_pastes_without_running_an_escape() {
     });
 }
 
+/// A program that takes the mouse gets a drag itself. With `key` held the drag selects and copies.
+fn copies_in_a_program_with_the_mouse(app: &tauri::AppHandle, page: &Webview, key: &str) {
+    line(app, page, "clear; echo mou''sed; printf '\\033[?1000h'");
+    page_shows(page, "mouse-taken", &format!("({TEXT}).startsWith('moused\\n') && document.querySelector('.xterm.enable-mouse-events')"));
+    let drag = |held: bool| {
+        page.eval(format!(
+            "{{ const screen = document.querySelector('.xterm-screen'), box = screen.getBoundingClientRect();
+               for (const [kind, x] of [['mousedown', 1], ['mousemove', 200], ['mouseup', 200]]) screen.dispatchEvent(new MouseEvent(kind, {{
+                 bubbles: true, cancelable: true, view: window, detail: 1, buttons: kind === 'mouseup' ? 0 : 1, clientX: box.left + x, clientY: box.top + 8, {key}: {held} }})); }}"
+        ))
+        .unwrap();
+        assert!(page_has(page, "true"));
+    };
+    let text = || on_main(app, |_| clipboard().wait_for_text().map(|text| text.to_string()));
+    on_main(app, |_| clipboard().set_text("kept"));
+    drag(false);
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(text().as_deref(), Some("kept"));
+    drag(true);
+    until(|| text().as_deref() == Some("moused"));
+}
+
 /// The mouse events are the window's own: the browser lets a page copy only for those.
 #[test]
 fn the_end_of_a_mouse_selection_copies_it() {
@@ -912,6 +935,7 @@ fn the_end_of_a_mouse_selection_copies_it() {
         drag(button, button);
         stays("kept");
         press(app, (keys::Escape, 9), ModifierType::empty());
+        copies_in_a_program_with_the_mouse(app, &page, "shiftKey");
         close_tab(&page);
         until(|| !is_open(app, &page));
         app.exit(0);

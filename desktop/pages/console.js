@@ -76,6 +76,7 @@ const term = new Terminal({
   lineHeight: lineHeight(),
   linkHandler: { activate: openLink },
   logLevel: "off",
+  macOptionClickForcesSelection: true, // in a program that takes the mouse; elsewhere the key is Shift
   overviewRuler: { width: 10 },
   scrollback: 10_000,
   theme: theme(),
