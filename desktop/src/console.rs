@@ -1,0 +1,319 @@
+//! A tab with the person's own shell on this computer. In the code it is a console: `terminal` is the link of a project page.
+//!
+//! Each command answers only the packaged page of a registered tab, and only for the session of that page.
+//! What the shell reads and prints goes to that page and to no file, log or notification.
+
+use std::collections::HashMap;
+use std::ffi::{OsStr, OsString};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread::JoinHandle;
+
+use collab::platform::paths;
+use collab::text::plain;
+use portable_pty::{CommandBuilder, PtySize};
+use tauri::ipc::{Channel, InvokeBody, Request};
+use tauri::webview::{NewWindowResponse, PageLoadEvent, WebviewBuilder};
+use tauri::{AppHandle, Manager, Url, Webview, WebviewUrl};
+
+use crate::projects::{CONSOLE, Projects, shown_name};
+use crate::transport::{self, CONSOLE_PAGE};
+use crate::{files, lifecycle, tabs};
+
+mod session;
+use session::{CLOSED, End, Flow};
+#[cfg(test)]
+mod tests;
+
+const TITLE_CHARS: usize = 80;
+
+/// What the app got from its own start, or from the terminal it was started in, and the shell does not.
+/// A `*` stands for the rest of a name. The person's own settings, as `COLLAB_HOME`, pass.
+const KEPT: [&str; 35] = [
+    "COLLAB_ASKPASS_SOCKET",
+    "COLLAB_CONTAINER",
+    "COLLAB_JOB_LOCK_FD",
+    "COLLAB_MEMBER",
+    "COLLAB_REMOTE_START",
+    "COLLAB_RUN_*",
+    "DESKTOP_STARTUP_ID",
+    "GIO_LAUNCHED_*",
+    "INVOCATION_ID",
+    "JOURNAL_STREAM",
+    "XDG_ACTIVATION_TOKEN",
+    "XPC_*",
+    "__CFBundleIdentifier",
+    "ALACRITTY_*",
+    "COLORTERM",
+    "COLUMNS",
+    "GHOSTTY_*",
+    "ITERM_*",
+    "KITTY_*",
+    "LINES",
+    "OLDPWD",
+    "PWD",
+    "SHLVL",
+    "STY",
+    "TERM",
+    "TERMINFO",
+    "TERM_PROGRAM",
+    "TERM_PROGRAM_VERSION",
+    "TERM_SESSION_ID",
+    "TERN_*",
+    "TMUX*",
+    "VTE_VERSION",
+    "WEZTERM_*",
+    "WINDOWID",
+    "WINDOWPATH",
+];
+const UTF8: &str = if cfg!(target_os = "macos") { "en_US.UTF-8" } else { "C.UTF-8" };
+
+#[derive(Default)]
+pub(crate) struct Consoles(Mutex<State>);
+
+#[derive(Default)]
+struct State {
+    last: u64,
+    pages: HashMap<String, Page>,
+    /// The threads of closed sessions. Each one ends soon after its shell.
+    ending: Vec<JoinHandle<()>>,
+}
+
+struct Page {
+    dir: PathBuf,
+    /// The folder's name.
+    name: String,
+    session: Option<Session>,
+}
+
+struct Session {
+    id: u64,
+    flow: Arc<Flow>,
+    thread: JoinHandle<()>,
+}
+
+impl Consoles {
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The session `id`, only when it is the one of the page `label`.
+    fn flow(&self, label: &str, id: u64) -> Result<Arc<Flow>, &'static str> {
+        let state = self.state();
+        let session = state.pages.get(label).and_then(|page| page.session.as_ref());
+        session.filter(|session| session.id == id).map(|session| session.flow.clone()).ok_or(CLOSED)
+    }
+
+    /// Start a session for the page `label` in the place of its last one.
+    fn open(
+        &self,
+        label: &str,
+        size: PtySize,
+        (output, ended): (Channel, Channel<End>),
+        leave: impl FnOnce(u64) + Send + 'static,
+    ) -> Result<(u64, String), String> {
+        self.hang_up(label);
+        let (flow, woken) = Flow::new(size, output, ended).map_err(|error| error.to_string())?;
+        let mut state = self.state();
+        state.last += 1;
+        let id = state.last;
+        let page = state.pages.get_mut(label).ok_or(CLOSED)?;
+        // The folder can be gone since the last session.
+        let dir = if page.dir.is_dir() { page.dir.clone() } else { home() };
+        let make = move |closed: &dyn Fn() -> bool| {
+            let path = lifecycle::search_path(closed)?;
+            Some(shell(&dir, path, std::env::vars_os()))
+        };
+        let thread = session::start(flow.clone(), woken, make, move || leave(id)).map_err(|error| error.to_string())?;
+        page.session = Some(Session { id, flow, thread });
+        Ok((id, page.name.clone()))
+    }
+
+    /// End the session of the page `label`: the page loads again, starts another one or is gone.
+    fn hang_up(&self, label: &str) {
+        let session = {
+            let mut state = self.state();
+            state.ending.retain(|thread| !thread.is_finished());
+            let Some(session) = state.pages.get_mut(label).and_then(|page| page.session.take()) else { return };
+            state.ending.push(session.thread);
+            session.flow
+        };
+        session.close();
+    }
+
+    fn remove(&self, label: &str) {
+        self.hang_up(label);
+        self.state().pages.remove(label);
+    }
+
+    /// End every session, and wait for all of them together.
+    fn stop(&self) {
+        let labels: Vec<_> = self.state().pages.keys().cloned().collect();
+        for label in labels {
+            self.remove(&label);
+        }
+        let ending = std::mem::take(&mut self.state().ending);
+        for thread in ending {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// The page `label` is gone.
+pub(crate) fn closed(app: &AppHandle, label: &str) {
+    app.state::<Consoles>().remove(label);
+}
+
+/// The app ends.
+pub(crate) fn stop(app: &AppHandle) {
+    app.state::<Consoles>().stop();
+}
+
+/// Open a terminal tab in front. Call it as `tabs::add` says.
+pub(crate) fn open(app: &AppHandle) -> tauri::Result<Webview> {
+    let projects = app.state::<Projects>();
+    if projects.quitting() {
+        return Err(io::Error::other("Collab is quitting").into());
+    }
+    let front = tabs::front(app).and_then(|front| projects.claimed().into_iter().find(|(_, label)| label == front.label()));
+    let dir = front.map(|(root, _)| root).filter(|root| root.is_dir()).unwrap_or_else(home);
+    let name = shown_name(None, &dir);
+    let label = projects.label(CONSOLE)?;
+
+    let mut config = transport::window_config(app);
+    config.label = label.clone();
+    config.url = WebviewUrl::App(CONSOLE_PAGE.trim_start_matches('/').into());
+    let blank = tabs::window::blank(&tabs::window::get(app)?);
+    let builder = WebviewBuilder::from_config(&config).background_color(blank).initialization_script_for_all_frames(transport::context_menu_script());
+    #[cfg(not(target_os = "linux"))]
+    let builder = builder.initialization_script("window.collabWindowTheme = true;");
+    let builder = builder.on_navigation(at_console).on_new_window(|_, _| NewWindowResponse::Deny).on_page_load(|page, payload| {
+        if payload.event() == PageLoadEvent::Started {
+            page.state::<Consoles>().hang_up(page.label());
+        }
+    });
+    // The page can call a command before the builder returns.
+    let consoles = app.state::<Consoles>();
+    consoles.state().pages.insert(label.clone(), Page { dir, name: name.clone(), session: None });
+    let page = tabs::add(app, &name, builder, &label).inspect_err(|_| consoles.remove(&label))?;
+    tabs::raise(&page);
+    Ok(page)
+}
+
+fn home() -> PathBuf {
+    paths::user_home().filter(|home| home.is_dir()).unwrap_or_else(|| "/".into())
+}
+
+fn at_console(url: &Url) -> bool {
+    transport::is_app(url, transport::APP_ORIGIN) && url.path() == CONSOLE_PAGE
+}
+
+/// The login shell of the account in `dir`, with this app's environment `vars` but not what belongs to the app alone.
+fn shell(dir: &Path, path: &OsStr, vars: impl Iterator<Item = (OsString, OsString)>) -> CommandBuilder {
+    let mut shell = CommandBuilder::new_default_prog();
+    shell.env_clear();
+    let mut utf8 = false;
+    for (name, value) in vars {
+        let kept = name.to_str().is_some_and(|name| KEPT.iter().any(|kept| kept.strip_suffix('*').map_or(name == *kept, |start| name.starts_with(start))));
+        // `CommandBuilder` takes the account's own shell when there is no SHELL that it can run.
+        let shell_file = || Path::new(&value).is_absolute() && Path::new(&value).is_file();
+        if kept || (name == "SHELL" && !shell_file()) {
+            continue;
+        }
+        utf8 |= !value.is_empty() && ["LC_ALL", "LC_CTYPE", "LANG"].iter().any(|locale| name == *locale);
+        shell.env(name, value);
+    }
+    if !utf8 {
+        shell.env("LANG", UTF8);
+    }
+    shell.env("PATH", path);
+    shell.env("PWD", dir);
+    shell.env("TERM", "xterm-256color");
+    shell.env("COLORTERM", "truecolor");
+    shell.env("TERM_PROGRAM", "Collab");
+    shell.cwd(dir);
+    shell
+}
+
+fn size(rows: u16, cols: u16) -> PtySize {
+    PtySize { rows: rows.max(1), cols: cols.max(1), pixel_width: 0, pixel_height: 0 }
+}
+
+/// Refuse every page but the packaged page of a terminal tab.
+fn authorize(page: &Webview) -> Result<(), &'static str> {
+    let known = page.url().is_ok_and(|url| at_console(&url)) && page.state::<Consoles>().state().pages.contains_key(page.label());
+    known.then_some(()).ok_or("Command requires a Collab terminal page")
+}
+
+fn session(page: &Webview, id: u64) -> Result<Arc<Flow>, &'static str> {
+    authorize(page)?;
+    page.state::<Consoles>().flow(page.label(), id)
+}
+
+/// Start the shell of this page. `output` gets its bytes after `console_next`, one block for each call, and `ended` how it ended.
+/// A page that already has a session closes that one: `Restart` is only another start.
+#[tauri::command]
+pub(crate) fn console_open(window: Webview, rows: u16, cols: u16, output: Channel, ended: Channel<End>) -> Result<u64, String> {
+    authorize(&window)?;
+    let page = window.clone();
+    let leave = move |id| {
+        tabs::later(&page.app_handle().clone(), move |app| {
+            if app.state::<Consoles>().flow(page.label(), id).is_ok() {
+                tabs::close(&page);
+            }
+        });
+    };
+    let (id, name) = window.state::<Consoles>().open(window.label(), size(rows, cols), (output, ended), leave)?;
+    // The last session can have left its own title.
+    tabs::retitle(&window, &name);
+    Ok(id)
+}
+
+/// The page drew the last block and wants the next one. Without this call the shell waits.
+#[tauri::command]
+pub(crate) fn console_next(window: Webview, id: u64) -> Result<(), &'static str> {
+    session(&window, id)?.next();
+    Ok(())
+}
+
+/// The raw body is what the person typed. False when the shell must first take what it has: the page then sends it again.
+#[tauri::command]
+pub(crate) fn console_input(window: Webview, request: Request<'_>) -> Result<bool, &'static str> {
+    let id = request.headers().get("collab-console").and_then(|id| id.to_str().ok()?.parse().ok());
+    let flow = session(&window, id.ok_or(CLOSED)?)?;
+    let InvokeBody::Raw(bytes) = request.body() else { return Err("Terminal input must be binary") };
+    flow.input(bytes)
+}
+
+#[tauri::command]
+pub(crate) fn console_resize(window: Webview, id: u64, rows: u16, cols: u16) -> Result<(), String> {
+    session(&window, id)?.resize(size(rows, cols))
+}
+
+/// The title that a program in the terminal gave. Without one the tab has the name of its folder.
+#[tauri::command]
+pub(crate) fn console_title(window: Webview, id: u64, title: &str) -> Result<(), &'static str> {
+    session(&window, id)?;
+    let mut title = plain(&title.replace('\n', " "), TITLE_CHARS);
+    if title.is_empty() {
+        title = window.state::<Consoles>().state().pages.get(window.label()).map(|page| page.name.clone()).ok_or(CLOSED)?;
+    }
+    tabs::retitle(&window, &title);
+    Ok(())
+}
+
+/// Open a link of the terminal in the person's browser. `browse` takes only a complete `http` or `https` address.
+#[tauri::command]
+pub(crate) fn console_link(window: Webview, url: &str) -> Result<(), String> {
+    authorize(&window)?;
+    files::browse(url)
+}
+
+/// The person closes the tab from its page.
+#[tauri::command]
+pub(crate) fn console_close(window: Webview) -> Result<(), &'static str> {
+    authorize(&window)?;
+    tabs::later(&window.app_handle().clone(), move |_| Projects::close_tab(&window));
+    Ok(())
+}

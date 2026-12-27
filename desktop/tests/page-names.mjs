@@ -81,7 +81,7 @@ function scriptNames(file, script) {
   return { reads, classes, computed };
 }
 
-function issues(html, scripts, styles, theme, sharedEditorClass) {
+function issues(html, scripts, styles, theme, sharedEditorClass, terminal = "") {
   const standAlone = new Map(Object.entries(html).map(([file, text]) => [file, markup(text)]));
   const pages = [...standAlone.values()];
   const allMarkup = {
@@ -109,6 +109,8 @@ function issues(html, scripts, styles, theme, sharedEditorClass) {
     const css = postcss.parse(text, { from: file });
     css.walkRules(rule => {
       for (const [, prefix, name] of selectorNames(rule.selector)) {
+        // xterm.js makes the parts of the terminal.
+        if (file === "console.css" && prefix === "." && terminal.includes(name)) continue;
         if (prefix === "." && !classes.has(name)) invalid.push(`${file}: unused class .${name}`);
       }
     });
@@ -142,7 +144,7 @@ test("desktop styles and scripts use names that the pages define", () => {
   for (const page of ['tabs.html', 'tab-tip.html']) pages[page] = pages[page].replace('<!-- tab-tip -->', pages['tab-tip-fragment.html']);
   delete pages['tab-tip-fragment.html'];
   assert.deepEqual(issues(pages, sourceFiles(".js"), sourceFiles(".css"), theme,
-    /\bclassName=["']cb-ime["']/.test(editor)), []);
+    /\bclassName=["']cb-ime["']/.test(editor), readFileSync(require.resolve("@xterm/xterm"), "utf8")), []);
 
   // Exercise each failure path without editing a product page.
   assert.deepEqual(issues({ "test.html": '<p id="present" class="present"></p>' },

@@ -157,6 +157,13 @@ class RepositoryTest(unittest.TestCase):
                 self.assertEqual("\ngtk " in out, target.endswith("linux-gnu"))
                 self.assertEqual("\nwebview2-com " in out, target.endswith("windows-msvc"))
 
+    def test_a_desktop_build_with_the_terminal_tab(self):
+        for target in (t for t in DESKTOP_TARGETS if "windows" not in t):
+            with self.subTest(target=target):
+                out = rust_licenses.desktop_notices(target, ["trial-console"])
+                for name in ["tauri ", "filedescriptor ", "portable-pty "]:
+                    self.assertIn("\n" + name, out)
+
 
 if __name__ == "__main__":
     unittest.main()

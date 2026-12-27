@@ -14,6 +14,8 @@ use crate::{address, tabs, transport, unsaved};
 
 /// The label of a remote page starts with this.
 pub const ADDRESS: &str = "address";
+/// The label of a terminal starts with this.
+pub const CONSOLE: &str = "console";
 /// The window's own key for its question, next to the labels of the pages.
 const WINDOW: &str = "window";
 
@@ -143,7 +145,7 @@ impl Projects {
         Ok(())
     }
 
-    fn label(&self, kind: &str) -> io::Result<String> {
+    pub(crate) fn label(&self, kind: &str) -> io::Result<String> {
         let mut state = self.state();
         state.next = state.next.checked_add(1).ok_or_else(|| io::Error::other("No Collab page labels remain"))?;
         Ok(format!("{kind}-{}", state.next))
@@ -337,6 +339,8 @@ impl Projects {
             } else {
                 tabs::close(page);
             }
+        } else if page.label().starts_with(CONSOLE) {
+            tabs::close(page);
         } else if page.label().starts_with(ADDRESS) {
             #[cfg(unix)]
             if crate::docker::close_tab(page) {

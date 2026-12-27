@@ -88,5 +88,17 @@ test('the row dismisses a tip on press, tab change or cancellation and never ope
   pointer(b, 'pointerenter', 'mouse');
   dwell();
   assert.equal(calls.length, before, 'no dwell while a drag holds another tab');
+  pointer(open, 'pointerup', 'mouse');
+
+  // A terminal has a prompt in the place of the dot. Its tip and its name for a screen reader say what it is.
+  draw([{...alpha, front: true}, {label: 'console-1', name: 'vim', terminal: 'Terminal · kite', front: false, dot: null}]);
+  const shell = document.getElementById('tabs').children[1];
+  assert.equal(document.querySelectorAll('.tab-mark').length, 1);
+  assert.equal(shell.firstElementChild.firstElementChild.getAttribute('class'), 'tab-mark');
+  assert.equal(shell.querySelector('.tab-name').textContent, 'vim');
+  assert.equal(shell.firstElementChild.getAttribute('aria-label'), 'vim, terminal');
+  pointer(shell, 'pointerenter', 'mouse');
+  dwell();
+  assert.equal(document.getElementById('tip-name').textContent, 'Terminal · kite');
   window.close();
 });

@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { defaultClientConditions, defineConfig } from "vite";
 import { installColors, installIcons, installMacosIcon, installManifest, installThemeMeta, installWindowsIcons, manifestPath } from "./tools/install.ts";
-import { licenses } from "./tools/licenses.ts";
+import { consoleLicenses, licenses } from "./tools/licenses.ts";
 
 const liveOnly = process.env.COLLAB_WEB_LIVE === "1";
 const faviconPath = "assets/favicon.svg";
@@ -76,6 +76,8 @@ export default defineConfig({
       name: "licenses",
       generateBundle() {
         this.emitFile({ type: "asset", fileName: "licenses.txt", source: licenses(process.cwd()) });
+        // Only the desktop build with the terminal tab asks for these, at a path outside the page.
+        if (process.env.COLLAB_CONSOLE_DIR) writeFileSync(join(process.env.COLLAB_CONSOLE_DIR, "console-licenses.txt"), consoleLicenses(process.cwd()));
       },
     },
   ],

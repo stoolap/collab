@@ -3,6 +3,8 @@
 mod address;
 #[cfg(target_os = "macos")]
 mod caption;
+#[cfg(all(unix, feature = "trial-console"))]
+mod console;
 #[cfg(unix)]
 mod docker;
 #[cfg(any(all(test, target_os = "linux"), target_os = "macos"))]
@@ -113,6 +115,13 @@ fn main() -> tauri::Result<()> {
             {
                 show_project(app, project);
             }
+            // The trial has no other way in yet.
+            #[cfg(all(unix, feature = "trial-console"))]
+            tabs::later(app, |app| {
+                if let Err(error) = console::open(app) {
+                    eprintln!("Could not open a Collab terminal: {error}");
+                }
+            });
             #[cfg(any(test, not(target_os = "linux")))]
             update::Updates::start(app, update::FIRST_CHECK, update::CHECK_EVERY);
         }
@@ -132,6 +141,8 @@ fn main() -> tauri::Result<()> {
             #[cfg(any(test, not(target_os = "linux")))]
             app.state::<update::Updates>().stop();
             app.state::<collab::platform::search_path::Search>().stop();
+            #[cfg(all(unix, feature = "trial-console"))]
+            console::stop(app);
             app.state::<terminal_cli::Terminal>().stop();
             app.state::<ssh::Hosts>().stop();
             notices::Notifications::stop(app);

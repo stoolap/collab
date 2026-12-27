@@ -138,7 +138,7 @@ fn open(app: &AppHandle, target: &Target) -> tauri::Result<()> {
     let tabs = super::contents(app);
     let (number, tab) = selected(&tabs, &target.label).ok_or(tauri::Error::WebviewNotFound)?;
     let tip = Tip {
-        name: &tab.name,
+        name: tab.terminal.as_ref().unwrap_or(&tab.name),
         dot: tab.dot,
         failed_members: &tab.failed_members,
         number,
@@ -346,8 +346,16 @@ mod tests {
     #[test]
     fn tab_tip_names_only_a_visible_current_tab_and_keys_to_nine() {
         use super::super::{Row, Tab};
-        let tab =
-            |n: u8| Tab { label: n.to_string(), name: format!("Project {n}"), dot: None, failed_members: Vec::new(), arrival: 0, front: n == 0, close: true };
+        let tab = |n: u8| Tab {
+            label: n.to_string(),
+            name: format!("Project {n}"),
+            terminal: None,
+            dot: None,
+            failed_members: Vec::new(),
+            arrival: 0,
+            front: n == 0,
+            close: true,
+        };
         let mut row = Row { visible: true, fold: true, rows: (0..10).map(tab).collect() };
         assert_eq!(selected(&row, "8").map(|(key, tab)| (key, tab.name.as_str())), Some((Some(9), "Project 8")));
         assert_eq!(selected(&row, "9").map(|(key, tab)| (key, tab.name.as_str())), Some((None, "Project 9")));

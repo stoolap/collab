@@ -281,8 +281,13 @@ pub(crate) fn is_app(url: &Url, origin: &str) -> bool {
     url.as_str().strip_prefix(origin).is_some_and(|path| path.starts_with('/'))
 }
 
+/// The page of a terminal tab. No other page can become one.
+pub(crate) const CONSOLE_PAGE: &str = "/console.html";
+
 fn can_navigate(url: &Url, origin: &str, windows: bool) -> bool {
-    is_app(url, origin) && url.path() != tabs::tip::PATH && (!windows || matches!(url.path(), "/shell.html" | "/live.html" | "/projects.html"))
+    is_app(url, origin)
+        && !matches!(url.path(), tabs::tip::PATH | CONSOLE_PAGE)
+        && (!windows || matches!(url.path(), "/shell.html" | "/live.html" | "/projects.html"))
 }
 
 pub(crate) fn window_config(app: &impl Manager<Wry>) -> tauri::utils::config::WindowConfig {
@@ -793,6 +798,8 @@ pub(crate) fn pick_folder(window: &Webview, chosen: impl FnOnce(&Webview, Folder
 pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
     #[cfg(unix)]
     let builder = builder.manage(crate::docker::Docker::default());
+    #[cfg(all(unix, feature = "trial-console"))]
+    let builder = builder.manage(crate::console::Consoles::default());
     builder
         .manage(crate::remote::Remote::default())
         .manage(Windows::default())
@@ -832,6 +839,20 @@ pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
             crate::docker::docker_restart,
             #[cfg(unix)]
             crate::docker::docker_remove,
+            #[cfg(all(unix, feature = "trial-console"))]
+            crate::console::console_open,
+            #[cfg(all(unix, feature = "trial-console"))]
+            crate::console::console_next,
+            #[cfg(all(unix, feature = "trial-console"))]
+            crate::console::console_input,
+            #[cfg(all(unix, feature = "trial-console"))]
+            crate::console::console_resize,
+            #[cfg(all(unix, feature = "trial-console"))]
+            crate::console::console_title,
+            #[cfg(all(unix, feature = "trial-console"))]
+            crate::console::console_link,
+            #[cfg(all(unix, feature = "trial-console"))]
+            crate::console::console_close,
             crate::switcher::tab_menu,
             tabs::tab_list,
             tabs::tip::tab_tip,
@@ -987,7 +1008,9 @@ mod tests {
     fn only_the_packaged_origin_is_local() {
         let unix = app_origin(false, false);
         assert!(is_app(&"tauri://localhost/live.html".parse().unwrap(), unix));
-        assert!(!can_navigate(&"tauri://localhost/tab-tip.html".parse().unwrap(), unix, false));
+        for own in ["tab-tip.html", "console.html", "console.html?again#here"] {
+            assert!(!can_navigate(&format!("tauri://localhost/{own}").parse().unwrap(), unix, false), "{own}");
+        }
         for other in
             ["https://localhost/live.html", "tauri://localhost.outside.invalid/live.html", "tauri://localhost:2/live.html", "http://tauri.localhost/live.html"]
         {

@@ -23,6 +23,11 @@ const FILES: [&str; 12] = [
     "tab-hover.js",
     "window-buttons.js",
 ];
+/// The page of the terminal tab and its files. Only the feature `trial-console` puts them in the app.
+const CONSOLE_PAGE: &str = "console.html";
+const CONSOLE_FILES: [&str; 2] = ["console.css", "console.js"];
+/// What build-web.mjs makes for that page.
+const CONSOLE_BUILT: [&str; 3] = ["console-xterm.css", "console-xterm.js", "console-licenses.txt"];
 
 fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=../web");
@@ -37,7 +42,16 @@ fn main() -> Result<(), Box<dyn Error>> {
     let out = PathBuf::from(env::var_os("OUT_DIR").ok_or("Cargo did not set OUT_DIR")?);
     write_changed(&out.join("tauri.windows.conf.json"), include_bytes!("tauri.windows.conf.json"))?;
     let web = out.join("web");
-    if !Command::new("node").arg("build-web.mjs").arg(&out).args(PAGES).args(FILES).status()?.success() {
+    let console = (env::var_os("CARGO_FEATURE_TRIAL_CONSOLE").is_some() && env::var_os("CARGO_CFG_UNIX").is_some()).then(|| out.join("console"));
+    let (mut names, mut files) = (PAGES.to_vec(), FILES.to_vec());
+    let mut build = Command::new("node");
+    build.arg("build-web.mjs").arg(&out).env_remove("COLLAB_CONSOLE_DIR");
+    if let Some(dir) = &console {
+        names.push(CONSOLE_PAGE);
+        files.extend(CONSOLE_FILES);
+        build.env("COLLAB_CONSOLE_DIR", dir).args(CONSOLE_BUILT);
+    }
+    if !build.args(&names).args(&files).status()?.success() {
         return Err(io::Error::other("Could not build the Collab Web page").into());
     }
     let live = fs::read_to_string(web.join("live.html"))?;
@@ -47,7 +61,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .find(|line| line.starts_with("<link rel=\"stylesheet\"") && line.contains("href=\"/assets/live-"))
         .ok_or_else(|| io::Error::other("Missing live stylesheet"))?;
     let pages = Path::new("pages");
-    for name in PAGES {
+    for name in names {
         let page = fs::read_to_string(pages.join(name))?;
         let page = page
             .replace("<!-- live-styles -->", stylesheet)
@@ -55,8 +69,13 @@ fn main() -> Result<(), Box<dyn Error>> {
             .replace("<!-- tab-tip -->", include_str!("pages/tab-tip-fragment.html"));
         write_changed(&web.join(name), page.as_bytes())?;
     }
-    for name in FILES {
+    for name in files {
         write_changed(&web.join(name), &fs::read(pages.join(name))?)?;
+    }
+    if let Some(dir) = &console {
+        for name in CONSOLE_BUILT {
+            write_changed(&web.join(name), &fs::read(dir.join(name))?)?;
+        }
     }
 
     let mut config: serde_json::Value = serde_json::from_str(include_str!("tauri.conf.json"))?;

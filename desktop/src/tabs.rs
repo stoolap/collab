@@ -15,7 +15,7 @@ use tauri::utils::config::WindowConfig;
 use tauri::webview::{NewWindowResponse, WebviewBuilder};
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, PhysicalPosition, Position, Rect, Url, Webview, WebviewUrl, Window, Wry};
 
-use crate::projects::{ADDRESS, Projects};
+use crate::projects::{ADDRESS, CONSOLE, Projects};
 use crate::{notices::Notifications, remote, transport};
 
 pub(crate) mod buttons;
@@ -62,6 +62,8 @@ struct State {
 
 struct Page {
     title: String,
+    /// Only for a terminal: its kind and its folder. A program in it can change the title.
+    terminal: Option<String>,
     marks: Marks,
     /// It has a member bar on the screen, with the button that shows a hidden row.
     bar: bool,
@@ -81,12 +83,22 @@ struct Row {
 struct Tab {
     label: String,
     name: String,
+    /// Only for a terminal: what its tip says in the place of the name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    terminal: Option<String>,
     dot: Option<Dot>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     failed_members: Vec<String>,
     arrival: u32,
     front: bool,
     close: bool,
+}
+
+impl Page {
+    fn new(label: &str, title: &str) -> Self {
+        let terminal = label.starts_with(CONSOLE).then(|| format!("Terminal · {title}"));
+        Self { title: title.to_owned(), terminal, marks: Marks::default(), bar: false, told: fold::Told::default() }
+    }
 }
 
 impl State {
@@ -147,6 +159,7 @@ impl State {
             Some(Tab {
                 label: label.clone(),
                 name,
+                terminal: page.terminal.clone(),
                 dot: page.marks.dot(),
                 failed_members: page.marks.failed_members.clone(),
                 arrival: page.marks.arrival,
@@ -189,10 +202,7 @@ fn turns(app: AppHandle) -> Sender<Turn> {
 pub(crate) fn add(app: &AppHandle, title: &str, builder: WebviewBuilder<Wry>, label: &str) -> tauri::Result<Webview> {
     let window = window::get(app)?;
     // The page can call a command before `add_child` returns.
-    app.state::<Tabs>()
-        .state()
-        .pages
-        .insert(label.to_owned(), Page { title: title.to_owned(), marks: Marks::default(), bar: false, told: fold::Told::default() });
+    app.state::<Tabs>().state().pages.insert(label.to_owned(), Page::new(label, title));
     let size = area(&window)?;
     let view = window.add_child(builder.initialization_script(STAY), PhysicalPosition::new(AWAY, 0), size);
     match view {
@@ -362,8 +372,8 @@ pub(crate) fn close(page: &Webview) {
             && !projects.quitting()
             && !projects.has_projects()
         {
-            let remote = app.state::<Tabs>().state().row.iter().any(|tab| tab.starts_with(ADDRESS));
-            if remote { window::show(app) } else { app.exit(0) }
+            let other = app.state::<Tabs>().state().row.iter().any(|tab| tab.starts_with(ADDRESS) || tab.starts_with(CONSOLE));
+            if other { window::show(app) } else { app.exit(0) }
         }
     });
 }
@@ -376,6 +386,8 @@ fn ended(app: &AppHandle, label: &str) {
         remote::closed(app, label);
     }
     transport::closed(app, label);
+    #[cfg(all(unix, feature = "trial-console"))]
+    crate::console::closed(app, label);
     #[cfg(target_os = "macos")]
     crate::menu::closed(app, label);
     #[cfg(not(target_os = "linux"))]
@@ -814,7 +826,7 @@ mod tests {
     use super::*;
 
     fn state(row: &[&str], front: &str) -> State {
-        let page = |label: &&str| ((*label).to_owned(), Page { title: label.to_uppercase(), marks: Marks::default(), bar: false, told: fold::Told::default() });
+        let page = |label: &&str| ((*label).to_owned(), Page::new(label, &label.to_uppercase()));
         State {
             pages: row.iter().map(page).collect(),
             row: row.iter().map(|label| (*label).to_owned()).collect(),
@@ -865,6 +877,15 @@ mod tests {
         let both = state(&["list", "project"], "list");
         assert_eq!(closes(&both, Some("list")), [true, true]);
         assert_eq!(both.tabs(Some("list")).iter().map(|tab| tab.name.as_str()).collect::<Vec<_>>(), ["Projects", "PROJECT"]);
+    }
+
+    #[test]
+    fn only_a_terminal_says_what_it_is_and_keeps_its_folder_under_a_title() {
+        let mut state = state(&["console-1", "project-1"], "console-1");
+        state.pages.get_mut("console-1").unwrap().title = "vim".into();
+        let rows = serde_json::to_value(state.tabs(None)).unwrap();
+        assert_eq!((rows[0]["name"].as_str(), rows[0]["terminal"].as_str()), (Some("vim"), Some("Terminal · CONSOLE-1")));
+        assert!(rows[1].get("terminal").is_none());
     }
 
     #[test]

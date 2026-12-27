@@ -7,6 +7,7 @@
     "types": [],
     "allowJs": true,
     "checkJs": true,
+    "paths": { "/console-xterm.js": ["./pages/console-xterm.d.ts"] },
     "strict": true,
     "noEmit": true,
     "noUnusedLocals": true,

@@ -73,7 +73,7 @@ stage() {
 desktop_nextest() {
     cargo build --locked --manifest-path ../Cargo.toml --bin collab || return
     export COLLAB_DESKTOP_TEST_CLI="$CARGO_TARGET_DIR/debug/collab"
-    exec cargo nextest "$@"
+    exec cargo nextest "$@" --features trial-console # as desktop/check.sh
 }
 
 if [ -f "$dir/filter" ]; then

@@ -24,7 +24,7 @@ const tips = window.collabTabHover((sequence, label) => {
   const row = tabRows[index];
   const mac = navigator.platform.startsWith("Mac");
   const dark = document.documentElement.dataset.liveTheme === "dark";
-  window.collabTabTip({name: row.name, dot: row.dot, failed_members: row.dot === "failed" ? row.failed_members : [],
+  window.collabTabTip({name: row.terminal ?? row.name, dot: row.dot, failed_members: row.dot === "failed" ? row.failed_members : [],
     number: index < 9 ? index + 1 : null, mac, dark, shadow: false});
   tipProbe.hidden = false;
   const { width, height } = tipProbe.getBoundingClientRect();
@@ -167,8 +167,20 @@ addEventListener("keydown", event => {
   if (event.key === "Escape" && drag?.place !== undefined) endDrag(false);
 });
 
-/** @param {string} label */
-function makeTab(label) {
+/** A prompt. It stands where a project has its dot. */
+function terminalMark() {
+  const svg = "http://www.w3.org/2000/svg";
+  const mark = document.createElementNS(svg, "svg"), path = document.createElementNS(svg, "path");
+  mark.setAttribute("class", "tab-mark");
+  mark.setAttribute("viewBox", "0 0 12 12");
+  mark.setAttribute("aria-hidden", "true");
+  path.setAttribute("d", "M2 3.5 5 6 2 8.5M6.5 9H10");
+  mark.append(path);
+  return mark;
+}
+
+/** @param {string} label @param {boolean} terminal */
+function makeTab(label, terminal) {
   const tab = document.createElement("div"), open = document.createElement("button"), dot = document.createElement("span"),
     name = document.createElement("span"), close = document.createElement("button");
   tab.className = "tab";
@@ -180,6 +192,7 @@ function makeTab(label) {
   name.className = "tab-name";
   close.className = "tab-close";
   open.append(dot, name);
+  if (terminal) open.prepend(terminalMark());
   tab.append(open, close);
   tab.addEventListener("pointerenter", event => {
     if (tipsEnabled && visible && !drag && !event.buttons && (event.pointerType === "mouse" || event.pointerType === "pen")) tips.enter(label);
@@ -231,7 +244,7 @@ window.collabTabs = snapshot => {
   }
   rows.forEach((row, index) => {
     let parts = shown.get(row.label);
-    if (!parts) shown.set(row.label, parts = makeTab(row.label));
+    if (!parts) shown.set(row.label, parts = makeTab(row.label, row.terminal !== undefined));
     const { tab, open, dot, name, close } = parts;
     if (list.children[index] !== tab) {
       // Moving a node can restart its CSS animation. Treat its arrival as seen.
@@ -241,7 +254,7 @@ window.collabTabs = snapshot => {
     tab.toggleAttribute("data-front", row.front);
     open.setAttribute("aria-selected", String(row.front));
     const state = window.collabTabState(row);
-    const label = state ? `${row.name}, ${state}` : row.name;
+    const label = state ? `${row.name}, ${state}` : row.terminal ? `${row.name}, terminal` : row.name;
     open.setAttribute("aria-label", label);
     if (!tipsEnabled) open.title = label;
     name.textContent = row.name;

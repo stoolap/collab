@@ -66,8 +66,8 @@ type RecentList = {
   update?: UpdateView | null;
 };
 
-// src/tabs.rs omits failed_members when it is empty.
-type TabRow = { label: string; name: string; arrival: number; front: boolean; close: boolean } & (
+// src/tabs.rs omits failed_members when it is empty, and terminal when the tab is not one.
+type TabRow = { label: string; name: string; terminal?: string; arrival: number; front: boolean; close: boolean } & (
   { dot: "failed"; failed_members: string[] } | { dot: "waiting" | "finished" | "working" | "notice" | "lost" | null }
 );
 type TabSnapshot = { rows: TabRow[]; visible: boolean; fold: boolean };
@@ -123,10 +123,17 @@ type NativeArgs = {
   // src/tabs/buttons.rs
   window_button: { button: "minimize" | "maximize" | "close" };
   window_hover: undefined;
+  // src/console.rs
+  console_open: { rows: number; cols: number; output: string; ended: string };
+  console_next: { id: number };
+  console_resize: { id: number; rows: number; cols: number };
+  console_title: { id: number; title: string };
+  console_link: { url: string };
+  console_close: undefined;
   // Tauri's window plugin.
   "plugin:window|set_theme": { value: Exclude<ThemeChoice, "system"> | null };
 };
-type NativeResult = { startup_view: string | null; recent_list: RecentList; tab_list: TabSnapshot; docker_pick: DockerPicked | null; docker_remove: { path: string; command: string }[] };
+type NativeResult = { startup_view: string | null; recent_list: RecentList; tab_list: TabSnapshot; docker_pick: DockerPicked | null; docker_remove: { path: string; command: string }[]; console_open: number };
 type NativeCall<K extends keyof NativeArgs> = K extends keyof NativeArgs
   ? NativeArgs[K] extends undefined ? [command: K, args?: undefined] : [command: K, args: NativeArgs[K]]
   : never;
@@ -134,12 +141,18 @@ type ChannelMessage<T> = { index: number } & (
   { message: T; end?: never } | { end: true; message?: never }
 );
 
+// src/console/session.rs
+type ConsoleEnd = { code: number } | { signal: number } | { error: string };
+
 type PageRequestKind = "press" | "tabs" | "bar" | "room" | "notice" | "working" | "waiting";
 
 interface Window {
   __TAURI_INTERNALS__: {
+    /** False when the shell did not take the bytes. The session's number is in the header `collab-console`. */
+    invoke(command: "console_input", bytes: Uint8Array, options: { headers: Record<string, string> }): Promise<boolean>;
     invoke<K extends keyof NativeArgs>(...call: NativeCall<K>): Promise<K extends keyof NativeResult ? NativeResult[K] : unknown>;
     transformCallback<T>(callback: (payload: ChannelMessage<T>) => void): number;
+    unregisterCallback(id: number): void;
   };
   collabTabs(snapshot: TabSnapshot): void;
   collabTabState(row: TabState): string | null;

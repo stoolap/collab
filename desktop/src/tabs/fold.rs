@@ -175,7 +175,7 @@ mod tests {
 
     #[test]
     fn the_row_hides_only_after_the_page_in_front_has_its_room() {
-        let page = |bar| Page { title: String::new(), marks: Default::default(), bar, told: Told::default() };
+        let page = |bar| Page { bar, ..Page::new("project-1", "") };
         let mut state = State {
             pages: [("a".to_owned(), page(true)), ("b".to_owned(), page(true)), ("old".to_owned(), page(false))].into(),
             front: Some("a".into()),

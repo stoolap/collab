@@ -1,0 +1,87 @@
+/* The default scheme: each colour is one of the app's, and follows its theme. console.js gives them to the terminal. */
+.console {
+  --console-background: var(--theme-page);
+  --console-foreground: var(--theme-text);
+  --console-cursor: var(--theme-accent);
+  --console-selection: color-mix(in srgb, var(--theme-accent) 25%, transparent);
+  --console-scroll: color-mix(in srgb, var(--theme-text) 28%, transparent);
+  --console-scroll-held: color-mix(in srgb, var(--theme-text) 42%, transparent);
+  --console-0: light-dark(var(--theme-text), var(--theme-border));
+  --console-1: var(--theme-error);
+  --console-2: var(--theme-success);
+  --console-3: var(--theme-warning);
+  --console-4: var(--theme-cache-cold);
+  --console-5: var(--theme-purple);
+  --console-6: var(--theme-picker-current-ink);
+  --console-7: var(--theme-muted);
+  --console-8: var(--theme-faint);
+  --console-9: var(--theme-error-on-tint);
+  --console-10: var(--theme-success-on-tint);
+  --console-11: var(--theme-warning-on-tint);
+  --console-12: light-dark(var(--theme-accent), var(--theme-cache-cold));
+  --console-13: var(--theme-purple-on-tint);
+  --console-14: var(--theme-accent-on-tint);
+  --console-15: light-dark(var(--theme-faint), var(--theme-text));
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  margin: 0;
+  overflow: hidden;
+  background: var(--console-background);
+  color: var(--console-foreground);
+}
+.console-screen {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+/* The fit addon knows only the padding of this element. The terminal's own scroll bar is at the right edge. */
+.console-screen > .xterm { padding: var(--theme-space-8) 0 var(--theme-space-8) var(--theme-space-12); }
+/* xterm.js makes it black, and it is behind the padding too. */
+.console-screen > .xterm .xterm-viewport { background: none; }
+/* xterm.js hides it after a while. Here it stays as long as there is something to scroll. */
+.console-screen[data-scrolls] .xterm-scrollable-element > .scrollbar {
+  opacity: 1;
+  pointer-events: auto;
+}
+.console-screen .xterm-scrollable-element > .scrollbar > .slider {
+  box-sizing: border-box;
+  border: 2px solid transparent;
+  border-radius: 5px;
+  background-clip: padding-box !important; /* xterm.js sets `background` on it. */
+}
+
+/* The shell ended.Its output stays above to read and to copy. */
+.console-ended {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--theme-space-8);
+  padding: var(--theme-space-8) var(--theme-space-12);
+  border-top: 1px solid var(--theme-line);
+  background: var(--theme-floating);
+  color: var(--theme-text);
+  font: var(--theme-detail-size)/var(--theme-detail-line) var(--theme-sans);
+}
+.console-ended[hidden] { display: none; }
+.console-ended > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.console-ended > button {
+  flex: none;
+  height: var(--theme-button-height);
+  margin: 0;
+  padding: 0 var(--theme-space-12);
+  border: 1px solid var(--theme-line);
+  border-radius: var(--theme-radius-small);
+  background: none;
+  color: var(--theme-text);
+  font: inherit;
+}
+.console-ended > button:hover { background: var(--theme-hover-fill); }
+.console-ended > button:focus-visible { outline: 2px solid var(--theme-focus-ring); outline-offset: 2px; }
+.console-ended > .console-main {
+  border-color: transparent;
+  background: var(--theme-accent-fill);
+  color: var(--theme-on-accent);
+  font-weight: var(--theme-semibold);
+}
+.console-ended > .console-main:hover { background: color-mix(in srgb, var(--theme-accent-fill) 88%, var(--theme-text)); }

@@ -101,6 +101,8 @@
 .tab-dot[data-dot="finished"], .tab[data-arrival="finished"] { --mark: var(--theme-success); }
 .tab-dot[data-dot="failed"], .tab[data-arrival="failed"] { --mark: var(--theme-error); }
 .tab-dot[data-dot="lost"] { border: 1px solid var(--theme-muted); }
+.tab-mark { flex: none; width: 12px; height: 12px; margin-inline: -2px; }
+.tab-mark path { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .tab-name { position: relative; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
   .tab-row[data-visible] .tab:not([data-front])[data-arrival] > [role="tab"]::before {

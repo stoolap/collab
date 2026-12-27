@@ -4,11 +4,22 @@ import { join } from "node:path";
 
 interface Lock { packages: Record<string, { version?: string; license?: string; dev?: boolean; optional?: boolean }> }
 
+const RULE = "\n\n" + "-".repeat(72) + "\n\n";
+
 export function licenses(root: string): string {
+  return [...notices(root, (_, dev) => !dev), readFileSync(join(root, "src/tsp/TERN-LICENSE.txt"), "utf8").trim()].join(RULE) + "\n";
+}
+
+/** The licences of the packages in the desktop's terminal page (tools/console-xterm.ts). The Web page does not carry them. */
+export function consoleLicenses(root: string): string {
+  return notices(root, (path) => path.startsWith("node_modules/@xterm/")).join(RULE) + "\n";
+}
+
+function notices(root: string, carried: (path: string, dev: boolean) => boolean): string[] {
   const lock = JSON.parse(readFileSync(join(root, "package-lock.json"), "utf8")) as Lock;
   const parts: string[] = [];
   for (const [path, p] of Object.entries(lock.packages)) {
-    if (!path || p.dev) continue;
+    if (!path || !carried(path, p.dev ?? false)) continue;
     const dir = join(root, path);
     if (!existsSync(dir)) {
       if (p.optional) continue; // an optional package this machine did not install
@@ -19,6 +30,5 @@ export function licenses(root: string): string {
     const meta = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as { license?: string };
     parts.push(`${name} ${p.version ?? ""} · ${meta.license ?? p.license ?? "no licence field"}\n\n${file ? readFileSync(join(dir, file), "utf8").trim() : "(no licence file in the package)"}`);
   }
-  parts.push(readFileSync(join(root, "src/tsp/TERN-LICENSE.txt"), "utf8").trim());
-  return parts.join("\n\n" + "-".repeat(72) + "\n\n") + "\n";
+  return parts;
 }
