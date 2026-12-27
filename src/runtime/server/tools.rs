@@ -130,10 +130,10 @@ impl Conn {
         if call.name == "ask" && self.questions {
             return self.tool_async(id_str, call.arguments, false, b);
         }
-        if call.name == "compare_shots" && self.query.compare_shots() {
+        if call.name == "compare_shots" && self.query >= mcp::Query::CompareShots {
             return self.tool_async(id_str, call.arguments, true, b);
         }
-        if call.name == "browser" && self.query == mcp::Query::Browser {
+        if call.name == "browser" && self.query >= mcp::Query::Browser {
             return self.browser_async(id_str, call, b);
         }
         let ok = match self.tool(call, id_str, Some(jobs), None, b) {

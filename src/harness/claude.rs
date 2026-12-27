@@ -144,7 +144,7 @@ pub(crate) const TOOLS: &str = "Bash,Read,Edit,Write,EnterPlanMode,ExitPlanMode,
 // `ask` added the ask tool, `ask asks` the asks table in query's description,
 // `ask asks refusals` the refusals table there, and `task edits` the task
 // edits and retries.
-const TOOL_SETS: [(&str, &str); 8] = [
+const TOOL_SETS: [(&str, &str); 9] = [
     ("\ncollab tool set: ask", "--ask"),
     ("\ncollab tool set: ask asks", "--asks"),
     ("\ncollab tool set: ask asks refusals", "--refusals"),
@@ -153,7 +153,14 @@ const TOOL_SETS: [(&str, &str); 8] = [
     ("\ncollab tool set: ask asks refusals task edits compare shots hold reply", "--hold-reply"),
     ("\ncollab tool set: ask asks refusals task edits compare shots hold reply quick", "--quick"),
     ("\ncollab tool set: ask asks refusals task edits compare shots hold reply quick browser", "--browser"),
+    ("\ncollab tool set: ask asks refusals task edits compare shots hold reply quick browser interact", "--interact"),
 ];
+
+/// A new conversation's tool set.
+fn newest_set() -> Option<(&'static str, &'static str)> {
+    let name = crate::runtime::mcp::Query::newest().name();
+    TOOL_SETS.into_iter().find(|(_, flag)| flag.strip_prefix("--") == Some(name))
+}
 
 /// The tool set `l`'s conversation began with: none before the ask tool,
 /// else its suffix and server flag; a new conversation takes the newest.
@@ -162,7 +169,7 @@ fn tool_set(l: &Launch, kept: &str) -> Option<(&'static str, &'static str)> {
         return None;
     }
     if l.session.is_none() {
-        return Some(TOOL_SETS[6 + usize::from(crate::browser::available())]);
+        return newest_set();
     }
     TOOL_SETS.into_iter().find(|(suffix, _)| kept.ends_with(suffix))
 }
@@ -2102,7 +2109,7 @@ mod tests {
             serde_json::from_str::<Value>(arg.to_str().unwrap()).unwrap()["mcpServers"]["collab"]["args"].clone()
         };
         let system = |cmd: &Command| cmd.get_args().skip_while(|a| *a != "--append-system-prompt").nth(1).unwrap().to_str().unwrap().to_owned();
-        let (current, flag) = TOOL_SETS[6 + usize::from(crate::browser::available())];
+        let (current, flag) = newest_set().unwrap();
         let (fresh, prompt, ..) = member(&l).unwrap();
         assert_eq!(&mcp_args(&fresh).as_array().unwrap()[3..5], ["--managed", flag]);
         assert!(contains(&fresh, "--disallowedTools") && contains(&fresh, "AskUserQuestion") && contains(&fresh, "plan"));

@@ -27,6 +27,7 @@ use std::sync::{Arc, mpsc::Sender};
 use serde_json::{Value, json};
 
 use super::{Features, Harness, Launch, Started, acp, own_env};
+use crate::runtime::mcp::Query;
 use crate::runtime::member::AgentEvent;
 use crate::runtime::worktree::prompt_file;
 use crate::trust::{self, Snapshot};
@@ -98,6 +99,23 @@ pub(super) fn start(l: &Launch, ix: usize, events: &Sender<(usize, AgentEvent)>)
     start_with(cmd, l, crate::platform::run::get().cli()?, old_dir, ix, events)
 }
 
+/// Each tool set and the suffix that keeps it in the conversation's stored
+/// prompt. The suffix is not sent to the model. Oldest first.
+const TOOL_SETS: [(&str, Query); 5] = [
+    ("\ncollab tool set: task edits", Query::TaskEdits),
+    ("\ncollab tool set: task edits compare shots", Query::CompareShots),
+    ("\ncollab tool set: task edits compare shots quick", Query::Quick),
+    ("\ncollab tool set: task edits compare shots quick browser", Query::Browser),
+    ("\ncollab tool set: task edits compare shots quick browser interact", Query::Interact),
+];
+
+/// The tool set of the conversation whose stored prompt is `kept`: none if
+/// it began before the first. A new conversation takes the newest.
+fn tool_set(kept: Option<&str>) -> Option<(&'static str, Query)> {
+    let newest = Query::newest();
+    TOOL_SETS.into_iter().find(|(suffix, set)| kept.map_or(*set == newest, |kept| kept.ends_with(suffix)))
+}
+
 fn start_with(mut cmd: Command, l: &Launch, exe: &Path, old_dir: Option<PathBuf>, ix: usize, events: &Sender<(usize, AgentEvent)>) -> io::Result<Started> {
     if l.origin.is_some() || l.rewind_at.is_some() {
         return Err(io::Error::new(io::ErrorKind::Unsupported, "Antigravity cannot copy or rewind an outside session"));
@@ -117,26 +135,13 @@ fn start_with(mut cmd: Command, l: &Launch, exe: &Path, old_dir: Option<PathBuf>
     let data = l.paths.data.canonicalize()?;
     let fixed_plan = l.hub.is_some_and(|hub| hub.fixed_acp_plan());
     let files = Arc::new(hooks::HookFiles::install(&data, l.name, &cwd, exe, fixed_plan)?);
-    const TASK_EDITS: &str = "\ncollab tool set: task edits";
-    const COMPARE_SHOTS: &str = "\ncollab tool set: task edits compare shots";
-    const QUICK: &str = "\ncollab tool set: task edits compare shots quick";
-    const BROWSER: &str = "\ncollab tool set: task edits compare shots quick browser";
     let kept = previous.and_then(|_| std::fs::read_to_string(prompt_file(l.paths, l.name)).ok()).unwrap_or_default();
     let personal_command = previous.is_none() || kept.contains(crate::runtime::mcp::PERSONAL_COMMAND);
     let system = format!("{}\n\n{}", brief(l.name, personal_command), l.place);
-    let browser = if previous.is_none() { crate::browser::available() } else { kept.ends_with(BROWSER) };
-    let quick = previous.is_none() || browser || kept.ends_with(QUICK);
-    let compare_shots = kept.ends_with(COMPARE_SHOTS);
-    let task_edits = kept.ends_with(TASK_EDITS);
+    let set = tool_set(previous.map(|_| kept.as_str()));
     let mut args = vec![json!("mcp"), json!("--as"), json!(l.name), json!("--acp")];
-    if browser {
-        args.push(json!("--browser"));
-    } else if quick {
-        args.push(json!("--quick"));
-    } else if compare_shots {
-        args.push(json!("--compare-shots"));
-    } else if task_edits {
-        args.push(json!("--task-edits"));
+    if let Some((_, set)) = set {
+        args.push(json!(format!("--{}", set.name())));
     }
     args.push(json!(l.paths.root));
     let mut session = json!({
@@ -206,13 +211,9 @@ fn start_with(mut cmd: Command, l: &Launch, exe: &Path, old_dir: Option<PathBuf>
     for key in keys {
         let _ = write!(prompt, "\nproject settings: {key}");
     }
-    if quick {
-        client.quick_tasks = true;
-        prompt.push_str(if browser { BROWSER } else { QUICK });
-    } else if compare_shots {
-        prompt.push_str(COMPARE_SHOTS);
-    } else if task_edits {
-        prompt.push_str(TASK_EDITS);
+    if let Some((suffix, set)) = set {
+        client.quick_tasks = set >= Query::Quick;
+        prompt.push_str(suffix);
     }
     Ok(Started { proc: Box::new(client), prompt: Some(prompt), first_note_brief: None, resuming: previous.is_some() })
 }

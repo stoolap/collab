@@ -251,6 +251,9 @@ pub(crate) fn added_tools(before: &serde_json::value::RawValue, after: &serde_js
                         names.push(format!("{name}.{key}"));
                     }
                 }
+                if name == "browser" && tool["parameters"]["properties"]["steps"]["items"]["properties"]["target"].is_object() {
+                    names.push("browser.target".to_owned());
+                }
             }
         }
         names

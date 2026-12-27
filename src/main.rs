@@ -19,6 +19,7 @@ use collab::agents::Options;
 use collab::cli::{locks, mcp_server, shim};
 use collab::platform::paths::{Paths, person};
 use collab::runtime::hub::valid_name;
+use collab::runtime::mcp::Query;
 use collab::runtime::member::sign_in::Provider;
 use collab::runtime::server;
 use collab::{app, tui};
@@ -1028,27 +1029,10 @@ fn mcp(args: &[String]) -> std::io::Result<()> {
         _ => return Err(usage("mcp")),
     };
     let (mode, rest) = match rest {
-        [m, flag, rest @ ..] if flag == "--ask" && m == "--managed" => (Some("managed ask"), rest),
-        [m, flag, rest @ ..] if flag == "--ask" && m == "--btw" => (Some("btw ask"), rest),
-        [m, flag, rest @ ..] if flag == "--asks" && m == "--managed" => (Some("managed asks"), rest),
-        [m, flag, rest @ ..] if flag == "--asks" && m == "--btw" => (Some("btw asks"), rest),
-        [m, flag, rest @ ..] if flag == "--refusals" && m == "--managed" => (Some("managed refusals"), rest),
-        [m, flag, rest @ ..] if flag == "--refusals" && m == "--btw" => (Some("btw refusals"), rest),
-        [m, flag, rest @ ..] if flag == "--task-edits" && m == "--managed" => (Some("managed task-edits"), rest),
-        [m, flag, rest @ ..] if flag == "--task-edits" && m == "--btw" => (Some("btw task-edits"), rest),
-        [m, flag, rest @ ..] if flag == "--task-edits" && m == "--acp" => (Some("acp task-edits"), rest),
-        [m, flag, rest @ ..] if flag == "--compare-shots" && m == "--managed" => (Some("managed compare-shots"), rest),
-        [m, flag, rest @ ..] if flag == "--compare-shots" && m == "--btw" => (Some("btw compare-shots"), rest),
-        [m, flag, rest @ ..] if flag == "--compare-shots" && m == "--acp" => (Some("acp compare-shots"), rest),
-        [m, flag, rest @ ..] if flag == "--hold-reply" && m == "--managed" => (Some("managed hold-reply"), rest),
-        [m, flag, rest @ ..] if flag == "--hold-reply" && m == "--btw" => (Some("btw hold-reply"), rest),
-        [m, flag, rest @ ..] if flag == "--quick" && m == "--managed" => (Some("managed quick"), rest),
-        [m, flag, rest @ ..] if flag == "--quick" && m == "--acp" => (Some("acp quick"), rest),
-        [m, flag, rest @ ..] if flag == "--quick" && m == "--btw" => (Some("btw quick"), rest),
-        [m, flag, rest @ ..] if flag == "--browser" && m == "--managed" => (Some("managed browser"), rest),
-        [m, flag, rest @ ..] if flag == "--browser" && m == "--acp" => (Some("acp browser"), rest),
-        [m, flag, rest @ ..] if flag == "--browser" && m == "--btw" => (Some("btw browser"), rest),
-        [m, rest @ ..] if matches!(m.as_str(), "--managed" | "--acp" | "--btw") => (Some(&m[2..]), rest),
+        [m, rest @ ..] if matches!(m.as_str(), "--managed" | "--acp" | "--btw") => match rest {
+            [flag, rest @ ..] if flag.strip_prefix("--").is_some_and(|set| Query::named(set).is_some()) => (Some(format!("{} {}", &m[2..], &flag[2..])), rest),
+            _ => (Some(m[2..].to_owned()), rest),
+        },
         _ => (None, rest),
     };
     let dir = match rest {
@@ -1059,5 +1043,5 @@ fn mcp(args: &[String]) -> std::io::Result<()> {
     if !valid_name(name) {
         return Err(bad(format!("{name:?} is not a member name: use 1 to 32 of a-z 0-9 _ -")));
     }
-    shim::run(&Paths::for_dir(Path::new(dir))?, name, mode)
+    shim::run(&Paths::for_dir(Path::new(dir))?, name, mode.as_deref())
 }

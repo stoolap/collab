@@ -491,49 +491,21 @@ fn serve(shared: &door::Shared, mut stream: Stream) -> io::Result<()> {
         return Ok(()); // not a member
     };
     // "NAME", "NAME managed" (collab runs the member's process), "NAME acp"
-    // (one it runs over ACP) or "NAME btw" (a side question's fork of it)
-    let (name, mode) = match hello.trim_end().split_once(' ') {
-        Some((
-            n,
-            m @ ("managed"
-            | "managed ask"
-            | "managed asks"
-            | "managed refusals"
-            | "managed task-edits"
-            | "acp"
-            | "acp task-edits"
-            | "btw"
-            | "btw ask"
-            | "btw asks"
-            | "btw refusals"
-            | "btw task-edits"
-            | "managed compare-shots"
-            | "acp compare-shots"
-            | "btw compare-shots"
-            | "managed hold-reply"
-            | "btw hold-reply"
-            | "managed quick"
-            | "acp quick"
-            | "btw quick"
-            | "managed browser"
-            | "acp browser"
-            | "btw browser"),
-        )) => (n, m),
-        _ => (hello.trim_end(), ""),
-    };
-    let acp = mode.starts_with("acp");
-    let managed = mode.starts_with("managed") || acp;
-    let query = match mode {
-        _ if mode.ends_with(" browser") => mcp::Query::Browser,
-        _ if mode.ends_with(" quick") => mcp::Query::Quick,
-        _ if mode.ends_with(" hold-reply") => mcp::Query::HoldReply,
-        _ if mode.ends_with(" compare-shots") => mcp::Query::CompareShots,
-        _ if mode.ends_with(" task-edits") => mcp::Query::TaskEdits,
-        _ if acp || mode.ends_with(" refusals") => mcp::Query::Refusals,
-        _ if mode.ends_with(" asks") => mcp::Query::Asks,
-        _ => mcp::Query::BeforeAsks,
-    };
-    let questions = mode.ends_with(" ask") || query != mcp::Query::BeforeAsks;
+    // (one it runs over ACP) or "NAME btw" (a side question's fork of it),
+    // then its conversation's tool set, if it began with one
+    let hello = hello.trim_end();
+    let (name, mode, set) = hello
+        .split_once(' ')
+        .and_then(|(name, mode)| match mode.split_once(' ') {
+            Some((mode, set)) => Some((name, mode, Some(mcp::Query::named(set)?))),
+            None => Some((name, mode, None)),
+        })
+        .filter(|(_, mode, _)| matches!(*mode, "managed" | "acp" | "btw"))
+        .unwrap_or((hello, "", None));
+    let acp = mode == "acp";
+    let managed = mode == "managed" || acp;
+    let questions = set.is_some() || acp;
+    let query = set.unwrap_or(if acp { mcp::Query::Refusals } else { mcp::Query::BeforeAsks });
     if !hub::valid_name(name) {
         return Err(other(format!("refused the name {name:?}")));
     }
@@ -543,7 +515,7 @@ fn serve(shared: &door::Shared, mut stream: Stream) -> io::Result<()> {
     }
     let Some(joining) = hub.admit() else { return Ok(()) };
     let session = Session::new(db).map_err(other)?;
-    if mode.starts_with("btw") {
+    if mode == "btw" {
         drop(joining);
         return serve_btw(&hub, &session, name, (questions, query), reader, stream);
     }
@@ -560,7 +532,7 @@ fn serve(shared: &door::Shared, mut stream: Stream) -> io::Result<()> {
         acp,
         questions,
         query,
-        task_edits: query == mcp::Query::TaskEdits || query.compare_shots(),
+        task_edits: query >= mcp::Query::TaskEdits,
         mcp: hub.mcp().map(Path::to_owned),
         slot,
         writer: Some(Mutex::new(stream)),

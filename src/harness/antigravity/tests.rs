@@ -443,6 +443,15 @@ fn put(out: &mut impl Write, value: Value) {
     out.flush().unwrap();
 }
 
+#[test]
+fn a_conversation_keeps_the_tool_set_it_began_with() {
+    for (suffix, set) in TOOL_SETS {
+        assert_eq!(tool_set(Some(&format!("Fixture prompt.{suffix}"))), Some((suffix, set)));
+    }
+    assert_eq!(tool_set(Some("Fixture prompt.")), None);
+    assert_eq!(tool_set(None).unwrap().1, Query::newest());
+}
+
 #[cfg(unix)]
 #[test]
 fn antigravity_fake_agent() {
@@ -483,7 +492,7 @@ fn antigravity_fake_agent() {
     assert_eq!(p["mcpServers"][0]["name"], "collab");
     assert_eq!(p["mcpServers"][0]["args"][0], "mcp");
     assert_eq!(p["mcpServers"][0]["args"][3], "--acp");
-    let new_flag = if crate::browser::available() { "--browser" } else { "--quick" };
+    let new_flag = format!("--{}", Query::newest().name());
     assert_eq!(p["mcpServers"][0]["args"][4] == new_flag, !load);
     let system = p["_meta"]["antigravity"]["systemPrompt"]["append"].as_str().unwrap();
     assert!(system.ends_with("Fixture member place.") && system.contains("Change files with edit_file and write_file,"));

@@ -162,14 +162,19 @@ fn browser_dispatches_on_the_new_claude_and_acp_tool_lists_only() {
     let temp = tempfile::tempdir().unwrap();
     let paths = Paths::new(temp.path().to_owned(), temp.path().join("sock"));
     let (hub, server) = start(&paths).unwrap();
-    hub.write(|s| s.save_session("bob", "fixture-session", None)).unwrap();
+    for member in ["bob", "bea"] {
+        hub.write(|s| s.save_session(member, "fixture-session", None)).unwrap();
+    }
     let claude = json!({"claudecode/toolUseId":"toolu_fixture"});
     let acp = json!({"antigravity.google/conversation_id":"fixture-session","antigravity.google/root_conversation_id":"fixture-session"});
     for (member, mode, meta, offered, allowed) in [
         ("ann", "managed browser", &claude, true, true),
+        ("amy", "managed interact", &claude, true, true),
         ("bob", "acp browser", &acp, true, true),
+        ("bea", "acp interact", &acp, true, true),
         ("old", "managed quick", &claude, false, false),
         ("aside", "btw browser", &claude, true, false),
+        ("apart", "btw interact", &claude, true, false),
     ] {
         let socket = ipc::connect(&paths.sock).unwrap();
         ipc::read_timeout(&socket, Some(Duration::from_secs(5))).unwrap();
@@ -186,7 +191,10 @@ fn browser_dispatches_on_the_new_claude_and_acp_tool_lists_only() {
         };
         let list = request(1, "tools/list", json!({}));
         let tools = list["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.iter().any(|tool| tool["name"] == "browser"), offered, "{mode}");
+        let browser = tools.iter().find(|tool| tool["name"] == "browser");
+        assert_eq!(browser.is_some(), offered, "{mode}");
+        let clicks = browser.is_some_and(|tool| tool["inputSchema"]["properties"]["steps"]["items"]["properties"]["target"].is_object());
+        assert_eq!(clicks, mode.ends_with(" interact"), "{mode}");
         let response = request(2, "tools/call", json!({"name":"browser","arguments":{"steps":[{"op":"eval","js":"4 + 5"}]},"_meta":meta}));
         let answered = response["result"]["content"][0]["text"].as_str().is_some_and(|text| text.lines().next() == Some("1. eval: 9"));
         assert_eq!(answered, allowed, "{mode}: {response}");

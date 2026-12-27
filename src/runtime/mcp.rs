@@ -254,24 +254,25 @@ pub fn tools(managed: bool, plan_mode: bool, moves: bool, questions: bool, query
             Query::BeforeAsks => before_asks(tools),
             Query::Asks => tools.iter_mut().filter(|t| t["name"] == "query").for_each(|t| t["description"] = QUERY_BEFORE_REFUSALS.into()),
             Query::Refusals => {}
-            Query::TaskEdits | Query::CompareShots | Query::HoldReply | Query::Quick | Query::Browser => with_task_edits(tools),
+            _ => with_task_edits(tools),
         }
-        with_task_waits(tools, matches!(query, Query::HoldReply | Query::Quick | Query::Browser));
-        if query.compare_shots() {
+        with_task_waits(tools, query >= Query::HoldReply);
+        if query >= Query::CompareShots {
             tools.push(serde_json::from_str(super::media::shots::SPEC).expect("compare_shots spec is JSON"));
         }
-        if matches!(query, Query::Quick | Query::Browser) {
+        if query >= Query::Quick {
             with_quick(tools);
         }
-        if query == Query::Browser {
-            tools.push(browser_spec());
+        if query >= Query::Browser {
+            tools.push(browser_spec_of(query));
         }
     }
     list.to_string()
 }
 
-/// Successive tool sets: additions to query's table list, then task edits.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Successive tool sets, oldest first: additions to query's table list, then
+/// task edits. Each one keeps what the set before it has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Query {
     BeforeAsks,
     Asks,
@@ -281,16 +282,49 @@ pub enum Query {
     HoldReply,
     Quick,
     Browser,
+    Interact,
 }
 
+/// The browser set that a new or renewed conversation gets, in each harness.
+/// `Interact` also offers the page's steps: read, click, type, key and hover.
+pub(crate) const NEW_BROWSER: Query = Query::Browser;
+
 impl Query {
-    pub(crate) fn compare_shots(self) -> bool {
-        matches!(self, Self::CompareShots | Self::HoldReply | Self::Quick | Self::Browser)
+    const NAMED: [(&str, Self); 9] = [
+        ("ask", Self::BeforeAsks),
+        ("asks", Self::Asks),
+        ("refusals", Self::Refusals),
+        ("task-edits", Self::TaskEdits),
+        ("compare-shots", Self::CompareShots),
+        ("hold-reply", Self::HoldReply),
+        ("quick", Self::Quick),
+        ("browser", Self::Browser),
+        ("interact", Self::Interact),
+    ];
+
+    /// The set of `name`: `collab mcp`'s flag without its `--`, and the word
+    /// after the mode in its hello.
+    pub fn named(name: &str) -> Option<Self> {
+        Self::NAMED.into_iter().find(|(n, _)| *n == name).map(|(_, set)| set)
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        Self::NAMED[self as usize].0
+    }
+
+    /// The set of a new conversation.
+    pub(crate) fn newest() -> Self {
+        if crate::browser::available() { NEW_BROWSER } else { Self::Quick }
     }
 }
 
+/// The browser tool of a new or renewed conversation.
 pub(crate) fn browser_spec() -> serde_json::Value {
-    serde_json::json!({
+    browser_spec_of(NEW_BROWSER)
+}
+
+fn browser_spec_of(set: Query) -> serde_json::Value {
+    let mut spec = serde_json::json!({
         "name": "browser",
         "description": "Use a local browser. Run steps in order. Stop on error. Open a loopback URL or a file in your worktree or scratch. Eval JavaScript in the page. Console reads recent messages. Set the viewport or theme.",
         "inputSchema": {
@@ -307,7 +341,16 @@ pub(crate) fn browser_spec() -> serde_json::Value {
             } } },
             "required": ["steps"], "additionalProperties": false
         }
-    })
+    });
+    if set >= Query::Interact {
+        spec["description"] = "Run local browser steps in order. Stop on error. Open a loopback URL or a file in your worktree or scratch. Read the page or a target. Click, type in, or hover on a target. A target is a number from read or a CSS selector. Type replaces the field's text. Key sends a key such as Enter. Eval runs JavaScript. Console reads messages. Set the viewport or theme.".into();
+        let fields = &mut spec["inputSchema"]["properties"]["steps"]["items"]["properties"];
+        fields["op"]["enum"] = serde_json::json!(["open", "read", "click", "type", "key", "hover", "eval", "console", "set"]);
+        fields["target"] = serde_json::json!({ "type": ["integer", "string"] });
+        fields["text"] = serde_json::json!({ "type": "string" });
+        fields["key"] = serde_json::json!({ "type": "string" });
+    }
+    spec
 }
 
 pub(crate) fn with_quick(tools: &mut [serde_json::Value]) {
@@ -567,9 +610,45 @@ pub(crate) mod tests {
         let quick = list(Query::Quick);
         let mut browser = list(Query::Browser);
         let added = browser["tools"].as_array_mut().unwrap().pop().unwrap();
-        assert_eq!(added, browser_spec());
+        assert_eq!(added, browser_spec_of(Query::Browser));
         assert_eq!(quick, browser);
         assert!(browser["tools"].as_array().unwrap().iter().any(|t| t["inputSchema"]["properties"]["quick"]["type"] == "boolean"));
+    }
+
+    #[test]
+    fn the_interact_tool_set_only_adds_steps_and_fields_to_the_browser_tool() {
+        use sha2::Digest;
+        let list = |at| serde_json::from_str::<serde_json::Value>(&tools(true, false, true, true, at)).unwrap();
+        let (mut before, mut after) = (list(Query::Browser), list(Query::Interact));
+        let old = before["tools"].as_array_mut().unwrap().pop().unwrap();
+        let mut new = after["tools"].as_array_mut().unwrap().pop().unwrap();
+        assert_eq!(before, after);
+        // the browser tool at 84737859, which its conversations keep
+        assert_eq!(format!("{:x}", sha2::Sha256::digest(old.to_string())), "395bfbd2c5aca08a9f5f09613b15868a8792cda9bed9964841ecead4d7581d32");
+        assert_eq!(new["name"], "browser");
+        // a native harness says at compaction that the tool gained a target
+        let native = |spec: &serde_json::Value| {
+            let spec = serde_json::json!([{"type":"function", "name":spec["name"], "parameters":spec["inputSchema"]}]);
+            serde_json::value::to_raw_value(&spec).unwrap()
+        };
+        assert_eq!(crate::harness::native::prompt::added_tools(&native(&old), &native(&new)), ["browser.target"]);
+        new["description"] = old["description"].clone();
+        let steps = &mut new["inputSchema"]["properties"]["steps"]["items"]["properties"];
+        assert_eq!(steps["op"]["enum"], serde_json::json!(["open", "read", "click", "type", "key", "hover", "eval", "console", "set"]));
+        steps["op"] = old["inputSchema"]["properties"]["steps"]["items"]["properties"]["op"].clone();
+        for (field, kind) in [("target", serde_json::json!(["integer", "string"])), ("text", "string".into()), ("key", "string".into())] {
+            assert_eq!(steps.as_object_mut().unwrap().remove(field).unwrap()["type"], kind);
+        }
+        assert_eq!(new, old);
+    }
+
+    #[test]
+    fn each_tool_set_has_one_name() {
+        for (name, set) in Query::NAMED {
+            assert_eq!((Query::named(name), set.name()), (Some(set), name));
+        }
+        assert_eq!(Query::named(""), None);
+        assert!([Query::Quick, NEW_BROWSER].contains(&Query::newest()));
     }
 
     #[test]
