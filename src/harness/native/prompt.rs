@@ -212,6 +212,23 @@ pub fn collab_tools(images: bool, questions: bool, task_edits: bool, compare_sho
     std::mem::take(list)
 }
 
+/// Whether the current tool list offers quick tasks. Responses puts its
+/// functions in a namespace. Chat Completions puts each in a function field.
+pub(crate) fn has_quick_tasks(specs: &serde_json::value::RawValue) -> bool {
+    fn quick(tool: &Value) -> bool {
+        tool["name"] == "task" && tool["parameters"]["properties"]["quick"].is_object()
+    }
+    serde_json::from_str::<Vec<Value>>(specs.get()).is_ok_and(|tools| {
+        tools.iter().any(|t| {
+            if t["type"] == "namespace" && t["name"] == "functions" {
+                t["tools"].as_array().is_some_and(|functions| functions.iter().any(quick))
+            } else {
+                quick(&t["function"])
+            }
+        })
+    })
+}
+
 /// Names added at compaction, including new arguments on existing tools.
 pub(crate) fn added_tools(before: &serde_json::value::RawValue, after: &serde_json::value::RawValue) -> Vec<String> {
     fn names(specs: &serde_json::value::RawValue) -> Vec<String> {

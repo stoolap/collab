@@ -638,6 +638,11 @@ pub enum Answer<'a> {
 
 /// A member's running program, as collab drives it.
 pub trait Harness: Send {
+    /// Whether this conversation's task tool has the `quick` field.
+    fn quick_tasks(&self) -> bool {
+        false
+    }
+
     /// A message of the group's or the person's, as a turn.
     fn send(&mut self, text: &str, turn: &Turn) -> io::Result<()>;
     /// A turn that carries saved answers. Queued transports must implement

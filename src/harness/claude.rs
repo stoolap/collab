@@ -452,6 +452,7 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
     let forward = l.hub.map(|hub| hub.personal_mcp.clone()).unwrap_or_default();
     let mut proc = Claude::with_state(child, stdin, l.name, moves.clone(), forward.clone())?;
     proc.gone = gone;
+    proc.quick_tasks = TOOL_SETS.last().is_some_and(|(suffix, _)| prompt.ends_with(suffix));
     let mut status = Command::new(crate::platform::paths::claude());
     if blocked.is_some() {
         // Do not report an auth source from project settings the member is
@@ -955,6 +956,7 @@ pub struct Claude {
     stdin: Option<Arc<Writer>>,
     /// The member's name: its Move Lines answers are kept as its own.
     name: String,
+    quick_tasks: bool,
     moves: Arc<move_lines::State>,
     forward: Arc<forward::State>,
     /// Set as the process is stopped, killed or dropped: its login check
@@ -1094,6 +1096,7 @@ impl Claude {
             child: Arc::new(Mutex::new(child)),
             stdin: Some(Arc::new(writer)),
             name: name.to_owned(),
+            quick_tasks: false,
             moves,
             forward,
             ended: Arc::default(),
@@ -1654,6 +1657,10 @@ fn result_text(c: &Value) -> String {
 }
 
 impl Harness for Claude {
+    fn quick_tasks(&self) -> bool {
+        self.quick_tasks
+    }
+
     /// Its model and effort are its process's, set apart from turns.
     fn send(&mut self, text: &str, _: &Turn) -> io::Result<()> {
         self.send_user(text, None)

@@ -50,6 +50,8 @@ pub const FOR_ADVISOR: &str = "everyone, for you to handle";
 /// What an advisor's wake for the user's message to no one adds, after the
 /// message.
 pub const ADVISOR_ACTION: &str = "\n\nIf it asks for work, plan it and add its tasks. A writer claims them. If it does not, only answer it.";
+const ADVISOR_QUICK_ACTION: &str = "\n\nFor a small, clear request that touches nothing the repository rules protect, call `task` once with `quick: true` and `from` set to that message number. \
+    Do not post an answer for that request. For other work, make a plan. Add tasks for that plan. A writer claims them. If the message does not ask for work, only answer it.";
 pub(crate) const QUESTION_REPLY: &str = " replied to your question";
 pub(crate) const TASK_WAIT_ENDED: &str = " ended a task wait";
 pub(crate) const TASK_WAIT_ANSWERED: &str = " recorded a reply to a held task";
@@ -129,6 +131,19 @@ pub(crate) fn refresh_saved_advisor_wake(text: &mut String) {
     }
 }
 
+fn advisor_header(head: &str) -> bool {
+    head.starts_with("[collab] #") && head.ends_with(FOR_ADVISOR) && !head.contains('\n')
+}
+
+pub(crate) fn offer_advisor_quick(text: &mut String, available: impl FnOnce() -> bool) {
+    let Some(body) = text.strip_suffix(READ_FIRST).and_then(|text| text.strip_suffix(ADVISOR_ACTION)) else { return };
+    if body.split_once(":\n").is_some_and(|(head, _)| advisor_header(head)) && available() {
+        text.truncate(body.len());
+        text.push_str(ADVISOR_QUICK_ACTION);
+        text.push_str(READ_FIRST);
+    }
+}
+
 /// What a member is told with its read: each message's wake ("[collab] #7
 /// @ann wrote to you:\nbody\n\nCall `read` first…", `items` about message 7)
 /// is cut to its first line, as the read after it has the message whole;
@@ -145,15 +160,18 @@ pub fn woken(items: &[(i64, String)], read: &str) -> String {
             }
             Some((head, body)) => {
                 out.push_str(head);
-                if head.ends_with(FOR_ADVISOR) && head.starts_with("[collab] #") && !head.contains('\n') {
-                    let body = body.strip_suffix(READ_FIRST).and_then(|body| body.strip_suffix(ADVISOR_ACTION)).unwrap_or(body);
+                if advisor_header(head) {
+                    let (body, action) = body
+                        .strip_suffix(READ_FIRST)
+                        .and_then(|body| [ADVISOR_ACTION, ADVISOR_QUICK_ACTION].into_iter().find_map(|action| body.strip_suffix(action).map(|b| (b, action))))
+                        .unwrap_or((body, ADVISOR_ACTION));
                     if read.contains(body) {
                         out.push('.');
                     } else {
                         out.push_str(":\n");
                         out.push_str(body);
                     }
-                    out.push_str(ADVISOR_ACTION);
+                    out.push_str(action);
                 } else {
                     out.push('.');
                 }

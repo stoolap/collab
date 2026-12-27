@@ -224,6 +224,7 @@ fn start_in(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>, home: PathB
     })?;
     let questions = has_questions(&specs);
     let task_edits = has_task_edits(&specs);
+    let quick_tasks = prompt::has_quick_tasks(&specs);
     let own = Own {
         name: l.name.to_owned(),
         dir: l.dir.to_path_buf(),
@@ -239,6 +240,7 @@ fn start_in(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>, home: PathB
         // started while its plan waits: plan until collab sets a mode
         live: Arc::new(Live {
             planning: AtomicBool::new(l.mode == "plan"),
+            quick_tasks: AtomicBool::new(quick_tasks),
             moves: l.hub.map(|hub| hub.moves.clone()).unwrap_or_default(),
             forward: l.hub.map(|hub| hub.personal_mcp.clone()).unwrap_or_default(),
             ..Live::default()
@@ -908,6 +910,7 @@ impl Turn<'_> {
         let added = if changed {
             let added = prompt::added_tools(&self.own.specs, &specs);
             self.own.collab.keep_capabilities(questions, true);
+            self.own.live.quick_tasks.store(prompt::has_quick_tasks(&specs), Ordering::Release);
             self.own.specs = specs;
             added
         } else {

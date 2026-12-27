@@ -78,9 +78,13 @@ fn git(root: &Path, args: &[&str]) {
 
 type Local = crate::runtime::server::Local;
 
-struct Records(Arc<Mutex<Vec<String>>>);
+struct Records(Arc<Mutex<Vec<String>>>, bool);
 
 impl crate::harness::Harness for Records {
+    fn quick_tasks(&self) -> bool {
+        self.1
+    }
+
     fn send(&mut self, text: &str, _: &crate::harness::Turn) -> std::io::Result<()> {
         self.0.lock().unwrap().push(text.into());
         Ok(())
@@ -171,7 +175,7 @@ fn quick_review_gets_the_whole_change_and_merges_without_waking_the_advisor() {
     let mut g = Group::new(&["advisor", "writer", "reviewer"]);
     g.app.agents[2].harness = crate::harness::Kind::OpenAi;
     let received = Arc::new(Mutex::new(Vec::new()));
-    g.app.agents[2].run_on(Box::new(Records(received.clone())));
+    g.app.agents[2].run_on(Box::new(Records(received.clone(), false)));
     let request = "Add a label.\nUse the word Apricot.";
     let (mut writer, mut reviewer, tree) = g.start_review_fixture(request);
     // Also test that an accepted `done` waits for the usual project check.
@@ -215,7 +219,7 @@ fn quick_review_falls_back_for_large_guarded_binary_or_incomplete_diffs() {
     for (reason, files) in cases {
         let mut g = Group::new(&["advisor", "writer", "reviewer"]);
         let received = Arc::new(Mutex::new(Vec::new()));
-        g.app.agents[2].run_on(Box::new(Records(received.clone())));
+        g.app.agents[2].run_on(Box::new(Records(received.clone(), false)));
         let (mut writer, mut reviewer, tree) = g.start_review_fixture("Update the fixture");
         for (path, bytes) in *files {
             add_fixture(&tree, path, bytes);
@@ -287,7 +291,7 @@ fn giving_back_quick_work_closes_it_for_an_advisor_or_reopens_it_without_one() {
         let mut g = Group::new(names);
         let received = Arc::new(Mutex::new(Vec::new()));
         if has_advisor {
-            g.app.agents[0].run_on(Box::new(Records(received.clone())));
+            g.app.agents[0].run_on(Box::new(Records(received.clone(), false)));
         }
         g.app.sync_roster();
         let mut writer = g.connect("writer");
@@ -354,7 +358,7 @@ fn a_quick_return_survives_restart_and_never_repeats_an_uncertain_write() {
     for writing in [false, true] {
         let mut g = Group::new(&["advisor", "writer", "other"]);
         let received = Arc::new(Mutex::new(Vec::new()));
-        g.app.agents[0].run_on(Box::new(Records(received.clone())));
+        g.app.agents[0].run_on(Box::new(Records(received.clone(), false)));
         g.app.sync_roster();
         let mut writer = g.connect("writer");
         g.app.submit("/quick Change the label.\nUse the word Apricot.");
@@ -571,6 +575,36 @@ fn quick_tool_commits_with_an_owner_and_uses_the_explicit_effort() {
     });
     assert_eq!(g.owner(1).as_deref(), Some("writer"));
     assert_eq!(g.app.hub.read(|s| s.member_effort("writer")).unwrap(), Some((1, "medium")));
+}
+
+#[test]
+fn an_advisor_wake_offers_quick_only_with_the_current_tool_field() {
+    use crate::runtime::wake::ADVISOR_ACTION;
+    for (queued, quick_field) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut g = Group::new(&["advisor"]);
+        g.app.hub.set_roster(vec!["advisor".into()]);
+        let turns = Arc::new(Mutex::new(Vec::new()));
+        g.app.agents[0].run_on(Box::new(Records(turns.clone(), quick_field && !queued)));
+        if queued {
+            g.app.agents[0].status = Status::Working;
+        }
+        let source = "Fix the spelling in the heading.";
+        g.app.hub.post(&g.app.opts.human, "say", source).unwrap();
+        g.posts();
+        if queued {
+            assert!(turns.lock().unwrap().is_empty());
+            assert!(g.app.agents[0].queue[0].1.contains(ADVISOR_ACTION));
+            g.app.agents[0].run_on(Box::new(Records(turns.clone(), quick_field)));
+            g.end(0);
+        }
+        let turns = turns.lock().unwrap();
+        assert_eq!(turns.len(), 1, "{turns:?}");
+        let text = &turns[0];
+        assert_eq!(text.matches(source).count(), 1, "{text}");
+        assert_eq!(text.contains(ADVISOR_ACTION), !quick_field, "{text}");
+        assert_eq!(text.contains("call `task` once with `quick: true` and `from` set to that message number."), quick_field, "{text}");
+        assert_eq!(text.contains("Do not post an answer for that request."), quick_field, "{text}");
+    }
 }
 
 #[test]

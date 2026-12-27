@@ -137,6 +137,10 @@ impl Handle {
 }
 
 impl Harness for Handle {
+    fn quick_tasks(&self) -> bool {
+        self.live.quick_tasks.load(Ordering::Acquire)
+    }
+
     fn send(&mut self, text: &str, turn: &Turn) -> io::Result<()> {
         self.queue_turn(text, turn, None, None)
     }

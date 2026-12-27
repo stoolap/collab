@@ -892,12 +892,14 @@ fn a_failed_compaction_leaves_the_conversation_as_it_was() {
 fn a_chat_compaction_keeps_the_current_tools_with_the_summary() {
     let (url, took, server) = serve(vec![said("first", None), said("summary", None), said("after", None)]);
     let mut r = member(Some(&url), None, 0, QUICK);
+    assert!(!r.member.quick_tasks());
     r.member.send("hi", &NO_MODEL).unwrap();
     assert_eq!(turn_end(&r.events).1, None);
     r.member.compact().unwrap();
     let (events, error) = turn_end(&r.events);
     assert_eq!(error, None);
     assert!(events.iter().any(|event| matches!(event, AgentEvent::CompactedTools(names) if names.iter().any(|name| name == "job_status"))));
+    assert!(r.member.quick_tasks());
     r.member.send("go on", &NO_MODEL).unwrap();
     assert_eq!(turn_end(&r.events).1, None);
     server.join().unwrap();

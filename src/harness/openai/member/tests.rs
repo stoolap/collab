@@ -1608,6 +1608,7 @@ fn compaction_keeps_current_tools_and_answers_them_without_rejoining() {
     own.collab = Collab(Some(local));
     let (mut member, go) = spawn_member(own, items, jobs, tx);
     drop(go);
+    assert!(!member.quick_tasks());
     member.send("Use the old list.", &NO_MODEL).unwrap();
     assert_eq!(turn_and_next(&events, Duration::ZERO).0.last().map(String::as_str), Some("end: false "));
     member.compact().unwrap();
@@ -1625,6 +1626,7 @@ fn compaction_keeps_current_tools_and_answers_them_without_rejoining() {
     for name in ["job_status", "compare_shots", "task_accept.add", "task.rename", "post.retry", "ask", "task.quick"] {
         assert!(added.iter().any(|tool| tool == name), "missing {name}: {added:?}");
     }
+    assert!(member.quick_tasks());
     member.send("Use the new tools.", &NO_MODEL).unwrap();
     assert_eq!(turn_and_next(&events, Duration::ZERO).0.last().map(String::as_str), Some("end: false "));
     let got = got.lock().unwrap();

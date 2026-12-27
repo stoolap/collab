@@ -203,6 +203,7 @@ fn start_with(mut cmd: Command, l: &Launch, exe: &Path, old_dir: Option<PathBuf>
         let _ = write!(prompt, "\nproject settings: {key}");
     }
     if quick {
+        client.quick_tasks = true;
         prompt.push_str(QUICK);
     } else if compare_shots {
         prompt.push_str(COMPARE_SHOTS);

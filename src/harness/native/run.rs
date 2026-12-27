@@ -55,6 +55,7 @@ pub struct Answered {
 #[derive(Default)]
 pub struct Live {
     pub planning: AtomicBool,
+    pub(crate) quick_tasks: AtomicBool,
     pub mode: std::sync::Mutex<Option<String>>,
     /// The effort collab set last (the inner none: the default), which the
     /// next request of a running turn reads; none: the turn's.

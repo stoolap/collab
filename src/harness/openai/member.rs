@@ -424,6 +424,7 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
     let estimate = estimated_context(&instructions, &specs, &items);
     let questions = has_questions(&specs);
     let task_edits = has_task_edits(&specs);
+    let quick_tasks = prompt::has_quick_tasks(&specs);
     let mut own = Own {
         name: l.name.to_owned(),
         dir: l.dir.to_path_buf(),
@@ -448,6 +449,7 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         // started while its plan waits: plan until collab sets a mode
         live: Arc::new(Live {
             planning: AtomicBool::new(l.mode == "plan"),
+            quick_tasks: AtomicBool::new(quick_tasks),
             moves: l.hub.map(|hub| hub.moves.clone()).unwrap_or_default(),
             forward: l.hub.map(|hub| hub.personal_mcp.clone()).unwrap_or_default(),
             ..Live::default()
@@ -955,6 +957,7 @@ fn offer_mcp(own: &mut Own, items: &[Box<RawValue>], stop: &AtomicBool, emit: &m
             return false;
         }
         own.estimate = estimated_context(&own.instructions, &specs, items);
+        own.live.quick_tasks.store(prompt::has_quick_tasks(&specs), Ordering::Release);
         own.specs = specs;
     }
     own.mcp_due = false;

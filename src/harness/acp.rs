@@ -82,6 +82,7 @@ pub struct Options {
 }
 
 pub struct Client {
+    pub(crate) quick_tasks: bool,
     tx: Sender<Input>,
     worker: Option<JoinHandle<()>>,
     model_config: Option<String>,
@@ -151,7 +152,7 @@ pub(crate) fn start_with_probe(
         }
         let _ = events.send((ix, AgentEvent::Exited));
     })?;
-    Ok(Client { tx, worker: Some(worker), model_config, effort_config, planning: false })
+    Ok(Client { quick_tasks: false, tx, worker: Some(worker), model_config, effort_config, planning: false })
 }
 
 impl Client {
@@ -177,6 +178,10 @@ impl Client {
 }
 
 impl Harness for Client {
+    fn quick_tasks(&self) -> bool {
+        self.quick_tasks
+    }
+
     fn send(&mut self, text: &str, turn: &Turn) -> io::Result<()> {
         self.queue_prompt(text, turn, Carried::default())
     }

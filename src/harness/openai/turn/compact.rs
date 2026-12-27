@@ -403,6 +403,7 @@ impl Member<'_> {
             let added = crate::harness::native::prompt::added_tools(self.specs, &t);
             self.tools.keep_capabilities(has_questions(&t), has_task_edits(&t));
             *self.instructions = i;
+            self.live.quick_tasks.store(crate::harness::native::prompt::has_quick_tasks(&t), Ordering::Release);
             *self.specs = t;
             added
         } else {

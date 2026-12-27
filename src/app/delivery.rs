@@ -1496,7 +1496,7 @@ impl App {
         }
     }
 
-    fn tell_inner(&mut self, i: usize, about: i64, text: String, report: bool) {
+    fn tell_inner(&mut self, i: usize, about: i64, mut text: String, report: bool) {
         if self.agents[i].removed {
             return;
         }
@@ -1563,6 +1563,9 @@ impl App {
         }
         // an idle member's wake goes now, with its read
         let now = a.status == Status::Idle && a.joining.is_none() && !a.limited;
+        if now && !quick && about > 0 {
+            a.offer_advisor_quick(&mut text);
+        }
         let wake = (now && wake::is_question_reply(about, &text)).then(|| crate::runtime::hub::QuestionWake::new(&self.hub, &a.name, vec![about]));
         let (text, mark) =
             match (!quick && (about > 0 || a.read_due) && now).then(|| server::read_for(&self.hub, &a.name, a.harness.features().diff_by_command)).flatten() {

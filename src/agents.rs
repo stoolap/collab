@@ -496,6 +496,10 @@ impl Agent {
         self.repeat.as_ref().is_some_and(|r| r.2 >= crate::rules::LOOP)
     }
 
+    pub(crate) fn offer_advisor_quick(&self, text: &mut String) {
+        crate::runtime::wake::offer_advisor_quick(text, || self.proc.as_ref().is_some_and(|proc| proc.quick_tasks()));
+    }
+
     /// Sends `text` as the member's next message: now if it is idle (starting
     /// its process if need be), else when its turn ends. A message's wake
     /// that starts the process waits for its collab server (`joining`).
@@ -607,6 +611,11 @@ impl Agent {
         });
         let quick = fresh.iter().all(|(_, text)| crate::runtime::wake::is_quick(text));
         let due = !quick && std::mem::take(&mut self.read_due);
+        if !quick {
+            for (_, text) in &mut fresh {
+                self.offer_advisor_quick(text);
+            }
+        }
         let (text, mark) = match (!quick && (due || fresh.iter().any(|(id, _)| *id > 0))).then(read).flatten() {
             Some((r, mark)) => (woken(&fresh, &r), Some(mark)),
             None => (fresh.into_iter().map(|(_, t)| t).collect::<Vec<_>>().join("\n\n") + if due { READ_FIRST } else { "" }, None),

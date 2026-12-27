@@ -18,6 +18,7 @@ compact between turns to limit context growth.
 | Command | What it does |
 | --- | --- |
 | `/task title` | add a task; `/task at 18:00 @bob title` schedules it |
+| `/quick request` | send a small, clear request to a writer for a short review |
 | `/assign 4 @bob` | give task 4 to bob and wake him |
 | `/task-edit 4 [title]` | change the title or acceptance criteria |
 | `/task-drop 4 reason`, `/task-reopen 4 handoff` | drop a task or return it to the open list |
@@ -66,6 +67,20 @@ compact between turns to limit context growth.
 | Ctrl+Y, Ctrl+A, Ctrl+X | allow once, always allow when supported, or deny a permission request |
 | Ctrl+D | with an empty draft, ask to close; Ctrl+D again closes and Esc goes back |
 | Ctrl+C | while Collab closes, leave without waiting for the members |
+
+## Quick tasks
+
+Use `/quick` for a small, clear change. Collab assigns it to an eligible
+writer or waits for one to become free. If no session can take quick tasks,
+the request becomes an ordinary task. An advisor whose `task` tool supports
+`quick` can also assign the request without posting an answer.
+
+The reviewer gets the request and the whole diff. Collab uses ordinary
+review if the diff changes more than 40 lines (additions plus deletions) or
+four files, touches `.github/workflows/`, contains a binary file, or cannot
+be shown in full as text. If the writer gives the task back, the advisor
+gets the original request, or the task returns to the board if there is no
+advisor. The repository's rules still apply.
 
 ## Run a personal command
 
