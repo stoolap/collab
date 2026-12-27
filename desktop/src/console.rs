@@ -24,7 +24,9 @@ use crate::transport::{self, CONSOLE_PAGE};
 use crate::{files, lifecycle, switcher, tabs};
 
 mod session;
+mod settings;
 use session::{CLOSED, End, Flow, Work};
+use settings::Settings;
 #[cfg(test)]
 mod tests;
 
@@ -407,8 +409,7 @@ fn menu(app: &AppHandle, label: &str, selection: bool) -> tauri::Result<Menu<Wry
         .separator()
         .items(&[&item("clear", "Clear", true)?, &item("find", "Find…", true)?])
         .separator()
-        // The settings come with a later part.
-        .item(&item("settings", "Settings…", false)?)
+        .item(&item("settings", "Settings…", true)?)
         .build()
 }
 
@@ -449,6 +450,33 @@ fn edit(page: &Webview, copy: bool) {
 #[cfg(target_os = "macos")]
 fn edit(_: &Webview, copy: bool) {
     crate::menu::use_clipboard(copy);
+}
+
+#[tauri::command]
+pub(crate) fn console_settings(window: Webview) -> Result<Settings, &'static str> {
+    authorize(&window)?;
+    Ok(paths::collab_home().map(|home| Settings::read(&home)).unwrap_or_default())
+}
+
+/// Save the settings and give them to every terminal page, this one too. When they cannot be saved, no terminal changes.
+#[tauri::command]
+pub(crate) fn console_save(window: Webview, settings: Settings) -> Result<(), String> {
+    authorize(&window)?;
+    let saved = paths::collab_home().and_then(|home| settings.save(&home)).map_err(|error| error.to_string())?;
+    let saved = serde_json::to_string(&saved).map_err(|error| error.to_string())?;
+    let app = window.app_handle();
+    let labels: Vec<_> = app.state::<Consoles>().state().pages.keys().cloned().collect();
+    for page in labels.iter().filter_map(|label| tabs::page(app, label)) {
+        let _ = page.eval(format!("dispatchEvent(new CustomEvent('collab-console-settings', {{ detail: {saved} }}))"));
+    }
+    Ok(())
+}
+
+/// Reading the fonts takes a while, so it is not on the app thread.
+#[tauri::command(async)]
+pub(crate) fn console_fonts(window: Webview) -> Result<Vec<String>, &'static str> {
+    authorize(&window)?;
+    Ok(settings::fonts())
 }
 
 /// Open a link of the terminal in the person's browser. `browse` takes only a complete `http` or `https` address.

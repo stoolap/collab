@@ -850,6 +850,12 @@ pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
             #[cfg(unix)]
             crate::console::console_title,
             #[cfg(unix)]
+            crate::console::console_settings,
+            #[cfg(unix)]
+            crate::console::console_save,
+            #[cfg(unix)]
+            crate::console::console_fonts,
+            #[cfg(unix)]
             crate::console::console_link,
             #[cfg(unix)]
             crate::console::console_menu,

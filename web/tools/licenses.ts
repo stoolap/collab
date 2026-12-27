@@ -10,9 +10,10 @@ export function licenses(root: string): string {
   return [...notices(root, (_, dev) => !dev), readFileSync(join(root, "src/tsp/TERN-LICENSE.txt"), "utf8").trim()].join(RULE) + "\n";
 }
 
-/** The licences of the packages in the desktop's terminal page (tools/console-xterm.ts). The Web page does not carry them. */
+/** The licences of the packages (tools/console-xterm.ts) and the colour schemes in the desktop's terminal page. The Web page does not carry them. */
 export function consoleLicenses(root: string): string {
-  return notices(root, (path) => path.startsWith("node_modules/@xterm/")).join(RULE) + "\n";
+  const schemes = readFileSync(join(root, "tools/console-schemes-licenses.txt"), "utf8").trim();
+  return [...notices(root, (path) => path.startsWith("node_modules/@xterm/")), schemes].join(RULE) + "\n";
 }
 
 function notices(root: string, carried: (path: string, dev: boolean) => boolean): string[] {

@@ -1,5 +1,7 @@
 // A terminal tab. xterm.js draws, and the shell runs in the app (src/console.rs). Nothing here keeps or logs what it shows.
 import { FitAddon, SearchAddon, Terminal, Unicode11Addon, WebLinksAddon, WebglAddon } from "/console-xterm.js";
+import { paint } from "./console-schemes.js";
+import { showColors, showFonts, showSettings } from "./console-settings.js";
 
 const { invoke, transformCallback, unregisterCallback } = window.__TAURI_INTERNALS__;
 const screen = /** @type {HTMLElement} */ (document.getElementById("console-screen"));
@@ -9,6 +11,7 @@ const restart = /** @type {HTMLButtonElement} */ (document.getElementById("conso
 const find = /** @type {HTMLElement} */ (document.getElementById("console-find"));
 const query = /** @type {HTMLInputElement} */ (document.getElementById("console-query"));
 const count = /** @type {HTMLOutputElement} */ (document.getElementById("console-count"));
+const panel = /** @type {HTMLElement} */ (document.getElementById("console-settings"));
 const mac = navigator.platform.startsWith("Mac");
 const encoder = new TextEncoder();
 /** The most typed bytes in one call. src/console/session.rs takes at least this much. */
@@ -22,29 +25,34 @@ const NONE = "#00000000";
 /** The colours of what `Find` found: every hit, and the current one with its text. */
 let hit = { all: NONE, now: NONE, text: NONE };
 
-/** The scheme of console.css as plain colours: the terminal does not read `color-mix` or `light-dark`. */
+/** The scheme on the screen as plain colours: the terminal does not read `color-mix` or `light-dark`. */
 function theme() {
+  paint(screen, settings.scheme);
   const probe = document.createElement("i"), canvas = document.createElement("canvas");
   canvas.width = canvas.height = 1;
-  const paint = /** @type {CanvasRenderingContext2D} */ (canvas.getContext("2d", { willReadFrequently: true }));
-  document.body.append(probe);
+  const pixel = /** @type {CanvasRenderingContext2D} */ (canvas.getContext("2d", { willReadFrequently: true }));
+  screen.append(probe);
   /** @param {string} name */
   const color = name => {
     probe.style.color = `var(--console-${name})`;
-    paint.clearRect(0, 0, 1, 1);
-    paint.fillStyle = getComputedStyle(probe).color;
-    paint.fillRect(0, 0, 1, 1);
-    return `#${[...paint.getImageData(0, 0, 1, 1).data].map(part => part.toString(16).padStart(2, "0")).join("")}`;
+    pixel.clearRect(0, 0, 1, 1);
+    pixel.fillStyle = getComputedStyle(probe).color;
+    pixel.fillRect(0, 0, 1, 1);
+    return `#${[...pixel.getImageData(0, 0, 1, 1).data].map(part => part.toString(16).padStart(2, "0")).join("")}`;
   };
-  const colors = Object.fromEntries(COLORS.map((name, index) => [name, color(String(index))]));
-  const background = color("background"), held = color("scroll-held");
-  Object.assign(colors, {
-    background, foreground: color("foreground"), cursor: color("cursor"), cursorAccent: background, selectionBackground: color("selection"),
+  const programs = COLORS.map((_, index) => color(String(index)));
+  const held = color("scroll-held"), selected = color("selection-text");
+  /** @type {Record<string, string | undefined>} */
+  const colors = {
+    ...Object.fromEntries(COLORS.map((name, index) => [name, programs[index]])),
+    background: color("background"), foreground: color("foreground"), cursor: color("cursor"), cursorAccent: color("cursor-text"),
+    selectionBackground: color("selection"), selectionForeground: selected === NONE ? undefined : selected,
     scrollbarSliderBackground: color("scroll"), scrollbarSliderHoverBackground: held, scrollbarSliderActiveBackground: held,
     overviewRulerBorder: NONE,
-  });
+  };
   hit = { all: color("hit"), now: color("hit-now"), text: color("hit-now-text") };
   probe.remove();
+  showColors(programs);
   return colors;
 }
 
@@ -55,31 +63,62 @@ function openLink(event, url) {
   if (mac ? event.metaKey : event.ctrlKey) invoke("console_link", { url }).catch(console.error);
 }
 
-const FONT = getComputedStyle(document.body).getPropertyValue("--theme-mono"), SIZE = 13, LINE = 1.2;
+/** The families of this computer. @type {string[]} */
+let fonts = [];
+/** The last family that this computer did not have. @type {string | null} */
+let missing = null;
 
-/** xterm.js multiplies the height of the font's own line, and not its size as CSS does. */
-function lineHeight() {
-  const paint = /** @type {CanvasRenderingContext2D} */ (document.createElement("canvas").getContext("2d"));
-  paint.font = `${SIZE}px ${FONT}`;
-  const { fontBoundingBoxAscent, fontBoundingBoxDescent } = paint.measureText("W");
-  return Math.max(1, SIZE * LINE / (fontBoundingBoxAscent + fontBoundingBoxDescent) || 1);
+async function readFonts() {
+  fonts = await invoke("console_fonts").catch(error => { console.error(error); return fonts; });
+  showFonts(fonts);
 }
 
+/** Only a name of the app's list goes into the style of the page. @param {string | null} name */
+async function findFont(name) {
+  if (!name || name === missing || fonts.includes(name)) return;
+  await readFonts();
+  missing = fonts.includes(name) ? null : name;
+}
+
+/** The options of the terminal that the person sets. */
+function look() {
+  const { font, size, line_height } = settings, own = getComputedStyle(document.body).getPropertyValue("--theme-mono");
+  // A family with a sign that the terminal's font does not have gets it from the app's own fonts.
+  const family = font && fonts.includes(font) ? `"${font.replace(/["\\]/g, "\\$&")}", ${own}` : own;
+  // xterm.js multiplies the height of the font's own line, and not its size as CSS does.
+  const pen = /** @type {CanvasRenderingContext2D} */ (document.createElement("canvas").getContext("2d"));
+  pen.font = `${size}px ${family}`;
+  const { fontBoundingBoxAscent, fontBoundingBoxDescent } = pen.measureText("W");
+  return {
+    cursorBlink: settings.blink,
+    // The panel takes the keys, and the person looks at the cursor behind it.
+    cursorInactiveStyle: panel.hidden ? "outline" : settings.cursor,
+    cursorStyle: settings.cursor,
+    fontFamily: family,
+    fontSize: size,
+    lineHeight: Math.max(1, size * line_height / (fontBoundingBoxAscent + fontBoundingBoxDescent) || 1),
+    scrollback: settings.scrollback,
+    theme: theme(),
+  };
+}
+
+/** A change that comes while the page asks for the settings. @type {ConsoleSettings | undefined} */
+let changed;
+let change = (/** @type {ConsoleSettings} */ next) => { changed = next; };
+addEventListener("collab-console-settings", event => change(/** @type {CustomEvent<ConsoleSettings>} */ (event).detail));
+let settings = await invoke("console_settings");
+await findFont((changed ?? settings).font);
+settings = changed ?? settings;
+
 const term = new Terminal({
+  ...look(),
   allowProposedApi: true, // for the widths of Unicode 11
-  cursorBlink: false,
-  cursorStyle: "block",
   drawBoldTextInBrightColors: false,
-  fontFamily: FONT,
-  fontSize: SIZE,
   fontWeightBold: 600,
-  lineHeight: lineHeight(),
   linkHandler: { activate: openLink },
   logLevel: "off",
   macOptionClickForcesSelection: true, // in a program that takes the mouse; elsewhere the key is Shift
   overviewRuler: { width: 10 },
-  scrollback: 10_000,
-  theme: theme(),
 });
 const fit = new FitAddon();
 term.loadAddon(fit);
@@ -92,6 +131,16 @@ window.collabTheme?.subscribe(() => {
   term.options.theme = theme();
   if (!find.hidden) refind();
 });
+change = async next => {
+  settings = next;
+  await findFont(next.font);
+  if (settings !== next) return;
+  Object.assign(term.options, look());
+  refit();
+  showSettings(settings);
+  if (!find.hidden) refind();
+};
+showSettings(settings);
 
 /** Without WebGL, or after its context is lost, the terminal draws with its own elements. */
 function drawWithGpu() {
@@ -223,10 +272,12 @@ function resize() {
   if (id && !over) invoke("console_resize", { id, rows: term.rows, cols: term.cols }).catch(console.error);
 }
 term.onResize(resize);
+/** A page that is not drawn has no size. It gets one, and this call, when it is. */
+function refit() { if (screen.clientWidth && screen.clientHeight) fit.fit(); }
 let fitting = 0;
 new ResizeObserver(() => {
   cancelAnimationFrame(fitting);
-  fitting = requestAnimationFrame(() => { if (screen.clientWidth && screen.clientHeight) fit.fit(); });
+  fitting = requestAnimationFrame(refit);
 }).observe(screen);
 
 /** The title that waits for its time. @type {string | undefined} */
@@ -265,7 +316,7 @@ addEventListener("mouseup", event => {
   if (!selecting || event.button !== 0) return;
   selecting = false;
   // Empty rows must not take the place of what the clipboard has.
-  if (term.getSelection().trim()) document.execCommand("copy");
+  if (settings.copy_on_select && term.getSelection().trim()) document.execCommand("copy");
 });
 
 /** The most hits that the terminal tints and counts. */
@@ -328,6 +379,8 @@ function refind() {
 }
 
 function openFind() {
+  // The panel covers the same corner.
+  hideSettings();
   if (find.hidden) {
     find.hidden = false;
     refind();
@@ -355,6 +408,33 @@ document.getElementById("console-previous")?.addEventListener("click", () => sea
 document.getElementById("console-next")?.addEventListener("click", () => search("next"));
 document.getElementById("console-find-close")?.addEventListener("click", closeFind);
 
+function openSettings() {
+  if (!find.hidden) closeFind();
+  if (panel.hidden) {
+    panel.hidden = false;
+    term.options.cursorInactiveStyle = settings.cursor;
+    // The person can have a new font since the last time.
+    readFonts();
+  }
+  panel.focus();
+}
+
+function hideSettings() {
+  panel.hidden = true;
+  term.options.cursorInactiveStyle = "outline";
+}
+
+function closeSettings() {
+  hideSettings();
+  term.focus();
+}
+panel.addEventListener("keydown", event => {
+  if (event.isComposing || event.key !== "Escape") return;
+  event.preventDefault();
+  closeSettings();
+});
+document.getElementById("console-settings-close")?.addEventListener("click", closeSettings);
+
 /** Only the line of the cursor stays. A program with its own screen draws that itself. */
 function clear() {
   if (term.buffer.active.type !== "normal") return;
@@ -370,7 +450,7 @@ function clear() {
 
 document.addEventListener("keydown", event => {
   const held = mac ? event.metaKey && !event.ctrlKey && !event.shiftKey : event.ctrlKey && event.shiftKey && !event.metaKey;
-  const key = event.key.toLowerCase(), act = key === "f" ? openFind : mac && key === "k" ? clear : undefined;
+  const key = event.key.toLowerCase(), act = key === "f" ? openFind : mac && key === "k" ? clear : mac && key === "," ? openSettings : undefined;
   if (!held || event.altKey || !act) return;
   event.preventDefault();
   event.stopPropagation();
@@ -385,23 +465,26 @@ screen.addEventListener("contextmenu", event => {
 
 // The rows of that menu, and `Select All` of the macOS menu bar. The system copies and pastes itself.
 addEventListener("collab-console", event => {
-  const action = /** @type {CustomEvent<string>} */ (event).detail;
+  const action = /** @type {CustomEvent<string>} */ (event).detail, field = document.activeElement;
   if (action === "find") openFind();
   else if (action === "clear") clear();
-  else if (action === "select-all") document.activeElement === query ? query.select() : term.selectAll();
+  else if (action === "settings") openSettings();
+  else if (action === "select-all") field instanceof HTMLInputElement ? field.select() : term.selectAll();
 });
 
 // The selection is not one of the document. Without this answer the browser has nothing to copy.
-document.addEventListener("beforecopy", event => { if (event.target !== query && term.hasSelection()) event.preventDefault(); });
+document.addEventListener("beforecopy", event => { if (!(event.target instanceof HTMLInputElement) && term.hasSelection()) event.preventDefault(); });
 document.addEventListener("paste", event => {
-  if (event.target === query) return;
+  if (event.target instanceof HTMLInputElement) return;
   event.preventDefault();
   event.stopPropagation();
+  // The shell gets a paste only where it gets the keys: not from the panel, nor from a button of `Find`.
+  if (over || !screen.contains(document.activeElement)) return;
   // An escape in the text could end a bracketed paste, and the shell would then run the rest.
   const text = event.clipboardData?.getData("text/plain").replaceAll("\x1b", "");
-  if (text && !over) term.paste(text);
+  if (text) term.paste(text);
 }, { capture: true });
 
-addEventListener("focus", () => { if (document.activeElement !== query) term.focus(); });
+addEventListener("focus", () => { if (document.activeElement !== query && !panel.contains(document.activeElement)) term.focus(); });
 term.focus();
 open();

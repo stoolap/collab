@@ -1,14 +1,25 @@
-/* The default scheme: each colour is one of the app's, and follows its theme. console.js gives them to the terminal. */
+/* The panel lies over the terminal, and the bar of a shell that ended is below both. */
 .console {
+  display: grid;
+  grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
+  height: 100dvh;
+  margin: 0;
+  overflow: hidden;
+}
+/* The default scheme: each colour is one of the app's, and follows its theme. console.js gives them to the terminal.
+   For another scheme, console-schemes.js sets its colours on the element. */
+.console-screen {
   --console-background: var(--theme-page);
   --console-foreground: var(--theme-text);
   --console-cursor: var(--theme-accent);
+  --console-cursor-text: var(--console-background);
   --console-selection: color-mix(in srgb, var(--theme-accent) 25%, transparent);
-  --console-hit: color-mix(in srgb, var(--theme-warning) 28%, var(--theme-page));
-  --console-hit-now: var(--theme-warning);
-  --console-hit-now-text: var(--theme-page);
-  --console-scroll: color-mix(in srgb, var(--theme-text) 28%, transparent);
-  --console-scroll-held: color-mix(in srgb, var(--theme-text) 42%, transparent);
+  --console-selection-text: transparent; /* the text keeps its colour */
+  --console-hit: color-mix(in srgb, var(--console-3) 28%, var(--console-background));
+  --console-hit-now: var(--console-3);
+  --console-hit-now-text: var(--console-background);
+  --console-scroll: color-mix(in srgb, var(--console-foreground) 28%, transparent);
+  --console-scroll-held: color-mix(in srgb, var(--console-foreground) 42%, transparent);
   --console-0: light-dark(var(--theme-text), var(--theme-border));
   --console-1: var(--theme-error);
   --console-2: var(--theme-success);
@@ -25,18 +36,10 @@
   --console-13: var(--theme-purple-on-tint);
   --console-14: var(--theme-accent-on-tint);
   --console-15: light-dark(var(--theme-faint), var(--theme-text));
-  display: flex;
-  flex-direction: column;
-  height: 100dvh;
-  margin: 0;
+  grid-area: 1 / 1;
   overflow: hidden;
   background: var(--console-background);
   color: var(--console-foreground);
-}
-.console-screen {
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
 }
 /* The fit addon knows only the padding of this element. The terminal's own scroll bar is at the right edge. */
 .console-screen > .xterm { padding: var(--theme-space-8) 0 var(--theme-space-8) var(--theme-space-12); }
@@ -114,9 +117,166 @@
   stroke-linejoin: round;
 }
 
+/* The settings cover the right side. The terminal keeps its width, so no program draws again for them. */
+.console-settings {
+  grid-area: 1 / 1;
+  justify-self: end;
+  z-index: 20; /* above the parts of xterm.js */
+  box-sizing: border-box;
+  display: grid;
+  align-content: start;
+  gap: var(--theme-space-12);
+  width: 300px;
+  max-width: 100%;
+  padding: var(--theme-space-12) var(--theme-space-16) var(--theme-space-16);
+  overflow-y: auto;
+  background: var(--theme-floating);
+  box-shadow: -1px 0 0 var(--theme-line), var(--theme-elevation-raised);
+  color: var(--theme-text);
+  font: var(--theme-detail-size)/var(--theme-detail-line) var(--theme-sans);
+}
+.console-settings[hidden] { display: none; }
+.console-settings:focus { outline: none; } /* It has the keys only until the person takes a field. */
+.console-settings > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.console-settings h2 {
+  margin: 0;
+  font-size: var(--theme-ui-size);
+  font-weight: var(--theme-semibold);
+  line-height: var(--theme-ui-line);
+}
+.console-settings-error { margin: 0; color: var(--theme-error); overflow-wrap: anywhere; }
+.console-setting {
+  display: grid;
+  gap: var(--theme-space-4);
+  min-width: 0;
+  color: var(--theme-muted);
+}
+.console-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--theme-space-12);
+}
+/* The control fills the box. The hint and the arrow lie over it and leave the clicks to it. */
+.console-field {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  box-sizing: border-box;
+  height: 28px;
+  padding: 0 var(--theme-space-8);
+  border: 1px solid var(--theme-line);
+  border-radius: var(--theme-radius-small);
+  background: var(--theme-page);
+}
+.console-field:focus-within { outline: 2px solid var(--theme-focus-ring); outline-offset: -1px; }
+.console-field > :is(select, input) {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  padding: 0 var(--theme-space-8);
+  border: 0;
+  outline: none;
+  appearance: none;
+  background: none;
+  color: var(--theme-text);
+  font: inherit;
+  text-overflow: ellipsis;
+}
+.console-field > select { padding-inline-end: 28px; }
+.console-field > :is(small, svg) { position: relative; pointer-events: none; }
+.console-field > small { font-size: inherit; }
+.console-field > svg {
+  width: 12px;
+  height: 12px;
+  margin-inline-start: var(--theme-space-8);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.console-swatches {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 2px;
+  margin-top: 2px;
+}
+.console-swatches > i { height: 10px; border-radius: 2px; }
+.console-segments {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  box-sizing: border-box;
+  height: 28px;
+  border: 1px solid var(--theme-line);
+  border-radius: var(--theme-radius-small);
+  overflow: hidden;
+  color: var(--theme-text);
+}
+.console-segments > label {
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+.console-segments > label + label { border-inline-start: 1px solid var(--theme-line); }
+.console-segments > label:hover { background: var(--theme-hover-fill); }
+.console-segments > label:has(:checked) { background: var(--theme-press-fill); font-weight: var(--theme-semibold); }
+.console-segments > label:has(:focus-visible) { outline: 2px solid var(--theme-focus-ring); outline-offset: -2px; }
+.console-segments input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+}
+.console-check {
+  display: flex;
+  align-items: center;
+  justify-self: start;
+  gap: var(--theme-space-8);
+}
+.console-check > input {
+  position: relative;
+  box-sizing: border-box;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  border: var(--theme-control-ring-width) solid var(--theme-control-ring);
+  border-radius: 3px;
+  appearance: none;
+}
+.console-check > input:checked { border-color: transparent; background: var(--theme-accent-fill); background-clip: border-box; }
+.console-check > input:checked::after {
+  content: "";
+  position: absolute;
+  inset: -.5px auto auto 2.5px;
+  width: 4px;
+  height: 8px;
+  border: solid var(--theme-on-accent);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.console-check > input:focus-visible { outline: 2px solid var(--theme-focus-ring); outline-offset: 2px; }
+.console-reset {
+  justify-self: start;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--theme-accent);
+  font: inherit;
+}
+.console-reset:hover { text-decoration: underline; }
+.console-reset:focus-visible { outline: 2px solid var(--theme-focus-ring); outline-offset: 2px; }
+
 /* The shell ended. Its output stays above to read and to copy. */
 .console-ended {
-  flex: none;
+  grid-area: 2 / 1;
   display: flex;
   align-items: center;
   gap: var(--theme-space-8);

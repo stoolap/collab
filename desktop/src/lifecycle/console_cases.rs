@@ -12,6 +12,9 @@ use super::*;
 use crate::console::{self, CLOSE_TITLE, QUIT_TITLE, UPDATE_TITLE};
 use crate::update::{Action, Updates};
 
+#[path = "console_settings_cases.rs"]
+mod settings_cases;
+
 /// What the terminal shows when it draws with elements. WebGL has no text to read.
 const TEXT: &str = "[...document.querySelectorAll('.xterm-rows > div')].map(row => row.textContent.trimEnd()).join('\\n').trimEnd()";
 const ENDED: &str = "!document.getElementById('console-ended').hidden && document.getElementById('console-reason').textContent";
@@ -111,7 +114,7 @@ fn call(page: &Webview, command: &str, args: &str) -> String {
     text
 }
 
-const COMMANDS: [(&str, &str); 8] = [
+const COMMANDS: [(&str, &str); 11] = [
     ("console_open", "{ rows: 24, cols: 80, output: CHANNEL, ended: CHANNEL }"),
     ("console_next", "{ id: ID }"),
     ("console_input", "new Uint8Array([120]), { headers: { 'collab-console': 'ID' } }"),
@@ -120,6 +123,9 @@ const COMMANDS: [(&str, &str); 8] = [
     ("console_link", "{ url: 'https://collab.example/' }"),
     ("console_close", "{}"),
     ("console_menu", "{ selection: false }"),
+    ("console_settings", "{}"),
+    ("console_save", "{ settings: { size: 20 } }"),
+    ("console_fonts", "{}"),
 ];
 
 #[test]
@@ -143,6 +149,7 @@ fn a_terminal_answers_only_its_own_page_and_keeps_nothing() {
         let remote = opened(app);
         page_shows(&remote, "remote-page", "document.getElementById('remote')");
         refused(&remote);
+        assert!(!settings_cases::file().exists(), "a page that is not a terminal saved settings");
 
         // The shell starts in the folder of the project in front.
         on_main(app, {
@@ -611,7 +618,7 @@ fn the_shell_gets_the_keys_that_the_app_has_in_other_tabs() {
 /// The tinted text of each row. The part with the colours of the current hit is in brackets.
 const TINTS: &str = "(() => { const probe = document.createElement('i');
     probe.style.cssText = 'color: var(--console-hit-now-text); background: var(--console-hit-now)';
-    document.body.append(probe);
+    document.getElementById('console-screen').append(probe);
     const colors = part => { const { color, backgroundColor } = getComputedStyle(part); return color + backgroundColor; }, now = colors(probe);
     probe.remove();
     return [...document.querySelectorAll('.xterm-rows > div')]
@@ -728,6 +735,10 @@ fn on_macos_find_and_clear_have_the_command_key_and_the_shell_every_ctrl_key() {
         page_shows(&page, "mac-found", "document.getElementById('console-find').hidden && document.activeElement?.classList.contains('xterm-helper-textarea')");
         command("k");
         page_shows(&page, "mac-cleared", &format!("({TEXT}) === 'trial$'"));
+        command(",");
+        page_shows(&page, "mac-settings", settings_cases::OPEN);
+        press(app, (keys::Escape, 9), ModifierType::empty());
+        page_shows(&page, "mac-settings-closed", settings_cases::CLOSED);
         copies_in_a_program_with_the_mouse(app, &page, "altKey");
         close_tab(&page);
         until(|| !is_open(app, &page));
@@ -753,7 +764,7 @@ fn a_right_click_has_the_terminals_own_menu() {
                 rows = popup(None);
                 !rows.is_empty()
             });
-            assert_eq!(rows, [copy, "Paste", "Select All", "", "Clear", "Find…", "", "!Settings…"]);
+            assert_eq!(rows, [copy, "Paste", "Select All", "", "Clear", "Find…", "", "Settings…"]);
             popup(Some(row));
             until(|| popup(None).is_empty());
         };
@@ -935,6 +946,15 @@ fn the_end_of_a_mouse_selection_copies_it() {
         drag(button, button);
         stays("kept");
         press(app, (keys::Escape, 9), ModifierType::empty());
+        // The person turns the copy off, and on again. A second drag from the same place would be a double click.
+        for (on, from, to, text) in [(false, 0, 7, "kept"), (true, 8, 13, "words")] {
+            assert_eq!(call(&page, "console_save", &format!("{{ settings: {{ copy_on_select: {on} }} }}")), "ran");
+            until(|| page_has(&page, &format!("document.querySelector('[name=copy_on_select]').checked === {on}")));
+            set("kept");
+            drag(cell(from, 0), cell(to, 0));
+            page_shows(&page, &format!("drag-copies-{on}"), selected);
+            if on { until(|| has(text)) } else { stays(text) }
+        }
         copies_in_a_program_with_the_mouse(app, &page, "shiftKey");
         close_tab(&page);
         until(|| !is_open(app, &page));
@@ -1030,7 +1050,7 @@ fn a_terminal_has_the_colours_of_the_app() {
         }
         row_shows(app, "scene-row", "NAMES === 'kite|moss|kite' && FRONT === 'kite'");
         let background =
-            "((color, of) => color(of('.xterm-scrollable-element')) === color(document.body) && color(of('.xterm-viewport')) === 'rgba(0, 0, 0, 0)')(
+            "((color, of) => color(of('.xterm-scrollable-element')) === color(of('#console-screen')) && color(of('.xterm-viewport')) === 'rgba(0, 0, 0, 0)')(
             element => getComputedStyle(element).backgroundColor, name => document.querySelector(name))";
         page_shows(&page, "scene-colours", background);
         page_shows(&page, "scene-scrolls", "getComputedStyle(document.querySelector('.xterm-scrollable-element > .scrollbar.vertical')).opacity === '1'");
@@ -1046,6 +1066,7 @@ fn a_terminal_has_the_colours_of_the_app() {
 
         // The system draws these. The display of a test has no window manager to put them over the window.
         if let Some(folder) = std::env::var_os("COLLAB_DESKTOP_SHOTS") {
+            settings_cases::scenes(app, &page, &folder);
             close_tab(&page);
             until(|| project_dialog(app, CLOSE_TITLE, None));
             on_main(app, |_| {

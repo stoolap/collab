@@ -9,7 +9,7 @@ export class Terminal {
   readonly cols: number;
   readonly buffer: { active: { type: "normal" | "alternate"; baseY: number; cursorY: number } };
   readonly modes: { mouseTrackingMode: "none" | "x10" | "vt200" | "drag" | "any" };
-  readonly options: { theme?: Record<string, string> };
+  readonly options: { theme?: Record<string, string | undefined>; cursorInactiveStyle?: "outline" | "block" | "bar" | "underline" };
   readonly unicode: { activeVersion: string };
   open(parent: HTMLElement): void;
   loadAddon(addon: Addon): void;

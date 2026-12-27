@@ -25,7 +25,7 @@ const FILES: [&str; 12] = [
 ];
 /// The page of the terminal tab and its files. The app on Windows does not have them.
 const CONSOLE_PAGE: &str = "console.html";
-const CONSOLE_FILES: [&str; 2] = ["console.css", "console.js"];
+const CONSOLE_FILES: [&str; 4] = ["console.css", "console.js", "console-schemes.js", "console-settings.js"];
 /// What build-web.mjs makes for that page.
 const CONSOLE_BUILT: [&str; 3] = ["console-xterm.css", "console-xterm.js", "console-licenses.txt"];
 

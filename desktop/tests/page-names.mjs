@@ -139,6 +139,16 @@ test("Open Folder has the weight of Open Address beside it", () => {
   assert.deepEqual(fonts(document.querySelector("button.open-folder")), beside);
 });
 
+test("each ready colour scheme of the terminal is in the notices with its author", async () => {
+  const { NAMES } = await import("../pages/console-schemes.js");
+  const notices = read("../../web/tools/console-schemes-licenses.txt").split("\n\n");
+  const ready = NAMES.filter(name => !name.startsWith("Collab"));
+  assert.equal(ready.length, 10);
+  for (const name of ready) {
+    assert.ok(notices.some(part => part.split(" (")[0].split(", ").includes(name) && part.includes("\nCopyright (c) ")), name);
+  }
+});
+
 test("desktop styles and scripts use names that the pages define", () => {
   const theme = read("../../web/src/tsp/theme.css");
   const editor = read("../../web/src/tsp/view.tsx");

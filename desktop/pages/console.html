@@ -10,6 +10,47 @@
 <script type="module" src="/console.js"></script>
 <body class="console">
 <div id="console-screen" class="console-screen"></div>
+<form id="console-settings" class="console-settings" role="dialog" aria-labelledby="console-settings-title" tabindex="-1" hidden>
+  <header>
+    <h2 id="console-settings-title">Terminal Settings</h2>
+    <button id="console-settings-close" class="console-icon" type="button" aria-label="Close"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="m3.500 3.500 7 7m0-7-7 7"/></svg></button>
+  </header>
+  <p id="console-settings-error" class="console-settings-error" role="alert" hidden></p>
+  <div class="console-setting">
+    <label for="console-scheme">Color scheme</label>
+    <span class="console-field"><select id="console-scheme" name="scheme"></select><small id="console-follows">follows the app</small><svg viewBox="0 0 12 12" aria-hidden="true"><path d="m3 4.500 3 3 3-3"/></svg></span>
+    <span id="console-swatches" class="console-swatches" aria-hidden="true"></span>
+  </div>
+  <div class="console-setting">
+    <label for="console-font">Font</label>
+    <span class="console-field"><select id="console-font" name="font"></select><svg viewBox="0 0 12 12" aria-hidden="true"><path d="m3 4.500 3 3 3-3"/></svg></span>
+  </div>
+  <div class="console-pair">
+    <div class="console-setting">
+      <label for="console-size">Size</label>
+      <span class="console-field"><select id="console-size" name="size"></select><svg viewBox="0 0 12 12" aria-hidden="true"><path d="m3 4.500 3 3 3-3"/></svg></span>
+    </div>
+    <div class="console-setting">
+      <label for="console-line-height">Line height</label>
+      <span class="console-field"><select id="console-line-height" name="line_height"></select><svg viewBox="0 0 12 12" aria-hidden="true"><path d="m3 4.500 3 3 3-3"/></svg></span>
+    </div>
+  </div>
+  <div class="console-setting">
+    <span id="console-cursor">Cursor</span>
+    <div class="console-segments" role="radiogroup" aria-labelledby="console-cursor">
+      <label><input type="radio" name="cursor" value="block">Block</label>
+      <label><input type="radio" name="cursor" value="bar">Bar</label>
+      <label><input type="radio" name="cursor" value="underline">Underline</label>
+    </div>
+  </div>
+  <label class="console-check"><input type="checkbox" name="blink">Blink</label>
+  <div class="console-setting">
+    <label for="console-scrollback">Scrollback</label>
+    <span class="console-field"><input id="console-scrollback" name="scrollback" type="text" inputmode="numeric" autocomplete="off"><small>lines</small></span>
+  </div>
+  <label class="console-check"><input type="checkbox" name="copy_on_select">Copy on select</label>
+  <button id="console-reset" class="console-reset" type="button">Reset to defaults</button>
+</form>
 <div id="console-find" class="console-find" role="search" hidden>
   <input id="console-query" type="text" aria-label="Find" autocomplete="off" autocapitalize="off" spellcheck="false">
   <output id="console-count"></output>

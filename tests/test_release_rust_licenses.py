@@ -152,7 +152,7 @@ class RepositoryTest(unittest.TestCase):
                 self.assertIn("\ntern-sdk ", out)
                 self.assertEqual(out.count("\nserde "), 1)
                 # The terminal tab, which Windows does not have yet.
-                for name in ["filedescriptor ", "portable-pty "]:
+                for name in ["filedescriptor ", "fontdb ", "portable-pty "]:
                     self.assertEqual("\n" + name in out, "windows" not in target)
                 self.assertNotIn(str(Path.home()), out)
                 self.assertIn("https://crates.io/api/v1/crates/selectors/0.38.0/download", out)

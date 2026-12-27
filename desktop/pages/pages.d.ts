@@ -128,13 +128,16 @@ type NativeArgs = {
   console_next: { id: number };
   console_resize: { id: number; rows: number; cols: number };
   console_title: { id: number; title: string };
+  console_settings: undefined;
+  console_save: { settings: Partial<ConsoleSettings> };
+  console_fonts: undefined;
   console_link: { url: string };
   console_menu: { selection: boolean };
   console_close: undefined;
   // Tauri's window plugin.
   "plugin:window|set_theme": { value: Exclude<ThemeChoice, "system"> | null };
 };
-type NativeResult = { startup_view: string | null; recent_list: RecentList; tab_list: TabSnapshot; docker_pick: DockerPicked | null; docker_remove: { path: string; command: string }[]; console_open: number };
+type NativeResult = { startup_view: string | null; recent_list: RecentList; tab_list: TabSnapshot; docker_pick: DockerPicked | null; docker_remove: { path: string; command: string }[]; console_open: number; console_settings: ConsoleSettings; console_fonts: string[] };
 type NativeCall<K extends keyof NativeArgs> = K extends keyof NativeArgs
   ? NativeArgs[K] extends undefined ? [command: K, args?: undefined] : [command: K, args: NativeArgs[K]]
   : never;
@@ -144,6 +147,17 @@ type ChannelMessage<T> = { index: number } & (
 
 // src/console/session.rs
 type ConsoleEnd = { code: number } | { signal: number } | { error: string };
+// src/console/settings.rs
+type ConsoleSettings = {
+  scheme: string;
+  font: string | null;
+  size: number;
+  line_height: number;
+  cursor: "block" | "bar" | "underline";
+  blink: boolean;
+  scrollback: number;
+  copy_on_select: boolean;
+};
 
 type PageRequestKind = "press" | "tabs" | "bar" | "room" | "notice" | "working" | "waiting";
 
