@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::io;
 use std::net::{Ipv4Addr, UdpSocket};
 use std::path::Path;
@@ -27,22 +27,13 @@ use super::process::{Executable, Process};
 use super::proxy::Proxy;
 
 mod guards;
+mod interaction;
 use guards::Guards;
+use interaction::{Interaction, Target};
 
 const PROBE: &str = "collab-browser-check.invalid";
 const SETTLE: Duration = Duration::from_secs(2);
 const GUARD_WINDOW: Duration = Duration::from_millis(100);
-
-const STABLE: &str = "new Promise(resolve => {\
-    let timer;\
-    const observer = new MutationObserver(reset);\
-    function reset() {\
-        clearTimeout(timer);\
-        timer = setTimeout(() => { observer.disconnect(); resolve(true); }, 100);\
-    }\
-    observer.observe(document, {subtree:true, childList:true, attributes:true, characterData:true});\
-    reset();\
-})";
 
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
@@ -51,6 +42,11 @@ pub(super) enum Step {
     Eval { js: String },
     Console {},
     Set { width: Option<u32>, height: Option<u32>, theme: Option<Theme> },
+    Read { target: Option<Target> },
+    Click { target: Target },
+    Type { target: Target, text: String },
+    Key { key: String },
+    Hover { target: Target },
 }
 
 #[derive(Deserialize)]
@@ -67,7 +63,22 @@ impl Step {
             Self::Eval { .. } => "eval",
             Self::Console {} => "console",
             Self::Set { .. } => "set",
+            Self::Read { .. } => "read",
+            Self::Click { .. } => "click",
+            Self::Type { .. } => "type",
+            Self::Key { .. } => "key",
+            Self::Hover { .. } => "hover",
         }
+    }
+
+    pub(super) fn has_numbered_target(&self) -> bool {
+        matches!(
+            self,
+            Self::Read { target: Some(Target::Id(_)) }
+                | Self::Click { target: Target::Id(_) }
+                | Self::Type { target: Target::Id(_), .. }
+                | Self::Hover { target: Target::Id(_) }
+        )
     }
 }
 
@@ -77,8 +88,11 @@ pub(super) struct Page {
     session: String,
     events: Events,
     guards: Guards,
+    interaction: Interaction,
     width: u32,
     height: u32,
+    #[cfg(test)]
+    pub(super) settle_time: Duration,
     #[cfg(test)]
     pub(super) webrtc_time: Duration,
 }
@@ -117,8 +131,11 @@ impl Page {
             session,
             events: Events::default(),
             guards: Guards::new(target),
+            interaction: Interaction::default(),
             width: 1280,
             height: 800,
+            #[cfg(test)]
+            settle_time: Duration::ZERO,
             #[cfg(test)]
             webrtc_time: Duration::ZERO,
         };
@@ -242,6 +259,11 @@ impl Page {
                 self.open(&url, wait)
             }
             Step::Eval { js } => self.evaluate(&js, wait).map(|v| display(&v)),
+            Step::Read { target } => self.outline(target.as_ref(), wait),
+            Step::Click { target } => self.act(interaction::Action::Click(target), wait),
+            Step::Type { target, text } => self.act(interaction::Action::Type(target, text), wait),
+            Step::Key { key } => self.act(interaction::Action::Key(key), wait),
+            Step::Hover { target } => self.act(interaction::Action::Hover(target), wait),
             Step::Console {} => {
                 // The runtime sends console events on this session. A round
                 // trip reads the events still in the pipe before we answer.
@@ -278,11 +300,10 @@ impl Page {
     }
 
     fn open(&mut self, url: &str, wait: Wait<'_>) -> Result<String, Error> {
+        self.interact("before", None, None, wait).map_err(interaction::before_send)?;
+        self.events.reset_notices();
         let nav = self.navigate(url, wait)?;
-        let settled = self.settle(&nav, wait)?;
-        let page = self.evaluate("[location.href, document.title]", wait)?;
-        let (url, title) = (page[0].as_str().unwrap_or(url), page[1].as_str().unwrap_or_default());
-        Ok(format!("{url}\n{title}{}", if settled { "" } else { "\nThe page did not settle in time." }))
+        self.after_effect(&nav, wait)
     }
 
     pub(super) fn navigate(&mut self, url: &str, wait: Wait<'_>) -> Result<Value, Error> {
@@ -310,7 +331,7 @@ impl Page {
                 }
             }
             let started = self.events.started;
-            match self.evaluate(STABLE, limit) {
+            match self.interact("stable", None, None, limit) {
                 Ok(_) if self.events.started == started => return Ok(true),
                 Ok(_) => {} // A new request started during the quiet window.
                 Err(Error::Transport { why, .. }) if why.kind() == io::ErrorKind::TimedOut => return Ok(false),
@@ -321,13 +342,7 @@ impl Page {
     }
 
     fn evaluate(&mut self, js: &str, wait: Wait<'_>) -> Result<Value, Error> {
-        let mut reply = self.call("Runtime.evaluate", json!({"expression":js, "returnByValue":true, "awaitPromise":true}), wait)?;
-        if let Some(ex) = reply.get("exceptionDetails") {
-            let why = ex["exception"]["description"].as_str().or(ex["text"].as_str()).unwrap_or("JavaScript failed.");
-            return Err(Error::Rejected(why.into()));
-        }
-        let result = &mut reply["result"];
-        Ok(if result.get("value").is_some() { result["value"].take() } else { result["description"].as_str().unwrap_or("undefined").into() })
+        evaluate_reply(self.call("Runtime.evaluate", json!({"expression":js, "returnByValue":true, "awaitPromise":true}), wait)?)
     }
 
     pub(super) fn call(&mut self, method: &str, params: Value, wait: Wait<'_>) -> Result<Value, Error> {
@@ -354,6 +369,15 @@ impl Page {
     }
 }
 
+fn evaluate_reply(mut reply: Value) -> Result<Value, Error> {
+    if let Some(ex) = reply.get("exceptionDetails") {
+        let why = ex["exception"]["description"].as_str().or(ex["text"].as_str()).unwrap_or("JavaScript failed.");
+        return Err(Error::Rejected(why.into()));
+    }
+    let result = &mut reply["result"];
+    Ok(if result.get("value").is_some() { result["value"].take() } else { result["description"].as_str().unwrap_or("undefined").into() })
+}
+
 fn display(value: &Value) -> String {
     value.as_str().map_or_else(|| value.to_string(), str::to_owned)
 }
@@ -361,12 +385,20 @@ fn display(value: &Value) -> String {
 #[derive(Default)]
 struct Events {
     console: VecDeque<String>,
+    console_errors: VecDeque<String>,
+    failed_requests: VecDeque<String>,
+    contexts: BTreeMap<u64, String>,
     loaded: VecDeque<String>,
-    pending: BTreeSet<String>,
+    pending: BTreeMap<String, String>,
     started: u64,
 }
 
 impl Events {
+    fn reset_notices(&mut self) {
+        self.console_errors.clear();
+        self.failed_requests.clear();
+    }
+
     fn keep(&mut self, session: &str, mut event: Value) {
         if event["sessionId"] != session {
             return;
@@ -381,13 +413,43 @@ impl Events {
             }
             Some("Network.requestWillBeSent") => {
                 if let Value::String(id) = p["requestId"].take() {
-                    self.pending.insert(id);
+                    let url = match p.get_mut("request").and_then(|r| r.get_mut("url")).map(Value::take) {
+                        Some(Value::String(url)) => url,
+                        _ => String::new(),
+                    };
+                    self.pending.insert(id, url);
                     self.started += 1;
                 }
             }
             Some("Network.loadingFinished" | "Network.loadingFailed") => {
-                if let Some(id) = p["requestId"].as_str() {
-                    self.pending.remove(id);
+                if let Some(id) = p["requestId"].as_str()
+                    && let Some(url) = self.pending.remove(id)
+                    && method == "Network.loadingFailed"
+                {
+                    let why = p["errorText"].as_str().unwrap_or("Chromium did not give a reason");
+                    push(&mut self.failed_requests, format!("Failed request: {}: {}", short(&url), short(why)));
+                }
+            }
+            Some("Network.responseReceived") => {
+                let response = &p["response"];
+                if let Some(status) = response["status"].as_u64().filter(|status| *status >= 400)
+                    && let Some(url) = response["url"].as_str()
+                {
+                    push(&mut self.failed_requests, format!("Failed request: {}: HTTP {status}", short(url)));
+                }
+            }
+            Some("Runtime.executionContextCreated") => {
+                let c = &p["context"];
+                if c["name"] == interaction::WORLD
+                    && let (Some(id), Some(unique)) = (c["id"].as_u64(), c["uniqueId"].as_str())
+                {
+                    self.contexts.insert(id, unique.into());
+                }
+            }
+            Some("Runtime.executionContextsCleared") => self.contexts.clear(),
+            Some("Runtime.executionContextDestroyed") => {
+                if let Some(id) = p["executionContextId"].as_u64() {
+                    self.contexts.remove(&id);
                 }
             }
             Some("Runtime.consoleAPICalled") => {
@@ -405,11 +467,23 @@ impl Events {
                         line.push_str(&text);
                     }
                 }
+                if p["type"] == "error" {
+                    push(&mut self.console_errors, format!("Console: {line}"));
+                }
                 push(&mut self.console, line);
+            }
+            Some("Runtime.exceptionThrown") => {
+                let d = &p["exceptionDetails"];
+                let why = d["exception"]["description"].as_str().or(d["text"].as_str()).unwrap_or("JavaScript failed.");
+                push(&mut self.console_errors, format!("Console: {}", short(why)));
             }
             _ => {}
         }
     }
+}
+
+fn short(text: &str) -> String {
+    text[..text.floor_char_boundary(384)].replace(['\r', '\n'], " ")
 }
 
 fn push(lines: &mut VecDeque<String>, line: String) {

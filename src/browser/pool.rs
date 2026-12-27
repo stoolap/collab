@@ -54,6 +54,7 @@ struct Slot {
 struct State {
     page: Option<Page>,
     opened: bool,
+    next_element_number: u64,
     idle: Option<Instant>,
     reaping: bool,
     reaper: Option<JoinHandle<()>>,
@@ -110,12 +111,14 @@ impl Pool {
                 Err(TryLockError::WouldBlock) => thread::park_timeout(Duration::from_millis(10)),
             }
         };
+        let numbers_lost = !state.opened && earlier;
         let mut text = Text::default();
         if state.page.is_none() {
-            let page = match Page::start(exe, tree, scratch, check_file, start) {
+            let mut page = match Page::start(exe, tree, scratch, check_file, start) {
                 Ok(page) => page,
                 Err(why) => return Output::error(why),
             };
+            page.set_next_element_number(state.next_element_number);
             if !state.reaping {
                 if let Some(finished) = state.reaper.take() {
                     let _ = finished.join();
@@ -134,7 +137,9 @@ impl Pool {
             state.page = Some(page);
         }
         let (output, broken) = if let Some(page) = state.page.as_mut() {
-            steps(page, input.steps, until, &stopped, text)
+            let result = steps(page, input.steps, until, &stopped, text, numbers_lost);
+            state.next_element_number = page.next_element_number();
+            result
         } else {
             return Output::error("Chromium did not start.");
         };
@@ -186,6 +191,12 @@ impl Pool {
         let slot = lock(&self.slots).members[member].clone();
         lock(&slot.state).page.as_ref().unwrap().webrtc_time
     }
+
+    #[cfg(test)]
+    pub(super) fn take_settle_time(&self, member: &str) -> Duration {
+        let slot = lock(&self.slots).members[member].clone();
+        std::mem::take(&mut lock(&slot.state).page.as_mut().unwrap().settle_time)
+    }
 }
 
 impl Drop for Pool {
@@ -223,7 +234,7 @@ impl Slot {
     }
 }
 
-fn steps(page: &mut Page, steps: Vec<Value>, until: Instant, stopped: &dyn Fn() -> bool, mut text: Text) -> (Output, bool) {
+fn steps(page: &mut Page, steps: Vec<Value>, until: Instant, stopped: &dyn Fn() -> bool, mut text: Text, numbers_lost: bool) -> (Output, bool) {
     let call_wait = Wait { until, stopped };
     // Handle events already in the pipe, but don't attribute them to this call.
     if let Err(error) = page.drain_guard_events(call_wait, false) {
@@ -250,6 +261,11 @@ fn steps(page: &mut Page, steps: Vec<Value>, until: Instant, stopped: &dyn Fn() 
             }
         };
         let name = step.name();
+        if numbers_lost && step.has_numbered_target() {
+            let _ = writeln!(notices, "{}. {name}: The old element numbers are gone. Read the page again.", i + 1);
+            failed = true;
+            break;
+        }
         wait_for_guards |= name == "eval";
         match page.step(step, wait) {
             Ok(result) => {
@@ -259,7 +275,7 @@ fn steps(page: &mut Page, steps: Vec<Value>, until: Instant, stopped: &dyn Fn() 
                 let _ = write!(notices, "{}. {name}: ", i + 1);
                 if let Error::Transport { sent, .. } = error {
                     broken = true;
-                    if sent && name != "console" {
+                    if sent && !matches!(name, "console" | "read") {
                         let _ = writeln!(notices, "The step may have taken effect. Collab did not repeat it.");
                     }
                 }
@@ -396,6 +412,47 @@ mod tests {
         assert!(lock(&lock(&pool.slots).members["alice"].state).page.is_none());
         let result = pool.run_with(fixture("alice", root.path(), input), exe);
         assert!(result.is_error && result.text.contains("HTTP or HTTPS") && !result.text.contains("Must not run"), "{}", result.text);
+    }
+
+    #[test]
+    fn browser_interaction_does_not_reuse_numbers_when_reopened() {
+        let Some(exe) = Executable::installed() else { return };
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("old.html"), "<!doctype html><button>Old</button>").unwrap();
+        std::fs::write(root.path().join("new.html"), "<!doctype html><button onclick=\"this.textContent='Clicked'\">New</button>").unwrap();
+        let pool = Pool::default();
+        let open = json!({"steps":[{"op":"open","file":"old.html"}]});
+        let old = pool.run_with(fixture("alice", root.path(), open), exe);
+        assert!(old.text.contains("[1] button \"Old\""), "{}", old.text);
+
+        let slot = lock(&pool.slots).members["alice"].clone();
+        lock(&slot.state).idle = Some(Instant::now());
+        slot.changed.notify_one();
+        let until = Instant::now() + Duration::from_secs(3);
+        while pool.process("alice").is_some() && Instant::now() < until {
+            thread::park_timeout(Duration::from_millis(10));
+        }
+        assert!(pool.process("alice").is_none());
+
+        let reopen = json!({"steps":[{"op":"open","file":"new.html"},{"op":"click","target":1}]});
+        let read = json!({"steps":[{"op":"read"}]});
+        let reopened = pool.run_with(fixture("alice", root.path(), reopen.clone()), exe);
+        assert!(reopened.is_error && reopened.text.contains("previous pages are gone") && reopened.text.contains("Read the page again"), "{}", reopened.text);
+        let result = pool.run_with(fixture("alice", root.path(), read.clone()), exe);
+        assert!(result.text.contains("button \"New\"") && !result.text.contains("[1] button"), "{}", result.text);
+        drop(pool);
+
+        let pool = Pool::default();
+        let mut call = fixture("alice", root.path(), reopen);
+        call.earlier = true;
+        let restarted = pool.run_with(call, exe);
+        assert!(
+            restarted.is_error && restarted.text.contains("previous pages are gone") && restarted.text.contains("Read the page again"),
+            "{}",
+            restarted.text
+        );
+        let result = pool.run_with(fixture("alice", root.path(), read), exe);
+        assert!(result.text.contains("button \"New\"") && !result.text.contains("Clicked"), "{}", result.text);
     }
 
     #[test]

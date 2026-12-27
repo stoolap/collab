@@ -376,8 +376,8 @@ fn browser_proxy_is_the_network_door_for_page_requests() {
     let host = Http::new();
     let mut page = page(exe, root.path());
     page.step(Step::Open { url: Some(format!("http://{}/", host.at)), file: None }, wait()).unwrap();
-    // Both address forms lead to the same local observer. The proxy's
-    // policy rejects the IPv4-mapped IPv6 spelling, before it connects.
+    // Both addresses are loopback. Use separate listeners so a delayed
+    // control request cannot count as a connection to the blocked target.
     let paths = [
         ("sub-resource", "new Image().src = '$U/image'"),
         ("redirect", "fetch('/redirect?to=$U/after-redirect', {mode:'no-cors'}).catch(()=>null)"),
@@ -391,17 +391,18 @@ fn browser_proxy_is_the_network_door_for_page_requests() {
         ("preconnect", "{ const l=document.createElement('link'); l.rel='preconnect'; l.href='$U'; document.head.append(l); }"),
     ];
     for (name, script) in paths {
+        let control = Http::new();
         let observer = Http::new();
         let protocol = match name {
             "websocket" => "ws",
             "preconnect" => "https",
             _ => "http",
         };
-        let allowed = format!("{protocol}://{}", observer.at);
+        let allowed = format!("{protocol}://{}", control.at);
         let target = format!("[::ffff:7f00:1]:{}", observer.at.port());
         let blocked = format!("{protocol}://{target}");
         eval(&mut page, &script.replace("$U", &allowed));
-        let connected = eventually(|| observer.connections() > 0);
+        let connected = eventually(|| control.connections() > 0);
         if !connected && name == "preconnect" && command_line(&page).contains("chrome-headless-shell") {
             // Unlike full Chromium, this embedder did not act on the hint.
             // Report the missing positive control, not a proxy denial.
@@ -412,11 +413,10 @@ fn browser_proxy_is_the_network_door_for_page_requests() {
             continue;
         }
         assert!(connected, "{name}: the control made no connection");
-        let before = observer.connections();
         page.proxy.take_blocked();
         eval(&mut page, &script.replace("$U", &blocked));
         assert!(eventually(|| page.proxy.take_blocked().iter().any(|(to, _)| *to == target)), "{name}: the proxy did not see {target}");
-        assert_eq!(observer.connections(), before, "{name}: the blocked request connected");
+        assert_eq!(observer.connections(), 0, "{name}: the blocked request connected");
     }
 }
 
@@ -432,6 +432,288 @@ fn browser_stop_during_an_effect_kills_the_pending_reply() {
     let stopped = || observer.connections() != 0;
     let result = page.step(Step::Eval { js }, Wait { stopped: &stopped, ..wait() });
     assert!(matches!(result, Err(Error::Transport { why, sent: true }) if why.kind() == std::io::ErrorKind::Interrupted));
+}
+
+fn interact(pool: &super::Pool, root: &Path, steps: serde_json::Value) -> super::Output {
+    pool.run(super::Call {
+        member: "alice",
+        tree: root,
+        scratch: root,
+        input: serde_json::json!({"steps":steps}),
+        earlier: false,
+        stop: &|| false,
+        check_file: Box::new(|_| None),
+    })
+}
+
+fn number(text: &str, label: &str) -> u64 {
+    text.lines()
+        .find(|line| line.contains(label) && line.starts_with('['))
+        .and_then(|line| line[1..].split_once(']'))
+        .and_then(|(n, _)| n.parse().ok())
+        .unwrap_or_else(|| panic!("No number for {label} in {text}"))
+}
+
+#[test]
+fn browser_interaction_keeps_numbers_and_reports_only_changes() {
+    use serde_json::json;
+    if !super::available() {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("fixture.html"),
+        r#"<!doctype html><title>Plan fixture</title><main aria-label="Workspace">
+        <h1>Plan</h1><button id="keep">Keep</button><button id="old">Send back</button>
+        <h2 id="section">Details</h2><p>First paragraph.</p><h3>More detail</h3><p>Nested paragraph.</p>
+        <h2>Next heading</h2><p>Not part of Details.</p>
+        <div id="shadow"></div><iframe title="Other page" srcdoc="&lt;button>Do not list&lt;/button>"></iframe>
+        <script>
+        document.querySelector('#shadow').attachShadow({mode:'open'}).innerHTML = '<button>Shadow button</button>';
+        document.querySelector('#old').addEventListener('pointerdown', () => {
+            const button = document.createElement('button'); button.innerText = 'New menu';
+            document.querySelector('#old').replaceWith(button);
+            console.error('Menu fixture notice');
+            fetch('missing.txt');
+        });
+        </script></main>"#,
+    )
+    .unwrap();
+    let pool = super::Pool::default();
+    let opened = interact(&pool, root.path(), json!([{"op":"open","file":"fixture.html"}]));
+    assert!(
+        !opened.is_error && opened.text.contains("Shadow button") && opened.text.contains("iframe \"Other page\"") && !opened.text.contains("Do not list"),
+        "{}",
+        opened.text
+    );
+    let keep = number(&opened.text, "button \"Keep\"");
+    let old = number(&opened.text, "Send back");
+    let heading = number(&opened.text, "h2 \"Details\"");
+    for target in [json!(heading), json!("#section")] {
+        let read = interact(&pool, root.path(), json!([{"op":"read","target":target}]));
+        assert!(!read.is_error && read.text.contains("First paragraph. More detail Nested paragraph.") && !read.text.contains("Next heading"), "{}", read.text);
+    }
+    let changed = interact(&pool, root.path(), json!([{"op":"click","target":old}]));
+    assert!(
+        !changed.is_error
+            && changed.text.contains(&format!("- [{old}] button \"Send back\""))
+            && changed.text.contains("button \"New menu\"")
+            && !changed.text.contains("Keep"),
+        "{}",
+        changed.text
+    );
+    assert!(changed.text.contains("Console: error Menu fixture notice") && changed.text.contains("/missing.txt: HTTP 404"), "{}", changed.text);
+    let read = interact(&pool, root.path(), json!([{"op":"read"}]));
+    assert_eq!(number(&read.text, "button \"Keep\""), keep);
+    assert_ne!(number(&read.text, "button \"New menu\""), old);
+    let stale = interact(&pool, root.path(), json!([{"op":"click","target":old},{"op":"eval","js":"'must not run'"}]));
+    assert!(stale.is_error && stale.text.contains("Read the page again") && !stale.text.contains("must not run"), "{}", stale.text);
+    let reopened = interact(&pool, root.path(), json!([{"op":"open","file":"fixture.html"}]));
+    assert_ne!(number(&reopened.text, "button \"Keep\""), keep);
+    let stale = interact(&pool, root.path(), json!([{"op":"click","target":keep}]));
+    assert!(stale.is_error && stale.text.contains("Read the page again"), "{}", stale.text);
+}
+
+#[test]
+fn browser_interaction_reads_visible_prose_and_reports_changes_to_it() {
+    use serde_json::json;
+    if !super::available() {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("fixture.html"),
+        "<!doctype html><p id='status'>İşlem tamamlandı.</p><p hidden>Hidden paragraph</p><p style='opacity:0'>Invisible paragraph</p>",
+    )
+    .unwrap();
+    let pool = super::Pool::default();
+    let opened = interact(&pool, root.path(), json!([{"op":"open","file":"fixture.html"}]));
+    let id = number(&opened.text, "p \"İşlem tamamlandı.\"");
+    let read = interact(&pool, root.path(), json!([{"op":"read"}]));
+    assert!(!read.is_error && read.text.contains(&format!("[{id}] p \"İşlem tamamlandı.\"")), "{}", read.text);
+    assert!(!read.text.contains("Hidden paragraph") && !read.text.contains("Invisible paragraph"), "{}", read.text);
+
+    let changed = interact(
+        &pool,
+        root.path(),
+        json!([
+            {"op":"eval","js":"document.body.insertAdjacentHTML('beforeend', '<button onclick=\"statusText()\">Update</button>'); function statusText() { document.querySelector('#status').textContent = 'İşlem yenilendi.'; }"},
+            {"op":"click","target":"button"}
+        ]),
+    );
+    assert!(!changed.is_error && changed.text.contains(&format!("2. click: ~ [{id}] p \"İşlem yenilendi.\"")), "{}", changed.text);
+    assert!(!changed.text.contains("button \"Update\"") && !changed.text.contains("İşlem tamamlandı"), "{}", changed.text);
+}
+
+#[test]
+fn browser_interaction_uses_real_input_and_refuses_covered_targets() {
+    use serde_json::json;
+    if !super::available() {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("fixture.html"),
+        r#"<!doctype html><title>Input fixture</title><main>
+        <style>#stack{position:relative;height:36px;width:160px} #stack>*{position:absolute;inset:0} #hover:hover + h2{display:block}</style>
+        <div id="stack"><button id="covered" onclick="document.title='Incorrect'">Covered</button><button>Cover</button></div>
+        <button id="hover">Hover here</button><h2 style="display:none" id="hint">Hovered</h2>
+        <style>#hover:hover + #hint{display:block!important}</style>
+        <label>Answer <input id="answer" value="old"></label><h2 id="feedback">Waiting</h2>
+        <input aria-label="Secret" type="password" value="not-visible">
+        <label>Color <select id="color"><option value="b">Blue</option><option value="g">Green</option></select></label>
+        <script>
+        const field = document.querySelector('#answer');
+        field.addEventListener('input', (e) => { if (e.isTrusted) document.querySelector('#feedback').textContent = 'Input: ' + field.value; });
+        field.addEventListener('keydown', (e) => { if (e.isTrusted && e.key === 'Enter') document.title = 'Submitted'; });
+        </script></main>"#,
+    )
+    .unwrap();
+    let pool = super::Pool::default();
+    let result = interact(
+        &pool,
+        root.path(),
+        json!([
+            {"op":"open","file":"fixture.html"}, {"op":"hover","target":"#hover"}, {"op":"type","target":"#answer","text":"new value 🙂"},
+            {"op":"key","key":"Enter"}, {"op":"type","target":"#color","text":"Green"}, {"op":"type","target":"#color","text":"b"}, {"op":"read"}
+        ]),
+    );
+    assert!(!result.is_error, "{}", result.text);
+    for want in ["Hovered", "Input: new value 🙂", "Title: Submitted", "value=\"g\"", "value=\"b\"", "length=11"] {
+        assert!(result.text.contains(want), "Missing {want}: {}", result.text);
+    }
+    assert!(!result.text.contains("not-visible"), "{}", result.text);
+    let rejected = interact(&pool, root.path(), json!([{"op":"click","target":"#covered"}]));
+    assert!(rejected.is_error && rejected.text.contains("covered by button \"Cover\""), "{}", rejected.text);
+    let read = interact(&pool, root.path(), json!([{"op":"read"}]));
+    assert!(!read.text.contains("Incorrect"), "{}", read.text);
+}
+
+#[test]
+fn browser_interaction_cuts_outline_at_a_line_and_can_read_a_section() {
+    use serde_json::json;
+    if !super::available() {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let region = "<section aria-label='Long region'><button>🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂</button></section>";
+    std::fs::write(
+        root.path().join("fixture.html"),
+        format!("<!doctype html><title>{}🙂</title>{}<main id='detail'>A short message.</main>", "a".repeat(119), region.repeat(300)),
+    )
+    .unwrap();
+    let pool = super::Pool::default();
+    let opened = interact(&pool, root.path(), json!([{"op":"open","file":"fixture.html"}]));
+    assert!(!opened.is_error, "{}", opened.text);
+    let read = interact(&pool, root.path(), json!([{"op":"read"}]));
+    let outline = read.text.strip_prefix("1. read: ").unwrap();
+    let cut = outline.lines().last().unwrap();
+    let size: usize = cut.strip_prefix("[Outline cut. Full size: ").unwrap().split_once(' ').unwrap().0.parse().unwrap();
+    assert!(outline.len() <= 6000 && size > 6000 && outline.lines().rev().nth(1).unwrap().ends_with('"'));
+    let detail = interact(&pool, root.path(), json!([{"op":"read","target":"#detail"}]));
+    assert!(!detail.is_error && detail.text.contains("Section text:\nA short message.") && !detail.text.contains("Long region"), "{}", detail.text);
+}
+
+#[test]
+fn browser_interaction_stop_reports_a_click_that_may_have_taken_effect() {
+    use serde_json::json;
+    if !super::available() {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let effect = Http::new();
+    std::fs::write(
+        root.path().join("fixture.html"),
+        format!("<!doctype html><button onclick=\"fetch('http://{}/effect',{{mode:'no-cors'}})\">Effect</button>", effect.at),
+    )
+    .unwrap();
+    let pool = super::Pool::default();
+    let opened = interact(&pool, root.path(), json!([{"op":"open","file":"fixture.html"}]));
+    assert!(!opened.is_error, "{}", opened.text);
+    let id = number(&opened.text, "button \"Effect\"");
+    let output = pool.run(super::Call {
+        member: "alice",
+        tree: root.path(),
+        scratch: root.path(),
+        input: json!({"steps":[{"op":"click","target":id},{"op":"eval","js":"'must not run'"}]}),
+        earlier: false,
+        stop: &|| effect.connections() != 0,
+        check_file: Box::new(|_| None),
+    });
+    assert!(
+        output.is_error && output.text.contains("1. click: The step may have taken effect. Collab did not repeat it.") && !output.text.contains("must not run"),
+        "{}",
+        output.text
+    );
+    assert_eq!(effect.connections(), 1);
+}
+
+#[test]
+#[ignore = "requires the built Web UI replay fixture; measure on a pinned core"]
+fn browser_interaction_web_fixture_cost() {
+    use serde_json::json;
+    use std::fs;
+    use std::path::PathBuf;
+
+    let source = PathBuf::from(std::env::var_os("COLLAB_BROWSER_WEB_FIXTURE").expect("set COLLAB_BROWSER_WEB_FIXTURE to the replay fixture directory"));
+    let source = source.canonicalize().unwrap();
+    let pool = super::Pool::default();
+    let opened = interact(&pool, &source, json!([{"op":"open","file":"site-replay.html"}]));
+    assert!(!opened.is_error, "{}", opened.text);
+    let read = interact(&pool, &source, json!([{"op":"read"}]));
+    let outline = read.text.strip_prefix("1. read: ").unwrap();
+    assert!(outline.len() < 6000 && !outline.contains("[Outline cut"), "{outline}");
+    let approve = number(outline, "button \"Approve");
+    let clicked = interact(&pool, &source, json!([{"op":"click","target":approve}]));
+    assert!(
+        !clicked.is_error && clicked.text.contains(&format!("- [{approve}] button \"Approve")) && !clicked.text.contains("button \"Help\""),
+        "{}",
+        clicked.text
+    );
+    println!("replay outline: {} bytes\n{outline}\nreplay click:\n{}", outline.len(), clicked.text);
+    drop(pool);
+
+    // The public replay disables its own editor. Add one input in a copy for
+    // the four-step run. Leave the built replay and its recordings untouched.
+    let root = tempfile::tempdir().unwrap();
+    for entry in fs::read_dir(&source).unwrap() {
+        let entry = entry.unwrap();
+        let dest = root.path().join(entry.file_name());
+        if entry.path().is_file() {
+            fs::copy(entry.path(), dest).unwrap();
+        } else if entry.file_name() == "assets" {
+            fs::create_dir(&dest).unwrap();
+            for asset in fs::read_dir(entry.path()).unwrap() {
+                let asset = asset.unwrap();
+                fs::copy(asset.path(), dest.join(asset.file_name())).unwrap();
+            }
+        }
+    }
+    let html = fs::read_to_string(root.path().join("site-replay.html")).unwrap();
+    fs::write(
+        root.path().join("site-replay.html"),
+        html.replace("</body>", "<input id='fixture-answer' aria-label='Fixture answer' style='position:fixed;z-index:10000;right:0;bottom:0'></body>"),
+    )
+    .unwrap();
+    let pool = super::Pool::default();
+    let warm = interact(&pool, root.path(), json!([{"op":"read"}]));
+    assert!(!warm.is_error, "{}", warm.text);
+    println!("four-step bytes, warm work ms, settle ms");
+    for run in 0..5 {
+        let steps = json!([
+            {"op":"open","file":"site-replay.html"}, {"op":"click","target":"button[data-id$='.plan.actions.approve']"},
+            {"op":"type","target":"#fixture-answer","text":"Local fixture"}, {"op":"read","target":"#fixture-answer"}
+        ]);
+        let start = Instant::now();
+        let result = interact(&pool, root.path(), steps);
+        let elapsed = start.elapsed();
+        let settle = pool.take_settle_time("alice");
+        assert!(!result.is_error && result.text.contains("4. read:") && result.text.contains("value=\"Local fixture\""), "{}", result.text);
+        if run == 0 {
+            println!("four-step result:\n{}", result.text);
+        }
+        println!("{} {:.3} {:.3}", result.text.len(), elapsed.saturating_sub(settle).as_secs_f64() * 1000.0, settle.as_secs_f64() * 1000.0);
+    }
 }
 
 #[test]

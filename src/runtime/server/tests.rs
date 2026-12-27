@@ -74,10 +74,18 @@ fn browser_sessions_keep_their_calls_and_do_not_repeat_an_interrupted_step() {
     std::fs::write(&plan, "").unwrap();
     let rejected = invoke(&mut member, "plan-eval", json!({"steps":[open["steps"][0],eval["steps"][0]]}));
     assert!(rejected.1 && rejected.0.contains("No browser step ran"), "{rejected:?}");
+    for action in
+        [json!({"op":"click","target":1}), json!({"op":"type","target":1,"text":"no"}), json!({"op":"key","key":"Enter"}), json!({"op":"hover","target":1})]
+    {
+        let rejected = invoke(&mut member, "plan-action", json!({"steps":[open["steps"][0],action]}));
+        assert!(rejected.1 && rejected.0.contains("No browser step ran"), "{rejected:?}");
+    }
     let journal = crate::store::mcp_calls("alice");
     assert!(!hub.read(|s| s.browser_called(&journal)).unwrap());
     let opened = invoke(&mut member, "plan-open", open.clone());
     assert!(!opened.1 && opened.0.contains("Browser fixture"), "{opened:?}");
+    let read = invoke(&mut member, "plan-read", json!({"steps":[{"op":"read"}]}));
+    assert!(!read.1 && read.0.contains("Browser fixture"), "{read:?}");
     std::fs::remove_file(plan).unwrap();
     assert_eq!(invoke(&mut member, "plan-open", open), opened);
     hub.write(|s| s.call_started(&journal, "browser:cut", "browser")).unwrap();

@@ -2532,7 +2532,10 @@ pub(crate) enum Verdict {
 }
 
 pub(crate) fn browser_plan_refusal(input: &serde_json::Value) -> Option<&'static str> {
-    input["steps"].as_array()?.iter().any(|step| step["op"] == "eval").then_some("Browser eval does not run in plan mode. No browser step ran.")
+    input["steps"].as_array()?.iter().find_map(|step| match step["op"].as_str()? {
+        "eval" | "click" | "type" | "key" | "hover" => Some("Plan mode does not allow browser eval, click, type, key, or hover. No browser step ran."),
+        _ => None,
+    })
 }
 
 /// The verdict on member `name`'s call, decided once: `refusal` and `hook`

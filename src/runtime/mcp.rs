@@ -287,7 +287,7 @@ pub enum Query {
 
 /// The browser set that a new or renewed conversation gets, in each harness.
 /// `Interact` also offers the page's steps: read, click, type, key and hover.
-pub(crate) const NEW_BROWSER: Query = Query::Browser;
+pub(crate) const NEW_BROWSER: Query = Query::Interact;
 
 impl Query {
     const NAMED: [(&str, Self); 9] = [
