@@ -37,8 +37,9 @@ fn without_webgl(page: &Webview) {
         view.inner().set_property("settings", settings);
     })
     .unwrap();
-    page.eval("location.reload()").unwrap();
-    page_shows(page, "drawn-with-elements", &format!("({TEXT}).endsWith('trial$')"));
+    // A page that lost its WebGL shows the prompt too, until it goes.
+    page.eval("document.body.dataset.oldPage = '1'; location.reload()").unwrap();
+    page_shows(page, "drawn-with-elements", &format!("!document.body.dataset.oldPage && ({TEXT}).endsWith('trial$')"));
 }
 
 /// Paste `text` into the page as an event.
