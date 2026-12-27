@@ -43,10 +43,115 @@ Collab 0.9.0 or later. A hover tip identifies the tab and can show its shortcut 
 | close the tab | ⌘W | Ctrl+W |
 | last project you used | ⇧⌘P | |
 
-The app keeps these keys: in the desktop app, Ctrl+W does not delete a word
-as it does in a terminal.
+The app keeps these keys: in the tab of a project, Ctrl+W does not delete a
+word as it does in a terminal. A [terminal tab](#terminal-tab) on Linux has
+other keys for a new tab and to close the tab.
 
 Drop files into the composer on macOS or Windows. On Linux, paste them instead. The Linux editor supports dead keys and input methods. On macOS and X11, right-click selected text for the native selection menu.
+
+## Terminal tab
+
+{% include release-note.html after="0.9.1" %}
+
+On macOS and Linux, a tab can run your own shell on this computer. Windows
+does not have it yet. The shell starts in the folder of the local project in
+front. If the tab in front is not a local project, it starts in your home
+folder. No terminal tab runs a shell on a remote host or in a container. You
+can start `ssh` in it, as in any terminal.
+
+To open one, press ⌘T on macOS or Ctrl+Shift+T on Linux. **New Terminal** is
+also in the **File** menu on macOS, and in the list of projects that the row
+shows when the tabs do not fit. While an update installs, no new terminal
+opens.
+
+| In a terminal tab | macOS | Linux |
+|---|---|---|
+| new terminal | ⌘T | Ctrl+Shift+T |
+| new tab | ⌘N | Ctrl+Shift+N |
+| close the tab | ⌘W | Ctrl+Shift+W |
+| copy, paste | ⌘C, ⌘V | Ctrl+Shift+C, Ctrl+Shift+V |
+| find | ⌘F | Ctrl+Shift+F |
+| clear | ⌘K | right-click, **Clear** |
+| settings | ⌘, | right-click, **Settings…** |
+| open a link | ⌘ and click | Ctrl and click |
+
+The three keys with Shift for a new terminal, a new tab and to close the tab
+work in every tab on Linux. In a terminal, Ctrl+N and Ctrl+W go to the shell,
+and Ctrl+C always interrupts. The keys that switch tabs stay the same.
+
+When you select text with the mouse, the terminal copies it. A right-click
+opens a menu to copy, paste, select all, clear, find and open the settings. A
+program that uses the mouse, such as `vim` or `htop`, gets your clicks itself.
+To select text there, hold Option on macOS or Shift on Linux while you drag.
+To open the menu there, hold Shift and right-click.
+
+If the shell ends with exit code 0, its tab closes. If it ends with another
+code, by a signal or within two seconds of its start, the tab stays and
+offers **Restart** and **Close Tab**.
+
+### Terminal settings
+
+**Settings…** opens a panel in the tab. A change applies to every open
+terminal at once and does not restart a shell. **Reset to defaults** restores
+all of them. Collab saves only these settings, in
+`~/.collab/desktop-terminal.json`. It does not save what you type or what the
+terminal shows.
+
+| Setting | Values | Default |
+|---|---|---|
+| Color scheme | 13 schemes | Collab |
+| Font | monospaced fonts | Default |
+| Size | 8 to 32 | 13 |
+| Line height | 1.0 to 2.0 | 1.2 |
+| Cursor | block, bar, underline | block |
+| Blink | on or off | off |
+| Scrollback | 1,000 to 100,000 | 10,000 |
+| Copy on select | on or off | on |
+
+The scheme **Collab** follows the theme of the app. **Collab Light**,
+**Collab Dark** and the ten other schemes do not change with it. The font
+**Default** is the app's own. The list then has the monospaced fonts of your
+computer. If your computer does not have the saved font, the terminal uses
+**Default**. Scrollback is a number of lines.
+
+### Close a terminal that runs something
+
+If a command or a background job still runs, the app asks before the tab
+closes. It also asks if the system does not tell what runs. **Quit** and an
+update ask once for all terminals, and nothing ends before you agree. If an
+update cannot reopen the app on macOS, **Reopen Collab** asks again. If you
+close the window and keep your projects running, the terminals stay open too.
+
+Closing the tab ends the shell and its jobs, as closing a terminal window
+does. These cases are different:
+
+- A process that you detached lives on: the server of `tmux`, a process that
+  you started with `nohup` or `setsid`, or a job after `disown`. Collab does
+  not look for it.
+- A shell with a helper process that always runs, as some prompt themes have,
+  asks at every close.
+- After `exec COMMAND`, the command takes the place of the shell. Collab then
+  sees no command, and the tab closes without a question. The same is true
+  for a loop that has only commands of the shell itself.
+- `dash` does not end its background jobs when its terminal closes. They live
+  on.
+- If you close the tab in the moment after a command starts or ends, `bash`
+  can leave a background job running. This is rare.
+
+### What the terminal does not have yet
+
+- shells that live on after you quit, or tabs and output that come back after
+  a restart
+- split panes
+- the import of color schemes, ligatures, and images in the terminal
+- programs that write to your clipboard (OSC 52)
+- Option as Meta on macOS
+- files that you drop into the terminal
+- a warning before you paste several lines
+- a mark on the tab for work or for the bell
+
+Not measured: the drawing speed on a real graphics card, input methods for
+languages such as Chinese or Japanese, and everything on Windows.
 
 ## Start in Docker
 
