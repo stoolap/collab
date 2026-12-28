@@ -343,9 +343,11 @@ impl Process {
         dir.push(profile.path());
         let mut cmd = Command::new(&exe.path);
         cmd.args(flags).arg(dir).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
-        // The default is a folder of the person's own browser.
+        // The default is a folder of the person's own browser. The handler does
+        // not use the proxy. A company policy can make Google Chrome send its
+        // crash reports, but not when it runs unattended, as the second name says.
         #[cfg(target_os = "linux")]
-        cmd.env("BREAKPAD_DUMP_LOCATION", profile.path().join("Crash Reports"));
+        cmd.env("BREAKPAD_DUMP_LOCATION", profile.path().join("Crash Reports")).env("CHROME_HEADLESS", "1");
         if site {
             // HTTPS proxy tunnels must not pool connections across origins.
             cmd.args(["--disable-http2", "--enable-automation"]);
@@ -453,18 +455,24 @@ pub(super) fn fake_reply(method: &str, mut reply: Value) -> (Cdp, std::process::
     Cdp::spawn(cmd).unwrap()
 }
 
+/// A script in `dir` that runs `before`, then becomes the browser with `flags`.
+#[cfg(all(test, unix))]
+pub(super) fn launcher(exe: &Executable, dir: &Path, before: &str, flags: &str) -> Executable {
+    use std::os::unix::fs::PermissionsExt;
+    let launcher = dir.join("launch");
+    // On macOS Chromium finds its framework from its own path, not from a link.
+    let path = exe.path.to_str().unwrap().replace('\'', r"'\''");
+    std::fs::write(&launcher, format!("#!/bin/sh\n{before}\nexec '{path}' {flags} \"$@\"\n")).unwrap();
+    std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o700)).unwrap();
+    Executable::new(launcher)
+}
+
 #[cfg(all(test, unix))]
 #[test]
 fn browser_site_refuses_a_launcher_that_adds_no_sandbox() {
-    use std::os::unix::fs::PermissionsExt;
     let Some(exe) = Executable::installed() else { return };
     let root = tempfile::tempdir().unwrap();
-    let launcher = root.path().join("launch");
-    // On macOS Chromium finds its framework from its own path, not from a link.
-    let path = exe.path.to_str().unwrap().replace('\'', r"'\''");
-    std::fs::write(&launcher, format!("#!/bin/sh\nexec '{path}' --no-sandbox \"$@\"\n")).unwrap();
-    std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let exe = Executable::new(launcher);
+    let exe = launcher(exe, root.path(), "", "--no-sandbox");
     let wait = Wait { until: Instant::now() + Duration::from_secs(8), stopped: &|| false };
     let result = exe.start_site(([127, 0, 0, 1], 1).into(), wait, false);
     assert_eq!(result.err().as_deref(), Some(site_args::ADDED_NO_SANDBOX));

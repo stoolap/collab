@@ -91,20 +91,50 @@ fn browser_leaves_no_process_or_profile_after_its_page_closes() {
     assert!(!profile.exists());
 }
 
-/// By default they go to a folder of the person's own browser.
+/// By default the report goes to a folder of the person's own browser. The
+/// handler does not use the tool's proxy, and only Google Chrome gives it an
+/// address. The launcher gives the consent that a company policy gives, and a
+/// proxy of the test, so a connection of the handler ends here.
 #[cfg(target_os = "linux")]
 #[test]
-fn browser_keeps_crash_files_in_its_profile() {
+fn browser_keeps_a_crash_report_in_its_profile_and_sends_nothing() {
     let Some(exe) = Executable::installed() else { return };
     let root = tempfile::tempdir().unwrap();
-    let page = page(exe, root.path());
+    let home = root.path().join("home");
+    std::fs::create_dir(&home).unwrap();
+    let (http, sent) = (Http::new(), Http::new());
+    let before = format!(
+        "export HOME='{}' https_proxy=http://{at} HTTPS_PROXY=http://{at}\nunset XDG_CONFIG_HOME\nfor a; do case \"$a\" in --user-data-dir=*) : > \"${{a#*=}}/Consent To Send Stats\";; esac; done",
+        home.display(),
+        at = sent.at
+    );
+    let exe = crate::browser::process::launcher(exe, root.path(), &before, "");
+    let mut page = page(&exe, root.path());
     // Headless Shell starts no crash handler.
     if command_line(page.pid()).contains("chrome-headless-shell") {
         return;
     }
-    let database = format!("--database={}/Crash Reports", page.profile().display());
-    let handlers = using(&database);
-    assert!(handlers.iter().any(|(_, command)| command.contains("crashpad_handler")), "{:?}", using(page.profile().to_str().unwrap()));
+    let profile = page.profile().to_owned();
+    let reports = profile.join("Crash Reports");
+    let handler = using(&format!("--database={}", reports.display())).into_iter().find(|(_, command)| command.contains("crashpad_handler"));
+    let (_, handler) = handler.unwrap_or_else(|| panic!("{:?}", using(profile.to_str().unwrap())));
+    page.step(Step::Open { url: Some(format!("http://{}/", http.at)), file: None }, wait()).unwrap();
+    // The page has ended, so no reply comes.
+    let _ = page.call("Page.crash", json!({}), Wait { until: Instant::now() + Duration::from_millis(200), stopped: &|| false });
+    // With an address, a report leaves `pending` after the handler has sent it
+    // or has decided not to.
+    let done = reports.join(if handler.contains("--url=") { "completed" } else { "pending" });
+    let dumps = |dir: &Path| std::fs::read_dir(dir).is_ok_and(|mut files| files.any(|file| file.unwrap().path().extension().is_some_and(|e| e == "dmp")));
+    let until = Instant::now() + Duration::from_secs(8);
+    while !dumps(&done) {
+        assert!(Instant::now() < until, "no report in {}: {handler}", done.display());
+        thread::park_timeout(Duration::from_millis(20));
+    }
+    assert_eq!(sent.connections(), 0, "the crash handler opened a connection: {handler}");
+    assert!(!["google-chrome", "chromium"].iter().any(|name| home.join(".config").join(name).join("Crash Reports").exists()));
+    drop(page);
+    assert!(gone(profile.to_str().unwrap()), "{:?}", using(profile.to_str().unwrap()));
+    assert!(!profile.exists());
 }
 
 /// Windows locks an account after some failed sign-ins, and then the
