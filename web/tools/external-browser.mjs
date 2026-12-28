@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { withScene } from "./today-browser.mjs";
 
 const writer = "@kite (Paper Kite)";
+const longPath = `/projects/trial-home/${"a-folder-with-a-long-name/".repeat(7)}green-fern`;
 
 // A message from another project has a neutral folder mark, beside the face of the member with the same name.
 export async function verifyExternal(base, browser, corpus, shots) {
@@ -34,8 +35,12 @@ export async function verifyExternal(base, browser, corpus, shots) {
       assert.equal(await mark("@kite").locator(".av-pixel-grid").count(), 1);
       await shot(page, `inbox-${scheme}`);
     }, scheme);
-    for (const name of ["card", "card-site", "card-long"]) {
-      await withScene(browser, base, await load(name), async (page, reader) => {
+    for (const name of ["card", "card-site", "card-long", "card-long-path"]) {
+      const long = name.startsWith("card-long");
+      const target = name === "card-long-path" ? longPath : "/projects/green-fern";
+      let recording = await load(name === "card-long-path" ? "card-long" : name);
+      if (name === "card-long-path") recording = Buffer.from(recording.toString().replaceAll("/projects/green-fern", longPath));
+      await withScene(browser, base, recording, async (page, reader) => {
         const card = reader.locator(".cb-dock .cb-decision-card");
         const answers = name === "card-site" ? ["Deny", "Always allow", "Allow once"] : ["Deny", "Allow once"];
         const reachable = async (viewport, where) => {
@@ -53,9 +58,17 @@ export async function verifyExternal(base, browser, corpus, shots) {
           assert.deepEqual(await card.locator(".cb-decision-actions .cb-button").allTextContents(), answers);
           await reachable(viewport, `${name}${size}`);
           await shot(page, `${name}${size}-${scheme}`);
-          if (name !== "card-long") continue;
+          const text = card.locator(".cb-decision-literal").last();
+          if (name !== "card-site") {
+            const folder = card.locator(".cb-decision-target");
+            assert.equal(await folder.textContent(), target);
+            assert.ok(!(await text.textContent()).includes(target));
+            const [above, below] = [await folder.boundingBox(), await text.boundingBox()];
+            assert.ok(above.y + above.height < below.y, `${name}${size}: ${JSON.stringify([above, below])}`);
+            assert.ok(await folder.evaluate(el => el.scrollWidth <= el.clientWidth), `${name}${size}: the folder is wider than its box`);
+          }
+          if (!long) continue;
           // The whole text scrolls in the card, and the answers stay in view.
-          const text = card.locator(".cb-decision-literal");
           const end = await text.evaluate(el => {
             let pane = el;
             while (pane && !(pane.scrollHeight > pane.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(pane).overflowY))) pane = pane.parentElement;
@@ -70,7 +83,7 @@ export async function verifyExternal(base, browser, corpus, shots) {
           assert.equal(end, "");
           await reachable(viewport, `${name}${size} at its end`);
           await shot(page, `${name}-end${size}-${scheme}`);
-          await text.evaluate(el => el.scrollIntoView({ block: "start" }));
+          await card.locator(".cb-decision-body").evaluate(el => { el.scrollTop = 0; });
         }
       }, scheme);
     }

@@ -107,13 +107,17 @@ function Permission(view: NodeView, permission: Record<string, unknown>) {
   const more = number(permission.more) ?? 0;
   const literal = text(permission.literal);
   const detail = text(permission.detail);
-  return <DecisionCard view={view} member={text(permission.member) ?? ""} request={text(permission.request) ?? ""}
+  const request = text(permission.request) ?? "";
+  // The project's folder, an empty line, then the message. The folder is one line: the sender escapes a line end in it.
+  const post = request === "wants to post to another project" ? /^([^\n]+)\n\n([^]*)$/.exec(literal ?? "") : null;
+  return <DecisionCard view={view} member={text(permission.member) ?? ""} request={request}
     more={more > 0 ? `+${more} more` : undefined} status="Needs your permission" tone="yellow" actions={<>
       {approvalButton(view, "card", "deny", "Deny", undefined, denyTitle)}
       {ask.always === true && approvalButton(view, "card", "always", "Always allow", undefined, "Always allow (Ctrl+A)")}
       {approvalButton(view, "card", "allow", "Allow once", undefined, "Allow once (Ctrl+Y)")}
     </>}>
-    {literal && <pre className="cb-decision-literal">{literal}</pre>}
+    {post && <pre className="cb-decision-literal cb-decision-target">{post[1]}</pre>}
+    {literal && <pre className="cb-decision-literal">{post?.[2] ?? literal}</pre>}
     {detail && <PermissionDetail detail={detail} />}
   </DecisionCard>;
 }

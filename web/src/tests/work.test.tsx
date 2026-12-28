@@ -300,6 +300,17 @@ test("Web permission has one decision band with scoped actions and shortcut titl
   }
 });
 
+test("a post to another project shows the folder and the message in separate boxes", () => {
+  const { node, frame } = fixture(tool);
+  const id = "main.card";
+  const boxes = () => [...node(id).querySelectorAll("pre.cb-decision-literal")].map(el => el.textContent);
+  const props = { member: "ann", literal: "/projects/green-fern\n\n@moss First.\n\nSecond.\n" };
+  frame(2, [["set", id, { permission: { ...props, request: "wants to post to another project" }, ask: { always: false } }]]);
+  expect(boxes()).toEqual(["/projects/green-fern", "@moss First.\n\nSecond.\n"]);
+  frame(3, [["set", id, { permission: { ...props, request: "wants to run a command" } }]]);
+  expect(boxes()).toEqual([props.literal]);
+});
+
 test("agent collapse, checklist HUD and block tabs only send their documented events", async () => {
   const a = fixture(agent);
   const c = fixture(checklist);

@@ -181,7 +181,7 @@
   color: var(--theme-muted); white-space: pre-wrap; overflow-wrap: anywhere;
   font-size: var(--theme-detail-size); line-height: var(--theme-detail-line);
 }
-.cb-decision-literal + .cb-decision-detail { margin-block-start: var(--theme-space-6); }
+.cb-decision-literal + :is(.cb-decision-literal, .cb-decision-detail) { margin-block-start: var(--theme-space-6); }
 .cb-decision-band {
   display: flex; align-items: center; flex: none; padding: var(--theme-space-8) var(--theme-space-14);
   border-radius: 0 0 var(--theme-decision-card-radius) var(--theme-decision-card-radius);
