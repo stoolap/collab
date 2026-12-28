@@ -919,6 +919,21 @@ fn a_start_without_a_terminal_waits_for_its_page_or_says_what_the_person_does() 
         std::fs::write(bin.join(name), "#!/bin/sh\nexit 1\n").unwrap();
         std::fs::set_permissions(bin.join(name), std::fs::Permissions::from_mode(0o700)).unwrap();
     }
+    // A binary in the repository's own target folder builds the page. The real
+    // build loads packages from the network, so this `sh` gives a small page.
+    let page = dir.path().join("page");
+    std::fs::create_dir(&page).unwrap();
+    let mut sums = String::new();
+    for (name, body) in [("licenses.txt", "License."), ("live.html", "<title>Collab</title>")] {
+        std::fs::write(page.join(name), body).unwrap();
+        let sum = ring::digest::digest(&ring::digest::SHA256, body.as_bytes());
+        sums.extend(sum.as_ref().iter().map(|byte| format!("{byte:02x}")));
+        sums.push_str(&format!("  {name}\n"));
+    }
+    std::fs::write(page.join("SHA256SUMS"), sums).unwrap();
+    let build = format!("#!/bin/sh\n[ \"$1\" = web/build.sh ] || exec /bin/sh \"$@\"\numask 077\nexec cp -R '{}' \"$2\"\n", page.display());
+    std::fs::write(bin.join("sh"), build).unwrap();
+    std::fs::set_permissions(bin.join("sh"), std::fs::Permissions::from_mode(0o700)).unwrap();
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
     // The socket, `root` and `db` of the group, as far as they are there.
     let made = || {
