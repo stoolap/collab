@@ -55,6 +55,8 @@ fn browser_site_proof_needs_the_systems_word_for_each_renderer() {
         list(json!([{"type":"renderer"}])),
         list(json!([{"type":"renderer","id":u64::from(u32::MAX) + 1}])),
         list(json!([{"type":"renderer","id":plain.id()}])),
+        list(json!([{"type":"renderer","id":plain.id()}, {"id":us}])),
+        list(json!([{"type":"renderer","id":plain.id()}, {"type":1,"id":us}])),
     ] {
         let (mut cdp, mut process) = crate::browser::process::fake_reply(PROCESSES, reply);
         let processes = cdp.call(None, PROCESSES, json!({}), wait(), |_| {});
@@ -64,7 +66,7 @@ fn browser_site_proof_needs_the_systems_word_for_each_renderer() {
     plain.kill().unwrap();
     plain.wait().unwrap();
     let refused = || Err(SITE_SANDBOX.to_owned());
-    assert_eq!(answers, [refused(), refused(), Ok(false), Ok(false), refused(), refused(), Ok(false)]);
+    assert_eq!(answers, [refused(), refused(), Ok(false), Ok(false), refused(), refused(), Ok(false), refused(), refused()]);
 }
 
 #[test]

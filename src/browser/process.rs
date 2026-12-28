@@ -413,7 +413,9 @@ fn chromium(product: &str) -> bool {
 #[cfg(all(test, target_os = "macos"))]
 #[test]
 fn browser_site_stays_closed_when_collab_is_in_a_sandbox() {
-    if browser::inside_a_sandbox(std::process::id()) {
+    const CHILD: &str = "COLLAB_TEST_IN_SANDBOX";
+    if env::var_os(CHILD).is_some() {
+        assert!(browser::inside_a_sandbox(std::process::id()));
         let wait = Wait { until: Instant::now() + Duration::from_secs(8), stopped: &|| false };
         let started = Executable::new("/usr/bin/false".into()).start_site(([127, 0, 0, 1], 1).into(), wait, false);
         assert_eq!(started.err().as_deref(), Some(INSIDE_SANDBOX));
@@ -424,6 +426,7 @@ fn browser_site_stays_closed_when_collab_is_in_a_sandbox() {
         .args(["-p", "(version 1)(allow default)(deny nvram*)"])
         .arg(env::current_exe().unwrap())
         .args(["--exact", "browser::process::browser_site_stays_closed_when_collab_is_in_a_sandbox", "--nocapture"])
+        .env(CHILD, "1")
         .output()
         .unwrap();
     assert!(output.status.success() && String::from_utf8_lossy(&output.stdout).contains("refused in the sandbox"), "{output:?}");

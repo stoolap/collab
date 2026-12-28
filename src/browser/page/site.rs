@@ -101,8 +101,12 @@ fn sandbox_proof(processes: Result<Value, Error>, browser: u32, profile: &Path, 
         .as_array()
         .ok_or(SITE_SANDBOX)?
         .iter()
-        .filter(|p| p["type"] == "renderer")
-        .map(|p| u32::try_from(p["id"].as_u64()?).ok())
+        .filter_map(|p| match p["type"].as_str() {
+            Some("renderer") => Some(p["id"].as_u64().and_then(|id| u32::try_from(id).ok())),
+            Some(_) => None,
+            // It could be a renderer.
+            None => Some(None),
+        })
         .collect::<Option<Vec<_>>>()
         .ok_or(SITE_SANDBOX)?;
     Ok(browser::sandboxed_renderers(browser, &renderers, &profile.join("Local State")))
