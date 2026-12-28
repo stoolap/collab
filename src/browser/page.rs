@@ -28,8 +28,12 @@ use super::proxy::Proxy;
 
 mod guards;
 mod interaction;
+// The visual tool's dispatcher is wired up separately.
+#[allow(dead_code)]
+mod screenshot;
 use guards::Guards;
-use interaction::{Interaction, Target};
+use interaction::Interaction;
+pub(super) use interaction::Target;
 
 const PROBE: &str = "collab-browser-check.invalid";
 const SETTLE: Duration = Duration::from_secs(2);

@@ -41,6 +41,7 @@ use crate::http;
 use crate::platform::paths::make_dir;
 pub(super) use crate::platform::paths::write_secret;
 use crate::settings_paths::OPENAI_LOGIN as FILE;
+use crate::text::decode_base64 as base64url;
 
 /// OpenAI's authorization server.
 const ISSUER: &str = "https://auth.openai.com";
@@ -1283,30 +1284,6 @@ fn b64(b: &[u8]) -> String {
         }
     }
     s
-}
-
-/// base64url, padded or not, as a JWT's parts are.
-fn base64url(s: &str) -> Option<Vec<u8>> {
-    let mut out = Vec::with_capacity(s.len() * 3 / 4);
-    let (mut acc, mut bits) = (0u32, 0);
-    for b in s.bytes() {
-        let v = match b {
-            b'A'..=b'Z' => b - b'A',
-            b'a'..=b'z' => b - b'a' + 26,
-            b'0'..=b'9' => b - b'0' + 52,
-            b'-' | b'+' => 62,
-            b'_' | b'/' => 63,
-            b'=' => break,
-            _ => return None,
-        };
-        acc = (acc << 6 | v as u32) & 0xffff;
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((acc >> bits) as u8);
-        }
-    }
-    Some(out)
 }
 
 pub(in crate::harness) mod returns;

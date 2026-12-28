@@ -137,6 +137,13 @@
         return bounded(lines);
     }
 
+    function screenshotRect(e) {
+        if (!visible(e)) throw new Error('The target is not visible.');
+        const r = e.getBoundingClientRect();
+        if (!(r.width > 0 && r.height > 0)) throw new Error('The target has no area.');
+        return {x: r.left + scrollX, y: r.top + scrollY, width: r.width, height: r.height};
+    }
+
     function sectionText(root) {
         const level = heading(root);
         const walker = document.createTreeWalker(root.getRootNode(), NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
@@ -246,6 +253,7 @@
             if (op === 'before') before = capture(null);
             else if (op === 'after') value = changes();
             else if (op === 'read') value = read(target);
+            else if (op === 'screenshotRect') value = screenshotRect(locate(target));
             else if (op === 'stable') value = await stable();
             else if (op === 'point') value = point(locate(target));
             else if (op === 'type') value = type(locate(target), text);

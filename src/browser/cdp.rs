@@ -25,6 +25,17 @@ use serde_json::{Value, json};
 
 const FRAME_MAX: usize = 2 * 1024 * 1024;
 
+#[derive(Debug)]
+struct OversizeScreenshot;
+
+impl std::fmt::Display for OversizeScreenshot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("The screenshot exceeds the DevTools frame limit. Set a smaller viewport or use a smaller target.")
+    }
+}
+
+impl std::error::Error for OversizeScreenshot {}
+
 #[derive(Clone, Copy)]
 pub(super) struct Wait<'a> {
     pub(super) until: Instant,
@@ -178,8 +189,17 @@ impl Cdp {
         let mut reply = None;
         let mut pending = Vec::new();
         let mut guard_error = None;
+        let screenshot = primary.and_then(|(id, method)| (method == "Page.captureScreenshot").then_some(id));
         while first.is_some() || (primary.is_some() && reply.is_none()) || !pending.is_empty() {
-            let mut message = first.take().map_or_else(|| self.receive(wait), Ok).map_err(|why| Error::Transport { why, sent: true })?;
+            let frame = first.take().map_or_else(|| self.read_message(wait, true, screenshot), Ok);
+            let mut message = match frame {
+                Ok(message) => message,
+                Err(why) if why.get_ref().is_some_and(|e| e.is::<OversizeScreenshot>()) => {
+                    reply = Some(Err(Error::Rejected(why.to_string())));
+                    continue;
+                }
+                Err(why) => return Err(Error::Transport { why, sent: true }),
+            };
             if let Some(id) = message["id"].as_u64() {
                 if let Some((_, method)) = primary.filter(|(wanted, _)| *wanted == id) {
                     reply = Some(result(method, &mut message));
@@ -207,14 +227,15 @@ impl Cdp {
     }
 
     pub(super) fn receive(&mut self, wait: Wait<'_>) -> io::Result<Value> {
-        self.read_message(wait, true)
+        self.read_message(wait, true, None)
     }
 
     pub(super) fn receive_ready(&mut self, wait: Wait<'_>) -> io::Result<Value> {
-        self.read_message(wait, false)
+        self.read_message(wait, false, None)
     }
 
-    fn read_message(&mut self, wait: Wait<'_>, block: bool) -> io::Result<Value> {
+    fn read_message(&mut self, wait: Wait<'_>, block: bool, screenshot: Option<u64>) -> io::Result<Value> {
+        let mut discard = false;
         loop {
             wait.check()?;
             if block && self.from_chrome.buffer().is_empty() {
@@ -228,18 +249,34 @@ impl Cdp {
             };
             let end = chunk.iter().position(|b| *b == 0);
             let n = end.unwrap_or(chunk.len());
-            if self.frame.len() + n > FRAME_MAX {
-                return Err(io::Error::new(io::ErrorKind::InvalidData, "Chromium's reply was cut at the DevTools limit."));
+            if !discard && self.frame.len() + n > FRAME_MAX {
+                if screenshot.is_none() || response_id(&self.frame) != screenshot {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, "Chromium's reply was cut at the DevTools limit."));
+                }
+                self.frame.clear();
+                discard = true;
             }
-            self.frame.extend_from_slice(&chunk[..n]);
+            if !discard {
+                self.frame.extend_from_slice(&chunk[..n]);
+            }
             self.from_chrome.consume(n + usize::from(end.is_some()));
             if end.is_some() {
+                if discard {
+                    return Err(io::Error::other(OversizeScreenshot));
+                }
                 let message = serde_json::from_slice(&self.frame);
                 self.frame.clear();
                 return message.map_err(io::Error::other);
             }
         }
     }
+}
+
+fn response_id(frame: &[u8]) -> Option<u64> {
+    // Chromium's crdtp::Response serializes the id before the result.
+    let prefix = frame.get(..frame.len().min(32))?.strip_prefix(b"{\"id\":")?;
+    let (id, _) = prefix.split_at(prefix.iter().position(|b| *b == b',')?);
+    std::str::from_utf8(id).ok()?.parse().ok()
 }
 
 fn result(method: &str, message: &mut Value) -> Result<Value, Error> {
@@ -335,6 +372,58 @@ mod tests {
         let stopped = Wait { stopped: &|| true, ..wait };
         assert_eq!(cdp.receive_ready(stopped).unwrap_err().kind(), io::ErrorKind::Interrupted);
         assert_eq!(cdp.receive_ready(wait).unwrap()["method"], "Page.windowOpen");
+    }
+
+    #[test]
+    fn browser_cdp_discards_only_the_oversized_screenshot_reply() {
+        let (chrome_in, to_chrome) = io::pipe().unwrap();
+        let (from_chrome, mut chrome_out) = io::pipe().unwrap();
+        let fake = std::thread::spawn(move || {
+            let mut input = BufReader::new(chrome_in);
+            let mut request = Vec::new();
+            input.read_until(0, &mut request).unwrap();
+            assert_eq!(serde_json::from_slice::<Value>(&request[..request.len() - 1]).unwrap()["method"], "Page.captureScreenshot");
+            chrome_out.write_all(b"{\"id\":1,\"result\":{\"data\":\"").unwrap();
+            for _ in 0..(FRAME_MAX / 4096) {
+                chrome_out.write_all(&[b'A'; 4096]).unwrap();
+            }
+            chrome_out.write_all(b"\"}}\0{\"method\":\"Page.testEvent\"}\0").unwrap();
+            request.clear();
+            input.read_until(0, &mut request).unwrap();
+            assert_eq!(serde_json::from_slice::<Value>(&request[..request.len() - 1]).unwrap()["id"], 2);
+            chrome_out.write_all(b"{\"id\":2,\"result\":{\"value\":42}}\0").unwrap();
+        });
+        let mut cdp = Cdp::new(from_chrome, to_chrome).unwrap();
+        let wait = Wait { until: Instant::now() + Duration::from_secs(3), stopped: &|| false };
+        let capture = cdp.call(Some("PAGE"), "Page.captureScreenshot", json!({}), wait, |_| panic!("The next frame was consumed."));
+        assert!(matches!(capture, Err(Error::Rejected(why)) if why.contains("smaller target")));
+        let after = cdp.call(Some("PAGE"), "Runtime.evaluate", json!({}), wait, |event| assert_eq!(event["method"], "Page.testEvent"));
+        assert_eq!(after.unwrap()["value"], 42);
+        fake.join().unwrap();
+    }
+
+    #[test]
+    fn browser_cdp_stops_while_discarding_an_oversized_screenshot_reply() {
+        let (chrome_in, to_chrome) = io::pipe().unwrap();
+        let (from_chrome, mut chrome_out) = io::pipe().unwrap();
+        let stopped = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let mut request = Vec::new();
+                BufReader::new(chrome_in).read_until(0, &mut request).unwrap();
+                assert_eq!(serde_json::from_slice::<Value>(&request[..request.len() - 1]).unwrap()["method"], "Page.captureScreenshot");
+                chrome_out.write_all(b"{\"id\":1,\"result\":{\"data\":\"").unwrap();
+                // Exceed the limit even if the last chunks are still in the pipe.
+                for _ in 0..(FRAME_MAX / 4096 + 16) {
+                    chrome_out.write_all(&[b'A'; 4096]).unwrap();
+                }
+                stopped.store(true, Ordering::Release);
+            });
+            let mut cdp = Cdp::new(from_chrome, to_chrome).unwrap();
+            let wait = Wait { until: Instant::now() + Duration::from_secs(3), stopped: &|| stopped.load(Ordering::Acquire) };
+            let shot = cdp.call(Some("PAGE"), "Page.captureScreenshot", json!({}), wait, |_| {});
+            assert!(matches!(shot, Err(Error::Transport { sent: true, why }) if why.kind() == io::ErrorKind::Interrupted));
+        });
     }
 
     #[test]

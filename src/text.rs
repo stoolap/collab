@@ -43,6 +43,30 @@ pub(crate) fn base64(s: impl AsRef<[u8]>, out: &mut String) {
     }
 }
 
+/// Decodes base64 with either alphabet. Stops at the first padding character.
+pub(crate) fn decode_base64(s: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(s.len() * 3 / 4);
+    let (mut acc, mut bits) = (0u32, 0);
+    for b in s.bytes() {
+        let v = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'-' | b'+' => 62,
+            b'_' | b'/' => 63,
+            b'=' => break,
+            _ => return None,
+        };
+        acc = (acc << 6 | v as u32) & 0xffff;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+        }
+    }
+    Some(out)
+}
+
 /// The first `limit` characters of another program's `text` as plain lines: no
 /// control or direction character, so it cannot draw over the lines around it.
 pub fn plain(text: &str, limit: usize) -> String {

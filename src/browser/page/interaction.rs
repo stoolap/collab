@@ -65,7 +65,7 @@ impl Page {
         self.events.contexts.get(&id).cloned().ok_or_else(|| rejected("The page changed before its interaction world was ready. Read the page again."))
     }
 
-    pub(super) fn interact(&mut self, op: &str, target: Option<&Target>, text: Option<&str>, wait: Wait<'_>) -> Result<Value, Error> {
+    pub(in crate::browser) fn interact(&mut self, op: &str, target: Option<&Target>, text: Option<&str>, wait: Wait<'_>) -> Result<Value, Error> {
         let world = self.world(wait)?;
         let args = json!([op, target, text]);
         let call = format!("globalThis.collabInteraction(...{args})");

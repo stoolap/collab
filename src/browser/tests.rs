@@ -102,6 +102,106 @@ fn eval(page: &mut Page, js: &str) -> String {
     page.step(Step::Eval { js: js.into() }, wait()).unwrap()
 }
 
+#[test]
+fn browser_shot_keeps_scroll_and_reports_possible_resize() {
+    let Some(exe) = Executable::installed() else { return };
+    let root = tempfile::tempdir().unwrap();
+    let http = Http::new();
+    let mut page = page(exe, root.path());
+    page.step(Step::Open { url: Some(format!("http://{}/", http.at)), file: None }, wait()).unwrap();
+    eval(
+        &mut page,
+        "(async () => { document.body.style='margin:0;height:2400px'; document.body.innerHTML = '<button id=near style=\"position:absolute;top:200px;left:21px;width:120px;height:59px;background:red;border:0\">Visible</button><button id=far style=\"position:absolute;top:1800px;left:21px;width:120px;height:59px;background:red;border:0\">Offscreen</button>'; scrollTo(0,123); await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))); globalThis.notices=[0,0]; addEventListener('scroll',()=>notices[0]++); addEventListener('resize',()=>notices[1]++); })()",
+    );
+    let near = super::page::Target::Selector("#near".into());
+    let far = super::page::Target::Selector("#far".into());
+    let cases = [
+        (None, false, "Viewport 1280 × 800 px.", false),
+        (Some(&near), false, "Target 120 × 59 px.", false),
+        (Some(&far), false, "Target 120 × 59 px.", true),
+        (None, true, "Full ", true),
+    ];
+    for (target, full, text, beyond) in cases {
+        eval(&mut page, "notices=[0,0]");
+        page.interact("before", None, None, wait()).unwrap();
+        let shot = page.capture(target, full, wait()).unwrap();
+        assert!(shot.jpeg.starts_with("/9j/"));
+        assert!(shot.text.starts_with(text), "{}", shot.text);
+        assert_eq!(shot.text.contains("may send a resize event"), beyond, "{}", shot.text);
+        if full {
+            assert!(shot.text.contains(" at 0.") && !shot.text.contains("cropped"), "{}", shot.text);
+        }
+        assert_eq!(
+            eval(
+                &mut page,
+                "(async () => { await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))); return [scrollX,scrollY,notices[0],notices[1]>0]; })()"
+            ),
+            format!("[0,123,0,{beyond}]"),
+            "{}",
+            shot.text
+        );
+        assert_eq!(page.interact("after", None, None, wait()).unwrap(), "", "{text}");
+        if target.is_some() || full {
+            let (x, y) = if full { ("Math.floor(35*image.height/2400)", "Math.floor(1810*image.height/2400)") } else { ("10", "10") };
+            let sample = format!(
+                "(async () => {{ const image = await createImageBitmap(await (await fetch('data:image/jpeg;base64,{}')).blob()); const ctx = new OffscreenCanvas(image.width,image.height).getContext('2d'); ctx.drawImage(image,0,0); const [r,g,b] = ctx.getImageData({x},{y},1,1).data; return r > 240 && g < 15 && b < 15; }})()",
+                shot.jpeg
+            );
+            assert_eq!(eval(&mut page, &sample), "true", "The clip did not contain the red target: {}", shot.text);
+        }
+    }
+}
+
+#[test]
+fn browser_shot_crops_large_bounds_and_rejects_bad_targets() {
+    use super::page::Target;
+
+    let Some(exe) = Executable::installed() else { return };
+    let root = tempfile::tempdir().unwrap();
+    let mut page = page(exe, root.path());
+    eval(
+        &mut page,
+        "document.body.style.margin=0; document.body.innerHTML='<button id=big style=\"display:block;width:1280px;height:8000px\">Big</button><button id=hidden hidden>Hidden</button><div id=empty style=\"width:0;height:0\"></div>'",
+    );
+    let target = Target::Selector("#big".into());
+    let large = page.capture(Some(&target), false, wait()).unwrap().text;
+    assert!(large.starts_with("Target 1280 × 952 px; cropped to 1280 × 952 of 1280 × 8000 CSS px."), "{large}");
+    let full = page.capture(None, true, wait()).unwrap().text;
+    assert!(full.starts_with("Full 640 × 1568 px at 0.500×; cropped to 1280 × 3136 of 1280 × 8000 CSS px"), "{full}");
+    let read = page.step(Step::Read { target: None }, wait()).unwrap();
+    let old = read.lines().find(|line| line.contains("button \"Big\"")).unwrap().split_once(']').unwrap().0[1..].parse().unwrap();
+    eval(&mut page, "document.querySelector('#big').remove()");
+    let stale = page.capture(Some(&Target::Id(old)), false, wait()).err().unwrap().to_string();
+    assert!(stale.contains("no longer on the page"), "{stale}");
+    for (selector, why) in [("#hidden", "not visible"), ("#empty", "no area")] {
+        let error = page.capture(Some(&Target::Selector(selector.into())), false, wait()).err().unwrap().to_string();
+        assert!(error.contains(why), "{error}");
+    }
+    page.step(Step::Set { width: Some(2000), height: None, theme: None }, wait()).unwrap();
+    assert!(page.capture(None, false, wait()).err().unwrap().to_string().contains("Set a smaller viewport"));
+}
+
+#[test]
+fn browser_shot_checks_noise_and_stop() {
+    let Some(exe) = Executable::installed() else { return };
+    let root = tempfile::tempdir().unwrap();
+    let mut page = page(exe, root.path());
+    eval(
+        &mut page,
+        "{document.body.style.margin=0; const c=document.body.appendChild(document.createElement('canvas')); c.width=1280; c.height=1800; const ctx=c.getContext('2d'); const image=ctx.createImageData(c.width,c.height); let v=1; for(let i=0;i<image.data.length;i+=4){v=(Math.imul(v,1664525)+1013904223)>>>0; image.data[i]=v>>>24; image.data[i+1]=v>>>16; image.data[i+2]=v>>>8; image.data[i+3]=255;} ctx.putImageData(image,0,0);}",
+    );
+    let stopped = Wait { stopped: &|| true, ..wait() };
+    assert!(
+        matches!(page.capture(None, true, stopped), Err(super::cdp::Error::Transport { sent: false, why }) if why.kind() == std::io::ErrorKind::Interrupted)
+    );
+    match page.capture(None, true, wait()) {
+        Ok(shot) => assert!(shot.jpeg.len() < 2 * 1024 * 1024),
+        Err(super::cdp::Error::Rejected(why)) => assert!(why.contains("smaller target"), "{why}"),
+        Err(other) => panic!("{other}"),
+    }
+    assert_eq!(eval(&mut page, "document.querySelector('canvas').height"), "1800");
+}
+
 fn browser_call(pool: &Pool, root: &Path, steps: serde_json::Value) -> Output {
     let output = pool.run(Call {
         member: "fixture",
