@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 pub(super) const FILE: &str = "desktop-terminal.json";
 /// The most bytes in the name of a scheme or a font.
 const NAME: usize = 200;
-const FONT_WEIGHT: u16 = 400;
+const FONT_WEIGHT: u16 = 300;
 
 /// A field that the file does not have gets its default.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -140,7 +140,7 @@ mod tests {
 
     #[test]
     fn an_old_or_invalid_font_weight_does_not_change_other_settings() {
-        let defaults = Settings { size: 19, ..Settings::default() };
+        let defaults = Settings { size: 19, font_weight: 300, ..Settings::default() };
         assert_eq!(read(r#"{"size":19}"#), defaults);
         for weight in ["0", "450", "700", "-1", "300.5", "\"500\"", "null", "[]"] {
             assert_eq!(read(&format!(r#"{{"size":19,"font_weight":{weight}}}"#)), defaults, "{weight}");

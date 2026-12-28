@@ -68,8 +68,8 @@ fn a_change_reaches_every_open_terminal_at_once_and_is_saved() {
         let default = look(page);
         assert_eq!(default["shown"], serde_json::json!(["Collab", "", "13", "1.2", "block", false, "10,000", true]));
         assert_eq!(default["behind"], LIGHT);
-        assert_eq!(default["weight"], "400");
-        assert_eq!(default["chosenWeight"], "400");
+        assert_eq!(default["weight"], "300");
+        assert_eq!(default["chosenWeight"], "300");
 
         // The panel lies over the terminal, which keeps its width.
         let width = "document.querySelector('.xterm-screen').getBoundingClientRect().width";
@@ -108,10 +108,6 @@ fn a_change_reaches_every_open_terminal_at_once_and_is_saved() {
             let normal = weight.to_string();
             set(page, "font_weight", &normal);
             both("font weight", &|look| look["weight"] == normal && look["chosenWeight"] == normal);
-            let bold = format!("getComputedStyle(document.querySelector('.xterm-rows .xterm-bold')).fontWeight === '{}'", weight + 200);
-            for page in &pages {
-                until(|| page_has(page, &bold));
-            }
         }
         set(page, "size", "20");
         both("size", &|look| look["size"] == "20px");
@@ -168,7 +164,7 @@ fn a_change_reaches_every_open_terminal_at_once_and_is_saved() {
         assert_eq!(
             saved(),
             serde_json::json!({
-                "scheme": "Collab", "font": null, "font_weight": 400, "size": 13, "line_height": 1.2, "cursor": "block", "blink": false, "scrollback": 10000, "copy_on_select": true,
+                "scheme": "Collab", "font": null, "font_weight": 300, "size": 13, "line_height": 1.2, "cursor": "block", "blink": false, "scrollback": 10000, "copy_on_select": true,
             })
         );
         for page in others {
@@ -314,6 +310,62 @@ fn a_paste_goes_to_the_shell_only_from_the_terminal() {
     });
 }
 
+fn has_font(page: &Webview, family: &str) -> bool {
+    page_has(page, &format!("[...document.getElementById('console-font').options].some(option => option.value === '{family}')"))
+}
+
+#[test]
+fn bold_falls_back_when_normal_and_bold_use_the_same_face() {
+    run("lifecycle::tests::console_cases::settings_cases::bold_falls_back_when_normal_and_bold_use_the_same_face", 0, |app, start| {
+        page_shows(start, "weight-start", "!document.getElementById('project-empty').hidden");
+        let _search = child::find_search_path(|_, _| {}).unwrap();
+        let page = open(app, "printf 'Normal Wg08  \\033[1mBold Wg08\\033[0m\\n'");
+        page_shows(&page, "weight-webgl", "document.querySelector('.xterm-screen canvas')");
+        without_webgl(&page);
+        page.eval("dispatchEvent(new CustomEvent('collab-console', { detail: 'settings' }))").unwrap();
+        page_shows(&page, "weight-fonts", &format!("{OPEN} && document.getElementById('console-font').options.length > 1"));
+
+        // Compare the pixels of the weights xterm requests, at the size of the terminal.
+        let check = |family: &str, normal: i32, bold, distinct| {
+            set(&page, "font_weight", &normal.to_string());
+            let test = format!(
+                r#"(() => {{
+                    const plain = document.querySelector('.xterm-rows span:not(.xterm-bold)'),
+                          strong = document.querySelector('.xterm-rows .xterm-bold');
+                    if (!plain || !strong) return false;
+                    const a = getComputedStyle(plain), b = getComputedStyle(strong);
+                    if (!a.fontFamily.includes('{family}') || a.fontWeight !== '{normal}' || b.fontWeight !== '{bold}') return false;
+                    const pen = document.createElement('canvas').getContext('2d', {{ willReadFrequently: true }});
+                    const pixels = weight => {{
+                        pen.clearRect(0, 0, 64, 24);
+                        pen.font = `${{weight}} ${{a.fontSize}} ${{a.fontFamily}}`;
+                        pen.fillText('Wg08', 0, 16);
+                        return pen.getImageData(0, 0, 64, 24).data;
+                    }};
+                    const normal = pixels(a.fontWeight), same = other => pixels(other).every((part, index) => part === normal[index]);
+                    return same(b.fontWeight) === !{distinct} && (a.fontWeight !== '600' || {distinct} || !same(400));
+                }})()"#
+            );
+            page_shows(&page, &format!("weight-{}-{normal}-{bold}", family.replace(' ', "-")), &test);
+        };
+        if has_font(&page, "Liberation Mono") {
+            set(&page, "font", "Liberation Mono");
+            for (normal, bold) in [(300, 700), (400, 700), (500, 600), (600, 700)] {
+                check("Liberation Mono", normal, bold, normal != 600);
+            }
+        }
+        if has_font(&page, "JetBrains Mono") {
+            set(&page, "font", "JetBrains Mono");
+            for normal in [300, 400, 500, 600] {
+                check("JetBrains Mono", normal, normal + 100, true);
+            }
+        }
+        close_tab(&page);
+        until(|| !is_open(app, &page));
+        app.exit(0);
+    });
+}
+
 /// The pictures of the panel, and of `Find` on a dark and on a light ready scheme.
 pub(super) fn scenes(app: &tauri::AppHandle, page: &Webview, folder: &std::ffi::OsStr) {
     let window = app.get_window(tabs::window::LABEL).unwrap();
@@ -321,7 +373,7 @@ pub(super) fn scenes(app: &tauri::AppHandle, page: &Webview, folder: &std::ffi::
     window.set_size(tauri::PhysicalSize::new(size.width, 620)).unwrap();
     page.eval("dispatchEvent(new CustomEvent('collab-console', { detail: 'settings' }))").unwrap();
     page_shows(page, "scene-settings", &format!("{OPEN} && document.getElementById('console-font').options.length > 1"));
-    screenshot(page, "terminal-settings", "document.getElementById('console-font-weight').value === '400'");
+    screenshot(page, "terminal-settings", "document.getElementById('console-font-weight').value === '300'");
     let paints = |scheme: &str, color: &str| {
         set(page, "scheme", scheme);
         until(|| page_has(page, &format!("getComputedStyle(document.getElementById('console-screen')).backgroundColor === '{color}'")));
@@ -370,20 +422,27 @@ pub(super) fn scenes(app: &tauri::AppHandle, page: &Webview, folder: &std::ffi::
     }
     set(page, "scheme", "Collab");
     until(|| saved()["scheme"] == "Collab");
-    page.eval("dispatchEvent(new CustomEvent('collab-console', { detail: 'settings' }))").unwrap();
-    page_shows(page, "scene-font-weight", OPEN);
-    for (weight, scene) in [(300, "terminal-weight-300"), (500, "terminal-weight-500")] {
-        set(page, "font_weight", &weight.to_string());
-        until(|| saved()["font_weight"] == weight);
-        let chosen = format!("document.getElementById('console-font-weight').value === '{weight}'");
-        until(|| page_has(page, &chosen));
-        press(app, (keys::Escape, 9), ModifierType::empty());
-        screenshot(page, scene, CLOSED);
+    without_webgl(page);
+    line(app, page, "printf '\\033[2J\\033[HNormal   Wg08 0123456789\\n\\033[1mBold     Wg08 0123456789\\033[0m\\n'");
+    for (family, bold, scene) in
+        [("JetBrains Mono", 400, "terminal-settings-weight-light-face"), ("Liberation Mono", 700, "terminal-settings-weight-two-faces")]
+    {
         page.eval("dispatchEvent(new CustomEvent('collab-console', { detail: 'settings' }))").unwrap();
-        page_shows(page, "scene-font-weight-again", OPEN);
+        page_shows(page, "scene-font-weight", OPEN);
+        let available = has_font(page, family);
+        if available {
+            set(page, "font", family);
+        }
+        press(app, (keys::Escape, 9), ModifierType::empty());
+        if available {
+            screenshot(
+                page,
+                scene,
+                &format!(
+                    "{CLOSED} && getComputedStyle(document.querySelector('.xterm-rows')).fontFamily.includes('{family}') && getComputedStyle(document.querySelector('.xterm-rows .xterm-bold')).fontWeight === '{bold}'"
+                ),
+            );
+        }
     }
-    set(page, "font_weight", "400");
-    until(|| saved()["font_weight"] == 400);
-    press(app, (keys::Escape, 9), ModifierType::empty());
     window.set_size(size).unwrap();
 }

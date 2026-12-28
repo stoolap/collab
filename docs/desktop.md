@@ -106,7 +106,7 @@ terminal shows.
 |---|---|---|
 | Color scheme | Collab choices and ready-made schemes | Collab |
 | Font | monospaced fonts | Default |
-| Font weight | Light (300), Regular (400), Medium (500), Semibold (600) | Regular (400) |
+| Font weight | Light (300), Regular (400), Medium (500), Semibold (600). Bold uses the selected weight plus 100, or 700 if the two weights look the same. If 700 also looks the same, bold is not distinct. | Light (300) |
 | Size | 8 to 32 | 13 |
 | Line height | 1.0 to 2.0 | 1.2 |
 | Cursor | block, bar, underline | block |
@@ -122,8 +122,7 @@ Collab choices come first. The other schemes are grouped by background
 The font **Default** is the app's own. The list then has the monospaced fonts
 of your computer. If your computer does not have the saved font, the terminal
 uses **Default**. If the font does not have the selected weight, the terminal
-uses the nearest available weight. Bold text uses the selected weight plus
-200. Scrollback is a number of lines.
+uses the nearest available weight. Scrollback is a number of lines.
 
 ### Close a terminal that runs something
 

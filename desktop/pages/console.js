@@ -80,6 +80,33 @@ async function findFont(name) {
   missing = fonts.includes(name) ? null : name;
 }
 
+/** The last pair of weights for the active font. @type {{ family: string, normal: number, bold: number } | undefined} */
+let weights;
+
+/** Some fonts draw adjacent CSS weights with the same face. Keep the normal weight in that case.
+ * @param {string} family @param {number} normal
+ */
+function boldWeight(family, normal) {
+  if (weights?.family === family && weights.normal === normal) return weights.bold;
+  let bold = normal + 100;
+  if (bold !== 700) {
+    const canvas = document.createElement("canvas");
+    canvas.width = 96;
+    canvas.height = 48;
+    const pen = /** @type {CanvasRenderingContext2D} */ (canvas.getContext("2d", { willReadFrequently: true }));
+    const pixels = (/** @type {number} */ weight) => {
+      pen.clearRect(0, 0, canvas.width, canvas.height);
+      pen.font = `${weight} 32px ${family}`;
+      pen.fillText("Wg08", 0, 34);
+      return pen.getImageData(0, 0, canvas.width, canvas.height).data;
+    };
+    const plain = pixels(normal);
+    if (pixels(bold).every((part, index) => part === plain[index])) bold = 700;
+  }
+  weights = { family, normal, bold };
+  return bold;
+}
+
 /** The options of the terminal that the person sets. */
 function look() {
   const { font, font_weight, size, line_height } = settings, own = getComputedStyle(document.body).getPropertyValue("--theme-mono");
@@ -97,7 +124,7 @@ function look() {
     fontFamily: family,
     fontSize: size,
     fontWeight: font_weight,
-    fontWeightBold: font_weight + 200,
+    fontWeightBold: boldWeight(family, font_weight),
     lineHeight: Math.max(1, size * line_height / (fontBoundingBoxAscent + fontBoundingBoxDescent) || 1),
     scrollback: settings.scrollback,
     theme: theme(),
