@@ -146,9 +146,9 @@ impl Tools for Collab {
         Output { text, is_error }
     }
 
-    fn browser(&self, call: &Call, stop: &AtomicBool) -> (Output, Option<super::run::Images>) {
+    fn browser(&self, call: &Call, stop: &AtomicBool, sites: bool) -> (Output, Option<super::run::Images>) {
         match &self.0 {
-            Some(local) => super::run::browser_result(local.browser(call.args.clone(), call.session, call.id, stop)),
+            Some(local) => super::run::browser_result(local.browser(call.args.clone(), call.session, call.id, stop, sites)),
             None => (super::run::error("Browser refused: collab's browser is not here. No step ran.".into()), None),
         }
     }

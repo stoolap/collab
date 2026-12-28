@@ -139,18 +139,36 @@ fn tools_with(images: bool, web: bool, mcp: &[Value], questions: bool, job_statu
     if job_status && let Ok(spec) = serde_json::from_str(prompt::JOB_STATUS) {
         collab.push(spec);
     }
+    if mcp.iter().any(is_site_browser) {
+        crate::runtime::mcp::with_site_asks(&mut collab);
+    }
     collab.extend_from_slice(mcp);
     super::turn::specs(&collab, images, web)
 }
 
 fn browser_spec() -> Value {
-    let mut spec = crate::runtime::mcp::browser_spec();
+    use crate::runtime::mcp::Query;
+    browser_spec_of(if crate::platform::browser::SITE_SUPPORTED { Query::Site } else { Query::Visual })
+}
+
+fn browser_spec_of(set: crate::runtime::mcp::Query) -> Value {
+    let mut spec = crate::runtime::mcp::browser_spec_of(set);
     let parameters = spec["inputSchema"].take();
     serde_json::json!({"type":"function", "name":spec["name"], "description":spec["description"], "strict":false, "parameters":parameters})
 }
 
 pub(super) fn has_questions(specs: &RawValue) -> bool {
     has_function(specs, "ask")
+}
+
+pub(super) fn kept_browser(specs: &RawValue) -> Option<Value> {
+    let mut all: Vec<Value> = serde_json::from_str(specs.get()).ok()?;
+    let Value::Array(tools) = all.first_mut()?.get_mut("tools")?.take() else { return None };
+    tools.into_iter().find(|t| t["name"] == "browser" && t["type"] == "function")
+}
+
+pub(super) fn is_site_browser(spec: &Value) -> bool {
+    spec["name"] == "browser" && spec["description"].as_str().is_some_and(|description| description.contains(crate::runtime::mcp::SITE_DESCRIPTION))
 }
 
 fn has_function(specs: &RawValue, name: &str) -> bool {
@@ -951,11 +969,7 @@ fn offer_mcp(own: &mut Own, items: &[Box<RawValue>], stop: &AtomicBool, emit: &m
     for note in &offer.notes {
         emit(AgentEvent::Text(format!("[collab] {note}\n")));
     }
-    let mcp: Vec<Value> = has_function(&own.specs, "browser")
-        .then(browser_spec)
-        .into_iter()
-        .chain(offer.tools.iter().map(|(full, tool)| super::turn::mcp_spec(full, tool)))
-        .collect();
+    let mcp: Vec<Value> = kept_browser(&own.specs).into_iter().chain(offer.tools.iter().map(|(full, tool)| super::turn::mcp_spec(full, tool))).collect();
     let specs = tools_with(
         true,
         super::turn::has_web(&own.specs),
@@ -1028,9 +1042,17 @@ fn turn(
         instructions: &mut own.instructions,
         specs: &mut own.specs,
         fresh: &|web, mcp| {
-            let browser = questions && crate::browser::available();
-            let mcp = browser.then(browser_spec).into_iter().chain(mcp.iter().cloned()).collect::<Vec<_>>();
-            (instructions(&own.name, &own.data, &own.place, &own.dir, &own.root, web, sources), tools_with(true, web, &mcp, questions, true, true, true))
+            // A compaction can offer the local browser to an older session.
+            // Only a new session can gain site access.
+            let fallback;
+            let mcp = if questions && !mcp.iter().any(|tool| tool["name"] == "browser") && crate::browser::available() {
+                let local = browser_spec_of(crate::runtime::mcp::Query::Visual);
+                fallback = std::iter::once(local).chain(mcp.iter().cloned()).collect::<Vec<_>>();
+                fallback.as_slice()
+            } else {
+                mcp
+            };
+            (instructions(&own.name, &own.data, &own.place, &own.dir, &own.root, web, sources), tools_with(true, web, mcp, questions, true, true, true))
         },
         web_ok: &mut own.web_ok,
         no_images: &mut own.no_images,

@@ -378,7 +378,10 @@ impl Member<'_> {
         if self.stop.load(Ordering::Acquire) {
             return Err(String::new());
         }
-        let mcp: Vec<Value> = offer.iter().flat_map(|offer| offer.tools.iter()).map(|(full, tool)| mcp_spec(full, tool)).collect();
+        let mcp: Vec<Value> = super::super::member::kept_browser(self.specs)
+            .into_iter()
+            .chain(offer.iter().flat_map(|offer| offer.tools.iter()).map(|(full, tool)| mcp_spec(full, tool)))
+            .collect();
         let fresh = Some((self.fresh)(web, &mcp)).filter(|(i, t)| i != self.instructions || t.get() != self.specs.get());
         if let Some(user) = next {
             new.push(user.to_owned());

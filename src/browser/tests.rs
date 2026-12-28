@@ -17,16 +17,28 @@ use super::process::{Executable, FLAGS, OWN_REQUESTS, PICKERS};
 use super::proxy::Proxy;
 use super::{Call, Output};
 
-struct Http {
-    at: SocketAddr,
+pub(super) struct Http {
+    pub(super) at: SocketAddr,
     count: Arc<AtomicUsize>,
     stop: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
 }
 
 impl Http {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
+        Self::with_reply(reply)
+    }
+
+    pub(super) fn with_reply(respond: impl Fn(&mut TcpStream) + Send + 'static) -> Self {
         let server = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        Self::serve(server, respond)
+    }
+
+    pub(super) fn at_listener(server: TcpListener) -> Self {
+        Self::serve(server, reply)
+    }
+
+    fn serve(server: TcpListener, respond: impl Fn(&mut TcpStream) + Send + 'static) -> Self {
         let at = server.local_addr().unwrap();
         let (stop, count) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicUsize::new(0)));
         let (closed, seen) = (stop.clone(), count.clone());
@@ -36,13 +48,13 @@ impl Http {
                     break;
                 }
                 seen.fetch_add(1, Ordering::Relaxed);
-                reply(&mut stream);
+                respond(&mut stream);
             }
         });
         Self { at, count, stop, worker: Some(worker) }
     }
 
-    fn connections(&self) -> usize {
+    pub(super) fn connections(&self) -> usize {
         self.count.load(Ordering::Acquire)
     }
 }
@@ -55,19 +67,23 @@ impl Drop for Http {
     }
 }
 
-fn reply(socket: &mut TcpStream) {
+pub(super) fn request_target(socket: &mut TcpStream) -> String {
     socket.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
     socket.set_write_timeout(Some(Duration::from_millis(100))).unwrap();
     let mut request = String::new();
     let mut reader = BufReader::new(&mut *socket);
     if reader.read_line(&mut request).is_err() {
-        return;
+        return String::new();
     }
     let mut header = String::new();
     while reader.read_line(&mut header).is_ok_and(|n| n > 2) {
         header.clear();
     }
-    let url = request.split_ascii_whitespace().nth(1).unwrap_or_default();
+    request.split_ascii_whitespace().nth(1).unwrap_or_default().to_owned()
+}
+
+fn reply(socket: &mut TcpStream) {
+    let url = request_target(socket);
     if let Some(to) = url.strip_prefix("/redirect?to=") {
         let _ = write!(socket, "HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
     } else if url == "/download" {
@@ -76,9 +92,12 @@ fn reply(socket: &mut TcpStream) {
             "HTTP/1.1 200 OK\r\nContent-Disposition: attachment; filename=luna-fixture-download.txt\r\nContent-Length: 3\r\nConnection: close\r\n\r\nabc"
         );
     } else {
-        let body = "<!doctype html><title>Local fixture</title>";
-        let _ = write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        html(socket, "<!doctype html><title>Local fixture</title>");
     }
+}
+
+pub(super) fn html(socket: &mut TcpStream, body: &str) {
+    let _ = write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
 }
 
 fn wait() -> Wait<'static> {
@@ -97,7 +116,7 @@ fn eventually(mut got: impl FnMut() -> bool) -> bool {
 }
 
 fn page(exe: &Executable, root: &Path) -> Page {
-    Page::start(exe, root, root, Box::new(|_| None), wait()).unwrap()
+    Page::start(exe, root, root, std::sync::Arc::new(|_| None), wait()).unwrap()
 }
 
 fn eval(page: &mut Page, js: &str) -> String {
@@ -206,8 +225,16 @@ fn browser_shot_checks_noise_and_stop() {
 
 fn browser_call(pool: &Pool, root: &Path, steps: serde_json::Value) -> Output {
     // This also tests a system where the tool is still closed.
-    let call =
-        Call { member: "fixture", tree: root, scratch: root, input: json!({"steps": steps}), earlier: false, stop: &|| false, check_file: Box::new(|_| None) };
+    let call = Call {
+        member: "fixture",
+        tree: root,
+        scratch: root,
+        input: json!({"steps": steps}),
+        earlier: false,
+        stop: &|| false,
+        check_file: std::sync::Arc::new(|_| None),
+        site: None,
+    };
     let output = pool.run_if(true, call);
     assert!(!output.is_error, "{}", output.text);
     output
@@ -645,7 +672,8 @@ fn interact(pool: &super::Pool, root: &Path, steps: serde_json::Value) -> super:
         input: serde_json::json!({"steps":steps}),
         earlier: false,
         stop: &|| false,
-        check_file: Box::new(|_| None),
+        check_file: Arc::new(|_| None),
+        site: None,
     })
 }
 
@@ -841,7 +869,8 @@ fn browser_interaction_stop_reports_a_click_that_may_have_taken_effect() {
         input: json!({"steps":[{"op":"click","target":id},{"op":"eval","js":"'must not run'"}]}),
         earlier: false,
         stop: &|| effect.connections() != 0,
-        check_file: Box::new(|_| None),
+        check_file: Arc::new(|_| None),
+        site: None,
     });
     assert!(
         output.is_error && output.text.contains("1. click: The step may have taken effect. Collab did not repeat it.") && !output.text.contains("must not run"),
@@ -1007,8 +1036,16 @@ fn browser_start_warm_and_proxy_cost() {
         let input = json!({"steps":[{"op":"open","url":url}]});
         exe.repeat_webrtc_check();
         let start = Instant::now();
-        let result =
-            pool.run(Call { member: "alice", tree: root.path(), scratch: root.path(), input, earlier: false, stop: &|| false, check_file: Box::new(|_| None) });
+        let result = pool.run(Call {
+            member: "alice",
+            tree: root.path(),
+            scratch: root.path(),
+            input,
+            earlier: false,
+            stop: &|| false,
+            check_file: std::sync::Arc::new(|_| None),
+            site: None,
+        });
         let cold = ms(start.elapsed());
         assert!(!result.is_error && result.text.contains("Local fixture"), "{}", result.text);
         let webrtc = ms(pool.webrtc_time("alice"));

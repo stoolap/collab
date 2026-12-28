@@ -1591,7 +1591,7 @@ fn compaction_keeps_current_tools_and_answers_them_without_rejoining() {
     let (job, _) = jobs.start("echo built", dir.path(), Default::default(), Duration::from_secs(5), &AtomicBool::new(false)).unwrap();
     job_ended(&events);
     let questions: Value = serde_json::from_str(include_str!("../../../app/question-example.json")).unwrap();
-    let browser = crate::browser::available().then(browser_spec);
+    let browser = crate::browser::available().then(|| browser_spec_of(crate::runtime::mcp::Query::Visual));
     let mut replies = vec![
         Some(answer("before compaction")),
         Some(answer("summary")),
@@ -2141,6 +2141,69 @@ fn native_compare_shots_sends_the_summary_and_two_images_in_one_output() {
         assert!(image["image_url"].as_str().unwrap().starts_with("data:image/png;base64,"));
     }
     assert_ne!(parts[1]["image_url"], parts[2]["image_url"]);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn native_browser_site_uses_only_the_kept_session_capability() {
+    use super::super::turn::tests::{answer, calls, server_on};
+    use crate::mcp_tools::Approval;
+    use crate::platform::paths::Paths;
+    use crate::runtime::{forward::Card, hub::Hub, server::Local};
+    use serde_json::json;
+
+    if !crate::browser::available() {
+        return;
+    }
+    for sites in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let paths = Paths::new(root.path().to_owned(), root.path().join("sock"));
+        paths.make_data().unwrap();
+        let db = stoolap::Database::open(&paths.dsn).unwrap();
+        crate::store::init_schema(&db).unwrap();
+        let hub = Arc::new(Hub::new(Session::new(db.clone()).unwrap()).unwrap());
+        let store = Session::new(db.clone()).unwrap();
+        use crate::runtime::mcp::Query;
+        let browser = browser_spec_of(if sites { Query::Site } else { Query::Visual });
+        let (_, specs, _) =
+            prompt(&store, "s1", &[], || (BASE.into(), tools_with(true, false, std::slice::from_ref(&browser), true, false, false, false))).unwrap();
+        assert_eq!(kept_browser(&specs), Some(browser));
+        let args = json!({"steps":[{"op":"open","url":"http://site.test/path?secret=value"}]});
+        let (url, got) = server_on(vec![Some(calls("open", "browser", args)), Some(answer("done"))], true);
+        let (tx, _events) = mpsc::channel();
+        let (mut own, mut items) = own_of(&url, Some("openai/gpt-test"), db, Box::new(auth::Token("sk-test".into())), "s1", root.path(), &tx);
+        own.collab = Collab(Some(Local::join(hub.clone(), &paths, "ann").unwrap()));
+        let (cards, rx) = mpsc::channel();
+        let rx = Mutex::new(rx);
+        hub.set_forwarded(cards, false);
+        std::thread::scope(|scope| {
+            let answer = sites.then(|| {
+                scope.spawn(|| {
+                    let (_, card) = rx.lock().unwrap().recv_timeout(Duration::from_secs(5)).unwrap();
+                    let Card::Ask { event, answer, .. } = card else { panic!("Expected the origin card") };
+                    assert!(matches!(*event, AgentEvent::BrowserAsk { origin, .. } if origin == "http://site.test:80"));
+                    answer.send(Approval::Deny).unwrap();
+                })
+            });
+            let (_, answers) = mpsc::channel();
+            let settings = Settings { model: "gpt-test", effort: None, mode: "default", window: None, speed: None };
+            assert!(turn(&mut own, (Some("open a site"), None, None), &[], &settings, &mut items, &answers, &AtomicBool::new(false), &mut |_| {}));
+            if let Some(answer) = answer {
+                answer.join().unwrap();
+            }
+        });
+        assert!(rx.lock().unwrap().try_recv().is_err());
+        let got = got.lock().unwrap();
+        assert_eq!(got[1]["tools"], serde_json::from_str::<Value>(specs.get()).unwrap());
+        let response = got[1]["input"].as_array().unwrap().iter().find(|i| i["type"] == "function_call_output").unwrap();
+        let text = response["output"].as_str().unwrap();
+        if sites {
+            assert!(text.contains("Site approval was denied for http://site.test:80") && !text.contains("secret"), "{text}");
+            assert!(hub.personal_mcp.browser.process("ann").is_none());
+        } else {
+            assert!(text.contains("Blocked: site.test:80"), "{text}");
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]

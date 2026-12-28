@@ -510,6 +510,7 @@ impl Member<'_> {
             store: self.store,
             tools: &mut *self.tools,
             no_images: self.no_images.as_deref(),
+            browser_sites: p.name == "browser" && super::member::kept_browser(specs).as_ref().is_some_and(super::member::is_site_browser),
             mcp: self.mcp.map(|(dir, _)| dir),
             mcp_spec: &spec_of,
             answers: self.answers,

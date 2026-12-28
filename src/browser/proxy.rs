@@ -35,6 +35,14 @@ pub(crate) struct Proxy {
     listener: Option<JoinHandle<()>>,
 }
 
+pub(super) struct Cancel(Arc<State>);
+
+impl Cancel {
+    pub(super) fn stop(&self) {
+        self.0.stop.store(true, Ordering::Release);
+    }
+}
+
 #[derive(Default)]
 struct State {
     stop: AtomicBool,
@@ -61,19 +69,24 @@ impl Proxy {
         Self::start_listener(Some((file_server, files)), State::default())
     }
 
-    #[allow(dead_code)] // The caller that offers site mode lands separately.
     pub(crate) fn start_site() -> io::Result<Self> {
         Self::start_listener(None, State { site: Some(Scope::default()), ..State::default() })
     }
 
-    #[allow(dead_code)] // The caller that offers site mode lands separately.
     pub(crate) fn is_site(&self) -> bool {
         self.state.site.is_some()
     }
 
-    #[allow(dead_code)] // The caller that offers site mode lands separately.
     pub(crate) fn allow_origin(&self, origin: Origin) -> bool {
         self.state.site.as_ref().is_some_and(|scope| scope.allow(origin))
+    }
+
+    pub(super) fn site_allows(&self, origin: &Origin) -> bool {
+        self.state.site.as_ref().is_some_and(|scope| scope.contains(origin))
+    }
+
+    pub(super) fn cancel_handle(&self) -> Cancel {
+        Cancel(self.state.clone())
     }
 
     #[cfg(test)]

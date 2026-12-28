@@ -43,7 +43,7 @@ impl Scope {
         true
     }
 
-    fn contains(&self, origin: &Origin) -> bool {
+    pub(super) fn contains(&self, origin: &Origin) -> bool {
         self.approved.lock().unwrap_or_else(|e| e.into_inner()).contains(origin)
     }
 

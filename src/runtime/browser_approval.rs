@@ -20,18 +20,22 @@ pub(crate) fn saved(hub: &Hub, stop: &dyn Fn() -> bool) -> Result<Vec<String>, S
 /// Advance the generation in the same writer section as the deletion. A
 /// caller that captured an earlier generation cannot reapply a saved grant.
 pub(crate) fn revoke(hub: &Hub, origin: &Origin) -> stoolap::Result<bool> {
-    hub.write(|store| {
+    let close = hub.write(|store| {
         if !store.revoke_browser_origin(&origin.to_string())? {
-            return Ok(false);
+            return Ok::<_, stoolap::Error>(None);
         }
-        hub.personal_mcp.browser.revoke_sites();
+        Ok(Some(hub.personal_mcp.browser.revoke_sites()))
+    })?;
+    if let Some(close) = close {
+        close();
         Ok(true)
-    })
+    } else {
+        Ok(false)
+    }
 }
 
 /// A saved approval does not make a card or an audit row. Callers must
 /// check the captured site generation again when they apply the answer.
-#[allow(dead_code, reason = "The site browser integration calls this after all site gates are ready.")]
 pub(crate) fn approve(hub: &Hub, member: &str, origin: &Origin, stop: &dyn Fn() -> bool) -> Result<Approval, String> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     if !origin.can_request_site() {

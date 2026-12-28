@@ -236,6 +236,7 @@ pub struct Runner<'a> {
     pub tools: &'a mut dyn Tools,
     /// Why view_image refuses in this session, if it does.
     pub no_images: Option<&'a str>,
+    pub browser_sites: bool,
     /// The person's MCP server settings (settings_paths::mcp_directory): none,
     /// no MCP tool is called.
     pub mcp: Option<&'a Path>,
@@ -410,7 +411,7 @@ impl Runner<'_> {
         {
             return (error(why.into()), None);
         }
-        self.tools.browser(&Call { session: self.session, id: &p.id, name: &p.name, args }, self.stop)
+        self.tools.browser(&Call { session: self.session, id: &p.id, name: &p.name, args }, self.stop, self.browser_sites)
     }
 
     /// `pinned`: an MCP call's pin, or why it has none; none for any other.

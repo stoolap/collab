@@ -199,10 +199,10 @@ impl Conn {
             let no_images = if conn.acp {
                 Some("this Antigravity session has no verified image path")
             } else {
-                (conn.query < mcp::Query::Visual).then_some("this browser tool version has no shot step; renew the session")
+                (!conn.query.browser_images()).then_some("this browser tool version has no shot step; renew the session")
             };
             let result = match conn.hub.admit() {
-                Some(_admitted) => conn.browser(input, &call_id, &work.stop, None, no_images),
+                Some(_admitted) => conn.browser(input, &call_id, &work.stop, None, no_images, conn.query.browser_sites()),
                 None => crate::browser::Output::error("Collab is closing."),
             };
             {
@@ -236,6 +236,7 @@ impl Conn {
         stop: &AtomicBool,
         native_session: Option<&str>,
         no_images: Option<&str>,
+        sites: bool,
     ) -> crate::browser::Output {
         use crate::browser::{Call, Output};
         use crate::platform::{paths, scratch};
@@ -286,7 +287,7 @@ impl Conn {
             return Output::error(format!("Collab cannot keep the browser call: {e}. No step ran."));
         }
         let (data, name, cwd, codex) = (self.data.clone(), self.name.clone(), tree.clone(), self.codex);
-        let check_file = Box::new(move |path: &Path| {
+        let check_file = Arc::new(move |path: &Path| {
             let input = serde_json::json!({"file_path":path});
             match crate::rules::verdict(&data, Some(&name), "Read", &input, &cwd, codex, false) {
                 Some(crate::rules::Verdict::Deny(denial)) => Some(denial.reason),
@@ -294,7 +295,18 @@ impl Conn {
                 None => None,
             }
         });
-        let result = self.hub.personal_mcp.browser.run(Call { member: &self.name, tree: &tree, scratch: &scratch, input, earlier, stop: &stopped, check_file });
+        let saved = |stop: &dyn Fn() -> bool| super::super::browser_approval::saved(&self.hub, stop);
+        let approve = |origin: &crate::browser::Origin, stop: &dyn Fn() -> bool| {
+            super::super::browser_approval::approve(&self.hub, &self.name, origin, stop).map(|picked| picked != crate::mcp_tools::Approval::Deny)
+        };
+        let site = sites.then_some(crate::browser::Site {
+            saved: &saved,
+            approve: &approve,
+            #[cfg(test)]
+            proxy: None,
+        });
+        let result =
+            self.hub.personal_mcp.browser.run(Call { member: &self.name, tree: &tree, scratch: &scratch, input, earlier, stop: &stopped, check_file, site });
         if let Err(e) = self.session.call_done(journal, id, &result.record(), result.is_error) {
             return Output::error(format!("Collab cannot keep the browser result: {e}. A step may have taken effect. Collab did not repeat it."));
         }

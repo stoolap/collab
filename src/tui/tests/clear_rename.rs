@@ -10,8 +10,16 @@ fn clear_ends_the_members_browser_and_deletes_its_profile() {
     let root = tempfile::tempdir().unwrap();
     let browser = &app.hub.personal_mcp.browser;
     let input = serde_json::json!({"steps":[{"op":"eval","js":"document.title = 'Fixture'"}]});
-    let result =
-        browser.run(Call { member: "alice", tree: root.path(), scratch: root.path(), input, earlier: false, stop: &|| false, check_file: Box::new(|_| None) });
+    let result = browser.run(Call {
+        member: "alice",
+        tree: root.path(),
+        scratch: root.path(),
+        input,
+        earlier: false,
+        stop: &|| false,
+        check_file: std::sync::Arc::new(|_| None),
+        site: None,
+    });
     assert!(!result.is_error, "{}", result.text);
     let (pid, profile) = browser.process("alice").unwrap();
     assert!(profile.is_dir());

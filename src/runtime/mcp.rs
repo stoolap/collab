@@ -282,6 +282,9 @@ pub fn tools(managed: bool, plan_mode: bool, moves: bool, questions: bool, query
         if query >= Query::Browser {
             tools.push(browser_spec_of(query));
         }
+        if query.browser_sites() {
+            with_site_asks(tools);
+        }
     }
     list.to_string()
 }
@@ -300,13 +303,22 @@ pub enum Query {
     Browser,
     Interact,
     Visual,
+    InteractSite,
+    Site,
 }
 
-/// The browser set for new or renewed conversations that can return images.
-pub(crate) const NEW_BROWSER: Query = Query::Visual;
+pub(crate) const SITE_DESCRIPTION: &str = "Open a loopback URL, a site by approval, or a file in your worktree or scratch.";
+
+pub(crate) fn with_site_asks(tools: &mut [serde_json::Value]) {
+    if let Some(query) = tools.iter_mut().find(|tool| tool["name"] == "query")
+        && let Some(description) = query["description"].as_str()
+    {
+        query["description"] = description.replace("files, commands or provider;", "files, commands, browser or provider;").into();
+    }
+}
 
 impl Query {
-    const NAMED: [(&str, Self); 10] = [
+    const NAMED: [(&str, Self); 12] = [
         ("ask", Self::BeforeAsks),
         ("asks", Self::Asks),
         ("refusals", Self::Refusals),
@@ -317,6 +329,8 @@ impl Query {
         ("browser", Self::Browser),
         ("interact", Self::Interact),
         ("visual", Self::Visual),
+        ("interact-site", Self::InteractSite),
+        ("site", Self::Site),
     ];
 
     /// The set of `name`: `collab mcp`'s flag without its `--`, and the word
@@ -331,16 +345,25 @@ impl Query {
 
     /// The set of a new conversation.
     pub(crate) fn newest() -> Self {
-        if crate::browser::available() { NEW_BROWSER } else { Self::Quick }
+        if !crate::browser::available() {
+            Self::Quick
+        } else if crate::platform::browser::SITE_SUPPORTED {
+            Self::Site
+        } else {
+            Self::Visual
+        }
+    }
+
+    pub(crate) fn browser_images(self) -> bool {
+        matches!(self, Self::Visual | Self::Site)
+    }
+
+    pub(crate) fn browser_sites(self) -> bool {
+        matches!(self, Self::InteractSite | Self::Site)
     }
 }
 
-/// The browser tool of a new or renewed conversation.
-pub(crate) fn browser_spec() -> serde_json::Value {
-    browser_spec_of(NEW_BROWSER)
-}
-
-fn browser_spec_of(set: Query) -> serde_json::Value {
+pub(crate) fn browser_spec_of(set: Query) -> serde_json::Value {
     let mut spec = serde_json::json!({
         "name": "browser",
         "description": "Use a local browser. Run steps in order. Stop on error. Open a loopback URL or a file in your worktree or scratch. Eval JavaScript in the page. Console reads recent messages. Set the viewport or theme.",
@@ -367,7 +390,15 @@ fn browser_spec_of(set: Query) -> serde_json::Value {
         fields["text"] = serde_json::json!({ "type": "string" });
         fields["key"] = serde_json::json!({ "type": "string" });
     }
-    if set >= Query::Visual {
+    if set.browser_sites()
+        && let Some(description) = spec["description"].as_str()
+    {
+        spec["description"] = description
+            .replace("Run local browser steps", "Run browser steps")
+            .replace("Open a loopback URL or a file in your worktree or scratch.", SITE_DESCRIPTION)
+            .into();
+    }
+    if set.browser_images() {
         if let Some(description) = spec["description"].as_str() {
             spec["description"] = format!("{description} Shot returns an image. Use target to crop or full for a reduced view of the page.").into();
         }
@@ -691,6 +722,27 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn site_browser_sets_change_only_the_browser_and_asks_descriptions() {
+        let list = |set| serde_json::from_str::<serde_json::Value>(&tools(true, false, true, true, set)).unwrap();
+        for (old, new) in [(Query::Interact, Query::InteractSite), (Query::Visual, Query::Site)] {
+            let before = list(old);
+            let mut after = list(new);
+            for spec in after["tools"].as_array_mut().unwrap() {
+                let name = spec["name"].as_str().unwrap();
+                let description = spec["description"].as_str().unwrap_or_default();
+                let expected = match name {
+                    "browser" => SITE_DESCRIPTION,
+                    "query" => "commands, browser or provider;",
+                    _ => continue,
+                };
+                assert!(description.contains(expected), "{description}");
+                spec["description"] = before["tools"].as_array().unwrap().iter().find(|old| old["name"] == name).unwrap()["description"].clone();
+            }
+            assert_eq!(before, after);
+        }
+    }
+
+    #[test]
     fn browser_mcp_images_are_one_jpeg_and_keep_the_step_error() {
         let mut out = Vec::new();
         tool_images(&mut out, "7", "Captured; next step refused.", &[ToolImage::Base64("image/jpeg", "/9j/2Q==")], true);
@@ -709,7 +761,7 @@ pub(crate) mod tests {
             assert_eq!((Query::named(name), set.name()), (Some(set), name));
         }
         assert_eq!(Query::named(""), None);
-        assert!([Query::Quick, NEW_BROWSER].contains(&Query::newest()));
+        assert!([Query::Quick, Query::Visual, Query::Site].contains(&Query::newest()));
     }
 
     #[test]

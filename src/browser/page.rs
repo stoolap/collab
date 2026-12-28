@@ -108,7 +108,7 @@ pub(super) struct Page {
 impl Page {
     pub(super) fn start(exe: &Executable, tree: &Path, scratch: &Path, check_file: CheckFile, wait: Wait<'_>) -> Result<Self, String> {
         wait.check().map_err(|e| e.to_string())?;
-        let proxy = Proxy::start(tree, scratch, check_file).map_err(|e| format!("Cannot start the browser proxy: {e}"))?;
+        let proxy = Proxy::start(tree, scratch, Box::new(move |path| check_file(path))).map_err(|e| format!("Cannot start the browser proxy: {e}"))?;
         let process = exe.start(Some(proxy.address()), wait)?;
         Self::attach(process, proxy, wait)?.check_webrtc(exe, wait)
     }

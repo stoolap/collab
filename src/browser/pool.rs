@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fmt::{self, Write};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -25,17 +26,27 @@ use serde_json::Value;
 use super::cdp::{Error, Wait};
 use super::page::{Page, Step};
 use super::process::Executable;
+use super::proxy::{Cancel, Proxy};
 use super::tool::{CUT, OPEN, TEXT_LIMIT};
-use super::{Call, Output};
+use super::{Call, Origin, Output};
 
 const IDLE: Duration = Duration::from_secs(10 * 60);
 const STEP_LIMIT: Duration = Duration::from_secs(15);
 const TOTAL_LIMIT: Duration = Duration::from_secs(60);
+const REVOKED: &str = "A saved site approval was revoked. Open the site again.";
 
-#[derive(Default)]
+#[cfg(test)]
+mod site_tests;
+
 pub(crate) struct Pool {
     slots: Mutex<Slots>,
     site_generation: AtomicU64,
+}
+
+impl Default for Pool {
+    fn default() -> Self {
+        Self { slots: Mutex::default(), site_generation: AtomicU64::new(1) }
+    }
 }
 
 #[derive(Default)]
@@ -47,6 +58,7 @@ struct Slots {
 #[derive(Default)]
 struct Slot {
     retired: AtomicBool,
+    site: Mutex<Option<(u64, Cancel)>>,
     state: Mutex<State>,
     changed: Condvar,
 }
@@ -76,8 +88,21 @@ impl Pool {
         self.site_generation.load(Ordering::Acquire)
     }
 
-    pub(crate) fn revoke_sites(&self) {
-        self.site_generation.fetch_add(1, Ordering::AcqRel);
+    pub(crate) fn revoke_sites(&self) -> impl FnOnce() + use<> {
+        let slots = lock(&self.slots);
+        let before = self.site_generation.fetch_add(1, Ordering::AcqRel);
+        let mut active = Vec::new();
+        for slot in slots.members.values() {
+            if let Some((_, cancel)) = &*lock(&slot.site) {
+                cancel.stop();
+                active.push(slot.clone());
+            }
+        }
+        move || {
+            for slot in active {
+                slot.close_revoked(before);
+            }
+        }
     }
 
     pub(crate) fn run(&self, call: Call<'_>) -> Output {
@@ -98,9 +123,8 @@ impl Pool {
         self.run_with(call, exe)
     }
 
-    fn run_with(&self, call: Call<'_>, exe: &Executable) -> Output {
-        let Call { member, tree, scratch, input, earlier, stop, check_file } = call;
-        let input: Input = match serde_json::from_value(input) {
+    fn run_with(&self, mut call: Call<'_>, exe: &Executable) -> Output {
+        let input: Input = match serde_json::from_value(call.input.take()) {
             Ok(input) => input,
             Err(e) => return Output::error(format!("Invalid browser input: {e}")),
         };
@@ -112,9 +136,11 @@ impl Pool {
             if slots.closed {
                 return Output::error("Collab is closing.");
             }
-            slots.members.entry(member.into()).or_default().clone()
+            slots.members.entry(call.member.into()).or_default().clone()
         };
-        let stopped = || stop() || slot.retired.load(Ordering::Acquire);
+        let epoch = Cell::new(0);
+        let revoked = || epoch.get() != 0 && epoch.get() != self.site_generation();
+        let stopped = || (call.stop)() || slot.retired.load(Ordering::Acquire) || revoked();
         let until = Instant::now() + TOTAL_LIMIT;
         let start = Wait { until: until.min(Instant::now() + STEP_LIMIT), stopped: &stopped };
         let mut state = loop {
@@ -127,42 +153,18 @@ impl Pool {
                 Err(TryLockError::WouldBlock) => thread::park_timeout(Duration::from_millis(10)),
             }
         };
-        let numbers_lost = !state.opened && earlier;
-        let mut text = Text::default();
-        if state.page.is_none() {
-            let mut page = match Page::start(exe, tree, scratch, check_file, start) {
-                Ok(page) => page,
-                Err(why) => return Output::error(why),
-            };
-            page.set_next_element_number(state.next_element_number);
-            if !state.reaping {
-                if let Some(finished) = state.reaper.take() {
-                    let _ = finished.join();
-                }
-                let watched = slot.clone();
-                match thread::Builder::new().name("browser-idle".into()).spawn(move || watched.reap()) {
-                    Ok(reaper) => state.reaper = Some(reaper),
-                    Err(error) => return Output::error(format!("Cannot watch the browser's idle time: {error}")),
-                }
-                state.reaping = true;
-            }
-            if state.opened || earlier {
-                let _ = writeln!(text, "The browser reopened. Its previous pages are gone.");
-            }
-            state.opened = true;
-            state.page = Some(page);
+        let live_epoch = slot.site_epoch();
+        if live_epoch != 0 && live_epoch != self.site_generation() {
+            slot.clear_page(&mut state);
+        } else {
+            epoch.set(live_epoch);
         }
-        let (output, broken) = if let Some(page) = state.page.as_mut() {
-            let result = steps(page, input.steps, until, &stopped, text, numbers_lost);
-            state.next_element_number = page.next_element_number();
-            result
-        } else {
-            return Output::error("Chromium did not start.");
-        };
-        if broken {
-            state.page = None;
-            state.idle = None;
-        } else {
+        if epoch.get() != 0 && call.site.is_none() {
+            return Output::error("This browser tool version cannot use the site browser. Renew the session. No step ran.");
+        }
+        let run = Run { pool: self, slot: &slot, state: &mut state, call: &call, exe, epoch: &epoch };
+        let output = run.steps(input.steps, Wait { until, stopped: &stopped }, &revoked);
+        if state.page.is_some() {
             state.idle = Some(Instant::now() + IDLE);
         }
         slot.changed.notify_one();
@@ -222,11 +224,39 @@ impl Drop for Pool {
 }
 
 impl Slot {
+    fn site_epoch(&self) -> u64 {
+        lock(&self.site).as_ref().map_or(0, |(epoch, _)| *epoch)
+    }
+
+    fn clear_page(&self, state: &mut State) {
+        state.page = None;
+        *lock(&self.site) = None;
+        state.idle = None;
+    }
+
+    fn close_revoked(&self, before: u64) {
+        while (1..=before).contains(&self.site_epoch()) {
+            let mut state = match self.state.try_lock() {
+                Ok(state) => state,
+                Err(TryLockError::Poisoned(e)) => e.into_inner(),
+                Err(TryLockError::WouldBlock) => {
+                    thread::park_timeout(Duration::from_millis(10));
+                    continue;
+                }
+            };
+            if (1..=before).contains(&self.site_epoch()) {
+                self.clear_page(&mut state);
+                self.changed.notify_one();
+            }
+            break;
+        }
+    }
+
     fn end(&self) {
         self.retired.store(true, Ordering::Release);
         let reaper = {
             let mut state = lock(&self.state);
-            state.page = None;
+            self.clear_page(&mut state);
             self.changed.notify_one();
             state.reaper.take()
         };
@@ -240,8 +270,7 @@ impl Slot {
         while let Some(until) = state.idle.filter(|_| state.page.is_some() && !self.retired.load(Ordering::Acquire)) {
             let left = until.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                state.page = None;
-                state.idle = None;
+                self.clear_page(&mut state);
                 break;
             }
             state = self.changed.wait_timeout(state, left).unwrap_or_else(PoisonError::into_inner).0;
@@ -250,78 +279,291 @@ impl Slot {
     }
 }
 
-fn steps(page: &mut Page, steps: Vec<Value>, until: Instant, stopped: &dyn Fn() -> bool, mut text: Text, numbers_lost: bool) -> (Output, bool) {
-    let call_wait = Wait { until, stopped };
-    // Handle events already in the pipe, but don't attribute them to this call.
-    if let Err(error) = page.drain_guard_events(call_wait, false) {
-        return (Output::error(format!("{error} No step ran.")), true);
-    }
-    page.take_guard_notices();
-    let mut notices = Text::default();
-    let mut image = None;
-    let mut failed = false;
-    let mut broken = false;
-    let mut wait_for_guards = false;
-    for (i, input) in steps.into_iter().enumerate() {
-        let wait = Wait { until: until.min(Instant::now() + STEP_LIMIT), stopped };
-        if let Err(error) = wait.check() {
-            let _ = writeln!(notices, "{}. {error}", i + 1);
-            failed = true;
-            break;
+struct Run<'a> {
+    pool: &'a Pool,
+    slot: &'a Arc<Slot>,
+    state: &'a mut State,
+    call: &'a Call<'a>,
+    exe: &'a Executable,
+    epoch: &'a Cell<u64>,
+}
+
+impl Run<'_> {
+    fn open_origin(&self, step: &mut Step) -> Result<Option<Origin>, String> {
+        if self.call.site.is_none() {
+            return Ok(None);
         }
-        let step = match serde_json::from_value::<Step>(input) {
-            Ok(step) => step,
-            Err(e) => {
-                let _ = writeln!(notices, "{}. Invalid step: {e}", i + 1);
+        let url = match step {
+            Step::Open { url: Some(url), file: None } => url,
+            Step::Open { url: None, file: Some(_) } => return Ok(None),
+            Step::Open { .. } => return Err("Give one `url` or one `file`.".into()),
+            _ => return Ok(None),
+        };
+        let origin = Origin::parse(url)?;
+        if let Some((scheme, _)) = url.split_once("://") {
+            let len = scheme.len();
+            url[..len].make_ascii_lowercase();
+        }
+        if origin.is_loopback() {
+            return Ok(None);
+        }
+        if !origin.can_request_site() {
+            return Err("Only a public site origin can be approved.".into());
+        }
+        if !crate::platform::browser::SITE_SUPPORTED {
+            return Err("Site browsers are closed on this system. Local pages work.".into());
+        }
+        Ok(Some(origin))
+    }
+
+    fn start(&mut self, page: Page) -> Result<(), String> {
+        let mut page = page;
+        page.set_next_element_number(self.state.next_element_number);
+        if !self.state.reaping {
+            if let Some(finished) = self.state.reaper.take() {
+                let _ = finished.join();
+            }
+            let watched = self.slot.clone();
+            let reaper = thread::Builder::new()
+                .name("browser-idle".into())
+                .spawn(move || watched.reap())
+                .map_err(|error| format!("Cannot watch the browser's idle time: {error}"))?;
+            self.state.reaper = Some(reaper);
+            self.state.reaping = true;
+        }
+        self.state.opened = true;
+        self.state.page = Some(page);
+        Ok(())
+    }
+
+    fn prepare_site(&mut self, origin: Origin, wait: Wait<'_>) -> Result<(Origin, Vec<String>), String> {
+        let site = self.call.site.as_ref().ok_or("This browser tool version cannot open sites.")?;
+        if self.epoch.get() == 0 {
+            self.epoch.set(self.pool.site_generation());
+        }
+        let stopped = || (wait.stopped)() || Instant::now() >= wait.until;
+        let prepared = (|| {
+            let saved = (site.saved)(&stopped)?;
+            let already = self.state.page.as_ref().is_some_and(|page| page.proxy.site_allows(&origin));
+            if !already && !saved.contains(&origin.to_string()) && !(site.approve)(&origin, &stopped)? {
+                return Err(format!("Site approval was denied for {origin}."));
+            }
+            Ok((origin, saved))
+        })();
+        if !(wait.stopped)() && Instant::now() >= wait.until {
+            return Err("The browser call reached its time limit before the site opened.".into());
+        }
+        prepared
+    }
+
+    fn start_site(&mut self, wait: Wait<'_>) -> Result<(), String> {
+        #[cfg(test)]
+        let fixture = self.call.site.as_ref().and_then(|site| site.proxy);
+        #[cfg(test)]
+        let proxy = if let Some(fixture) = fixture { fixture() } else { Proxy::start_site() };
+        #[cfg(not(test))]
+        let proxy = Proxy::start_site();
+        let proxy = proxy.map_err(|error| format!("Cannot start the site proxy: {error}"))?;
+        {
+            let _slots = lock(&self.pool.slots);
+            if self.epoch.get() != self.pool.site_generation() {
+                return Err(REVOKED.into());
+            }
+            wait.check().map_err(|e| e.to_string())?;
+            *lock(&self.slot.site) = Some((self.epoch.get(), proxy.cancel_handle()));
+        }
+        let result = Page::start_site(
+            self.exe,
+            proxy,
+            wait,
+            #[cfg(test)]
+            fixture.is_some(),
+        )
+        .and_then(|page| self.start(page));
+        if result.is_err() {
+            self.slot.clear_page(self.state);
+        }
+        result
+    }
+
+    fn grant(&self, origin: Origin, saved: Vec<String>, wait: Wait<'_>) -> Result<(), String> {
+        let proxy = &self.state.page.as_ref().ok_or("The site browser did not start.")?.proxy;
+        let saved = saved.into_iter().filter_map(|key| Origin::parse(&key).ok());
+        let _slots = lock(&self.pool.slots);
+        if self.epoch.get() != self.pool.site_generation() {
+            return Err(REVOKED.into());
+        }
+        wait.check().map_err(|e| e.to_string())?;
+        if !proxy.allow_origin(origin) {
+            return Err("The site proxy could not apply the approval.".into());
+        }
+        for origin in saved {
+            proxy.allow_origin(origin);
+        }
+        Ok(())
+    }
+
+    fn steps(mut self, steps: Vec<Value>, call_wait: Wait<'_>, revoked: &dyn Fn() -> bool) -> Output {
+        let mut text = Text::default();
+        let mut notices = Text::default();
+        let mut boundary = Text::default();
+        let mut image = None;
+        let mut failed = false;
+        let mut broken = false;
+        let mut wait_for_guards = false;
+        let mut site_blocks = BTreeMap::new();
+        let mut numbers_lost = self.state.page.is_none() && (self.call.earlier || self.state.opened);
+        if let Some(page) = self.state.page.as_mut() {
+            // Handle events already in the pipe without attributing them to this call.
+            if let Err(error) = page.drain_guard_events(call_wait, false) {
+                self.slot.clear_page(self.state);
+                return Output::error(format!("{error} No step ran."));
+            }
+            page.take_guard_notices();
+        }
+        for (i, input) in steps.into_iter().enumerate() {
+            if let Err(error) = call_wait.check() {
+                let _ = writeln!(notices, "{}. {error}", i + 1);
                 failed = true;
                 break;
             }
-        };
-        let name = step.name();
-        if numbers_lost && step.has_numbered_target() {
-            let _ = writeln!(notices, "{}. {name}: The old element numbers are gone. Read the page again.", i + 1);
-            failed = true;
-            break;
-        }
-        wait_for_guards |= name == "eval";
-        match page.step(step, wait) {
-            Ok((result, captured)) => {
-                if captured.is_some() {
-                    image = captured;
-                    text.shot = Some((text.text.len(), format!("{}. {name}: {result}", i + 1)));
-                } else {
-                    let _ = writeln!(text, "{}. {name}: {result}", i + 1);
+            let mut step = match serde_json::from_value::<Step>(input) {
+                Ok(step) => step,
+                Err(e) => {
+                    let _ = writeln!(notices, "{}. Invalid step: {e}", i + 1);
+                    failed = true;
+                    break;
                 }
+            };
+            let name = step.name();
+            let prepared = self.open_origin(&mut step).and_then(|origin| origin.map(|origin| self.prepare_site(origin, call_wait)).transpose());
+            let approved = match prepared {
+                Ok(approved) => approved,
+                Err(error) => {
+                    let _ = writeln!(notices, "{}. {name}: {error}", i + 1);
+                    failed = true;
+                    break;
+                }
+            };
+            let wait = Wait { until: call_wait.until.min(Instant::now() + STEP_LIMIT), ..call_wait };
+            if matches!(step, Step::Open { .. })
+                && let Some(page) = self.state.page.as_mut().filter(|page| page.proxy.is_site() != approved.is_some())
+            {
+                let drained = page.drain_guard_events(wait, wait_for_guards);
+                collect_notices(page, &mut boundary, &mut site_blocks);
+                self.slot.clear_page(self.state);
+                if approved.is_none() && !revoked() {
+                    self.epoch.set(0);
+                }
+                if let Err(error) = drained {
+                    let _ = writeln!(notices, "Could not finish checking for browser side effects: {error} Collab did not repeat any step.");
+                    failed = true;
+                    break;
+                }
+                let switched = if approved.is_some() { "Closed the local browser for a site open.\n" } else { "Closed the site browser for a local open.\n" };
+                if text.first.is_none() {
+                    text.first = Some(switched);
+                } else {
+                    let _ = text.write_str(switched);
+                }
+                numbers_lost = true;
+                wait_for_guards = false;
             }
-            Err(error) => {
-                let _ = write!(notices, "{}. {name}: ", i + 1);
-                if let Error::Transport { sent, .. } = error {
-                    broken = true;
-                    if sent && !matches!(name, "console" | "read" | "shot") {
-                        let _ = writeln!(notices, "The step may have taken effect. Collab did not repeat it.");
+            let ready = if self.state.page.is_some() {
+                Ok(())
+            } else if approved.is_some() {
+                self.start_site(wait)
+            } else {
+                Page::start(self.exe, self.call.tree, self.call.scratch, self.call.check_file.clone(), wait).and_then(|page| self.start(page))
+            };
+            if let Err(error) = ready.and_then(|_| approved.map_or(Ok(()), |(origin, saved)| self.grant(origin, saved, wait))) {
+                let _ = writeln!(notices, "{}. {name}: {error}", i + 1);
+                failed = true;
+                break;
+            }
+            if numbers_lost && text.first.is_none() && i == 0 {
+                let _ = writeln!(text, "The browser reopened. Its previous pages are gone.");
+            }
+            if numbers_lost && step.has_numbered_target() {
+                let _ = writeln!(notices, "{}. {name}: The old element numbers are gone. Read the page again.", i + 1);
+                failed = true;
+                break;
+            }
+            wait_for_guards |= name == "eval";
+            let Some(page) = self.state.page.as_mut() else { return Output::error("Chromium did not start.") };
+            let result = page.step(step, wait);
+            self.state.next_element_number = page.next_element_number();
+            match result {
+                Ok((result, captured)) => {
+                    if captured.is_some() {
+                        image = captured;
+                        text.shot = Some((text.text.len(), format!("{}. {name}: {result}", i + 1)));
+                    } else {
+                        let _ = writeln!(text, "{}. {name}: {result}", i + 1);
                     }
                 }
-                let _ = writeln!(notices, "{error}");
-                failed = true;
-                break;
+                Err(error) => {
+                    let _ = write!(notices, "{}. {name}: ", i + 1);
+                    if let Error::Transport { sent, .. } = error {
+                        broken = true;
+                        if sent && !matches!(name, "console" | "read" | "shot") {
+                            let _ = writeln!(notices, "The step may have taken effect. Collab did not repeat it.");
+                        }
+                    }
+                    let _ = writeln!(notices, "{error}");
+                    failed = true;
+                    break;
+                }
             }
         }
+        if revoked() {
+            if !notices.text.contains(REVOKED) {
+                let _ = writeln!(notices, "{REVOKED}");
+            }
+            failed = true;
+            broken |= self.slot.site_epoch() != 0;
+        }
+        if let Some(page) = self.state.page.as_mut() {
+            if !broken
+                && !revoked()
+                && let Err(error) = page.drain_guard_events(call_wait, wait_for_guards)
+            {
+                let _ = writeln!(notices, "Could not finish checking for browser side effects: {error} Collab did not repeat any step.");
+                failed = true;
+                broken = true;
+            }
+            collect_notices(page, &mut boundary, &mut site_blocks);
+        }
+        if broken || ((call_wait.stopped)() && self.slot.site_epoch() != 0) {
+            self.slot.clear_page(self.state);
+        }
+        let _ = notices.write_str(&boundary.text);
+        notices.cut |= boundary.cut;
+        if !site_blocks.is_empty() {
+            let _ = writeln!(notices, "To ask for an origin, open it.");
+            for (target, n) in site_blocks {
+                let _ = writeln!(notices, "Blocked: {target}, {n} requests.");
+            }
+        }
+        Output { text: text.finish(notices), is_error: failed, image }
     }
-    if !broken && let Err(error) = page.drain_guard_events(call_wait, wait_for_guards) {
-        let _ = writeln!(notices, "Could not finish checking for browser side effects: {error} Collab did not repeat any step.");
-        failed = true;
-        broken = true;
-    }
+}
+
+fn collect_notices(page: &mut Page, notices: &mut Text, site_blocks: &mut BTreeMap<String, usize>) {
     for notice in page.take_guard_notices() {
         let _ = writeln!(notices, "{notice}");
     }
     for (target, n) in page.proxy.take_blocked() {
-        let _ = writeln!(notices, "Blocked: {target}, {n} requests.");
+        if page.proxy.is_site() {
+            let count = site_blocks.entry(target).or_default();
+            *count = count.saturating_add(n);
+        } else {
+            let _ = writeln!(notices, "Blocked: {target}, {n} requests.");
+        }
     }
     for (path, why) in page.proxy.take_file_refusals() {
         let _ = writeln!(notices, "File rule: {}: {why}", path.display());
     }
-    (Output { text: text.finish(notices), is_error: failed, image }, broken)
 }
 
 #[derive(Default)]
@@ -329,6 +571,7 @@ struct Text {
     text: String,
     cut: bool,
     shot: Option<(usize, String)>,
+    first: Option<&'static str>,
 }
 
 impl fmt::Write for Text {
@@ -348,10 +591,12 @@ impl Text {
         notices.text.truncate(notices.text.trim_end().len());
         let separator = usize::from((!self.text.is_empty() || self.shot.is_some()) && !notices.text.is_empty());
         let shot_len = self.shot.as_ref().map_or(0, |(_, line)| line.len() + usize::from(!self.text.is_empty()));
-        let cut = self.cut || notices.cut || self.text.len() + shot_len + separator + notices.text.len() > TEXT_LIMIT;
+        let first = self.first.unwrap_or_default();
+        let limit = TEXT_LIMIT - first.len();
+        let cut = self.cut || notices.cut || self.text.len() + shot_len + separator + notices.text.len() > limit;
         if cut {
             // Keep the image description and notices even when an earlier step fills the result.
-            let limit = TEXT_LIMIT - CUT.len() - shot_len;
+            let limit = limit - CUT.len() - shot_len;
             let notice_limit = if self.shot.is_some() { limit - separator } else { limit };
             notices.text.truncate(notices.text.floor_char_boundary(notice_limit));
             let left = limit.saturating_sub(notices.text.len() + separator);
@@ -376,6 +621,7 @@ impl Text {
         if cut {
             self.text.push_str(CUT);
         }
+        self.text.insert_str(0, first);
         self.text
     }
 }
@@ -389,7 +635,7 @@ mod tests {
     use std::path::Path;
 
     fn fixture<'a>(member: &'a str, root: &'a Path, input: Value) -> Call<'a> {
-        Call { member, tree: root, scratch: root, input, earlier: false, stop: &|| false, check_file: Box::new(|_| None) }
+        Call { member, tree: root, scratch: root, input, earlier: false, stop: &|| false, check_file: Arc::new(|_| None), site: None }
     }
 
     fn pid(pool: &Pool, member: &str) -> u32 {
@@ -529,10 +775,10 @@ mod tests {
     fn browser_text_keeps_shot_order_and_reserves_room_when_notices_fill_the_result() {
         let before = "1. read: Before\n";
         let shot = || Some((before.len(), "2. shot: Viewport".into()));
-        let text = Text { text: format!("{before}3. read: After\n"), shot: shot(), cut: false };
+        let text = Text { text: format!("{before}3. read: After\n"), shot: shot(), ..Text::default() };
         assert_eq!(text.finish(Text::default()), "1. read: Before\n2. shot: Viewport\n3. read: After");
 
-        let text = Text { text: before.into(), shot: shot(), cut: false };
+        let text = Text { text: before.into(), shot: shot(), ..Text::default() };
         let mut notices = Text::default();
         let _ = writeln!(notices, "3. click: The step may have taken effect. Collab did not repeat it.");
         let _ = writeln!(notices, "Blocked: {}", "🙂".repeat(3500));

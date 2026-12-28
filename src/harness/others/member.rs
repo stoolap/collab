@@ -146,7 +146,7 @@ fn tools(questions: bool, job_status: bool, browser: bool) -> io::Result<Box<Raw
     let own = own.iter().map(|t| (&t["name"], &t["description"], &t["parameters"]));
     let mut collab = prompt::collab_tools(true, questions, job_status, job_status);
     if browser {
-        collab.push(crate::runtime::mcp::browser_spec());
+        collab.push(crate::runtime::mcp::browser_spec_of(crate::runtime::mcp::Query::Visual));
     }
     let list: Vec<Value> = own
         .chain(collab.iter().map(|t| (&t["name"], &t["description"], &t["inputSchema"])))
@@ -806,6 +806,7 @@ impl Turn<'_> {
             store: &own.store,
             tools: &mut own.collab,
             no_images: Some(NO_IMAGES),
+            browser_sites: false,
             mcp: None,
             mcp_spec: &|_: &str| None,
             answers: self.answers,

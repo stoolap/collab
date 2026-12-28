@@ -18,7 +18,7 @@ fn browser_site_start_proves_the_sandbox_or_refuses() {
     let root = tempfile::tempdir().unwrap();
     // A successful local launch must not let a later site start reuse the
     // local no-sandbox fallback.
-    let local = Page::start(exe, root.path(), root.path(), Box::new(|_| None), wait()).unwrap();
+    let local = Page::start(exe, root.path(), root.path(), std::sync::Arc::new(|_| None), wait()).unwrap();
     drop(local);
     if let Err(why) = Page::start_site(exe, Proxy::start_site().unwrap(), wait(), false) {
         assert_eq!(why, SITE_SANDBOX);

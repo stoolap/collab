@@ -7,7 +7,6 @@ use crate::platform::browser;
 const PROBE: &str = "https://collab-browser-check.invalid/pickers";
 
 impl Page {
-    #[allow(dead_code, reason = "The site tool does not call this path until the origin and approval gates are ready.")]
     pub(in crate::browser) fn start_site(exe: &Executable, proxy: Proxy, wait: Wait<'_>, #[cfg(test)] allow_without_sandbox: bool) -> Result<Self, String> {
         if !proxy.is_site() {
             return Err("A site browser needs a site proxy. Sites stay closed.".into());
@@ -40,13 +39,14 @@ impl Page {
         }
         if require_sandbox {
             let processes = self.call_in(false, "SystemInfo.getProcessInfo", json!({}), wait).map_err(|_| SITE_SANDBOX)?;
-            let renderers: Vec<u32> = processes["processInfo"]
+            let renderers = processes["processInfo"]
                 .as_array()
-                .into_iter()
-                .flatten()
+                .ok_or(SITE_SANDBOX)?
+                .iter()
                 .filter(|p| p["type"] == "renderer")
-                .filter_map(|p| u32::try_from(p["id"].as_u64()?).ok())
-                .collect();
+                .map(|p| u32::try_from(p["id"].as_u64()?).ok())
+                .collect::<Option<Vec<_>>>()
+                .ok_or(SITE_SANDBOX)?;
             if !browser::sandboxed_renderers(self.process.pid, &renderers) {
                 return Err(SITE_SANDBOX.into());
             }

@@ -14,10 +14,22 @@
 
 use std::borrow::Cow;
 use std::path::Path;
+use std::sync::Arc;
 
 use serde_json::Value;
 
-pub(crate) type CheckFile = Box<dyn Fn(&Path) -> Option<String> + Send + Sync>;
+use super::Origin;
+
+pub(crate) type CheckFile = Arc<dyn Fn(&Path) -> Option<String> + Send + Sync>;
+pub(super) type SavedSites<'a> = dyn Fn(&dyn Fn() -> bool) -> Result<Vec<String>, String> + 'a;
+type ApproveSite<'a> = dyn Fn(&Origin, &dyn Fn() -> bool) -> Result<bool, String> + 'a;
+
+pub(crate) struct Site<'a> {
+    pub(crate) saved: &'a SavedSites<'a>,
+    pub(crate) approve: &'a ApproveSite<'a>,
+    #[cfg(test)]
+    pub(crate) proxy: Option<&'a dyn Fn() -> std::io::Result<super::proxy::Proxy>>,
+}
 
 pub(crate) struct Call<'a> {
     pub(crate) member: &'a str,
@@ -27,6 +39,7 @@ pub(crate) struct Call<'a> {
     pub(crate) earlier: bool,
     pub(crate) stop: &'a dyn Fn() -> bool,
     pub(crate) check_file: CheckFile,
+    pub(crate) site: Option<Site<'a>>,
 }
 
 pub(crate) struct Output {

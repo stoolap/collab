@@ -16,7 +16,6 @@ enum Host {
     Name(String),
 }
 
-#[allow(dead_code)] // The caller that offers site mode lands separately.
 impl Origin {
     pub(crate) fn parse(url: &str) -> Result<Self, &'static str> {
         if url.bytes().any(|b| b.is_ascii_control() || matches!(b, b' ' | b'\\')) {

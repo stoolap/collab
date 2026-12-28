@@ -170,7 +170,7 @@ fn browser_dispatches_on_the_new_claude_and_acp_tool_lists_only() {
     let temp = tempfile::tempdir().unwrap();
     let paths = Paths::new(temp.path().to_owned(), temp.path().join("sock"));
     let (hub, server) = start(&paths).unwrap();
-    for member in ["bob", "bea"] {
+    for member in ["bob", "bea", "bo"] {
         hub.write(|s| s.save_session(member, "fixture-session", None)).unwrap();
     }
     let claude = json!({"claudecode/toolUseId":"toolu_fixture"});
@@ -179,8 +179,10 @@ fn browser_dispatches_on_the_new_claude_and_acp_tool_lists_only() {
         ("ann", "managed browser", &claude, true, true),
         ("amy", "managed interact", &claude, true, true),
         ("ava", "managed visual", &claude, true, true),
+        ("sia", "managed site", &claude, true, true),
         ("bob", "acp browser", &acp, true, true),
         ("bea", "acp interact", &acp, true, true),
+        ("bo", "acp interact-site", &acp, true, true),
         ("old", "managed quick", &claude, false, false),
         ("aside", "btw browser", &claude, true, false),
         ("apart", "btw interact", &claude, true, false),
@@ -203,10 +205,12 @@ fn browser_dispatches_on_the_new_claude_and_acp_tool_lists_only() {
         let tools = list["result"]["tools"].as_array().unwrap();
         let browser = tools.iter().find(|tool| tool["name"] == "browser");
         assert_eq!(browser.is_some(), offered, "{mode}");
-        let visual = mode.ends_with(" visual");
+        let visual = mode.ends_with(" visual") || mode.ends_with(" site");
+        let sites = mode.ends_with(" site") || mode.ends_with(" interact-site");
         let properties = browser.map(|tool| &tool["inputSchema"]["properties"]["steps"]["items"]["properties"]);
-        assert_eq!(properties.is_some_and(|p| p["target"].is_object()), mode.ends_with(" interact") || visual, "{mode}");
+        assert_eq!(properties.is_some_and(|p| p["target"].is_object()), mode.ends_with(" interact") || visual || sites, "{mode}");
         assert_eq!(properties.is_some_and(|p| p["full"].is_object()), visual, "{mode}");
+        assert_eq!(browser.is_some_and(|spec| spec["description"].as_str().unwrap().contains("site by approval")), sites, "{mode}");
         if allowed {
             let mut steps = vec![json!({"op":"eval","js":"document.title = 'Must not run'"}), json!({"op":"shot"})];
             let reason = if visual {
@@ -228,6 +232,66 @@ fn browser_dispatches_on_the_new_claude_and_acp_tool_lists_only() {
         assert_eq!(answered, allowed, "{mode}: {response}");
         assert_eq!(hub.personal_mcp.browser.process(member).is_some(), allowed, "{mode}: {response}");
     }
+    server.close().unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn browser_site_managed_plan_asks_only_for_an_explicit_open_and_replays_denial() {
+    use crate::mcp_tools::Approval;
+    use crate::runtime::{forward::Card, member::AgentEvent};
+    use serde_json::{Value, json};
+    if !crate::browser::available() || !crate::platform::browser::SITE_SUPPORTED {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let paths = Paths::new(temp.path().to_owned(), temp.path().join("sock"));
+    let (hub, server) = start(&paths).unwrap();
+    let (cards, rx) = std::sync::mpsc::channel();
+    hub.set_forwarded(cards, false);
+    let plan = crate::platform::paths::planning_file(&paths.data, "ann");
+    std::fs::create_dir_all(plan.parent().unwrap()).unwrap();
+    std::fs::write(plan, "").unwrap();
+    let socket = ipc::connect(&paths.sock).unwrap();
+    ipc::read_timeout(&socket, Some(Duration::from_secs(6))).unwrap();
+    let mut tx = ipc::clone(&socket).unwrap();
+    writeln!(tx, "collab-hello ann managed site").unwrap();
+    let mut reader = BufReader::new(socket);
+    let mut send = |id, key, steps| {
+        writeln!(
+            tx,
+            "{}",
+            json!({
+                "jsonrpc":"2.0", "id":id, "method":"tools/call", "params":{
+                    "name":"browser", "arguments":{"steps":steps}, "_meta":{"claudecode/toolUseId":key}
+                }
+            })
+        )
+        .unwrap()
+    };
+    let mut result = || {
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        let reply: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(reply["result"]["isError"], true, "{reply}");
+        reply["result"]["content"][0]["text"].as_str().unwrap().to_owned()
+    };
+    let site = json!({"op":"open","url":"http://SITE.test/private?value=secret"});
+    send(1, "guarded", json!([site,{"op":"eval","js":"fetch('/')"}]));
+    let guarded = result();
+    assert!(guarded.starts_with("Plan mode does not allow browser eval"), "{guarded}");
+    assert!(rx.try_recv().is_err());
+    send(2, "denial", json!([site,{"op":"read"}]));
+    let (_, card) = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    let Card::Ask { event, answer, .. } = card else { panic!("Expected one site approval") };
+    assert!(matches!(*event, AgentEvent::BrowserAsk { origin, .. } if origin == "http://site.test:80"));
+    answer.send(Approval::Deny).unwrap();
+    let denied = result();
+    assert!(denied.contains("denied for http://site.test:80") && !denied.contains("secret"), "{denied}");
+    send(3, "denial", json!([site,{"op":"read"}]));
+    assert_eq!(result(), denied);
+    assert!(rx.try_recv().is_err());
+    assert!(hub.personal_mcp.browser.process("ann").is_none());
     server.close().unwrap();
 }
 
