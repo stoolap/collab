@@ -201,7 +201,11 @@ mod sent {
         let (to, own) = (trial.to(), trial.paths.root.display().to_string());
         let post = |to: &str, body: &str| json!({"kind":"finding","body":body,"to":to});
         assert_eq!(trial.refused(json!({"kind":"finding","body":"Hi.","to":to,"reply_to":1})), NO_REPLY_TO);
-        assert_eq!(trial.refused(post("../Green Fern", "Hi.")), RELATIVE);
+        assert_eq!(trial.refused(json!({"kind":"finding","body":"Hi.","to":"","reply_to":1})), NO_REPLY_TO);
+        for path in ["", " ", "../Green Fern"] {
+            assert_eq!(trial.refused(post(path, "Hi.")), RELATIVE);
+        }
+        assert!(Trial::posts(&trial.hub, "finding").is_empty());
         assert_eq!(trial.refused(post(&own, "Hi.")), SAME_GROUP);
         assert_eq!(trial.refused(post(&to, &"x".repeat(TEXT_MAX + 1))), TOO_LONG);
         for hidden in ["a\u{1b}[8mb", "a\u{202e}b", "a\rb", "a\u{200b}b"] {

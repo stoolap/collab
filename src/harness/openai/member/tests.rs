@@ -2354,6 +2354,97 @@ fn native_question_runs_through_openai_in_plan_and_auto() {
     }
 }
 
+/// collab ends when the text of an allowed post to another project went and
+/// its result is not kept. The next start sends nothing and asks nothing: the
+/// model reads that the result is unknown. A kept result comes back as it is.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn a_restart_does_not_repeat_a_post_to_another_project() {
+    use super::super::turn::tests::{answer, calls, output, server};
+    use crate::mcp_tools::Approval;
+    use crate::platform::{ipc, paths::Paths};
+    use crate::runtime::{forward::Card, hub::Hub, server::Local};
+    use serde_json::json;
+    use std::io::{BufRead, BufReader, Read, Write};
+
+    let temp = tempfile::tempdir().unwrap();
+    // SAFETY: nextest gives each test a process, and no thread runs yet.
+    unsafe { std::env::set_var("COLLAB_HOME", temp.path().join("h")) };
+    let group = |name: &str| {
+        let root = temp.path().join(name);
+        std::fs::create_dir(&root).unwrap();
+        let paths = Paths::for_dir(&root).unwrap();
+        paths.make_data().unwrap();
+        let db = stoolap::Database::open(&paths.dsn).unwrap();
+        crate::store::init_schema(&db).unwrap();
+        (paths, db)
+    };
+    let ((here, db), (there, _db)) = (group("Paper Kite"), group("Green Fern"));
+    let listener = ipc::bind(&there.sock).unwrap();
+    // The other group takes the text. What the store holds then is what a
+    // restart finds.
+    let (seen, at_end) = (Session::new(db.clone()).unwrap(), stoolap::Database::open_in_memory().unwrap());
+    crate::store::init_schema(&at_end).unwrap();
+    let found = Session::new(at_end.clone()).unwrap();
+    let other = std::thread::spawn(move || {
+        loop {
+            let mut stream = ipc::next(&listener).unwrap();
+            let mut reader = BufReader::new(ipc::clone(&stream).unwrap());
+            let mut head = String::new();
+            // a look whether the group runs says nothing
+            if reader.read_line(&mut head).is_ok_and(|n| n > 0) {
+                stream.write_all(b"ok\n").unwrap();
+                let mut body = [0; 3];
+                reader.read_exact(&mut body).unwrap();
+                assert_eq!(&body, b"Hi.");
+                let mut items = Vec::new();
+                seen.items_of("s1", &mut items).unwrap();
+                found.items_add("s1", &items).unwrap();
+                assert!(matches!(seen.call_of("s1", "c1").unwrap(), Some(store::Call::Started(_))));
+                found.call_started("s1", "c1", "post").unwrap();
+                return listener;
+            }
+        }
+    });
+
+    let hub = Arc::new(Hub::new(Session::new(db.clone()).unwrap()).unwrap());
+    let (tx, cards) = mpsc::channel();
+    hub.set_forwarded(tx, false);
+    let person = std::thread::spawn(move || {
+        let Ok((_, Card::Ask { answer, .. })) = cards.recv_timeout(Duration::from_secs(10)) else { panic!("no card") };
+        answer.send(Approval::Once).unwrap();
+        cards
+    });
+    let go = |db: &stoolap::Database, text: &str, answers: Vec<Option<String>>| {
+        let (url, got) = server(answers);
+        let (tx, _events) = mpsc::channel();
+        let (mut own, _) = own_of(&url, Some("openai/gpt-test"), db.clone(), Box::new(auth::Token("sk-test".into())), "s1", temp.path(), &tx);
+        own.collab = Collab(Some(Local::join(hub.clone(), &here, "ann").unwrap()));
+        let (_, mut items, _) = resume(&own.store, temp.path(), Some("s1"), || "s1".into()).unwrap();
+        let (_, answers) = mpsc::channel();
+        let set = Settings { model: "gpt-test", effort: None, mode: "auto", window: None, speed: None };
+        assert!(turn(&mut own, (Some(text), None, None), &[], &set, &mut items, &answers, &AtomicBool::new(false), &mut |_| {}));
+        got.lock().unwrap().last().unwrap().clone()
+    };
+    let post = json!({"kind": "finding", "body": "Hi.", "to": there.root.display().to_string()});
+    let kept = go(&db, "Tell them.", vec![Some(calls("c1", "post", post)), Some(answer("ok"))]);
+    let (listener, cards) = (other.join().unwrap(), person.join().unwrap());
+    listener.set_nonblocking(true).unwrap();
+    while listener.accept().is_ok() {}
+
+    let lost = go(&at_end, "Go on.", vec![Some(answer("ok"))]);
+    let told = output(&lost, "c1");
+    assert!(told.contains("its result is unknown") && told.ends_with("Do not repeat a post that had `to`: tell the person."), "{told}");
+    let again = go(&db, "Go on.", vec![Some(answer("ok"))]);
+    let told = output(&again, "c1");
+    assert!(told.starts_with("The message was sent, but the other group did not confirm it.") && told == output(&kept, "c1"), "{told}");
+    for request in [&lost, &again] {
+        let outputs = request["input"].as_array().unwrap().iter().filter(|i| i["type"] == "function_call_output" && i["call_id"] == "c1");
+        assert_eq!(outputs.count(), 1);
+    }
+    assert!(listener.accept().is_err() && cards.try_recv().is_err(), "sent or asked again");
+}
+
 #[test]
 fn a_rewind_forks_the_conversation_at_a_reply_and_keeps_the_old_one() {
     let db = stoolap::Database::open_in_memory().unwrap();

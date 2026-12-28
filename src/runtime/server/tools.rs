@@ -142,7 +142,7 @@ impl Conn {
         if call.name == "compare_shots" && self.query >= mcp::Query::CompareShots {
             return self.tool_async(id_str, call.arguments, Slow::Shots, b);
         }
-        if call.name == "post" && args::<PostArgs>(call.arguments).is_ok_and(|a| a.outside().is_some()) {
+        if call.name == "post" && args::<PostArgs>(call.arguments).is_ok_and(|a| a.to.is_some()) {
             return self.tool_async(id_str, call.arguments, Slow::Outside, b);
         }
         if call.name == "browser" && self.query >= mcp::Query::Browser {
@@ -603,7 +603,7 @@ impl Conn {
                 if a.body.trim().is_empty() {
                     return Err("body is empty".into());
                 }
-                if let Some(to) = a.outside() {
+                if let Some(to) = &a.to {
                     if a.reply_to.is_some() {
                         return Err(outside::NO_REPLY_TO.into());
                     }
@@ -1390,15 +1390,10 @@ struct PostArgs<'a> {
     #[serde(borrow)]
     body: Cow<'a, str>,
     reply_to: Option<i64>,
+    /// The folder of another project, for a message to its group. An empty
+    /// one is refused: the message must not go to this group.
     #[serde(borrow)]
     to: Option<Cow<'a, str>>,
-}
-
-impl PostArgs<'_> {
-    /// The folder of another project, for a message to its group.
-    fn outside(&self) -> Option<&str> {
-        self.to.as_deref().filter(|to| !to.is_empty())
-    }
 }
 
 #[derive(Deserialize)]

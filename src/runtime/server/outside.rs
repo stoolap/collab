@@ -16,7 +16,7 @@ pub(super) const TOO_LONG: &str = "The message is longer than 16 KiB. The person
 pub(super) const HIDDEN: &str = "The message has control characters that the approval card cannot show. Nothing was sent. Remove them, then post again.";
 pub(super) const SECRET: &str =
     "The message has a secret, such as a token or a key. The approval card does not show secrets. Nothing was sent. Remove it, then post again.";
-pub(super) const RELATIVE: &str = "Give to as the absolute path of a folder on this machine. Nothing was sent.";
+pub(super) const RELATIVE: &str = "Give to as the absolute path of a folder on this machine. For your own group, omit to. Nothing was sent.";
 pub(super) const SAME_GROUP: &str = "That folder belongs to your own group. Nothing was sent. Post again without to.";
 pub(super) const STOPPED: &str = "The person stopped the post. Nothing was sent.";
 pub(super) const DENIED: &str = "The person denied this message. Nothing was sent. Do not send it again unless the person asks for it.";

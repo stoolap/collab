@@ -271,7 +271,7 @@ pub fn unknown(name: &str) -> String {
         return "The read position may have moved. Use query to check recent messages.".into();
     }
     let check = match name {
-        "post" => "Query your last messages before you post again.",
+        "post" => "Query your last messages before you post again. Do not repeat a post that had `to`: tell the person.",
         "task_accept" => "Query the task's acceptance criteria before you call it again.",
         "task" | "claim" | "done" | "drop" | "review" | "ready" => "Read the board before you call it again.",
         "shell" | "apply_patch" => "Check the files and state.",
