@@ -3,6 +3,8 @@
 use std::io::{self, Read, Write};
 use std::os::fd::{AsFd, AsRawFd};
 use std::process::{Command, ExitStatus, Stdio};
+#[cfg(target_os = "linux")]
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Instant;
 
@@ -46,13 +48,26 @@ pub fn supervise(command: &mut Command, owner: &mut (impl Read + AsFd)) -> io::R
     let mut child = super::spawn_group(command)?;
     command.stdin(Stdio::null()).stdout(Stdio::null());
     let pid = child.id();
-    let waiter = thread::Builder::new().spawn(move || {
-        let result = wait_for_exit(pid);
-        let _ = notify.write_all(&[0]);
-        result
+    #[cfg(target_os = "linux")]
+    let reaping = Arc::new(Mutex::new(()));
+    let waiter = thread::Builder::new().spawn({
+        #[cfg(target_os = "linux")]
+        let reaping = reaping.clone();
+        move || {
+            #[cfg(target_os = "linux")]
+            let result = wait_for_exit(pid, &reaping);
+            #[cfg(not(target_os = "linux"))]
+            let result = wait_for_exit(pid);
+            let _ = notify.write_all(&[0]);
+            result
+        }
     });
 
     let event = if waiter.is_ok() { wait_for_owner_or_exit(owner, &done) } else { Ok(true) };
+    // A reaped PID can become another process. Reap nothing between reading
+    // the list of descendants and signalling them.
+    #[cfg(target_os = "linux")]
+    let hold = reaping.lock().unwrap_or_else(PoisonError::into_inner);
     if !matches!(event, Ok(false)) {
         // SAFETY: the waiter does not reap the leader, so the PID is still
         // ours. Stop it before scanning children outside its process group.
@@ -60,6 +75,9 @@ pub fn supervise(command: &mut Command, owner: &mut (impl Read + AsFd)) -> io::R
         kill_descendants(Some(pid));
     }
     let _ = super::kill_group(pid);
+    // The waiter needs the lock to get past adopted processes to the worker.
+    #[cfg(target_os = "linux")]
+    drop(hold);
     let waited = waiter.and_then(|worker| worker.join().map_err(|_| io::Error::other("Could not wait for the project worker"))?);
     let outcome = child.wait();
     super::ended(pid);
@@ -92,24 +110,56 @@ pub fn watch_supervisor(pid: u32) -> io::Result<()> {
     Ok(())
 }
 
+/// Wait until the worker ends and leave it for the caller to reap. Reap each
+/// adopted process that ends before it, with `reaping` held.
+#[cfg(target_os = "linux")]
+fn wait_for_exit(pid: u32, reaping: &Mutex<()>) -> io::Result<()> {
+    let mut left = 0;
+    loop {
+        let info = wait_for_child(libc::P_ALL, 0)?;
+        // SAFETY: waitid filled info for a child that ended.
+        let ended = unsafe { info.si_pid() };
+        if ended == pid as libc::pid_t {
+            return Ok(());
+        }
+        let _reaping = reaping.lock().unwrap_or_else(PoisonError::into_inner);
+        // SAFETY: this reaps only the adopted child that waitid named.
+        if unsafe { libc::waitpid(ended, std::ptr::null_mut(), libc::WNOHANG) } == ended {
+            left = 0;
+            continue;
+        }
+        // Do not spin on a child that waitid names again and waitpid cannot reap.
+        if left == ended {
+            return Err(io::Error::other("Could not reap an ended project process"));
+        }
+        left = ended;
+    }
+}
+
+/// Wait until the worker ends and leave it for the caller to reap.
+#[cfg(not(target_os = "linux"))]
 fn wait_for_exit(pid: u32) -> io::Result<()> {
+    loop {
+        let _info = wait_for_child(libc::P_PID, pid as libc::id_t)?;
+        // macOS can report CLD_STOPPED even with WEXITED. WNOWAIT
+        // can return that same event until the worker changes state.
+        #[cfg(target_os = "macos")]
+        if !matches!(_info.si_code, libc::CLD_EXITED | libc::CLD_KILLED | libc::CLD_DUMPED) {
+            thread::sleep(std::time::Duration::from_millis(25));
+            continue;
+        }
+        return Ok(());
+    }
+}
+
+/// Wait for a child to end. It stays in place, so its PID is still ours.
+fn wait_for_child(kind: libc::idtype_t, id: libc::id_t) -> io::Result<libc::siginfo_t> {
     let mut info = std::mem::MaybeUninit::<libc::siginfo_t>::uninit();
     loop {
-        // SAFETY: info points to writable storage. Leave the owned PID in
-        // place until the supervisor finishes signalling its group.
-        if unsafe { libc::waitid(libc::P_PID, pid as libc::id_t, info.as_mut_ptr(), libc::WEXITED | libc::WNOWAIT) } == 0 {
-            #[cfg(target_os = "macos")]
-            {
-                // macOS can report CLD_STOPPED even with WEXITED. WNOWAIT
-                // can return that same event until the worker changes state.
-                // SAFETY: a successful blocking waitid initialized info.
-                let code = unsafe { info.assume_init_ref() }.si_code;
-                if !matches!(code, libc::CLD_EXITED | libc::CLD_KILLED | libc::CLD_DUMPED) {
-                    thread::sleep(std::time::Duration::from_millis(25));
-                    continue;
-                }
-            }
-            return Ok(());
+        // SAFETY: info points to writable storage.
+        if unsafe { libc::waitid(kind, id, info.as_mut_ptr(), libc::WEXITED | libc::WNOWAIT) } == 0 {
+            // SAFETY: a successful blocking waitid initialized info.
+            return Ok(unsafe { info.assume_init() });
         }
         let error = io::Error::last_os_error();
         if error.kind() != io::ErrorKind::Interrupted {

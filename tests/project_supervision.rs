@@ -92,6 +92,9 @@ fn worker_entry() {
         member.pre_exec(|| if libc::setsid() < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) });
     }
     let mut member = member.spawn().unwrap();
+    if let Ok(script) = fs::read_to_string(root.join("orphans")) {
+        assert!(Command::new("sh").args(["-c", &script]).current_dir(&root).status().unwrap().success());
+    }
     fs::write(root.join("ready"), format!("{} {}\n", std::process::id(), member.id())).unwrap();
     while !root.join("quit").exists() {
         if root.join("abort").exists() {
@@ -153,6 +156,67 @@ fn abort_reaps_only_its_project() {
     drop(owner_b);
     assert_eq!(status(&mut guardian_b).code(), Some(128 + libc::SIGKILL));
     gone(b.path(), pids_b);
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn an_orphan_that_ends_is_reaped_while_its_project_runs() {
+    // The state and the parent of a process, from `/proc`.
+    fn stat(pid: i32) -> Option<(String, u32)> {
+        let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        let mut fields = stat.rsplit_once(") ")?.1.split(' ');
+        Some((fields.next()?.into(), fields.next()?.parse().ok()?))
+    }
+
+    for force in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("orphans"), "while [ ! -e end-orphan ]; do sleep .01; done & echo $! > orphan").unwrap();
+        let (mut guardian, mut owner) = start(root.path());
+        let pids = ready(root.path());
+        let orphan: i32 = fs::read_to_string(root.path().join("orphan")).unwrap().trim().parse().unwrap();
+        wait(|| stat(orphan).filter(|(_, parent)| *parent == guardian.id()));
+        fs::write(root.path().join("end-orphan"), "").unwrap();
+        let end = Instant::now() + Duration::from_secs(5);
+        while let Some(left) = stat(orphan) {
+            assert!(Instant::now() < end, "the orphan is still there: {left:?}");
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(guardian.try_wait().unwrap().is_none() && !pids.into_iter().any(process_gone), "the project ended with the orphan");
+
+        // The end of the worker is still seen after that of the orphan.
+        if force {
+            signal(pids[0], libc::SIGSTOP);
+            owner.write_all(&[ARM_FORCE]).unwrap();
+            assert_eq!(status(&mut guardian).code(), Some(128 + libc::SIGKILL));
+        } else {
+            fs::write(root.path().join("quit"), "").unwrap();
+            assert!(status(&mut guardian).success());
+        }
+        gone(root.path(), pids);
+    }
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_project_ends_in_time_while_orphans_end_one_after_another() {
+    for (end, code) in [("quit", 0), ("abort", 128 + libc::SIGABRT), ("owner", 128 + libc::SIGKILL)] {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("orphans"), "while :; do sh -c 'true &'; echo >> ended; done &").unwrap();
+        let (mut guardian, owner) = start(root.path());
+        let pids = ready(root.path());
+        wait(|| fs::metadata(root.path().join("ended")).ok().filter(|ended| ended.len() >= 20));
+        let began = Instant::now();
+        let _owner = if end == "owner" {
+            drop(owner);
+            None
+        } else {
+            fs::write(root.path().join(end), "").unwrap();
+            Some(owner)
+        };
+        assert_eq!(status(&mut guardian).code(), Some(code), "{end}");
+        assert!(began.elapsed() < Duration::from_secs(5), "{end}: {:?}", began.elapsed());
+        gone(root.path(), pids);
+    }
 }
 
 #[test]
