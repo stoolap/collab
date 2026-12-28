@@ -100,10 +100,14 @@ pub(super) fn html(socket: &mut TcpStream, body: &str) {
     let _ = write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
 }
 
-/// As long as a member's browser gets to start. A busy CI machine can need more
-/// than 8 seconds. A test that a step does not wait sets its own short limit.
 pub(super) fn wait() -> Wait<'static> {
-    Wait { until: Instant::now() + START_LIMIT, stopped: &|| false }
+    Wait { until: Instant::now() + Duration::from_secs(8), stopped: &|| false }
+}
+
+/// A start gets as long as the browser tool gives it: a busy CI machine can
+/// need more than a step may.
+pub(super) fn start_wait() -> Wait<'static> {
+    Wait { until: Instant::now() + START_LIMIT, ..wait() }
 }
 
 fn eventually(mut got: impl FnMut() -> bool) -> bool {
@@ -118,7 +122,7 @@ fn eventually(mut got: impl FnMut() -> bool) -> bool {
 }
 
 fn page(exe: &Executable, root: &Path) -> Page {
-    Page::start(exe, root, root, std::sync::Arc::new(|_| None), wait()).unwrap()
+    Page::start(exe, root, root, std::sync::Arc::new(|_| None), start_wait()).unwrap()
 }
 
 fn eval(page: &mut Page, js: &str) -> String {
@@ -290,8 +294,8 @@ fn browser_start_check_sees_pickers_that_chromium_did_not_turn_off() {
 
     let proxy = Proxy::start(root.path(), root.path(), Box::new(|_| None)).unwrap();
     let flags = FLAGS.iter().copied().filter(|flag| *flag != PICKERS);
-    let process = exe.start_with(Some(proxy.address()), wait(), flags).unwrap();
-    match Page::attach(process, proxy, wait()) {
+    let process = exe.start_with(Some(proxy.address()), start_wait(), flags).unwrap();
+    match Page::attach(process, proxy, start_wait()) {
         // This Chromium can cancel the pickers itself.
         Ok(mut page) => assert!(!page.lacks_pickers(wait()).unwrap()),
         Err(why) => assert_eq!(why, "Chromium does not support canceling browser file choosers. No page opened."),
@@ -459,8 +463,8 @@ fn browser_webrtc_sends_no_udp_with_the_policy_on() {
         let mut page = if control {
             let proxy = Proxy::start(root.path(), root.path(), Box::new(|_| None)).unwrap();
             let flags = FLAGS.iter().copied().filter(|flag| !flag.starts_with("--force-webrtc-ip-handling-policy="));
-            let process = exe.start_with(Some(proxy.address()), wait(), flags).unwrap();
-            Page::attach(process, proxy, wait()).unwrap()
+            let process = exe.start_with(Some(proxy.address()), start_wait(), flags).unwrap();
+            Page::attach(process, proxy, start_wait()).unwrap()
         } else {
             let page = page(exe, root.path());
             let args = command_line(&page);
@@ -505,10 +509,10 @@ fn browser_refuses_to_start_without_the_webrtc_policy_in_both_modes() {
     let refused = Some("Chromium did not block direct WebRTC UDP. No page opened.");
     let root = tempfile::tempdir().unwrap();
     // Each start has its own executable, because one keeps its first answer.
-    let local = Page::start(&exe.without(WEBRTC), root.path(), root.path(), Arc::new(|_| None), wait());
+    let local = Page::start(&exe.without(WEBRTC), root.path(), root.path(), Arc::new(|_| None), start_wait());
     assert_eq!(local.err().as_deref(), refused, "local mode");
     if crate::platform::browser::SITE_SUPPORTED {
-        let site = Page::start_site(&exe.without(WEBRTC), Proxy::start_site().unwrap(), wait(), true);
+        let site = Page::start_site(&exe.without(WEBRTC), Proxy::start_site().unwrap(), start_wait(), true);
         assert_eq!(site.err().as_deref(), refused, "site mode");
     }
 }
@@ -524,18 +528,18 @@ fn browser_refuses_to_start_if_chromium_does_not_use_its_proxy() {
     let observer = Http::new();
     let map = format!("--host-resolver-rules=MAP collab-browser-check.invalid {}, MAP * ^NOTFOUND", observer.at);
     let flags = FLAGS.iter().copied().filter(|flag| !flag.starts_with("--host-resolver-rules=")).chain([map.as_str()]);
-    let mut control = exe.start_with(None, wait(), flags).unwrap();
+    let mut control = exe.start_with(None, start_wait(), flags).unwrap();
     control.cdp.call(None, "Target.createTarget", json!({"url":"http://collab-browser-check.invalid/"}), wait(), |_| {}).unwrap();
     assert!(eventually(|| observer.connections() > 0), "Chromium did not resolve the mapped control name");
     drop(control);
 
     let proxy = Proxy::start(root.path(), root.path(), Box::new(|_| None)).unwrap();
-    let process = exe.start(None, wait()).unwrap();
+    let process = exe.start(None, start_wait()).unwrap();
     let pid = process.pid;
     let cmd = processes::command_line(pid);
     assert!(cmd.contains(" --host-resolver-rules=MAP * ^NOTFOUND, EXCLUDE 127.0.0.1 "), "{cmd:?}");
     let profile = process.profile().to_owned();
-    let result = Page::attach(process, proxy, wait());
+    let result = Page::attach(process, proxy, start_wait());
     let Err(ref why) = result else { panic!("Chromium started without the required proxy") };
     assert!(why.contains("did not use the local proxy") && why.contains("ERR_NAME_NOT_RESOLVED"), "{why}");
     assert!(!processes::running(pid));
@@ -554,15 +558,15 @@ fn browser_quic_control_sends_udp_but_local_mode_does_not() {
     let force = format!("--origin-to-force-quic-on={}", observer.at);
     if udp_control() {
         let flags = FLAGS.iter().copied().filter(|flag| *flag != "--disable-quic").chain(["--enable-quic", force.as_str()]);
-        let mut control = exe.start_with(None, wait(), flags).unwrap();
+        let mut control = exe.start_with(None, start_wait(), flags).unwrap();
         control.cdp.call(None, "Target.createTarget", json!({"url":format!("https://{}/", observer.at)}), wait(), |_| {}).unwrap();
         assert!(eventually(|| udp.recv_from(&mut packet).is_ok()), "Chromium did not send a QUIC packet to the control listener");
     }
     while udp.recv_from(&mut packet).is_ok() {}
 
     let proxy = Proxy::start(root.path(), root.path(), Box::new(|_| None)).unwrap();
-    let process = exe.start_with(Some(proxy.address()), wait(), FLAGS.iter().copied().chain([force.as_str()])).unwrap();
-    let mut page = Page::attach(process, proxy, wait()).unwrap();
+    let process = exe.start_with(Some(proxy.address()), start_wait(), FLAGS.iter().copied().chain([force.as_str()])).unwrap();
+    let mut page = Page::attach(process, proxy, start_wait()).unwrap();
     assert!(command_line(&page).contains(" --disable-quic "));
     page.step(Step::Open { url: Some(format!("http://{}/", observer.at)), file: None }, wait()).unwrap();
     let js = format!("fetch('https://{}/').then(r => r.text(), e => e.name)", observer.at);
@@ -635,12 +639,12 @@ fn browser_makes_no_request_of_its_own() {
         let control = control_ended.is_none();
         let proxy = Proxy::start(root.path(), root.path(), Box::new(|_| None)).unwrap();
         let flags = FLAGS.iter().copied().filter(|flag| !control || ![OWN_REQUESTS, CHECK_IN].contains(flag));
-        let process = exe.start_with(Some(proxy.address()), wait(), flags).unwrap();
+        let process = exe.start_with(Some(proxy.address()), start_wait(), flags).unwrap();
         let major: u32 = process.product.split(['/', '.']).nth(1).unwrap().parse().unwrap();
         // The page takes what was blocked before it checks the proxy.
         thread::sleep(Duration::from_millis(500));
         let mut blocked = proxy.take_blocked();
-        let mut page = Page::attach(process, proxy, wait()).unwrap();
+        let mut page = Page::attach(process, proxy, start_wait()).unwrap();
         if !control {
             assert_own_requests_off(&page);
         }

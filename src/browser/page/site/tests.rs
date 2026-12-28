@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use super::*;
 use crate::browser::Origin;
-use crate::browser::tests::wait;
+use crate::browser::tests::{start_wait, wait};
 
 #[test]
 fn browser_site_start_proves_the_sandbox_or_refuses() {
@@ -15,9 +15,9 @@ fn browser_site_start_proves_the_sandbox_or_refuses() {
     let root = tempfile::tempdir().unwrap();
     // A successful local launch must not let a later site start reuse the
     // local no-sandbox fallback.
-    let local = Page::start(exe, root.path(), root.path(), std::sync::Arc::new(|_| None), wait()).unwrap();
+    let local = Page::start(exe, root.path(), root.path(), std::sync::Arc::new(|_| None), start_wait()).unwrap();
     drop(local);
-    if let Err(why) = Page::start_site(exe, Proxy::start_site().unwrap(), wait(), false) {
+    if let Err(why) = Page::start_site(exe, Proxy::start_site().unwrap(), start_wait(), false) {
         // A Linux system can refuse Chromium its namespaces. macOS always has the sandbox.
         assert!(why == exe.sandbox_refused() && std::env::consts::OS == "linux", "{why}");
         println!("{why}");
@@ -30,7 +30,7 @@ fn browser_site_proof_fails_for_a_browser_without_a_sandbox() {
         return;
     }
     let Some(exe) = Executable::installed() else { return };
-    let mut page = Page::start_site(exe, Proxy::start_site().unwrap(), wait(), true).unwrap();
+    let mut page = Page::start_site(exe, Proxy::start_site().unwrap(), start_wait(), true).unwrap();
     page.open_site_probe(wait()).unwrap();
     assert_eq!(page.prove_sandbox(wait()).unwrap_err(), SITE_SANDBOX);
 }
@@ -42,7 +42,7 @@ fn browser_site_start_check_has_a_random_name_and_the_proxy_refuses_it() {
     }
     let Some(exe) = Executable::installed() else { return };
     let names = [(); 2].map(|()| {
-        let mut page = Page::start_site(exe, Proxy::start_site().unwrap(), wait(), true).unwrap();
+        let mut page = Page::start_site(exe, Proxy::start_site().unwrap(), start_wait(), true).unwrap();
         let origin = format!("{}:443", page.site_check);
         // Full Chromium connects to the origin by itself after the check, the
         // Headless Shell does not. So the page asks, and waits for the refusal.
@@ -105,7 +105,7 @@ fn browser_site_denies_permissions_and_http_auth() {
     )
     .unwrap();
     assert!(proxy.allow_origin(Origin::parse("http://site.test").unwrap()));
-    let mut page = Page::start_site(exe, proxy, wait(), true).unwrap();
+    let mut page = Page::start_site(exe, proxy, start_wait(), true).unwrap();
     crate::browser::tests::assert_own_requests_off(&page);
     listener.set_nonblocking(true).unwrap();
     let fixture = std::thread::spawn(move || {
