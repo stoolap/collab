@@ -2120,6 +2120,50 @@ mod tests {
     }
 
     #[test]
+    fn the_default_claude_search_setting_keeps_the_previous_launch() {
+        use sha2::{Digest, Sha256};
+
+        // This is the default invocation, not a person's COLLAB_TOOLS override.
+        if std::env::var_os("COLLAB_TOOLS").is_some() {
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let paths = crate::platform::paths::Paths::new(root.path().to_owned(), root.path().join("sock"));
+        let l = Launch {
+            name: "kite",
+            dir: root.path(),
+            paths: &paths,
+            model: Some("opus"),
+            effort: None,
+            speed: None,
+            session: None,
+            origin: None,
+            rewind_at: None,
+            place: "place",
+            mode: "default",
+            edits: false,
+            group: None,
+            hub: None,
+        };
+        let (cmd, prompt, ..) = member(&l).unwrap();
+        let exe = crate::platform::run::get().cli().unwrap();
+        let normalize = |mut text: String| {
+            for (path, token) in [(exe, "<exe>"), (&paths.data, "<data>"), (&paths.root, "<root>")] {
+                let path = path.to_string_lossy();
+                let escaped = json!(path).to_string();
+                text = text.replace(&escaped[1..escaped.len() - 1], token).replace(path.as_ref(), token);
+            }
+            text
+        };
+        let args: Vec<_> = cmd.get_args().map(|v| normalize(v.to_string_lossy().into_owned())).collect();
+        let argv = format!("{:x}", Sha256::digest(serde_json::to_vec(&args).unwrap()));
+        let prompt = format!("{:x}", Sha256::digest(normalize(prompt).as_bytes()));
+        // Captured with this fixture on c01499755, before the search trial.
+        assert_eq!(argv, "ffda905b7476901cc707e434eb23c49be446afb9f9cec4497d5e554738ed5456", "{args:#?}");
+        assert_eq!(prompt, "5df137f96ba6905f372a4fdf0e3ec69ea7d0648e04274c3e7eafc7a1d0313e6a");
+    }
+
+    #[test]
     fn new_and_resumed_claude_sessions_keep_their_question_tools() {
         let root = tempfile::tempdir().unwrap();
         let paths = crate::platform::paths::Paths::new(root.path().to_owned(), root.path().join("sock"));

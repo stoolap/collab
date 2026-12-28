@@ -82,6 +82,8 @@ OpenAI member, at its next compaction.
 
 ## Try the Claude Code search agent
 
+{% include release-note.html after="0.9.2" %}
+
 In `env/<name>`, add `COLLAB_CLAUDE_SEARCH=1` for one Claude Code member
 that does not run Haiku. Then run `/clear @name` to start a new conversation.
 The search agent runs Haiku and can only read and search the member's
