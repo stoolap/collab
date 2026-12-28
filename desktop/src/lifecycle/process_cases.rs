@@ -335,10 +335,17 @@ fn isolate_project_actions(app: &tauri::AppHandle, projects: &[Paths; 2], first:
     let b_worker = worker_pid(two);
     until(|| matches!(Notifications::waiting_keys(second).as_slice(), [(WaitKind::Permission, _)]));
     let pending = Notifications::waiting_keys(second);
-    submit(second, "$ printf '%s\\n' \"$$\" > call-running; while [ ! -e release-call ]; do sleep .05; done; touch call-ended");
-    let call = || fs::read_to_string(b.root.join("call-running")).ok()?.trim().parse::<u32>().ok();
+    // The call also leaves a process without a parent: the supervisor adopts it.
+    submit(
+        second,
+        "$ (sleep 300 >/dev/null 2>&1 & echo $! > orphan); printf '%s\\n' \"$$\" > call-running; while [ ! -e release-call ]; do sleep .05; done; touch call-ended",
+    );
+    let pid = |file: &str| fs::read_to_string(b.root.join(file)).ok()?.trim().parse::<u32>().ok();
+    let call = || pid("call-running");
     until(|| call().is_some());
     let call_pid = call().unwrap();
+    let orphan = pid("orphan").unwrap();
+    until(|| children(two).contains(&orphan));
     let isolated = |step: &str| {
         assert!(two.is_running(), "{step}: B stopped");
         assert_eq!(worker_pid(two), b_worker, "{step}: B changed workers");
@@ -436,9 +443,15 @@ fn local_commands(window: &Webview) {
     );
 }
 
+/// The supervisor starts the worker first. Later children are orphans that it adopted.
 fn worker_pid(lifecycle: &Lifecycle) -> u32 {
+    children(lifecycle)[0]
+}
+
+fn children(lifecycle: &Lifecycle) -> Vec<u32> {
     let supervisor = lifecycle.lock().worker.as_ref().unwrap().pid;
-    fs::read_to_string(format!("/proc/{supervisor}/task/{supervisor}/children")).unwrap().trim().parse().unwrap()
+    let pids = fs::read_to_string(format!("/proc/{supervisor}/task/{supervisor}/children")).unwrap();
+    pids.split_whitespace().map(|pid| pid.parse().unwrap()).collect()
 }
 
 fn end_child_page(transport: &transport::Transport) -> u64 {
