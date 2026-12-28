@@ -144,6 +144,8 @@ fn browser_site_denies_permissions_and_http_auth() {
 }
 
 fn respond(stream: &mut TcpStream) -> bool {
+    // On macOS an accepted socket is non-blocking when its listener is.
+    stream.set_nonblocking(false).unwrap();
     stream.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
     stream.set_write_timeout(Some(Duration::from_millis(200))).unwrap();
     let mut reader = BufReader::new(&mut *stream);
