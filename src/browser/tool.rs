@@ -18,7 +18,6 @@ use serde_json::Value;
 
 pub(crate) type CheckFile = Box<dyn Fn(&Path) -> Option<String> + Send + Sync>;
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))] // The stub does not open a page or a file.
 pub(crate) struct Call<'a> {
     pub(crate) member: &'a str,
     pub(crate) tree: &'a Path,
@@ -49,26 +48,5 @@ pub(super) const TEXT_LIMIT: usize = 12_000;
 pub(super) const CUT: &str = "\n[Output cut.]";
 
 pub(crate) fn available() -> bool {
-    #[cfg(target_os = "linux")]
-    return super::process::Executable::installed().is_some();
-    #[cfg(not(target_os = "linux"))]
-    false
+    super::process::Executable::installed().is_some()
 }
-
-#[cfg(not(target_os = "linux"))]
-#[derive(Default)]
-pub(crate) struct Pool;
-
-#[cfg(not(target_os = "linux"))]
-impl Pool {
-    pub(crate) fn run(&self, _: Call<'_>) -> Output {
-        Output::error("The browser tool is not available on this system.")
-    }
-
-    pub(crate) fn end_member(&self, _: &str) {}
-
-    pub(crate) fn close(&self) {}
-}
-
-#[cfg(target_os = "linux")]
-pub(crate) use super::pool::Pool;

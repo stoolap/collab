@@ -2,11 +2,13 @@
 # Check a commit on a Mac or Windows machine over SSH: cargo fmt, clippy and
 # nextest in one temporary directory there, each stage with a time limit.
 #
-#   tests/remote-check.sh mac|win SHA [--desktop] [--limit SECONDS] [--only FILTER]
+#   tests/remote-check.sh mac|win SHA [--desktop] [--limit SECONDS] [--only FILTER] [--browser PATH]
 #   tests/remote-check.sh --summarize DIR
 #
 # --desktop runs desktop/check.sh there instead, as the one stage "desktop".
 # --only runs nextest with the given filterset, without fmt or clippy.
+# --browser names the browser of the browser tests on Windows. The default is
+# the first installed one. The Mac takes only Playwright's.
 # --limit bounds clippy and nextest each (default 1500 s), or the desktop
 # stage; fmt has 120 s.
 # The first output line of the summary is "SHA · machine · stage · result ·
@@ -121,7 +123,7 @@ exit_status() {
 }
 
 usage() {
-    echo 'usage: tests/remote-check.sh mac|win SHA [--desktop] [--limit SECONDS] [--only FILTER]' >&2
+    echo 'usage: tests/remote-check.sh mac|win SHA [--desktop] [--limit SECONDS] [--only FILTER] [--browser PATH]' >&2
     echo '       tests/remote-check.sh --summarize DIR' >&2
     exit 2
 }
@@ -143,11 +145,13 @@ if [ "${1:-}" = --desktop ]; then
 fi
 limit=1500
 filter=''
+browser=''
 while [ $# -ne 0 ]; do
     [ $# -ge 2 ] || usage
     case $1 in
         --limit) [[ $2 =~ ^[1-9][0-9]*$ ]] || usage; limit=$2 ;;
         --only) [[ -n $2 && $2 != *[$'\r\n']* ]] || usage; filter=$2 ;;
+        --browser) [[ $host = win && -n $2 && $2 != *[$'\r\n']* ]] || usage; browser=$2 ;;
         *) usage ;;
     esac
     shift 2
@@ -172,6 +176,7 @@ if [ -n "$filter" ]; then
     printf '%s' "$filter" >"$stage_dir/filter"
     if "$desktop"; then echo desktop; else echo test; fi >"$out/selected-stage"
 fi
+if [ -n "$browser" ]; then printf '%s' "$browser" >"$stage_dir/browser"; fi
 remote=''
 cleaned='none'
 ssh_opts=(-T -o LogLevel=ERROR -o BatchMode=yes -o ConnectTimeout=8 -o ServerAliveInterval=30 -o ServerAliveCountMax=4)

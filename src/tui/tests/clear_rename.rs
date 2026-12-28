@@ -1,6 +1,5 @@
 use super::*;
 
-#[cfg(target_os = "linux")]
 #[test]
 fn clear_ends_the_members_browser_and_deletes_its_profile() {
     use crate::browser::{Call, available};
@@ -18,7 +17,7 @@ fn clear_ends_the_members_browser_and_deletes_its_profile() {
     assert!(profile.is_dir());
     app.submit("/clear @alice");
     assert!(app.hub.personal_mcp.browser.process("alice").is_none());
-    assert!(!Path::new("/proc").join(pid.to_string()).exists());
+    assert!(!crate::browser::tests::processes::running(pid));
     assert!(!profile.exists());
 }
 

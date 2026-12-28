@@ -624,10 +624,14 @@ fn claude_in(path: &std::ffi::OsStr, home: Option<PathBuf>, windows: bool) -> Pa
 /// doctor would show and git and claude get as arguments: a drive's path
 /// is given plain, `C:\…`.
 pub fn canonical(dir: &Path) -> io::Result<PathBuf> {
-    let p = dir.canonicalize()?;
+    dir.canonicalize().map(plain)
+}
+
+/// The plain form of a drive's verbatim path. Other paths stay as they are.
+pub(crate) fn plain(p: PathBuf) -> PathBuf {
     let plain =
         p.to_str().and_then(|s| s.strip_prefix(r"\\?\")).filter(|s| matches!(s.as_bytes(), [d, b':', b'\\', ..] if d.is_ascii_alphabetic())).map(PathBuf::from);
-    Ok(plain.unwrap_or(p))
+    plain.unwrap_or(p)
 }
 
 fn fnv1a(bytes: &[u8]) -> u64 {

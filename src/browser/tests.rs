@@ -1,3 +1,5 @@
+pub(crate) mod processes;
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::path::Path;
@@ -345,12 +347,7 @@ fn browser_guard_refuses_downloads_instead_of_writing_files() {
 }
 
 fn command_line(page: &Page) -> String {
-    process_command_line(page.pid())
-}
-
-fn process_command_line(pid: u32) -> String {
-    // Chromium may replace argv with a single process title.
-    String::from_utf8(std::fs::read(format!("/proc/{pid}/cmdline")).unwrap()).unwrap().replace('\0', " ")
+    processes::command_line(page.pid())
 }
 
 #[test]
@@ -363,6 +360,16 @@ fn browser_remembers_the_webrtc_check_for_the_tested_version() {
     exe.check_webrtc("one".into(), wait(), || panic!("repeated the probe")).unwrap();
     assert!(exe.check_webrtc("two".into(), wait(), || Ok(false)).unwrap_err().contains("No page opened"));
     assert!(exe.check_webrtc("two".into(), wait(), || panic!("repeated the probe")).is_err());
+}
+
+/// Whether a control may let Chromium open UDP sockets. A person's
+/// machine can answer them with a firewall dialog.
+fn udp_control() -> bool {
+    let run = std::env::var_os("COLLAB_TEST_NO_UDP_CONTROL").is_none();
+    if !run {
+        eprintln!("The UDP control did not run.");
+    }
+    run
 }
 
 #[test]
@@ -404,8 +411,10 @@ fn browser_webrtc_sends_no_udp_with_the_policy_on() {
         let packets = std::iter::from_fn(|| udp.recv_from(&mut packet).ok()).count();
         (packets, answer)
     };
-    let (packets, answer) = run(true);
-    assert!(packets > 0, "WebRTC control sent no STUN packets; page returned {answer}");
+    if udp_control() {
+        let (packets, answer) = run(true);
+        assert!(packets > 0, "WebRTC control sent no STUN packets; page returned {answer}");
+    }
     let (packets, answer) = run(false);
     assert_eq!(packets, 0);
     assert!(!answer.contains("udp"), "{answer}");
@@ -430,13 +439,13 @@ fn browser_refuses_to_start_if_chromium_does_not_use_its_proxy() {
     let proxy = Proxy::start(root.path(), root.path(), Box::new(|_| None)).unwrap();
     let process = exe.start(None, wait()).unwrap();
     let pid = process.pid;
-    let cmd = process_command_line(pid);
+    let cmd = processes::command_line(pid);
     assert!(cmd.contains(" --host-resolver-rules=MAP * ^NOTFOUND, EXCLUDE 127.0.0.1 "), "{cmd:?}");
     let profile = process.profile().to_owned();
     let result = Page::attach(process, proxy, wait());
     let Err(ref why) = result else { panic!("Chromium started without the required proxy") };
     assert!(why.contains("did not use the local proxy") && why.contains("ERR_NAME_NOT_RESOLVED"), "{why}");
-    assert!(!Path::new("/proc").join(pid.to_string()).exists());
+    assert!(!processes::running(pid));
     assert!(!profile.exists());
 }
 
@@ -450,11 +459,12 @@ fn browser_quic_control_sends_udp_but_local_mode_does_not() {
     udp.set_nonblocking(true).unwrap();
     let mut packet = [0; 2048];
     let force = format!("--origin-to-force-quic-on={}", observer.at);
-    let flags = FLAGS.iter().copied().filter(|flag| *flag != "--disable-quic").chain(["--enable-quic", force.as_str()]);
-    let mut control = exe.start_with(None, wait(), flags).unwrap();
-    control.cdp.call(None, "Target.createTarget", json!({"url":format!("https://{}/", observer.at)}), wait(), |_| {}).unwrap();
-    assert!(eventually(|| udp.recv_from(&mut packet).is_ok()), "Chromium did not send a QUIC packet to the control listener");
-    drop(control);
+    if udp_control() {
+        let flags = FLAGS.iter().copied().filter(|flag| *flag != "--disable-quic").chain(["--enable-quic", force.as_str()]);
+        let mut control = exe.start_with(None, wait(), flags).unwrap();
+        control.cdp.call(None, "Target.createTarget", json!({"url":format!("https://{}/", observer.at)}), wait(), |_| {}).unwrap();
+        assert!(eventually(|| udp.recv_from(&mut packet).is_ok()), "Chromium did not send a QUIC packet to the control listener");
+    }
     while udp.recv_from(&mut packet).is_ok() {}
 
     let proxy = Proxy::start(root.path(), root.path(), Box::new(|_| None)).unwrap();

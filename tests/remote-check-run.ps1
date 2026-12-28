@@ -85,6 +85,8 @@ $env:CARGO_TARGET_DIR = Join-Path $Dir 'target'
 $env:CARGO_NET_OFFLINE = 'true'
 $env:COLLAB_NO_UPDATE = '1'
 $env:GIT_CONFIG_NOSYSTEM = '1'
+$browserFile = Join-Path $Dir 'browser'
+if (Test-Path -LiteralPath $browserFile) { $env:COLLAB_BROWSER = [IO.File]::ReadAllText($browserFile) }
 $src = Join-Path $Dir 'src'
 Write-Output "Windows $env:PROCESSOR_ARCHITECTURE"
 & $cargo -V

@@ -12,16 +12,16 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The two ends of Chromium's DevTools pipe. Chromium reads fd 3 and
-//! writes fd 4. Each JSON message ends with a zero byte.
+//! Messages on Chromium's DevTools pipe. Each JSON message ends with a
+//! zero byte.
 
-use std::io::{self, BufRead, BufReader, PipeReader, PipeWriter, Write};
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
-use std::os::unix::process::CommandExt;
+use std::io;
 use std::process::{Child, Command};
 use std::time::Instant;
 
 use serde_json::{Value, json};
+
+use super::pipe::Pipe;
 
 const FRAME_MAX: usize = 2 * 1024 * 1024;
 
@@ -52,25 +52,6 @@ impl Wait<'_> {
             Ok(())
         }
     }
-
-    fn ready(self, fd: RawFd, events: libc::c_short) -> io::Result<()> {
-        loop {
-            self.check()?;
-            let mut poll = libc::pollfd { fd, events, revents: 0 };
-            let ms = self.until.saturating_duration_since(Instant::now()).as_millis().clamp(1, 10) as i32;
-            // SAFETY: poll points to one initialized descriptor entry.
-            match unsafe { libc::poll(&mut poll, 1, ms) } {
-                n if n > 0 => return self.check(),
-                0 => {}
-                _ => {
-                    let error = io::Error::last_os_error();
-                    if error.kind() != io::ErrorKind::Interrupted {
-                        return Err(error);
-                    }
-                }
-            }
-        }
-    }
 }
 
 #[derive(Debug)]
@@ -95,42 +76,19 @@ pub(super) struct EventCommand {
 }
 
 pub(super) struct Cdp {
-    from_chrome: BufReader<PipeReader>,
-    to_chrome: PipeWriter,
+    pipe: Pipe,
     frame: Vec<u8>,
     next: u64,
 }
 
 impl Cdp {
-    fn new(from_chrome: PipeReader, to_chrome: PipeWriter) -> io::Result<Self> {
-        for fd in [from_chrome.as_raw_fd(), to_chrome.as_raw_fd()] {
-            // SAFETY: both descriptors belong to the parent ends of new pipes.
-            if unsafe { libc::fcntl(fd, libc::F_SETFL, libc::O_NONBLOCK) } < 0 {
-                return Err(io::Error::last_os_error());
-            }
-        }
-        Ok(Self { from_chrome: BufReader::new(from_chrome), to_chrome, frame: Vec::new(), next: 1 })
+    fn new(pipe: Pipe) -> Self {
+        Self { pipe, frame: Vec::new(), next: 1 }
     }
 
-    pub(super) fn spawn(mut cmd: Command) -> io::Result<(Self, Child)> {
-        let (chrome_in, to_chrome) = io::pipe()?;
-        let (from_chrome, chrome_out) = io::pipe()?;
-        let pipe = Self::new(from_chrome, to_chrome)?;
-        // Sources above 4 prevent a dup2 from overwriting the other source,
-        // even when the process had an unused descriptor 3 or 4.
-        let (input, output) = (above_target(chrome_in.as_raw_fd())?, above_target(chrome_out.as_raw_fd())?);
-        // SAFETY: this only duplicates the inherited pipe ends and reads errno.
-        // The sources close on exec. dup2 clears that flag on the targets.
-        unsafe {
-            cmd.pre_exec(move || {
-                if libc::dup2(input.as_raw_fd(), 3) < 0 || libc::dup2(output.as_raw_fd(), 4) < 0 {
-                    return Err(io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
-        let child = crate::platform::proc::spawn_group(&mut cmd)?;
-        Ok((pipe, child))
+    pub(super) fn spawn(cmd: Command) -> io::Result<(Self, Child)> {
+        let (pipe, child) = Pipe::spawn(cmd)?;
+        Ok((Self::new(pipe), child))
     }
 
     pub(super) fn call(&mut self, session: Option<&str>, method: &str, params: Value, wait: Wait<'_>, mut event: impl FnMut(Value)) -> Result<Value, Error> {
@@ -165,17 +123,7 @@ impl Cdp {
         }
         let mut wire = request.to_string().into_bytes();
         wire.push(0);
-        let mut remaining = wire.as_slice();
-        while !remaining.is_empty() {
-            let transport = |why| Error::Transport { why, sent: remaining.len() < wire.len() };
-            wait.ready(self.to_chrome.as_raw_fd(), libc::POLLOUT).map_err(transport)?;
-            match self.to_chrome.write(remaining) {
-                Ok(0) => return Err(transport(io::ErrorKind::WriteZero.into())),
-                Ok(n) => remaining = &remaining[n..],
-                Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted) => {}
-                Err(e) => return Err(transport(e)),
-            }
-        }
+        self.pipe.write(&wire, wait).map_err(|(why, sent)| Error::Transport { why, sent })?;
         Ok(id)
     }
 
@@ -238,15 +186,10 @@ impl Cdp {
         let mut discard = false;
         loop {
             wait.check()?;
-            if block && self.from_chrome.buffer().is_empty() {
-                wait.ready(self.from_chrome.get_ref().as_raw_fd(), libc::POLLIN)?;
+            let chunk = self.pipe.fill(wait, block)?;
+            if chunk.is_empty() {
+                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "Chromium closed the DevTools pipe."));
             }
-            let chunk = match self.from_chrome.fill_buf() {
-                Ok([]) => return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "Chromium closed the DevTools pipe.")),
-                Ok(chunk) => chunk,
-                Err(e) if e.kind() == io::ErrorKind::Interrupted || (block && e.kind() == io::ErrorKind::WouldBlock) => continue,
-                Err(e) => return Err(e),
-            };
             let end = chunk.iter().position(|b| *b == 0);
             let n = end.unwrap_or(chunk.len());
             if !discard && self.frame.len() + n > FRAME_MAX {
@@ -259,7 +202,7 @@ impl Cdp {
             if !discard {
                 self.frame.extend_from_slice(&chunk[..n]);
             }
-            self.from_chrome.consume(n + usize::from(end.is_some()));
+            self.pipe.consume(n + usize::from(end.is_some()));
             if end.is_some() {
                 if discard {
                     return Err(io::Error::other(OversizeScreenshot));
@@ -287,20 +230,10 @@ fn result(method: &str, message: &mut Value) -> Result<Value, Error> {
     }
 }
 
-fn above_target(fd: RawFd) -> io::Result<OwnedFd> {
-    // SAFETY: fcntl duplicates a live descriptor, or returns -1.
-    let fd = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 5) };
-    if fd < 0 {
-        Err(io::Error::last_os_error())
-    } else {
-        // SAFETY: the duplicate has no other owner.
-        Ok(unsafe { OwnedFd::from_raw_fd(fd) })
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{BufRead, BufReader, Write};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
 
@@ -324,7 +257,7 @@ mod tests {
             chrome_out.write_all(b"\",\"params\":{\"type\":\"log\",\"args\":[]},\"sessionId\":\"SESSION\"}\0").unwrap();
             chrome_out.write_all(b"{\"id\":1,\"result\":{\"result\":{\"type\":\"string\",\"value\":\"Fixture\"}},\"sessionId\":\"SESSION\"}\0").unwrap();
         });
-        let mut cdp = Cdp::new(from_chrome, to_chrome).unwrap();
+        let mut cdp = Cdp::new(Pipe::new(from_chrome, to_chrome).unwrap());
         let until = Instant::now() + Duration::from_secs(2);
         let answer = cdp.call(Some("SESSION"), "Runtime.evaluate", json!({"expression":"document.title"}), Wait { until, stopped: &|| false }, |e| {
             assert_eq!(e["method"], "Runtime.consoleAPICalled");
@@ -350,7 +283,7 @@ mod tests {
             assert_eq!(read_command(), json!({"id":2, "method":"Page.handleJavaScriptDialog", "sessionId":"PAGE", "params":{"accept":false}}));
             chrome_out.write_all(b"{\"id\":1,\"result\":{\"value\":42}}\0{\"id\":2,\"result\":{}}\0").unwrap();
         });
-        let mut cdp = Cdp::new(from_chrome, to_chrome).unwrap();
+        let mut cdp = Cdp::new(Pipe::new(from_chrome, to_chrome).unwrap());
         let wait = Wait { until: Instant::now() + Duration::from_secs(2), stopped: &|| false };
         let result = cdp.call_with_events(Some("PAGE"), "Runtime.evaluate", json!({}), wait, |event| {
             assert_eq!(event["method"], "Page.javascriptDialogOpening");
@@ -364,7 +297,7 @@ mod tests {
     fn browser_cdp_nonblocking_drain_keeps_a_partial_event_and_honors_stop() {
         let (_chrome_in, to_chrome) = io::pipe().unwrap();
         let (from_chrome, mut chrome_out) = io::pipe().unwrap();
-        let mut cdp = Cdp::new(from_chrome, to_chrome).unwrap();
+        let mut cdp = Cdp::new(Pipe::new(from_chrome, to_chrome).unwrap());
         let wait = Wait { until: Instant::now() + Duration::from_secs(2), stopped: &|| false };
         chrome_out.write_all(b"{\"method\":\"Page.windowOpen").unwrap();
         assert_eq!(cdp.receive_ready(wait).unwrap_err().kind(), io::ErrorKind::WouldBlock);
@@ -393,7 +326,7 @@ mod tests {
             assert_eq!(serde_json::from_slice::<Value>(&request[..request.len() - 1]).unwrap()["id"], 2);
             chrome_out.write_all(b"{\"id\":2,\"result\":{\"value\":42}}\0").unwrap();
         });
-        let mut cdp = Cdp::new(from_chrome, to_chrome).unwrap();
+        let mut cdp = Cdp::new(Pipe::new(from_chrome, to_chrome).unwrap());
         let wait = Wait { until: Instant::now() + Duration::from_secs(3), stopped: &|| false };
         let capture = cdp.call(Some("PAGE"), "Page.captureScreenshot", json!({}), wait, |_| panic!("The next frame was consumed."));
         assert!(matches!(capture, Err(Error::Rejected(why)) if why.contains("smaller target")));
@@ -419,7 +352,7 @@ mod tests {
                 }
                 stopped.store(true, Ordering::Release);
             });
-            let mut cdp = Cdp::new(from_chrome, to_chrome).unwrap();
+            let mut cdp = Cdp::new(Pipe::new(from_chrome, to_chrome).unwrap());
             let wait = Wait { until: Instant::now() + Duration::from_secs(3), stopped: &|| stopped.load(Ordering::Acquire) };
             let shot = cdp.call(Some("PAGE"), "Page.captureScreenshot", json!({}), wait, |_| {});
             assert!(matches!(shot, Err(Error::Transport { sent: true, why }) if why.kind() == io::ErrorKind::Interrupted));
@@ -430,7 +363,7 @@ mod tests {
     fn browser_cdp_distinguishes_a_stop_before_and_after_sending() {
         let (chrome_in, to_chrome) = io::pipe().unwrap();
         let (from_chrome, _chrome_out) = io::pipe().unwrap();
-        let mut cdp = Cdp::new(from_chrome, to_chrome).unwrap();
+        let mut cdp = Cdp::new(Pipe::new(from_chrome, to_chrome).unwrap());
         let until = Instant::now() + Duration::from_secs(2);
         let not_sent = cdp.call(None, "Page.navigate", json!({}), Wait { until, stopped: &|| true }, |_| {});
         assert!(matches!(not_sent, Err(Error::Transport { sent: false, .. })));

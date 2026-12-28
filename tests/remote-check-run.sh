@@ -17,6 +17,17 @@ printf "[profile.default]\nslow-timeout = { period = '30s', terminate-after = 4 
 for v in $(compgen -e); do
     case $v in COLLAB_* | OPENAI_* | ANTHROPIC_* | CLAUDE_* | CODEX_* | CARGO_* | RUSTUP_*) unset "$v" ;; esac
 done
+if [ "$(uname -s)" = Darwin ]; then
+    # The browser tests take only Playwright's browser, never an installed one
+    # of the person. Without it the path names no file, and they do nothing.
+    COLLAB_BROWSER=$dir/no-browser
+    for app in "$HOME/Library/Caches/ms-playwright"/chromium-*/chrome-mac-*/*.app/Contents/MacOS/*; do
+        if [ -x "$app" ]; then COLLAB_BROWSER=$app; fi
+    done
+    # Chromium's open UDP sockets can bring up a firewall dialog there.
+    COLLAB_TEST_NO_UDP_CONTROL=1
+    export COLLAB_BROWSER COLLAB_TEST_NO_UDP_CONTROL
+fi
 export PATH="$sysroot/bin:$PATH" HOME="$dir/home" TMPDIR="$dir/tmp" CARGO_HOME="$dir/cargo" \
     CARGO_TARGET_DIR="$dir/target" CARGO_NET_OFFLINE=true COLLAB_NO_UPDATE=1 GIT_CONFIG_NOSYSTEM=1
 cd "$dir/src" || exit 2

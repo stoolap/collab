@@ -1,13 +1,13 @@
 //! The browser's only HTTP route. It never resolves a host name.
 
 mod files;
+mod socket;
 #[cfg(test)]
 mod tests;
 
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
-use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -15,8 +15,8 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use files::Files;
+use socket::Socket;
 
-const POLL: Duration = Duration::from_millis(25);
 const CONNECT: Duration = Duration::from_millis(150);
 const HEAD_TIMEOUT: Duration = Duration::from_secs(5);
 const HEAD_LIMIT: u64 = 32 * 1024;
@@ -91,11 +91,9 @@ impl Drop for Proxy {
 
 fn listen(proxy: &TcpListener, file_server: &TcpListener, address: SocketAddr, files: &Arc<Files>, state: &Arc<State>) {
     let mut workers: Vec<JoinHandle<()>> = Vec::new();
-    let mut sockets = [proxy, file_server].map(|server| libc::pollfd { fd: server.as_raw_fd(), events: libc::POLLIN, revents: 0 });
     while !state.stopped() {
-        // SAFETY: both descriptors remain open. poll writes only to this array.
-        let ready = unsafe { libc::poll(sockets.as_mut_ptr(), sockets.len() as _, POLL.as_millis() as _) };
-        if ready <= 0 || state.stopped() {
+        let ready = socket::waiting([proxy, file_server]);
+        if ready == [false; 2] || state.stopped() {
             continue;
         }
         let mut i = 0;
@@ -106,8 +104,8 @@ fn listen(proxy: &TcpListener, file_server: &TcpListener, address: SocketAddr, f
                 i += 1;
             }
         }
-        for ((listener, is_file), poll) in [(proxy, false), (file_server, true)].into_iter().zip(sockets) {
-            if poll.revents & libc::POLLIN == 0 {
+        for ((listener, is_file), ready) in [(proxy, false), (file_server, true)].into_iter().zip(ready) {
+            if !ready {
                 continue;
             }
             let Ok((stream, _)) = listener.accept() else { continue };
@@ -128,19 +126,13 @@ fn listen(proxy: &TcpListener, file_server: &TcpListener, address: SocketAddr, f
     }
 }
 
-fn socket(stream: &TcpStream) -> io::Result<()> {
-    stream.set_read_timeout(Some(POLL))?;
-    stream.set_write_timeout(Some(POLL))?;
-    stream.set_nodelay(true)
-}
-
 struct Head<'a> {
     method: &'a str,
     target: &'a str,
     fields: Vec<(&'a str, &'a str)>,
 }
 
-fn request_head(reader: &mut BufReader<TcpStream>, state: &State, head: &mut String) -> io::Result<()> {
+fn request_head(reader: &mut BufReader<Socket>, state: &State, head: &mut String) -> io::Result<()> {
     let deadline = Instant::now() + HEAD_TIMEOUT;
     let mut read = reader.take(HEAD_LIMIT);
     let mut bytes = Vec::new();
@@ -242,8 +234,7 @@ fn loopback(host: &str, port: u16) -> [Option<SocketAddr>; 2] {
 }
 
 fn connection(client: TcpStream, is_file: bool, proxy: SocketAddr, files: &Files, state: &State) -> io::Result<()> {
-    socket(&client)?;
-    let mut client = BufReader::new(client);
+    let mut client = BufReader::new(Socket::new(client)?);
     let mut raw = String::new();
     request_head(&mut client, state, &mut raw)?;
     let Some(head) = parse_head(&raw) else { return status(client.get_mut(), "400 Bad Request", state) };
@@ -270,7 +261,7 @@ fn connection(client: TcpStream, is_file: bool, proxy: SocketAddr, files: &Files
         }
     }
     let Some(server) = server else { return status(client.get_mut(), "502 Loopback connection failed", state) };
-    socket(&server)?;
+    let server = Socket::new(server)?;
     if target.tunnel {
         send(client.get_mut(), b"HTTP/1.1 200 Connection Established\r\n\r\n", state)?;
         return relay(client, server, None, state);
@@ -278,7 +269,7 @@ fn connection(client: TcpStream, is_file: bool, proxy: SocketAddr, files: &Files
     forward(client, server, &head, &target, state)
 }
 
-fn forward(mut client: BufReader<TcpStream>, mut server: TcpStream, head: &Head<'_>, target: &Target<'_>, state: &State) -> io::Result<()> {
+fn forward(mut client: BufReader<Socket>, mut server: Socket, head: &Head<'_>, target: &Target<'_>, state: &State) -> io::Result<()> {
     let named = head.fields.iter().filter(|(name, _)| name.eq_ignore_ascii_case("connection")).flat_map(|(_, value)| value.split(',').map(str::trim));
     let upgrade = named.clone().any(|part| part.eq_ignore_ascii_case("upgrade"))
         && head.fields.iter().any(|(name, value)| name.eq_ignore_ascii_case("upgrade") && value.eq_ignore_ascii_case("websocket"));
@@ -316,7 +307,7 @@ fn forward(mut client: BufReader<TcpStream>, mut server: TcpStream, head: &Head<
     relay(client, server, (!upgrade).then_some(length.unwrap_or(0)), state)
 }
 
-fn relay(mut client: BufReader<TcpStream>, mut server: TcpStream, length: Option<u64>, state: &State) -> io::Result<()> {
+fn relay(mut client: BufReader<Socket>, mut server: Socket, length: Option<u64>, state: &State) -> io::Result<()> {
     let mut request = server.try_clone()?;
     let mut response = client.get_ref().try_clone()?;
     thread::scope(|scope| -> io::Result<()> {
@@ -349,7 +340,7 @@ fn retry(e: &io::Error) -> bool {
     matches!(e.kind(), io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut)
 }
 
-fn pump(input: &mut impl Read, output: &mut TcpStream, state: &State, watch_http_client: bool) -> io::Result<()> {
+fn pump(input: &mut impl Read, output: &mut Socket, state: &State, watch_http_client: bool) -> io::Result<()> {
     let mut buf = [0; 16 * 1024];
     while !state.stopped() {
         match input.read(&mut buf) {
@@ -358,7 +349,7 @@ fn pump(input: &mut impl Read, output: &mut TcpStream, state: &State, watch_http
             Err(e) if retry(&e) => {
                 // A Chromium HTTP client closes its connection to abandon a reply.
                 // Check only when the origin is silent. Tunnels preserve half-closes.
-                if watch_http_client && read_ended(output) {
+                if watch_http_client && output.read_ended() {
                     break;
                 }
             }
@@ -368,14 +359,7 @@ fn pump(input: &mut impl Read, output: &mut TcpStream, state: &State, watch_http
     Ok(())
 }
 
-fn read_ended(stream: &TcpStream) -> bool {
-    let mut fd = libc::pollfd { fd: stream.as_raw_fd(), events: libc::POLLRDHUP, revents: 0 };
-    // SAFETY: stream keeps the descriptor open and poll writes to one live entry.
-    let ready = unsafe { libc::poll(&mut fd, 1, 0) };
-    ready > 0 && fd.revents & (libc::POLLRDHUP | libc::POLLHUP | libc::POLLERR) != 0
-}
-
-fn send(stream: &mut TcpStream, mut bytes: &[u8], state: &State) -> io::Result<()> {
+fn send(stream: &mut Socket, mut bytes: &[u8], state: &State) -> io::Result<()> {
     while !bytes.is_empty() && !state.stopped() {
         match stream.write(bytes) {
             Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
@@ -387,6 +371,6 @@ fn send(stream: &mut TcpStream, mut bytes: &[u8], state: &State) -> io::Result<(
     Ok(())
 }
 
-fn status(stream: &mut TcpStream, status: &str, state: &State) -> io::Result<()> {
+fn status(stream: &mut Socket, status: &str, state: &State) -> io::Result<()> {
     send(stream, format!("HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n").as_bytes(), state)
 }

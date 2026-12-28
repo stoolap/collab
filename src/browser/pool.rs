@@ -382,7 +382,7 @@ mod tests {
         let result = pool.run_with(fixture("alice", root.path(), input), exe);
         assert!(!result.is_error && result.text.contains(r#"["Blue fixture",560,true]"#) && result.text.contains("log Blue fixture"), "{}", result.text);
         assert_eq!(pid(&pool, "alice"), alice);
-        let open = |id| Path::new("/proc").join(format!("{id}")).exists();
+        let open = crate::browser::tests::processes::running;
         pool.end_member("alice");
         assert!(!open(alice) && open(bob));
         // Advance only the test's deadline. The timer must end the process

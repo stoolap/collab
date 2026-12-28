@@ -1,9 +1,20 @@
 use super::*;
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::symlink;
 use std::sync::mpsc;
 
+use crate::platform::paths::canonical;
+
 const LIMIT: Duration = Duration::from_secs(3);
+
+/// A folder link that needs no privilege: a junction on Windows.
+fn link_dir(to: &Path, at: &Path) {
+    #[cfg(unix)]
+    symlink(to, at).unwrap();
+    #[cfg(windows)]
+    assert!(std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(at).arg(to).output().unwrap().status.success());
+}
 
 fn start(worktree: &Path, scratch: &Path) -> Proxy {
     Proxy::start(worktree, scratch, Box::new(|_| None)).unwrap()
@@ -22,6 +33,7 @@ fn accept(listener: TcpListener) -> TcpStream {
     loop {
         match listener.accept() {
             Ok((stream, _)) => {
+                stream.set_nonblocking(false).unwrap();
                 stream.set_read_timeout(Some(LIMIT)).unwrap();
                 stream.set_write_timeout(Some(LIMIT)).unwrap();
                 return stream;
@@ -162,13 +174,19 @@ fn browser_proxy_file_gate_checks_tokens_links_paths_and_subresources() {
     let scratch = dir.path().join("scratch");
     fs::create_dir_all(tree.join("sub")).unwrap();
     fs::create_dir(&scratch).unwrap();
-    symlink(&tree, &alias).unwrap();
+    link_dir(&tree, &alias);
     fs::write(tree.join("sub/index #.html"), r#"<script type="module" src="app.js"></script><img src="icon.svg">"#).unwrap();
     fs::write(tree.join("sub/app.js"), "local app").unwrap();
     fs::write(tree.join("sub/icon.svg"), "<svg></svg>").unwrap();
     fs::write(scratch.join("note.txt"), "scratch file").unwrap();
     fs::write(dir.path().join("outside.txt"), "outside content").unwrap();
+    link_dir(dir.path(), &tree.join("sub/up"));
+    link_dir(&tree.join("sub"), &tree.join("same"));
+    fs::create_dir(tree.join("swap")).unwrap();
+    fs::write(tree.join("swap/outside.txt"), "inside content").unwrap();
+    #[cfg(unix)]
     symlink(dir.path().join("outside.txt"), tree.join("sub/escape.txt")).unwrap();
+    #[cfg(unix)]
     symlink(tree.join("sub/app.js"), tree.join("sub/link.js")).unwrap();
     let proxy = start(&alias, &scratch);
     let url = proxy.file_url(&alias.join("sub/index #.html")).unwrap();
@@ -183,10 +201,13 @@ fn browser_proxy_file_gate_checks_tokens_links_paths_and_subresources() {
     assert!(get(&proxy, &format!("{prefix}/icon.svg")).contains("Content-Type: image/svg+xml\r\n"));
     assert!(get(&proxy, &proxy.file_url(&scratch.join("note.txt")).unwrap()).ends_with("scratch file"));
     assert!(proxy.file_url(&dir.path().join("outside.txt")).is_err());
+    assert!(get(&proxy, &proxy.file_url(Path::new("same/app.js")).unwrap()).ends_with("local app"));
+    #[cfg(unix)]
     assert!(get(&proxy, &proxy.file_url(Path::new("sub/link.js")).unwrap()).ends_with("local app"));
     let base = url.splitn(4, '/').take(3).collect::<Vec<_>>().join("/");
     for url in [
         format!("{prefix}/escape.txt"),
+        format!("{prefix}/up/outside.txt"),
         prefix.to_string(),
         format!("{prefix}/%2e%2e/%2e%2e/outside.txt"),
         format!("{prefix}/%2Fetc%2Fpasswd"),
@@ -195,10 +216,63 @@ fn browser_proxy_file_gate_checks_tokens_links_paths_and_subresources() {
     ] {
         assert!(get(&proxy, &url).starts_with("HTTP/1.1 404"), "{url}");
     }
-    let old = proxy.file_url(Path::new("sub/app.js")).unwrap();
-    fs::remove_file(tree.join("sub/app.js")).unwrap();
-    symlink(dir.path().join("outside.txt"), tree.join("sub/app.js")).unwrap();
+    let old = proxy.file_url(Path::new("swap/outside.txt")).unwrap();
+    assert!(get(&proxy, &old).ends_with("inside content"));
+    fs::remove_dir_all(tree.join("swap")).unwrap();
+    link_dir(dir.path(), &tree.join("swap"));
     assert!(get(&proxy, &old).starts_with("HTTP/1.1 404"));
+}
+
+#[test]
+fn browser_proxy_file_rule_holds_for_every_name_of_a_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let secret = dir.path().join("secret file.txt");
+    fs::write(&secret, "not for the browser").unwrap();
+    fs::write(dir.path().join("index.html"), "page").unwrap();
+    fs::create_dir(dir.path().join("folder")).unwrap();
+    let path = canonical(&secret).unwrap();
+    let denied = path.clone();
+    let proxy = Proxy::start(dir.path(), dir.path(), Box::new(move |file| (file == denied).then(|| "Denied.".into()))).unwrap();
+    let base = proxy.file_url(Path::new("index.html")).unwrap().rsplit_once('/').unwrap().0.to_owned();
+    // `\`, a stream, a short name, a last dot or space, a device and a folder.
+    for name in [
+        "secret%20file.txt",
+        "SECRET%20FILE.TXT",
+        "secret%20file.txt::$DATA",
+        "secret%20file.txt%3A%3A$DATA",
+        "SECRET~1.TXT",
+        "secret%20file.txt.",
+        "secret%20file.txt%20",
+        "folder%5C..%5Csecret%20file.txt",
+        "folder\\..\\secret%20file.txt",
+        "NUL",
+        "CON",
+        "COM1",
+        "folder",
+    ] {
+        let reply = get(&proxy, &format!("{base}/{name}"));
+        assert!(reply.starts_with("HTTP/1.1 404"), "{name}: {reply}");
+    }
+    let refused = proxy.take_file_refusals();
+    assert!(refused.iter().all(|(file, _)| *file == path) && refused.len() == 1, "{refused:?}");
+    assert!(proxy.file_url(Path::new("SECRET FILE.TXT")).is_err());
+    assert!(proxy.file_url(Path::new("secret file.txt::$DATA")).is_err());
+}
+
+#[test]
+fn browser_proxy_does_not_lock_a_file_that_it_serves() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("large.txt");
+    fs::write(&file, vec![b'a'; 32 * 1024 * 1024]).unwrap();
+    let proxy = start(dir.path(), dir.path());
+    let mut client = BufReader::new(connect(proxy.address()));
+    let url = proxy.file_url(&file).unwrap();
+    client.get_mut().write_all(format!("GET {url} HTTP/1.1\r\n\r\n").as_bytes()).unwrap();
+    assert!(line_head(&mut client).starts_with("HTTP/1.1 200"));
+    // The client reads no more, so the proxy still has the file open.
+    fs::OpenOptions::new().append(true).open(&file).unwrap().write_all(b"more").unwrap();
+    fs::rename(&file, dir.path().join("moved.txt")).unwrap();
+    fs::remove_file(dir.path().join("moved.txt")).unwrap();
 }
 
 #[test]
@@ -273,7 +347,7 @@ fn browser_proxy_streams_open_http_and_keeps_idle_websocket() {
             }
             clients.push((client, release, websocket));
         }
-        thread::sleep(3 * POLL);
+        thread::sleep(3 * socket::POLL);
         for (client, release, websocket) in &mut clients {
             release.send(()).unwrap();
             let data: &[u8] = if *websocket { b"pong" } else { b"4\r\nmore\r\n" };
@@ -326,8 +400,10 @@ fn browser_proxy_file_rule_refuses_subresources_by_resolved_path_once() {
     let hidden = dir.path().join("hidden.svg");
     fs::write(&page, r#"<img src="hidden.svg"><img src="alias.svg">"#).unwrap();
     fs::write(&hidden, "not for the browser").unwrap();
+    link_dir(dir.path(), &dir.path().join("same"));
+    #[cfg(unix)]
     symlink(&hidden, dir.path().join("alias.svg")).unwrap();
-    let path = hidden.canonicalize().unwrap();
+    let path = canonical(&hidden).unwrap();
     let proxy = Proxy::start(
         dir.path(),
         dir.path(),
@@ -341,7 +417,7 @@ fn browser_proxy_file_rule_refuses_subresources_by_resolved_path_once() {
     let url = proxy.file_url(&page).unwrap();
     assert!(get(&proxy, &url).starts_with("HTTP/1.1 200"));
     let base = url.rsplit_once('/').unwrap().0;
-    for file in ["hidden.svg", "alias.svg"] {
+    for file in ["hidden.svg", "same/hidden.svg", "alias.svg"] {
         let response = get(&proxy, &format!("{base}/{file}"));
         assert!(response.starts_with("HTTP/1.1 404") && !response.contains("Read rule"));
     }

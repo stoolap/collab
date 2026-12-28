@@ -50,7 +50,6 @@ fn a_stopped_start_makes_no_new_database() {
     assert!(db.exists());
 }
 
-#[cfg(target_os = "linux")]
 #[test]
 fn browser_sessions_keep_their_calls_and_do_not_repeat_an_interrupted_step() {
     use serde_json::json;
@@ -102,7 +101,6 @@ fn browser_sessions_keep_their_calls_and_do_not_repeat_an_interrupted_step() {
     server.close().unwrap();
 }
 
-#[cfg(target_os = "linux")]
 #[test]
 fn browser_long_output_keeps_the_interrupted_step_and_boundary_denials() {
     use serde_json::{json, value::to_raw_value};
@@ -160,7 +158,6 @@ fn browser_long_output_keeps_the_interrupted_step_and_boundary_denials() {
     server.close().unwrap();
 }
 
-#[cfg(target_os = "linux")]
 #[test]
 fn browser_dispatches_on_the_new_claude_and_acp_tool_lists_only() {
     use serde_json::{Value, json};

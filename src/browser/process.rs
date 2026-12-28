@@ -28,6 +28,7 @@ use super::cdp::{Cdp, Wait};
 use crate::mcp::stdio::Killer;
 use crate::platform::{capture::Capture, files};
 
+#[cfg(unix)]
 const NAMES: &[&str] =
     &["chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "microsoft-edge", "microsoft-edge-stable", "chrome-headless-shell"];
 const WEBRTC: &str = "--force-webrtc-ip-handling-policy=disable_non_proxied_udp";
@@ -40,6 +41,9 @@ pub(super) const FLAGS: &[&str] = &[
     "--disable-component-update",
     "--disable-crashpad-for-testing",
     "--disable-quic",
+    // Without this, Chrome can ask the person for their Keychain.
+    #[cfg(target_os = "macos")]
+    "--use-mock-keychain",
     WEBRTC,
     "--host-resolver-rules=MAP * ^NOTFOUND, EXCLUDE 127.0.0.1",
 ];
@@ -120,21 +124,65 @@ fn find(stopped: &dyn Fn() -> bool) -> Option<PathBuf> {
     if let Some(path) = env::var_os("COLLAB_BROWSER") {
         return executable(PathBuf::from(path), stopped);
     }
-    let path = env::var_os("PATH").unwrap_or_default();
-    for dir in env::split_paths(&path).chain([PathBuf::from("/usr/bin"), PathBuf::from("/usr/local/bin")]) {
-        if let Some(path) = NAMES.iter().find_map(|name| executable(dir.join(name), stopped)) {
-            return Some(path);
-        }
-    }
-    for path in ["/opt/google/chrome/chrome", "/opt/microsoft/msedge/msedge", "/snap/bin/chromium"] {
-        if let Some(path) = executable(PathBuf::from(path), stopped) {
-            return Some(path);
-        }
-    }
-    let cache = env::var_os("XDG_CACHE_HOME").map(PathBuf::from).or_else(|| env::home_dir().map(|p| p.join(".cache")))?;
-    playwright(&cache.join("ms-playwright"), stopped)
+    installed().find_map(|path| executable(path, stopped)).or_else(|| playwright(&cache()?.join("ms-playwright"), stopped))
 }
 
+/// Where a browser's own installer or a package puts it.
+#[cfg(unix)]
+fn installed() -> impl Iterator<Item = PathBuf> {
+    let path = env::var_os("PATH").unwrap_or_default();
+    let dirs = env::split_paths(&path).chain(["/usr/bin", "/usr/local/bin"].map(PathBuf::from)).collect::<Vec<_>>();
+    let named = dirs.into_iter().flat_map(|dir| NAMES.iter().map(move |name| dir.join(name)));
+    #[cfg(not(target_os = "macos"))]
+    return named.chain(["/opt/google/chrome/chrome", "/opt/microsoft/msedge/msedge", "/snap/bin/chromium"].map(PathBuf::from));
+    #[cfg(target_os = "macos")]
+    named.chain(
+        [Some("/Applications".into()), env::home_dir().map(|home| home.join("Applications"))]
+            .into_iter()
+            .flatten()
+            .flat_map(|dir| ["Chromium", "Google Chrome", "Microsoft Edge"].map(|name| dir.join(format!("{name}.app/Contents/MacOS/{name}")))),
+    )
+}
+
+#[cfg(windows)]
+fn installed() -> impl Iterator<Item = PathBuf> {
+    ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"]
+        .into_iter()
+        .filter_map(env::var_os)
+        .flat_map(|dir| [r"Google\Chrome\Application\chrome.exe", r"Microsoft\Edge\Application\msedge.exe"].map(|file| Path::new(&dir).join(file)))
+}
+
+fn cache() -> Option<PathBuf> {
+    if cfg!(windows) {
+        env::var_os("LOCALAPPDATA").map(PathBuf::from)
+    } else if cfg!(target_os = "macos") {
+        env::home_dir().map(|home| home.join("Library/Caches"))
+    } else {
+        env::var_os("XDG_CACHE_HOME").map(PathBuf::from).or_else(|| env::home_dir().map(|home| home.join(".cache")))
+    }
+}
+
+/// Chrome on Windows prints no version: `--version` can open a window in
+/// the person's profile. `Browser.getVersion` checks the brand at the start.
+#[cfg(windows)]
+fn executable(path: PathBuf, stopped: &dyn Fn() -> bool) -> Option<PathBuf> {
+    if stopped() || !files::runnable(&path) || profile_policy() {
+        return None;
+    }
+    std::path::absolute(path).ok()
+}
+
+/// Whether a policy names the profile folder. It wins over `--user-data-dir`,
+/// so Chromium would open the person's profile.
+#[cfg(windows)]
+fn profile_policy() -> bool {
+    use windows_registry::{CURRENT_USER, LOCAL_MACHINE};
+    [r"Software\Policies\Google\Chrome", r"Software\Policies\Microsoft\Edge", r"Software\Policies\Chromium"]
+        .iter()
+        .any(|key| [LOCAL_MACHINE, CURRENT_USER].iter().any(|root| root.open(key).is_ok_and(|key| key.get_string("UserDataDir").is_ok())))
+}
+
+#[cfg(unix)]
 fn executable(path: PathBuf, stopped: &dyn Fn() -> bool) -> Option<PathBuf> {
     if stopped() || !files::runnable(&path) {
         return None;
@@ -150,9 +198,15 @@ fn executable(path: PathBuf, stopped: &dyn Fn() -> bool) -> Option<PathBuf> {
 }
 
 fn playwright(cache: &Path, stopped: &dyn Fn() -> bool) -> Option<PathBuf> {
-    let arch = match std::env::consts::ARCH {
-        "x86_64" => "linux64",
-        "aarch64" => "linux-arm64",
+    let (system, full, shell) = match (env::consts::OS, env::consts::ARCH) {
+        ("linux", "x86_64") => ("linux64", "chrome", "chrome-headless-shell"),
+        ("linux", "aarch64") => ("linux-arm64", "chrome", "chrome-headless-shell"),
+        ("macos", arch) => {
+            let system = if arch == "aarch64" { "mac-arm64" } else { "mac-x64" };
+            (system, "Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing", "chrome-headless-shell")
+        }
+        // Playwright has no Arm build for Windows. Windows runs this one.
+        ("windows", _) => ("win64", "chrome.exe", "chrome-headless-shell.exe"),
         _ => return None,
     };
     let mut browsers = cache
@@ -164,8 +218,8 @@ fn playwright(cache: &Path, stopped: &dyn Fn() -> bool) -> Option<PathBuf> {
             let name = entry.file_name();
             let (family, build) = name.to_str()?.rsplit_once('-')?;
             let (file, full) = match family {
-                "chromium" => (format!("chrome-{arch}/chrome"), true),
-                "chromium_headless_shell" => (format!("chrome-headless-shell-{arch}/chrome-headless-shell"), false),
+                "chromium" => (format!("chrome-{system}/{full}"), true),
+                "chromium_headless_shell" => (format!("chrome-headless-shell-{system}/{shell}"), false),
                 _ => return None,
             };
             let revision = build.parse::<u32>().ok()?;
@@ -207,6 +261,9 @@ impl Process {
         flags: impl Iterator<Item = &'a str> + Clone,
     ) -> Result<Self, Failure> {
         wait.check()?;
+        if flags.clone().any(|flag| flag.contains("user-data-dir")) {
+            return Err(Failure { why: "Chromium can only use a new profile that Collab makes.".into(), sandbox_failed: false });
+        }
         let profile = files::private_temp_dir().prefix("collab-browser-").tempdir()?;
         // DoH uses LOAD_BYPASS_PROXY. Chromium uses this Local State setting;
         // the standalone Headless Shell's network service defaults to off.
@@ -284,6 +341,14 @@ impl Process {
 impl Drop for Process {
     fn drop(&mut self) {
         self.end();
+        // Windows keeps a file until the last ended process lets it go.
+        #[cfg(windows)]
+        {
+            let until = Instant::now() + Duration::from_secs(3);
+            while std::fs::remove_dir_all(self._profile.path()).is_err_and(|e| e.kind() != io::ErrorKind::NotFound) && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
     }
 }
 
