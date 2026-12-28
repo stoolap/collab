@@ -19,7 +19,7 @@
 //! ids then commit in order, so a reader that has seen id N never misses a
 //! smaller id committed later.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::fmt::Write;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
@@ -29,7 +29,7 @@ use std::time::{Duration, Instant};
 pub use crate::names::{SYSTEM, is_name_byte, valid_name};
 use crate::openai_accounting::Selection;
 pub use crate::store::About;
-use crate::store::{Measured, OpenPoll, Session, TaskWait};
+use crate::store::{Measured, OpenPoll, ReceiptLine, Session, TaskWait};
 pub use crate::text::local_time;
 
 mod open_questions;
@@ -226,10 +226,14 @@ struct State {
     /// whole once, then kept by `add_metric`, the one way a metric is
     /// written, so no frame or turn reads the table again.
     measured: Option<Vec<Measured>>,
+    /// The newest receipt of each task whose card the screen showed: read
+    /// once, then again only after a write of it.
+    receipts: HashMap<i64, Arc<[ReceiptLine]>>,
 }
 
 /// A change a task in review shows its reviewer: task, reviewer, the diff,
-/// the git command that shows it, due.
+/// the git command that shows it, due. With no diff and no command it is
+/// only the wake's cue for the task's receipt.
 pub type Change = (i64, String, String, String, bool);
 
 /// A read mark dropped unwritten: slot, position before, epoch, the
@@ -519,6 +523,7 @@ impl Hub {
                 cancelled_plan_turns: Vec::new(),
                 report,
                 measured: None,
+                receipts: HashMap::new(),
             }),
             wake: Condvar::new(),
             listener: Mutex::new(None),

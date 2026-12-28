@@ -9,6 +9,7 @@ use crate::tui::TerminalApp;
 mod branches;
 mod composer;
 mod decisions;
+mod delivery_receipt;
 mod dock;
 mod foreign;
 mod help;

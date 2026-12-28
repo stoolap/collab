@@ -797,7 +797,7 @@ fn alone_a_finished_task_is_approved_once_its_check_passes() {
     let (t, err) = a.call("ready", json!({}));
     assert!(err && t == "task 1's check still runs: ready once it passes", "{t}");
     let (t, _) = a.call("wait", json!({"timeout_seconds": 30}));
-    assert!(t.contains("✓ task 1's check passed at") && t.contains("approved, as no member reviews it, @alice can call ready"), "{t}");
+    assert!(t.contains("✓ task 1 at ") && t.contains("approved, as no member reviews it, @alice can call ready"), "{t}");
     assert!(!a.call("ready", json!({})).1);
     // a failed check approves nothing, and says so
     a.call("task", json!({"title": "lexer"}));
@@ -815,7 +815,7 @@ fn alone_a_finished_task_is_approved_once_its_check_passes() {
     commit("lexer-fixed");
     a.call("done", json!({"id": 2, "note": "fixed"}));
     let (t, _) = a.call("wait", json!({"timeout_seconds": 30}));
-    assert!(t.contains("✓ task 2's check passed at") && t.contains("approved, as no member reviews it"), "{t}");
+    assert!(t.contains("✓ task 2 at ") && t.contains("approved, as no member reviews it"), "{t}");
     let (t, err) = a.call("ready", json!({}));
     assert!(!err && !t.contains("stay on"), "{t}");
 }
@@ -854,7 +854,7 @@ fn accept_commands_run_after_the_check_in_the_done_commits_tree() {
     commit("lexer", "words numbers");
     a.call("done", json!({"id": 1, "note": "numbers"}));
     let (t, _) = a.call("wait", json!({"timeout_seconds": 30}));
-    assert!(t.contains("✓ task 1's check passed at") && t.contains("approved, as no member reviews it"), "{t}");
+    assert!(t.contains("✓ task 1 at ") && t.contains("approved, as no member reviews it"), "{t}");
 }
 
 #[test]
@@ -871,7 +871,7 @@ fn a_finding_written_as_a_command_joins_the_tasks_check() {
     for sent_back in [false, true] {
         assert!(!a.call("done", json!({"id": 1, "note": "parser.rs", "no_commit": true})).1);
         if sent_back {
-            waited(&mut b, "check passed");
+            waited(&mut b, "1 command passed in ");
         }
         let findings = json!(["$ true", "parser.rs:12 off by one"]);
         let (t, err) = b.call("review", json!({"id": 1, "approve": false, "note": "tabs", "findings": findings}));
@@ -1864,7 +1864,7 @@ fn a_fix_after_a_failed_check_goes_to_the_member_who_sent_it_back() {
     let first = commit("parser");
     a.call("done", json!({"id": 1, "note": "x"}));
     let (t, _) = b.call("wait", json!({"timeout_seconds": 30}));
-    assert!(t.contains("✓ task 1's check passed at"), "{t}");
+    assert!(t.contains("✓ task 1 at "), "{t}");
     b.call("review", json!({"id": 1, "approve": false, "note": "a bug", "findings": ["parser:1 off by one"]}));
     // its check fails twice
     for file in ["broken", "broken2"] {
@@ -2033,7 +2033,7 @@ fn a_no_commit_check_a_restart_cut_short_is_not_passed_by_an_earlier_one() {
     a.call("claim", json!({"id": 1}));
     a.call("done", json!({"id": 1, "note": "x", "no_commit": true}));
     let (t, _) = b.call("wait", json!({"timeout_seconds": 30}));
-    assert!(t.contains("✓ task 1's check passed at"), "{t}");
+    assert!(t.contains("✓ task 1 at "), "{t}");
     b.call("review", json!({"id": 1, "approve": false, "note": "no", "findings": ["$ false"]}));
     a.call("read", json!({}));
     // done again, its check cut short by a restart before it ran
@@ -2062,7 +2062,7 @@ fn a_task_done_with_no_commit_runs_only_its_own_checks() {
     // the task's own line runs on the main branch, and its pass wakes bob
     let (t, _) = b.call("wait", json!({"timeout_seconds": 30}));
     assert!(t.contains("@bob reviews it once its check passes"), "{t}");
-    assert!(t.contains("✓ task 1's check passed at") && !t.contains("The change of task 1"), "{t}");
+    assert!(t.contains("✓ task 1 at ") && !t.contains("The change of task 1"), "{t}");
     assert!(!b.call("review", json!({"id": 1, "approve": true, "note": "ok"})).1);
 }
 
@@ -2099,7 +2099,7 @@ fn a_done_task_is_checked_before_it_is_approved() {
     // the done does not wake the reviewer; the check's pass does, once
     let (t, _) = b.call("wait", json!({"timeout_seconds": 30}));
     assert!(t.contains("@bob reviews it once its check passes"), "{t}");
-    assert!(t.contains("✓ task 1's check passed at") && t.contains("@bob reviews it: look at the change, then call review with task 1"), "{t}");
+    assert!(t.contains("✓ task 1 at ") && t.contains("@bob reviews it: look at the change, then call review with task 1"), "{t}");
     // with the change, which its pass made due
     assert!(t.contains("The change of task 1 to review:") && t.contains("+parser"), "{t}");
     assert!(!b.call("review", json!({"id": 1, "approve": true, "note": "ok"})).1);
@@ -2386,7 +2386,7 @@ fn a_rebase_keeps_the_owners_index_and_one_that_fails_its_check_is_not_merged() 
     a.call("claim", json!({"id": 1}));
     a.call("done", json!({"id": 1, "note": "x"}));
     b.call("read", json!({}));
-    waited(&mut b, "check passed at");
+    waited(&mut b, "project check passed in ");
     b.call("review", json!({"id": 1, "approve": true, "note": "ok"}));
     let (t, _) = a.call("read", json!({}));
     assert!(t.contains("approved task 1") && !t.contains("collab rebased"), "{t}");
@@ -2397,7 +2397,7 @@ fn a_rebase_keeps_the_owners_index_and_one_that_fails_its_check_is_not_merged() 
     a.call("claim", json!({"id": 2}));
     a.call("done", json!({"id": 2, "note": "x"}));
     b.call("read", json!({}));
-    waited(&mut b, "check passed at");
+    waited(&mut b, "project check passed in ");
     // main moves on; alice has a change staged in her worktree
     std::fs::write(root.join("g"), "g\n").unwrap();
     git(&["add", "g"]);
@@ -3494,7 +3494,7 @@ fn a_check_a_restart_kills_runs_again_at_the_next_start() {
     s.start();
     // bob, back, is woken by its pass and reviews it; alice's claim stays
     let mut b = s.join("bob");
-    let t = waited(&mut b, "✓ task 1's check passed at");
+    let t = waited(&mut b, "✓ task 1 at ");
     assert!(t.contains("@bob reviews it"), "{t}");
     let (t, _) = b.call("query", json!({"sql": "SELECT status, owner, reviewer FROM tasks WHERE id = 1"}));
     assert!(t.contains("review | alice | bob"), "{t}");
@@ -3529,7 +3529,7 @@ fn an_approval_merged_before_a_restart_is_neither_merged_nor_checked_again() {
     let mut b = s.join("bob");
     // no check runs again, and nothing merges twice
     let (t, _) = b.call("wait", json!({"timeout_seconds": 3}));
-    assert!(!t.contains("check passed") && !t.contains("merged"), "{t}");
+    assert!(!t.contains("✓ task 1 at ") && !t.contains("merged"), "{t}");
     let (t, _) = b.call("query", json!({"sql": "SELECT status FROM tasks WHERE id = 1"}));
     assert!(t.contains("done"), "{t}");
     let (t, _) = b.call("query", json!({"sql": "SELECT COUNT(*) FROM messages WHERE kind = 'merge'"}));

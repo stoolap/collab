@@ -2143,11 +2143,11 @@ fn a_read_leaves_out_what_its_reader_did_and_a_review_s_title() {
     let review = format!("@alice approved task 5 by @bob: ok\n- nit: a.rs:1 y{APPROVED_END}");
     assert_eq!(t(SYSTEM, "review", &review).as_deref(), Some("@alice approved task 5 by @bob: ok"));
     assert_eq!(t(SYSTEM, "ready", "@bob marked collab/bob ready to merge into master: 1 commit(s), at 1a2b3c4 x"), None);
-    assert_eq!(t(SYSTEM, "check", "✓ task 5's check passed at 1a2b3c4 in 0m10s: @alice reviews it"), None);
+    assert_eq!(t(SYSTEM, "check", "✓ task 5 at 1a2b3c4: project check passed in 10s: @alice reviews it"), None);
     // ... but whole for its reviewer, and a failed check for everyone
     let mine = done.replace("@alice", "@claude");
     assert_eq!(t(SYSTEM, "done", &mine).as_deref(), Some(mine.as_str()));
-    assert!(t(SYSTEM, "check", "✓ task 5's check passed at 1a2b3c4 in 0m10s: @claude reviews it").is_some());
+    assert!(t(SYSTEM, "check", "✓ task 5 at 1a2b3c4: project check passed in 10s: @claude reviews it").is_some());
     assert!(t(SYSTEM, "check", "✗ task 5's check failed: a test").is_some());
     // @claudette is not @claude
     assert!(!mentions("@claudette reviews it", "claude") && mentions("by @claude: ok", "claude"));
@@ -3031,7 +3031,8 @@ fn task_approval_notices_keep_the_verdict_and_commit_without_repeating_criteria(
     hub.write(|s| {
         assert!(s.done_as(1, "ann", None, Some("bob"), true, None, &mut String::new()).unwrap().is_none());
         let cmd = Checks::new(&paths.data, false, s.accept(1).unwrap()).unwrap();
-        let number = s.arm_check(1, sha, &cmd.record(false).unwrap(), false).unwrap();
+        let receipt = store::ReceiptRows { sha: Some(sha), tree: None, rows: &[] };
+        let number = s.arm_check(1, sha, &cmd.record(false).unwrap(), false, &receipt).unwrap();
         assert!(s.pass_delivery(1, number, sha, None).unwrap());
     });
     verdict(1, true, &[]);
@@ -3287,6 +3288,8 @@ mod check_queue {
     use super::*;
     use std::cell::RefCell;
     use std::time::Instant;
+
+    mod receipts;
 
     struct Fixture {
         paths: Paths,
@@ -4093,7 +4096,7 @@ mod check_queue {
             let pid = timed_out.body.lines().find_map(|l| l.strip_prefix(prefix)).unwrap();
             wait_until(|| process_gone(pid));
         }
-        assert!(f.result().body.contains("task 2's check passed"));
+        assert!(f.result().body.contains("✓ task 2 at "));
         assert_eq!(f.status(1), "claimed");
         assert_eq!(f.status(2), "review");
     }
@@ -4184,7 +4187,7 @@ mod check_queue {
         let (out, err) = bob.call("done", Some(&done), "b2", &go);
         assert!(!err, "{out}");
         let post = f.result();
-        assert!(post.body.contains("task 1's check passed"), "{}", post.body);
+        assert!(post.body.contains("✓ task 1 at "), "{}", post.body);
         assert!(!process_gone(pid.trim()));
 
         f.hub.stop_checks(&["ann".into()]);
@@ -4239,11 +4242,11 @@ mod check_queue {
         let early = f.hub.ready_at("ann");
         std::fs::write(target.join("second"), "").unwrap();
 
-        assert!(first.body.contains("task 1's check passed") && first.body.contains("can call ready"), "{}", first.body);
+        assert!(first.body.contains("✓ task 1 at ") && first.body.contains("can call ready"), "{}", first.body);
         assert!(early.is_none());
         assert!(!manual && out.contains("task 2's check still runs"), "{out}");
         let second = f.result();
-        assert!(second.body.contains("task 2's check passed") && second.body.contains("merges @ann's branch now"), "{}", second.body);
+        assert!(second.body.contains("✓ task 2 at ") && second.body.contains("merges @ann's branch now"), "{}", second.body);
         assert_eq!(f.hub.ready_at("ann").as_deref(), Some(head.as_str()));
         for name in ["first", "second"] {
             let pid = std::fs::read_to_string(target.join(format!("carried-pass-{name}.pid"))).unwrap();
@@ -4266,7 +4269,7 @@ mod check_queue {
         );
         let retry = f.result();
         assert!(retry.body.contains("Retrying once") && retry.body.contains("signal 9 from outside collab after"), "{}", retry.body);
-        assert!(f.result().body.contains("task 1's check passed"));
+        assert!(f.result().body.contains("✓ task 1 at "));
 
         f.queue(2, "ann", &head, "kill -TERM $$");
         assert!(f.result().body.contains("Retrying once"));
@@ -4302,7 +4305,7 @@ mod check_queue {
         let (out, err) = ann.call("done", Some(&done), "c3", &go);
         assert!(!err, "{out}");
         let post = f.result();
-        assert!(post.body.contains("task 1's check passed"), "{}", post.body);
+        assert!(post.body.contains("✓ task 1 at "), "{}", post.body);
         assert_eq!(post.about.sha.as_deref(), Some(new.as_str()));
         assert_eq!(f.status(1), "review");
     }
@@ -4359,7 +4362,7 @@ mod check_queue {
         std::fs::write(f.paths.data.join("check"), "echo resumed").unwrap();
         let (_, posts) = restart_checks(&f);
         let post = posts.recv_timeout(Duration::from_secs(8)).unwrap();
-        assert!(post.body.contains("task 1's check passed"), "{}", post.body);
+        assert!(post.body.contains("✓ task 1 at "), "{}", post.body);
     }
 
     /// A container's records are locked, and git adds no worktree over a
@@ -4377,7 +4380,7 @@ mod check_queue {
             // the command takes its own folder away too
             f.queue(1, "ann", &head, "test -e .git && rm -r \"$PWD\"");
             let post = f.result();
-            assert!(post.body.contains("task 1's check passed"), "{}", post.body);
+            assert!(post.body.contains("✓ task 1 at "), "{}", post.body);
             assert_eq!(git(root, &["worktree", "list"]).unwrap().lines().count(), 1);
         };
         check();

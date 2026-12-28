@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::app::preview::staged;
+use crate::store::{Receipt, ReceiptKind, ReceiptResult, ReceiptRows};
 use crate::tui::TerminalApp;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -1194,15 +1195,76 @@ fn review_cards() -> App {
     for entry in &mut app.entries {
         entry.at = "14:17".into();
     }
+    receipt(
+        &app,
+        41,
+        &[
+            (ReceiptKind::Check, "sh checks/all.sh", ReceiptResult::Pass, None, Some(125_400)),
+            (ReceiptKind::Command, "sh checks/label.sh --old-report", ReceiptResult::Pass, None, Some(4_200)),
+        ],
+    );
     app
 }
 
-/// Records the review cards for the browser or for Tern, with the shot's png sent as a blob.
-fn record_review_cards(path: &Path, browser: bool, cols: u32) -> String {
+/// A receipt row's kind, what, result, reason and time.
+type Row<'a> = (ReceiptKind, &'a str, ReceiptResult, Option<&'a str>, Option<i64>);
+
+/// Writes the receipt of `task`: `rows`, then the shot that each scene's done
+/// notice has.
+fn receipt(app: &App, task: i64, rows: &[Row]) {
+    let mut rows: Vec<Receipt> = rows
+        .iter()
+        .map(|&(kind, what, result, reason, ms)| Receipt { result, reason: reason.map(str::to_owned), ms, ..Receipt::waiting(kind, what, None) })
+        .collect();
+    rows.push(Receipt::given(ReceiptKind::Shot, "fixture-shot.png".into(), None, "cedar", None));
+    app.hub.write_receipt(task, |s| s.scene_receipt(task, &ReceiptRows { sha: Some("cd34ef5"), tree: None, rows: &rows }).map(|()| true));
+}
+
+/// Two finished tasks whose checks did not pass: one has a command that
+/// failed, the other one that took too long.
+fn receipt_cards() -> App {
+    use crate::runtime::hub::{About, SYSTEM};
+
+    let mut app = App::offline(&["cedar", "finch"]);
+    for (task, actor, whom, note) in
+        [(44, "cedar", "finch", "The label keeps its spaces."), (45, "finch", "cedar", "The preview reads a report of any length.")]
+    {
+        let about = About { whom: Some(whom.into()), ..About::of(actor, Some(task), Some("done.check")) };
+        let body = format!("@{actor} finished task {task} at cd34ef5 ({note}); @{whom} reviews it once its check passes\nshot: fixture-shot.png");
+        let id = app.hub.post_about(SYSTEM, "done", &body, &about).unwrap();
+        app.posted(crate::app::Posted { id, author: SYSTEM.into(), kind: "done".into(), body, mentions: Vec::new(), about });
+    }
+    for entry in &mut app.entries {
+        entry.at = "14:17".into();
+    }
+    let earlier = Some("an earlier command did not pass");
+    receipt(
+        &app,
+        44,
+        &[
+            (ReceiptKind::Check, "sh checks/all.sh", ReceiptResult::Pass, None, Some(41_300)),
+            (ReceiptKind::Command, "sh checks/spaces.sh", ReceiptResult::Fail, Some("exit status: 1"), Some(2_100)),
+            (ReceiptKind::Command, "sh checks/tabs.sh", ReceiptResult::NotRun, earlier, None),
+        ],
+    );
+    let none = Receipt::no_check("none is set");
+    receipt(
+        &app,
+        45,
+        &[
+            (none.kind, &none.what, none.result, none.reason.as_deref(), None),
+            (ReceiptKind::Command, "sh checks/long-report.sh", ReceiptResult::TimedOut, Some("check limit: 600 s"), Some(600_000)),
+            (ReceiptKind::Command, "sh checks/short-report.sh", ReceiptResult::NotRun, earlier, None),
+        ],
+    );
+    app
+}
+
+/// Records review cards for the browser or for Tern, with the shot's png sent as a blob.
+fn record_review_cards(path: &Path, mut app: App, browser: bool, cols: u32) -> String {
     let shot = include_bytes!("../../../../assets/screens/terminal-dark.png");
     let (w, h) = png_size(shot).unwrap();
     let (w, h) = shot_preview_size(w, h);
-    let mut app = review_cards();
     app.surface.browser = browser;
     app.surface.cols = cols;
     let mut session = session(path, peer());
@@ -1239,13 +1301,13 @@ fn review_cards_fold_four_lines_only_in_the_browser() {
         }
         cards
     };
-    let web = cards(&record_review_cards(&dir.path().join("web"), true, 180));
+    let web = cards(&record_review_cards(&dir.path().join("web"), review_cards(), true, 180));
     assert_eq!(web.len(), 3);
     for card in &web {
         assert_eq!((&card["collapsible"], &card["collapsed"], &card["preview"]), (&json!(true), &json!(true), &json!({ "lines": 4 })), "{card}");
     }
     // Tern draws the same notices as before: the card with a shot stays open, a sent-back note folds past three lines.
-    let tern = cards(&record_review_cards(&dir.path().join("tern"), false, 180));
+    let tern = cards(&record_review_cards(&dir.path().join("tern"), review_cards(), false, 180));
     let fold = |head: &str| {
         let card = tern.iter().find(|card| card["head"].as_str().is_some_and(|h| h.contains(head))).unwrap_or_else(|| panic!("{head}: {tern:?}"));
         (card["collapsible"].clone(), card["preview"].clone())
@@ -1777,7 +1839,10 @@ fn sdk_web_screen_corpus() {
         save(name, log, "background-jobs");
     }
     for (name, cols) in [("browser-review-cards", 180), ("browser-review-cards-phone", 48)] {
-        save(name, record_review_cards(&temp.path().join(name), true, cols), "collab.view.review.sent-back");
+        save(name, record_review_cards(&temp.path().join(name), review_cards(), true, cols), "collab.view.review.sent-back");
+    }
+    for (name, cols) in [("browser-receipts", 180), ("browser-receipts-phone", 48)] {
+        save(name, record_review_cards(&temp.path().join(name), receipt_cards(), true, cols), "sh checks/long-report.sh");
     }
     let mut browser = staged("group").unwrap();
     browser.surface.browser = true;

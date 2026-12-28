@@ -23,8 +23,8 @@ use tern_sdk::ui::Token;
 
 use super::history::{CommandUse, USES_TOPIC};
 use super::tsp::{
-    EDIT_LINES, Msg, ToolLine, closing, diff_hunks, done_task, input, loud, measure, notice_note, notice_parts, output, prepared, presence, shot_of,
-    thought_head, tool_line,
+    EDIT_LINES, Msg, ToolLine, closing, diff_hunks, done_task, input, loud, measure, notice_note, notice_parts, output, prepared, presence, receipt_tone,
+    shot_of, thought_head, tool_line,
 };
 use super::{App, Entry, Kind, Mark, TURN_ENDED, ToolState, cut, elapsed, took};
 use crate::runtime::member::sign_in::Provider;
@@ -312,6 +312,7 @@ impl App {
                     let facts: Vec<&str> = facts.iter().map(|f| f.strip_prefix("· ").unwrap_or(f)).collect();
                     lines.push(Line::from(vec![pad(), Span::styled(cut(&facts.join(" · "), body_w), dim)]));
                 }
+                lines.extend(self.receipt_lines(e, body_w).into_iter().map(|r| Line::from([vec![pad()], r].concat())));
                 // what the change did, measured, before the review
                 lines.extend(self.metric_lines(e, body_w).into_iter().map(|m| Line::from([vec![pad()], m].concat())));
                 // a done's png: tern shows it; a terminal says where it is
@@ -725,6 +726,13 @@ impl App {
                     l.extend(md);
                     lines.push(Line::from(l));
                 }
+                for receipt in self.receipt_lines(e, body_w.saturating_sub(2)) {
+                    row_start(lines.len(), LineBreak::Hard, left);
+                    let mut l = rail(lines.len(), None);
+                    l.push(Span::raw("  "));
+                    l.extend(receipt);
+                    lines.push(Line::from(l));
+                }
             }
         }
         flush(&mut crowd, &mut lines, crowd_at, &mut row_start);
@@ -792,6 +800,22 @@ impl App {
             }
         }
         (lines, buttons)
+    }
+
+    /// A done's receipt, a line for each row, as tern's card.
+    fn receipt_lines(&self, e: &Entry, body_w: usize) -> Vec<Vec<Span<'static>>> {
+        let line = |row: &crate::store::ReceiptLine| {
+            let color = match receipt_tone(row.result) {
+                Token::Success => Color::Green,
+                Token::Error => Color::Red,
+                Token::Warning => Color::Yellow,
+                Token::Info => Color::Cyan,
+                _ => Color::DarkGray,
+            };
+            let what = cut(&row.what, body_w.saturating_sub(row.head.width() + 2));
+            vec![Span::styled(row.head.clone(), Style::default().fg(color)), Span::styled(format!("  {what}"), Style::default().fg(Color::Gray))]
+        };
+        self.receipt_of(e).map_or(Vec::new(), |rows| rows.iter().map(line).collect())
     }
 
     /// A done's measurements, each its task has more than one of: a small

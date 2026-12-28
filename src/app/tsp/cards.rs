@@ -174,6 +174,19 @@ pub(crate) fn loud(e: &Entry) -> Option<ui::Token> {
     }
 }
 
+/// The color of a receipt row's result. Only a pass is green and only a
+/// failure of the work is red: what was cut or not judged is neither.
+pub(crate) fn receipt_tone(result: crate::store::ReceiptResult) -> ui::Token {
+    use crate::store::ReceiptResult as R;
+    match result {
+        R::Pass => ui::Token::Success,
+        R::Fail => ui::Token::Error,
+        R::TimedOut | R::Stopped | R::Killed | R::CollabError => ui::Token::Warning,
+        R::Running => ui::Token::Info,
+        R::Waiting | R::NotRun | R::Given => ui::Token::Dim,
+    }
+}
+
 pub(super) fn web_notice_tone(e: &Entry) -> Option<ui::Token> {
     let step = e.about.step.as_deref();
     match e.topic.as_str() {

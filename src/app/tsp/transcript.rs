@@ -291,6 +291,11 @@ impl App {
                 _ => None,
             };
             let mut s = named_step(i, &title, &note, e.about.actor.as_deref());
+            if !note.is_empty()
+                && let Some(receipt) = self.receipt_view(e)
+            {
+                s = s.child(receipt);
+            }
             if self.surface.browser && tone == ui::Token::Success {
                 match e.topic.as_str() {
                     "review" => s = s.prop("reviewState", "approved"),
@@ -368,8 +373,23 @@ impl App {
         card
     }
 
+    /// A done notice's receipt: a short line for each thing that ran, did
+    /// not run or was given, its result in its color.
+    fn receipt_view(&self, e: &super::super::Entry) -> Option<ui::Col<Msg>> {
+        let rows = self.receipt_of(e)?;
+        let lines = rows.iter().enumerate().map(|(i, row)| -> Node<Msg> {
+            let spans = vec![ui::span(row.head.as_str()).style(receipt_tone(row.result)), ui::span(format!("  {}", row.what)).style(ui::Token::Dim)];
+            ui::text(spans).key(i).prop("wrap", "none").prop("truncate", "end").into()
+        });
+        Some(ui::col().key("receipt").children(lines))
+    }
+
     fn notice_card(&self, e: &super::super::Entry, tone: ui::Token) -> Node<Msg> {
         let shot = shot_of(e).and_then(|p| Some((p, self.surface.shots.get(p)?.as_ref()?)));
+        let with_receipt = |card: ui::Card<Msg>| match self.receipt_view(e) {
+            Some(receipt) => card.child(receipt),
+            None => card,
+        };
         if self.surface.browser {
             let (head, title, _) = notice_parts(&e.text);
             let (named, verb) = head.split_once(' ').filter(|(name, _)| name.starts_with('@')).map_or((None, head), |(name, verb)| (Some(&name[1..]), verb));
@@ -391,7 +411,7 @@ impl App {
                 if let Some(actor) = e.about.actor.as_deref().or(named) {
                     card = card.prop("actor", self.member_mark_fields(actor));
                 }
-                card = self.with_metrics(e, card);
+                card = self.with_metrics(e, with_receipt(card));
                 if let Some(review) = review {
                     let state = review.web_state(&self.opts.human);
                     card = card.prop("reviewState", state);
@@ -421,7 +441,7 @@ impl App {
                 return card.key(e.serial).into();
             }
         }
-        self.with_review(e, self.with_metrics(e, loud_card(e, tone, shot))).key(e.serial).into()
+        self.with_review(e, self.with_metrics(e, with_receipt(loud_card(e, tone, shot)))).key(e.serial).into()
     }
 
     /// Entry `i` as a node: a message, a tool card or a notice line.

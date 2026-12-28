@@ -637,7 +637,10 @@ mod tests {
                         let mut title = String::new();
                         s.add_task(1, "first work", "ann", None, None)?;
                         s.claim(1, "ann", &mut title)?;
-                        assert!(s.done_delivery(1, "ann", None, None, false, Some("fixture"), Some(None), None, true, false, &mut title)?.is_none());
+                        let receipt = crate::store::ReceiptRows { sha: None, tree: None, rows: &[] };
+                        assert!(
+                            s.done_delivery(1, "ann", None, None, false, Some("fixture"), Some((None, &receipt)), None, true, false, &mut title)?.is_none()
+                        );
                         Ok::<_, stoolap::Error>(())
                     })
                     .unwrap();

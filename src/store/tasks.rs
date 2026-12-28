@@ -237,6 +237,9 @@ pub(crate) struct QuickRequest {
     pub source: Option<String>,
 }
 
+/// The number of the delivery that an UPDATE of tasks makes. A reopened task
+/// has none, but its receipts keep the earlier numbers.
+pub(super) const NEXT_DELIVERY: &str = "COALESCE(delivery, (SELECT MAX(r.delivery) FROM receipts r WHERE r.task = tasks.id), 0) + 1";
 pub(super) const PASS_DELIVERY: &str =
     "UPDATE tasks SET check_passed = true WHERE id = $1 AND delivery = $2 AND check_sha = $3 AND status IN ('review', 'done')";
 pub(super) const SET_APPROVED: &str = "INSERT INTO agents (name, approved) VALUES ($1, $2) ON CONFLICT (name) DO UPDATE SET approved = $2";
@@ -645,12 +648,18 @@ impl Session {
     }
 
     /// Records a legacy or carried check before its worker can start.
-    pub(crate) fn arm_check(&self, id: i64, sha: &str, commands: &str, rebased: bool) -> Result<i64> {
-        self.db.execute(
-            "UPDATE tasks SET delivery = COALESCE(delivery, 0) + 1, check_sha = $2, check_commands = $3, check_passed = false, \
-             done_at = CASE WHEN $4 THEN $2 ELSE done_at END WHERE id = $1",
+    pub(crate) fn arm_check(&self, id: i64, sha: &str, commands: &str, rebased: bool, receipt: &ReceiptRows) -> Result<i64> {
+        let mut tx = self.db.begin()?;
+        tx.execute(
+            &format!(
+                "UPDATE tasks SET delivery = {NEXT_DELIVERY}, check_sha = $2, check_commands = $3, check_passed = false, \
+                 done_at = CASE WHEN $4 THEN $2 ELSE done_at END WHERE id = $1"
+            ),
             (id, sha, commands, rebased),
         )?;
+        receipts::open(&mut tx, id, receipt)?;
+        receipts::carry_given(&mut tx, id, sha, receipt.tree)?;
+        tx.commit()?;
         self.delivery(id)?.map(|(number, _)| number).ok_or_else(|| stoolap::Error::internal(format!("No delivery for task {id}")))
     }
 
@@ -1121,7 +1130,8 @@ impl Session {
     }
 
     /// `delivery` is absent for callers that do not submit product checks;
-    /// an accepted server delivery supplies it even when no check is needed.
+    /// an accepted server delivery supplies it even when no check is needed:
+    /// its check's commit and commands, if any, and its receipt.
     /// Save the PR target with the delivery, before a check can resume.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn done_delivery(
@@ -1132,22 +1142,21 @@ impl Session {
         reviewer: Option<&str>,
         no_commit: bool,
         at: Option<&str>,
-        delivery: Option<Option<(&str, &str)>>,
+        delivery: Option<(Option<(&str, &str)>, &ReceiptRows)>,
         pr: Option<i64>,
         offer_check: bool,
         ordinary_review: bool,
         title: &mut String,
     ) -> Result<Option<Refusal>> {
         let status = if reviewer.is_some() { "review" } else { "done" };
-        let (sha, commands) = delivery.flatten().unzip();
-        self.task_change_without_wait(
-            &self.done,
-            (note, id, owner, status, reviewer, no_commit, at, delivery.is_some(), sha, commands, pr, ordinary_review),
-            id,
-            title,
-            at.filter(|_| offer_check),
-            false,
-        )
+        let (sha, commands) = delivery.and_then(|(check, _)| check).unzip();
+        let args = (note, id, owner, status, reviewer, no_commit, at, delivery.is_some(), sha, commands, pr, ordinary_review);
+        self.task_change_without_wait(&self.done, args, id, title, |tx| {
+            if let Some(at) = at.filter(|_| offer_check) {
+                tx.execute("INSERT INTO project_check_offer (id, state, sha) VALUES (1, 'pending', $1) ON CONFLICT (id) DO NOTHING", (at,))?;
+            }
+            delivery.map_or(Ok(()), |(_, receipt)| receipts::open(tx, id, receipt))
+        })
     }
 
     /// Task `id`'s subtasks still on the board, appended to `out`.
@@ -1295,7 +1304,7 @@ impl Session {
 
     /// Drops task `id`: `who` holds it, or wrote it and no one took it.
     pub fn drop_task(&self, id: i64, who: &str, reason: &str, title: &mut String) -> Result<Option<Refusal>> {
-        self.task_change_without_wait(&self.drop_task, (reason, id, who), id, title, None, false)
+        self.task_change_without_wait(&self.drop_task, (reason, id, who), id, title, |_| Ok(()))
     }
 
     /// Close the quick task and save the advisor's wake together. The return
@@ -1321,7 +1330,9 @@ impl Session {
     /// Gives task `id`, which `who` holds, back to the board with `note`
     /// for whoever claims it next.
     pub fn hand_off(&self, id: i64, who: &str, note: &str, title: &mut String) -> Result<Option<Refusal>> {
-        self.task_change_without_wait(&self.hand_off, (note, id, who), id, title, None, true)
+        self.task_change_without_wait(&self.hand_off, (note, id, who), id, title, |tx| {
+            tx.execute("UPDATE tasks SET quick = NULL WHERE id = $1 AND quick IS NOT NULL", (id,)).map(drop)
+        })
     }
 
     fn task_change_without_wait(
@@ -1330,20 +1341,15 @@ impl Session {
         args: impl stoolap::Params,
         id: i64,
         title: &mut String,
-        offer_at: Option<&str>,
-        clear_quick: bool,
+        // what else goes in the same transaction
+        and: impl FnOnce(&mut stoolap::ApiTransaction) -> Result<()>,
     ) -> Result<Option<Refusal>> {
         let mut tx = self.db.begin()?;
         let changed = statement.execute_in(&mut tx, args)? == 1;
         if changed {
             cancel_quick_delivery(&mut tx, id)?;
-            if clear_quick {
-                tx.execute("UPDATE tasks SET quick = NULL WHERE id = $1 AND quick IS NOT NULL", (id,))?;
-            }
             clear_task_wait(&mut tx, id)?;
-            if let Some(at) = offer_at {
-                tx.execute("INSERT INTO project_check_offer (id, state, sha) VALUES (1, 'pending', $1) ON CONFLICT (id) DO NOTHING", (at,))?;
-            }
+            and(&mut tx)?;
         }
         tx.commit()?;
         self.describe(id, title, changed)

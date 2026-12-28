@@ -18,6 +18,8 @@
 use super::*;
 use crate::runtime::hub::git_out_within;
 pub(super) use crate::store::DeliveryCommands as Checks;
+use crate::store::receipts::NO_PROJECT_CHECK;
+use crate::store::{Receipt, ReceiptKind, ReceiptResult, ReceiptRows};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::process::{Command, ExitStatus, Stdio};
 use std::time::Instant;
@@ -47,6 +49,48 @@ impl Checks {
         }
         Ok(record)
     }
+
+    /// The commands in the order that they run: the project's check, then
+    /// the task's.
+    fn commands(&self) -> impl Iterator<Item = &str> {
+        let (project, accept) = match self {
+            Self::Commands { project, accept } => (project.as_deref(), accept.as_str()),
+            Self::Unreadable(_) => (None, ""),
+        };
+        project.into_iter().chain(accept.lines().filter_map(|l| l.strip_prefix("$ ")))
+    }
+
+    /// What ran and passed, as the check's notice says it: a check that ran
+    /// no project check does not read as one.
+    fn passed(&self, took: &str) -> String {
+        let project = matches!(self, Self::Commands { project: Some(_), .. });
+        let n = self.commands().count() - usize::from(project);
+        let commands = format!("{n} command{}", if n == 1 { "" } else { "s" });
+        match (project, n) {
+            (true, 0) => format!("project check passed in {took}"),
+            (true, _) => format!("project check and {commands} passed in {took}"),
+            (false, _) => format!("{commands} passed in {took}; {NO_PROJECT_CHECK}"),
+        }
+    }
+}
+
+/// The receipt rows of what a delivery's check is to run, in that order,
+/// after the project check's own when none runs. `none`: the delivery made
+/// no commit.
+pub(super) fn check_receipt(checks: Option<&Checks>, none: bool) -> Vec<Receipt> {
+    let project = match checks {
+        Some(Checks::Commands { project: Some(cmd), .. }) => Receipt::waiting(ReceiptKind::Check, cmd, None),
+        Some(Checks::Unreadable(_)) => Receipt::waiting(ReceiptKind::Check, "the saved commands", None),
+        _ => Receipt::no_check(if none { "the task made no commit" } else { "none is set" }),
+    };
+    let accept = checks.into_iter().flat_map(Checks::commands).skip(usize::from(project.place.is_some()));
+    let accept = accept.map(|cmd| Receipt::waiting(ReceiptKind::Command, cmd, Some(format!("$ {cmd}"))));
+    std::iter::once(project).chain(accept).collect()
+}
+
+/// The id of `commit`'s tree.
+pub(super) fn tree_of(root: &Path, commit: &str) -> Option<String> {
+    git(root, &["rev-parse", "--verify", "--quiet", &format!("{commit}^{{tree}}")])
 }
 
 pub(super) fn task_checks(hub: &Hub, data: &Path, id: i64, project: bool) -> Option<Checks> {
@@ -84,6 +128,34 @@ impl Evidence {
             (None, Some(metric)) => write!(out, "\nEvidence: metric from task {metric}."),
             (None, None) => Ok(()),
         };
+    }
+
+    /// The receipt rows of what the members gave with a delivery: `shot`,
+    /// the png of this `done`, and the measurements at commit `sha`; for a
+    /// criterion of `accept` that neither meets, where its evidence is from.
+    pub(super) fn receipt(&self, s: &Session, id: i64, owner: &str, shot: Option<&str>, sha: Option<&str>, accept: &str) -> stoolap::Result<Vec<Receipt>> {
+        let criterion = |start: &str| accept.lines().find(|l| l.starts_with(start));
+        let wants = (criterion("shot:"), criterion("metric:"));
+        let mut rows = Vec::new();
+        let named = |part: Option<i64>| Ok::<_, stoolap::Error>(s.last_shot(part.unwrap_or(id))?.unwrap_or_default());
+        match (shot, self.shot, wants.0) {
+            (Some(label), ..) => {
+                let name = Path::new(label).file_name().map_or(label.into(), |n| n.to_string_lossy());
+                rows.push(Receipt::given(ReceiptKind::Shot, name.into_owned(), None, owner, wants.0));
+            }
+            (None, part, Some(_)) => {
+                let from = part.map_or("from an earlier done".to_owned(), |part| format!("from task {part}"));
+                rows.push(Receipt::given(ReceiptKind::Shot, named(part)?, Some(from), owner, wants.0));
+            }
+            (None, _, None) => {}
+        }
+        let measured = s.metrics_at(id, owner, sha)?;
+        if measured.is_empty() && wants.1.is_some() {
+            let from = self.metric.map_or("measured before this delivery".to_owned(), |part| format!("from task {part}"));
+            rows.push(Receipt::given(ReceiptKind::Metric, String::new(), Some(from), owner, wants.1));
+        }
+        rows.extend(measured.into_iter().map(|(member, what)| Receipt::given(ReceiptKind::Metric, what, None, &member, wants.1)));
+        Ok(rows)
     }
 }
 
@@ -127,6 +199,9 @@ pub fn resume_checks(hub: &Arc<Hub>, root: &Arc<Path>, data: &Arc<Path>) {
     if let Err(e) = resume_deliveries(hub, root, data) {
         crate::log!("collab: the checks to run again: {e}");
     }
+    if let Err(e) = hub.read(Session::close_lost_receipts) {
+        crate::log!("collab: could not end the receipts of checks that do not run again: {e}");
+    }
 }
 
 fn resume_deliveries(hub: &Arc<Hub>, root: &Arc<Path>, data: &Arc<Path>) -> stoolap::Result<()> {
@@ -137,6 +212,10 @@ fn resume_deliveries(hub: &Arc<Hub>, root: &Arc<Path>, data: &Arc<Path>) -> stoo
             }
             let (cmd, carry) =
                 serde_json::from_str(&check.commands).unwrap_or_else(|e| (Checks::Unreadable(format!("Could not read the delivered check: {e}")), false));
+            let rows = check_receipt(Some(&cmd), hub.read(|s| s.no_commit(id))?);
+            let tree = tree_of(root, &check.sha);
+            let receipt = ReceiptRows { sha: Some(&check.sha), tree: tree.as_deref(), rows: &rows };
+            hub.write_receipt(id, |s| s.rearm_receipt(id, number, &receipt).map(|()| true));
             PendingCheck::new(hub.clone(), id, check.sha, owner, Some(number)).start(root.clone(), data.clone(), cmd, reviewer, carry);
         }
     }
@@ -205,10 +284,22 @@ fn resume_legacy(
             cmd.record(carry)
         })
         .map_err(stoolap::Error::internal)?;
-    let number = hub.write(|s| s.arm_check(id, &commit, &record, false))?;
+    let number = arm_check(hub, root, id, &commit, &cmd, &record, false)?;
     crate::log!("collab: rerun task {id}'s check: no pass matches the saved delivery");
     PendingCheck::new(hub.clone(), id, commit, owner, Some(number)).start(root.clone(), data.clone(), cmd, reviewer, carry);
     Ok(())
+}
+
+/// Records the check of a delivery that no `done` made, with its receipt,
+/// before its worker starts. Returns the delivery's number.
+pub(super) fn arm_check(hub: &Hub, root: &Path, id: i64, commit: &str, cmd: &Checks, record: &str, rebased: bool) -> stoolap::Result<i64> {
+    let tree = tree_of(root, commit);
+    let number = hub.write(|s| {
+        let rows = check_receipt(Some(cmd), s.no_commit(id)?);
+        s.arm_check(id, commit, record, rebased, &ReceiptRows { sha: Some(commit), tree: tree.as_deref(), rows: &rows })
+    })?;
+    hub.receipt_changed(id);
+    Ok(number)
 }
 
 /// How many of a failed check's last lines go back with the task.
@@ -250,10 +341,22 @@ pub(super) struct PendingCheck {
 impl Drop for PendingCheck {
     fn drop(&mut self) {
         self.hub.finish_check(&self.check);
+        // no row stays open for a check that no longer runs; one that
+        // collab's own stop ended runs again at the next start
+        if !self.hub.is_stopping() {
+            self.close_receipt(ReceiptResult::Stopped, ReceiptResult::NotRun, "collab dropped this check");
+        }
     }
 }
 
 impl PendingCheck {
+    /// Ends the rows that the check left open: the one that ran as
+    /// `started`, the ones after it as `rest`.
+    fn close_receipt(&self, started: ReceiptResult, rest: ReceiptResult, reason: &str) {
+        let Some(number) = self.delivery else { return };
+        self.hub.write_receipt(self.check.id, |s| s.close_receipt(self.check.id, number, started, rest, reason));
+    }
+
     pub(super) fn new(hub: Arc<Hub>, id: i64, commit: String, owner: String, delivery: Option<i64>) -> Self {
         let check = hub.queue_check(id, commit, owner);
         Self { hub, check, delivery }
@@ -289,8 +392,9 @@ impl PendingCheck {
         };
         let short = &commit[..commit.len().min(7)];
         let start = Instant::now();
-        let result = if one.is_some() && !stop() { check_work(hub, root, data, id, commit, commands, &stop) } else { Ok(Outcome::Pass) };
-        let took = start.elapsed().as_secs();
+        let rows = CommandRows::of(hub, id, *delivery);
+        let result = if one.is_some() && !stop() { check_work(hub, root, data, id, commit, commands, &rows, &stop) } else { Ok(Outcome::Pass) };
+        let ms = i64::try_from(start.elapsed().as_millis()).unwrap_or(i64::MAX);
         let ready = if !hub.pr_main_flow && matches!(result, Ok(Outcome::Pass)) && carry && !stop() {
             // The check still accepts /stop and can be superseded, but no
             // longer uses the workspace or blocks the next check.
@@ -319,7 +423,14 @@ impl PendingCheck {
                 return;
             }
         };
-        let took = format!("{}m{:02}s", took / 60, took % 60);
+        // before the notice, so its reader finds each row at its end
+        match &result {
+            _ if cancelled() => self.close_receipt(ReceiptResult::Stopped, ReceiptResult::NotRun, "/stop"),
+            Err(why) => self.close_receipt(ReceiptResult::CollabError, ReceiptResult::CollabError, why),
+            Ok(_) => self.close_receipt(ReceiptResult::Stopped, ReceiptResult::NotRun, "an earlier command did not pass"),
+        }
+        let took = format!("{}m{:02}s", ms / 60_000, ms / 1000 % 60);
+        let passed = format!("✓ task {id} at {short}: {}", commands.passed(&store::receipts::took(ms)));
         let (failed, note) = match result {
             _ if cancelled() => (Some("Call done again to run the check.".into()), format!("its check was stopped at {short} by /stop")),
             Ok(Outcome::Pass) => (None, String::new()),
@@ -346,11 +457,11 @@ impl PendingCheck {
         // one done with no commit checked the main branch: no approval to keep
         let result = match failed {
             None if solo && none && !carry => {
-                let text = format!("✓ task {id}'s check passed at {short} in {took}: approved, as no member reviews it; {}", store::NO_COMMIT_CHECK_END);
+                let text = format!("{passed}: approved, as no member reviews it; {}", store::NO_COMMIT_CHECK_END);
                 hub.notice_to("check", &text, Some(owner), about("check.alone"))
             }
             None if solo && hub.pr_main_flow && pr.is_none() => {
-                let text = format!("✓ task {id}'s check passed at {short} in {took}. {PR_MAIN_FLOW}");
+                let text = format!("{passed}. {PR_MAIN_FLOW}");
                 hub.notice_to("check", &text, Some(owner), about("check.alone"))
             }
             None if solo => (if !hub.pr_main_flow && delivery.is_none() && pr.is_none() { hub.set_approved(owner, commit) } else { Ok(()) }).and_then(|()| {
@@ -371,7 +482,7 @@ impl PendingCheck {
                     None if merged => format!("collab merges @{owner}'s branch now"),
                     None => format!("@{owner} can call ready"),
                 };
-                let text = format!("✓ task {id}'s check passed at {short} in {took}: {what}, {next}");
+                let text = format!("{passed}: {what}, {next}");
                 hub.notice_to("check", &text, Some(owner), about(if carry { "check.carry" } else { "check.alone" }))
             }),
             // the reviewer's one wake: its done note is in the done notice
@@ -379,7 +490,7 @@ impl PendingCheck {
                 // its read, which the wake carries, has the change
                 hub.change_due(id);
                 let to = reviewer.as_deref().map_or(String::new(), |r| format!(": {}", reviews(hub, r, id)));
-                hub.notice_to("check", &format!("✓ task {id}'s check passed at {short} in {took}{to}"), reviewer.as_deref(), about("check.pass"))
+                hub.notice_to("check", &format!("{passed}{to}"), reviewer.as_deref(), about("check.pass"))
             }
             Some(why) => {
                 // sent back as a review would, so the reviewer is done with it
@@ -793,11 +904,53 @@ enum Outcome {
     Signal(String),
 }
 
-fn check_work(hub: &Hub, root: &Path, data: &Path, id: i64, commit: &str, checks: &Checks, stop: &dyn Fn() -> bool) -> Result<Outcome, String> {
-    let (project, accept) = match checks {
-        Checks::Commands { project, accept } => (project, accept),
-        Checks::Unreadable(why) => return Err(why.clone()),
-    };
+/// The receipt rows of a check's commands, in their order; none for a check
+/// with no recorded delivery.
+struct CommandRows<'a> {
+    hub: &'a Hub,
+    task: i64,
+    delivery: Option<i64>,
+    ids: Vec<i64>,
+}
+
+impl<'a> CommandRows<'a> {
+    fn of(hub: &'a Hub, task: i64, delivery: Option<i64>) -> Self {
+        let ids = delivery.map_or(Ok(Vec::new()), |number| hub.read(|s| s.check_rows(task, number))).unwrap_or_else(|e| {
+            crate::log!("collab: could not read task {task}'s receipt: {e}");
+            Vec::new()
+        });
+        Self { hub, task, delivery, ids }
+    }
+
+    /// Writes the state of command `i`.
+    fn set(&self, i: usize, result: ReceiptResult, reason: Option<&str>, took: Option<Duration>) {
+        let Some(&row) = self.ids.get(i) else { return };
+        let ms = took.map(|t| i64::try_from(t.as_millis()).unwrap_or(i64::MAX));
+        self.hub.write_receipt(self.task, |s| s.set_receipt(row, result, reason, ms));
+    }
+
+    /// The commands run again from the first: what each said is no result.
+    fn again(&self) {
+        let Some(number) = self.delivery else { return };
+        let none = ReceiptRows { sha: None, tree: None, rows: &[] };
+        self.hub.write_receipt(self.task, |s| s.rearm_receipt(self.task, number, &none).map(|()| true));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn check_work(
+    hub: &Hub,
+    root: &Path,
+    data: &Path,
+    id: i64,
+    commit: &str,
+    checks: &Checks,
+    rows: &CommandRows,
+    stop: &dyn Fn() -> bool,
+) -> Result<Outcome, String> {
+    if let Checks::Unreadable(why) = checks {
+        return Err(why.clone());
+    }
     let short = &commit[..commit.len().min(7)];
     let dir = data.join("checks").join(format!("{id}-{short}"));
     let d = dir.to_string_lossy();
@@ -823,7 +976,12 @@ fn check_work(hub: &Hub, root: &Path, data: &Path, id: i64, commit: &str, checks
         }
     };
     let commands = |budget: Duration, start: Instant| {
-        for cmd in project.as_deref().into_iter().chain(accept.lines().filter_map(|l| l.strip_prefix("$ "))) {
+        for (i, cmd) in checks.commands().enumerate() {
+            if stop() {
+                return Ok(Outcome::Pass);
+            }
+            rows.set(i, ReceiptResult::Running, None, None);
+            let began = Instant::now();
             let (end, tail) = run_counted(
                 crate::platform::command_shell::command(cmd).current_dir(&dir).env("CARGO_TARGET_DIR", &target),
                 budget.saturating_sub(start.elapsed()),
@@ -831,31 +989,38 @@ fn check_work(hub: &Hub, root: &Path, data: &Path, id: i64, commit: &str, checks
                 &|progress| hub.check_progress(id, commit, progress),
             )
             .map_err(|e| format!("could not run `{cmd}`: {e}"))?;
+            let took = began.elapsed();
             let details = |why| format!("{why}{}\n```\n{tail}\n```", space_note(&target, crate::platform::scratch::free_bytes(&target)));
-            return Ok(match end {
-                End::Exit(s) if s.success() => continue,
-                End::Exit(s) => {
-                    if let Some(n) = signal(s) {
-                        return Ok(Outcome::Signal(details(format!(
-                            "`{cmd}` was killed by signal {n} from outside collab after {:.1} s",
-                            start.elapsed().as_secs_f64()
-                        ))));
-                    }
-                    Outcome::Failed(details(format!("`{cmd}` failed ({s})")))
+            let (row, reason, outcome) = match end {
+                End::Exit(s) if s.success() => {
+                    rows.set(i, ReceiptResult::Pass, None, Some(took));
+                    continue;
                 }
-                End::Late => Outcome::Late(details(format!(
-                    "The check timed out (limit: {} s) at `{cmd}`. To raise the limit, set `check-timeout` in the project data directory (seconds).",
-                    limit.as_secs()
-                ))),
-                End::Stopped => Outcome::Pass,
-            });
+                End::Exit(s) => match signal(s) {
+                    Some(n) => {
+                        let why = format!("`{cmd}` was killed by signal {n} from outside collab after {:.1} s", start.elapsed().as_secs_f64());
+                        (ReceiptResult::Killed, format!("signal {n}"), Outcome::Signal(details(why)))
+                    }
+                    None => (ReceiptResult::Fail, s.to_string(), Outcome::Failed(details(format!("`{cmd}` failed ({s})")))),
+                },
+                End::Late => {
+                    let limit = limit.as_secs();
+                    let why = format!(
+                        "The check timed out (limit: {limit} s) at `{cmd}`. To raise the limit, set `check-timeout` in the project data directory (seconds)."
+                    );
+                    // the check's, not this command's: the ones before used some of it
+                    (ReceiptResult::TimedOut, format!("check limit: {limit} s"), Outcome::Late(details(why)))
+                }
+                // by /stop, or by collab's own stop, after which it runs again
+                End::Stopped => return Ok(Outcome::Pass),
+            };
+            rows.set(i, row, Some(&reason), Some(took));
+            return Ok(outcome);
         }
         Ok(Outcome::Pass)
     };
     // a memory disk that fills mid-build would fail it for no fault of its own
-    if let Err(why) = super::builds::make_room(hub, data, &target, LOW_SPACE, stop) {
-        return Ok(Outcome::Failed(why));
-    }
+    super::builds::make_room(hub, data, &target, LOW_SPACE, stop)?;
     let mut budget = limit;
     let mut retried = false;
     loop {
@@ -876,6 +1041,7 @@ fn check_work(hub: &Hub, root: &Path, data: &Path, id: i64, commit: &str, checks
         match run {
             Ok(Outcome::Signal(why)) if !retried && !stop() && !budget.is_zero() => {
                 retried = true;
+                rows.again();
                 let text = format!("Task {id}'s check at {short} was interrupted. Retrying once within the same time limit.\n{why}");
                 let about = About { task: Some(id), sha: Some(commit.to_owned()), step: Some("check.retry".into()), ..About::default() };
                 hub.notice_to("check", &text, None, about).map_err(|e| e.to_string())?;

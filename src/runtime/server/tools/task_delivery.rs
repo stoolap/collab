@@ -206,6 +206,7 @@ impl Conn {
                 return Ok(Some(false));
             }
         };
+        let given = shot.as_ref().map(|(label, _)| (*label).to_owned());
         let shot = shot.map(|(label, from)| self.copy_delivery_shot(a.id, label, &from)).transpose()?;
         // a task is finished once its subtasks are: refused here
         // before a fetch or a check spends anything on it
@@ -431,6 +432,9 @@ impl Conn {
             }
             _ => None,
         };
+        // with no commit, the one its commands run at
+        let sha = record.as_ref().map(|(sha, _)| *sha).or(head.as_deref());
+        let tree = sha.and_then(|c| tree_of(&self.root, c));
         let mut delivery = None;
         let refused = self
             .hub
@@ -451,6 +455,9 @@ impl Conn {
                 } else if !carry && let Some(crew) = &crew {
                     reviewer = pick_reviewer(s, crew, Role::Reviewer, &self.name, "")?.or(person);
                 }
+                let mut rows = check_receipt(check.as_ref(), none);
+                rows.extend(evidence.receipt(s, a.id, &self.name, given.as_deref(), head.as_deref(), &accept)?);
+                let receipt = store::ReceiptRows { sha, tree: tree.as_deref(), rows: &rows };
                 let refused = s.done_delivery(
                     a.id,
                     &self.name,
@@ -458,7 +465,7 @@ impl Conn {
                     reviewer.as_deref(),
                     none,
                     head.as_deref(),
-                    Some(record.as_ref().map(|(sha, commands)| (*sha, commands.as_str()))),
+                    Some((record.as_ref().map(|(sha, commands)| (*sha, commands.as_str())), &receipt)),
                     pr,
                     offer_check,
                     ordinary.is_some(),
@@ -475,6 +482,7 @@ impl Conn {
             return Err("Test cut after the task write".into());
         }
         let pending = if !claim && refused.is_none() {
+            self.hub.receipt_changed(a.id);
             match (check_at, check) {
                 (Some(c), Some(cmd)) => Some((PendingCheck::new(self.hub.clone(), a.id, c, self.name.clone(), delivery), cmd)),
                 _ => {
@@ -529,17 +537,16 @@ impl Conn {
                     // The wake can run as soon as the notice is published.
                     // Keep its diff first, even when there is no check.
                     if let Some(r) = &reviewer {
-                        if let Some((diff, cmd)) = quick {
-                            self.hub.set_change(a.id, r, diff, cmd, !checked);
-                        } else if let Some(c) = &head {
-                            let args = changed.unwrap_or_else(|| vec!["diff".into(), format!("{}...{c}", main_at(&self.root))]);
-                            let args: Vec<&str> = args.iter().map(String::as_str).collect();
-                            if let Some(diff) = change(&self.root, &args) {
-                                self.hub.set_change(a.id, r, diff, format!("git {}", args.join(" ")), !checked);
-                            } else {
-                                self.hub.forget_change(a.id);
-                            }
-                        }
+                        let (diff, cmd) = quick
+                            .or_else(|| {
+                                let base = || Some(vec!["diff".into(), format!("{}...{}", main_at(&self.root), head.as_deref()?)]);
+                                let args = changed.filter(|_| head.is_some()).or_else(base)?;
+                                let args: Vec<&str> = args.iter().map(String::as_str).collect();
+                                Some((change(&self.root, &args)?, format!("git {}", args.join(" "))))
+                            })
+                            // no diff to show: its wake still carries the receipt
+                            .unwrap_or_default();
+                        self.hub.set_change(a.id, r, diff, cmd, !checked);
                     }
                     if let Some(r) = &reviewer {
                         if checked {
@@ -595,7 +602,9 @@ impl Conn {
                 } else if none {
                     // done_as kept it with no done commit, as its review opened
                     self.hub.forget_done_at(a.id);
-                    self.hub.forget_change(a.id);
+                    if reviewer.is_none() {
+                        self.hub.forget_change(a.id);
+                    }
                 }
                 if let Some((pending, cmd)) = pending {
                     pending.start(self.root.clone(), self.data.clone(), cmd, reviewer.clone(), carry);

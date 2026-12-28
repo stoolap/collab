@@ -48,6 +48,7 @@ mod plan_delegation;
 mod project_check;
 mod query;
 pub(crate) mod questions;
+pub(crate) mod receipts;
 pub(crate) mod refusals;
 mod report;
 mod schema;
@@ -58,6 +59,7 @@ pub(crate) use openai_migration::backup::BACKUP;
 pub(crate) use plan_delegation::PLAN_MEMBER;
 pub(crate) use project_check::CheckOffer;
 pub(crate) use questions::QuestionDelivery;
+pub(crate) use receipts::{Receipt, ReceiptKind, ReceiptLine, ReceiptResult, ReceiptRows};
 pub use report::{ReportBatch, ReportTask};
 #[cfg(test)]
 use schema::SCHEMA;
@@ -641,14 +643,15 @@ impl Session {
             // with no commit, no done commit either, else its commit ($7), in
             // the same step as its review opens: an approval never reads one
             // half
-            done: db.prepare(
+            done: db.prepare(&format!(
                 "UPDATE tasks SET status = $4, note = $1, reviewer = $5, no_commit = $6, done_at = CASE WHEN $6 THEN NULL ELSE COALESCE($7, done_at) END, \
-                 delivery = CASE WHEN $8 THEN COALESCE(delivery, 0) + 1 ELSE NULL END, check_sha = $9, check_commands = $10, check_passed = false, \
+                 delivery = CASE WHEN $8 THEN {} ELSE NULL END, check_sha = $9, check_commands = $10, check_passed = false, \
                  pr = COALESCE($11, pr), quick = CASE WHEN $12 AND quick = TRUE THEN FALSE ELSE quick END, \
                  plan_delegate_through = CASE WHEN $4 = 'done' THEN NULL ELSE plan_delegate_through END, \
                  report_seq = CASE WHEN $4 = 'done' AND status <> 'done' THEN (SELECT COALESCE(MAX(report_seq), 0) + 1 FROM tasks) ELSE report_seq END \
                  WHERE id = $2 AND owner = $3 AND (status = 'claimed' OR status = 'done' OR status = 'review')",
-            )?,
+                tasks::NEXT_DELIVERY
+            ))?,
             parts: db.prepare(
                 "SELECT id FROM tasks WHERE parent = $1 AND (status = 'open' OR status = 'claimed' OR status = 'review' OR status = 'scheduled') ORDER BY id",
             )?,

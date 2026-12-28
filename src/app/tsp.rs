@@ -75,7 +75,7 @@ pub(crate) use review::State as Review;
 pub(crate) use review::TaskReview;
 use text::*;
 // the terminal's Help panel lists tern's keys, its tool cards read calls as tern's
-pub(crate) use cards::{EDIT_LINES, ToolLine, diff_hunks, input, loud, notice_note, notice_parts, output, prepared, tool_line};
+pub(crate) use cards::{EDIT_LINES, ToolLine, diff_hunks, input, loud, notice_note, notice_parts, output, prepared, receipt_tone, tool_line};
 // the TUI's tray reads a member's cache and a shell's output as tern's
 pub(crate) use cards::{job_owner, job_ref, with_cache_state};
 pub(crate) use text::{closing, done_task, measure, presence, reply_parts, shot_of, thought_head};

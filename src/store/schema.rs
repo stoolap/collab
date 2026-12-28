@@ -117,6 +117,14 @@ pub(super) const SCHEMA: &[&str] = &[
     // so a file moved twice is one row
     "CREATE TABLE IF NOT EXISTS refusals (id INTEGER PRIMARY KEY AUTO_INCREMENT, at TIMESTAMP NOT NULL, member TEXT NOT NULL, provider TEXT NOT NULL, \
      tool TEXT NOT NULL, rule TEXT NOT NULL, reason TEXT NOT NULL, sample TEXT, file TEXT NOT NULL UNIQUE)",
+    // each thing collab ran for a delivery, did not run or was given with it
+    // (store/receipts.rs has the words of kind and result): the commit and
+    // its tree, `ms` it took, `runner` collab or a member, `place` commit
+    // (collab's worktree of it; NULL: nothing ran), `criterion` its accept line
+    "CREATE TABLE IF NOT EXISTS receipts (id INTEGER PRIMARY KEY AUTO_INCREMENT, task INTEGER NOT NULL, delivery INTEGER NOT NULL, sha TEXT, tree TEXT, \
+     kind TEXT NOT NULL, what TEXT NOT NULL, result TEXT NOT NULL, reason TEXT, ms INTEGER, runner TEXT NOT NULL, place TEXT, criterion TEXT, \
+     at TIMESTAMP DEFAULT NOW())",
+    "CREATE INDEX IF NOT EXISTS receipts_task ON receipts (task)",
 ];
 
 /// The columns added after their table's first version.

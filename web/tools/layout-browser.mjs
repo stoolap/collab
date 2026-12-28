@@ -166,8 +166,8 @@ export async function verifyFoldedLink({ evaluate, send, corpus }) {
   if (!corpus) return;
   const root = "document.querySelector('main .tsp-surface').shadowRoot";
   const records = JSON.stringify(corpusScene(corpus, "browser-review-cards")).replaceAll('"mode":"screen"', '"mode":"inline"');
-  await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 920, deviceScaleFactor: 1, mobile: false });
-  await evaluate(`document.querySelector('main').style.width = '1440px'; window.drawKind(${records}, false, 300, { reader: true, height: 920 })`);
+  await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
+  await evaluate(`document.querySelector('main').style.width = '1440px'; window.drawKind(${records}, false, 300, { reader: true, height: 1000 })`);
   // All fits, so focus on the head does not scroll and does not stop the view.
   assert.deepEqual(await evaluate(`(() => { const view = ${root}.querySelector('.cb-main-viewport'); return [view.hasAttribute('data-following'), view.scrollHeight - view.clientHeight]; })()`),
     [true, 0], "the view follows the end, with nothing to scroll");

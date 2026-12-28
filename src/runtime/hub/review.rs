@@ -4,6 +4,7 @@ use std::time::Instant;
 
 use super::{Change, Hub, State};
 use crate::nextest::Progress;
+use crate::store::{Receipt, ReceiptLine, Session};
 
 pub(crate) struct Check {
     pub(crate) id: i64,
@@ -58,6 +59,36 @@ impl Hub {
             st.kept_approval(name, commit);
         }
         Ok(passed)
+    }
+
+    /// The lines of task `id`'s newest receipt; empty when it has none.
+    pub(crate) fn receipt(&self, id: i64) -> stoolap::Result<Arc<[ReceiptLine]>> {
+        let mut st = self.lock();
+        if let Some(rows) = st.receipts.get(&id) {
+            return Ok(rows.clone());
+        }
+        let rows: Arc<[ReceiptLine]> = st.session.receipt(id)?.iter().map(Receipt::line).collect();
+        st.receipts.insert(id, rows.clone());
+        Ok(rows)
+    }
+
+    /// Writes to task `id`'s receipt with `f`, which says whether it changed
+    /// a row. The receipt decides nothing, so a failed write only goes to
+    /// the log.
+    pub(crate) fn write_receipt(&self, id: i64, f: impl FnOnce(&Session) -> stoolap::Result<bool>) {
+        let changed = f(&self.lock().session).unwrap_or_else(|e| {
+            crate::log!("collab: could not write task {id}'s receipt: {e}");
+            true
+        });
+        if changed {
+            self.receipt_changed(id);
+        }
+    }
+
+    /// Task `id`'s receipt has new rows: the screen reads it again.
+    pub(crate) fn receipt_changed(&self, id: i64) {
+        self.lock().receipts.remove(&id);
+        self.redraw();
     }
 
     /// Records that task `id` was done with its owner's branch at `commit`.

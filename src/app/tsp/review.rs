@@ -1378,11 +1378,21 @@ impl App {
     pub(crate) fn review_of(&self, e: &super::super::Entry) -> Option<&TaskReview> {
         let task = done_task(e)?;
         let review = self.task_review(task)?;
-        // a task sent back and done again: only its latest notice
-        if self.entries.iter().rev().find(|x| x.topic == "done" && done_task(x) == Some(task)).is_some_and(|x| !std::ptr::eq(x, e)) {
-            return None;
-        }
-        Some(review)
+        self.latest_done(task, e).then_some(review)
+    }
+
+    /// Whether no later done notice of `task` follows `e`: a task sent back
+    /// and done again shows its state on its latest notice only.
+    fn latest_done(&self, task: i64, e: &super::super::Entry) -> bool {
+        self.entries.iter().rev().find(|x| x.topic == "done" && done_task(x) == Some(task)).is_none_or(|x| std::ptr::eq(x, e))
+    }
+
+    /// The receipt of the delivery that done notice `e` is of; None for one
+    /// from before collab kept receipts.
+    pub(crate) fn receipt_of(&self, e: &super::super::Entry) -> Option<Arc<[crate::store::ReceiptLine]>> {
+        let task = done_task(e).filter(|_| e.topic == "done")?;
+        let rows = self.hub.receipt(task).ok().filter(|rows| !rows.is_empty())?;
+        self.latest_done(task, e).then_some(rows)
     }
 
     pub(super) fn task_review(&self, id: i64) -> Option<&TaskReview> {

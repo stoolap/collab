@@ -355,7 +355,7 @@ fn review_delivery(
                         cmd.record(true)
                     })
                     .map_err(stoolap::Error::internal)?;
-                let number = hub.write(|s| s.arm_check(id, c, &record, true))?;
+                let number = arm_check(hub, root, id, c, &cmd, &record, true)?;
                 hub.kept_done_at(id, c);
                 checks = true;
                 PendingCheck::new(hub.clone(), id, c.clone(), owner.clone(), Some(number)).start(Arc::from(root), Arc::from(data), cmd, None, true);

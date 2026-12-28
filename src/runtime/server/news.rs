@@ -111,6 +111,21 @@ pub(super) fn digest(hub: &Hub, name: &str, slot: usize, codex: bool, news: &str
     // its compaction keeps a wake's text whole but drops a tool's output
     let changes = hub.take_changes(slot);
     for (id, _, diff, cmd, _) in &changes {
+        // what ran at this delivery, before the diff that can be long
+        let receipt = hub.receipt(*id)?;
+        if !receipt.is_empty() {
+            let _ = write!(out, "\nReceipt of task {id}");
+            if let Some(c) = hub.done_at(*id) {
+                let _ = write!(out, " at {}", &c[..c.len().min(7)]);
+            }
+            out.push_str(":\n");
+        }
+        for row in receipt.iter() {
+            let _ = writeln!(out, "- {}: {}", row.head, row.what);
+        }
+        if cmd.is_empty() {
+            continue;
+        }
         if let Some(request) = hub.read(|s| s.quick_review_request(*id, name))? {
             let _ = write!(out, "\nQuick review of task {id}. {}", crate::runtime::wake::QUICK_REVIEW);
             crate::runtime::wake::quick_request(out, &request.title, request.accept.as_deref(), request.source.as_deref());
