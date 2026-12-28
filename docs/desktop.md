@@ -104,7 +104,7 @@ terminal shows.
 
 | Setting | Values | Default |
 |---|---|---|
-| Color scheme | 13 schemes | Collab |
+| Color scheme | Collab choices and ready-made schemes | Collab |
 | Font | monospaced fonts | Default |
 | Size | 8 to 32 | 13 |
 | Line height | 1.0 to 2.0 | 1.2 |
@@ -114,11 +114,13 @@ terminal shows.
 | Copy on select | on or off | on |
 
 The scheme **Collab** follows the theme of the app. **Collab Light**,
-**Collab Dark** and the ten other schemes do not change with it. The list
-groups those by their background, **Dark** and **Light**. The font
-**Default** is the app's own. The list then has the monospaced fonts of your
-computer. If your computer does not have the saved font, the terminal uses
-**Default**. Scrollback is a number of lines.
+**Collab Dark**, and the ready-made schemes do not change with it. The three
+Collab choices come first. The other schemes are grouped by background
+(**Dark** and **Light**) and sorted by name within each group.
+
+The font **Default** is the app's own. The list then has the monospaced fonts
+of your computer. If your computer does not have the saved font, the terminal
+uses **Default**. Scrollback is a number of lines.
 
 ### Close a terminal that runs something
 
