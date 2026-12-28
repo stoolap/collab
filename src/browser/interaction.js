@@ -33,12 +33,46 @@
         '[role=region][aria-label],[role=region][aria-labelledby],[role=dialog]'
     );
 
-    function prose(e) {
-        if (e.shadowRoot || e.matches('script,style,noscript')) return '';
-        const children = e instanceof HTMLSlotElement ? e.assignedNodes({flatten: true}) : e.childNodes;
+    const parts = (e) => e instanceof HTMLSlotElement ? e.assignedNodes({flatten: true}) : (e.shadowRoot || e).childNodes;
+    // A paragraph or a code block can have all its text in inline children.
+    const hasText = (e, deep = e.matches('p,pre,code')) => Array.prototype.some.call(parts(e), (node) => node.nodeType === Node.TEXT_NODE ? node.data.trim() :
+        node instanceof Element && (deep || node instanceof HTMLSlotElement) && !notable(node) && hasText(node, deep));
+    const prose = (e) => !e.matches('script,style,noscript') && hasText(e) &&!e.parentElement?.closest(captions);
+
+    // Joins the text of an element and its inline children in page order.
+    // Adds to `placed` each child that then needs no row of its own.
+    function sentence(e, placed) {
         let text = '';
-        for (const node of children) if (node.nodeType === Node.TEXT_NODE) text += node.data;
-        return text && !e.parentElement?.closest(captions) ? clip(clean(text)) : '';
+        let full = false;
+        function put(part, whole) {
+            if (full) return false;
+            const { length } = clean(text + part);
+            full = length > 120;
+            if (full && whole) text = `${text.trimEnd()}…`;
+            else text += part;
+            return !(full && whole);
+        }
+        function collect(e) {
+            for (const node of parts(e)) {
+                if (node.nodeType === Node.TEXT_NODE) put(node.data);
+                if (!(node instanceof Element)) continue;
+                const { display, visibility } = getComputedStyle(node);
+                if (display === 'none') continue;
+                if (tag(node) === 'br' || !/^(inline|contents)/.test(display)) put(' ');
+                else if (display === 'contents' ? visibility === 'visible' : visible(node)) {
+                    if (!notable(node)) {
+                        placed.add(node);
+                        collect(node);
+                    } else if (node.matches('a[href],button,[role=link],[role=button],[tabindex]')) {
+                        // A state such as `disabled` needs the control's own row.
+                        if (states(node).length) put(`[${id(node)}]`, true);
+                        else if (put(`[${[id(node), kind(node), title(node)].join(' ').trim()}]`, true)) placed.add(node);
+                    }
+                }
+            }
+        }
+        collect(e);
+        return clip(clean(text));
     }
 
     function* walk(root) {
@@ -68,8 +102,7 @@
         return n;
     }
 
-    function row(n, e, label = title(e)) {
-        const h = heading(e);
+    function states(e) {
         const state = [];
         for (const key of ['disabled', 'checked', 'selected', 'expanded']) {
             const aria = e.getAttribute('aria-' + key);
@@ -78,16 +111,24 @@
         }
         if (e instanceof HTMLInputElement && e.type === 'password') state.push(`length=${e.value.length}`);
         else if (e.matches('textarea,select,input:not([type=file]):not([type=hidden])')) state.push(`value=${JSON.stringify(clip(e.value))}`);
-        return `[${n}] ${h ? `h${h}` : kind(e)}${label ? ' ' + JSON.stringify(label) : ''}${state.length ? ' ' + state.join(' ') : ''}`;
+        return state;
+    }
+
+    function row(n, e, label) {
+        const h = heading(e);
+        return [`[${n}] ${h ? `h${h}` : kind(e)}`, ...(label ? [JSON.stringify(label)] : []), ...states(e)].join(' ');
     }
 
     function capture(root) {
         const rows = new Map();
+        const placed = new Set();
         const add = (e) => {
-            const label = notable(e) ? undefined : root ? '' : prose(e);
-            if (label === '' || !visible(e)) return;
+            if (placed.has(e)) return;
+            const named = notable(e);
+            if (!(named || (!root && prose(e))) || !visible(e)) return;
             const n = id(e);
-            rows.set(n, row(n, e, label));
+            const label = named ? title(e) : sentence(e, placed);
+            if (named || label) rows.set(n, row(n, e, label));
         };
         if (root && heading(root)) {
             const level = heading(root);

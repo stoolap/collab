@@ -801,6 +801,66 @@ fn browser_interaction_reads_visible_prose_and_reports_changes_to_it() {
 }
 
 #[test]
+fn browser_interaction_keeps_a_sentence_with_inline_children_whole() {
+    use serde_json::json;
+    if !super::available() {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let long = "word ".repeat(23);
+    std::fs::write(
+        root.path().join("fixture.html"),
+        format!(
+            r##"<!doctype html><title>Guide</title>
+            <p>Run <code>tool</code> in <b>a</b> <strong>clean</strong> <em>tree</em>, <span>as <b>one</b> user</span>. See <a href="#next">the <code>next</code> guide</a>, then press <button onclick="this.textContent = 'Sent'">Send</button>.</p>
+            <p>First<br>second<span style="display:none"> gone</span><span aria-hidden="true"> icon</span><span style="visibility:hidden"> blank</span>.</p>
+            <p aria-hidden="true">Not a mark: [2 button OK]</p>
+            <pre><code><span>let</span> <span>x</span><span>;</span></code></pre>
+            <p><a href="#only">Only a link</a></p>
+            <p>Not ready: <button disabled>Wait</button> <input aria-label="Name" value="a"></p>
+            <p>{long}<a href="#far">Far link</a> and <code>the rest</code></p>
+            <ul><li>Outer <b>item</b><ul><li>Inner item</li></ul></li></ul>
+            <x-note>Slotted <b>text</b></x-note>
+            <p><span><b>Nested</b> <code>tool</code></span></p>
+            <p>Start<span style="display:contents;visibility:hidden"> secret</span><span style="display:contents"> middle</span> end</p>
+            <script>document.querySelector('x-note').attachShadow({{mode: 'open'}}).innerHTML = '<p>Note: <slot></slot></p>';</script>"##
+        ),
+    )
+    .unwrap();
+    let pool = super::Pool::default();
+    let opened = interact(&pool, root.path(), json!([{"op":"open","file":"fixture.html"}]));
+    assert!(!opened.is_error, "{}", opened.text);
+    let read = interact(&pool, root.path(), json!([{"op":"read"}]));
+    let rows: Vec<_> = read.text.lines().skip(2).collect();
+    assert_eq!(
+        rows,
+        [
+            "[1] p \"Run tool in a clean tree, as one user. See [2 a the next guide], then press [3 button Send].\"",
+            "[4] p \"First second icon.\"",
+            "[5] p \"Not a mark: [2 button OK]\"",
+            "[6] pre \"let x;\"",
+            "[7] a \"Only a link\"",
+            "[8] p \"Not ready: [9]\"",
+            "[9] button \"Wait\" disabled",
+            "[10] input \"Name\" value=\"a\"",
+            &format!("[11] p \"{}…\"", long.trim_end()),
+            "[12] a \"Far link\"",
+            "[13] li \"Outer item\"",
+            "[14] li \"Inner item\"",
+            "[15] p \"Note: Slotted text\"",
+            "[16] p \"Nested tool\"",
+            "[17] p \"Start middle end\"",
+        ],
+        "{}",
+        read.text
+    );
+
+    let changed = interact(&pool, root.path(), json!([{"op":"click","target":3},{"op":"click","target":2}]));
+    assert!(!changed.is_error && changed.text.contains("1. click: ~ [1] p \"Run tool in") && changed.text.contains("[3 button Sent]"), "{}", changed.text);
+    assert!(changed.text.contains("2. click: Address: ") && changed.text.contains("fixture.html#next"), "{}", changed.text);
+}
+
+#[test]
 fn browser_interaction_uses_real_input_and_refuses_covered_targets() {
     use serde_json::json;
     if !super::available() {
