@@ -19,7 +19,7 @@ fn managed_browser_shot_is_one_mcp_image_and_survives_redelivery() {
     .unwrap();
     let (hub, server) = start(&paths).unwrap();
     let socket = ipc::connect(&paths.sock).unwrap();
-    ipc::read_timeout(&socket, Some(Duration::from_secs(6))).unwrap();
+    ipc::read_timeout(&socket, Some(BROWSER_REPLY)).unwrap();
     let mut writer = ipc::clone(&socket).unwrap();
     writeln!(writer, "collab-hello ann managed visual").unwrap();
     let mut reader = BufReader::new(socket);

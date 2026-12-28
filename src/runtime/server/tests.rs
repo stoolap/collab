@@ -161,6 +161,11 @@ fn browser_long_output_keeps_the_interrupted_step_and_boundary_denials() {
     server.close().unwrap();
 }
 
+/// Longer than a whole `browser` call may take. On a busy computer each browser
+/// start takes seconds, and a process's first call starts two: one for the
+/// WebRTC check.
+const BROWSER_REPLY: Duration = Duration::from_secs(65);
+
 #[test]
 fn browser_dispatches_on_the_new_claude_and_acp_tool_lists_only() {
     use serde_json::{Value, json};
@@ -189,7 +194,7 @@ fn browser_dispatches_on_the_new_claude_and_acp_tool_lists_only() {
         ("alone", "btw visual", &claude, true, false),
     ] {
         let socket = ipc::connect(&paths.sock).unwrap();
-        ipc::read_timeout(&socket, Some(Duration::from_secs(5))).unwrap();
+        ipc::read_timeout(&socket, Some(BROWSER_REPLY)).unwrap();
         let mut tx = ipc::clone(&socket).unwrap();
         writeln!(tx, "collab-hello {member} {mode}").unwrap();
         let mut rx = BufReader::new(socket);
