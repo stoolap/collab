@@ -111,7 +111,7 @@ impl Page {
             beyond = !viewport.contains(original.x, original.y, width, height);
             params["captureBeyondViewport"] = beyond.into();
             params["clip"] = json!({"x": original.x, "y": original.y, "width": width, "height": height, "scale": scale});
-        } else if !fits(self.width, self.height) {
+        } else if !fits(self.view.width, self.view.height) {
             return Err(reject("The viewport is too large. Set a smaller viewport or use target or full."));
         }
         let (image, (width, height)) = capture_image(params, |params| self.call("Page.captureScreenshot", params, wait))?;

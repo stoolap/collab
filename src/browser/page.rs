@@ -55,11 +55,25 @@ pub(super) enum Step {
     Shot { target: Option<Target>, full: Option<bool> },
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Theme {
     Light,
     Dark,
+}
+
+/// What `set` changes. It outlives the page: the next browser gets it too.
+#[derive(Clone, Copy)]
+pub(super) struct View {
+    width: u32,
+    height: u32,
+    theme: Option<Theme>,
+}
+
+impl Default for View {
+    fn default() -> Self {
+        Self { width: 1280, height: 800, theme: None }
+    }
 }
 
 impl Step {
@@ -97,8 +111,7 @@ pub(super) struct Page {
     events: Events,
     guards: Guards,
     interaction: Interaction,
-    width: u32,
-    height: u32,
+    view: View,
     /// The origin of the site start check. Empty in local mode.
     site_check: String,
     #[cfg(test)]
@@ -150,8 +163,7 @@ impl Page {
             events: Events::default(),
             guards,
             interaction: Interaction::default(),
-            width: 1280,
-            height: 800,
+            view: View::default(),
             site_check: String::new(),
             #[cfg(test)]
             settle_time: Duration::ZERO,
@@ -192,7 +204,7 @@ impl Page {
         ] {
             page.call(method, params, wait).map_err(|e| e.to_string())?;
         }
-        page.metrics(page.width, page.height, wait).map_err(|e| e.to_string())?;
+        page.metrics(page.view.width, page.view.height, wait).map_err(|e| e.to_string())?;
         Ok(page)
     }
 
@@ -333,7 +345,7 @@ impl Page {
                 Ok(if text.is_empty() { "No new console messages.".into() } else { text })
             }
             Step::Set { width, height, theme } => {
-                let (w, h) = (width.unwrap_or(self.width), height.unwrap_or(self.height));
+                let (w, h) = (width.unwrap_or(self.view.width), height.unwrap_or(self.view.height));
                 if !(1..=4096).contains(&w) || !(1..=4096).contains(&h) {
                     return Err(Error::Rejected("Use a viewport width and height from 1 to 4096 pixels.".into()));
                 }
@@ -342,11 +354,7 @@ impl Page {
                 }
                 let mut text = format!("Viewport: {w} × {h}.");
                 if let Some(theme) = theme {
-                    let theme = match theme {
-                        Theme::Light => "light",
-                        Theme::Dark => "dark",
-                    };
-                    self.call("Emulation.setEmulatedMedia", json!({"features": [{"name": "prefers-color-scheme", "value": theme}]}), wait)?;
+                    let theme = self.theme(theme, wait)?;
                     text.push_str(&format!(" Theme: {theme}."));
                 }
                 Ok(text)
@@ -357,7 +365,32 @@ impl Page {
 
     fn metrics(&mut self, w: u32, h: u32, wait: Wait<'_>) -> Result<(), Error> {
         self.call("Emulation.setDeviceMetricsOverride", json!({"width":w, "height":h, "deviceScaleFactor":1, "mobile":false}), wait)?;
-        (self.width, self.height) = (w, h);
+        (self.view.width, self.view.height) = (w, h);
+        Ok(())
+    }
+
+    fn theme(&mut self, theme: Theme, wait: Wait<'_>) -> Result<&'static str, Error> {
+        let name = match theme {
+            Theme::Light => "light",
+            Theme::Dark => "dark",
+        };
+        self.call("Emulation.setEmulatedMedia", json!({"features": [{"name": "prefers-color-scheme", "value": name}]}), wait)?;
+        self.view.theme = Some(theme);
+        Ok(name)
+    }
+
+    pub(super) fn view(&self) -> View {
+        self.view
+    }
+
+    /// Gives a new page the view of the one before it.
+    pub(super) fn restore_view(&mut self, view: View, wait: Wait<'_>) -> Result<(), Error> {
+        if (view.width, view.height) != (self.view.width, self.view.height) {
+            self.metrics(view.width, view.height, wait)?;
+        }
+        if let Some(theme) = view.theme {
+            self.theme(theme, wait)?;
+        }
         Ok(())
     }
 

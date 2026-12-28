@@ -153,3 +153,8 @@ The tool does not open or reuse your personal Chrome profile or its logins.
 It does not upload or download files, or let a member control several
 tabs. For sign-in or file transfer in your own browser, use that browser
 directly.
+
+{% include release-note.html after="0.9.2" %}
+
+When a page opens in a new process, it keeps the viewport and theme that
+the member last gave with `set`.

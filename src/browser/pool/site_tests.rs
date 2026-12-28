@@ -178,6 +178,42 @@ fn browser_site_switches_processes_and_keeps_scope_at_the_proxy() {
 }
 
 #[test]
+fn browser_site_and_local_pages_keep_the_view_that_set_gave() {
+    if !crate::platform::browser::SITE_SUPPORTED {
+        return;
+    }
+    let Some(exe) = Executable::installed() else { return };
+    let root = tempfile::tempdir().unwrap();
+    // The page keeps what it saw while it loaded.
+    let page = "<!doctype html><script>const dark = matchMedia('(prefers-color-scheme: dark)').matches; window.seen = [innerWidth, innerHeight, dark]</script>";
+    std::fs::write(root.path().join("local.html"), page).unwrap();
+    let server = Http::with_reply(move |socket| {
+        request_target(socket);
+        html(socket, page);
+    });
+    let pool = Pool::default();
+    let make = || site_proxy(server.at, server.at);
+    let run = |steps| {
+        let mut call = fixture("alice", root.path(), steps);
+        call.site =
+            Some(Site { saved: &|_| Ok(vec!["http://site.test:80".into()]), approve: &|_, _| panic!("saved approval needs no card"), proxy: Some(&make) });
+        let result = pool.run_with(call, exe);
+        assert!(!result.is_error, "{}", result.text);
+        result.text
+    };
+    let seen = json!({"op":"eval","js":"window.seen"});
+    let site = json!({"op":"open","url":"http://site.test/"});
+    let local = json!({"op":"open","file":"local.html"});
+
+    let text = run(json!([{"op":"set","width":560,"height":480,"theme":"dark"}, site, seen]));
+    assert!(text.contains("[560,480,true]"), "{text}");
+    let text = run(json!([local, seen]));
+    assert!(text.starts_with("Closed the site browser") && text.contains("[560,480,true]"), "{text}");
+    let text = run(json!([{"op":"set","width":640,"theme":"light"}, site, seen]));
+    assert!(text.contains("[640,480,false]"), "{text}");
+}
+
+#[test]
 fn browser_site_revocation_ends_site_processes_and_refuses_a_stale_snapshot() {
     if !crate::platform::browser::SITE_SUPPORTED {
         return;

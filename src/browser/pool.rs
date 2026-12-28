@@ -24,7 +24,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::cdp::{Error, Wait};
-use super::page::{Page, Step};
+use super::page::{Page, Step, View};
 use super::process::Executable;
 use super::proxy::{Cancel, Proxy};
 use super::tool::{CUT, TEXT_LIMIT};
@@ -70,6 +70,7 @@ struct Slot {
 struct State {
     page: Option<Page>,
     opened: bool,
+    view: View,
     next_element_number: u64,
     idle: Option<Instant>,
     reaping: bool,
@@ -312,9 +313,10 @@ impl Run<'_> {
         Ok(Some(origin))
     }
 
-    fn start(&mut self, page: Page) -> Result<(), String> {
+    fn start(&mut self, page: Page, wait: Wait<'_>) -> Result<(), String> {
         let mut page = page;
         page.set_next_element_number(self.state.next_element_number);
+        page.restore_view(self.state.view, wait).map_err(|e| e.to_string())?;
         if !self.state.reaping {
             if let Some(finished) = self.state.reaper.take() {
                 let _ = finished.join();
@@ -375,7 +377,7 @@ impl Run<'_> {
             #[cfg(test)]
             fixture.is_some(),
         )
-        .and_then(|page| self.start(page));
+        .and_then(|page| self.start(page, wait));
         if result.is_err() {
             self.slot.clear_page(self.state);
         }
@@ -470,7 +472,8 @@ impl Run<'_> {
             } else if approved.is_some() {
                 self.start_site(within(START_LIMIT))
             } else {
-                Page::start(self.exe, self.call.tree, self.call.scratch, self.call.check_file.clone(), within(START_LIMIT)).and_then(|page| self.start(page))
+                let wait = within(START_LIMIT);
+                Page::start(self.exe, self.call.tree, self.call.scratch, self.call.check_file.clone(), wait).and_then(|page| self.start(page, wait))
             };
             let wait = within(STEP_LIMIT);
             if let Err(error) = ready.and_then(|_| approved.map_or(Ok(()), |(origin, saved)| self.grant(origin, saved, wait))) {
@@ -490,6 +493,7 @@ impl Run<'_> {
             let Some(page) = self.state.page.as_mut() else { return Output::error("Chromium did not start.") };
             let result = page.step(step, wait);
             self.state.next_element_number = page.next_element_number();
+            self.state.view = page.view();
             match result {
                 Ok((result, captured)) => {
                     if captured.is_some() {
