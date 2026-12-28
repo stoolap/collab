@@ -81,11 +81,11 @@ impl Write for Socket {
 }
 
 /// Which listeners have a connection, after `POLL` at the latest.
-pub(super) fn waiting(listeners: [&TcpListener; 2]) -> [bool; 2] {
+pub(super) fn waiting<const N: usize>(listeners: [&TcpListener; N]) -> [bool; N] {
     let mut entries = listeners.map(|listener| entry(listener, POLLIN));
     match poll(&mut entries, POLL) {
         Ok(true) => entries.map(|entry| entry.revents & POLLIN != 0),
-        _ => [false; 2],
+        _ => [false; N],
     }
 }
 

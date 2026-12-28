@@ -167,6 +167,149 @@ fn browser_proxy_relay_keeps_the_buffered_bytes_for_connect_and_websocket() {
 }
 
 #[test]
+fn browser_site_proxy_matches_origin_before_resolution_and_forwards_http_ws_and_connect() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let local = listener.local_addr().unwrap();
+    let (resolve, resolved) = mpsc::channel();
+    let proxy = Proxy::start_test_site(
+        move |name, port| {
+            resolve.send((name.to_owned(), port)).unwrap();
+            Ok(vec![SocketAddr::new(Ipv4Addr::new(9, 9, 9, 9).into(), port)])
+        },
+        move |address| {
+            assert_eq!(address.ip(), IpAddr::V4(Ipv4Addr::new(9, 9, 9, 9)));
+            Some(local)
+        },
+    )
+    .unwrap();
+    assert!(proxy.is_site());
+    assert!(proxy.allow_origin(Origin::parse("http://site.test/").unwrap()));
+    for request in [
+        "GET http://site.test/ HTTP/1.1\r\nHost: other.test\r\n\r\n",
+        "GET http://site.test/ HTTP/1.1\r\nHost: site.test\r\nHost: site.test\r\n\r\n",
+        "GET http://site.test/ HTTP/1.1\r\n\r\n",
+        "GET http://site.test:81/ HTTP/1.1\r\nHost: site.test:81\r\n\r\n",
+        "GET http://child.site.test/resource HTTP/1.1\r\nHost: child.site.test\r\n\r\n",
+        "GET http://elsewhere.test/redirect HTTP/1.1\r\nHost: elsewhere.test\r\n\r\n",
+        "GET ws://other.test/socket HTTP/1.1\r\nHost: other.test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n",
+        "CONNECT site.test:80 HTTP/1.1\r\nHost: site.test:80\r\n\r\n",
+    ] {
+        assert!(exchange(proxy.address(), request).starts_with("HTTP/1.1 403"), "{request}");
+    }
+    assert!(resolved.try_recv().is_err());
+    assert_eq!(
+        proxy.take_blocked(),
+        ["http://child.site.test:80", "http://elsewhere.test:80", "http://other.test:80", "http://site.test:80", "http://site.test:81", "https://site.test:80"]
+            .into_iter()
+            .zip([1, 1, 1, 3, 1, 1])
+            .map(|(s, count)| (s.to_owned(), count))
+            .collect::<Vec<_>>()
+    );
+    let https = Origin::parse("https://site.test/").unwrap();
+    assert!(proxy.allow_origin(https.clone()));
+    assert!(proxy.allow_origin(https));
+    thread::scope(|scope| {
+        let accepts = listener.try_clone().unwrap();
+        scope.spawn(move || {
+            let mut server = BufReader::new(accept(accepts.try_clone().unwrap()));
+            assert_eq!(line_head(&mut server), "GET /home?test HTTP/1.1\r\nHost: SITE.test\r\nConnection: close\r\n\r\n");
+            server.get_mut().write_all(b"HTTP/1.1 302 Found\r\nLocation: http://elsewhere.test/redirect\r\nContent-Length: 0\r\n\r\n").unwrap();
+            drop(server);
+            let mut server = BufReader::new(accept(accepts.try_clone().unwrap()));
+            let head = line_head(&mut server);
+            assert!(head.starts_with("GET /socket HTTP/1.1\r\n"));
+            assert!(head.contains("Upgrade: websocket\r\n"));
+            server.get_mut().write_all(b"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n").unwrap();
+            let mut first = Some(server);
+            for _ in 0..2 {
+                let mut server = first.take().unwrap_or_else(|| BufReader::new(accept(accepts.try_clone().unwrap())));
+                let mut frame = [0; 4];
+                server.read_exact(&mut frame).unwrap();
+                assert_eq!(&frame, b"ping");
+                server.get_mut().write_all(b"pong").unwrap();
+            }
+        });
+        let redirect = exchange(proxy.address(), "GET http://SITE.test/home?test HTTP/1.1\r\nHost: site.test:80\r\n\r\n");
+        assert!(redirect.contains("Location: http://elsewhere.test/redirect\r\n"), "{redirect}");
+        for (request, response) in [
+            ("GET ws://site.test/socket HTTP/1.1\r\nHost: site.test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\nping", "HTTP/1.1 101"),
+            ("CONNECT SITE.test:443 HTTP/1.1\r\nHost: site.test:443\r\n\r\nping", "HTTP/1.1 200"),
+        ] {
+            let mut client = BufReader::new(connect(proxy.address()));
+            client.get_mut().write_all(request.as_bytes()).unwrap();
+            assert!(line_head(&mut client).starts_with(response));
+            let mut frame = [0; 4];
+            client.read_exact(&mut frame).unwrap();
+            assert_eq!(&frame, b"pong");
+        }
+    });
+    assert_eq!(resolved.try_iter().collect::<Vec<_>>(), vec![("site.test".into(), 80), ("site.test".into(), 80), ("site.test".into(), 443)]);
+    assert!(proxy.take_blocked().is_empty());
+}
+
+#[test]
+fn browser_site_proxy_refuses_all_mixed_answers_and_the_local_file_gate() {
+    let root = tempfile::tempdir().unwrap();
+    let local = start(root.path(), root.path());
+    fs::write(root.path().join("index.html"), "local only").unwrap();
+    let file = local.file_url(Path::new("index.html")).unwrap();
+    assert!(get(&local, &file).ends_with("local only"));
+    let origin = Origin::parse(&file).unwrap();
+    let local_host = origin.to_string();
+    let local_host = local_host.strip_prefix("http://").unwrap();
+    let proxy = Proxy::start_site().unwrap();
+    assert!(!proxy.allow_origin(origin));
+    assert!(proxy.file_origin().is_none());
+    assert!(proxy.file_url(Path::new("index.html")).is_err());
+    assert!(proxy.take_file_refusals().is_empty());
+    assert!(exchange(proxy.address(), &format!("GET {file} HTTP/1.1\r\nHost: {local_host}\r\n\r\n")).starts_with("HTTP/1.1 403"));
+
+    let (attempt, attempts) = mpsc::channel();
+    let proxy = Proxy::start_test_site(
+        |_, port| Ok(vec![SocketAddr::new(Ipv4Addr::new(9, 9, 9, 9).into(), port), SocketAddr::new(Ipv4Addr::UNSPECIFIED.into(), port)]),
+        move |address| {
+            attempt.send(address).unwrap();
+            None
+        },
+    )
+    .unwrap();
+    assert!(proxy.allow_origin(Origin::parse("http://mixed.test/").unwrap()));
+    assert!(exchange(proxy.address(), "GET http://mixed.test/item HTTP/1.1\r\nHost: mixed.test\r\n\r\n").starts_with("HTTP/1.1 403"));
+    assert_eq!(proxy.take_blocked(), vec![("http://mixed.test:80".into(), 1)]);
+    assert!(attempts.try_recv().is_err());
+}
+
+#[test]
+fn browser_site_proxy_drop_does_not_wait_for_dns() {
+    let (begin, began) = mpsc::channel();
+    let (release, released) = mpsc::channel();
+    let (attempt, attempts) = mpsc::channel();
+    let released = Mutex::new(released);
+    let proxy = Proxy::start_test_site(
+        move |_, port| {
+            begin.send(()).unwrap();
+            let _ = released.lock().unwrap().recv_timeout(LIMIT);
+            Ok(vec![SocketAddr::new(Ipv4Addr::new(9, 9, 9, 9).into(), port)])
+        },
+        move |address| {
+            attempt.send(address).unwrap();
+            None
+        },
+    )
+    .unwrap();
+    assert!(proxy.allow_origin(Origin::parse("http://slow.test/").unwrap()));
+    let mut client = connect(proxy.address());
+    client.write_all(b"GET http://slow.test/ HTTP/1.1\r\nHost: slow.test\r\n\r\n").unwrap();
+    began.recv_timeout(LIMIT).unwrap();
+    let start = Instant::now();
+    drop(proxy);
+    assert!(start.elapsed() < Duration::from_secs(1));
+    let _ = release.send(());
+    assert_eq!(client.read(&mut [0]).unwrap(), 0);
+    assert!(attempts.try_recv().is_err());
+}
+
+#[test]
 fn browser_proxy_file_gate_checks_tokens_links_paths_and_subresources() {
     let dir = tempfile::tempdir().unwrap();
     let tree = dir.path().join("tree");

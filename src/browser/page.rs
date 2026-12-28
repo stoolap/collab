@@ -237,7 +237,7 @@ impl Page {
     /// Pages have the pickers only in a secure context, so `about:blank`
     /// cannot show whether Chromium turned them off.
     pub(super) fn lacks_pickers(&mut self, wait: Wait<'_>) -> Result<bool, Error> {
-        let origin = self.proxy.file_origin();
+        let origin = self.proxy.file_origin().ok_or_else(|| Error::Rejected("The site browser has no file server.".into()))?;
         self.navigate(&origin, wait)?;
         let lacks =
             self.evaluate("isSecureContext && !['showOpenFilePicker', 'showSaveFilePicker', 'showDirectoryPicker'].some(name => name in window)", wait)?;

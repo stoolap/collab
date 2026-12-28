@@ -1,6 +1,7 @@
-//! The browser's only HTTP route. It never resolves a host name.
+//! The browser's only HTTP route. Only the site proxy resolves names.
 
 mod files;
+mod site;
 mod socket;
 #[cfg(test)]
 mod tests;
@@ -15,7 +16,10 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use files::Files;
+use site::Scope;
 use socket::Socket;
+
+use super::Origin;
 
 const CONNECT: Duration = Duration::from_millis(150);
 const HEAD_TIMEOUT: Duration = Duration::from_secs(5);
@@ -26,7 +30,7 @@ pub(crate) type FileRule = Box<dyn Fn(&Path) -> Option<String> + Send + Sync>;
 
 pub(crate) struct Proxy {
     address: SocketAddr,
-    files: Arc<Files>,
+    files: Option<Arc<Files>>,
     state: Arc<State>,
     listener: Option<JoinHandle<()>>,
 }
@@ -35,30 +39,59 @@ pub(crate) struct Proxy {
 struct State {
     stop: AtomicBool,
     blocked: Mutex<BTreeMap<String, usize>>,
+    site: Option<Scope>,
 }
 
 impl State {
     fn stopped(&self) -> bool {
         self.stop.load(Ordering::Acquire)
     }
+
+    fn block(&self, key: String) {
+        let mut blocked = self.blocked.lock().unwrap_or_else(|e| e.into_inner());
+        let count = blocked.entry(key).or_default();
+        *count = count.saturating_add(1);
+    }
 }
 
 impl Proxy {
     pub(crate) fn start(worktree: &Path, scratch: &Path, deny_file: FileRule) -> io::Result<Self> {
-        let bind = || -> io::Result<TcpListener> {
-            let socket = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-            socket.set_nonblocking(true)?;
-            Ok(socket)
-        };
-        let proxy = bind()?;
         let file_server = bind()?;
-        let address = proxy.local_addr()?;
         let files = Arc::new(Files::new(file_server.local_addr()?, worktree, scratch, deny_file)?);
-        let state = Arc::new(State::default());
-        let worker_files = files.clone();
+        Self::start_listener(Some((file_server, files)), State::default())
+    }
+
+    #[allow(dead_code)] // The caller that offers site mode lands separately.
+    pub(crate) fn start_site() -> io::Result<Self> {
+        Self::start_listener(None, State { site: Some(Scope::default()), ..State::default() })
+    }
+
+    #[allow(dead_code)] // The caller that offers site mode lands separately.
+    pub(crate) fn is_site(&self) -> bool {
+        self.state.site.is_some()
+    }
+
+    #[allow(dead_code)] // The caller that offers site mode lands separately.
+    pub(crate) fn allow_origin(&self, origin: Origin) -> bool {
+        self.state.site.as_ref().is_some_and(|scope| scope.allow(origin))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn start_test_site(
+        resolve: impl Fn(&str, u16) -> io::Result<Vec<SocketAddr>> + Send + Sync + 'static,
+        map: impl Fn(SocketAddr) -> Option<SocketAddr> + Send + Sync + 'static,
+    ) -> io::Result<Self> {
+        Self::start_listener(None, State { site: Some(Scope::fixture(Box::new(resolve), Box::new(map))), ..State::default() })
+    }
+
+    fn start_listener(file_server: Option<(TcpListener, Arc<Files>)>, state: State) -> io::Result<Self> {
+        let proxy = bind()?;
+        let address = proxy.local_addr()?;
+        let files = file_server.as_ref().map(|(_, files)| files.clone());
+        let state = Arc::new(state);
         let worker_state = state.clone();
         let listener = thread::Builder::new().name("browser boundary".into()).spawn(move || {
-            listen(&proxy, &file_server, address, &worker_files, &worker_state);
+            listen(&proxy, file_server.as_ref(), address, &worker_state);
         })?;
         Ok(Self { address, files, state, listener: Some(listener) })
     }
@@ -67,12 +100,12 @@ impl Proxy {
         self.address
     }
 
-    pub(crate) fn file_origin(&self) -> String {
-        self.files.origin()
+    pub(crate) fn file_origin(&self) -> Option<String> {
+        self.files.as_ref().map(|files| files.origin())
     }
 
     pub(crate) fn file_url(&self, file: &Path) -> Result<String, String> {
-        self.files.url(file)
+        self.files.as_ref().ok_or("The site browser cannot open local files.")?.url(file)
     }
 
     pub(crate) fn take_blocked(&self) -> Vec<(String, usize)> {
@@ -80,8 +113,14 @@ impl Proxy {
     }
 
     pub(crate) fn take_file_refusals(&self) -> Vec<(PathBuf, String)> {
-        self.files.take_refusals()
+        self.files.as_ref().map_or_else(Vec::new, |files| files.take_refusals())
     }
+}
+
+fn bind() -> io::Result<TcpListener> {
+    let socket = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+    socket.set_nonblocking(true)?;
+    Ok(socket)
 }
 
 impl Drop for Proxy {
@@ -93,10 +132,10 @@ impl Drop for Proxy {
     }
 }
 
-fn listen(proxy: &TcpListener, file_server: &TcpListener, address: SocketAddr, files: &Arc<Files>, state: &Arc<State>) {
+fn listen(proxy: &TcpListener, file_server: Option<&(TcpListener, Arc<Files>)>, address: SocketAddr, state: &Arc<State>) {
     let mut workers: Vec<JoinHandle<()>> = Vec::new();
     while !state.stopped() {
-        let ready = socket::waiting([proxy, file_server]);
+        let ready = if let Some((file, _)) = file_server { socket::waiting([proxy, file]) } else { [socket::waiting([proxy])[0], false] };
         if ready == [false; 2] || state.stopped() {
             continue;
         }
@@ -108,18 +147,17 @@ fn listen(proxy: &TcpListener, file_server: &TcpListener, address: SocketAddr, f
                 i += 1;
             }
         }
-        for ((listener, is_file), ready) in [(proxy, false), (file_server, true)].into_iter().zip(ready) {
-            if !ready {
-                continue;
-            }
+        let file_listener = file_server.map(|(listener, files)| (listener, Some(files)));
+        for (target, ready) in [Some((proxy, None)), file_listener].into_iter().zip(ready) {
+            let Some((listener, files)) = target.filter(|_| ready) else { continue };
             let Ok((stream, _)) = listener.accept() else { continue };
             if workers.len() >= CLIENTS {
                 continue;
             }
             let state = state.clone();
-            let files = files.clone();
+            let files = files.cloned();
             if let Ok(worker) = thread::Builder::new().name("browser connection".into()).spawn(move || {
-                let _ = connection(stream, is_file, address, &files, &state);
+                let _ = connection(stream, address, files.as_deref(), &state);
             }) {
                 workers.push(worker);
             }
@@ -237,21 +275,21 @@ fn loopback(host: &str, port: u16) -> [Option<SocketAddr>; 2] {
     [ip.map(|ip| SocketAddr::new(ip, port)), None]
 }
 
-fn connection(client: TcpStream, is_file: bool, proxy: SocketAddr, files: &Files, state: &State) -> io::Result<()> {
+fn connection(client: TcpStream, proxy: SocketAddr, files: Option<&Files>, state: &State) -> io::Result<()> {
     let mut client = BufReader::new(Socket::new(client)?);
     let mut raw = String::new();
     request_head(&mut client, state, &mut raw)?;
     let Some(head) = parse_head(&raw) else { return status(client.get_mut(), "400 Bad Request", state) };
-    if is_file {
+    if let Some(files) = files {
         return files.serve(client.get_mut(), &head, state);
+    }
+    if let Some(scope) = &state.site {
+        return site::connection(client, &head, state, scope);
     }
     let Some(target) = Target::parse(&head) else { return status(client.get_mut(), "400 Bad Request", state) };
     let candidates = loopback(target.host, target.port);
     if candidates[0].is_none() || candidates.contains(&Some(proxy)) {
-        let mut blocked = state.blocked.lock().unwrap_or_else(|e| e.into_inner());
-        let count = blocked.entry(target.key()).or_default();
-        *count = count.saturating_add(1);
-        drop(blocked);
+        state.block(target.key());
         return status(client.get_mut(), "403 Target is not allowed", state);
     }
     let mut server = None;
@@ -265,12 +303,16 @@ fn connection(client: TcpStream, is_file: bool, proxy: SocketAddr, files: &Files
         }
     }
     let Some(server) = server else { return status(client.get_mut(), "502 Loopback connection failed", state) };
+    forward_to(client, server, &head, &target, state)
+}
+
+fn forward_to(mut client: BufReader<Socket>, server: TcpStream, head: &Head<'_>, target: &Target<'_>, state: &State) -> io::Result<()> {
     let server = Socket::new(server)?;
     if target.tunnel {
         send(client.get_mut(), b"HTTP/1.1 200 Connection Established\r\n\r\n", state)?;
         return relay(client, server, None, state);
     }
-    forward(client, server, &head, &target, state)
+    forward(client, server, head, target, state)
 }
 
 fn forward(mut client: BufReader<Socket>, mut server: Socket, head: &Head<'_>, target: &Target<'_>, state: &State) -> io::Result<()> {
