@@ -416,7 +416,9 @@ pub(super) fn assert_own_requests_off(page: &Page) {
     assert!(args.matches("--enable-features=").count() <= 1, "{args}");
     let prefs = std::fs::read(page.profile().join("Default/Preferences")).unwrap();
     let prefs: serde_json::Value = serde_json::from_slice(&prefs).unwrap();
-    assert_eq!(prefs["browser"]["enable_spellchecking"], false, "{prefs}");
+    for off in ["/browser/enable_spellchecking", "/browser/enable_text_prediction_v2", "/edge_shopping_assistant_enabled", "/smartscreen/enabled"] {
+        assert_eq!(prefs.pointer(off), Some(&json!(false)), "{off}: {prefs}");
+    }
     assert_eq!(prefs["webrtc"]["ip_handling_policy"], "disable_non_proxied_udp", "{prefs}");
 }
 
@@ -645,17 +647,9 @@ fn browser_makes_no_request_of_its_own() {
         (run(false), control.join().unwrap())
     });
     if args.contains("msedge") {
-        // Edge also calls Microsoft's services. The proxy refuses them.
-        eprintln!("Edge's requests to its own services are not checked: {own:?}");
-        let stopped = [
-            "www.google.com:443",
-            "clients2.google.com:80",
-            "content-autofill.googleapis.com:443",
-            "redirector.gvt1.com:443",
-            "www.gstatic.com:443",
-            "accounts.google.com:443",
-        ];
-        assert!(!own.iter().any(|(to, _)| stopped.contains(&to.as_str())), "{own:?}");
+        // Edge gets its list of sites with bad ads once. No setting stops that.
+        assert!(own.is_empty() || own == [("edge.microsoft.com:443".into(), 1)], "{own:?}");
+        assert!(seen.len() > 1, "{seen:?}");
         return;
     }
     // Unlike full Chromium, the Headless Shell has none of these services.

@@ -38,9 +38,11 @@ pub(super) const PICKERS: &str = "--disable-blink-features=FileSystemAccessLocal
 /// like one that the page made. In order: the time, form predictions, a
 /// connection to the search engine, its AI mode, in 159 the spelling
 /// dictionary, which the profile turns off too, and in Google Chrome the key
-/// for live Safe Browsing lookups. An unknown name is ignored, but a second
+/// for live Safe Browsing lookups. Then those of Microsoft Edge, found by
+/// trying the names in 159: its experiments, an offer beside a password field,
+/// and the shopping settings. An unknown name is ignored, but a second
 /// `--disable-features` replaces the first.
-pub(super) const OWN_REQUESTS: &str = "--disable-features=NetworkTimeServiceQuerying,AutofillServerCommunication,PreconnectToSearch,AimEnabled,OnDemandSpellcheckInitialization,SafeBrowsingHashPrefixRealTimeLookups";
+pub(super) const OWN_REQUESTS: &str = "--disable-features=NetworkTimeServiceQuerying,AutofillServerCommunication,PreconnectToSearch,AimEnabled,OnDemandSpellcheckInitialization,SafeBrowsingHashPrefixRealTimeLookups,msUXConfigService,msEdgePasswordIris,msEdgeShoppingCohorts";
 pub(super) const SITE_SANDBOX: &str = "Chromium's sandbox does not work on this system. Sites stay closed; local pages work.";
 pub(super) const FLAGS: &[&str] = &[
     "--headless=new",
@@ -314,7 +316,12 @@ impl Process {
             prefs["webrtc"] = json!({"ip_handling_policy":"disable_non_proxied_udp"});
         }
         if flags.clone().any(|flag| flag == OWN_REQUESTS) {
-            prefs["browser"] = json!({"enable_spellchecking":false});
+            // The other three are Edge's: it sends typed text to a service
+            // that predicts the next words, and asks which sites are shops
+            // and, on Windows, whether each address is safe.
+            prefs["browser"] = json!({"enable_spellchecking":false, "enable_text_prediction_v2":false});
+            prefs["edge_shopping_assistant_enabled"] = json!(false);
+            prefs["smartscreen"] = json!({"enabled":false});
         }
         let default = profile.path().join("Default");
         std::fs::create_dir(&default)?;

@@ -49,13 +49,15 @@ finds a browser. Existing sessions keep their tool capabilities. Start a
 new member conversation to get the current tool. OpenAI compaction does
 not add site access to an existing session.
 
-With Chromium and Chrome, Collab turns off background requests for
-features such as form predictions, spelling, and live Safe Browsing
-lookups. Spelling marks do not appear in screenshots. Do not rely on the
-tool for Safe Browsing warnings.
+Collab turns off background requests for features such as form
+predictions, spelling, and live Safe Browsing lookups. In Edge, it also
+turns off text prediction, shopping, and SmartScreen. Spelling marks do
+not appear in screenshots. Do not rely on the tool for Safe Browsing or
+SmartScreen warnings.
 
-Edge also tries to reach Microsoft's services. Collab blocks these
-requests. They appear as `Blocked:` lines, but the page did not make them.
+Edge still tries to get a list of sites with intrusive ads. Collab blocks
+this request. It can appear as a `Blocked:` line for
+`edge.microsoft.com:443`, but the page did not make it.
 
 On Windows, Chromium checks for an empty Windows password when it starts
 with a new profile. Windows counts each check as a failed sign-in, and
