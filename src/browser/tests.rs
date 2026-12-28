@@ -950,13 +950,26 @@ fn browser_settle_ends_at_stop() {
         return;
     }
     let (root, http, pool) = (tempfile::tempdir().unwrap(), restless_site(), Pool::default());
+    let url = format!("http://{}/silent", http.at);
+    let opened = interact(&pool, root.path(), json!([{"op":"open","url":format!("http://{}/", http.at)}]));
+    assert!(!opened.is_error, "{}", opened.text);
+    // The time of the wait alone: a stopped call also ends the browser and
+    // removes its profile, which a busy Windows machine does slowly.
+    pool.with_page("alice", |page| {
+        let nav = page.navigate(&url, wait()).unwrap();
+        let stop_at = Instant::now() + Duration::from_millis(300);
+        let ended = page.settle(&nav, Wait { stopped: &|| Instant::now() >= stop_at, ..wait() });
+        let took = stop_at.elapsed();
+        assert!(matches!(&ended, Err(Error::Transport { why, .. }) if why.kind() == std::io::ErrorKind::Interrupted), "{ended:?}");
+        assert!(took < Duration::from_millis(500), "{took:?}");
+    });
     let before = http.connections();
     let stopped = std::cell::Cell::new(None);
     let output = pool.run(Call {
         member: "alice",
         tree: root.path(),
         scratch: root.path(),
-        input: json!({"steps":[{"op":"open","url":format!("http://{}/silent", http.at)}]}),
+        input: json!({"steps":[{"op":"open","url":url}]}),
         earlier: false,
         // The page and its request are at the server: the step waits to settle.
         stop: &|| {
@@ -969,8 +982,10 @@ fn browser_settle_ends_at_stop() {
         check_file: Arc::new(|_| None),
         site: None,
     });
+    // Windows tries for up to 3 s to remove the profile.
     let took = stopped.get().unwrap().elapsed();
-    assert!(output.is_error && took < Duration::from_millis(1200), "{took:?} {}", output.text);
+    assert!(output.is_error && output.text.contains("The person stopped the call."), "{}", output.text);
+    assert!(took < Duration::from_secs(5), "{took:?}");
 }
 
 #[test]
