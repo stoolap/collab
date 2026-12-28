@@ -107,6 +107,11 @@ fn fetch(arch: &str, folder: &Path, _: &dyn Fn() -> bool) -> Result<PathBuf, Str
 /// What a test of the app's windows needs of the fake.
 #[cfg(target_os = "linux")]
 impl Trial {
+    /// In the window test's own folder: a command that the app started as it ended can make the trial's folder again.
+    pub(crate) fn within(case_dir: &Path) -> Self {
+        Self::at("docker", tempfile::tempdir_in(case_dir).unwrap())
+    }
+
     /// The app finds this engine and no other. `relay` is what an `exec` runs, and `port` the container's own.
     pub(crate) fn serve(&self, app: &tauri::AppHandle, relay: &str, port: u16) {
         self.says("exec", relay);
@@ -146,12 +151,16 @@ impl Trial {
 }
 
 impl Trial {
-    pub(crate) fn new() -> Self {
+    fn new() -> Self {
         Self::named("docker")
     }
 
     fn named(name: &str) -> Self {
-        let trial = Self { dir: tempfile::tempdir().unwrap() };
+        Self::at(name, tempfile::tempdir().unwrap())
+    }
+
+    fn at(name: &str, dir: tempfile::TempDir) -> Self {
+        let trial = Self { dir };
         fs::create_dir_all(trial.path("state/say")).unwrap();
         fs::create_dir(trial.path("kite")).unwrap();
         trial.tool(name);

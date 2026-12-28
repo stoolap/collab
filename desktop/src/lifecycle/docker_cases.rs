@@ -31,7 +31,7 @@ fn run_docker(test: &str, exit: i32, case: Case) {
     }
     CASE.set(case).unwrap();
     run(test, exit, |app, start| {
-        let trial = Trial::new();
+        let trial = Trial::within(Path::new(&std::env::var_os("COLLAB_DESKTOP_TEST_DIR").unwrap()));
         let home = trial.path("data").display().to_string();
         let group = group_at(Path::new(&home), "kite", PAGE, json!({ "web": true, "connected": false }));
         // The relay sees the container's paths and its fixed port, and no other test has them.

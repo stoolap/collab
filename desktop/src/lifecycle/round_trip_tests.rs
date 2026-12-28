@@ -83,6 +83,7 @@ exec sleep 60
             command.env_remove(name);
         }
         Process(command.spawn().unwrap()).success(stage, Duration::from_secs(80));
+        all_ended(dir.path());
     }
 }
 

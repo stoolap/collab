@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::fs;
 use std::io::{BufRead, BufReader};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::channel;
@@ -304,6 +305,22 @@ fn run_window_test(test: &str, case_dir: &Path, home: &Path, tools: &Path, proje
     };
     assert!(status.is_some_and(|status| status.success()), "{test}: {status:?}");
     assert!(case_dir.join("returned").is_file(), "the app loop did not return");
+    all_ended(case_dir);
+}
+
+/// Each process of the test in `case_dir` ends. A page's WebKit process ends up to a second after the app:
+/// if the folder is deleted before that, Mesa makes it again for its shader cache, and it stays in `/tmp`.
+fn all_ended(case_dir: &Path) {
+    let left = || {
+        let case_dir = case_dir.as_os_str().as_bytes();
+        fs::read_dir("/proc")
+            .unwrap()
+            .filter_map(|entry| Some(entry.ok()?.path()))
+            .filter(|process| fs::read(process.join("environ")).is_ok_and(|env| env.windows(case_dir.len()).any(|part| part == case_dir)))
+            .filter_map(|process| Some(format!("{} {}", process.display(), fs::read_to_string(process.join("comm")).ok()?.trim())))
+            .collect::<Vec<_>>()
+    };
+    until_or(|| left().is_empty(), || format!("the test left {:?}", left()));
 }
 
 fn reopen(app: &tauri::AppHandle, root: &Path) {
