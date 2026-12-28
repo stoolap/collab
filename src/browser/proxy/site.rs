@@ -5,17 +5,21 @@ use std::io::{self, BufReader};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::{CONNECT, Head, Socket, State, Target, forward_to, status};
+use super::{Head, Socket, State, Target, forward_to, status};
 use crate::browser::origin::{Origin, public_ip};
 
 const DNS_TIMEOUT: Duration = Duration::from_secs(2);
-const CONNECT_LIMIT: Duration = Duration::from_millis(500);
+const ADDRESS_LIMIT: Duration = Duration::from_secs(3);
+const CONNECT_LIMIT: Duration = Duration::from_secs(10);
+const CONNECT_NEXT: Duration = Duration::from_millis(250);
 const DNS_WORKERS: usize = 8;
+const DIAL_WORKERS: usize = 96;
 static RESOLVING: AtomicUsize = AtomicUsize::new(0);
+static DIALING: AtomicUsize = AtomicUsize::new(0);
 
 #[cfg(test)]
 type Resolve = Box<dyn Fn(&str, u16) -> io::Result<Vec<SocketAddr>> + Send + Sync>;
@@ -60,7 +64,7 @@ impl Scope {
         let fixture = self.fixture.clone();
         // An OS resolver call can outlive the request. The global cap also
         // counts calls abandoned by stopped or expired site processes.
-        let worker = ResolverSlot::take()?;
+        let worker = Slot::take(&RESOLVING, DNS_WORKERS)?;
         let (send, receive) = mpsc::sync_channel(1);
         thread::Builder::new().name("browser DNS".into()).spawn(move || {
             let _worker = worker;
@@ -86,29 +90,70 @@ impl Scope {
         }
     }
 
-    fn dial_address(&self, address: SocketAddr) -> Option<SocketAddr> {
-        #[cfg(test)]
-        if let Some((_, map)) = self.fixture.as_deref() {
-            return map(address);
+    /// The first connection that one of the checked addresses accepts. A silent
+    /// address does not hold back the next one (RFC 8305, section 5).
+    fn dial(&self, addresses: Vec<SocketAddr>, stopped: impl Fn() -> bool) -> Option<TcpStream> {
+        let (send, receive) = mpsc::channel();
+        let mut addresses = addresses.into_iter();
+        let mut pending = 0;
+        let mut next = Instant::now();
+        let until = next + CONNECT_LIMIT;
+        while !stopped() {
+            let now = Instant::now();
+            let left = until.saturating_duration_since(now);
+            if left.is_zero() {
+                break;
+            }
+            if (pending == 0 || now >= next)
+                && let Some(address) = addresses.next()
+            {
+                if self.start_connect(address, left.min(ADDRESS_LIMIT), send.clone()).is_ok() {
+                    pending += 1;
+                    next = now + CONNECT_NEXT;
+                }
+            } else if pending == 0 {
+                break;
+            }
+            match receive.recv_timeout(left.min(super::socket::POLL)) {
+                Ok(Some(server)) => return Some(server),
+                Ok(None) => pending -= 1,
+                Err(_) => (),
+            }
         }
-        Some(address)
+        None
+    }
+
+    /// Connect in a thread of its own. The system call can outlive the request;
+    /// then its connection closes without a byte sent.
+    fn start_connect(&self, address: SocketAddr, limit: Duration, send: Sender<Option<TcpStream>>) -> io::Result<()> {
+        #[cfg(test)]
+        let fixture = self.fixture.clone();
+        let worker = Slot::take(&DIALING, DIAL_WORKERS)?;
+        thread::Builder::new().name("browser connect".into()).spawn(move || {
+            let _worker = worker;
+            let address = Some(address);
+            #[cfg(test)]
+            let address = address.and_then(|address| fixture.as_deref().map_or(Some(address), |(_, map)| map(address)));
+            let _ = send.send(address.and_then(|address| TcpStream::connect_timeout(&address, limit).ok()));
+        })?;
+        Ok(())
     }
 }
 
-struct ResolverSlot;
+/// A place under a global cap of worker threads.
+struct Slot(&'static AtomicUsize);
 
-impl ResolverSlot {
-    fn take() -> io::Result<Self> {
-        RESOLVING
-            .try_update(Ordering::AcqRel, Ordering::Acquire, |count| (count < DNS_WORKERS).then_some(count + 1))
-            .map(|_| Self)
+impl Slot {
+    fn take(used: &'static AtomicUsize, cap: usize) -> io::Result<Self> {
+        used.try_update(Ordering::AcqRel, Ordering::Acquire, |count| (count < cap).then_some(count + 1))
+            .map(|_| Self(used))
             .map_err(|_| io::ErrorKind::WouldBlock.into())
     }
 }
 
-impl Drop for ResolverSlot {
+impl Drop for Slot {
     fn drop(&mut self) {
-        RESOLVING.fetch_sub(1, Ordering::Release);
+        self.0.fetch_sub(1, Ordering::Release);
     }
 }
 
@@ -140,25 +185,28 @@ pub(super) fn connection(mut client: BufReader<Socket>, head: &Head<'_>, state: 
     let addresses = match scope.resolve(&origin, stopped) {
         Ok(addresses) if !addresses.is_empty() => addresses,
         _ if stopped() => return Ok(()),
-        _ => return status(client.get_mut(), "502 Origin resolution failed", state),
+        result => {
+            let why = match result {
+                Err(e) if e.kind() == io::ErrorKind::TimedOut => format!("name lookup timed out after {} ms", DNS_TIMEOUT.as_millis()),
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => "too many name lookups are open".into(),
+                _ => "the name was not found".into(),
+            };
+            state.unreached(origin.to_string(), why);
+            return status(client.get_mut(), "502 Origin resolution failed", state);
+        }
     };
     if !addresses.iter().all(|&address| checked(address, origin.port())) {
         return refused(client.get_mut());
     }
-    let until = Instant::now() + CONNECT_LIMIT;
-    for address in addresses {
-        if stopped() {
-            return Ok(());
-        }
-        let left = until.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            break;
-        }
-        if let Some(address) = scope.dial_address(address)
-            && let Ok(server) = TcpStream::connect_timeout(&address, CONNECT.min(left))
-        {
-            return forward_to(client, server, head, &target, state);
+    let start = Instant::now();
+    match scope.dial(addresses, stopped) {
+        _ if stopped() => Ok(()),
+        Some(server) => forward_to(client, server, head, &target, state),
+        None => {
+            let waited = start.elapsed();
+            let why = if waited >= ADDRESS_LIMIT { format!("connect timed out after {} ms", waited.as_millis()) } else { "connect failed".into() };
+            state.unreached(origin.to_string(), why);
+            status(client.get_mut(), "502 Origin connection failed", state)
         }
     }
-    status(client.get_mut(), "502 Origin connection failed", state)
 }

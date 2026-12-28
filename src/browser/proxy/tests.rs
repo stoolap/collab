@@ -314,6 +314,117 @@ fn browser_site_proxy_drop_does_not_wait_for_dns() {
     assert!(attempts.try_recv().is_err());
 }
 
+fn site_addresses(count: u8) -> impl Fn(&str, u16) -> io::Result<Vec<SocketAddr>> + Send + Sync {
+    move |_, port| Ok((1..=count).map(|n| SocketAddr::new(Ipv4Addr::new(9, 9, 9, n).into(), port)).collect())
+}
+
+#[test]
+fn browser_site_proxy_waits_for_a_slow_address_beside_a_silent_one() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let local = listener.local_addr().unwrap();
+    let proxy = Proxy::start_test_site(site_addresses(3), move |address| match address.ip() {
+        IpAddr::V4(ip) if ip.octets()[3] == 1 => None,
+        IpAddr::V4(ip) if ip.octets()[3] == 2 => {
+            thread::sleep(LIMIT);
+            None
+        }
+        _ => {
+            thread::sleep(Duration::from_millis(400));
+            Some(local)
+        }
+    })
+    .unwrap();
+    assert!(proxy.allow_origin(Origin::parse("http://slow.test/").unwrap()));
+    let start = Instant::now();
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let mut server = BufReader::new(accept(listener));
+            line_head(&mut server);
+            server.get_mut().write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nslow").unwrap();
+        });
+        let reply = exchange(proxy.address(), "GET http://slow.test/ HTTP/1.1\r\nHost: slow.test\r\n\r\n");
+        assert!(reply.ends_with("slow"), "{reply}");
+    });
+    assert!(start.elapsed() < LIMIT, "{:?}", start.elapsed());
+    assert!(proxy.take_unreached().is_empty());
+}
+
+#[test]
+fn browser_site_proxy_says_why_an_approved_origin_has_no_connection() {
+    let proxy = Proxy::start_test_site(
+        |name, port| match name {
+            "missing.test" => Err(io::ErrorKind::NotFound.into()),
+            _ => Ok(vec![SocketAddr::new(Ipv4Addr::new(9, 9, 9, if name == "silent.test" { 1 } else { 2 }).into(), port)]),
+        },
+        |address| {
+            if address.ip() == IpAddr::V4(Ipv4Addr::new(9, 9, 9, 1)) {
+                thread::sleep(LIMIT);
+            }
+            None
+        },
+    )
+    .unwrap();
+    thread::scope(|scope| {
+        for name in ["missing", "closed", "silent"] {
+            let proxy = &proxy;
+            assert!(proxy.allow_origin(Origin::parse(&format!("http://{name}.test/")).unwrap()));
+            scope.spawn(move || {
+                let mut client = connect(proxy.address());
+                client.set_read_timeout(Some(LIMIT * 2)).unwrap();
+                write!(client, "GET http://{name}.test/ HTTP/1.1\r\nHost: {name}.test\r\n\r\n").unwrap();
+                let mut reply = String::new();
+                client.read_to_string(&mut reply).unwrap();
+                assert!(reply.starts_with("HTTP/1.1 502"), "{reply}");
+            });
+        }
+    });
+    let mut said = proxy.take_unreached();
+    let silent = said.remove("http://silent.test:80").unwrap();
+    let waited = silent.strip_prefix("connect timed out after ").and_then(|rest| rest.strip_suffix(" ms")).unwrap();
+    assert!((3000..4000).contains(&waited.parse::<u32>().unwrap()), "{silent}");
+    let pair = |name: &str, why: &str| (format!("http://{name}.test:80"), why.to_owned());
+    assert_eq!(said, BTreeMap::from([pair("closed", "connect failed"), pair("missing", "the name was not found")]));
+    assert!(proxy.take_blocked().is_empty());
+}
+
+#[test]
+fn browser_site_proxy_leaves_a_pending_connect_for_a_stop_or_a_closed_client() {
+    // Each connect outlasts the test, so only a stop ends the row of attempts.
+    let silent = || {
+        let (attempt, attempts) = mpsc::channel();
+        let proxy = Proxy::start_test_site(site_addresses(20), move |address| {
+            let _ = attempt.send(address);
+            thread::sleep(LIMIT);
+            None
+        })
+        .unwrap();
+        assert!(proxy.allow_origin(Origin::parse("http://slow.test/").unwrap()));
+        let mut client = connect(proxy.address());
+        client.write_all(b"GET http://slow.test/ HTTP/1.1\r\nHost: slow.test\r\n\r\n").unwrap();
+        attempts.recv_timeout(LIMIT).unwrap();
+        (proxy, client, attempts)
+    };
+    let (proxy, client, attempts) = silent();
+    attempts.recv_timeout(LIMIT).expect("the next address has its turn");
+    drop(client);
+    thread::sleep(Duration::from_millis(200));
+    attempts.try_iter().count();
+    assert!(attempts.recv_timeout(Duration::from_millis(600)).is_err());
+    drop(proxy);
+
+    for cancel in [false, true] {
+        let (proxy, mut client, _attempts) = silent();
+        let start = Instant::now();
+        if cancel {
+            proxy.cancel_handle().stop();
+        } else {
+            drop(proxy);
+        }
+        assert_eq!(client.read(&mut [0]).unwrap(), 0);
+        assert!(start.elapsed() < Duration::from_secs(1), "{:?}", start.elapsed());
+    }
+}
+
 #[test]
 fn browser_proxy_file_gate_checks_tokens_links_paths_and_subresources() {
     let dir = tempfile::tempdir().unwrap();

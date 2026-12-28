@@ -214,6 +214,22 @@ fn browser_site_revocation_ends_site_processes_and_refuses_a_stale_snapshot() {
 }
 
 #[test]
+fn browser_site_open_tells_a_dead_address_from_a_refused_origin() {
+    if !crate::platform::browser::SITE_SUPPORTED {
+        return;
+    }
+    let Some(exe) = Executable::installed() else { return };
+    let root = tempfile::tempdir().unwrap();
+    let pool = Pool::default();
+    let make = || Proxy::start_test_site(|_, port| Ok(vec![SocketAddr::new(PUBLIC.into(), port)]), |_| None);
+    let mut call = fixture("alice", root.path(), json!([{"op":"open","url":"https://site.test/"}]));
+    call.site = Some(Site { saved: &|_| Ok(vec![]), approve: &|_, _| Ok(true), proxy: Some(&make) });
+    let output = pool.run_with(call, exe);
+    assert!(output.is_error && output.text.contains("No connection: https://site.test:443, connect failed.\n"), "{}", output.text);
+    assert!(!output.text.contains("Blocked: https://site.test"), "{}", output.text);
+}
+
+#[test]
 fn browser_site_stop_during_dns_closes_the_process_before_the_resolver_returns() {
     if !crate::platform::browser::SITE_SUPPORTED {
         return;

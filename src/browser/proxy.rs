@@ -47,6 +47,8 @@ impl Cancel {
 struct State {
     stop: AtomicBool,
     blocked: Mutex<BTreeMap<String, usize>>,
+    /// Approved origins without a connection, each with its last reason.
+    unreached: Mutex<BTreeMap<String, String>>,
     site: Option<Scope>,
 }
 
@@ -59,6 +61,10 @@ impl State {
         let mut blocked = self.blocked.lock().unwrap_or_else(|e| e.into_inner());
         let count = blocked.entry(key).or_default();
         *count = count.saturating_add(1);
+    }
+
+    fn unreached(&self, origin: String, why: String) {
+        self.unreached.lock().unwrap_or_else(|e| e.into_inner()).insert(origin, why);
     }
 }
 
@@ -123,6 +129,10 @@ impl Proxy {
 
     pub(crate) fn take_blocked(&self) -> Vec<(String, usize)> {
         std::mem::take(&mut *self.state.blocked.lock().unwrap_or_else(|e| e.into_inner())).into_iter().collect()
+    }
+
+    pub(crate) fn take_unreached(&self) -> BTreeMap<String, String> {
+        std::mem::take(&mut *self.state.unreached.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
     pub(crate) fn take_file_refusals(&self) -> Vec<(PathBuf, String)> {

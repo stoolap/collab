@@ -126,6 +126,10 @@ page resources do not open approval cards. An unapproved origin gives a
 approval. The site browser has no file door and denies location,
 notifications, camera, microphone, and clipboard reads.
 
+A `No connection:` line names an approved origin that the proxy could not
+reach, with the reason. The proxy waits up to 3 seconds for each address
+and up to 10 seconds for all addresses of a name.
+
 Use `/browser-sites` to list saved approvals. Use
 `/browser-sites revoke https://site.test:443` to remove one. Revocation
 closes active site browsers for the project but does not close local

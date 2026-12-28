@@ -10,6 +10,7 @@ app src/update.rs:INSTALLED
 app src/update.rs:SAID
 app src/main.rs:GLOBAL
 app src/browser/process.rs:FOUND
+app src/browser/proxy/site.rs:DIALING
 app src/browser/proxy/site.rs:RESOLVING
 app src/platform/ipc/project/ends.rs:STARTING
 app src/platform/proc.rs:EXITING

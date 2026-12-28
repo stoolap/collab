@@ -554,6 +554,9 @@ fn collect_notices(page: &mut Page, notices: &mut Text, site_blocks: &mut BTreeM
             let _ = writeln!(notices, "Blocked: {target}, {n} requests.");
         }
     }
+    for (origin, why) in page.proxy.take_unreached() {
+        let _ = writeln!(notices, "No connection: {origin}, {why}.");
+    }
     for (path, why) in page.proxy.take_file_refusals() {
         let _ = writeln!(notices, "File rule: {}: {why}", path.display());
     }
