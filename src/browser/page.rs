@@ -273,18 +273,26 @@ impl Page {
         // Windows reports a packet that is longer than the buffer as an error.
         let attempted = || !matches!(socket.peek_from(&mut [0]), Err(e) if e.kind() == io::ErrorKind::WouldBlock);
         let stopped = || (wait.stopped)() || attempted();
+        // Without a network, the first connection can wait for ever: Chromium
+        // tells it nothing when its first list of networks comes late and is
+        // empty (blink's ipc_network_manager.cc). A later connection makes
+        // Chromium tell all of them. The first must still complete.
         let js = format!(
             "(async () => {{
-                const pc = new RTCPeerConnection({{iceServers:[{{urls:'stun:{stun}'}}]}});
                 let udp = false;
-                pc.onicecandidate = e => {{ if (e.candidate?.protocol === 'udp') udp = true; }};
-                const complete = new Promise(resolve => {{
-                    pc.onicegatheringstatechange = () => {{ if (pc.iceGatheringState === 'complete') resolve(); }};
-                }});
-                pc.createDataChannel('check');
-                await pc.setLocalDescription(await pc.createOffer());
-                if (pc.iceGatheringState !== 'complete') await complete;
-                pc.close();
+                const all = [];
+                const gather = async complete => {{
+                    const pc = new RTCPeerConnection({{iceServers:[{{urls:'stun:{stun}'}}]}});
+                    all.push(pc);
+                    pc.onicecandidate = e => {{ if (e.candidate?.protocol === 'udp') udp = true; }};
+                    pc.onicegatheringstatechange = () => {{ if (pc.iceGatheringState === 'complete') complete?.(); }};
+                    pc.createDataChannel('check');
+                    await pc.setLocalDescription(await pc.createOffer());
+                }};
+                const again = setInterval(() => gather(), 100);
+                await new Promise((complete, failed) => gather(complete).catch(failed));
+                clearInterval(again);
+                all.forEach(pc => pc.close());
                 return !udp;
             }})()"
         );
