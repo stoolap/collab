@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::platform::log::{self, Target};
+use crate::platform::proc::{GroupProcess, SayOrigin};
 use crate::runtime::pairing::{Asks, CLOSING};
 
 pub(super) const STARTING: &str = "This group is starting. Try again when it runs.";
@@ -23,6 +24,9 @@ pub(super) struct Shared {
     stopping: AtomicBool,
     /// None until the group runs.
     group: Mutex<Option<Group>>,
+    process: GroupProcess,
+    #[cfg(test)]
+    say_origin: Option<Box<dyn Fn() -> SayOrigin + Send + Sync>>,
 }
 
 impl Shared {
@@ -38,6 +42,14 @@ impl Shared {
 
     pub fn is_stopping(&self) -> bool {
         self.stopping.load(Ordering::Acquire) || self.lock().as_ref().is_some_and(|group| group.hub.is_stopping())
+    }
+
+    pub(super) fn say_origin(&self, stream: &Stream) -> SayOrigin {
+        #[cfg(test)]
+        if let Some(origin) = &self.say_origin {
+            return origin();
+        }
+        self.process.say_origin(ipc::peer_pid(stream))
     }
 }
 
@@ -59,8 +71,17 @@ pub(crate) struct Door {
 impl Door {
     /// Closed: it has the project and no socket yet.
     pub(crate) fn new(paths: &Paths, owner: ProjectOwner) -> io::Result<Self> {
+        Self::with_process(paths, owner, GroupProcess::default())
+    }
+
+    /// A project server started by Collab, not an in-process test group.
+    pub(crate) fn tracked(paths: &Paths, owner: ProjectOwner) -> io::Result<Self> {
+        Self::with_process(paths, owner, GroupProcess::track())
+    }
+
+    fn with_process(paths: &Paths, owner: ProjectOwner, process: GroupProcess) -> io::Result<Self> {
         Ok(Self {
-            shared: Arc::default(),
+            shared: Arc::new(Shared { process, ..Shared::default() }),
             listener: None,
             accept: None,
             wake: ipc::AcceptWake::default(),
@@ -70,6 +91,11 @@ impl Door {
             log: Target::open(&paths.data.join("collab.log"))?,
             owner: Arc::new(owner),
         })
+    }
+
+    #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+    pub(super) fn test_say_origin(&mut self, origin: impl Fn() -> SayOrigin + Send + Sync + 'static) {
+        Arc::get_mut(&mut self.shared).unwrap().say_origin = Some(Box::new(origin));
     }
 
     /// Answers on the socket before the group runs. `collab web remote`

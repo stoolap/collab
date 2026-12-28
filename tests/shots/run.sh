@@ -119,7 +119,7 @@ for scenario do
   setup=
   # tern's run gives the command a bare environment: what it needs goes in by name
   # the shot's data and socket stay in its own collab home, removed with it
-  home="COLLAB_HOME='$tmp/home'"
+  home="HOME='$tmp' COLLAB_HOME='$tmp/home'"
   if [ -f "$dir/$name.sh" ]; then
     : > "$tmp/scene.live"
     setup="python3 -I '$SHOTS/scene.py' '$tmp/scene.live' '$dir/$name.sh' '${PREPARE:-0}' "

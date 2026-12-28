@@ -79,10 +79,10 @@ const nodes = selector => JSON.parse(ctl("tree", selector)).nodes;
 const ternText = () => nodes(".sf-text, .sf-md, .sf-tool-ask-btn").map(node => node.text).join("\n");
 const ternSend = text => scenario(`type ${JSON.stringify(text)}`, "key Return");
 const quote = text => `'${text.replaceAll("'", "'\\''")}'`;
-const paneEnv = ["COLLAB_HOME", "COLLAB_NO_UPDATE", "USER", "SHOTS", "SHOTS_PLAYS", "PATH", "XDG_CONFIG_HOME", "XDG_STATE_HOME",
-  "XDG_CACHE_HOME", "COLLAB_WEB_TEST_OWNER"].map(name => `${name}=${quote(env[name])}`).join(" ");
+const paneEnv = `HOME=${quote(dir)} ${["COLLAB_HOME", "COLLAB_NO_UPDATE", "USER", "SHOTS", "SHOTS_PLAYS", "PATH", "XDG_CONFIG_HOME", "XDG_STATE_HOME",
+  "XDG_CACHE_HOME", "COLLAB_WEB_TEST_OWNER"].map(name => `${name}=${quote(env[name])}`).join(" ")}`;
 const child = (cmd, args) => {
-  const proc = spawn(cmd, args, { cwd: repo, env, stdio: ["pipe", "pipe", "pipe"], detached: true });
+  const proc = spawn(cmd, args, { cwd: repo, env: cmd === collab ? { ...env, HOME: dir } : env, stdio: ["pipe", "pipe", "pipe"], detached: true });
   const exited = new Promise(resolve => proc.once("close", (code, signal) => resolve({ code, signal })));
   const current = { proc, out: "", err: "", exited };
   proc.on("error", error => { current.err += error.message; });

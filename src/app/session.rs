@@ -134,7 +134,7 @@ fn begin(
         Screen::Browser { expected_restart, .. } => crate::web::take_restart(&paths.data, *expected_restart)?,
         Screen::Plain(_) => None,
     };
-    let mut door = Some(server::Door::new(&paths, owner)?);
+    let mut door = Some(server::Door::tracked(&paths, owner)?);
     let stage = match (&screen, &mut door, staged) {
         (Screen::Browser { allowed, port, .. }, Some(door), Some(inbox)) => {
             door.open(&paths, || stop.load(Ordering::Relaxed))?;

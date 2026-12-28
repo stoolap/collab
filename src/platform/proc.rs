@@ -17,6 +17,8 @@ mod group;
 mod interrupt;
 pub use interrupt::Interrupt;
 pub(crate) use interrupt::{catch_terminate, end_terminate, terminated};
+mod say_origin;
+pub(crate) use say_origin::{GroupProcess, SayOrigin};
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod project;

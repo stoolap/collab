@@ -47,7 +47,7 @@ fn start_reports_an_early_exit_without_waiting_for_the_start_deadline() {
     let paths = group(home.path(), "kite");
     let lock = fs::File::create(paths.data.join("project.lock")).unwrap();
     lock.try_lock().unwrap();
-    let mut remote = Remote::launch(Command::new(env!("CARGO_BIN_EXE_collab")).env_clear().env("COLLAB_HOME", home.path()));
+    let mut remote = Remote::launch(Command::new(env!("CARGO_BIN_EXE_collab")).env_clear().env("HOME", home.path()).env("COLLAB_HOME", home.path()));
     let at = Instant::now();
     assert_eq!(error(&remote.ask(request(&paths.root))), "could_not_start");
     assert!(at.elapsed() < Duration::from_secs(10));

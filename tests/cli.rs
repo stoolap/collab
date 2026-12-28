@@ -881,7 +881,7 @@ fn a_group_of_the_repository_s_other_side_ends_a_start_with_its_reason_last() {
     assert!(Command::new("git").args(["init", "-q"]).current_dir(&root).status().unwrap().success());
     let run = |home: &str, container: &str| {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_collab"));
-        cmd.arg("serve").current_dir(&root).env("COLLAB_HOME", fixture.path().join(home)).env("COLLAB_CONTAINER", container);
+        cmd.arg("serve").current_dir(&root).env("HOME", fixture.path()).env("COLLAB_HOME", fixture.path().join(home)).env("COLLAB_CONTAINER", container);
         cmd
     };
     let in_docker = format!("collab: A group in Docker works in this repository: {}. Stop it in Collab Desktop, then start again.", root.display());
@@ -940,6 +940,7 @@ fn a_start_without_a_terminal_waits_for_its_page_or_says_what_the_person_does() 
         let file = std::fs::File::create(&log).unwrap();
         let (mut screen, side) = terminal();
         let mut serve = Command::new(env!("CARGO_BIN_EXE_collab"));
+        serve.env("HOME", dir.path());
         serve.args(args).current_dir(&repo).env("COLLAB_HOME", &home).env("COLLAB_NO_UPDATE", "1").env("COLLAB_TSP", "0").env("PATH", &path);
         serve.env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").env("TERM", "xterm-256color");
         serve.stdin(if input { side.try_clone().unwrap().into() } else { Stdio::null() });
@@ -1032,13 +1033,15 @@ fn a_second_collab_for_a_project_says_one_already_runs() {
     std::fs::create_dir(&child).unwrap();
     let run = |args: &[&str], cwd: &std::path::Path| {
         let mut c = Command::new(env!("CARGO_BIN_EXE_collab"));
-        c.env("COLLAB_HOME", home.path()).current_dir(cwd).args(args);
+        c.env("HOME", home.path()).env("COLLAB_HOME", home.path()).current_dir(cwd).args(args);
         c
     };
     let mut first = run(&["serve"], &root).stderr(std::process::Stdio::piped()).spawn().unwrap();
     let mut said = String::new();
     std::io::BufReader::new(first.stderr.take().unwrap()).read_line(&mut said).unwrap();
     assert!(said.starts_with("collab: serving"), "{said}");
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    assert!(home.path().join(".collab/group-processes").join(first.id().to_string()).is_file());
     // the database the first holds: not stoolap's "locked by another process"
     let direct = run(&["serve"], &child).output().unwrap();
     let instance = run(&["web", "serve"], &child).output().unwrap();

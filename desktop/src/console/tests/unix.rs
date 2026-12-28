@@ -88,6 +88,37 @@ fn a_shell_takes_what_is_typed_and_has_the_size_of_its_page() {
     trial.close();
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn the_desktop_terminal_can_say_to_its_project() {
+    use std::io::{BufRead, BufReader};
+
+    struct Worker(std::process::Child);
+    impl Drop for Worker {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    let cli = crate::lifecycle::unit_tests::build_cli();
+    let mut trial = Trial::new();
+    assert_eq!(trial.pid("$PPID").parse::<u32>().unwrap(), std::process::id(), "the desktop process is the terminal's parent");
+    let home = trial.home.path();
+    let project = home.join("project");
+    fs::create_dir(&project).unwrap();
+    let mut worker = Worker(Command::new(&cli).arg("serve").arg(&project).env("HOME", home).env("COLLAB_HOME", home).stderr(Stdio::piped()).spawn().unwrap());
+    let mut log = BufReader::new(worker.0.stderr.take().unwrap());
+    let mut ready = String::new();
+    log.read_line(&mut ready).unwrap();
+    assert!(ready.starts_with("collab: serving "), "{ready}");
+
+    let cli = cli.to_str().unwrap().replace('\'', "'\\''");
+    trial.type_in(&format!("cd \"$HOME/project\"; USER=moss COLLAB_HOME=\"$HOME\" '{cli}' say 'A personal message'\r"));
+    trial.see("#1\r\n");
+    trial.close();
+}
+
 #[test]
 fn a_shell_that_ends_well_after_its_start_closes_its_tab_without_the_page() {
     let mut trial = Trial::new();

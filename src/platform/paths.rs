@@ -493,6 +493,12 @@ pub fn collab_home() -> io::Result<PathBuf> {
     }
 }
 
+/// Shared by the account's project servers, independent of COLLAB_HOME.
+#[cfg(all(not(test), any(target_os = "linux", target_os = "macos")))]
+pub(crate) fn group_processes() -> Option<PathBuf> {
+    user_home().filter(|home| home.is_absolute()).map(|home| home.join(".collab/group-processes"))
+}
+
 /// Replaces a credential file without changing the old file on failure.
 pub fn write_secret(dir: &Path, file: &str, value: &impl serde::Serialize) -> io::Result<()> {
     secret_file(dir, file, value, true)

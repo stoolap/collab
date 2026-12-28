@@ -93,6 +93,7 @@ const FRAME_MAX: usize = 4 << 20;
 const FRAME_TOO_LONG: &str = "The request exceeds 4 MiB. Send a shorter request.";
 /// The refusal of a `collab say` from a member's shell.
 pub const MEMBER_SAY: &str = "a member cannot say as the person. For your own group, use the post tool. The post tool cannot write to another group: ask the person to send the message.";
+const OTHER_GROUP_SAY: &str = "This request came from a process that another Collab group started. Ask the person to send the message from their own terminal.";
 
 fn other(e: impl std::fmt::Display) -> io::Error {
     io::Error::other(e.to_string())
@@ -199,6 +200,11 @@ impl Drop for ProjectOwner {
 /// background thread. Returns once the socket accepts connections.
 pub fn start(paths: &Paths) -> io::Result<(Arc<Hub>, Server)> {
     start_behind(paths, Door::new(paths, ProjectOwner::acquire(paths)?)?, None)
+}
+
+/// Starts a project server for `collab serve`.
+pub fn start_standalone(paths: &Paths) -> io::Result<(Arc<Hub>, Server)> {
+    start_behind(paths, Door::tracked(paths, ProjectOwner::acquire(paths)?)?, None)
 }
 
 /// The group takes over a `door` that is open already as it is.
@@ -894,11 +900,14 @@ fn cli(shared: &door::Shared, cmd: &str, mut reader: BufReader<Stream>, mut stre
         };
     }
     let mut body = String::new();
-    // a say speaks as the person: one from a process collab started is a
-    // member's, which posts with its own tool. Where the kernel does not
-    // name the process, the client's own check stays the only one
-    let from_member = cmd == "say" && ipc::peer_pid(&stream).and_then(crate::platform::proc::own_descendant) == Some(true);
+    let mut refused = None;
     if cmd == "say" {
+        use crate::platform::proc::SayOrigin;
+        refused = match shared.say_origin(&stream) {
+            SayOrigin::Person => None,
+            SayOrigin::OwnGroup => Some(MEMBER_SAY),
+            SayOrigin::OtherGroup => Some(OTHER_GROUP_SAY),
+        };
         // Read outside admission. An incomplete body must not hold the DB open.
         // Read it before a refusal too: a close with unread bytes resets the
         // connection, and the client loses the reason.
@@ -915,8 +924,8 @@ fn cli(shared: &door::Shared, cmd: &str, mut reader: BufReader<Stream>, mut stre
             }
         }
     }
-    if from_member {
-        return write!(stream, "error: {MEMBER_SAY}");
+    if let Some(why) = refused {
+        return write!(stream, "error: {why}");
     }
     let door::Group { hub, db, root, .. } = match shared.group() {
         Ok(group) => group,

@@ -3232,6 +3232,7 @@ fn shell_commands_find_the_group_that_owns_a_managed_worktree() {
 
     let cli = |cwd: &Path, args: &[&str], member: bool| {
         let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_collab"));
+        cmd.env("HOME", dir.path());
         cmd.current_dir(cwd).args(args).env("USER", "robin").env("PATH", dir.path().join("no-programs")).env_remove("COLLAB_MEMBER");
         if member {
             cmd.env("COLLAB_MEMBER", "alice");
@@ -3395,6 +3396,7 @@ impl Served {
     /// Starts collab: once it says where it serves, members can join.
     fn start(&mut self) {
         let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_collab"))
+            .env("HOME", self._home.path())
             .env("COLLAB_HOME", self._home.path())
             .arg("serve")
             .arg(&self.root)
@@ -3452,6 +3454,8 @@ impl Drop for Served {
 #[test]
 fn the_person_says_to_collab_serve_from_a_shell_it_did_not_start() {
     let s = Served::new();
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    assert!(s._home.path().join(".collab/group-processes").join(s.child.as_ref().unwrap().id().to_string()).is_file());
     let mut sock = ipc::connect(&s.sock).unwrap();
     ipc::read_timeout(&sock, Some(Duration::from_secs(5))).unwrap();
     sock.write_all(b"collab-cli robin say 2\nhi").unwrap();

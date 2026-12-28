@@ -1012,7 +1012,7 @@ fn serve(dir: Option<&str>) -> std::io::Result<()> {
         None => Paths::near(Path::new("."))?,
     };
     collab::platform::proc::raise_file_limit();
-    let (hub, accept) = server::start(&paths)?;
+    let (hub, accept) = server::start_standalone(&paths)?;
     // No screen to ask on. This command prints one line:
     // a reader of the first line may close the pipe after it.
     let shared = if app::nocommit::needed(&paths).is_some() { " (no git commit: the members all work in this directory)" } else { "" };

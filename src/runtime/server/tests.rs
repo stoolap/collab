@@ -3,6 +3,8 @@ use crate::runtime::hub::Pays;
 
 #[cfg(target_os = "linux")]
 mod browser_shots;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod say_origin;
 
 #[test]
 fn a_database_lock_retry_stops_and_retention_keeps_its_diagnostic() {

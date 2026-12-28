@@ -34,10 +34,10 @@ git -C "$repo" init -q
 echo hello > "$repo/a.txt"
 git -C "$repo" add a.txt
 git -C "$repo" -c user.name=shot -c user.email=shot@example.invalid commit -q -m init
-env="COLLAB_HOME='$tmp/home' PATH='$SHOTS/bin':\$PATH TERM=xterm-256color TERM_PROGRAM="
+env="HOME='$tmp' COLLAB_HOME='$tmp/home' PATH='$SHOTS/bin':\$PATH TERM=xterm-256color TERM_PROGRAM="
 setup=
 if [ -n "$2" ]; then
-  [ -f "$SHOTS/$2.sh" ] && setup="(SHOTS='$SHOTS' COLLAB='$COLLAB' COLLAB_HOME='$tmp/home' sh '$SHOTS/$2.sh' &); "
+  [ -f "$SHOTS/$2.sh" ] && setup="(SHOTS='$SHOTS' COLLAB='$COLLAB' HOME='$tmp' COLLAB_HOME='$tmp/home' sh '$SHOTS/$2.sh' &); "
   [ -d "$SHOTS/$2" ] && env="$env SHOTS_PLAYS='$SHOTS/$2' SHOTS_DELAY='${SHOTS_DELAY:-0.3}'"
 fi
 tmux new-session -d -s "$session" -x "${WIDTH:-110}" -y "${HEIGHT:-32}" \
