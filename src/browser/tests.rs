@@ -13,7 +13,7 @@ use serde_json::json;
 use super::cdp::{Error, Wait};
 use super::page::{Page, Step};
 use super::pool::Pool;
-use super::process::{CHECK_IN, Executable, FLAGS, OWN_REQUESTS, PICKERS, WEBRTC};
+use super::process::{CHECK_IN, Executable, FLAGS, MODELS, OWN_REQUESTS, PICKERS, WEBRTC};
 use super::proxy::Proxy;
 use super::{Call, Output};
 
@@ -414,6 +414,8 @@ pub(super) fn assert_own_requests_off(page: &Page) {
     let args = command_line(page);
     assert!(args.contains(OWN_REQUESTS) && args.matches("--disable-features=").count() == 1, "{args}");
     assert!(args.matches("--enable-features=").count() <= 1, "{args}");
+    // This request comes 10 seconds after the start, later than most tests end.
+    assert!(args.contains(MODELS), "{args}");
     let prefs = std::fs::read(page.profile().join("Default/Preferences")).unwrap();
     let prefs: serde_json::Value = serde_json::from_slice(&prefs).unwrap();
     for off in ["/browser/enable_spellchecking", "/browser/enable_text_prediction_v2", "/edge_shopping_assistant_enabled", "/smartscreen/enabled"] {

@@ -48,6 +48,9 @@ pub(super) const OWN_REQUESTS: &str = "--disable-features=NetworkTimeServiceQuer
 /// `android.clients.google.com` 2 to 3 seconds after the start, and no feature
 /// turns it off. With this address the step fails without a connection.
 pub(super) const CHECK_IN: &str = "--gcm-checkin-url=data:,";
+/// Google Chrome asks `optimizationguide-pa.googleapis.com` for its on-device
+/// prediction models 10 seconds after the start. No feature turns it off.
+pub(super) const MODELS: &str = "--disable-optimization-guide-model-downloads-for-benchmarking";
 pub(super) const SITE_SANDBOX: &str = "Chromium's sandbox does not work on this system. Sites stay closed; local pages work.";
 const INSIDE_SANDBOX: &str = "Collab runs inside a sandbox, so it cannot check Chromium's sandbox. Sites stay closed; local pages work.";
 pub(super) const FLAGS: &[&str] = &[
@@ -67,6 +70,7 @@ pub(super) const FLAGS: &[&str] = &[
     PICKERS,
     OWN_REQUESTS,
     CHECK_IN,
+    MODELS,
     // Google Chrome asks Google at each start which accounts are signed in.
     // From 159 on, this keeps it from asking while the profile has no Google
     // cookie.
