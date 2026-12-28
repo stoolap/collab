@@ -172,12 +172,12 @@ fn installed() -> impl Iterator<Item = PathBuf> {
     )
 }
 
+/// Each place of Chrome comes before Edge, which Windows always has.
 #[cfg(windows)]
-fn installed() -> impl Iterator<Item = PathBuf> {
-    ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"]
+pub(super) fn installed() -> impl Iterator<Item = PathBuf> {
+    [r"Google\Chrome\Application\chrome.exe", r"Microsoft\Edge\Application\msedge.exe"]
         .into_iter()
-        .filter_map(env::var_os)
-        .flat_map(|dir| [r"Google\Chrome\Application\chrome.exe", r"Microsoft\Edge\Application\msedge.exe"].map(|file| Path::new(&dir).join(file)))
+        .flat_map(|file| ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"].into_iter().filter_map(env::var_os).map(move |dir| Path::new(&dir).join(file)))
 }
 
 fn cache() -> Option<PathBuf> {

@@ -43,15 +43,26 @@ local Playwright cache. It does not download a browser. Set
 Collab to use a particular binary. If that override is invalid, Collab
 does not fall back to another browser.
 
-Linux and macOS support local mode. Windows is not enabled in this
-version. Collab offers the tool to new supported member sessions when it
+Linux, macOS, and Windows support local mode. On Windows, Collab does not
+search `PATH` and uses Chrome before Edge. Collab offers the tool to new supported member sessions when it
 finds a browser. Existing sessions keep their tool capabilities. Start a
 new member conversation to get the current tool. OpenAI compaction does
 not add site access to an existing session.
 
-With Chromium and Chrome for Testing, Collab turns off background requests
-for features such as form predictions and spelling. Spelling marks do not
-appear in screenshots.
+With Chromium and Chrome, Collab turns off background requests for
+features such as form predictions, spelling, and live Safe Browsing
+lookups. Spelling marks do not appear in screenshots. Do not rely on the
+tool for Safe Browsing warnings.
+
+Edge also tries to reach Microsoft's services. Collab blocks these
+requests. They appear as `Blocked:` lines, but the page did not make them.
+
+On Windows, Chromium checks for an empty Windows password when it starts
+with a new profile. Windows counts each check as a failed sign-in, and
+several in a short time can lock your account. Collab writes a profile
+setting that prevents this check. A later Chromium version could ignore
+the setting. If Windows locks your account while members use the tool,
+stop the tool and report the browser version.
 
 The [Collab Docker image](docker.md) does not include Chromium. A browser
 on your computer does not make the tool available inside the container.

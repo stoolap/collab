@@ -114,10 +114,6 @@ pub(crate) fn shot_count(input: &Value) -> usize {
 pub(super) const TEXT_LIMIT: usize = 12_000;
 pub(super) const CUT: &str = "\n[Output cut.]";
 
-/// Windows stays closed until the browser tests pass there. Both the tool
-/// lists and each call obey this.
-pub(super) const OPEN: bool = !cfg!(windows);
-
 pub(crate) fn available() -> bool {
-    OPEN && super::process::Executable::installed().is_some()
+    super::process::Executable::installed().is_some()
 }

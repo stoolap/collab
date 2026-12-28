@@ -8,7 +8,6 @@ cfg src/browser/process.rs 12 # Browser paths and cache locations differ. Use a 
 cfg src/browser/proxy/files.rs 4 # Keep Unix path bytes. On Windows, require UTF-8 and reject backslash separators.
 cfg src/browser/proxy/files/root.rs 4 # Open below the root with openat2 on Linux and openat on macOS. Check the real path by file handle on Windows.
 cfg src/browser/proxy/socket.rs 11 # Unix uses socket timeouts. Windows polls before each read or write. Linux detects peer closure with POLLRDHUP.
-cfg src/browser/tool.rs 1 # Keep the tool off the lists and refuse calls on Windows until its browser tests pass.
 cfg src/cli.rs 2 # The SSH relay and the watched tools need Unix sockets.
 cfg src/cli/locks.rs 2 # Local advisory file locks.
 cfg src/cli/shim.rs 2 # Socket shutdown and process exit.

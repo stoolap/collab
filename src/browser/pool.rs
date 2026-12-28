@@ -27,7 +27,7 @@ use super::cdp::{Error, Wait};
 use super::page::{Page, Step};
 use super::process::Executable;
 use super::proxy::{Cancel, Proxy};
-use super::tool::{CUT, OPEN, TEXT_LIMIT};
+use super::tool::{CUT, TEXT_LIMIT};
 use super::{Call, Origin, Output};
 
 const IDLE: Duration = Duration::from_secs(10 * 60);
@@ -106,13 +106,6 @@ impl Pool {
     }
 
     pub(crate) fn run(&self, call: Call<'_>) -> Output {
-        self.run_if(OPEN, call)
-    }
-
-    pub(super) fn run_if(&self, open: bool, call: Call<'_>) -> Output {
-        if !open {
-            return Output::error("The browser tool is closed on this system. No step ran.");
-        }
         let exe = Executable::installed_for(call.stop);
         if (call.stop)() {
             return Output::error("The person stopped the browser call. No step ran.");
@@ -679,21 +672,6 @@ mod tests {
         assert!(!open(bob));
         let result = pool.run_with(fixture("bob", root.path(), json!({"steps":[{"op":"eval","js":"document.title"}]})), exe);
         assert!(result.text.contains("previous pages are gone") && !result.text.contains("Green fixture"), "{}", result.text);
-    }
-
-    #[test]
-    fn browser_call_runs_no_step_on_a_closed_system() {
-        let root = tempfile::tempdir().unwrap();
-        let host = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        host.set_nonblocking(true).unwrap();
-        let input = json!({"steps":[{"op":"open","url":format!("http://{}/", host.local_addr().unwrap())}]});
-        let pool = Pool::default();
-        let call = fixture("alice", root.path(), input);
-        // A closed system must refuse through the function that the server calls.
-        let result = if OPEN { pool.run_if(false, call) } else { pool.run(call) };
-        assert!(result.is_error && result.text == "The browser tool is closed on this system. No step ran.", "{}", result.text);
-        assert!(lock(&pool.slots).members.is_empty());
-        assert_eq!(host.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
     }
 
     #[test]

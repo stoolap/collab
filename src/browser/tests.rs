@@ -224,8 +224,7 @@ fn browser_shot_checks_noise_and_stop() {
 }
 
 fn browser_call(pool: &Pool, root: &Path, steps: serde_json::Value) -> Output {
-    // This also tests a system where the tool is still closed.
-    let call = Call {
+    let output = pool.run(Call {
         member: "fixture",
         tree: root,
         scratch: root,
@@ -234,8 +233,7 @@ fn browser_call(pool: &Pool, root: &Path, steps: serde_json::Value) -> Output {
         stop: &|| false,
         check_file: std::sync::Arc::new(|_| None),
         site: None,
-    };
-    let output = pool.run_if(true, call);
+    });
     assert!(!output.is_error, "{}", output.text);
     output
 }
@@ -640,16 +638,39 @@ fn browser_makes_no_request_of_its_own() {
             blocked.extend(page.proxy.take_blocked());
         }
         let args = command_line(&page);
-        (form_predictions(&blocked), blocked, ["chrome-headless-shell", "msedge"].iter().any(|name| args.contains(name)))
+        (form_predictions(&blocked), blocked, args)
     };
-    let ((_, own, _), (predictions, seen, no_control)) = thread::scope(|scope| {
+    let ((_, own, args), (predictions, seen, _)) = thread::scope(|scope| {
         let control = scope.spawn(|| run(true));
         (run(false), control.join().unwrap())
     });
+    if args.contains("msedge") {
+        // Edge also calls Microsoft's services. The proxy refuses them.
+        eprintln!("Edge's requests to its own services are not checked: {own:?}");
+        let stopped = [
+            "www.google.com:443",
+            "clients2.google.com:80",
+            "content-autofill.googleapis.com:443",
+            "redirector.gvt1.com:443",
+            "www.gstatic.com:443",
+            "accounts.google.com:443",
+        ];
+        assert!(!own.iter().any(|(to, _)| stopped.contains(&to.as_str())), "{own:?}");
+        return;
+    }
     // Unlike full Chromium, the Headless Shell has none of these services.
-    // Edge need not use this one.
-    assert!(no_control || predictions, "{seen:?}");
+    assert!(args.contains("chrome-headless-shell") || predictions, "{seen:?}");
     assert!(own.is_empty(), "{own:?}");
+}
+
+#[cfg(windows)]
+#[test]
+fn browser_search_on_windows_finds_each_chrome_before_edge() {
+    let paths = super::process::installed().collect::<Vec<_>>();
+    let edge = paths.iter().position(|path| path.ends_with("msedge.exe")).unwrap();
+    let (chrome, edge) = paths.split_at(edge);
+    assert!(chrome.len() > 1 && chrome.iter().all(|path| path.ends_with("chrome.exe")), "{paths:?}");
+    assert!(edge.iter().all(|path| path.ends_with("msedge.exe")), "{paths:?}");
 }
 
 #[test]
