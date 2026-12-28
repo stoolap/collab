@@ -3,8 +3,8 @@ pub(crate) mod processes;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -13,7 +13,7 @@ use serde_json::json;
 use super::cdp::{Error, Wait};
 use super::page::{Page, Step};
 use super::pool::Pool;
-use super::process::{Executable, FLAGS, OWN_REQUESTS, PICKERS};
+use super::process::{CHECK_IN, Executable, FLAGS, OWN_REQUESTS, PICKERS};
 use super::proxy::Proxy;
 use super::{Call, Output};
 
@@ -609,11 +609,13 @@ fn browser_makes_no_request_of_its_own() {
     let root = tempfile::tempdir().unwrap();
     let form = "<!doctype html><form><input id=name name=name><input type=password name=password><button type=button>Send</button></form><textarea></textarea>";
     std::fs::write(root.path().join("form.html"), form).unwrap();
-    let run = |control| {
+    // The control gets no `control_ended`: it is the run without the flags.
+    let run = |control_ended: Option<mpsc::Receiver<()>>| {
+        let control = control_ended.is_none();
         let proxy = Proxy::start(root.path(), root.path(), Box::new(|_| None)).unwrap();
-        let flags = FLAGS.iter().copied().filter(|flag| !control || *flag != OWN_REQUESTS);
+        let flags = FLAGS.iter().copied().filter(|flag| !control || ![OWN_REQUESTS, CHECK_IN].contains(flag));
         let process = exe.start_with(Some(proxy.address()), wait(), flags).unwrap();
-        let product = process.product.clone();
+        let major: u32 = process.product.split(['/', '.']).nth(1).unwrap().parse().unwrap();
         // The page takes what was blocked before it checks the proxy.
         thread::sleep(Duration::from_millis(500));
         let mut blocked = proxy.take_blocked();
@@ -630,22 +632,38 @@ fn browser_makes_no_request_of_its_own() {
         ] {
             page.step(serde_json::from_value(step).unwrap(), wait()).unwrap();
         }
-        let form_predictions = |blocked: &[(String, usize)]| blocked.iter().any(|(to, _)| to == "content-autofill.googleapis.com:443");
-        if control {
-            eventually(|| {
-                blocked.extend(page.proxy.take_blocked());
-                form_predictions(&blocked)
-            });
-        } else {
+        let args = command_line(&page);
+        if let Some(ended) = control_ended {
+            // The control ends when it saw its requests, so this run is long
+            // enough to see them too. It drops the sender also when it fails.
+            let _ = ended.recv();
             thread::sleep(Duration::from_millis(1000));
             blocked.extend(page.proxy.take_blocked());
+        } else {
+            let mut saw = |host| {
+                eventually(|| {
+                    blocked.extend(page.proxy.take_blocked());
+                    blocked.iter().any(|(to, _)| to == host)
+                })
+            };
+            // Unlike full Chromium, the Headless Shell has none of these
+            // services. Edge has its own.
+            let expected = !args.contains("chrome-headless-shell") && !args.contains("msedge");
+            let predictions = saw("content-autofill.googleapis.com:443");
+            // The check-in comes 2 to 3 seconds after the start.
+            let check_in = !expected || major >= 156 || (0..5).any(|_| saw("android.clients.google.com:443"));
+            assert!(!expected || predictions && check_in, "{major}: {blocked:?}");
         }
-        let args = command_line(&page);
-        (form_predictions(&blocked), blocked, args, product)
+        (blocked, args, major)
     };
-    let ((_, mut own, args, product), (predictions, seen, ..)) = thread::scope(|scope| {
-        let control = scope.spawn(|| run(true));
-        (run(false), control.join().unwrap())
+    let ((mut own, args, major), (seen, ..)) = thread::scope(|scope| {
+        let (ends, ended) = mpsc::channel();
+        let run = &run;
+        let control = scope.spawn(move || {
+            let _ends = ends;
+            run(None)
+        });
+        (run(Some(ended)), control.join().unwrap())
     });
     if args.contains("msedge") {
         // Edge gets its list of sites with bad ads once. No setting stops that.
@@ -653,15 +671,12 @@ fn browser_makes_no_request_of_its_own() {
         assert!(seen.len() > 1, "{seen:?}");
         return;
     }
-    // Unlike full Chromium, the Headless Shell has none of these services.
-    assert!(args.contains("chrome-headless-shell") || predictions, "{seen:?}");
-    let major: u32 = product.split(['/', '.']).nth(1).unwrap().parse().unwrap();
     if major < 159 {
         // `SkipListAccountsWithoutGaiaCookies` is not in these versions, so
         // Chrome still asks which accounts are signed in.
         own.retain(|(to, _)| to != "accounts.google.com:443");
     }
-    assert!(own.is_empty(), "{product}: {own:?}");
+    assert!(own.is_empty(), "{major}: {own:?}");
 }
 
 #[cfg(windows)]
