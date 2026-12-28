@@ -108,18 +108,33 @@ fn request(to: &mut TcpStream, port: u16, path: &str, query: &str) -> io::Result
 /// The ports that Desktop opens besides `PORT`: programs listen at fixed ports below these.
 const FREE_PORTS: std::ops::RangeFrom<u16> = 32768..;
 
-/// A listener on a port that the system gives, one that Desktop opens too.
-/// Some systems give lower ones as well, and Linux gives most from the lower
-/// half of its range. So after many tries any port will do.
+/// A listener on a free port, one that Desktop opens too.
 pub(super) fn free_listener() -> io::Result<TcpListener> {
+    free_from(|port| {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
+        let port = listener.local_addr()?.port();
+        Ok((listener, port))
+    })
+}
+
+/// `bind` opens a port, and for 0 the system gives one. Some systems give
+/// lower ones than Desktop opens, or only those: then the same number in the
+/// upper half is tried. When all tries fail, the last given port will do.
+fn free_from<L>(mut bind: impl FnMut(u16) -> io::Result<(L, u16)>) -> io::Result<L> {
     let mut others = Vec::new();
     loop {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-        if others.len() == 64 || FREE_PORTS.contains(&listener.local_addr()?.port()) {
-            return Ok(listener);
+        let (given, port) = bind(0)?;
+        if FREE_PORTS.contains(&port) {
+            return Ok(given);
+        }
+        if let Ok((upper, _)) = bind(port | FREE_PORTS.start) {
+            return Ok(upper);
+        }
+        if others.len() == 16 {
+            return Ok(given);
         }
         // kept, so that the system gives another one
-        others.push(listener);
+        others.push(given);
     }
 }
 

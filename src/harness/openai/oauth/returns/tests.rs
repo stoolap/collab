@@ -208,11 +208,36 @@ fn a_return_that_is_half_sent_when_the_tab_closes_does_not_reach_the_host() {
     }
 }
 
+/// The result of `free_from` on a system that gives the ports `given` in turn
+/// and has the ports `used` taken, and the ports that it was asked for.
+fn free_of(given: impl IntoIterator<Item = u16>, used: impl Fn(u16) -> bool) -> (io::Result<u16>, Vec<u16>) {
+    let (mut given, mut asked) = (given.into_iter(), Vec::new());
+    let free = free_from(|port| {
+        asked.push(port);
+        let port = if port == 0 { given.next().ok_or(io::ErrorKind::AddrNotAvailable)? } else { port };
+        if used(port) { Err(io::ErrorKind::AddrInUse.into()) } else { Ok((port, port)) }
+    });
+    (free, asked)
+}
+
 #[test]
 fn a_free_port_is_one_that_desktop_opens_also_where_the_system_gives_lower_ones() {
-    for _ in 0..3000 {
-        assert!(FREE_PORTS.contains(&free_port()));
-    }
+    // the given port, when Desktop opens it
+    let (free, asked) = free_of([40000], |_| false);
+    assert_eq!((free.unwrap(), asked), (40000, vec![0]));
+    // a system that gives only low ones
+    let (free, asked) = free_of([15000], |_| false);
+    assert_eq!((free.unwrap(), asked), (47768, vec![0, 47768]));
+    // the upper one is taken, once and then until the last try
+    let (free, asked) = free_of([15000, 15001], |port| port == 47768);
+    assert_eq!((free.unwrap(), asked), (47769, vec![0, 47768, 0, 47769]));
+    let (free, _) = free_of((15000..15016).chain([40000]), |port| port > 47000);
+    assert_eq!(free.unwrap(), 40000);
+    // no such port is free: the sign-in still gets one, after a limited number of tries
+    let (free, asked) = free_of(15000.., |port| port >= 32768);
+    assert_eq!((free.unwrap(), asked.len()), (15016, 34));
+    // the system has none
+    assert!(free_of([], |_| false).0.is_err());
 }
 
 #[test]

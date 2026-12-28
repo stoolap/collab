@@ -1569,7 +1569,7 @@ fn a_browser_on_another_computer_signs_in_through_desktop_with_no_paste() {
 
     // a canceled sign-in, then a new one on the same port
     let canceled = Remote::start(listener.try_clone().unwrap());
-    assert!(desktop.listen_at(DESKTOP, &canceled.link, web, || true));
+    assert!(desktop.listen_at(DESKTOP, &canceled.link, web, || true), "port {port}");
     assert_eq!(canceled.desktop.recv_timeout(5 * SECOND), Ok(true));
     canceled.stop.store(true, std::sync::atomic::Ordering::Release);
     canceled.end.join().unwrap().unwrap_err();
