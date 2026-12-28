@@ -373,12 +373,23 @@ fn context_menu_probe(window: &Webview, allow_native: bool) {
 #[track_caller]
 fn page_shows(window: &Webview, marker: &str, condition: &str) {
     let script = format!("if ({condition}) location.hash = '{marker}';");
-    until(|| {
+    let shown = || {
         if window.url().is_ok_and(|url| url.fragment() == Some(marker)) {
             return true;
         }
         window.eval(&script).unwrap();
         false
+    };
+    until_or(shown, || {
+        let url = window.url().map(String::from);
+        let Some(workspace) = transport::workspace(window) else { return format!("no {marker} at {url:?}: the page has no project") };
+        let (phase, generation, stopped) = {
+            let state = workspace.lifecycle.lock();
+            (state.phase, state.generation, state.stopped.clone())
+        };
+        let page = workspace.transport.lock();
+        let (id, live, reload) = (page.id, page.live(page.id), page.page_ends.needs_reload());
+        format!("no {marker} at {url:?}: project {phase:?}, generation {generation}, stopped {stopped:?}; connection {id}, live {live}, needs reload {reload}")
     });
 }
 
