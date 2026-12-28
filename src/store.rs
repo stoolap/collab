@@ -795,8 +795,8 @@ impl Session {
                  ORDER BY task, name, id",
             )?,
             turn_add: db.prepare(
-                "INSERT INTO turns (name, cost, base, context, requests, input, cached, output, api, provider, reported_usd, at) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+                "INSERT INTO turns (name, cost, base, context, requests, input, cached, output, api, provider, reported_usd, at, \
+                 subagent_input, subagent_cached, subagent_output) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
             )?,
             antigravity_tokens_add: db.prepare(
                 "INSERT INTO agents (name, antigravity_input, antigravity_cached, antigravity_output) VALUES ($1, $2, $3, $4) \
@@ -1484,6 +1484,23 @@ impl Session {
         reported_usd: Option<f64>,
         keep_tokens: bool,
     ) -> Result<(f64, Option<f64>, At)> {
+        self.add_turn_with_subagent(name, cost, base, context, used, api, provider, reported_usd, keep_tokens, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn add_turn_with_subagent(
+        &self,
+        name: &str,
+        cost: f64,
+        base: f64,
+        context: u64,
+        used: [u64; 4],
+        api: Option<bool>,
+        provider: Option<&str>,
+        reported_usd: Option<f64>,
+        keep_tokens: bool,
+        subagent: Option<[u64; 3]>,
+    ) -> Result<(f64, Option<f64>, At)> {
         let before = self.turns(name, 1)?.first().map_or(cost, |t| t.0);
         let turn = if cost < before { 0.0 } else { cost - before };
         let api = match api {
@@ -1491,6 +1508,8 @@ impl Session {
             None => None,
         };
         let [n, input, cached, output] = used.map(|v| i64::try_from(v).unwrap_or(i64::MAX));
+        let [subagent_input, subagent_cached, subagent_output] = subagent
+            .map_or([Value::null_unknown(), Value::null_unknown(), Value::null_unknown()], |u| u.map(|v| Value::Integer(i64::try_from(v).unwrap_or(i64::MAX))));
         let at = chrono::Utc::now();
         let row = [
             Value::text(name),
@@ -1505,6 +1524,9 @@ impl Session {
             provider.map_or_else(Value::null_unknown, Value::text),
             reported_usd.map_or_else(Value::null_unknown, Value::Float),
             Value::Timestamp(at),
+            subagent_input,
+            subagent_cached,
+            subagent_output,
         ];
         if keep_tokens && (input > 0 || cached > 0 || output > 0) {
             self.db.execute("BEGIN", ())?;

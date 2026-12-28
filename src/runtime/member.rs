@@ -299,6 +299,8 @@ pub enum AgentEvent {
     /// tokens, as an OpenAI member's openai_requests rows count them.
     /// Its turn's end keeps the sum with the turn.
     Used([u64; 4]),
+    /// The trial search model's input, cached and output tokens in this turn.
+    SubAgentUsed([u64; 3]),
     /// The requests of the turn whose openai_requests row could not be
     /// kept, so Spend and task cost miss them: how many, and why the last
     /// could not. Once a turn, before its end.

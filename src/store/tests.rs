@@ -104,6 +104,20 @@ fn a_new_database_equals_a_migrated_one() {
     assert_eq!(schema_of(&part), want);
 }
 
+#[test]
+fn a_turn_from_before_the_claude_search_trial_has_no_measurement() {
+    let db = Database::open_in_memory().unwrap();
+    for sql in SCHEMA {
+        db.execute(sql, ()).unwrap();
+    }
+    db.execute("INSERT INTO turns (name, cost, context) VALUES ('kite', 0.0, 100)", ()).unwrap();
+    init_schema(&db).unwrap();
+    let untouched: i64 = db
+        .query_one("SELECT COUNT(*) FROM turns WHERE name = 'kite' AND subagent_input IS NULL AND subagent_cached IS NULL AND subagent_output IS NULL", ())
+        .unwrap();
+    assert_eq!(untouched, 1);
+}
+
 /// What a stopped `create` left is no database and is made again; one that
 /// is there already is not replaced.
 #[test]

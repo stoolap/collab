@@ -1996,6 +1996,82 @@ fn a_done_task_keeps_the_openai_requests_since_its_claim_as_tokens() {
 }
 
 #[test]
+fn a_claude_search_turn_stores_its_own_model_usage() {
+    let mut app = App::offline(&["kite"]);
+    let mut parse = harness::claude::process_search_events("kite".into());
+    // Claude Code 2.1.358, against the fake local Messages server. IDs and
+    // fields not used by the test were removed. The child made two requests.
+    let fixture: Vec<serde_json::Value> =
+        include_str!("../../../tests/fixtures/claude_search_usage.jsonl").lines().map(|s| serde_json::from_str(s).unwrap()).collect();
+    let mut send = |m: serde_json::Value| {
+        for event in parse(m) {
+            app.agent_event(0, event);
+        }
+    };
+    for m in &fixture {
+        send(m.clone());
+    }
+    let mut result = fixture.last().unwrap().clone();
+    send(result.clone()); // A repeated result must not write another turn.
+
+    result["result_index"] = 1.into();
+    let mut control = result.clone();
+    control["model_usage_since_last_result"].as_object_mut().unwrap().remove("claude-haiku-5-5");
+    send(control); // The cumulative modelUsage still lists Haiku.
+
+    send(fixture[1].clone());
+    send(serde_json::json!({"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"search-1","run_id":"run-1"}]}));
+    send(serde_json::json!({"type":"system","subtype":"background_tasks_changed","tasks":[]}));
+    result["result_index"] = 2.into();
+    send(result.clone()); // The search was lost, even though there is a model total.
+
+    result["result_index"] = 3.into();
+    result["model_usage_since_last_result"] = serde_json::Value::Null;
+    send(result); // With no per-turn ledger, do not report a measured zero.
+
+    let mut out = String::new();
+    app.hub.read(|s| s.query("SELECT input, cached, output, subagent_input, subagent_cached, subagent_output FROM turns ORDER BY id", 4096, &mut out)).unwrap();
+    let rows = out.lines().skip(1).collect::<Vec<_>>();
+    assert_eq!(
+        rows,
+        ["1218 | 406 | 26 | 1230 | 410 | 30", "1218 | 406 | 26 | 0 | 0 | 0", "1218 | 406 | 26 | NULL | NULL | NULL", "1218 | 406 | 26 | NULL | NULL | NULL"]
+    );
+    assert_eq!(app.agents[0].window, 200_000);
+}
+
+#[test]
+fn a_stopped_claude_search_stores_no_partial_usage() {
+    // Claude Code 2.1.358, stopped while the fake server handled the child.
+    // The next result still carries the cumulative killed count.
+    let (start, stop, result, control) = {
+        let mut lines =
+            include_str!("../../../tests/fixtures/claude_search_stopped.jsonl").lines().map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap());
+        (lines.next().unwrap(), lines.next().unwrap(), lines.next().unwrap(), lines.next().unwrap())
+    };
+    for (notify, stats, partial) in [(true, true, false), (true, false, true), (false, true, true)] {
+        let mut app = App::offline(&["kite"]);
+        let mut parse = harness::claude::process_search_events("kite".into());
+        let mut result = result.clone();
+        if partial {
+            result["model_usage_since_last_result"]["claude-haiku-5-5"] =
+                serde_json::json!({"inputTokens":105,"outputTokens":15,"cacheReadInputTokens":205,"cacheCreationInputTokens":305});
+        }
+        if !stats {
+            result.as_object_mut().unwrap().remove("subagent_stats");
+        }
+        let main = serde_json::json!({"type":"assistant","message":{"id":"msg_fixture","model":"claude-opus-4-6","content":[]}});
+        for m in [Some(main), Some(start.clone()), notify.then(|| stop.clone()), Some(result), Some(control.clone())].into_iter().flatten() {
+            for event in parse(m) {
+                app.agent_event(0, event);
+            }
+        }
+        let mut out = String::new();
+        app.hub.read(|s| s.query("SELECT subagent_input, subagent_cached, subagent_output FROM turns ORDER BY id", 4096, &mut out)).unwrap();
+        assert_eq!(out.lines().skip(1).collect::<Vec<_>>(), ["NULL | NULL | NULL", "0 | 0 | 0"]);
+    }
+}
+
+#[test]
 fn a_done_task_keeps_a_claude_or_codex_member_s_turns_since_its_claim_as_tokens() {
     let mut app = App::offline(&["alice"]);
     let about = About::of("alice", Some(7), None);

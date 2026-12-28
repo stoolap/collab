@@ -509,7 +509,7 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
     let tx = tx.clone();
     let (name, mcp) = (l.name.to_owned(), l.hub.and_then(|h| h.mcp()).map(std::path::Path::to_owned));
     proc.mcp = mcp.clone().map(|dir| McpNotice { dir, ix, tx: tx.clone() });
-    proc.listen(stdout, ix, tx, events_for(moves, forward, name, mcp, env))?;
+    proc.listen(stdout, ix, tx, events_for(moves, forward, name, mcp, env, search::enabled_in(&prompt)))?;
     proc.write(&json!({"type":"control_request", "request_id":SKILL_INVENTORY, "request":{"subtype":"initialize"}})).inspect_err(|_| proc.kill())?;
     Ok(Started { proc: Box::new(proc), prompt: Some(prompt), first_note_brief, resuming: l.session.is_some() })
 }
@@ -542,7 +542,12 @@ fn finish_output(child: &Mutex<Child>, gone: &AtomicBool, grace: Duration) -> bo
 /// hears it once a process, with `env`, its session's env files.
 #[cfg(test)]
 pub(crate) fn process_events(name: String, mcp: Option<std::path::PathBuf>, env: Option<std::path::PathBuf>) -> impl FnMut(Value) -> Vec<AgentEvent> {
-    events_for(Arc::default(), Arc::default(), name, mcp, env)
+    events_for(Arc::default(), Arc::default(), name, mcp, env, false)
+}
+
+#[cfg(test)]
+pub(crate) fn process_search_events(name: String) -> impl FnMut(Value) -> Vec<AgentEvent> {
+    events_for(Arc::default(), Arc::default(), name, None, None, true)
 }
 
 fn events_for(
@@ -551,6 +556,7 @@ fn events_for(
     name: String,
     mcp: Option<std::path::PathBuf>,
     env: Option<std::path::PathBuf>,
+    search_enabled: bool,
 ) -> impl FnMut(Value) -> Vec<AgentEvent> {
     let mut told = false;
     // the Bash calls with no result yet
@@ -562,6 +568,7 @@ fn events_for(
     // copying them. Keep the set's capacity between turns.
     let mut requests = HashSet::new();
     let mut tasks = tasks::Tasks::default();
+    let mut search = search_enabled.then(search::Usage::default);
     move |m| {
         with_summary(&mut held, m, |mut m| {
             // a lookup costs: the line's type is read once for both
@@ -597,12 +604,33 @@ fn events_for(
             };
             let mut out = match kind {
                 Some("result") if m["parent_tool_use_id"].is_null() => {
+                    let measurement = if let Some(search) = &mut search {
+                        if search.repeated(&m) {
+                            return Vec::new();
+                        }
+                        Some((search.window(&m), search.take(&m)))
+                    } else {
+                        None
+                    };
                     let count = requests.len() as u64;
                     requests.clear();
-                    events_with_requests(m, count)
+                    let mut out = events_with_requests(m, count);
+                    if let Some((window, used)) = measurement
+                        && let Some(AgentEvent::TurnEnd { window: w, .. }) = out.last_mut()
+                    {
+                        *w = window;
+                        if let Some(used) = used {
+                            out.insert(out.len() - 1, AgentEvent::SubAgentUsed(used));
+                        }
+                    }
+                    out
                 }
                 Some("system") => {
                     let lost = tasks.read(&mut m);
+                    if let Some(search) = &mut search {
+                        search.system(&m);
+                        search.lost |= !lost.is_empty();
+                    }
                     let mut out = member_events(&moves, &forward, &name, mcp.as_deref(), m);
                     out.extend(lost);
                     out
@@ -613,10 +641,15 @@ fn events_for(
                         && m["isReplay"] != true
                         && m["message"]["model"] != "<synthetic>"
                         && let Some(id) = m.get_mut("message").and_then(|message| message.get_mut("id"))
-                        && let Value::String(id) = id
-                        && !id.is_empty()
                     {
-                        requests.insert(std::mem::take(id));
+                        if let Value::String(id) = id
+                            && !id.is_empty()
+                        {
+                            requests.insert(std::mem::take(id));
+                        }
+                        if let Some(search) = &mut search {
+                            search.main_model(&m);
+                        }
                     }
                     member_events(&moves, &forward, &name, mcp.as_deref(), m)
                 }
@@ -2801,6 +2834,24 @@ command, with no pipe or redirect. ";
             run("before", &mut |m| member_events("ann", None, m));
             run("after", &mut after);
         }
+    }
+
+    #[test]
+    fn a_claude_search_resume_does_not_count_the_main_haiku_model_or_earlier_turns() {
+        let fixture = include_str!("../../tests/fixtures/claude_search_usage.jsonl");
+        let mut result: Value = serde_json::from_str(fixture.lines().last().unwrap()).unwrap();
+        let main = |model| json!({"type":"assistant","message":{"id":"msg_main","model":model,"content":[]}});
+        let measured = |events: Vec<AgentEvent>| events.into_iter().find_map(|e| if let AgentEvent::SubAgentUsed(tokens) = e { Some(tokens) } else { None });
+        let mut off = process_events("kite".into(), None, None);
+        off(main("claude-opus-4-6"));
+        assert_eq!(measured(off(result.clone())), None);
+        let mut haiku = process_search_events("kite".into());
+        haiku(main("claude-haiku-5-5"));
+        assert_eq!(measured(haiku(result.clone())), None);
+        let mut resumed = process_search_events("kite".into());
+        resumed(main("claude-opus-4-6"));
+        result["model_usage_since_last_result"].as_object_mut().unwrap().remove("claude-haiku-5-5");
+        assert_eq!(measured(resumed(result)), Some([0; 3]));
     }
 
     #[test]

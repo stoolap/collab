@@ -635,6 +635,7 @@ impl App {
         if record {
             self.keep_turn(i, api, reported);
         } else {
+            self.agents[i].subagent_used = None;
             self.delivery.ended.insert(name.clone(), chrono::Utc::now());
         }
         if read_quota {
@@ -857,6 +858,7 @@ impl App {
             let api = self.turn_paid_api(i);
             self.keep_turn(i, api, 0.0);
         }
+        self.agents[i].subagent_used = None;
         // a part it gave back in that turn has no price: none came
         self.end_parts(&name, None, false);
         self.costed(&name);

@@ -945,11 +945,12 @@ impl App {
     pub(super) fn keep_turn(&mut self, i: usize, api: Option<bool>, reported: f64) {
         let a = &mut self.agents[i];
         let (spent, base, context, used) = (a.cost(), a.base(), a.context, std::mem::take(&mut a.used));
+        let subagent = a.subagent_used.take();
         // an others member's endpoint as its turn started
         let provider = a.turn_provider.as_deref().or(a.harness.provider());
         let (name, keep_tokens) = (&a.name, a.harness.features().turn_tokens);
         let paid_api = api == Some(true);
-        match self.hub.write(|s| s.add_turn(name, spent, base, context, used, api, provider, a.reported_usd, keep_tokens)) {
+        match self.hub.write(|s| s.add_turn_with_subagent(name, spent, base, context, used, api, provider, a.reported_usd, keep_tokens, subagent)) {
             Ok((turn, api, at)) => {
                 let today = at.with_timezone(&chrono::Local).date_naive();
                 self.spend.activity.record(today);

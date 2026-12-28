@@ -197,6 +197,10 @@ const LATER: &[&str] = &[
     "ALTER TABLE sessions ADD COLUMN cwd TEXT",
     // an older writer can change session without clearing cwd
     "ALTER TABLE sessions ADD COLUMN cwd_session TEXT",
+    // The opted-in Claude search model's tokens. NULL without a measurement.
+    "ALTER TABLE turns ADD COLUMN subagent_input INTEGER",
+    "ALTER TABLE turns ADD COLUMN subagent_cached INTEGER",
+    "ALTER TABLE turns ADD COLUMN subagent_output INTEGER",
 ];
 
 /// Makes a new project's database, `db` in `data`. A synced log write for
