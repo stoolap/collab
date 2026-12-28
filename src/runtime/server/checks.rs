@@ -30,7 +30,7 @@ fn check_command(data: &Path) -> Option<String> {
     }
     let line = std::fs::read_to_string(path).ok()?;
     let line = line.trim();
-    (!line.is_empty()).then(|| line.to_owned())
+    line.lines().map(str::trim_start).any(|l| !l.is_empty() && !l.starts_with('#')).then(|| line.to_owned())
 }
 
 impl Checks {
@@ -929,6 +929,22 @@ pub(super) fn run_counted(
     seen: &dyn Fn(Option<crate::nextest::Progress>),
 ) -> io::Result<(End, String)> {
     run_watched(cmd, limit, stop, Instant::elapsed, Some(seen))
+}
+
+#[cfg(test)]
+#[test]
+fn a_project_check_needs_a_line_that_is_not_a_comment() {
+    let data = tempfile::tempdir().unwrap();
+    let file = data.path().join("check");
+    for body in ["", "  # no project check\n\n\t# another comment\n"] {
+        std::fs::write(&file, body).unwrap();
+        assert!(Checks::new(data.path(), true, String::new()).is_none());
+        let commands = Checks::new(data.path(), true, "$ echo task check".into());
+        assert!(matches!(commands, Some(Checks::Commands { project: None, accept }) if accept == "$ echo task check"));
+    }
+    let body = "# keep the shell text intact\necho check";
+    std::fs::write(&file, body).unwrap();
+    assert_eq!(check_command(data.path()).as_deref(), Some(body));
 }
 
 /// How often a counted command's new output is read.
