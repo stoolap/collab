@@ -36,11 +36,11 @@ const WEBRTC: &str = "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"
 pub(super) const PICKERS: &str = "--disable-blink-features=FileSystemAccessLocal";
 /// Requests that Chromium makes itself. In a step result, each would look
 /// like one that the page made. In order: the time, form predictions, a
-/// connection to the search engine, its AI mode, and in 159 the spelling
-/// dictionary, which the profile turns off too. An unknown name is ignored,
-/// but a second `--disable-features` replaces the first.
-pub(super) const OWN_REQUESTS: &str =
-    "--disable-features=NetworkTimeServiceQuerying,AutofillServerCommunication,PreconnectToSearch,AimEnabled,OnDemandSpellcheckInitialization";
+/// connection to the search engine, its AI mode, in 159 the spelling
+/// dictionary, which the profile turns off too, and in Google Chrome the key
+/// for live Safe Browsing lookups. An unknown name is ignored, but a second
+/// `--disable-features` replaces the first.
+pub(super) const OWN_REQUESTS: &str = "--disable-features=NetworkTimeServiceQuerying,AutofillServerCommunication,PreconnectToSearch,AimEnabled,OnDemandSpellcheckInitialization,SafeBrowsingHashPrefixRealTimeLookups";
 pub(super) const SITE_SANDBOX: &str = "Chromium's sandbox does not work on this system. Sites stay closed; local pages work.";
 pub(super) const FLAGS: &[&str] = &[
     "--headless=new",
@@ -55,6 +55,10 @@ pub(super) const FLAGS: &[&str] = &[
     // with `showOpenFilePicker` and its siblings.
     PICKERS,
     OWN_REQUESTS,
+    // Google Chrome asks Google at each start which accounts are signed in.
+    // From 159 on, this keeps it from asking while the profile has no Google
+    // cookie.
+    "--enable-features=SkipListAccountsWithoutGaiaCookies",
     // Without this, Chrome can ask the person for their Keychain.
     #[cfg(target_os = "macos")]
     "--use-mock-keychain",
