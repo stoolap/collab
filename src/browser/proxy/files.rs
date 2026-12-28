@@ -36,6 +36,10 @@ impl Files {
         Ok(Self { address, token, worktree: Root::new(worktree), scratch: Root::new(scratch), deny, refused: Mutex::default() })
     }
 
+    pub(super) fn origin(&self) -> String {
+        format!("http://{}/", self.address)
+    }
+
     pub(super) fn url(&self, path: &Path) -> Result<String, String> {
         for (name, root) in [("w", &self.worktree), ("s", &self.scratch)] {
             let Ok(root) = root else { continue };
@@ -63,6 +67,10 @@ impl Files {
     pub(super) fn serve(&self, stream: &mut Socket, head: &Head<'_>, state: &State) -> io::Result<()> {
         if !matches!(head.method, "GET" | "HEAD") {
             return status(stream, "404 Not Found", state);
+        }
+        // The start check needs a page of this origin that holds nothing.
+        if head.target == "/" {
+            return status(stream, "200 OK", state);
         }
         let Some((path, mut file)) = self.request(head.target) else { return status(stream, "404 Not Found", state) };
         let size = file.metadata()?.len();

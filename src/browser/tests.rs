@@ -13,7 +13,7 @@ use serde_json::json;
 use super::cdp::{Error, Wait};
 use super::page::{Page, Step};
 use super::pool::Pool;
-use super::process::{Executable, FLAGS};
+use super::process::{Executable, FLAGS, PICKERS};
 use super::proxy::Proxy;
 use super::{Call, Output};
 
@@ -237,6 +237,11 @@ fn browser_guard_dialogs_and_choosers_do_not_hold_steps() {
     assert_eq!(reply["result"]["value"], 0, "{reply}");
     assert_eq!(page.take_guard_notices(), ["File chooser canceled"]);
 
+    let pickers = "Promise.all(['showOpenFilePicker', 'showSaveFilePicker', 'showDirectoryPicker'].map(async name => { try { await window[name](); } catch (e) { return typeof window[name] + ' ' + e.name; } }))";
+    let reply = page.call("Runtime.evaluate", json!({"expression":pickers, "userGesture":true, "awaitPromise":true, "returnByValue":true}), quick()).unwrap();
+    assert_eq!(reply["result"]["value"], json!(vec!["undefined TypeError"; 3]), "{reply}");
+    assert!(page.take_guard_notices().is_empty());
+
     page.call(
         "Runtime.evaluate",
         json!({
@@ -253,6 +258,22 @@ fn browser_guard_dialogs_and_choosers_do_not_hold_steps() {
     let next = format!("{address}next");
     assert!(page.step(Step::Open { url: Some(next.clone()), file: None }, quick()).unwrap().contains(&next));
     assert_eq!(page.take_guard_notices(), ["Dialog beforeunload accepted"]);
+}
+
+#[test]
+fn browser_start_check_sees_pickers_that_chromium_did_not_turn_off() {
+    let Some(exe) = Executable::installed() else { return };
+    let root = tempfile::tempdir().unwrap();
+    assert!(page(exe, root.path()).lacks_pickers(wait()).unwrap());
+
+    let proxy = Proxy::start(root.path(), root.path(), Box::new(|_| None)).unwrap();
+    let flags = FLAGS.iter().copied().filter(|flag| *flag != PICKERS);
+    let process = exe.start_with(Some(proxy.address()), wait(), flags).unwrap();
+    match Page::attach(process, proxy, wait()) {
+        // This Chromium can cancel the pickers itself.
+        Ok(mut page) => assert!(!page.lacks_pickers(wait()).unwrap()),
+        Err(why) => assert_eq!(why, "Chromium does not support canceling browser file choosers. No page opened."),
+    }
 }
 
 #[test]
@@ -283,7 +304,8 @@ fn browser_guard_closes_popups_without_pausing_iframes_or_workers() {
     );
     let popup_notice = format!("Popup closed: {url}");
     assert_eq!(result.text.lines().filter(|line| *line == popup_notice).count(), 1, "{}", result.text);
-    assert_eq!(popup.connections(), 0, "popup reached its origin");
+    // A resumed popup can send its request before it closes.
+    pool.with_page("fixture", |page| assert!(page.resumes_popups() || popup.connections() == 0, "popup reached its origin"));
     let result = browser_call(
         &pool,
         root.path(),
@@ -305,6 +327,23 @@ fn browser_guard_closes_popups_without_pausing_iframes_or_workers() {
     assert!(!result.text.contains("Popup closed"), "{}", result.text);
     browser_call(&pool, root.path(), json!([{"op":"open", "url": url}]));
     assert!(popup.connections() >= 1, "control did not reach the popup origin");
+}
+
+#[test]
+fn browser_guard_popups_return_to_a_page_that_closes_or_never_loads_them() {
+    let Some(exe) = Executable::installed() else { return };
+    let root = tempfile::tempdir().unwrap();
+    let mut page = page(exe, root.path());
+    let http = Http::new();
+    page.step(Step::Open { url: Some(format!("http://{}/", http.at)), file: None }, wait()).unwrap();
+    for js in ["window.open(location.href + 'popup').close(); 1", "window.open(); 1", "window.open(URL.createObjectURL(new Blob(['popup']))); 1"] {
+        let reply = page.call("Runtime.evaluate", json!({"expression":js, "userGesture":true, "returnByValue":true}), wait()).unwrap();
+        assert_eq!(reply["result"]["value"], 1, "{js}: {reply}");
+        page.drain_guard_events(wait(), true).unwrap();
+        assert_eq!(page.take_guard_notices().len(), 1, "{js}");
+        let targets = page.targets(wait());
+        assert_eq!(targets, 1, "{js}");
+    }
 }
 
 #[test]

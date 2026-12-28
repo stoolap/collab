@@ -47,6 +47,7 @@ impl Output {
 pub(super) const TEXT_LIMIT: usize = 12_000;
 pub(super) const CUT: &str = "\n[Output cut.]";
 
+/// Windows stays closed until the browser tests pass there.
 pub(crate) fn available() -> bool {
-    super::process::Executable::installed().is_some()
+    !cfg!(windows) && super::process::Executable::installed().is_some()
 }

@@ -67,6 +67,10 @@ impl Proxy {
         self.address
     }
 
+    pub(crate) fn file_origin(&self) -> String {
+        self.files.origin()
+    }
+
     pub(crate) fn file_url(&self, file: &Path) -> Result<String, String> {
         self.files.url(file)
     }

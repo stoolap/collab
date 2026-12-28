@@ -73,6 +73,8 @@ pub(super) struct EventCommand {
     pub(super) session: Option<String>,
     pub(super) method: &'static str,
     pub(super) params: Value,
+    /// Sent after the answer to this command, also when that is an error.
+    pub(super) then: Option<Box<EventCommand>>,
 }
 
 pub(super) struct Cdp {
@@ -135,7 +137,7 @@ impl Cdp {
         mut event: impl FnMut(Value) -> Option<EventCommand>,
     ) -> Result<Value, Error> {
         let mut reply = None;
-        let mut pending = Vec::new();
+        let mut pending: Vec<(u64, &str, Option<Box<EventCommand>>)> = Vec::new();
         let mut guard_error = None;
         let screenshot = primary.and_then(|(id, method)| (method == "Page.captureScreenshot").then_some(id));
         while first.is_some() || (primary.is_some() && reply.is_none()) || !pending.is_empty() {
@@ -148,24 +150,30 @@ impl Cdp {
                 }
                 Err(why) => return Err(Error::Transport { why, sent: true }),
             };
+            let mut action = None;
             if let Some(id) = message["id"].as_u64() {
                 if let Some((_, method)) = primary.filter(|(wanted, _)| *wanted == id) {
                     reply = Some(result(method, &mut message));
-                } else if let Some(index) = pending.iter().position(|(wanted, _)| *wanted == id) {
-                    let (_, method) = pending.swap_remove(index);
-                    if let Err(error) = result(method, &mut message) {
+                } else if let Some(index) = pending.iter().position(|(wanted, ..)| *wanted == id) {
+                    let (_, method, then) = pending.swap_remove(index);
+                    // The page can close its popup before the guard does.
+                    let gone = method == "Target.closeTarget" && message["error"]["message"] == "No target with given id found";
+                    if let Some(then) = then {
+                        action = Some(*then);
+                    } else if !gone && let Err(error) = result(method, &mut message) {
                         guard_error = Some(error);
                     }
                 }
-            } else if message["method"].is_string()
-                && let Some(action) = event(message)
-            {
+            } else if message["method"].is_string() {
+                action = event(message);
+            }
+            if let Some(action) = action {
                 let sent = self.send(action.session.as_deref(), action.method, action.params, wait);
                 let id = sent.map_err(|e| match e {
                     Error::Transport { why, .. } => Error::Transport { why, sent: true },
                     e => e,
                 })?;
-                pending.push((id, action.method));
+                pending.push((id, action.method, action.then));
             }
         }
         if let Some(error) = guard_error {
@@ -287,7 +295,7 @@ mod tests {
         let wait = Wait { until: Instant::now() + Duration::from_secs(2), stopped: &|| false };
         let result = cdp.call_with_events(Some("PAGE"), "Runtime.evaluate", json!({}), wait, |event| {
             assert_eq!(event["method"], "Page.javascriptDialogOpening");
-            Some(EventCommand { session: Some("PAGE".into()), method: "Page.handleJavaScriptDialog", params: json!({"accept":false}) })
+            Some(EventCommand { session: Some("PAGE".into()), method: "Page.handleJavaScriptDialog", params: json!({"accept":false}), then: None })
         });
         assert_eq!(result.unwrap()["value"], 42);
         fake.join().unwrap();

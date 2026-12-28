@@ -32,6 +32,7 @@ use crate::platform::{capture::Capture, files};
 const NAMES: &[&str] =
     &["chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "microsoft-edge", "microsoft-edge-stable", "chrome-headless-shell"];
 const WEBRTC: &str = "--force-webrtc-ip-handling-policy=disable_non_proxied_udp";
+pub(super) const PICKERS: &str = "--disable-blink-features=FileSystemAccessLocal";
 pub(super) const FLAGS: &[&str] = &[
     "--headless=new",
     "--remote-debugging-pipe",
@@ -41,6 +42,9 @@ pub(super) const FLAGS: &[&str] = &[
     "--disable-component-update",
     "--disable-crashpad-for-testing",
     "--disable-quic",
+    // Chromium 159 and older cannot cancel the pickers that a page opens
+    // with `showOpenFilePicker` and its siblings.
+    PICKERS,
     // Without this, Chrome can ask the person for their Keychain.
     #[cfg(target_os = "macos")]
     "--use-mock-keychain",

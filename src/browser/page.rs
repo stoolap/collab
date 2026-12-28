@@ -129,12 +129,13 @@ impl Page {
         };
         let attached = call(&mut process, "Target.attachToTarget", json!({"targetId": target, "flatten": true}))?;
         let session = attached["sessionId"].as_str().ok_or("Chromium did not attach to the page.")?.into();
+        let guards = Guards::new(target, &process.product);
         let mut page = Self {
             process,
             proxy,
             session,
             events: Events::default(),
-            guards: Guards::new(target),
+            guards,
             interaction: Interaction::default(),
             width: 1280,
             height: 800,
@@ -155,15 +156,17 @@ impl Page {
         )
         .map_err(|e| e.to_string())?;
         page.call("Page.enable", json!({}), wait).map_err(|e| e.to_string())?;
-        // Older CDP agents silently ignore unknown fields and then use legacy
-        // interception, which does not cancel browser-side file pickers.
-        match page.call("Page.setInterceptFileChooserDialog", json!({"enabled":true, "mode":"invalid"}), wait) {
-            Err(Error::Rejected(_)) => {}
+        // Chromium 159 and older silently ignore `mode` and then use legacy
+        // interception. That cancels only `<input type=file>`, so there the
+        // page must not have the browser-side pickers.
+        let cancel = match page.call("Page.setInterceptFileChooserDialog", json!({"enabled":true, "mode":"invalid"}), wait) {
+            Err(Error::Rejected(_)) => json!({"enabled":true, "mode":"cancel"}),
             Err(error) => return Err(error.to_string()),
+            Ok(_) if page.lacks_pickers(wait).map_err(|e| e.to_string())? => json!({"enabled":true, "cancel":true}),
             Ok(_) => return Err("Chromium does not support canceling browser file choosers. No page opened.".into()),
-        }
+        };
         for (method, params) in [
-            ("Page.setInterceptFileChooserDialog", json!({"enabled":true, "mode":"cancel"})),
+            ("Page.setInterceptFileChooserDialog", cancel),
             ("Page.setLifecycleEventsEnabled", json!({"enabled": true})),
             ("Network.enable", json!({})),
             ("Runtime.enable", json!({})),
@@ -172,6 +175,17 @@ impl Page {
         }
         page.metrics(page.width, page.height, wait).map_err(|e| e.to_string())?;
         Ok(page)
+    }
+
+    #[cfg(test)]
+    pub(super) fn targets(&mut self, wait: Wait<'_>) -> usize {
+        let reply = self.process.cdp.call(None, "Target.getTargets", json!({}), wait, |_| {}).unwrap();
+        reply["targetInfos"].as_array().unwrap().iter().filter(|target| target["type"] == "page").count()
+    }
+
+    #[cfg(test)]
+    pub(super) fn resumes_popups(&self) -> bool {
+        self.guards.resume_popups
     }
 
     #[cfg(test)]
@@ -215,6 +229,17 @@ impl Page {
         }
         self.call("Page.navigate", json!({"url": "about:blank"}), wait).map_err(|e| e.to_string())?;
         Ok(())
+    }
+
+    /// Pages have the pickers only in a secure context, so `about:blank`
+    /// cannot show whether Chromium turned them off.
+    pub(super) fn lacks_pickers(&mut self, wait: Wait<'_>) -> Result<bool, Error> {
+        let origin = self.proxy.file_origin();
+        self.navigate(&origin, wait)?;
+        let lacks =
+            self.evaluate("isSecureContext && !['showOpenFilePicker', 'showSaveFilePicker', 'showDirectoryPicker'].some(name => name in window)", wait)?;
+        self.navigate("about:blank", wait)?;
+        Ok(lacks == true)
     }
 
     pub(super) fn probe_webrtc(&mut self, wait: Wait<'_>) -> Result<bool, String> {
