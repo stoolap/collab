@@ -208,6 +208,9 @@ pub(crate) fn page(app: &AppHandle, label: &str, site: Site, load: Sender<Loaded
     config.label = label.to_owned();
     config.url = WebviewUrl::External(home.clone());
     let (first_title, titled) = title.map_or_else(|| (host.clone(), None), |(first, titled)| (first, Some(titled)));
+    // Only a tab that the app connected itself has titles of its own.
+    #[cfg(target_os = "linux")]
+    let connected = titled.is_some();
     let (opener, opened, port) = (app.clone(), label.to_owned(), home.port());
     let title_home = home.clone();
     let (denied, origin, page) = (load.clone(), home.clone(), home);
@@ -274,7 +277,23 @@ pub(crate) fn page(app: &AppHandle, label: &str, site: Site, load: Sender<Loaded
                 Notifications::projects_changed(page.app_handle());
             }
         });
-    tabs::add(app, &first_title, builder, label)
+    let view = tabs::add(app, &first_title, builder, label)?;
+    #[cfg(target_os = "linux")]
+    if connected {
+        no_error_page(&view)?;
+    }
+    Ok(view)
+}
+
+/// A page that loads itself again as its connection ends fails to load. WebKitGTK then loads its own error page,
+/// which can take the place of the app's page for a lost connection. The last page stays until that one comes.
+#[cfg(target_os = "linux")]
+fn no_error_page(page: &Webview) -> tauri::Result<()> {
+    use webkit2gtk::{BackForwardListExt, WebViewExt};
+    page.with_webview(|view| {
+        // With no page to keep, the error page says more than an empty tab.
+        view.inner().connect_load_failed(|view, _, _, _| view.back_forward_list().is_some_and(|list| list.current_item().is_some()));
+    })
 }
 
 #[cfg(test)]

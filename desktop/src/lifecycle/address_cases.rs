@@ -30,6 +30,12 @@ fn a_tab_with_unsaved_editor_changes_asks_before_it_closes_also_from_behind() {
     run("lifecycle::tests::address_cases::a_tab_with_unsaved_editor_changes_asks_before_it_closes_also_from_behind", 0, unsaved_case);
 }
 
+#[test]
+#[cfg(target_os = "linux")]
+fn a_load_that_failed_does_not_take_the_place_of_the_next_page() {
+    run("lifecycle::tests::address_cases::a_load_that_failed_does_not_take_the_place_of_the_next_page", 0, failed_load_case);
+}
+
 pub(super) fn run(test: &str, exit: i32, case: fn(&tauri::AppHandle, &Webview)) {
     let Ok(dir) = std::env::var("COLLAB_DESKTOP_TEST_DIR") else {
         let dir = tempfile::tempdir().unwrap();
@@ -465,6 +471,43 @@ fn unsaved_case(app: &tauri::AppHandle, start: &Webview) {
     edit(&opened(app));
     Projects::quit(app);
     asks(DISCARD);
+}
+
+/// The app thread hears of the failure only after it asked for the next page, as when a page loads itself
+/// again while its connection ends.
+#[cfg(target_os = "linux")]
+fn failed_load_case(app: &tauri::AppHandle, start: &Webview) {
+    use webkit2gtk::{LoadEvent, WebViewExt};
+    page_shows(start, "address-start", LISTED);
+    let asked = std::sync::atomic::AtomicUsize::new(0);
+    let (fail, failed) = channel();
+    let origin = site(move || match asked.fetch_add(1, std::sync::atomic::Ordering::Relaxed) {
+        // The connection ends without an answer.
+        1 => {
+            let _ = fail.send(());
+            String::new()
+        }
+        _ => page(),
+    });
+    // As an SSH tab, but one that may go to the app's page at any time.
+    let title = Some(("kite — trial".into(), Box::new(|_: &tauri::AppHandle, _: &str, _: Option<&str>| None) as _));
+    let site = crate::address::Site { home: origin.parse().unwrap(), name: "trial".into(), title, rule: |_, _, _| Some(true) };
+    let tab = crate::address::load(app, site).unwrap();
+    let first = std::cell::Cell::new(true);
+    tab.with_webview(move |view| {
+        view.inner().connect_load_changed(move |view, event| {
+            if event == LoadEvent::Started && first.replace(false) {
+                failed.recv_timeout(Duration::from_secs(10)).unwrap();
+                // The page's process hears of it, and its message waits for this thread.
+                thread::sleep(Duration::from_millis(500));
+                view.load_uri(&format!("{}/lost.html?host=trial&folder=kite", transport::APP_ORIGIN));
+            }
+        });
+    })
+    .unwrap();
+    tab.eval("location.reload()").unwrap();
+    page_shows(&tab, "lost-stays", super::ssh_cases::LOST);
+    app.exit(0);
 }
 
 fn quit_case(app: &tauri::AppHandle, start: &Webview) {
