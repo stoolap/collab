@@ -726,7 +726,11 @@ impl App {
                     self.error(format!("could not answer @{name}: {e}"));
                 }
             }
-            event @ (AgentEvent::Ask { .. } | AgentEvent::FileChangeAsk { .. } | AgentEvent::GroupCommandAsk { .. } | AgentEvent::McpAsk { .. }) => {
+            event @ (AgentEvent::Ask { .. }
+            | AgentEvent::FileChangeAsk { .. }
+            | AgentEvent::GroupCommandAsk { .. }
+            | AgentEvent::McpAsk { .. }
+            | AgentEvent::BrowserAsk { .. }) => {
                 self.member_approval_request(i, name, event, server_answer);
             }
             // an edit of a file of the person's: the card shows the rule and
@@ -743,6 +747,7 @@ impl App {
                     group_commands: false,
                     rule: Some(rule),
                     mcp: false,
+                    browser: false,
                     mcp_warning: None,
                     server_answer: None,
                     row,
@@ -1081,26 +1086,28 @@ impl App {
         let Some(i) = agents::find(&self.agents, name) else { return };
         // a dropped answer refuses the call: the turn that made it is not
         // the member's working one
-        let closed = |stop: &std::sync::atomic::AtomicBool| {
+        let closed = |stop: &std::sync::atomic::AtomicBool, browser: bool| {
             stop.load(std::sync::atomic::Ordering::SeqCst)
                 || self.agents[i].stopped
-                || self.agents[i].mode(&self.opts) == "plan"
+                || (!browser && self.agents[i].mode(&self.opts) == "plan")
                 || !matches!(self.agents[i].status, Status::Working | Status::Asking)
         };
         match card {
             Card::Saved { answer, stop } => {
-                if !closed(&stop) {
+                if !closed(&stop, false) {
                     let _ = answer.send(crate::mcp_tools::Approval::Once);
                 }
             }
             Card::Ask { mut event, answer, warning, stop } => {
-                if closed(&stop) {
+                if closed(&stop, matches!(*event, AgentEvent::BrowserAsk { .. })) {
                     return;
                 }
                 if let AgentEvent::McpAsk { warning: shown, .. } = &mut *event {
                     *shown = warning;
-                    self.agent_event_with_reply(i, *event, Some(answer));
+                } else if !matches!(*event, AgentEvent::BrowserAsk { .. }) {
+                    return;
                 }
+                self.agent_event_with_reply(i, *event, Some(answer));
             }
             Card::Notice(note) => self.agent_event(i, AgentEvent::McpNotice(note)),
             Card::Closed { request_id, expired } => {

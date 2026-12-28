@@ -88,6 +88,7 @@ pub(super) const COMMAND_GROUPS: &[(&str, &str, &[Command])] = &[
             (32, "/uses", words("Show local command and button counts", "Never-used commands come last.")),
             (34, "/tape", words("Show tools and task stages in time", "Select a member's name to open its stream.")),
             (35, "/web", words("Open this group in a browser", "")),
+            (43, "/browser-sites", words("List saved browser site approvals", "Add revoke ORIGIN to remove an approval for this project.")),
             (5, "/copy", words("Copy a recent message or a part of it", "Copy a code block, command, sha or link.")),
             (17, "/export 12", words("Save task 12's thread as Markdown", "/export alone saves every message.")),
         ],

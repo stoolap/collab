@@ -16,6 +16,7 @@
 //! local socket and the MCP that members speak over it.
 
 pub mod askpass;
+pub(crate) mod browser_approval;
 pub(crate) mod forward;
 pub(crate) mod grant;
 pub mod hub;

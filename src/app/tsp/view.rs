@@ -462,7 +462,10 @@ impl App {
         let body = e.detail.strip_prefix(&e.text).and_then(|s| s.strip_prefix("\n\n")).unwrap_or_default();
         let answers = self.answers();
         let mut detail = String::new();
-        let (request, literal) = if e.ask.as_ref().is_some_and(|a| a.mcp) {
+        let (request, literal) = if e.ask.as_ref().is_some_and(|a| a.browser) {
+            detail.push_str(body);
+            ("wants to open a site".into(), Cow::Borrowed(target))
+        } else if e.ask.as_ref().is_some_and(|a| a.mcp) {
             let (explanation, args) = body.rsplit_once("\nArguments: ").unwrap_or((body, ""));
             // Keep the pinned destination above the arguments, even when they fill the scroll pane.
             let (destination, explanation) = explanation.split_once('\n').unwrap_or((explanation, ""));
@@ -511,7 +514,8 @@ impl App {
                 n => format!("+{} more · ", n - 1),
             };
             let mut ask = approval_card(Some(&e.who), &e.text, e.tool_style, "ask");
-            if let Some(body) = e.detail.strip_prefix(&format!("{}\n\n", e.text)) {
+            let browser = e.ask.as_ref().is_some_and(|a| a.browser);
+            if !browser && let Some(body) = e.detail.strip_prefix(&format!("{}\n\n", e.text)) {
                 if e.ask.as_ref().is_some_and(|a| a.mcp) {
                     let mut literal = ui::col().key("body");
                     for (n, row) in body.lines().enumerate() {
@@ -531,16 +535,19 @@ impl App {
             let keys = if e.ask.as_ref().is_some_and(|a| a.group_commands) {
                 panel["text"] = AGY_COMMAND_WARNING.into();
                 "Ctrl+A saves approval"
-            } else if e.ask.as_ref().is_some_and(|a| a.mcp) {
+            } else if browser || e.ask.as_ref().is_some_and(|a| a.mcp) {
                 deny_shortcut!("Ctrl+Y allow once · Ctrl+A saves approval · ", " deny")
             } else if once_only {
                 deny_shortcut!("Ctrl+Y allow once · ", " deny")
             } else {
                 deny_shortcut!("Ctrl+Y allow · Ctrl+A always · ", " deny")
             };
-            // Give the command its own row above the choices. In the tool head
+            // Give the origin or command its own row above the choices. In the tool head
             // the shortcut hint and approval chip can squeeze it to one glyph.
-            if ask.props()["targetKind"] == "command"
+            if browser {
+                panel["text"] = e.detail.split_once('\n').map_or("", |(_, body)| body).into();
+                ask = ask.prop("target", "").role("collab.ask.command");
+            } else if ask.props()["targetKind"] == "command"
                 && let Some(command) = ask.props()["target"].as_str().filter(|s| !s.is_empty())
             {
                 panel["text"] = match panel["text"].as_str() {

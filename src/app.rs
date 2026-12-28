@@ -532,6 +532,8 @@ pub(crate) struct AskReq {
     pub(crate) rule: Option<String>,
     /// An MCP call's ask (`AgentEvent::McpAsk`): its own approval scope.
     mcp: bool,
+    /// A browser origin approval, with its own scope and literal target.
+    browser: bool,
     /// The Claude warning this card showed, if any: tool and prior call.
     mcp_warning: Option<(String, String)>,
     /// An Antigravity card belongs to the pending server request.

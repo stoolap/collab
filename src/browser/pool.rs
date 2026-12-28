@@ -14,7 +14,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt::{self, Write};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -35,6 +35,7 @@ const TOTAL_LIMIT: Duration = Duration::from_secs(60);
 #[derive(Default)]
 pub(crate) struct Pool {
     slots: Mutex<Slots>,
+    site_generation: AtomicU64,
 }
 
 #[derive(Default)]
@@ -71,6 +72,14 @@ fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Pool {
+    pub(crate) fn site_generation(&self) -> u64 {
+        self.site_generation.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn revoke_sites(&self) {
+        self.site_generation.fetch_add(1, Ordering::AcqRel);
+    }
+
     pub(crate) fn run(&self, call: Call<'_>) -> Output {
         self.run_if(OPEN, call)
     }

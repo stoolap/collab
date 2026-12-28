@@ -41,6 +41,7 @@ thread src/platform/log.rs:TARGET
 # shared: immutable, clock, or unique counter, with no mutable project state
 shared src/platform/capture.rs:NO_TAIL
 shared src/platform/proc.rs:BOOT
+shared src/runtime/browser_approval.rs:NEXT
 shared src/runtime/hub/held_calls.rs:NEXT
 shared src/app/other_endpoints.rs:PAGES
 shared src/app/screen_data.rs:AGY_COMMAND_ANSWERS

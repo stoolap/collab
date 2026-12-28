@@ -60,6 +60,28 @@ impl State {
 }
 
 impl App {
+    fn browser_sites(&mut self, text: &str) {
+        use crate::runtime::browser_approval;
+
+        let result = if text.is_empty() {
+            browser_approval::saved(&self.hub, &|| false).map(|origins| {
+                if origins.is_empty() { "No saved browser site approvals.".into() } else { format!("Saved browser site approvals:\n{}", origins.join("\n")) }
+            })
+        } else if let Some(url) = text.strip_prefix("revoke ") {
+            crate::browser::Origin::parse(url.trim()).map_err(str::to_owned).and_then(|origin| {
+                browser_approval::revoke(&self.hub, &origin)
+                    .map(|removed| if removed { format!("Revoked site approval for {origin}.") } else { format!("No saved site approval for {origin}.") })
+                    .map_err(|e| format!("Could not revoke site approval: {e}"))
+            })
+        } else {
+            Err("Use /browser-sites to list approvals or /browser-sites revoke ORIGIN to remove one.".into())
+        };
+        match result {
+            Ok(line) => self.command_reply(line),
+            Err(why) => self.error(why),
+        }
+    }
+
     pub(super) fn submit(&mut self, text: &str) {
         self.submit_text(text, true);
     }
@@ -107,6 +129,7 @@ impl App {
             "/logout" => self.logout(rest),
             "/uses" => self.uses(),
             "/status" => self.panel = self.open_models(),
+            "/browser-sites" => self.browser_sites(rest),
             "/spend" | "/usage" | "/cost" => self.open_spend(),
             "/check" => self.load_project_check(true),
             "/web" => self.request_browser(),

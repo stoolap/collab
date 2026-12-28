@@ -384,6 +384,15 @@ impl App {
                 // only the ACP harness asks so (harness::acp::updates)
                 (request_id, tool, input, Value::Null, true, None, None)
             }
+            AgentEvent::BrowserAsk { request_id, origin } => {
+                if server_answer.is_none() {
+                    return;
+                }
+                source = "browser";
+                why = "Open this origin in the site browser.".into();
+                let title = format!("Open site\n{origin}");
+                (request_id, "browser".into(), Value::String(origin), Value::Null, false, None, Some(title))
+            }
             // where the call goes, as pinned for it: not read again from the settings
             AgentEvent::McpAsk { request_id, tool, input, server, target, name: mcp_name, warning } => {
                 source = "mcp";
@@ -416,7 +425,10 @@ impl App {
         let s = title.unwrap_or_else(|| approval_text(&tool, &input, &self.agents[i].dir));
         // Keep the destination before the arguments so it stays
         // visible even when the terminal cuts a long card short.
-        let detail = if let Some(target) = &target {
+        let browser = source == "browser";
+        let detail = if browser {
+            format!("{s}\n\n{}", super::super::asks::BROWSER_SCOPE)
+        } else if let Some(target) = &target {
             let warning = if warning_shown { format!("\n{}", crate::mcp_tools::UNKNOWN_WARNING) } else { String::new() };
             format!("{s}\n\n{target}\n{}{warning}\nArguments: {}", crate::mcp_tools::APPROVAL_SCOPE, shown_input(&input, Value::to_string))
         } else if tool == "mcp__collab__post" && input["body"].as_str().is_some() {
@@ -435,7 +447,7 @@ impl App {
             }
             return;
         }
-        let row = self.ask_log.shown(&self.hub, &name, &tool, &s, source, &why);
+        let row = self.ask_log.shown(&self.hub, &name, &tool, if browser { input.as_str().unwrap_or_default() } else { &s }, source, &why);
         let ix = self.entry(&name, Some(i), Kind::Ask(AskState::Pending), s, detail);
         self.entries[ix].tool_style = Some(if source == "files" {
             agents::ToolStyle::Edit
@@ -444,8 +456,19 @@ impl App {
         } else {
             agents::ToolStyle::for_call(&tool, &input)
         });
-        self.entries[ix].ask =
-            Some(AskReq { request_id, input, suggestions, group_commands, rule: None, mcp: target.is_some(), mcp_warning, server_answer, row, always: false });
+        self.entries[ix].ask = Some(AskReq {
+            request_id,
+            input,
+            suggestions,
+            group_commands,
+            rule: None,
+            mcp: target.is_some(),
+            browser,
+            mcp_warning,
+            server_answer,
+            row,
+            always: false,
+        });
         self.asks.push_back(ix);
         self.arrived(ix);
         self.agents[i].status = Status::Asking;

@@ -41,6 +41,7 @@ compact between turns to limit context growth.
 | `/rename title`, `/rename -` | name the session or clear its title |
 | `/login [platform]` | show provider sign-in options |
 | `/logout openai` | show how to sign out of ChatGPT or remove the saved API key |
+| `/browser-sites`, `/browser-sites revoke ORIGIN` | list or remove saved site browser approvals for this project |
 | `/pause`, `/resume` | send members nothing new; then send what waited |
 | `/restart` | rebuild Collab (in its own repository) and start the members again |
 | `/usage`, `/tape` | open Usage (`/spend` and `/cost` also work); open the Work Tape of calls and task stages |

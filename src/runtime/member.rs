@@ -242,6 +242,11 @@ pub enum AgentEvent {
         tool: String,
         input: Value,
     },
+    /// Open a site origin, without the page address or the browser steps.
+    BrowserAsk {
+        request_id: String,
+        origin: String,
+    },
     /// An edit of a file of the person's that collab's rule asks of the
     /// person (`rules::asked`), with the rule's refusal: a card that allows
     /// this one call, or refuses it with `rule`.

@@ -105,11 +105,12 @@ pub(super) const SCHEMA: &[&str] = &[
     "CREATE INDEX IF NOT EXISTS openai_requests_name ON openai_requests (name)",
     "CREATE INDEX IF NOT EXISTS openai_requests_session ON openai_requests (session)",
     // each approval card the person saw: the member, the tool, the card's
-    // masked line, the source (rule, mcp, move, files, commands,
+    // masked line or canonical browser origin, the source (rule, mcp, move, files, commands, browser,
     // provider), the reason given and the answer (NULL: none came). No
     // index: only an insert and an update by id write it
     "CREATE TABLE IF NOT EXISTS asks (id INTEGER PRIMARY KEY AUTO_INCREMENT, at TIMESTAMP DEFAULT NOW(), member TEXT NOT NULL, tool TEXT NOT NULL, \
      input TEXT NOT NULL, source TEXT NOT NULL, reason TEXT NOT NULL, outcome TEXT, answered_at TIMESTAMP)",
+    "CREATE TABLE IF NOT EXISTS browser_origins (id INTEGER PRIMARY KEY AUTO_INCREMENT, origin TEXT NOT NULL UNIQUE)",
     // each refusal of collab's rules (rules::refusals): the member, its
     // provider, the tool, the rule's id, its reason and a masked sample of
     // the call (NULL for a credential); `file` is the file it came from,

@@ -23,6 +23,8 @@ use std::thread;
 use super::{AGY_COMMAND_ANSWERS, ANSWERS, App, MCP_ANSWERS, RULE_ANSWERS, secrets};
 use crate::runtime::hub::{Hub, cut};
 
+pub(super) const BROWSER_SCOPE: &str = "Allow once: until this member's browser closes. Always allow: saved for this project.";
+
 enum Kept {
     Shown {
         hub: Arc<Hub>,
@@ -98,7 +100,9 @@ fn write(rx: mpsc::Receiver<Kept>) {
         match kept {
             Kept::Shown { hub, key, member, tool, line, source, why } => {
                 let kept = |text: &str, n| cut(&secrets::mask(&without_queries(text)), n);
-                let (tool, input, reason) = (kept(&tool, 200), kept(&line, 200), kept(&why, 500));
+                // Browser asks carry a canonical origin only. Do not hide part of its host.
+                let input = if source == "browser" { line } else { kept(&line, 200) };
+                let (tool, reason) = (kept(&tool, 200), kept(&why, 500));
                 match hub.read(|s| s.ask_shown(&member, &tool, &input, source, &reason)) {
                     Ok(row) => {
                         rows.insert(key, row);
@@ -148,6 +152,8 @@ impl App {
         let Some(ask) = &e.ask else { return &ANSWERS };
         if ask.group_commands {
             AGY_COMMAND_ANSWERS.as_slice()
+        } else if ask.browser {
+            &ANSWERS
         } else if ask.mcp {
             &MCP_ANSWERS
         } else if ask.rule.is_some() || e.agent.is_some_and(|i| !self.agents[i].harness.features().always_allow) {

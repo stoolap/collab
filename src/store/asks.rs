@@ -31,4 +31,27 @@ impl Session {
         self.db.execute("UPDATE asks SET outcome = $1, answered_at = NOW() WHERE id = $2 AND outcome IS NULL", (outcome, id))?;
         Ok(())
     }
+
+    pub(crate) fn browser_origins(&self) -> Result<Vec<String>> {
+        let mut rows = self.db.query("SELECT origin FROM browser_origins ORDER BY origin", ())?;
+        let mut origins = Vec::new();
+        while rows.advance() {
+            origins.push(text(rows.current_row(), 0).to_owned());
+        }
+        rows.error().map_or(Ok(origins), Err)
+    }
+
+    pub(crate) fn save_browser_origin(&self, origin: &str) -> Result<()> {
+        self.db.execute("INSERT INTO browser_origins (origin) VALUES ($1) ON CONFLICT (origin) DO NOTHING", (origin,))?;
+        Ok(())
+    }
+
+    pub(crate) fn has_browser_origin(&self, origin: &str) -> Result<bool> {
+        let mut rows = self.db.query("SELECT origin FROM browser_origins WHERE origin = $1", (origin,))?;
+        if rows.advance() { Ok(true) } else { rows.error().map_or(Ok(false), Err) }
+    }
+
+    pub(crate) fn revoke_browser_origin(&self, origin: &str) -> Result<bool> {
+        Ok(self.db.execute("DELETE FROM browser_origins WHERE origin = $1", (origin,))? != 0)
+    }
 }
