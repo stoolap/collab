@@ -3142,7 +3142,7 @@ fn a_process_collab_started_cannot_say_as_the_person() {
         .output()
         .unwrap();
     let out = String::from_utf8_lossy(&child.stdout);
-    assert!(out.contains("ANSWER error: a member cannot say as the person: use the post tool"), "{out}");
+    assert!(out.contains(&format!("ANSWER error: {}", server::MEMBER_SAY)), "{out}");
     // the person's own say, from a process collab did not start
     assert_eq!(shim::ask(&g.paths, "robin", "say", "", "hi").unwrap(), "#1");
     let said = shim::ask(&g.paths, "robin", "read", "", "").unwrap();

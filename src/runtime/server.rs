@@ -91,6 +91,8 @@ const READ_DEFAULT: i64 = 20;
 /// The most bytes in an incoming IPC line, including its newline.
 const FRAME_MAX: usize = 4 << 20;
 const FRAME_TOO_LONG: &str = "The request exceeds 4 MiB. Send a shorter request.";
+/// The refusal of a `collab say` from a member's shell.
+pub const MEMBER_SAY: &str = "a member cannot say as the person. For your own group, use the post tool. The post tool cannot write to another group: ask the person to send the message.";
 
 fn other(e: impl std::fmt::Display) -> io::Error {
     io::Error::other(e.to_string())
@@ -914,7 +916,7 @@ fn cli(shared: &door::Shared, cmd: &str, mut reader: BufReader<Stream>, mut stre
         }
     }
     if from_member {
-        return stream.write_all(b"error: a member cannot say as the person: use the post tool");
+        return write!(stream, "error: {MEMBER_SAY}");
     }
     let door::Group { hub, db, root, .. } = match shared.group() {
         Ok(group) => group,
