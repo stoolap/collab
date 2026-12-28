@@ -676,11 +676,13 @@ mod tests {
         let slot = lock(&pool.slots).members["bob"].clone();
         lock(&slot.state).idle = Some(Instant::now());
         slot.changed.notify_one();
-        let until = Instant::now() + Duration::from_secs(3);
-        while open(bob) && Instant::now() < until {
+        // A busy Windows machine takes seconds to end a browser, and about as
+        // long to list its processes.
+        let until = Instant::now() + STEP_LIMIT;
+        while open(bob) {
+            assert!(Instant::now() < until, "the idle browser still runs");
             thread::park_timeout(Duration::from_millis(10));
         }
-        assert!(!open(bob));
         let result = pool.run_with(fixture("bob", root.path(), json!({"steps":[{"op":"eval","js":"document.title"}]})), exe);
         assert!(result.text.contains("previous pages are gone") && !result.text.contains("Green fixture"), "{}", result.text);
     }

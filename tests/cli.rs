@@ -931,7 +931,8 @@ fn a_start_without_a_terminal_waits_for_its_page_or_says_what_the_person_does() 
         sums.push_str(&format!("  {name}\n"));
     }
     std::fs::write(page.join("SHA256SUMS"), sums).unwrap();
-    let build = format!("#!/bin/sh\n[ \"$1\" = web/build.sh ] || exec /bin/sh \"$@\"\numask 077\nexec cp -R '{}' \"$2\"\n", page.display());
+    // `HOME` of each start is the folder that holds `page`.
+    let build = "#!/bin/sh\n[ \"$1\" = web/build.sh ] || exec /bin/sh \"$@\"\numask 077\nexec cp -R \"$HOME/page\" \"$2\"\n";
     std::fs::write(bin.join("sh"), build).unwrap();
     std::fs::set_permissions(bin.join("sh"), std::fs::Permissions::from_mode(0o700)).unwrap();
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
