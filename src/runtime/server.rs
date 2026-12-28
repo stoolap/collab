@@ -892,8 +892,7 @@ fn cli(shared: &door::Shared, cmd: &str, mut reader: BufReader<Stream>, mut stre
     if matches!(cmd, "web" | "pair") {
         // The screen answers and no DB work waits here, so take no admission.
         let code = cmd == "pair";
-        let own = || ipc::peer_pid(&stream).and_then(crate::platform::proc::own_descendant);
-        let refused = code.then(|| super::pairing::refused(own())).flatten();
+        let refused = code.then(|| super::pairing::refused(shared.say_origin(&stream))).flatten();
         return match refused.map_or_else(|| shared.asks.ask(code, || shared.is_stopping()), |why| Err(why.into())) {
             Ok(answer) => stream.write_all(answer.as_bytes()),
             Err(why) => write!(stream, "error: {why}"),
@@ -904,9 +903,9 @@ fn cli(shared: &door::Shared, cmd: &str, mut reader: BufReader<Stream>, mut stre
     if cmd == "say" {
         use crate::platform::proc::SayOrigin;
         refused = match shared.say_origin(&stream) {
-            SayOrigin::Person => None,
-            SayOrigin::OwnGroup => Some(MEMBER_SAY),
-            SayOrigin::OtherGroup => Some(OTHER_GROUP_SAY),
+            Some(SayOrigin::Person) | None => None,
+            Some(SayOrigin::OwnGroup) => Some(MEMBER_SAY),
+            Some(SayOrigin::OtherGroup) => Some(OTHER_GROUP_SAY),
         };
         // Read outside admission. An incomplete body must not hold the DB open.
         // Read it before a refusal too: a close with unread bytes resets the

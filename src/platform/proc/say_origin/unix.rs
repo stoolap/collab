@@ -18,7 +18,7 @@ impl Record {
     #[cfg(not(test))]
     pub(super) fn current(dir: &Path) -> io::Result<Self> {
         let pid = std::process::id();
-        let (_, start) = process(pid).ok_or_else(|| io::Error::other("Cannot read this process's start time."))?;
+        let start = start_of(pid).ok_or_else(|| io::Error::other("Cannot read this process's start time."))?;
         Self::register(dir, pid, start)
     }
 
@@ -46,7 +46,9 @@ impl Record {
     }
 
     pub(super) fn say_origin(&self, peer: u32) -> Option<SayOrigin> {
-        classify(peer, self.pid, process, |pid, start| registered(&self.dir, pid, start))
+        // The start time is read of a recorded process only. macOS does not
+        // give that of another user's process, such as root's `login`.
+        classify(peer, self.pid, super::super::parent_of, |pid| recorded(&self.dir, pid).is_some_and(|start| start_of(pid) == Some(start)))
     }
 }
 
@@ -64,17 +66,20 @@ fn remove_own_file(path: &Path, file: &File) {
     }
 }
 
-fn registered(dir: &Path, pid: u32, start: Start) -> bool {
-    let Ok(file) = files::open_owned(&dir.join(pid.to_string()), false, true) else { return false };
+/// The start time in the record of `pid`, if its server still holds the lock.
+fn recorded(dir: &Path, pid: u32) -> Option<Start> {
+    let file = files::open_owned(&dir.join(pid.to_string()), false, true).ok()?;
     if !matches!(file.try_lock_shared(), Err(TryLockError::WouldBlock)) {
-        return false;
+        return None;
     }
     let mut text = String::new();
-    file.take(64).read_to_string(&mut text).is_ok() && text.split_once(' ').and_then(|(a, b)| Some(Start(a.parse().ok()?, b.parse().ok()?))) == Some(start)
+    file.take(64).read_to_string(&mut text).ok()?;
+    let (a, b) = text.split_once(' ')?;
+    Some(Start(a.parse().ok()?, b.parse().ok()?))
 }
 
-fn classify(peer: u32, own: u32, process: impl Fn(u32) -> Option<(u32, Start)>, registered: impl Fn(u32, Start) -> bool) -> Option<SayOrigin> {
-    let mut pid = process(peer)?.0;
+fn classify(peer: u32, own: u32, parent: impl Fn(u32) -> Option<u32>, registered: impl Fn(u32) -> bool) -> Option<SayOrigin> {
+    let mut pid = parent(peer)?;
     let mut other = None;
     for _ in 0..1024 {
         if pid == own {
@@ -83,39 +88,34 @@ fn classify(peer: u32, own: u32, process: impl Fn(u32) -> Option<(u32, Start)>, 
         if pid <= 1 {
             return match other {
                 None => Some(SayOrigin::Person),
-                Some(group) => {
-                    super::super::descends(own, group, |p| process(p).map(|p| p.0)).map(|shared| if shared { SayOrigin::Person } else { SayOrigin::OtherGroup })
-                }
+                Some(group) => super::super::descends(own, group, parent).map(|shared| if shared { SayOrigin::Person } else { SayOrigin::OtherGroup }),
             };
         }
-        let (parent, start) = process(pid)?;
-        if other.is_none() && registered(pid, start) {
+        if other.is_none() && registered(pid) {
             other = Some(pid);
         }
-        pid = parent;
+        pid = parent(pid)?;
     }
     None
 }
 
 #[cfg(target_os = "linux")]
-fn process(pid: u32) -> Option<(u32, Start)> {
+fn start_of(pid: u32) -> Option<Start> {
     let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
     let end = stat.iter().rposition(|&b| b == b')')?;
-    let mut fields = std::str::from_utf8(&stat[end + 1..]).ok()?.split_whitespace();
-    let parent = fields.nth(1)?.parse().ok()?;
-    let ticks = fields.nth(17)?.parse().ok()?;
-    Some((parent, Start(ticks, 0)))
+    let ticks = std::str::from_utf8(&stat[end + 1..]).ok()?.split_whitespace().nth(19)?.parse().ok()?;
+    Some(Start(ticks, 0))
 }
 
 #[cfg(target_os = "macos")]
-fn process(pid: u32) -> Option<(u32, Start)> {
+fn start_of(pid: u32) -> Option<Start> {
     let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::zeroed();
     let size = std::mem::size_of::<libc::proc_bsdinfo>() as i32;
     // SAFETY: info holds size writable bytes. The kernel fills the BSD process record.
     let info = unsafe {
         (libc::proc_pidinfo(i32::try_from(pid).ok()?, libc::PROC_PIDTBSDINFO, 0, info.as_mut_ptr().cast(), size) == size).then(|| info.assume_init())
     }?;
-    Some((info.pbi_ppid, Start(info.pbi_start_tvsec, info.pbi_start_tvusec)))
+    Some(Start(info.pbi_start_tvsec, info.pbi_start_tvusec))
 }
 
 #[cfg(test)]
@@ -132,21 +132,42 @@ mod tests {
         tempfile::NamedTempFile::new_in(&dir).unwrap().persist(&old).unwrap();
         let live = Record::register(&dir, 42, start).unwrap();
         assert!(!old.exists());
-        assert!(registered(&dir, 42, start));
-        assert!(!registered(&dir, 42, Start(21, 0)));
-        let sibling = Record::register(&dir, 43, start).unwrap();
-        assert!(registered(&dir, 42, start));
+        assert_eq!(recorded(&dir, 42), Some(start));
+        let sibling = Record::register(&dir, 43, Start(21, 0)).unwrap();
+        assert_eq!(recorded(&dir, 42), Some(start));
         drop((sibling, live));
         assert!(!dir.join("42").exists());
-        assert!(!registered(&dir, 42, start));
+        assert_eq!(recorded(&dir, 42), None);
     }
 
+    /// Real processes, up to the first one: root has some of them on macOS.
     #[test]
-    fn say_origin_reads_the_live_process_identity() {
-        let pid = std::process::id();
-        let (parent, start) = process(pid).unwrap();
-        assert_eq!(Some(parent), super::super::super::parent_of(pid));
-        assert_ne!(start, Start(0, 0));
+    fn say_origin_finds_the_group_of_a_live_process() {
+        use std::io::{BufRead, BufReader};
+        use std::process::{Command, Stdio};
+        let start = |cmd: &mut Command| cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        // Both end when their input closes.
+        let mut member = start(Command::new("sh").args(["-c", "sh -c 'echo $$; read x'; :"]));
+        let mut own = start(&mut Command::new("cat"));
+        let mut line = String::new();
+        BufReader::new(member.stdout.take().unwrap()).read_line(&mut line).unwrap();
+        let peer = line.trim().parse().unwrap();
+
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("group-processes");
+        let receiver = Record::register(&dir, own.id(), start_of(own.id()).unwrap()).unwrap();
+        assert_eq!(receiver.say_origin(peer), Some(SayOrigin::Person));
+        let identity = start_of(member.id()).unwrap();
+        let other = Record::register(&dir, member.id(), Start(identity.0 + 1, identity.1)).unwrap();
+        assert_eq!(receiver.say_origin(peer), Some(SayOrigin::Person), "a reused process id");
+        drop(other);
+        let other = Record::register(&dir, member.id(), identity).unwrap();
+        assert_eq!(receiver.say_origin(peer), Some(SayOrigin::OtherGroup));
+        assert_eq!(other.say_origin(peer), Some(SayOrigin::OwnGroup));
+        for child in [&mut member, &mut own] {
+            drop(child.stdin.take());
+            child.wait().unwrap();
+        }
     }
 
     #[test]
@@ -157,7 +178,7 @@ mod tests {
         let before = std::env::var_os("COLLAB_BENCH_OWN_ONLY").is_some();
         let temp = tempfile::tempdir().unwrap();
         let pid = std::process::id();
-        let record = Record::register(&temp.path().join("origins"), pid, process(pid).unwrap().1).unwrap();
+        let record = Record::register(&temp.path().join("origins"), pid, start_of(pid).unwrap()).unwrap();
         let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
         let start = std::time::Instant::now();
         for _ in 0..loops {
@@ -174,24 +195,19 @@ mod tests {
 
     #[test]
     fn say_origin_keeps_the_person_of_a_nested_trial_group() {
-        let process = |pid| {
-            Some((
-                match pid {
-                    20 => 10,
-                    30 | 31 => 20,
-                    40 => 30,
-                    10 | 50 => 1,
-                    51 => 50,
-                    _ => return None,
-                },
-                Start(pid.into(), 0),
-            ))
+        let parent = |pid| match pid {
+            20 => Some(10),
+            30 | 31 => Some(20),
+            40 => Some(30),
+            10 | 50 => Some(1),
+            51 => Some(50),
+            _ => None,
         };
-        let marked = |pid, start| matches!(pid, 20 | 30 | 50) && start == Start(pid.into(), 0);
-        assert_eq!(classify(31, 30, process, marked), Some(SayOrigin::Person));
-        assert_eq!(classify(40, 30, process, marked), Some(SayOrigin::OwnGroup));
-        assert_eq!(classify(51, 30, process, marked), Some(SayOrigin::OtherGroup));
-        assert_eq!(classify(10, 30, process, marked), Some(SayOrigin::Person));
-        assert_eq!(classify(99, 30, process, marked), None);
+        let marked = |pid| matches!(pid, 20 | 30 | 50);
+        assert_eq!(classify(31, 30, parent, marked), Some(SayOrigin::Person));
+        assert_eq!(classify(40, 30, parent, marked), Some(SayOrigin::OwnGroup));
+        assert_eq!(classify(51, 30, parent, marked), Some(SayOrigin::OtherGroup));
+        assert_eq!(classify(10, 30, parent, marked), Some(SayOrigin::Person));
+        assert_eq!(classify(99, 30, parent, marked), None);
     }
 }

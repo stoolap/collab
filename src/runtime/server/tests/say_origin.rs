@@ -15,7 +15,7 @@ fn a_say_from_another_group_is_not_posted_as_the_person() {
     let external = Arc::new(AtomicBool::new(true));
     let fake = external.clone();
     let mut door = Door::new(&moss_paths, ProjectOwner::acquire(&moss_paths).unwrap()).unwrap();
-    door.test_say_origin(move || if fake.load(Ordering::Relaxed) { SayOrigin::OtherGroup } else { SayOrigin::Person });
+    door.test_say_origin(move || Some(if fake.load(Ordering::Relaxed) { SayOrigin::OtherGroup } else { SayOrigin::Person }));
     let (moss, moss_server) = start_behind(&moss_paths, door, None).unwrap();
     moss.set_person("moss");
 
@@ -28,4 +28,29 @@ fn a_say_from_another_group_is_not_posted_as_the_person() {
     assert_eq!(ask("read", "").unwrap(), "#1 moss [say] This is the person's request.\n");
     moss_server.close().unwrap();
     kite_server.close().unwrap();
+}
+
+#[test]
+fn a_process_of_another_group_gets_no_pairing_code() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = Paths::new(temp.path().to_owned(), temp.path().join("s"));
+    let origin = Arc::new(Mutex::new(Some(SayOrigin::OtherGroup)));
+    let fake = origin.clone();
+    let mut door = Door::new(&paths, ProjectOwner::acquire(&paths).unwrap()).unwrap();
+    door.test_say_origin(move || *fake.lock().unwrap());
+    let requests = door.asks().listen();
+    let (_hub, server) = start_behind(&paths, door, None).unwrap();
+
+    let refused = pairing_answer(pairing_send(&paths.sock, "pair"));
+    assert!(refused.starts_with("error: This request came from a process that another Collab group started"), "{refused}");
+    *origin.lock().unwrap() = None;
+    let unknown = pairing_answer(pairing_send(&paths.sock, "pair"));
+    assert!(unknown.starts_with("error: Collab cannot tell which program asks here"), "{unknown}");
+    assert!(requests.try_recv().is_err(), "the screen is not asked");
+
+    *origin.lock().unwrap() = Some(SayOrigin::Person);
+    let asked = pairing_send(&paths.sock, "pair");
+    requests.recv_timeout(Duration::from_secs(5)).unwrap().answer.send(Ok("a code".into())).unwrap();
+    assert_eq!(pairing_answer(asked), "a code");
+    server.close().unwrap();
 }

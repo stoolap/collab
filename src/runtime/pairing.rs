@@ -7,8 +7,10 @@ use std::sync::OnceLock;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::Duration;
 
+use crate::platform::proc::SayOrigin;
 pub(crate) use crate::rules::PAIRING as MEMBER;
 
+const OTHER_GROUP: &str = "This request came from a process that another Collab group started, so it gets no pairing code: a code lets a browser act as the person. Ask the person to open the page from their own terminal.";
 const UNKNOWN_CALLER: &str =
     "Collab cannot tell which program asks here, so it gives no pairing code this way. Use the code that the group's own screen shows.";
 const NO_SCREEN: &str = "This group has no screen to pair with. Start it with `collab web serve`.";
@@ -53,13 +55,14 @@ impl Asks {
     }
 }
 
-/// Why a caller gets no code; none: it may have one. `own`: whether collab
-/// started it, None where the system does not say.
-pub(crate) fn refused(own: Option<bool>) -> Option<&'static str> {
-    match own {
+/// Why a caller gets no code; none: it may have one. `origin` is None where
+/// the system does not say who started it.
+pub(crate) fn refused(origin: Option<SayOrigin>) -> Option<&'static str> {
+    match origin {
         None => Some(UNKNOWN_CALLER),
-        Some(true) => Some(MEMBER),
-        Some(false) => None,
+        Some(SayOrigin::OwnGroup) => Some(MEMBER),
+        Some(SayOrigin::OtherGroup) => Some(OTHER_GROUP),
+        Some(SayOrigin::Person) => None,
     }
 }
 
@@ -70,11 +73,11 @@ mod tests {
 
     #[test]
     fn a_member_and_an_unknown_caller_get_no_code() {
-        assert_eq!(refused(Some(true)), Some(MEMBER));
-        assert_eq!(refused(None), Some(UNKNOWN_CALLER));
-        assert_eq!(refused(Some(false)), None);
+        assert_eq!(refused(Some(SayOrigin::OwnGroup)), Some(MEMBER));
+        assert_eq!(refused(Some(SayOrigin::OtherGroup)), Some(OTHER_GROUP));
+        assert_eq!(refused(Some(SayOrigin::Person)), None);
         // The system has no such process, so its query fails.
-        assert_eq!(refused(crate::platform::proc::own_descendant(u32::MAX)), Some(UNKNOWN_CALLER));
+        assert_eq!(refused(crate::platform::proc::GroupProcess::default().say_origin(u32::MAX)), Some(UNKNOWN_CALLER));
     }
 
     #[test]

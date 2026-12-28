@@ -26,7 +26,7 @@ pub(super) struct Shared {
     group: Mutex<Option<Group>>,
     process: GroupProcess,
     #[cfg(test)]
-    say_origin: Option<Box<dyn Fn() -> SayOrigin + Send + Sync>>,
+    say_origin: Option<Box<dyn Fn() -> Option<SayOrigin> + Send + Sync>>,
 }
 
 impl Shared {
@@ -44,12 +44,13 @@ impl Shared {
         self.stopping.load(Ordering::Acquire) || self.lock().as_ref().is_some_and(|group| group.hub.is_stopping())
     }
 
-    pub(super) fn say_origin(&self, stream: &Stream) -> SayOrigin {
+    /// Whose process sent this `say` or `pair`. None: the system does not say.
+    pub(super) fn say_origin(&self, stream: &Stream) -> Option<SayOrigin> {
         #[cfg(test)]
         if let Some(origin) = &self.say_origin {
             return origin();
         }
-        self.process.say_origin(ipc::peer_pid(stream))
+        self.process.say_origin(ipc::peer_pid(stream)?)
     }
 }
 
@@ -94,7 +95,7 @@ impl Door {
     }
 
     #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
-    pub(super) fn test_say_origin(&mut self, origin: impl Fn() -> SayOrigin + Send + Sync + 'static) {
+    pub(super) fn test_say_origin(&mut self, origin: impl Fn() -> Option<SayOrigin> + Send + Sync + 'static) {
         Arc::get_mut(&mut self.shared).unwrap().say_origin = Some(Box::new(origin));
     }
 

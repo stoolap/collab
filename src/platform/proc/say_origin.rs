@@ -4,7 +4,10 @@
 pub(crate) enum SayOrigin {
     Person,
     OwnGroup,
-    #[cfg_attr(not(any(target_os = "linux", target_os = "macos")), expect(dead_code, reason = "Only these platforms can check another group's process tree."))]
+    #[cfg_attr(
+        not(any(test, target_os = "linux", target_os = "macos")),
+        expect(dead_code, reason = "Only these platforms can check another group's process tree.")
+    )]
     OtherGroup,
 }
 
@@ -23,13 +26,14 @@ impl GroupProcess {
         Self::default()
     }
 
-    pub(crate) fn say_origin(&self, peer: Option<u32>) -> SayOrigin {
-        let Some(peer) = peer else { return SayOrigin::Person };
+    /// Who may speak through `peer`. None: the system does not name every
+    /// parent of it.
+    pub(crate) fn say_origin(&self, peer: u32) -> Option<SayOrigin> {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
-        if let Some(origin) = self.record.as_ref().and_then(|r| r.say_origin(peer)) {
-            return origin;
+        if let Some(record) = &self.record {
+            return record.say_origin(peer);
         }
-        if super::own_descendant(peer) == Some(true) { SayOrigin::OwnGroup } else { SayOrigin::Person }
+        super::own_descendant(peer).map(|own| if own { SayOrigin::OwnGroup } else { SayOrigin::Person })
     }
 }
 
