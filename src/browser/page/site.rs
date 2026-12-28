@@ -1,10 +1,15 @@
-use serde_json::json;
+use std::path::Path;
+use std::time::{Duration, Instant};
 
-use super::{EventCommand, Executable, Page, Proxy, Wait};
+use serde_json::{Value, json};
+
+use super::{Error, EventCommand, Executable, Page, Proxy, Wait};
 use crate::browser::process::SITE_SANDBOX;
 use crate::platform::browser;
 
 const PROBE: &str = "https://collab-browser-check.invalid/pickers";
+const PROCESSES: &str = "SystemInfo.getProcessInfo";
+const SANDBOX_WAIT: Duration = Duration::from_secs(1);
 
 impl Page {
     pub(in crate::browser) fn start_site(exe: &Executable, proxy: Proxy, wait: Wait<'_>, #[cfg(test)] allow_without_sandbox: bool) -> Result<Self, String> {
@@ -38,21 +43,28 @@ impl Page {
             }
         }
         if require_sandbox {
-            let processes = self.call_in(false, "SystemInfo.getProcessInfo", json!({}), wait).map_err(|_| SITE_SANDBOX)?;
-            let renderers = processes["processInfo"]
-                .as_array()
-                .ok_or(SITE_SANDBOX)?
-                .iter()
-                .filter(|p| p["type"] == "renderer")
-                .map(|p| u32::try_from(p["id"].as_u64()?).ok())
-                .collect::<Option<Vec<_>>>()
-                .ok_or(SITE_SANDBOX)?;
-            if !browser::sandboxed_renderers(self.process.pid, &renderers) {
-                return Err(SITE_SANDBOX.into());
-            }
+            self.prove_sandbox(wait)?;
         }
         self.navigate("about:blank", wait).map_err(|e| e.to_string())?;
         Ok(())
+    }
+
+    fn prove_sandbox(&mut self, wait: Wait<'_>) -> Result<(), String> {
+        // A renderer can start before its sandbox closes. Each round needs one
+        // list in which all are sandboxed: Chromium lists every renderer, so
+        // the loaded page's own is in it.
+        let until = Instant::now() + SANDBOX_WAIT;
+        loop {
+            let processes = self.call_in(false, PROCESSES, json!({}), wait);
+            if sandbox_proof(processes, self.process.pid, self.process.profile(), wait)? {
+                return Ok(());
+            }
+            wait.check().map_err(|e| e.to_string())?;
+            if Instant::now() >= until {
+                return Err(SITE_SANDBOX.into());
+            }
+            std::thread::park_timeout(Duration::from_millis(20));
+        }
     }
 
     fn open_site_probe(&mut self, wait: Wait<'_>) -> Result<(), String> {
@@ -80,6 +92,20 @@ impl Page {
         self.call("Fetch.disable", json!({}), wait).map_err(|e| e.to_string())?;
         Ok(())
     }
+}
+
+/// The system's word, not the browser's, whether each renderer in the reply is sandboxed.
+fn sandbox_proof(processes: Result<Value, Error>, browser: u32, profile: &Path, wait: Wait<'_>) -> Result<bool, String> {
+    let processes = processes.map_err(|_| wait.check().err().map_or_else(|| SITE_SANDBOX.into(), |e| e.to_string()))?;
+    let renderers = processes["processInfo"]
+        .as_array()
+        .ok_or(SITE_SANDBOX)?
+        .iter()
+        .filter(|p| p["type"] == "renderer")
+        .map(|p| u32::try_from(p["id"].as_u64()?).ok())
+        .collect::<Option<Vec<_>>>()
+        .ok_or(SITE_SANDBOX)?;
+    Ok(browser::sandboxed_renderers(browser, &renderers, &profile.join("Local State")))
 }
 
 #[cfg(test)]

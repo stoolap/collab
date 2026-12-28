@@ -388,7 +388,7 @@ fn descends(mut pid: u32, from: u32, parent: impl Fn(u32) -> Option<u32>) -> Opt
     None
 }
 
-fn parent_of(pid: u32) -> Option<u32> {
+pub(super) fn parent_of(pid: u32) -> Option<u32> {
     #[cfg(target_os = "linux")]
     return linux_stat(&std::fs::read(format!("/proc/{pid}/stat")).ok()?)?.1.try_into().ok();
     #[cfg(target_os = "macos")]

@@ -44,6 +44,7 @@ pub(super) const PICKERS: &str = "--disable-blink-features=FileSystemAccessLocal
 /// `--disable-features` replaces the first.
 pub(super) const OWN_REQUESTS: &str = "--disable-features=NetworkTimeServiceQuerying,AutofillServerCommunication,PreconnectToSearch,AimEnabled,OnDemandSpellcheckInitialization,SafeBrowsingHashPrefixRealTimeLookups,msUXConfigService,msEdgePasswordIris,msEdgeShoppingCohorts";
 pub(super) const SITE_SANDBOX: &str = "Chromium's sandbox does not work on this system. Sites stay closed; local pages work.";
+const INSIDE_SANDBOX: &str = "Collab runs inside a sandbox, so it cannot check Chromium's sandbox. Sites stay closed; local pages work.";
 pub(super) const FLAGS: &[&str] = &[
     "--headless=new",
     "--remote-debugging-pipe",
@@ -130,6 +131,9 @@ impl Executable {
     pub(super) fn start_site(&self, proxy: SocketAddr, wait: Wait<'_>, #[cfg(test)] allow_without_sandbox: bool) -> Result<Process, String> {
         if !browser::SITE_SUPPORTED {
             return Err(SITE_SANDBOX.into());
+        }
+        if browser::inside_a_sandbox(std::process::id()) {
+            return Err(INSIDE_SANDBOX.into());
         }
         #[cfg(not(test))]
         let allow_without_sandbox = false;
@@ -382,7 +386,6 @@ impl Process {
         self.stderr.take().and_then(|reader| reader.finish().ok()).map_or_else(String::new, |out| String::from_utf8_lossy(&out.kept).into_owned())
     }
 
-    #[cfg(test)]
     pub(super) fn profile(&self) -> &Path {
         self._profile.path()
     }
@@ -406,15 +409,45 @@ fn chromium(product: &str) -> bool {
     ["Chrome/", "Chromium/", "HeadlessChrome/", "Edg/"].iter().any(|prefix| product.starts_with(prefix))
 }
 
-#[cfg(all(test, target_os = "linux"))]
+/// It runs itself again in a sandbox. No browser starts there.
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn browser_site_stays_closed_when_collab_is_in_a_sandbox() {
+    if browser::inside_a_sandbox(std::process::id()) {
+        let wait = Wait { until: Instant::now() + Duration::from_secs(8), stopped: &|| false };
+        let started = Executable::new("/usr/bin/false".into()).start_site(([127, 0, 0, 1], 1).into(), wait, false);
+        assert_eq!(started.err().as_deref(), Some(INSIDE_SANDBOX));
+        println!("refused in the sandbox");
+        return;
+    }
+    let output = Command::new("/usr/bin/sandbox-exec")
+        .args(["-p", "(version 1)(allow default)(deny nvram*)"])
+        .arg(env::current_exe().unwrap())
+        .args(["--exact", "browser::process::browser_site_stays_closed_when_collab_is_in_a_sandbox", "--nocapture"])
+        .output()
+        .unwrap();
+    assert!(output.status.success() && String::from_utf8_lossy(&output.stdout).contains("refused in the sandbox"), "{output:?}");
+}
+
+/// A browser end that takes one `method` call, gives `reply` and ends.
+#[cfg(all(test, unix))]
+pub(super) fn fake_reply(method: &str, mut reply: Value) -> (Cdp, std::process::Child) {
+    reply["id"] = 1.into();
+    let mut cmd = Command::new("bash");
+    cmd.args(["-c", r#"IFS= read -r -d '' request <&3; [[ $request == *"$1"* ]] && printf '%s\0' "$2" >&4"#, "fake", method]).arg(reply.to_string());
+    Cdp::spawn(cmd).unwrap()
+}
+
+#[cfg(all(test, unix))]
 #[test]
 fn browser_site_refuses_a_launcher_that_adds_no_sandbox() {
-    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::os::unix::fs::PermissionsExt;
     let Some(exe) = Executable::installed() else { return };
     let root = tempfile::tempdir().unwrap();
-    symlink(&exe.path, root.path().join("chromium")).unwrap();
     let launcher = root.path().join("launch");
-    std::fs::write(&launcher, b"#!/bin/sh\nexec \"${0%/*}/chromium\" --no-sandbox \"$@\"\n").unwrap();
+    // On macOS Chromium finds its framework from its own path, not from a link.
+    let path = exe.path.to_str().unwrap().replace('\'', r"'\''");
+    std::fs::write(&launcher, format!("#!/bin/sh\nexec '{path}' --no-sandbox \"$@\"\n")).unwrap();
     std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o700)).unwrap();
     let exe = Executable::new(launcher);
     let wait = Wait { until: Instant::now() + Duration::from_secs(8), stopped: &|| false };

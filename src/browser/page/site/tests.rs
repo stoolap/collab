@@ -21,9 +21,50 @@ fn browser_site_start_proves_the_sandbox_or_refuses() {
     let local = Page::start(exe, root.path(), root.path(), std::sync::Arc::new(|_| None), wait()).unwrap();
     drop(local);
     if let Err(why) = Page::start_site(exe, Proxy::start_site().unwrap(), wait(), false) {
-        assert_eq!(why, SITE_SANDBOX);
+        // A Linux system can refuse Chromium its namespaces. macOS always has the sandbox.
+        assert!(why == SITE_SANDBOX && std::env::consts::OS == "linux", "{why}");
         println!("{why}");
     }
+}
+
+#[test]
+fn browser_site_proof_fails_for_a_browser_without_a_sandbox() {
+    if !browser::SITE_SUPPORTED {
+        return;
+    }
+    let Some(exe) = Executable::installed() else { return };
+    let mut page = Page::start_site(exe, Proxy::start_site().unwrap(), wait(), true).unwrap();
+    page.open_site_probe(wait()).unwrap();
+    assert_eq!(page.prove_sandbox(wait()).unwrap_err(), SITE_SANDBOX);
+}
+
+#[cfg(unix)]
+#[test]
+fn browser_site_proof_needs_the_systems_word_for_each_renderer() {
+    let profile = tempfile::tempdir().unwrap();
+    std::fs::write(profile.path().join("Local State"), "{}").unwrap();
+    let mut plain = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+    let us = std::process::id();
+    let list = |processes: Value| json!({"result":{"processInfo":processes}});
+    let mut answers = Vec::new();
+    for reply in [
+        json!({"error":{"code":-32000,"message":"Not supported"}}),
+        json!({"result":{}}),
+        list(json!([])),
+        list(json!([{"type":"browser","id":us}])),
+        list(json!([{"type":"renderer"}])),
+        list(json!([{"type":"renderer","id":u64::from(u32::MAX) + 1}])),
+        list(json!([{"type":"renderer","id":plain.id()}])),
+    ] {
+        let (mut cdp, mut process) = crate::browser::process::fake_reply(PROCESSES, reply);
+        let processes = cdp.call(None, PROCESSES, json!({}), wait(), |_| {});
+        answers.push(sandbox_proof(processes, us, profile.path(), wait()));
+        assert!(process.wait().unwrap().success());
+    }
+    plain.kill().unwrap();
+    plain.wait().unwrap();
+    let refused = || Err(SITE_SANDBOX.to_owned());
+    assert_eq!(answers, [refused(), refused(), Ok(false), Ok(false), refused(), refused(), Ok(false)]);
 }
 
 #[test]

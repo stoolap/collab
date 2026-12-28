@@ -46,10 +46,9 @@ pub(super) fn check(cdp: &mut Cdp, expected: &[OsString], wait: Wait<'_>) -> Res
     Ok(())
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, unix))]
 #[test]
 fn browser_site_args_require_a_reply_and_report_only_the_unexpected_option_name() {
-    use std::process::Command;
     use std::time::{Duration, Instant};
 
     for (reply, reason) in [
@@ -60,12 +59,7 @@ fn browser_site_args_require_a_reply_and_report_only_the_unexpected_option_name(
         (json!({"result":{}}), MISSING),
         (json!({"error":{"code":-32000,"message":"Cannot get browser command line"}}), MISSING),
     ] {
-        let mut cmd = Command::new("bash");
-        cmd.args(["-c", r#"IFS= read -r -d '' request <&3; [[ $request == *Browser.getBrowserCommandLine* ]] && printf '%s\0' "$1" >&4"#, "fake"]);
-        let mut reply = reply;
-        reply["id"] = 1.into();
-        cmd.arg(reply.to_string());
-        let (mut cdp, mut process) = Cdp::spawn(cmd).unwrap();
+        let (mut cdp, mut process) = super::fake_reply("Browser.getBrowserCommandLine", reply);
         let wait = Wait { until: Instant::now() + Duration::from_secs(2), stopped: &|| false };
         let result = check(&mut cdp, &[OsString::from("about:blank")], wait);
         assert!(process.wait().unwrap().success());
