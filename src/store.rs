@@ -95,6 +95,15 @@ pub const RECAP: &str = "(recap)";
 /// members it names and approves, answers and opens nothing. The numbers in
 /// it are of the other project.
 pub const FOREIGN: &str = "external";
+/// The kind of collab's record of a member's message to another project.
+pub(crate) const SENT: &str = "sent";
+
+/// Whether the numbers in a message of `kind` can be another project's: they
+/// name no task and no message here.
+pub(crate) fn outside_numbers(kind: &str) -> bool {
+    matches!(kind, FOREIGN | SENT)
+}
+
 /// The kind of a message that holds the result of the person's `$` command.
 /// They are its author, but it is not their word: it wakes no one and
 /// answers nothing, and the stream shows the command's own card.

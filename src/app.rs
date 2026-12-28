@@ -534,6 +534,9 @@ pub(crate) struct AskReq {
     mcp: bool,
     /// A browser origin approval, with its own scope and literal target.
     browser: bool,
+    /// A message to another project: the card has its whole text, literal,
+    /// and allows this one send.
+    pub(crate) outside: bool,
     /// The Claude warning this card showed, if any: tool and prior call.
     mcp_warning: Option<(String, String)>,
     /// An Antigravity card belongs to the pending server request.

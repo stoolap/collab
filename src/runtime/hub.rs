@@ -1355,8 +1355,7 @@ impl Hub {
             each(name);
         }
         if st.last_said == id {
-            // another project's numbers are not this group's
-            let (re, mut tasks) = if kind == crate::store::FOREIGN { (None, Vec::new()) } else { refs(body) };
+            let (re, mut tasks) = if crate::store::outside_numbers(kind) { (None, Vec::new()) } else { refs(body) };
             tasks.extend(about.task);
             let by = st.last_said_by.clone();
             if st.said.len() == SAID {

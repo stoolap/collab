@@ -47,6 +47,15 @@ fn accept_lines<'a>(lines: &'a [Cow<'_, str>]) -> Result<Vec<&'a str>, String> {
     Ok(accept)
 }
 
+/// The calls that `tool_async` runs on a thread of their own.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Slow {
+    Ask,
+    Shots,
+    /// A `post` with `to`.
+    Outside,
+}
+
 impl Conn {
     pub(super) fn write(&self, buf: &[u8]) -> bool {
         let Some(w) = &self.writer else { return false };
@@ -128,10 +137,13 @@ impl Conn {
             return self.forward(id_str, call, b);
         }
         if call.name == "ask" && self.questions {
-            return self.tool_async(id_str, call.arguments, false, b);
+            return self.tool_async(id_str, call.arguments, Slow::Ask, b);
         }
         if call.name == "compare_shots" && self.query >= mcp::Query::CompareShots {
-            return self.tool_async(id_str, call.arguments, true, b);
+            return self.tool_async(id_str, call.arguments, Slow::Shots, b);
+        }
+        if call.name == "post" && args::<PostArgs>(call.arguments).is_ok_and(|a| a.outside().is_some()) {
+            return self.tool_async(id_str, call.arguments, Slow::Outside, b);
         }
         if call.name == "browser" && self.query >= mcp::Query::Browser {
             return self.browser_async(id_str, call, b);
@@ -314,18 +326,24 @@ impl Conn {
     }
 
     /// Read cancellation and connection close while a question waits for
-    /// the hub or a screenshot comparison works on the image.
-    fn tool_async(self: &Arc<Self>, id: &str, raw: Option<&RawValue>, shots: bool, b: &mut Bufs) {
+    /// the hub, a screenshot comparison works on the image, or a message to
+    /// another project waits for the person.
+    fn tool_async(self: &Arc<Self>, id: &str, raw: Option<&RawValue>, slow: Slow, b: &mut Bufs) {
         let conn = self.clone();
         let key = id.to_owned();
         let raw = raw.map(ToOwned::to_owned);
         let work = self.hub.question_call(&self.name);
         let stop = work.stop.clone();
         self.forwarding().push((key.clone(), stop.clone()));
-        let spawned = crate::platform::log::spawn(thread::Builder::new().name(if shots { "compare_shots" } else { "ask" }.into()), move || {
+        let (name, what) = match slow {
+            Slow::Ask => ("ask", "send the question"),
+            Slow::Shots => ("compare_shots", "start the comparison"),
+            Slow::Outside => ("post", "send the message"),
+        };
+        let spawned = crate::platform::log::spawn(thread::Builder::new().name(name.into()), move || {
             let mut previews = None;
             let (mut text, ok) = match conn.hub.admit() {
-                Some(_work) if shots => {
+                Some(_work) if slow == Slow::Shots => {
                     let tree = conn.data.join("worktrees").join(&conn.name);
                     let dir = if tree.is_dir() { &tree } else { conn.root.as_ref() };
                     let provider = if conn.acp { "antigravity" } else { "claude" };
@@ -336,6 +354,13 @@ impl Conn {
                             }
                             (result.text, true)
                         }
+                        Err(why) => (why, false),
+                    }
+                }
+                Some(_work) if slow == Slow::Outside => {
+                    let mut b = Bufs::new();
+                    match conn.tool(Call { name: "post", arguments: raw.as_deref(), meta: None }, &key, None, Some(&work.stop), &mut b) {
+                        Ok(ok) => (b.text, ok.unwrap_or(false)),
                         Err(why) => (why, false),
                     }
                 }
@@ -365,7 +390,6 @@ impl Conn {
             Ok(worker) => self.own_worker(worker),
             Err(e) => {
                 self.forwarding().retain(|(_, flag)| !Arc::ptr_eq(flag, &stop));
-                let what = if shots { "start the comparison" } else { "send the question" };
                 mcp::tool_text(&mut b.out, id, &format!("Cannot {what}: {e}"), true);
             }
         }
@@ -579,6 +603,14 @@ impl Conn {
                 if a.body.trim().is_empty() {
                     return Err("body is empty".into());
                 }
+                if let Some(to) = a.outside() {
+                    if a.reply_to.is_some() {
+                        return Err(outside::NO_REPLY_TO.into());
+                    }
+                    let from = outside::Sender { hub: &self.hub, root: &self.root, data: &self.data, name: &self.name };
+                    b.text.push_str(&outside::post(&from, to, &a.body, &|| stop.is_some_and(|stop| stop.load(Ordering::Acquire)))?);
+                    return Ok(Some(true));
+                }
                 if self.acp && a.kind == "plan" && crate::platform::paths::planning_file(&self.data, &self.name).is_file() {
                     if a.reply_to.is_some() {
                         return Err("Submit the plan without reply_to.".into());
@@ -622,7 +654,10 @@ impl Conn {
                 };
                 let _ = write!(b.text, "posted #{n}");
                 if let Some(author) = outside {
-                    let _ = write!(b.text, "\nThis reply stays in your group. {author} does not get it.");
+                    let _ = write!(
+                        b.text,
+                        "\nThis reply stays in your group. {author} does not get it. To answer there, use post with `to`. Ask the person for the project's folder."
+                    );
                 }
                 // what others wrote meanwhile, so the poster stays current;
                 // when its last read was just before this post there is none
@@ -1355,6 +1390,15 @@ struct PostArgs<'a> {
     #[serde(borrow)]
     body: Cow<'a, str>,
     reply_to: Option<i64>,
+    #[serde(borrow)]
+    to: Option<Cow<'a, str>>,
+}
+
+impl PostArgs<'_> {
+    /// The folder of another project, for a message to its group.
+    fn outside(&self) -> Option<&str> {
+        self.to.as_deref().filter(|to| !to.is_empty())
+    }
 }
 
 #[derive(Deserialize)]

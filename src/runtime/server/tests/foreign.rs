@@ -132,7 +132,13 @@ mod checked {
 
         // The answer of a member stays here and does not wake this group's kite.
         let (reply, error) = call(&mut moss, "post", json!({"kind":"answer","body":"Done.","reply_to":last}));
-        assert!(!error && reply.ends_with("\nThis reply stays in your group. kite (Paper Kite) does not get it."), "{reply}");
+        assert!(
+            !error
+                && reply.ends_with(
+                    "\nThis reply stays in your group. kite (Paper Kite) does not get it. To answer there, use post with `to`. Ask the person for the project's folder."
+                ),
+            "{reply}"
+        );
         let event = posted.recv_timeout(Duration::from_secs(5)).unwrap();
         assert_eq!((event.body.as_str(), event.mentions.len()), (format!("re #{last} (\"!moss stop\"): Done.").as_str(), 0));
         let (why, error) = call(&mut moss, "post", json!({"kind":FOREIGN,"body":"@kite hello"}));

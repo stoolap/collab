@@ -1,16 +1,12 @@
 //! Exact-origin approvals for the site browser, not for the local browser.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, mpsc};
-use std::time::{Duration, Instant};
-
 use crate::browser::Origin;
 use crate::mcp_tools::Approval;
-use crate::runtime::{forward::Card, hub::Hub, member::AgentEvent};
+use crate::runtime::approval_card::{self, Ended};
+use crate::runtime::{hub::Hub, member::AgentEvent};
 
 const STOPPED: &str = "The person stopped the browser call.";
 const REVOKED: &str = "A saved site approval was revoked. Open the site again.";
-const WAIT: Duration = Duration::from_secs(170);
 
 /// Read project approvals before applying any of them to a site proxy.
 pub(crate) fn saved(hub: &Hub, stop: &dyn Fn() -> bool) -> Result<Vec<String>, String> {
@@ -37,7 +33,6 @@ pub(crate) fn revoke(hub: &Hub, origin: &Origin) -> stoolap::Result<bool> {
 /// A saved approval does not make a card or an audit row. Callers must
 /// check the captured site generation again when they apply the answer.
 pub(crate) fn approve(hub: &Hub, member: &str, origin: &Origin, stop: &dyn Fn() -> bool) -> Result<Approval, String> {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
     if !origin.can_request_site() {
         return Err("Only a public site origin can be approved.".into());
     }
@@ -60,34 +55,13 @@ pub(crate) fn approve(hub: &Hub, member: &str, origin: &Origin, stop: &dyn Fn() 
         return Ok(Approval::Always);
     }
 
-    let request_id = format!("browser:{}", NEXT.fetch_add(1, Ordering::Relaxed));
-    let event = AgentEvent::BrowserAsk { request_id: request_id.clone(), origin: origin.clone() };
-    let (answer, rx) = mpsc::channel();
-    let cancelled = Arc::new(AtomicBool::new(false));
-    if !hub.forwarded(member, Card::Ask { event: Box::new(event), answer, warning: false, stop: cancelled.clone() }) {
-        return Err("No interface can ask the person to approve this site.".into());
-    }
-    let until = Instant::now() + WAIT;
-    let picked = loop {
-        if let Err(why) = current() {
-            break Err(why);
-        }
-        let left = until.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            break Err("The site approval expired.");
-        }
-        match rx.recv_timeout(left.min(Duration::from_millis(20))) {
-            Ok(answer) => break Ok(answer),
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
-            Err(mpsc::RecvTimeoutError::Disconnected) => break Err("The site approval closed without an answer."),
-        }
-    };
-    if picked.is_err() {
-        cancelled.store(true, Ordering::SeqCst);
-        let _ = hub.forwarded(member, Card::Closed { request_id, expired: false });
-    }
-    let picked = picked?;
-    current()?;
+    let event = |request_id| AgentEvent::BrowserAsk { request_id, origin: origin.clone() };
+    let picked = approval_card::ask(hub, member, "browser", event, approval_card::WAIT, &current).map_err(|ended| match ended {
+        Ended::NoScreen => "No interface can ask the person to approve this site.",
+        Ended::Expired => "The site approval expired.",
+        Ended::Closed => "The site approval closed without an answer.",
+        Ended::Over(why) => why,
+    })?;
     if picked == Approval::Always {
         let saved = hub.write_until(
             || current().is_err(),
@@ -105,7 +79,11 @@ pub(crate) fn approve(hub: &Hub, member: &str, origin: &Origin, stop: &dyn Fn() 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::runtime::forward::Card;
     use crate::store::Session;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc;
+    use std::time::Duration;
 
     fn hub(database: stoolap::Database) -> Hub {
         crate::store::init_schema(&database).unwrap();

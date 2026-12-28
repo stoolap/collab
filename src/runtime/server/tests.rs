@@ -4,6 +4,7 @@ use crate::runtime::hub::Pays;
 #[cfg(target_os = "linux")]
 mod browser_shots;
 mod foreign;
+mod outside;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod say_origin;
 

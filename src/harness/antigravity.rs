@@ -101,13 +101,15 @@ pub(super) fn start(l: &Launch, ix: usize, events: &Sender<(usize, AgentEvent)>)
 
 /// Each tool set and the suffix that keeps it in the conversation's stored
 /// prompt. The suffix is not sent to the model. Oldest first.
-const TOOL_SETS: [(&str, Query); 6] = [
+const TOOL_SETS: [(&str, Query); 8] = [
     ("\ncollab tool set: task edits", Query::TaskEdits),
     ("\ncollab tool set: task edits compare shots", Query::CompareShots),
     ("\ncollab tool set: task edits compare shots quick", Query::Quick),
     ("\ncollab tool set: task edits compare shots quick browser", Query::Browser),
     ("\ncollab tool set: task edits compare shots quick browser interact", Query::Interact),
     ("\ncollab tool set: task edits compare shots quick browser interact-site", Query::InteractSite),
+    ("\ncollab tool set: task edits compare shots quick outside", Query::QuickOutside),
+    ("\ncollab tool set: task edits compare shots quick browser interact-site outside", Query::InteractSiteOutside),
 ];
 
 /// The tool set of the conversation whose stored prompt is `kept`: none if
@@ -116,6 +118,7 @@ fn tool_set(kept: Option<&str>) -> Option<(&'static str, Query)> {
     // No verified path from an ACP MCP image block to its model.
     let newest = match Query::newest() {
         Query::Site => Query::InteractSite,
+        Query::SiteOutside => Query::InteractSiteOutside,
         set => set.min(Query::Interact),
     };
     TOOL_SETS.into_iter().find(|(suffix, set)| kept.map_or(*set == newest, |kept| kept.ends_with(suffix)))

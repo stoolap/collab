@@ -115,11 +115,15 @@ pub fn connect(path: &Path) -> io::Result<Stream> {
 }
 
 /// Connects without waiting for a listener whose queue is full.
-#[cfg(unix)]
 pub(crate) fn connect_now(path: &Path) -> io::Result<Stream> {
-    let stream = try_connect_unix(path)?;
-    stream.set_nonblocking(false)?;
-    Ok(stream)
+    #[cfg(unix)]
+    {
+        let stream = try_connect_unix(path)?;
+        stream.set_nonblocking(false)?;
+        Ok(stream)
+    }
+    #[cfg(windows)]
+    windows::connect(path, interprocess::ConnectWaitMode::Timeout(std::time::Duration::ZERO))
 }
 
 /// Detect a listener from an older Collab without waiting for a busy socket.
@@ -357,6 +361,17 @@ pub fn peer_pid(s: &Stream) -> Option<u32> {
 pub fn read_timeout(s: &Stream, t: Option<std::time::Duration>) -> io::Result<()> {
     #[cfg(unix)]
     return s.set_read_timeout(t);
+    #[cfg(windows)]
+    {
+        let _ = (s, t);
+        Ok(())
+    }
+}
+
+/// The same for a write.
+pub(crate) fn write_timeout(s: &Stream, t: Option<std::time::Duration>) -> io::Result<()> {
+    #[cfg(unix)]
+    return s.set_write_timeout(t);
     #[cfg(windows)]
     {
         let _ = (s, t);

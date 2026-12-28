@@ -26,6 +26,7 @@ filter="test(=$prefix$scene)"
 case "${1:-}" in
   --activity|--surfaces) filter="$filter | test(=${prefix}paper_kite_background_detail_scenes)" ;;
   --usage) filter="$filter | test(=${prefix}usage::paper_kite_usage_tabs_scene) | test(=${prefix}usage::paper_kite_member_day_scene)" ;;
+  --external) filter="$filter | test(=${prefix}external::outside_message_scenes)" ;;
 esac
 if [ "${1:-}" = --activity ]; then
   filter="$filter | test(=${prefix}background_rows_name_the_member_of_each_shell_and_subagent)"

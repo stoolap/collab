@@ -89,6 +89,10 @@ impl TerminalApp {
             let text: Vec<&str> = text.lines().filter(|l| !fence(l)).collect();
             return picker(head, &text.join("\n"), &labels, at, keys, width);
         }
+        // the terminal gives a tab no width
+        if e.ask.as_ref().is_some_and(|a| a.outside) {
+            return picker(head, &text.replace('\t', "    "), &labels, at, keys, width);
+        }
         picker(head, text, &labels, at, keys, width)
     }
 

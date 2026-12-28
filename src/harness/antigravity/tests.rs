@@ -453,12 +453,12 @@ fn a_conversation_keeps_the_tool_set_it_began_with() {
 }
 
 fn expected_new_tool_set() -> Query {
-    if !crate::browser::available() {
-        Query::Quick
-    } else if crate::platform::browser::SITE_SUPPORTED {
-        Query::InteractSite
-    } else {
-        Query::Interact
+    // site approval and messages to another project have the same systems
+    match (crate::browser::available(), crate::platform::browser::SITE_SUPPORTED) {
+        (false, true) => Query::QuickOutside,
+        (true, true) => Query::InteractSiteOutside,
+        (false, false) => Query::Quick,
+        (true, false) => Query::Interact,
     }
 }
 

@@ -393,6 +393,15 @@ impl App {
                 let title = format!("Open site\n{origin}");
                 (request_id, "browser".into(), Value::String(origin), Value::Null, false, None, Some(title))
             }
+            AgentEvent::OutsideAsk { request_id, project, text } => {
+                if server_answer.is_none() {
+                    return;
+                }
+                source = "post";
+                why = "Send this message to the group of another project.".into();
+                let title = approval_line("Post to another project", &project);
+                (request_id, "post".into(), Value::String(text), Value::Null, false, None, Some(title))
+            }
             // where the call goes, as pinned for it: not read again from the settings
             AgentEvent::McpAsk { request_id, tool, input, server, target, name: mcp_name, warning } => {
                 source = "mcp";
@@ -425,9 +434,12 @@ impl App {
         let s = title.unwrap_or_else(|| approval_text(&tool, &input, &self.agents[i].dir));
         // Keep the destination before the arguments so it stays
         // visible even when the terminal cuts a long card short.
-        let browser = source == "browser";
+        let (browser, outside) = (source == "browser", source == "post");
         let detail = if browser {
             format!("{s}\n\n{}", super::super::asks::BROWSER_SCOPE)
+        } else if outside {
+            // as it goes: the person allows these very words
+            format!("{s}\n\n{}", input.as_str().unwrap_or_default())
         } else if let Some(target) = &target {
             let warning = if warning_shown { format!("\n{}", crate::mcp_tools::UNKNOWN_WARNING) } else { String::new() };
             format!("{s}\n\n{target}\n{}{warning}\nArguments: {}", crate::mcp_tools::APPROVAL_SCOPE, shown_input(&input, Value::to_string))
@@ -464,6 +476,7 @@ impl App {
             rule: None,
             mcp: target.is_some(),
             browser,
+            outside,
             mcp_warning,
             server_answer,
             row,

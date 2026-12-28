@@ -34,5 +34,54 @@ export async function verifyExternal(base, browser, corpus, shots) {
       assert.equal(await mark("@kite").locator(".av-pixel-grid").count(), 1);
       await shot(page, `inbox-${scheme}`);
     }, scheme);
+    for (const name of ["card", "card-site", "card-long"]) {
+      await withScene(browser, base, await load(name), async (page, reader) => {
+        const card = reader.locator(".cb-dock .cb-decision-card");
+        const answers = name === "card-site" ? ["Deny", "Always allow", "Allow once"] : ["Deny", "Allow once"];
+        const reachable = async (viewport, where) => {
+          for (const answer of answers) {
+            const button = card.locator(".cb-decision-actions .cb-button").filter({ hasText: answer });
+            const box = await button.boundingBox();
+            assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= viewport.width && box.y + box.height <= viewport.height, `${where} ${answer}: ${JSON.stringify(box)}`);
+            await button.click({ trial: true });
+          }
+          await page.mouse.move(0, 0);
+        };
+        for (const [size, viewport] of [["", { width: 1280, height: 800 }], ["-phone", { width: 390, height: 844 }]]) {
+          await page.setViewportSize(viewport);
+          await card.waitFor();
+          assert.deepEqual(await card.locator(".cb-decision-actions .cb-button").allTextContents(), answers);
+          await reachable(viewport, `${name}${size}`);
+          await shot(page, `${name}${size}-${scheme}`);
+          if (name !== "card-long") continue;
+          // The whole text scrolls in the card, and the answers stay in view.
+          const text = card.locator(".cb-decision-literal");
+          const end = await text.evaluate(el => {
+            let pane = el;
+            while (pane && !(pane.scrollHeight > pane.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(pane).overflowY))) pane = pane.parentElement;
+            if (!pane) return "nothing scrolls";
+            pane.scrollTop = pane.scrollHeight;
+            const range = document.createRange();
+            range.setStart(el.firstChild, el.textContent.length - 14);
+            range.setEnd(el.firstChild, el.textContent.length);
+            const [line, box] = [range.getBoundingClientRect(), pane.getBoundingClientRect()];
+            return range.toString() === "The last line." && line.top >= box.top && line.bottom <= box.bottom + 1 ? "" : `${range} at ${line.bottom} of ${box.bottom}`;
+          });
+          assert.equal(end, "");
+          await reachable(viewport, `${name}${size} at its end`);
+          await shot(page, `${name}-end${size}-${scheme}`);
+          await text.evaluate(el => el.scrollIntoView({ block: "start" }));
+        }
+      }, scheme);
+    }
+    await withScene(browser, base, await load("sent"), async (page, reader) => {
+      await page.setViewportSize({ width: 1280, height: 800 });
+      const row = reader.getByText("posted #12 to the group of /projects/green-fern").first();
+      await row.waitFor();
+      await shot(page, `sent-${scheme}`);
+      await row.click();
+      await reader.getByText("Please check that the importer reads the columns by name.").waitFor();
+      await shot(page, `sent-open-${scheme}`);
+    }, scheme);
   }
 }

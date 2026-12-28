@@ -156,7 +156,7 @@ impl App {
             &ANSWERS
         } else if ask.mcp {
             &MCP_ANSWERS
-        } else if ask.rule.is_some() || e.agent.is_some_and(|i| !self.agents[i].harness.features().always_allow) {
+        } else if ask.outside || ask.rule.is_some() || e.agent.is_some_and(|i| !self.agents[i].harness.features().always_allow) {
             &RULE_ANSWERS
         } else {
             &ANSWERS

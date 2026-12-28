@@ -15,6 +15,7 @@
 //! The running group: its members, the hub, the main process's server, the
 //! local socket and the MCP that members speak over it.
 
+pub(crate) mod approval_card;
 pub mod askpass;
 pub(crate) mod browser_approval;
 pub(crate) mod forward;

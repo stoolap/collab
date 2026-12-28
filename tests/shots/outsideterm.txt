@@ -1,0 +1,16 @@
+# kite's message to another project (UI=terminal, MEMBERS=kite,moss): the
+# card, then collab's record once the person allows it. `settle` types an
+# "a", which can answer the card, so `wait` is used after it opens.
+settle 1
+type "@kite Tell the importer project about the new column order."
+key Return
+settle 1
+split down
+run "sleep 14" done
+shot outsideterm-card
+click 700 100
+key Return
+wait 3000
+click 300 600
+run "sleep 3" done
+shot outsideterm-sent

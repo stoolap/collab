@@ -609,7 +609,8 @@ pub(super) fn export_md(all: &[crate::store::Recent], task: Option<(i64, &str)>,
         None => format!("# collab for {root}\n\nexported {now}\n"),
     };
     let mut n = 0;
-    for m in all.iter().filter(|m| task.is_none_or(|(id, _)| m.about.task == Some(id) || names_task(&m.body, id))) {
+    let names = |m: &crate::store::Recent, id| !crate::store::outside_numbers(&m.kind) && names_task(&m.body, id);
+    for m in all.iter().filter(|m| task.is_none_or(|(id, _)| m.about.task == Some(id) || names(m, id))) {
         let at = m.at.map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default();
         md.push_str(&format!("\n## #{} · {} · {} · {at}\n\n{}\n", m.id, m.author, m.kind, m.body.trim_end()));
         n += 1;

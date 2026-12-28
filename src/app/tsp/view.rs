@@ -462,6 +462,8 @@ impl App {
         let (request, literal) = if e.ask.as_ref().is_some_and(|a| a.browser) {
             detail.push_str(body);
             ("wants to open a site".into(), Cow::Borrowed(target))
+        } else if e.ask.as_ref().is_some_and(|a| a.outside) {
+            ("wants to post to another project".into(), Cow::Owned(format!("{target}\n\n{body}")))
         } else if e.ask.as_ref().is_some_and(|a| a.mcp) {
             let (explanation, args) = body.rsplit_once("\nArguments: ").unwrap_or((body, ""));
             // Keep the pinned destination above the arguments, even when they fill the scroll pane.
@@ -512,7 +514,10 @@ impl App {
             };
             let mut ask = approval_card(Some(&e.who), &e.text, e.tool_style, "ask");
             let browser = e.ask.as_ref().is_some_and(|a| a.browser);
-            if !browser && let Some(body) = e.detail.strip_prefix(&format!("{}\n\n", e.text)) {
+            let outside = e.ask.as_ref().is_some_and(|a| a.outside);
+            if !(browser || outside)
+                && let Some(body) = e.detail.strip_prefix(&format!("{}\n\n", e.text))
+            {
                 if e.ask.as_ref().is_some_and(|a| a.mcp) {
                     let mut literal = ui::col().key("body");
                     for (n, row) in body.lines().enumerate() {
@@ -539,9 +544,9 @@ impl App {
             } else {
                 deny_shortcut!("Ctrl+Y allow · Ctrl+A always · ", " deny")
             };
-            // Give the origin or command its own row above the choices. In the tool head
-            // the shortcut hint and approval chip can squeeze it to one glyph.
-            if browser {
+            // Give the origin, message or command its own row above the choices. In the tool
+            // head the shortcut hint and approval chip can squeeze it to one glyph.
+            if browser || outside {
                 panel["text"] = e.detail.split_once('\n').map_or("", |(_, body)| body).into();
                 ask = ask.prop("target", "").role("collab.ask.command");
             } else if ask.props()["targetKind"] == "command"

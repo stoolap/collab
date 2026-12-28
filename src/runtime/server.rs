@@ -43,6 +43,7 @@ mod door;
 mod foreign;
 mod merge;
 mod news;
+mod outside;
 pub(crate) mod pr_flow;
 pub(crate) mod project_check;
 pub(crate) mod review;
@@ -93,8 +94,13 @@ const READ_DEFAULT: i64 = 20;
 const FRAME_MAX: usize = 4 << 20;
 const FRAME_TOO_LONG: &str = "The request exceeds 4 MiB. Send a shorter request.";
 /// The refusal of a `collab say` from a member's shell.
-pub const MEMBER_SAY: &str = "a member cannot say as the person. For your own group, use the post tool. The post tool cannot write to another group: ask the person to send the message.";
-const OTHER_GROUP_SAY: &str = "This request came from a process that another Collab group started. Ask the person to send the message from their own terminal.";
+pub const MEMBER_SAY: &str = if crate::platform::proc::RECORDS_SERVERS {
+    "a member cannot say as the person. Use the post tool. For another group, set its `to` field: the person approves each message."
+} else {
+    "a member cannot say as the person. For your own group, use the post tool. The post tool cannot write to another group: ask the person to send the message."
+};
+/// The person's `$` line gets it too, so it has a sentence for each.
+const OTHER_GROUP_SAY: &str = "This request came from a process that another Collab group started, so Collab cannot take it as the person's. A member uses the post tool of its group with the `to` field. The person uses a terminal that no Collab group started.";
 
 fn other(e: impl std::fmt::Display) -> io::Error {
     io::Error::other(e.to_string())

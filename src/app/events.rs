@@ -730,7 +730,8 @@ impl App {
             | AgentEvent::FileChangeAsk { .. }
             | AgentEvent::GroupCommandAsk { .. }
             | AgentEvent::McpAsk { .. }
-            | AgentEvent::BrowserAsk { .. }) => {
+            | AgentEvent::BrowserAsk { .. }
+            | AgentEvent::OutsideAsk { .. }) => {
                 self.member_approval_request(i, name, event, server_answer);
             }
             // an edit of a file of the person's: the card shows the rule and
@@ -748,6 +749,7 @@ impl App {
                     rule: Some(rule),
                     mcp: false,
                     browser: false,
+                    outside: false,
                     mcp_warning: None,
                     server_answer: None,
                     row,
@@ -1086,10 +1088,10 @@ impl App {
         let Some(i) = agents::find(&self.agents, name) else { return };
         // a dropped answer refuses the call: the turn that made it is not
         // the member's working one
-        let closed = |stop: &std::sync::atomic::AtomicBool, browser: bool| {
+        let closed = |stop: &std::sync::atomic::AtomicBool, in_plan: bool| {
             stop.load(std::sync::atomic::Ordering::SeqCst)
                 || self.agents[i].stopped
-                || (!browser && self.agents[i].mode(&self.opts) == "plan")
+                || (!in_plan && self.agents[i].mode(&self.opts) == "plan")
                 || !matches!(self.agents[i].status, Status::Working | Status::Asking)
         };
         match card {
@@ -1099,12 +1101,14 @@ impl App {
                 }
             }
             Card::Ask { mut event, answer, warning, stop } => {
-                if closed(&stop, matches!(*event, AgentEvent::BrowserAsk { .. })) {
+                // collab's own tools, which a member in plan mode has too
+                let own = matches!(*event, AgentEvent::BrowserAsk { .. } | AgentEvent::OutsideAsk { .. });
+                if closed(&stop, own) {
                     return;
                 }
                 if let AgentEvent::McpAsk { warning: shown, .. } = &mut *event {
                     *shown = warning;
-                } else if !matches!(*event, AgentEvent::BrowserAsk { .. }) {
+                } else if !own {
                     return;
                 }
                 self.agent_event_with_reply(i, *event, Some(answer));

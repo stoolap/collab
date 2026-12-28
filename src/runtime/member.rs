@@ -247,6 +247,12 @@ pub enum AgentEvent {
         request_id: String,
         origin: String,
     },
+    /// Send `text` once to the group of the folder `project`.
+    OutsideAsk {
+        request_id: String,
+        project: String,
+        text: String,
+    },
     /// An edit of a file of the person's that collab's rule asks of the
     /// person (`rules::asked`), with the rule's refusal: a card that allows
     /// this one call, or refuses it with `rule`.

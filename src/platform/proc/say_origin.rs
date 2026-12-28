@@ -11,6 +11,10 @@ pub(crate) enum SayOrigin {
     OtherGroup,
 }
 
+/// Whether each group's server has a record here. Without it no group can
+/// check another, so none sends a message to another.
+pub(crate) const RECORDS_SERVERS: bool = cfg!(any(target_os = "linux", target_os = "macos"));
+
 /// What the process at the other end is, for a message between groups.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(not(any(target_os = "linux", target_os = "macos")), expect(dead_code, reason = "Only these platforms keep a record of each group's server."))]

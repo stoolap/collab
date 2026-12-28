@@ -11,15 +11,23 @@ fn command(app: &mut App, id: &str, command: &str) {
     );
 }
 
-fn browser(app: &mut App, origin: String) -> std::sync::mpsc::Receiver<crate::mcp_tools::Approval> {
+fn server_card(app: &mut App, event: AgentEvent) -> std::sync::mpsc::Receiver<crate::mcp_tools::Approval> {
     use crate::runtime::forward::Card;
 
     app.agents[0].status = crate::agents::Status::Working;
     app.agents[0].planning = true;
     let (answer, rx) = std::sync::mpsc::channel();
-    let event = AgentEvent::BrowserAsk { request_id: "browser:fixture".into(), origin };
     app.handle(Ev::Forwarded(app.agents[0].name.clone(), Card::Ask { event: Box::new(event), answer, warning: false, stop: Default::default() }));
     rx
+}
+
+fn browser(app: &mut App, origin: String) -> std::sync::mpsc::Receiver<crate::mcp_tools::Approval> {
+    server_card(app, AgentEvent::BrowserAsk { request_id: "browser:fixture".into(), origin })
+}
+
+/// A member's message to another project, on its card.
+fn outside(app: &mut App, project: &str, text: &str) -> std::sync::mpsc::Receiver<crate::mcp_tools::Approval> {
+    server_card(app, AgentEvent::OutsideAsk { request_id: "outside:fixture".into(), project: project.into(), text: text.into() })
 }
 
 fn long_origin() -> String {
@@ -121,6 +129,79 @@ fn browser_origin_uses_the_same_approval_payload_and_records_the_whole_origin() 
     let _rx = browser(&mut app, origin.clone());
     let lines: String = app.ask_lines(75).into_iter().map(|(line, _)| line.to_string().trim().to_owned()).collect();
     assert!(lines.contains(&origin), "{lines}");
+}
+
+/// The person allows the very words that go, once: nothing in them is drawn
+/// as something else, hidden or cut, and no answer is kept.
+#[test]
+fn a_message_to_another_project_shows_its_whole_text_and_is_allowed_once() {
+    use crate::mcp_tools::Approval;
+
+    const PROJECT: &str = "/projects/green-fern";
+    let text = "@moss **See** [this](https://site.test/?a=b) <!-- and this -->\n\n    indented\n```\n\ttabbed";
+    for (allow, outcome, expected) in [(true, "allowed", Approval::Once), (false, "denied", Approval::Deny)] {
+        let mut app = App::offline(&["kite"]);
+        app.agents[0].harness = crate::harness::Kind::Claude;
+        let rx = outside(&mut app, PROJECT, text);
+        app.tern = true;
+        let card = |app: &App| {
+            let view = app.view();
+            Doc::from_view(view).unwrap();
+            let view = app.view();
+            let card = view.regions()[1].unwrap().child_nodes().iter().find(|n| n.kind() == "tool").unwrap();
+            card.props().clone()
+        };
+        let shown = format!("{PROJECT}\n\n{text}");
+        // Tern draws this role's text with its line ends, scrolled when long.
+        let tern = card(&app);
+        assert_eq!((&tern["role"], &tern["target"]), (&json!("collab.ask.command"), &json!("")));
+        assert_eq!((&tern["ask"]["text"], &tern["ask"]["always"]), (&json!(shown), &json!(false)));
+        app.surface.browser = true;
+        let web = card(&app);
+        assert_eq!(web["permission"]["request"], "wants to post to another project");
+        assert_eq!(web["permission"]["literal"], shown);
+        assert_eq!((&web["permission"]["detail"], &web["ask"]), (&json!(""), &json!({"always": false})));
+        // The key that would keep an approval leaves the card open.
+        app.answer(true, true);
+        assert!(rx.try_recv().is_err() && app.asks.len() == 1);
+        app.answer(allow, false);
+        assert_eq!(rx.try_recv(), Ok(expected));
+        app.ask_log.flush();
+        let mut out = String::new();
+        app.hub.read(|s| s.query("SELECT member, tool, input, source, reason, outcome FROM asks", 3000, &mut out)).unwrap();
+        for value in ["kite", "post", PROJECT, "Send this message to the group of another project.", outcome] {
+            assert!(out.contains(value), "{out}");
+        }
+        assert!(!out.contains("tabbed"), "{out}");
+    }
+}
+
+/// On a small terminal the whole of the longest text scrolls through the
+/// card, and both answers stay in view.
+#[test]
+fn the_longest_message_to_another_project_is_read_whole_on_a_small_terminal() {
+    use ratatui::backend::TestBackend;
+
+    let words: Vec<String> = (0..2340).map(|n| format!("w{n:05}")).collect();
+    let text = words.chunks(9).map(|line| line.join(" ")).collect::<Vec<_>>().join("\n");
+    assert!((16_300..=16 << 10).contains(&text.len()), "{}", text.len());
+    let mut app = TerminalApp::offline(&["kite"]);
+    let _rx = outside(&mut app, "/projects/green-fern", &text);
+    let mut terminal = ratatui::Terminal::new(TestBackend::new(80, 24)).unwrap();
+    let mut seen = std::collections::HashSet::new();
+    for _ in 0..words.len() {
+        terminal.draw(|f| app.draw(f)).unwrap();
+        let screen: String = terminal.backend().buffer().content().chunks(80).map(|row| row.iter().map(|c| c.symbol()).collect::<String>() + "\n").collect();
+        assert!(screen.contains("1. Allow once") && screen.contains("2. Deny"), "{screen}");
+        seen.extend(screen.split_whitespace().filter(|w| w.starts_with('w') && w.len() == 6).map(str::to_owned));
+        let before = app.navigation.ask_text.get().top;
+        app.key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
+        if app.navigation.ask_text.get().top == before {
+            break;
+        }
+    }
+    let missing: Vec<_> = words.iter().filter(|w| !seen.contains(*w)).take(3).collect();
+    assert!(missing.is_empty(), "{missing:?}");
 }
 
 #[test]

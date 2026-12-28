@@ -66,6 +66,24 @@ fn a_message_from_another_project_joins_no_conversation_and_no_plan_of_this_grou
     assert!(!app.hub.addresses(&reply));
 }
 
+/// collab's record of a message to another project: it wakes no one, and the
+/// numbers in it are no task and no message of this group.
+#[test]
+fn the_record_of_a_message_to_another_project_wakes_no_one_and_joins_no_task() {
+    let mut app = group();
+    let body = "@kite posted #12 to the group of /projects/green-fern:\n\n@moss See task 3, task://4 and #5.";
+    let (_, told) = post(&mut app, crate::store::SYSTEM, crate::store::SENT, body);
+    assert!(told.is_empty() && app.unread.is_empty(), "{told:?}");
+    let entry = app.entries.last().unwrap();
+    assert!(entry.kind == Kind::Notice && entry.text == body && !app.boxed(entry));
+    let mut kept = Vec::new();
+    app.hub.read(|s| s.recent(1, &mut kept)).unwrap();
+    for task in [3, 4] {
+        assert_eq!(crate::app::screen_data::export_md(&kept, Some((task, "Lexer")), "/projects/paper-kite", "").1, 0);
+    }
+    assert_eq!(crate::app::screen_data::export_md(&kept, None, "/projects/paper-kite", "").1, 1);
+}
+
 #[test]
 fn a_message_from_another_project_is_drawn_the_same_after_a_restart() {
     let mut app = group();

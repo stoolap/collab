@@ -285,12 +285,17 @@ pub fn tools(managed: bool, plan_mode: bool, moves: bool, questions: bool, query
         if query.browser_sites() {
             with_site_asks(tools);
         }
+        if query.posts_outside() {
+            with_outside_posts(tools);
+        }
     }
     list.to_string()
 }
 
 /// Successive tool sets, oldest first: additions to query's table list, then
-/// task edits. Each one keeps what the set before it has.
+/// task edits. Each one keeps what the set before it has. `…Outside`: that
+/// set with `to` in `post`. `QuickOutside`, the newest where no browser is
+/// installed, stands before the sets with the browser tool.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Query {
     BeforeAsks,
@@ -300,11 +305,14 @@ pub enum Query {
     CompareShots,
     HoldReply,
     Quick,
+    QuickOutside,
     Browser,
     Interact,
     Visual,
     InteractSite,
     Site,
+    InteractSiteOutside,
+    SiteOutside,
 }
 
 pub(crate) const SITE_DESCRIPTION: &str = "Open a loopback URL, a site by approval, or a file in your worktree or scratch.";
@@ -317,8 +325,25 @@ pub(crate) fn with_site_asks(tools: &mut [serde_json::Value]) {
     }
 }
 
+/// `post` can write to the group of another project, where collab can check
+/// which group sends (`proc::RECORDS_SERVERS`).
+pub(crate) fn with_outside_posts(tools: &mut [serde_json::Value]) {
+    for tool in tools {
+        match tool["name"].as_str() {
+            Some("post") => {
+                tool["inputSchema"]["properties"]["to"] = serde_json::json!({"type":"string", "description":"Send the message to the group of another project on this machine: the absolute path of its folder. The user approves each message. That group does not get kind. Omit reply_to."})
+            }
+            Some("query") => {
+                tool["description"] =
+                    tool["description"].as_str().unwrap_or_default().replace("source is rule, mcp, move,", "source is rule, mcp, move, post,").into();
+            }
+            _ => {}
+        }
+    }
+}
+
 impl Query {
-    const NAMED: [(&str, Self); 12] = [
+    const NAMED: [(&str, Self); 15] = [
         ("ask", Self::BeforeAsks),
         ("asks", Self::Asks),
         ("refusals", Self::Refusals),
@@ -326,11 +351,14 @@ impl Query {
         ("compare-shots", Self::CompareShots),
         ("hold-reply", Self::HoldReply),
         ("quick", Self::Quick),
+        ("quick-outside", Self::QuickOutside),
         ("browser", Self::Browser),
         ("interact", Self::Interact),
         ("visual", Self::Visual),
         ("interact-site", Self::InteractSite),
         ("site", Self::Site),
+        ("interact-site-outside", Self::InteractSiteOutside),
+        ("site-outside", Self::SiteOutside),
     ];
 
     /// The set of `name`: `collab mcp`'s flag without its `--`, and the word
@@ -345,21 +373,37 @@ impl Query {
 
     /// The set of a new conversation.
     pub(crate) fn newest() -> Self {
-        if !crate::browser::available() {
+        let set = if !crate::browser::available() {
             Self::Quick
         } else if crate::platform::browser::SITE_SUPPORTED {
             Self::Site
         } else {
             Self::Visual
+        };
+        if crate::platform::proc::RECORDS_SERVERS { set.outside() } else { set }
+    }
+
+    /// This set with `to` in `post`. The systems that offer it are those
+    /// with site approval, so `Visual` has none.
+    fn outside(self) -> Self {
+        match self {
+            Self::Quick => Self::QuickOutside,
+            Self::InteractSite => Self::InteractSiteOutside,
+            Self::Site => Self::SiteOutside,
+            set => set,
         }
     }
 
     pub(crate) fn browser_images(self) -> bool {
-        matches!(self, Self::Visual | Self::Site)
+        matches!(self, Self::Visual | Self::Site | Self::SiteOutside)
     }
 
     pub(crate) fn browser_sites(self) -> bool {
-        matches!(self, Self::InteractSite | Self::Site)
+        matches!(self, Self::InteractSite | Self::Site | Self::InteractSiteOutside | Self::SiteOutside)
+    }
+
+    pub(crate) fn posts_outside(self) -> bool {
+        matches!(self, Self::QuickOutside | Self::InteractSiteOutside | Self::SiteOutside)
     }
 }
 
@@ -743,6 +787,36 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_outside_sets_only_add_to_and_its_asks() {
+        let list = |set| serde_json::from_str::<serde_json::Value>(&tools(true, false, true, true, set)).unwrap();
+        for old in [Query::Quick, Query::InteractSite, Query::Site] {
+            let (before, mut after) = (list(old), list(old.outside()));
+            for tool in after["tools"].as_array_mut().unwrap() {
+                match tool["name"].as_str().unwrap() {
+                    "post" => assert_eq!(tool["inputSchema"]["properties"].as_object_mut().unwrap().remove("to").unwrap()["type"], "string"),
+                    "query" => {
+                        let description = tool["description"].as_str().unwrap();
+                        assert!(description.contains("mcp, move, post, files,"));
+                        tool["description"] = description.replace(" post, files,", " files,").into();
+                    }
+                    _ => {}
+                }
+            }
+            assert_eq!(before, after);
+        }
+        // a native harness says at compaction that post gained it
+        let native = |outside| {
+            let post = serde_json::json!({"name":"post", "inputSchema":{"properties":{}}});
+            let mut tools = [post];
+            if outside {
+                with_outside_posts(&mut tools);
+            }
+            serde_json::value::to_raw_value(&serde_json::json!([{"name":"post", "parameters":tools[0]["inputSchema"]}])).unwrap()
+        };
+        assert_eq!(crate::harness::native::prompt::added_tools(&native(false), &native(true)), ["post.to"]);
+    }
+
+    #[test]
     fn browser_mcp_images_are_one_jpeg_and_keep_the_step_error() {
         let mut out = Vec::new();
         tool_images(&mut out, "7", "Captured; next step refused.", &[ToolImage::Base64("image/jpeg", "/9j/2Q==")], true);
@@ -761,7 +835,7 @@ pub(crate) mod tests {
             assert_eq!((Query::named(name), set.name()), (Some(set), name));
         }
         assert_eq!(Query::named(""), None);
-        assert!([Query::Quick, Query::Visual, Query::Site].contains(&Query::newest()));
+        assert!([Query::Quick, Query::Visual, Query::QuickOutside, Query::SiteOutside].contains(&Query::newest()));
     }
 
     #[test]

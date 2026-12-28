@@ -100,9 +100,10 @@ impl Paths {
     /// not run. An SSH session or an app can have another environment than the
     /// terminal that started the group, so its socket can be in either place
     /// that `for_dir` uses.
-    #[cfg(unix)]
     pub fn running(mut self) -> Option<Paths> {
+        #[cfg_attr(windows, expect(unused_mut, reason = "Windows has one place for it."))]
         let mut sockets = vec![self.sock.clone()];
+        #[cfg(unix)]
         if std::env::var_os("COLLAB_HOME").is_none() {
             // SAFETY: getuid only returns a number.
             let user = unsafe { libc::getuid() };
