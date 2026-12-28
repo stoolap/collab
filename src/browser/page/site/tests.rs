@@ -45,14 +45,14 @@ fn browser_site_start_check_has_a_random_name_and_the_proxy_refuses_it() {
     }
     let Some(exe) = Executable::installed() else { return };
     let names = [(); 2].map(|()| {
-        let page = Page::start_site(exe, Proxy::start_site().unwrap(), wait(), true).unwrap();
+        let mut page = Page::start_site(exe, Proxy::start_site().unwrap(), wait(), true).unwrap();
         let origin = format!("{}:443", page.site_check);
-        let mut blocked = Vec::new();
-        let until = Instant::now() + Duration::from_secs(2);
-        while Instant::now() < until && !blocked.iter().any(|(to, _)| *to == origin) {
-            blocked.extend(page.proxy.take_blocked());
-            std::thread::park_timeout(Duration::from_millis(5));
-        }
+        // Full Chromium connects to the origin by itself after the check, the
+        // Headless Shell does not. So the page asks, and waits for the refusal.
+        page.proxy.take_blocked();
+        let ask = format!("fetch('{}/', {{mode:'no-cors'}}).then(() => 'answered', () => 'refused')", page.site_check);
+        assert_eq!(page.evaluate(&ask, wait()).unwrap(), "refused");
+        let blocked = page.proxy.take_blocked();
         assert!(blocked.iter().any(|(to, _)| *to == origin), "{origin}: {blocked:?}");
         origin
     });
