@@ -150,10 +150,13 @@ function Get-RunningTests {
     }
 }
 
+function Get-FailedSignIns { ([ADSI]"WinNT://$env:COMPUTERNAME/$env:USERNAME,user").BadPasswordAttempts.Value }
+$failedBefore = Get-FailedSignIns
+
 function Write-Health {
     $os = Get-CimInstance Win32_OperatingSystem
-    $line = '{0:s}Z free {1} MB, commit free {2} MB, own processes {3}' -f [DateTime]::UtcNow,
-        [int]($os.FreePhysicalMemory / 1024), [int]($os.FreeVirtualMemory / 1024), [CollabCheckJob]::Active()
+    $line = '{0:s}Z free {1} MB, commit free {2} MB, own processes {3}, failed sign-ins {4}' -f [DateTime]::UtcNow,
+        [int]($os.FreePhysicalMemory / 1024), [int]($os.FreeVirtualMemory / 1024), [CollabCheckJob]::Active(), (Get-FailedSignIns)
     [IO.File]::AppendAllText((Join-Path $logs 'health'), "$line`n")
     Write-Output $line
 }
@@ -163,18 +166,23 @@ function Write-Health {
 function Invoke-Stage([string] $Name, [int] $Limit, [string] $Arguments, [string] $Program = $cargo) {
     Write-Output ">>> $Name"
     Write-Health
-    $log =Join-Path $logs "$Name.log"
+    $log = Join-Path $logs "$Name.log"
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $process = Start-Process -FilePath $Program -ArgumentList $Arguments -WorkingDirectory $src -NoNewWindow -PassThru `
         -RedirectStandardOutput "$log.out" -RedirectStandardError "$log.err"
     try {
         # Windows PowerShell needs an open handle to read the exit code after waiting.
         $null = $process.Handle
+        $health = 30
         do {
             $left = [Math]::Max(0, $Limit * 1000 - $clock.ElapsedMilliseconds)
-            $hit = -not $process.WaitForExit([Math]::Min(30000, $left))
-            if ($hit -and $left -gt 30000) { Write-Health }
-        } while ($hit -and $left -gt 30000)
+            $hit = -not $process.WaitForExit([Math]::Min(1000, $left))
+            if ($hit -and $clock.Elapsed.TotalSeconds -ge $health) { Write-Health; $health += 30 }
+            # Windows locks the account after some failed sign-ins. Then sshd
+            # refuses it too.
+            $failed = (Get-FailedSignIns) - $failedBefore
+        } while ($hit -and $left -gt 1000 -and $failed -lt 1)
+        if ($failed -ge 1) { Write-Output "stopped: $failed failed sign-ins to this account during the run" }
         $cut = @(0, 0)
         if ($hit) {
             $cut = @((Get-Item -LiteralPath "$log.out").Length, (Get-Item -LiteralPath "$log.err").Length)
