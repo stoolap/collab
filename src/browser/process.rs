@@ -52,6 +52,9 @@ pub(super) const FLAGS: &[&str] = &[
     "--no-default-browser-check",
     "--disable-background-networking",
     "--disable-component-update",
+    // On Linux, a Chromium with debug checks ends each child process that has
+    // no crash handler, so there the handler runs and writes to the profile.
+    #[cfg(not(target_os = "linux"))]
     "--disable-crashpad-for-testing",
     "--disable-quic",
     // Chromium 159 and older cannot cancel the pickers that a page opens
@@ -334,6 +337,9 @@ impl Process {
         dir.push(profile.path());
         let mut cmd = Command::new(&exe.path);
         cmd.args(flags).arg(dir).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+        // The default is a folder of the person's own browser.
+        #[cfg(target_os = "linux")]
+        cmd.env("BREAKPAD_DUMP_LOCATION", profile.path().join("Crash Reports"));
         if site {
             // HTTPS proxy tunnels must not pool connections across origins.
             cmd.args(["--disable-http2", "--enable-automation"]);

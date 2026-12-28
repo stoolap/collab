@@ -91,6 +91,22 @@ fn browser_leaves_no_process_or_profile_after_its_page_closes() {
     assert!(!profile.exists());
 }
 
+/// By default they go to a folder of the person's own browser.
+#[cfg(target_os = "linux")]
+#[test]
+fn browser_keeps_crash_files_in_its_profile() {
+    let Some(exe) = Executable::installed() else { return };
+    let root = tempfile::tempdir().unwrap();
+    let page = page(exe, root.path());
+    // Headless Shell starts no crash handler.
+    if command_line(page.pid()).contains("chrome-headless-shell") {
+        return;
+    }
+    let database = format!("--database={}/Crash Reports", page.profile().display());
+    let handlers = using(&database);
+    assert!(handlers.iter().any(|(_, command)| command.contains("crashpad_handler")), "{:?}", using(page.profile().to_str().unwrap()));
+}
+
 /// Windows locks an account after some failed sign-ins, and then the
 /// person's own password does not open it.
 #[cfg(windows)]

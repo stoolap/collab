@@ -4,7 +4,7 @@ order names model_names openai_accounting text platform settings_paths http mcp 
 # Conditions in production src/ modules outside the platform module.
 # Count one per cfg attribute, cfg_attr attribute or cfg! call with an OS predicate.
 cfg src/browser/pipe.rs 4 # Chromium takes file descriptors 3 and 4 on Unix and inherited pipe handles on Windows.
-cfg src/browser/process.rs 12 # Browser paths and cache locations differ. Use a mock Keychain on macOS. Check profile policy and wait for profile file handles to close on Windows.
+cfg src/browser/process.rs 14 # Browser paths and cache locations differ. Use a mock Keychain on macOS. Run the crash handler on Linux only. Check profile policy and wait for profile file handles to close on Windows.
 cfg src/browser/proxy/files.rs 4 # Keep Unix path bytes. On Windows, require UTF-8 and reject backslash separators.
 cfg src/browser/proxy/files/root.rs 4 # Open below the root with openat2 on Linux and openat on macOS. Check the real path by file handle on Windows.
 cfg src/browser/proxy/socket.rs 11 # Unix uses socket timeouts. Windows polls before each read or write. Linux detects peer closure with POLLRDHUP.
