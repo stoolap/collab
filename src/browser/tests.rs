@@ -613,6 +613,7 @@ fn browser_makes_no_request_of_its_own() {
         let proxy = Proxy::start(root.path(), root.path(), Box::new(|_| None)).unwrap();
         let flags = FLAGS.iter().copied().filter(|flag| !control || *flag != OWN_REQUESTS);
         let process = exe.start_with(Some(proxy.address()), wait(), flags).unwrap();
+        let product = process.product.clone();
         // The page takes what was blocked before it checks the proxy.
         thread::sleep(Duration::from_millis(500));
         let mut blocked = proxy.take_blocked();
@@ -640,9 +641,9 @@ fn browser_makes_no_request_of_its_own() {
             blocked.extend(page.proxy.take_blocked());
         }
         let args = command_line(&page);
-        (form_predictions(&blocked), blocked, args)
+        (form_predictions(&blocked), blocked, args, product)
     };
-    let ((_, own, args), (predictions, seen, _)) = thread::scope(|scope| {
+    let ((_, mut own, args, product), (predictions, seen, ..)) = thread::scope(|scope| {
         let control = scope.spawn(|| run(true));
         (run(false), control.join().unwrap())
     });
@@ -654,7 +655,13 @@ fn browser_makes_no_request_of_its_own() {
     }
     // Unlike full Chromium, the Headless Shell has none of these services.
     assert!(args.contains("chrome-headless-shell") || predictions, "{seen:?}");
-    assert!(own.is_empty(), "{own:?}");
+    let major: u32 = product.split(['/', '.']).nth(1).unwrap().parse().unwrap();
+    if major < 159 {
+        // `SkipListAccountsWithoutGaiaCookies` is not in these versions, so
+        // Chrome still asks which accounts are signed in.
+        own.retain(|(to, _)| to != "accounts.google.com:443");
+    }
+    assert!(own.is_empty(), "{product}: {own:?}");
 }
 
 #[cfg(windows)]
