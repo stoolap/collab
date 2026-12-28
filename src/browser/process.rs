@@ -25,14 +25,16 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use super::cdp::{Cdp, Wait};
+mod site_args;
 use crate::mcp::stdio::Killer;
-use crate::platform::{capture::Capture, files};
+use crate::platform::{browser, capture::Capture, files};
 
 #[cfg(unix)]
 const NAMES: &[&str] =
     &["chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "microsoft-edge", "microsoft-edge-stable", "chrome-headless-shell"];
 const WEBRTC: &str = "--force-webrtc-ip-handling-policy=disable_non_proxied_udp";
 pub(super) const PICKERS: &str = "--disable-blink-features=FileSystemAccessLocal";
+pub(super) const SITE_SANDBOX: &str = "Chromium's sandbox does not work on this system. Sites stay closed; local pages work.";
 pub(super) const FLAGS: &[&str] = &[
     "--headless=new",
     "--remote-debugging-pipe",
@@ -111,13 +113,23 @@ impl Executable {
         self.start_with(proxy, wait, FLAGS.iter().copied())
     }
 
+    pub(super) fn start_site(&self, proxy: SocketAddr, wait: Wait<'_>, #[cfg(test)] allow_without_sandbox: bool) -> Result<Process, String> {
+        if !browser::SITE_SUPPORTED {
+            return Err(SITE_SANDBOX.into());
+        }
+        #[cfg(not(test))]
+        let allow_without_sandbox = false;
+        Process::start(self, Some(proxy), wait, !allow_without_sandbox, true, FLAGS.iter().copied())
+            .map_err(|failure| if failure.sandbox_failed { SITE_SANDBOX.into() } else { failure.why })
+    }
+
     pub(super) fn start_with<'a>(&self, proxy: Option<SocketAddr>, wait: Wait<'_>, flags: impl Iterator<Item = &'a str> + Clone) -> Result<Process, String> {
         let sandbox = !self.no_sandbox.load(Ordering::Acquire);
-        match Process::start(self, proxy, wait, sandbox, flags.clone()) {
+        match Process::start(self, proxy, wait, sandbox, false, flags.clone()) {
             Err(failure) if sandbox && failure.sandbox_failed => {
                 wait.check().map_err(|e| e.to_string())?;
                 self.no_sandbox.store(true, Ordering::Release);
-                Process::start(self, proxy, wait, false, flags).map_err(|e| e.why)
+                Process::start(self, proxy, wait, false, false, flags).map_err(|e| e.why)
             }
             result => result.map_err(|e| e.why),
         }
@@ -241,7 +253,6 @@ pub(super) struct Process {
     stderr: Option<Capture>,
     // Drop the profile only after the process ends.
     _profile: TempDir,
-    #[cfg(test)]
     pub(super) pid: u32,
 }
 
@@ -262,6 +273,7 @@ impl Process {
         proxy: Option<SocketAddr>,
         wait: Wait<'_>,
         sandbox: bool,
+        site: bool,
         flags: impl Iterator<Item = &'a str> + Clone,
     ) -> Result<Self, Failure> {
         wait.check()?;
@@ -271,7 +283,8 @@ impl Process {
         let profile = files::private_temp_dir().prefix("collab-browser-").tempdir()?;
         // DoH uses LOAD_BYPASS_PROXY. Chromium uses this Local State setting;
         // the standalone Headless Shell's network service defaults to off.
-        std::fs::write(profile.path().join("Local State"), br#"{"dns_over_https":{"mode":"off"}}"#)?;
+        let state: &[u8] = if site { br#"{"dns_over_https":{"mode":"off"},"auth":{"schemes":""}}"# } else { br#"{"dns_over_https":{"mode":"off"}}"# };
+        std::fs::write(profile.path().join("Local State"), state)?;
         // Full Chromium gets the WebRTC policy from the profile, not the
         // force-policy switch alone (chrome/browser/renderer_preferences_util.cc).
         if flags.clone().any(|flag| flag == WEBRTC) {
@@ -283,6 +296,10 @@ impl Process {
         dir.push(profile.path());
         let mut cmd = Command::new(&exe.path);
         cmd.args(flags).arg(dir).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+        if site {
+            // HTTPS proxy tunnels must not pool connections across origins.
+            cmd.args(["--disable-http2", "--enable-automation"]);
+        }
         if let Some(proxy) = proxy {
             cmd.arg(format!("--proxy-server=http://{proxy}")).arg("--proxy-bypass-list=<-loopback>");
         } else {
@@ -292,24 +309,19 @@ impl Process {
             cmd.arg("--no-sandbox");
         }
         cmd.arg("about:blank");
+        let site_args = site.then(|| cmd.get_args().map(std::ffi::OsStr::to_owned).collect::<Vec<_>>());
         wait.check()?;
         let (cdp, mut child) = Cdp::spawn(cmd)?;
-        #[cfg(test)]
         let pid = child.id();
         let stderr = child.stderr.take();
-        let mut process = Self {
-            cdp,
-            product: String::new(),
-            killer: Killer::new(child),
-            stderr: None,
-            _profile: profile,
-            #[cfg(test)]
-            pid,
-        };
+        let mut process = Self { cdp, product: String::new(), killer: Killer::new(child), stderr: None, _profile: profile, pid };
         process.stderr = stderr.map(|pipe| Capture::start(pipe, 8192)).transpose()?;
         match process.cdp.call(None, "Browser.getVersion", json!({}), wait, |_| {}) {
             Ok(mut reply) => match reply["product"].take() {
                 Value::String(product) if chromium(&product) => {
+                    if let Some(args) = site_args {
+                        site_args::check(&mut process.cdp, &args, wait).map_err(|why| Failure { why, sandbox_failed: false })?;
+                    }
                     process.product = product;
                     Ok(process)
                 }
@@ -358,4 +370,20 @@ impl Drop for Process {
 
 fn chromium(product: &str) -> bool {
     ["Chrome/", "Chromium/", "HeadlessChrome/", "Edg/"].iter().any(|prefix| product.starts_with(prefix))
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn browser_site_refuses_a_launcher_that_adds_no_sandbox() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let Some(exe) = Executable::installed() else { return };
+    let root = tempfile::tempdir().unwrap();
+    symlink(&exe.path, root.path().join("chromium")).unwrap();
+    let launcher = root.path().join("launch");
+    std::fs::write(&launcher, b"#!/bin/sh\nexec \"${0%/*}/chromium\" --no-sandbox \"$@\"\n").unwrap();
+    std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let exe = Executable::new(launcher);
+    let wait = Wait { until: Instant::now() + Duration::from_secs(8), stopped: &|| false };
+    let result = exe.start_site(([127, 0, 0, 1], 1).into(), wait, false);
+    assert_eq!(result.err().as_deref(), Some(site_args::ADDED_NO_SANDBOX));
 }

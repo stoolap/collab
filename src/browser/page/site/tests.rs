@@ -1,0 +1,101 @@
+use std::io::{BufRead, BufReader, Write};
+use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::time::{Duration, Instant};
+
+use super::*;
+use crate::browser::Origin;
+
+fn wait() -> Wait<'static> {
+    Wait { until: Instant::now() + Duration::from_secs(8), stopped: &|| false }
+}
+
+#[test]
+fn browser_site_start_proves_the_sandbox_or_refuses() {
+    if !browser::SITE_SUPPORTED {
+        return;
+    }
+    let Some(exe) = Executable::installed() else { return };
+    let root = tempfile::tempdir().unwrap();
+    // A successful local launch must not let a later site start reuse the
+    // local no-sandbox fallback.
+    let local = Page::start(exe, root.path(), root.path(), Box::new(|_| None), wait()).unwrap();
+    drop(local);
+    if let Err(why) = Page::start_site(exe, Proxy::start_site().unwrap(), wait(), false) {
+        assert_eq!(why, SITE_SANDBOX);
+        println!("{why}");
+    }
+}
+
+#[test]
+fn browser_site_denies_permissions_and_http_auth() {
+    if !browser::SITE_SUPPORTED {
+        return;
+    }
+    let Some(exe) = Executable::installed() else { return };
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let address = listener.local_addr().unwrap();
+    let public = SocketAddr::from(([93, 184, 216, 34], 80));
+    let proxy = Proxy::start_test_site(
+        move |host, port| {
+            assert_eq!((host, port), ("site.test", 80));
+            Ok(vec![public])
+        },
+        move |requested| (requested == public).then_some(address),
+    )
+    .unwrap();
+    assert!(proxy.allow_origin(Origin::parse("http://site.test").unwrap()));
+    let mut page = Page::start_site(exe, proxy, wait(), true).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let fixture = std::thread::spawn(move || {
+        let until = Instant::now() + Duration::from_secs(8);
+        let mut challenged = 0;
+        while Instant::now() < until && challenged < 2 {
+            if let Ok((mut stream, _)) = listener.accept() {
+                challenged += usize::from(respond(&mut stream));
+            } else {
+                std::thread::park_timeout(Duration::from_millis(5));
+            }
+        }
+        assert_eq!(challenged, 2, "The browser did not reach both authentication fixtures");
+    });
+    page.open_site_probe(wait()).unwrap();
+    let permissions = page
+        .evaluate(
+            "Promise.all(['geolocation','notifications','camera','microphone','clipboard-read'].map(name => navigator.permissions.query({name}).then(p => p.state)))",
+            wait(),
+        )
+        .unwrap();
+    assert_eq!(permissions, json!(["denied", "denied", "denied", "denied", "denied"]));
+    page.navigate("http://site.test/", wait()).unwrap();
+    let within_settle = Wait { until: Instant::now() + super::super::SETTLE, ..wait() };
+    assert_eq!(page.evaluate("fetch('/auth').then(r => r.status, () => 0)", within_settle).unwrap(), 401);
+    let within_settle = Wait { until: Instant::now() + super::super::SETTLE, ..wait() };
+    match page.navigate("http://site.test/auth?navigation", within_settle) {
+        Ok(nav) => assert!(page.settle(&nav, within_settle).unwrap()),
+        Err(crate::browser::cdp::Error::Rejected(why)) => assert!(why.contains("ERR_HTTP_RESPONSE_CODE_FAILURE"), "{why}"),
+        Err(error) => panic!("The authentication challenge held the navigation: {error}"),
+    }
+    fixture.join().unwrap();
+}
+
+fn respond(stream: &mut TcpStream) -> bool {
+    stream.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
+    stream.set_write_timeout(Some(Duration::from_millis(200))).unwrap();
+    let mut reader = BufReader::new(&mut *stream);
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    let auth = matches!(line.split_ascii_whitespace().nth(1), Some("/auth" | "/auth?navigation"));
+    loop {
+        line.clear();
+        if !reader.read_line(&mut line).is_ok_and(|n| n > 2) {
+            break;
+        }
+        assert!(!line.to_ascii_lowercase().starts_with("authorization:"));
+    }
+    if auth {
+        write!(stream, "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"fixture\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+    } else {
+        write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+    }
+    auth
+}

@@ -29,6 +29,7 @@ use super::{CheckFile, Image};
 mod guards;
 mod interaction;
 mod screenshot;
+mod site;
 use guards::Guards;
 use interaction::Interaction;
 pub(super) use interaction::Target;
@@ -109,18 +110,25 @@ impl Page {
         wait.check().map_err(|e| e.to_string())?;
         let proxy = Proxy::start(tree, scratch, check_file).map_err(|e| format!("Cannot start the browser proxy: {e}"))?;
         let process = exe.start(Some(proxy.address()), wait)?;
-        let mut page = Self::attach(process, proxy, wait)?;
-        #[cfg(test)]
-        let before = Instant::now();
-        exe.check_webrtc(page.process.product.clone(), wait, || page.probe_webrtc(wait))?;
-        #[cfg(test)]
-        {
-            page.webrtc_time = before.elapsed();
-        }
-        Ok(page)
+        Self::attach(process, proxy, wait)?.check_webrtc(exe, wait)
     }
 
-    pub(super) fn attach(mut process: Process, proxy: Proxy, wait: Wait<'_>) -> Result<Self, String> {
+    fn check_webrtc(mut self, exe: &Executable, wait: Wait<'_>) -> Result<Self, String> {
+        #[cfg(test)]
+        let before = Instant::now();
+        exe.check_webrtc(self.process.product.clone(), wait, || self.probe_webrtc(wait))?;
+        #[cfg(test)]
+        {
+            self.webrtc_time = before.elapsed();
+        }
+        Ok(self)
+    }
+
+    pub(super) fn attach(process: Process, proxy: Proxy, wait: Wait<'_>) -> Result<Self, String> {
+        Self::attach_mode(process, proxy, wait, None)
+    }
+
+    fn attach_mode(mut process: Process, proxy: Proxy, wait: Wait<'_>, site_sandbox: Option<bool>) -> Result<Self, String> {
         let call = |process: &mut Process, method, params| process.cdp.call(None, method, params, wait, |_| {}).map_err(|e| e.to_string());
         call(&mut process, "Browser.setDownloadBehavior", json!({"behavior":"deny", "eventsEnabled":true}))?;
         let mut targets = call(&mut process, "Target.getTargets", json!({}))?;
@@ -162,12 +170,17 @@ impl Page {
         // Chromium 159 and older silently ignore `mode` and then use legacy
         // interception. That cancels only `<input type=file>`, so there the
         // page must not have the browser-side pickers.
-        let cancel = match page.call("Page.setInterceptFileChooserDialog", json!({"enabled":true, "mode":"invalid"}), wait) {
-            Err(Error::Rejected(_)) => json!({"enabled":true, "mode":"cancel"}),
+        let legacy = match page.call("Page.setInterceptFileChooserDialog", json!({"enabled":true, "mode":"invalid"}), wait) {
+            Err(Error::Rejected(_)) => false,
             Err(error) => return Err(error.to_string()),
-            Ok(_) if page.lacks_pickers(wait).map_err(|e| e.to_string())? => json!({"enabled":true, "cancel":true}),
-            Ok(_) => return Err("Chromium does not support canceling browser file choosers. No page opened.".into()),
+            Ok(_) => true,
         };
+        if let Some(require_sandbox) = site_sandbox {
+            page.check_site_page(require_sandbox, legacy, wait)?;
+        } else if legacy && !page.lacks_pickers(wait).map_err(|e| e.to_string())? {
+            return Err("Chromium does not support canceling browser file choosers. No page opened.".into());
+        }
+        let cancel = if legacy { json!({"enabled":true, "cancel":true}) } else { json!({"enabled":true, "mode":"cancel"}) };
         for (method, params) in [
             ("Page.setInterceptFileChooserDialog", cancel),
             ("Page.setLifecycleEventsEnabled", json!({"enabled": true})),
@@ -222,13 +235,13 @@ impl Page {
     fn check_proxy(&mut self, wait: Wait<'_>) -> Result<(), String> {
         let reply = self.call("Page.navigate", json!({"url": format!("http://{PROBE}/")}), wait);
         wait.check().map_err(|e| e.to_string())?;
-        let check = format!("{PROBE}:80");
+        let (mode, check) = if self.proxy.is_site() { ("site", format!("http://{PROBE}:80")) } else { ("local", format!("{PROBE}:80")) };
         if !self.proxy.take_blocked().iter().any(|(to, _)| *to == check) {
             let why = match &reply {
                 Ok(nav) => nav["errorText"].as_str().unwrap_or("The proxy did not see the test request."),
-                Err(error) => return Err(format!("Chromium did not use the local proxy: {error}. No page opened.")),
+                Err(error) => return Err(format!("Chromium did not use the {mode} proxy: {error}. No page opened.")),
             };
-            return Err(format!("Chromium did not use the local proxy: {why}. No page opened."));
+            return Err(format!("Chromium did not use the {mode} proxy: {why}. No page opened."));
         }
         self.call("Page.navigate", json!({"url": "about:blank"}), wait).map_err(|e| e.to_string())?;
         Ok(())
