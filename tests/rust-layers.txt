@@ -3,8 +3,12 @@ order names model_names openai_accounting text platform settings_paths http mcp 
 
 # Conditions in production src/ modules outside the platform module.
 # Count one per cfg attribute, cfg_attr attribute or cfg! call with an OS predicate.
-cfg src/browser.rs 5 # Linux CDP, Chromium and local file opening. Other platforms do not expose the tool.
-cfg src/browser/tool.rs 6 # The interface stays available to the harnesses without a Chromium implementation.
+cfg src/browser/pipe.rs 4 # Chromium takes file descriptors 3 and 4 on Unix and inherited pipe handles on Windows.
+cfg src/browser/process.rs 12 # Browser paths and cache locations differ. Use a mock Keychain on macOS. Check profile policy and wait for profile file handles to close on Windows.
+cfg src/browser/proxy/files.rs 4 # Keep Unix path bytes. On Windows, require UTF-8 and reject backslash separators.
+cfg src/browser/proxy/files/root.rs 4 # Open below the root with openat2 on Linux and openat on macOS. Check the real path by file handle on Windows.
+cfg src/browser/proxy/socket.rs 11 # Unix uses socket timeouts. Windows polls before each read or write. Linux detects peer closure with POLLRDHUP.
+cfg src/browser/tool.rs 1 # Keep the tool off the lists and refuse calls on Windows until its browser tests pass.
 cfg src/cli.rs 2 # The SSH relay and the watched tools need Unix sockets.
 cfg src/cli/locks.rs 2 # Local advisory file locks.
 cfg src/cli/shim.rs 2 # Socket shutdown and process exit.
