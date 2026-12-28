@@ -71,8 +71,6 @@ compact between turns to limit context growth.
 
 ## Quick tasks
 
-{% include release-note.html after="0.9.1" %}
-
 Use `/quick` for a small, clear change. Collab assigns it to an eligible
 writer or waits for one to become free. If no session can take quick tasks,
 the request becomes an ordinary task. An advisor whose `task` tool supports
@@ -108,8 +106,6 @@ look it up. The password you type for a command is not part of it, but
 what the command prints is: do not print a secret with `$`.
 
 ### Command results in Web
-
-{% include release-note.html after="0.9.1" %}
 
 The latest personal command result appears inside the composer. Scroll the
 output to read more. Use **Stop** to stop a running command or **Close** to

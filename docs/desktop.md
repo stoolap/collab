@@ -11,8 +11,6 @@ Each local project runs separately. You can stop or restart one project without 
 
 ### Search the guides on macOS
 
-{% include release-note.html after="0.9.1" %}
-
 Type in the search field of the **Help** menu. The guides and their sections that have your words are listed under Help Topics, and the one you choose opens in your browser.
 
 ### Recent projects and connections
@@ -50,8 +48,6 @@ Windows has other keys for a new tab and to close the tab.
 Drop files into the composer on macOS or Windows. On Linux, paste them instead. The Linux editor supports dead keys and input methods. On macOS and X11, right-click selected text for the native selection menu.
 
 ## Terminal tab
-
-{% include release-note.html after="0.9.1" %}
 
 A tab can run your own shell on this computer. On Windows this is PowerShell
 7 (`pwsh`) if it is on your PATH, else Windows PowerShell. The shell starts

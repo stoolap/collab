@@ -117,19 +117,15 @@ files.
 
 ## Browser tool
 
-{% include release-note.html after="0.9.1" %}
-
 The [browser tool](browser-tool.md) lets members inspect local pages and
 open approved sites.
 
 ## Messages to another project
 
-{% include release-note.html after="0.9.1" %}
-
 On Linux and macOS, a member can send a message to the group of another
 project. Ask it to, and it calls `post` with `to`, the absolute path of a
-folder in that project. The other group must be running a version with
-this feature, on the same machine and under the same user account.
+folder in that project. The other group must be running Collab 0.9.2 or
+later, on the same machine and under the same user account.
 
 - **You approve each message.** A card in the sending group shows the
   project's folder and the whole text. Choose **Allow once** or **Deny**.
@@ -156,8 +152,6 @@ change the records that Collab checks. On Windows this check does not
 cover other groups.
 
 ## New messages before a post or task
-
-{% include release-note.html after="0.9.1" %}
 
 Collab can hold a member's post or new task to show relevant unread messages
 first. The member can then decide whether to change, retry, or drop the

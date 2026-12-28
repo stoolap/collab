@@ -1,10 +1,7 @@
 ---
 title: Browser tool
-after: '0.9.1'
 ---
 # Browser tool
-
-{% include release-note.html %}
 
 Members use `browser` to inspect and test web pages. The tool starts a
 headless Chromium browser on the machine or in the container that runs
