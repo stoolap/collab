@@ -91,6 +91,31 @@ fn browser_leaves_no_process_or_profile_after_its_page_closes() {
     assert!(!profile.exists());
 }
 
+/// Windows locks an account after some failed sign-ins, and then the
+/// person's own password does not open it.
+#[cfg(windows)]
+#[test]
+fn browser_start_does_not_try_the_persons_windows_password() {
+    let Some(exe) = Executable::installed() else { return };
+    let failed = || {
+        let script = "([ADSI]\"WinNT://$env:COMPUTERNAME/$env:USERNAME,user\").BadPasswordAttempts.Value";
+        let out = Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", script]).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().parse::<u32>().ok()
+    };
+    let root = tempfile::tempdir().unwrap();
+    let Some(before) = failed() else {
+        // Only a local account has this count.
+        eprintln!("browser_start_does_not_try_the_persons_windows_password did not run: no count of failed sign-ins.");
+        return;
+    };
+    let page = page(exe, root.path());
+    // Chrome tried 2 seconds after its start.
+    thread::sleep(Duration::from_secs(8));
+    drop(page);
+    // Windows can reset the count in the meantime.
+    assert!(failed().is_some_and(|now| now <= before), "Chromium tried to sign in to the Windows account");
+}
+
 #[test]
 fn browser_starts_only_with_a_new_profile_that_collab_makes() {
     // The program does not exist, so a start would fail in another way.

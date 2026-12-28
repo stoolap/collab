@@ -291,8 +291,18 @@ impl Process {
         let profile = files::private_temp_dir().prefix("collab-browser-").tempdir()?;
         // DoH uses LOAD_BYPASS_PROXY. Chromium uses this Local State setting;
         // the standalone Headless Shell's network service defaults to off.
-        let state: &[u8] = if site { br#"{"dns_over_https":{"mode":"off"},"auth":{"schemes":""}}"# } else { br#"{"dns_over_https":{"mode":"off"}}"# };
-        std::fs::write(profile.path().join("Local State"), state)?;
+        // With a new profile on Windows, Chromium tries to sign in to the
+        // person's account with an empty password (password_manager_util_win.cc).
+        // Some starts in a short time lock the account. Chromium does not try
+        // when the state has a check that is newer than the password.
+        let mut state = json!({
+            "dns_over_https": {"mode": "off"},
+            "password_manager": {"os_password_last_changed": i64::MAX.to_string()}
+        });
+        if site {
+            state["auth"] = json!({"schemes": ""});
+        }
+        std::fs::write(profile.path().join("Local State"), state.to_string())?;
         // Full Chromium gets the WebRTC policy from the profile, not the
         // force-policy switch alone (chrome/browser/renderer_preferences_util.cc).
         let mut prefs = json!({});

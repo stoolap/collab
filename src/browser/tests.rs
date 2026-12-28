@@ -639,14 +639,16 @@ fn browser_makes_no_request_of_its_own() {
             thread::sleep(Duration::from_millis(1000));
             blocked.extend(page.proxy.take_blocked());
         }
-        (form_predictions(&blocked), blocked, command_line(&page).contains("chrome-headless-shell"))
+        let args = command_line(&page);
+        (form_predictions(&blocked), blocked, ["chrome-headless-shell", "msedge"].iter().any(|name| args.contains(name)))
     };
-    let ((_, own, _), (predictions, seen, shell)) = thread::scope(|scope| {
+    let ((_, own, _), (predictions, seen, no_control)) = thread::scope(|scope| {
         let control = scope.spawn(|| run(true));
         (run(false), control.join().unwrap())
     });
     // Unlike full Chromium, the Headless Shell has none of these services.
-    assert!(shell || predictions, "{seen:?}");
+    // Edge need not use this one.
+    assert!(no_control || predictions, "{seen:?}");
     assert!(own.is_empty(), "{own:?}");
 }
 
