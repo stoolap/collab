@@ -109,12 +109,13 @@ fn request(to: &mut TcpStream, port: u16, path: &str, query: &str) -> io::Result
 const FREE_PORTS: std::ops::RangeFrom<u16> = 32768..;
 
 /// A listener on a port that the system gives, one that Desktop opens too.
-/// Some systems give lower ones as well: after some tries any port will do.
+/// Some systems give lower ones as well, and Linux gives most from the lower
+/// half of its range. So after many tries any port will do.
 pub(super) fn free_listener() -> io::Result<TcpListener> {
     let mut others = Vec::new();
     loop {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-        if others.len() == 16 || FREE_PORTS.contains(&listener.local_addr()?.port()) {
+        if others.len() == 64 || FREE_PORTS.contains(&listener.local_addr()?.port()) {
             return Ok(listener);
         }
         // kept, so that the system gives another one

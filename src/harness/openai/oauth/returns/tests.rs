@@ -209,10 +209,16 @@ fn a_return_that_is_half_sent_when_the_tab_closes_does_not_reach_the_host() {
 }
 
 #[test]
+fn a_free_port_is_one_that_desktop_opens_also_where_the_system_gives_lower_ones() {
+    for _ in 0..3000 {
+        assert!(FREE_PORTS.contains(&free_port()));
+    }
+}
+
+#[test]
 fn a_port_in_use_an_older_host_and_no_host_leave_the_paste() {
     let host = Host::start("200 OK");
     let used = free_listener().unwrap();
-    assert!(FREE_PORTS.contains(&used.local_addr().unwrap().port()), "also where the system gives lower ports");
     let desktop = DesktopReturn::default();
     assert!(!desktop.listen(&link(used.local_addr().unwrap().port(), "s"), host.port, || true));
     assert!(host.requests().is_empty(), "the host is asked only once the port is open");
