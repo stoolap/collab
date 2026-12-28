@@ -13,7 +13,12 @@ fn link_dir(to: &Path, at: &Path) {
     #[cfg(unix)]
     symlink(to, at).unwrap();
     #[cfg(windows)]
-    assert!(std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(at).arg(to).output().unwrap().status.success());
+    {
+        // `mklink` reads `/name` in a path as a switch.
+        let native = |path: &Path| path.components().collect::<std::path::PathBuf>();
+        let made = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(native(at)).arg(native(to)).output().unwrap();
+        assert!(made.status.success(), "{made:?}");
+    }
 }
 
 fn start(worktree: &Path, scratch: &Path) -> Proxy {
