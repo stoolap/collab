@@ -12,7 +12,7 @@ use serde_json::json;
 
 use super::cdp::{Error, Wait};
 use super::page::{Page, Step};
-use super::pool::Pool;
+use super::pool::{Pool, START_LIMIT};
 use super::process::{CHECK_IN, Executable, FLAGS, MODELS, OWN_REQUESTS, PICKERS, WEBRTC};
 use super::proxy::Proxy;
 use super::{Call, Output};
@@ -100,8 +100,10 @@ pub(super) fn html(socket: &mut TcpStream, body: &str) {
     let _ = write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
 }
 
-fn wait() -> Wait<'static> {
-    Wait { until: Instant::now() + Duration::from_secs(8), stopped: &|| false }
+/// As long as a member's browser gets to start. A busy CI machine can need more
+/// than 8 seconds. A test that a step does not wait sets its own short limit.
+pub(super) fn wait() -> Wait<'static> {
+    Wait { until: Instant::now() + START_LIMIT, stopped: &|| false }
 }
 
 fn eventually(mut got: impl FnMut() -> bool) -> bool {

@@ -4,10 +4,7 @@ use std::time::{Duration, Instant};
 
 use super::*;
 use crate::browser::Origin;
-
-fn wait() -> Wait<'static> {
-    Wait { until: Instant::now() + Duration::from_secs(8), stopped: &|| false }
-}
+use crate::browser::tests::wait;
 
 #[test]
 fn browser_site_start_proves_the_sandbox_or_refuses() {

@@ -34,7 +34,7 @@ const IDLE: Duration = Duration::from_secs(10 * 60);
 const STEP_LIMIT: Duration = Duration::from_secs(15);
 /// The first start after a boot reads the browser's files from the disk. On a
 /// slow disk that can take longer than a step may.
-const START_LIMIT: Duration = Duration::from_secs(30);
+pub(super) const START_LIMIT: Duration = Duration::from_secs(30);
 const TOTAL_LIMIT: Duration = Duration::from_secs(60);
 const REVOKED: &str = "A saved site approval was revoked. Open the site again.";
 

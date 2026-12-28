@@ -557,7 +557,6 @@ fn browser_site_refuses_a_launcher_that_adds_no_sandbox() {
     let Some(exe) = Executable::installed() else { return };
     let root = tempfile::tempdir().unwrap();
     let exe = launcher(exe, root.path(), "", "--no-sandbox");
-    let wait = Wait { until: Instant::now() + Duration::from_secs(8), stopped: &|| false };
-    let result = exe.start_site(([127, 0, 0, 1], 1).into(), wait, false);
+    let result = exe.start_site(([127, 0, 0, 1], 1).into(), super::tests::wait(), false);
     assert_eq!(result.err().as_deref(), Some(site_args::ADDED_NO_SANDBOX));
 }
