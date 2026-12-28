@@ -267,7 +267,8 @@ impl Page {
         })()
         .map_err(|e| format!("Cannot observe Chromium's WebRTC traffic: {e}"))?;
         let stun = socket.local_addr().map_err(|e| e.to_string())?;
-        let attempted = || socket.peek_from(&mut [0]).is_ok();
+        // Windows reports a packet that is longer than the buffer as an error.
+        let attempted = || !matches!(socket.peek_from(&mut [0]), Err(e) if e.kind() == io::ErrorKind::WouldBlock);
         let stopped = || (wait.stopped)() || attempted();
         let js = format!(
             "(async () => {{
