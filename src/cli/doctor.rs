@@ -952,30 +952,28 @@ mod tests {
     fn local_claude_probe_reaps_on_timeout_and_cancel() {
         let dir = tempfile::tempdir().unwrap();
         let pid_file = dir.path().join("pid");
-        // the pid file appears whole or not at all
-        let exe = fake_claude(dir.path(), "printf '%s' \"$$\" > \"${0%/*}/pid.new\"; mv \"${0%/*}/pid.new\" \"${0%/*}/pid\"; exec /bin/sleep 30");
+        // the shell writes its pid itself: an `mv` that is killed as it ends
+        // is in the group until the system reaps it, after the probe's return
+        let exe = fake_claude(dir.path(), "printf '%s\\n' \"$$\" > \"${0%/*}/pid\"; exec /bin/sleep 30");
+        let pid = || std::fs::read_to_string(&pid_file).ok()?.strip_suffix('\n')?.parse::<u32>().ok();
         let stop = AtomicBool::new(true);
         assert_eq!(probe(&exe, false, Duration::from_secs(2), &stop), ClaudeStatus::Unknown);
         assert!(!pid_file.exists());
         stop.store(false, Ordering::Relaxed);
-        let assert_gone = || {
-            let pid = std::fs::read_to_string(&pid_file).unwrap().parse().unwrap();
-            assert!(!crate::platform::proc::group_left(pid));
-        };
         let start = Instant::now();
         assert_eq!(probe(&exe, false, Duration::from_millis(500), &stop), ClaudeStatus::Unknown);
         assert!(start.elapsed() < Duration::from_secs(2));
         // under load the timeout may kill the script before it writes its
         // pid: then no process of it was left to reap
-        if pid_file.exists() {
-            assert_gone();
-            std::fs::remove_file(&pid_file).unwrap();
+        if let Some(pid) = pid() {
+            assert!(!crate::platform::proc::group_left(pid));
         }
+        let _ = std::fs::remove_file(&pid_file);
         std::thread::scope(|scope| {
             // only the stop ends it; a loaded machine may start the script late
             let run = scope.spawn(|| probe(&exe, false, Duration::from_secs(30), &stop));
             let start = Instant::now();
-            while !std::fs::read_to_string(&pid_file).is_ok_and(|s| !s.is_empty()) {
+            while pid().is_none() {
                 assert!(start.elapsed() < Duration::from_secs(10));
                 std::thread::sleep(Duration::from_millis(5));
             }
@@ -983,7 +981,7 @@ mod tests {
             stop.store(true, Ordering::Relaxed);
             assert_eq!(run.join().unwrap(), ClaudeStatus::Unknown);
             assert!(start.elapsed() < Duration::from_secs(1));
-            assert_gone();
+            assert!(!crate::platform::proc::group_left(pid().unwrap()));
         });
     }
 
