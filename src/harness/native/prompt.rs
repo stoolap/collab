@@ -146,6 +146,13 @@ impl Tools for Collab {
         Output { text, is_error }
     }
 
+    fn browser(&self, call: &Call, stop: &AtomicBool) -> (Output, Option<super::run::Images>) {
+        match &self.0 {
+            Some(local) => super::run::browser_result(local.browser(call.args.clone(), call.session, call.id, stop)),
+            None => (super::run::error("Browser refused: collab's browser is not here. No step ran.".into()), None),
+        }
+    }
+
     fn compare_shots(
         &self,
         args: &Value,
@@ -251,8 +258,14 @@ pub(crate) fn added_tools(before: &serde_json::value::RawValue, after: &serde_js
                         names.push(format!("{name}.{key}"));
                     }
                 }
-                if name == "browser" && tool["parameters"]["properties"]["steps"]["items"]["properties"]["target"].is_object() {
-                    names.push("browser.target".to_owned());
+                if name == "browser" {
+                    let steps = &tool["parameters"]["properties"]["steps"]["items"]["properties"];
+                    if steps["target"].is_object() {
+                        names.push("browser.target".to_owned());
+                    }
+                    if steps["full"].is_object() {
+                        names.push("browser.shot".to_owned());
+                    }
                 }
             }
         }

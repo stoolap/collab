@@ -806,7 +806,17 @@ fn give_outputs(store: &Session, session: &str, items: &mut Vec<Box<RawValue>>, 
             None if super::turn::unkept(&name, read_before(&name, &items[i])) => format!("{name} not run: collab stopped first. Call it again."),
             _ => super::turn::unknown(&name),
         };
-        items.push(item(&serde_json::json!({"type": "function_call_output", "call_id": id, "output": text})));
+        let output = if name == "browser" {
+            use crate::harness::native::run::{Images, browser_result};
+            let (result, image) = browser_result(crate::browser::Output::from_record(text, false));
+            match image {
+                Some(Images::One(url)) => super::turn::one_image(url, Some(&result.text)),
+                _ => result.text.into(),
+            }
+        } else {
+            text.into()
+        };
+        items.push(item(&serde_json::json!({"type": "function_call_output", "call_id": id, "output": output})));
     }
     Ok(())
 }

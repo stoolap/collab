@@ -104,6 +104,39 @@ fn a_refused_comparison_keeps_its_summary_and_paths_in_the_next_request() {
 }
 
 #[test]
+fn a_refused_browser_image_keeps_step_text_without_repeating_the_call() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = db();
+    let call = item(&serde_json::json!({"type":"function_call", "call_id":"browser-shot", "name":"browser", "arguments":"{\"steps\":[{\"op\":\"shot\"}]}"}));
+    let mut items = vec![call];
+    store.items_add("s1", &items).unwrap();
+    store.call_started("s1", "browser-shot", "browser").unwrap();
+    let summary = "1. click: ~ [2] button \"Opened\"\n2. shot: 1280 × 800.";
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j4TcAAAAASUVORK5CYII=";
+    let result = crate::browser::Output { text: summary.into(), is_error: false, image: Some(crate::browser::Image::Png(png.into())) };
+    store.call_done("s1", "browser-shot", &result.record(), false).unwrap();
+    crate::harness::openai::member::answer_open(&store, "s1", &mut items).unwrap();
+    crate::harness::openai::member::answer_open(&store, "s1", &mut items).unwrap();
+    assert_eq!(items.len(), 2);
+    let saved = texts(&items);
+    let (url, got) = server_on(vec![Some(refusal(r#"{"error":{"code":"image_parse_error"}}"#)), Some(answer("ok"))], true);
+    let mut login = super::super::super::api_key::ApiKey::parse("sk-test".into()).unwrap();
+    let r = turn_with_login("s1", items, false, &url, dir.path(), &store, "auto", &AtomicBool::new(false), &Live::default(), &mut login, |_| {});
+    assert_eq!(end(&r.events), (false, ""));
+    assert!(!r.events.iter().any(|event| matches!(event, AgentEvent::ToolUse { .. })));
+    let got = got.lock().unwrap();
+    let first = got[0]["input"].as_array().unwrap().iter().find(|i| i["type"] == "function_call_output" && i["call_id"] == "browser-shot").unwrap();
+    assert_eq!(
+        first["output"],
+        serde_json::json!([
+            {"type":"input_text", "text":summary}, {"type":"input_image", "image_url":format!("data:image/png;base64,{png}"), "detail":"high"}
+        ])
+    );
+    assert_eq!(output(&got[1], "browser-shot"), format!("Images withheld.\n{summary}"));
+    assert_eq!(kept(&store)[..saved.len()], saved);
+}
+
+#[test]
 fn an_unlocated_refusal_withholds_only_unaccepted_images() {
     let dir = tempfile::tempdir().unwrap();
     let store = db();

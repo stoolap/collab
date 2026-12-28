@@ -249,6 +249,7 @@ fn steps(page: &mut Page, steps: Vec<Value>, until: Instant, stopped: &dyn Fn() 
     }
     page.take_guard_notices();
     let mut notices = Text::default();
+    let mut image = None;
     let mut failed = false;
     let mut broken = false;
     let mut wait_for_guards = false;
@@ -275,14 +276,19 @@ fn steps(page: &mut Page, steps: Vec<Value>, until: Instant, stopped: &dyn Fn() 
         }
         wait_for_guards |= name == "eval";
         match page.step(step, wait) {
-            Ok(result) => {
-                let _ = writeln!(text, "{}. {name}: {result}", i + 1);
+            Ok((result, captured)) => {
+                if captured.is_some() {
+                    image = captured;
+                    text.shot = Some((text.text.len(), format!("{}. {name}: {result}", i + 1)));
+                } else {
+                    let _ = writeln!(text, "{}. {name}: {result}", i + 1);
+                }
             }
             Err(error) => {
                 let _ = write!(notices, "{}. {name}: ", i + 1);
                 if let Error::Transport { sent, .. } = error {
                     broken = true;
-                    if sent && !matches!(name, "console" | "read") {
+                    if sent && !matches!(name, "console" | "read" | "shot") {
                         let _ = writeln!(notices, "The step may have taken effect. Collab did not repeat it.");
                     }
                 }
@@ -306,13 +312,14 @@ fn steps(page: &mut Page, steps: Vec<Value>, until: Instant, stopped: &dyn Fn() 
     for (path, why) in page.proxy.take_file_refusals() {
         let _ = writeln!(notices, "File rule: {}: {why}", path.display());
     }
-    (Output { text: text.finish(notices), is_error: failed }, broken)
+    (Output { text: text.finish(notices), is_error: failed, image }, broken)
 }
 
 #[derive(Default)]
 struct Text {
     text: String,
     cut: bool,
+    shot: Option<(usize, String)>,
 }
 
 impl fmt::Write for Text {
@@ -330,15 +337,28 @@ impl Text {
     fn finish(mut self, mut notices: Self) -> String {
         self.text.truncate(self.text.trim_end().len());
         notices.text.truncate(notices.text.trim_end().len());
-        let separator = usize::from(!self.text.is_empty() && !notices.text.is_empty());
-        let cut = self.cut || notices.cut || self.text.len() + separator + notices.text.len() > TEXT_LIMIT;
+        let separator = usize::from((!self.text.is_empty() || self.shot.is_some()) && !notices.text.is_empty());
+        let shot_len = self.shot.as_ref().map_or(0, |(_, line)| line.len() + usize::from(!self.text.is_empty()));
+        let cut = self.cut || notices.cut || self.text.len() + shot_len + separator + notices.text.len() > TEXT_LIMIT;
         if cut {
-            // Keep notices even when an earlier step fills the result.
-            let limit = TEXT_LIMIT - CUT.len();
-            notices.text.truncate(notices.text.floor_char_boundary(limit));
+            // Keep the image description and notices even when an earlier step fills the result.
+            let limit = TEXT_LIMIT - CUT.len() - shot_len;
+            let notice_limit = if self.shot.is_some() { limit - separator } else { limit };
+            notices.text.truncate(notices.text.floor_char_boundary(notice_limit));
             let left = limit.saturating_sub(notices.text.len() + separator);
             self.text.truncate(self.text.floor_char_boundary(left));
             self.text.truncate(self.text.trim_end().len());
+        }
+        if let Some((offset, line)) = self.shot {
+            if offset < self.text.len() {
+                self.text.insert(offset, '\n');
+                self.text.insert_str(offset, &line);
+            } else {
+                if !self.text.is_empty() {
+                    self.text.push('\n');
+                }
+                self.text.push_str(&line);
+            }
         }
         if !self.text.is_empty() && !notices.text.is_empty() {
             self.text.push('\n');
@@ -494,5 +514,21 @@ mod tests {
         let result = text.finish(notices);
         assert!((TEXT_LIMIT - 4..=TEXT_LIMIT).contains(&result.len()) && result.ends_with(CUT));
         assert!(result.contains("Blocked: 🙂") && !result.contains("Successful step"));
+    }
+
+    #[test]
+    fn browser_text_keeps_shot_order_and_reserves_room_when_notices_fill_the_result() {
+        let before = "1. read: Before\n";
+        let shot = || Some((before.len(), "2. shot: Viewport".into()));
+        let text = Text { text: format!("{before}3. read: After\n"), shot: shot(), cut: false };
+        assert_eq!(text.finish(Text::default()), "1. read: Before\n2. shot: Viewport\n3. read: After");
+
+        let text = Text { text: before.into(), shot: shot(), cut: false };
+        let mut notices = Text::default();
+        let _ = writeln!(notices, "3. click: The step may have taken effect. Collab did not repeat it.");
+        let _ = writeln!(notices, "Blocked: {}", "🙂".repeat(3500));
+        let result = text.finish(notices);
+        assert!(result.contains("2. shot: Viewport\n3. click: The step may have taken effect."));
+        assert!((TEXT_LIMIT - 5..=TEXT_LIMIT).contains(&result.len()) && result.ends_with(CUT));
     }
 }

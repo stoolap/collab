@@ -629,6 +629,11 @@ pub struct Local {
 }
 
 impl Local {
+    pub(crate) fn browser(&self, input: serde_json::Value, session: &str, id: &str, stop: &AtomicBool) -> crate::browser::Output {
+        let Some(_work) = self.conn.hub.admit() else { return crate::browser::Output::error("Collab is closing.") };
+        self.conn.browser(input, id, stop, Some(session), None)
+    }
+
     pub(crate) fn compare_shots(
         &self,
         args: &serde_json::Value,
@@ -703,7 +708,7 @@ impl Local {
                 Ok(input) => input,
                 Err(e) => return (format!("Invalid browser input: {e}"), true),
             };
-            let result = self.conn.browser(input, &format!("browser:{id}"), stop);
+            let result = self.conn.browser(input, &format!("browser:{id}"), stop, None, Some("this call path cannot return images"));
             return (result.text, result.is_error);
         }
         let b = &mut self.b;

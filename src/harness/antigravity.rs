@@ -112,7 +112,8 @@ const TOOL_SETS: [(&str, Query); 5] = [
 /// The tool set of the conversation whose stored prompt is `kept`: none if
 /// it began before the first. A new conversation takes the newest.
 fn tool_set(kept: Option<&str>) -> Option<(&'static str, Query)> {
-    let newest = Query::newest();
+    // No verified path from an ACP MCP image block to its model.
+    let newest = Query::newest().min(Query::Interact);
     TOOL_SETS.into_iter().find(|(suffix, set)| kept.map_or(*set == newest, |kept| kept.ends_with(suffix)))
 }
 

@@ -56,6 +56,10 @@ pub struct Output {
 pub trait Tools: Send {
     fn call(&mut self, call: &Call, stop: &AtomicBool) -> Output;
 
+    fn browser(&self, _call: &Call, _stop: &AtomicBool) -> (Output, Option<run::Images>) {
+        (run::error("Browser refused: this session has no browser. No step ran.".into()), None)
+    }
+
     fn compare_shots(
         &self,
         _args: &Value,

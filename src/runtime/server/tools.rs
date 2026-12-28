@@ -196,8 +196,13 @@ impl Conn {
         let flag = work.stop.clone();
         self.forwarding().push((key.clone(), flag.clone()));
         let worker = crate::platform::log::spawn(thread::Builder::new().name("browser".into()), move || {
+            let no_images = if conn.acp {
+                Some("this Antigravity session has no verified image path")
+            } else {
+                (conn.query < mcp::Query::Visual).then_some("this browser tool version has no shot step; renew the session")
+            };
             let result = match conn.hub.admit() {
-                Some(_admitted) => conn.browser(input, &call_id, &work.stop),
+                Some(_admitted) => conn.browser(input, &call_id, &work.stop, None, no_images),
                 None => crate::browser::Output::error("Collab is closing."),
             };
             {
@@ -207,7 +212,12 @@ impl Conn {
             }
             drop(work);
             let mut out = Vec::new();
-            mcp::tool_text(&mut out, &key, &result.text, result.is_error);
+            if let Some(image) = &result.image {
+                let (mime, data) = image.mime_and_data();
+                mcp::tool_images(&mut out, &key, &result.text, &[mcp::ToolImage::Base64(mime, data)], result.is_error);
+            } else {
+                mcp::tool_text(&mut out, &key, &result.text, result.is_error);
+            }
             conn.write(&out);
         });
         match worker {
@@ -219,26 +229,47 @@ impl Conn {
         }
     }
 
-    pub(super) fn browser(&self, input: serde_json::Value, id: &str, stop: &AtomicBool) -> crate::browser::Output {
+    pub(super) fn browser(
+        &self,
+        input: serde_json::Value,
+        id: &str,
+        stop: &AtomicBool,
+        native_session: Option<&str>,
+        no_images: Option<&str>,
+    ) -> crate::browser::Output {
         use crate::browser::{Call, Output};
         use crate::platform::{paths, scratch};
         let stopped = || stop.load(Ordering::Acquire) || self.hub.is_stopping();
         if stopped() {
             return Output::error("The person stopped the browser call. No step ran.");
         }
+        match crate::browser::shot_count(&input) {
+            0 => {}
+            1 => {
+                if let Some(why) = no_images {
+                    return Output::error(format!("Shot refused: {why}. No step ran."));
+                }
+            }
+            _ => return Output::error("Give at most one shot per browser call. No step ran."),
+        }
         if (paths::planning_file(&self.data, &self.name).is_file() || (self.acp && self.hub.fixed_acp_plan()))
             && let Some(why) = crate::rules::browser_plan_refusal(&input)
         {
             return Output::error(why);
         }
-        let journal = crate::store::mcp_calls(&self.name);
-        match self.session.call_of(&journal, id) {
-            Ok(Some(crate::store::Call::Done { text, is_error })) => return Output { text, is_error },
+        let member_journal = crate::store::mcp_calls(&self.name);
+        let journal = native_session.unwrap_or(&member_journal);
+        match self.session.call_of(journal, id) {
+            Ok(Some(crate::store::Call::Done { text, is_error })) => return Output::from_record(text, is_error),
             Ok(Some(crate::store::Call::Started(_))) => return Output::error("The browser call may have taken effect. Collab did not repeat it."),
             Err(e) => return Output::error(format!("Collab cannot read the browser call: {e}")),
             Ok(None) => {}
         }
-        let earlier = match self.session.browser_called(&journal) {
+        let earlier = match self
+            .session
+            .browser_called(journal)
+            .and_then(|earlier| if !earlier && native_session.is_some() { self.session.browser_called(&member_journal) } else { Ok(earlier) })
+        {
             Ok(earlier) => earlier,
             Err(e) => return Output::error(format!("Collab cannot read the browser history: {e}")),
         };
@@ -251,7 +282,7 @@ impl Conn {
         if stopped() {
             return Output::error("The person stopped the browser call. No step ran.");
         }
-        if let Err(e) = self.session.call_started(&journal, id, "browser") {
+        if let Err(e) = self.session.call_started(journal, id, "browser") {
             return Output::error(format!("Collab cannot keep the browser call: {e}. No step ran."));
         }
         let (data, name, cwd, codex) = (self.data.clone(), self.name.clone(), tree.clone(), self.codex);
@@ -264,7 +295,7 @@ impl Conn {
             }
         });
         let result = self.hub.personal_mcp.browser.run(Call { member: &self.name, tree: &tree, scratch: &scratch, input, earlier, stop: &stopped, check_file });
-        if let Err(e) = self.session.call_done(&journal, id, &result.text, result.is_error) {
+        if let Err(e) = self.session.call_done(journal, id, &result.record(), result.is_error) {
             return Output::error(format!("Collab cannot keep the browser result: {e}. A step may have taken effect. Collab did not repeat it."));
         }
         result
@@ -311,8 +342,8 @@ impl Conn {
                 text.insert_str(0, RESTART_WAITS);
             }
             let mut out = Vec::new();
-            if let Some(images) = previews {
-                mcp::tool_images(&mut out, &key, &text, &images);
+            if let Some([before, after]) = previews.as_ref() {
+                mcp::tool_images(&mut out, &key, &text, &[mcp::ToolImage::Png(before), mcp::ToolImage::Png(after)], !ok);
             } else {
                 mcp::tool_text(&mut out, &key, &text, !ok);
             }

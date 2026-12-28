@@ -71,7 +71,12 @@ pub fn tool_text(out: &mut Vec<u8>, id: &str, text: &str, is_error: bool) {
     out.push(b'\n');
 }
 
-pub(crate) fn tool_images(out: &mut Vec<u8>, id: &str, text: &str, images: &[Vec<u8>; 2]) {
+pub(crate) enum ToolImage<'a> {
+    Png(&'a [u8]),
+    Base64(&'static str, &'a str),
+}
+
+pub(crate) fn tool_images(out: &mut Vec<u8>, id: &str, text: &str, images: &[ToolImage<'_>], is_error: bool) {
     out.extend_from_slice(br#"{"jsonrpc":"2.0","id":"#);
     out.extend_from_slice(id.as_bytes());
     out.extend_from_slice(br#", "result":{"content":[{"type":"text","text":"#);
@@ -79,13 +84,24 @@ pub(crate) fn tool_images(out: &mut Vec<u8>, id: &str, text: &str, images: &[Vec
     out.push(b'}');
     let mut data = String::new();
     for image in images {
-        data.clear();
-        crate::text::base64(image, &mut data);
-        out.extend_from_slice(br#",{"type":"image","mimeType":"image/png","data":"#);
-        string(out, &data);
+        let encoded: &str = match image {
+            ToolImage::Png(bytes) => {
+                data.clear();
+                crate::text::base64(bytes, &mut data);
+                out.extend_from_slice(br#",{"type":"image","mimeType":"image/png","data":"#);
+                &data
+            }
+            ToolImage::Base64(mime, data) => {
+                out.extend_from_slice(br#",{"type":"image","mimeType":"#);
+                string(out, mime);
+                out.extend_from_slice(br#", "data":"#);
+                data
+            }
+        };
+        string(out, encoded);
         out.push(b'}');
     }
-    out.extend_from_slice(b"]}}\n");
+    out.extend_from_slice(if is_error { b"],\"isError\":true}}\n" } else { b"]}}\n" });
 }
 
 /// Writes `s` as a JSON string.
@@ -283,14 +299,14 @@ pub enum Query {
     Quick,
     Browser,
     Interact,
+    Visual,
 }
 
-/// The browser set that a new or renewed conversation gets, in each harness.
-/// `Interact` also offers the page's steps: read, click, type, key and hover.
-pub(crate) const NEW_BROWSER: Query = Query::Interact;
+/// The browser set for new or renewed conversations that can return images.
+pub(crate) const NEW_BROWSER: Query = Query::Visual;
 
 impl Query {
-    const NAMED: [(&str, Self); 9] = [
+    const NAMED: [(&str, Self); 10] = [
         ("ask", Self::BeforeAsks),
         ("asks", Self::Asks),
         ("refusals", Self::Refusals),
@@ -300,6 +316,7 @@ impl Query {
         ("quick", Self::Quick),
         ("browser", Self::Browser),
         ("interact", Self::Interact),
+        ("visual", Self::Visual),
     ];
 
     /// The set of `name`: `collab mcp`'s flag without its `--`, and the word
@@ -349,6 +366,16 @@ fn browser_spec_of(set: Query) -> serde_json::Value {
         fields["target"] = serde_json::json!({ "type": ["integer", "string"] });
         fields["text"] = serde_json::json!({ "type": "string" });
         fields["key"] = serde_json::json!({ "type": "string" });
+    }
+    if set >= Query::Visual {
+        if let Some(description) = spec["description"].as_str() {
+            spec["description"] = format!("{description} Shot returns an image. Use target to crop or full for a reduced view of the page.").into();
+        }
+        let fields = &mut spec["inputSchema"]["properties"]["steps"]["items"]["properties"];
+        if let Some(steps) = fields["op"]["enum"].as_array_mut() {
+            steps.push("shot".into());
+        }
+        fields["full"] = serde_json::json!({ "type": "boolean" });
     }
     spec
 }
@@ -640,6 +667,40 @@ pub(crate) mod tests {
             assert_eq!(steps.as_object_mut().unwrap().remove(field).unwrap()["type"], kind);
         }
         assert_eq!(new, old);
+    }
+
+    #[test]
+    fn the_visual_browser_set_only_adds_shot_and_full() {
+        let mcp = |set| serde_json::from_str::<serde_json::Value>(&tools(true, false, true, true, set)).unwrap();
+        let (mut earlier, mut visual) = (mcp(Query::Interact), mcp(Query::Visual));
+        let before = earlier["tools"].as_array_mut().unwrap().pop().unwrap();
+        let mut after = visual["tools"].as_array_mut().unwrap().pop().unwrap();
+        assert_eq!(earlier, visual);
+        let responses =
+            |spec: &serde_json::Value| serde_json::value::to_raw_value(&serde_json::json!([{"name":"browser", "parameters":spec["inputSchema"]}])).unwrap();
+        assert_eq!(crate::harness::native::prompt::added_tools(&responses(&before), &responses(&after)), ["browser.shot"]);
+        let steps = &mut after["inputSchema"]["properties"]["steps"]["items"]["properties"];
+        assert_eq!(steps["op"]["enum"].as_array_mut().unwrap().pop().unwrap(), "shot");
+        assert_eq!(steps.as_object_mut().unwrap().remove("full").unwrap()["type"], "boolean");
+        assert_eq!(
+            after["description"].as_str().unwrap().strip_prefix(before["description"].as_str().unwrap()),
+            Some(" Shot returns an image. Use target to crop or full for a reduced view of the page.")
+        );
+        after["description"] = before["description"].clone();
+        assert_eq!(after, before);
+    }
+
+    #[test]
+    fn browser_mcp_images_are_one_jpeg_and_keep_the_step_error() {
+        let mut out = Vec::new();
+        tool_images(&mut out, "7", "Captured; next step refused.", &[ToolImage::Base64("image/jpeg", "/9j/2Q==")], true);
+        let actual: serde_json::Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(
+            actual,
+            serde_json::json!({"jsonrpc":"2.0", "id":7, "result":{
+                "isError":true, "content":[{"type":"text", "text":"Captured; next step refused."}, {"type":"image", "mimeType":"image/jpeg", "data":"/9j/2Q=="}]
+            }})
+        );
     }
 
     #[test]

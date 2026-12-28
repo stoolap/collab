@@ -39,6 +39,14 @@ use crate::store::{self, Session};
 #[cfg(test)]
 mod permission_tests;
 
+pub(in crate::harness) fn browser_result(result: crate::browser::Output) -> (Output, Option<Images>) {
+    let image = result.image.map(|image| {
+        let (mime, data) = image.mime_and_data();
+        Images::One(format!("data:{mime};base64,{data}"))
+    });
+    (Output { text: result.text, is_error: result.is_error }, image)
+}
+
 /// The person's answer to an `Ask`: its request id (the call's), and why
 /// not if refused.
 pub struct Answered {
@@ -347,6 +355,7 @@ impl Runner<'_> {
         };
         emit(AgentEvent::ToolUse { id: p.id.clone(), name, input });
         let (out, image) = match &*p.name {
+            "browser" => self.browser(p, &args, mode),
             "compare_shots" => match self.tools.compare_shots(&args, self.dir, mode, self.provider, self.stop) {
                 Ok(result) => (Output { text: result.text, is_error: false }, result.previews.filter(|_| self.no_images.is_none()).map(Images::Pair)),
                 Err(why) => (error(format!("compare_shots refused: {why}")), None),
@@ -392,6 +401,18 @@ impl Runner<'_> {
         (out, image)
     }
 
+    fn browser(&self, p: &Pending, args: &Value, mode: &str) -> (Output, Option<Images>) {
+        if let Some(why) = self.no_images.filter(|_| crate::browser::shot_count(args) != 0) {
+            return (error(format!("Shot refused: {why}. No step ran.")), None);
+        }
+        if self.live.mode(mode) == "plan"
+            && let Some(why) = crate::rules::browser_plan_refusal(args)
+        {
+            return (error(why.into()), None);
+        }
+        self.tools.browser(&Call { session: self.session, id: &p.id, name: &p.name, args }, self.stop)
+    }
+
     /// `pinned`: an MCP call's pin, or why it has none; none for any other.
     fn call(&mut self, p: &Pending, args: &Value, mode: &str, pinned: Option<Result<Pinned, String>>, emit: &mut dyn FnMut(AgentEvent)) -> Output {
         let patch_call = p.name == "apply_patch";
@@ -416,12 +437,6 @@ impl Runner<'_> {
         }
         if let Some(pinned) = pinned {
             return self.mcp(p, args, mode, pinned, emit);
-        }
-        if p.name == "browser"
-            && self.live.mode(mode) == "plan"
-            && let Some(why) = crate::rules::browser_plan_refusal(args)
-        {
-            return error(why.into());
         }
         if p.name == "job_status" {
             let id = args["id"].as_str().unwrap_or_default();

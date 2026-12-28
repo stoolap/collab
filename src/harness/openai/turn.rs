@@ -437,6 +437,14 @@ pub(super) fn item(v: &Value) -> Box<RawValue> {
     RawValue::from_string(v.to_string()).expect("a Value is JSON")
 }
 
+pub(super) fn one_image(url: String, text: Option<&str>) -> Value {
+    let image = serde_json::json!({"type": "input_image", "image_url": url, "detail": "high"});
+    Value::Array(match text {
+        Some(text) => vec![serde_json::json!({"type":"input_text", "text":text}), image],
+        None => vec![image],
+    })
+}
+
 /// A message item's role and parts, read when its text is needed.
 #[derive(Deserialize)]
 struct Message<'a> {
@@ -901,6 +909,7 @@ impl Member<'_> {
             // one at a time, including calls that wait for approval.
             let mut failed_call = None;
             for p in pending.drain(..) {
+                let browser = p.name == "browser";
                 let (out, image) = if failed.is_some() || self.stop.load(Ordering::Relaxed) {
                     (error(format!("{} not run: the turn stopped before the call.", p.name)), None)
                 } else if self.live.steered() {
@@ -919,7 +928,7 @@ impl Member<'_> {
                 };
                 // an image goes as codex's view_image gives it: the output's content
                 let output = match image {
-                    Some(Images::One(url)) => serde_json::json!([{"type": "input_image", "image_url": url, "detail": "high"}]),
+                    Some(Images::One(url)) => one_image(url, browser.then_some(out.text.as_str())),
                     Some(Images::Pair(images)) => {
                         let [before, after] = images.map(|bytes| {
                             let mut url = "data:image/png;base64,".to_owned();

@@ -2143,6 +2143,97 @@ fn native_compare_shots_sends_the_summary_and_two_images_in_one_output() {
     assert_ne!(parts[1]["image_url"], parts[2]["image_url"]);
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn native_browser_shot_sends_steps_and_one_image_or_refuses_before_open() {
+    use super::super::turn::tests::{answer, calls, server_on};
+    use crate::platform::paths::Paths;
+    use crate::runtime::{hub::Hub, server::Local};
+    use serde_json::json;
+    if !crate::browser::available() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::new(dir.path().to_owned(), dir.path().join("sock"));
+    paths.make_data().unwrap();
+    std::fs::write(
+        dir.path().join("fixture.html"),
+        r#"<!doctype html><button onclick="document.querySelector('p').textContent='Approved'">Approve</button><p id="status">Waiting</p>"#,
+    )
+    .unwrap();
+    let db = stoolap::Database::open(&paths.dsn).unwrap();
+    crate::store::init_schema(&db).unwrap();
+    let hub = Arc::new(Hub::new(Session::new(db.clone()).unwrap()).unwrap());
+    let store = Session::new(db.clone()).unwrap();
+    let (_, specs, _) = prompt(&store, "s1", &[], || (BASE.into(), tools_with(true, false, &[browser_spec()], false, false, false, false))).unwrap();
+    let (args, change) = if let Some(replay) = std::env::var_os("COLLAB_BROWSER_WEB_FIXTURE") {
+        let worktrees = paths.data.join("worktrees");
+        std::fs::create_dir_all(&worktrees).unwrap();
+        std::os::unix::fs::symlink(std::fs::canonicalize(replay).unwrap(), worktrees.join("ann")).unwrap();
+        (
+            json!({"steps":[
+                {"op":"open","file":"site-replay.html"}, {"op":"click","target":"button[data-id$='.plan.actions.approve']"}, {"op":"read"}, {"op":"shot"}
+            ]}),
+            "Approved plan #2.",
+        )
+    } else {
+        (
+            json!({"steps":[{"op":"open","file":"fixture.html"}, {"op":"click","target":"button"}, {"op":"read","target":"#status"}, {"op":"shot"}]}),
+            "Section text:\nApproved",
+        )
+    };
+    let (url, got) = server_on(
+        vec![Some(calls("no", "browser", args.clone())), Some(answer("cannot see")), Some(calls("yes", "browser", args)), Some(answer("done"))],
+        true,
+    );
+    let (tx, _events) = mpsc::channel();
+    let (mut own, mut items) = own_of(&url, Some("openai/gpt-test"), db, Box::new(auth::Token("sk-test".into())), "s1", dir.path(), &tx);
+    own.collab = Collab(Some(Local::join(hub.clone(), &paths, "ann").unwrap()));
+    let (_, answers) = mpsc::channel();
+    let stop = AtomicBool::new(false);
+    let settings = Settings { model: "gpt-test", effort: None, mode: "default", window: None, speed: None };
+    let mut events = Vec::new();
+    own.no_images = Some("the test endpoint takes no images".into());
+    assert!(turn(&mut own, (Some("try without images"), None, None), &[], &settings, &mut items, &answers, &stop, &mut |e| events.push(e)));
+    assert!(hub.personal_mcp.browser.process("ann").is_none());
+    assert!(store.call_of("s1", "no").unwrap().is_none());
+    own.no_images = None;
+    assert!(turn(&mut own, (Some("try with images"), None, None), &[], &settings, &mut items, &answers, &stop, &mut |e| events.push(e)));
+    let got = got.lock().unwrap();
+    let result = |at: usize, id: &str| {
+        &got[at]["input"].as_array().unwrap().iter().find(|i| i["type"] == "function_call_output" && i["call_id"] == id).unwrap()["output"]
+    };
+    assert_eq!(result(1, "no"), "Shot refused: the test endpoint takes no images. No step ran.");
+    assert_eq!(got[3]["tools"], serde_json::from_str::<Value>(specs.get()).unwrap());
+    let parts = result(3, "yes").as_array().unwrap();
+    assert_eq!(parts.len(), 2);
+    let text = parts[0]["text"].as_str().unwrap();
+    assert_eq!(parts[0]["type"], "input_text");
+    assert!(text.contains("2. click:") && text.contains("3. read:") && text.contains(change) && text.contains("4. shot:"), "{text}");
+    assert_eq!(parts[1]["type"], "input_image");
+    let jpeg = parts[1]["image_url"].as_str().unwrap().strip_prefix("data:image/jpeg;base64,").unwrap();
+    crate::browser::assert_jpeg_reply(jpeg, text, "Viewport");
+    let Some(store::Call::Done { text, is_error: false }) = store.call_of("s1", "yes").unwrap() else { panic!("missing kept shot") };
+    let kept = crate::browser::Output::from_record(text, false).image.unwrap();
+    assert!(kept.mime_and_data() == ("image/jpeg", jpeg), "Kept image differs");
+    let mut interrupted = vec![item(&json!({"type":"function_call", "name":"browser", "call_id":"yes", "arguments":"{}"}))];
+    give_outputs(&store, "s1", &mut interrupted, false).unwrap();
+    let recovered: Value = serde_json::from_str(interrupted[1].get()).unwrap();
+    assert!(&recovered["output"] == result(3, "yes"), "Recovered browser output differs");
+    assert!(
+        events
+            .iter()
+            .filter_map(|e| match e {
+                AgentEvent::ToolResult { text, .. } => Some(text),
+                _ => None,
+            })
+            .all(|text| !text.contains(jpeg))
+    );
+    let (pid, profile) = hub.personal_mcp.browser.process("ann").unwrap();
+    hub.personal_mcp.browser.end_member("ann");
+    assert!(!profile.exists() && !Path::new("/proc").join(pid.to_string()).exists());
+}
+
 #[test]
 fn native_question_runs_through_openai_in_plan_and_auto() {
     use super::super::turn::tests::{answer, calls, server_on};

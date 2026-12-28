@@ -1,6 +1,9 @@
 use super::*;
 use crate::runtime::hub::Pays;
 
+#[cfg(target_os = "linux")]
+mod browser_shots;
+
 #[test]
 fn a_database_lock_retry_stops_and_retention_keeps_its_diagnostic() {
     let temp = tempfile::tempdir().unwrap();
@@ -175,11 +178,13 @@ fn browser_dispatches_on_the_new_claude_and_acp_tool_lists_only() {
     for (member, mode, meta, offered, allowed) in [
         ("ann", "managed browser", &claude, true, true),
         ("amy", "managed interact", &claude, true, true),
+        ("ava", "managed visual", &claude, true, true),
         ("bob", "acp browser", &acp, true, true),
         ("bea", "acp interact", &acp, true, true),
         ("old", "managed quick", &claude, false, false),
         ("aside", "btw browser", &claude, true, false),
         ("apart", "btw interact", &claude, true, false),
+        ("alone", "btw visual", &claude, true, false),
     ] {
         let socket = ipc::connect(&paths.sock).unwrap();
         ipc::read_timeout(&socket, Some(Duration::from_secs(5))).unwrap();
@@ -198,9 +203,27 @@ fn browser_dispatches_on_the_new_claude_and_acp_tool_lists_only() {
         let tools = list["result"]["tools"].as_array().unwrap();
         let browser = tools.iter().find(|tool| tool["name"] == "browser");
         assert_eq!(browser.is_some(), offered, "{mode}");
-        let clicks = browser.is_some_and(|tool| tool["inputSchema"]["properties"]["steps"]["items"]["properties"]["target"].is_object());
-        assert_eq!(clicks, mode.ends_with(" interact"), "{mode}");
-        let response = request(2, "tools/call", json!({"name":"browser","arguments":{"steps":[{"op":"eval","js":"4 + 5"}]},"_meta":meta}));
+        let visual = mode.ends_with(" visual");
+        let properties = browser.map(|tool| &tool["inputSchema"]["properties"]["steps"]["items"]["properties"]);
+        assert_eq!(properties.is_some_and(|p| p["target"].is_object()), mode.ends_with(" interact") || visual, "{mode}");
+        assert_eq!(properties.is_some_and(|p| p["full"].is_object()), visual, "{mode}");
+        if allowed {
+            let mut steps = vec![json!({"op":"eval","js":"document.title = 'Must not run'"}), json!({"op":"shot"})];
+            let reason = if visual {
+                steps.push(json!({"op":"shot"}));
+                "Give at most one shot"
+            } else if mode.starts_with("acp ") {
+                "no verified image path"
+            } else {
+                "no shot step"
+            };
+            let response = request(2, "tools/call", json!({"name":"browser","arguments":{"steps":steps},"_meta":meta}));
+            assert_eq!(response["result"]["isError"], true, "{mode}: {response}");
+            let text = response["result"]["content"][0]["text"].as_str().unwrap();
+            assert!(text.contains(reason) && text.contains("No step ran."), "{mode}: {text}");
+            assert!(hub.personal_mcp.browser.process(member).is_none(), "{mode}");
+        }
+        let response = request(3, "tools/call", json!({"name":"browser","arguments":{"steps":[{"op":"eval","js":"4 + 5"}]},"_meta":meta}));
         let answered = response["result"]["content"][0]["text"].as_str().is_some_and(|text| text.lines().next() == Some("1. eval: 9"));
         assert_eq!(answered, allowed, "{mode}: {response}");
         assert_eq!(hub.personal_mcp.browser.process(member).is_some(), allowed, "{mode}: {response}");

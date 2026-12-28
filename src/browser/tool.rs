@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+use std::borrow::Cow;
 use std::path::Path;
 
 use serde_json::Value;
@@ -31,7 +32,32 @@ pub(crate) struct Call<'a> {
 pub(crate) struct Output {
     pub(crate) text: String,
     pub(crate) is_error: bool,
+    pub(crate) image: Option<Image>,
 }
+
+pub(crate) enum Image {
+    Jpeg(String),
+    Png(String),
+}
+
+impl Image {
+    fn parts(&self) -> (&str, &str) {
+        match self {
+            Self::Jpeg(data) => ("jpeg", data),
+            Self::Png(data) => ("png", data),
+        }
+    }
+
+    pub(crate) fn mime_and_data(&self) -> (&'static str, &str) {
+        let mime = match self {
+            Self::Jpeg(_) => "image/jpeg",
+            Self::Png(_) => "image/png",
+        };
+        (mime, self.parts().1)
+    }
+}
+
+const SHOT_RECORD: &str = "browser-shot:1\n";
 
 impl Output {
     pub(crate) fn error(text: impl Into<String>) -> Self {
@@ -40,8 +66,36 @@ impl Output {
             text.truncate(text.floor_char_boundary(TEXT_LIMIT - CUT.len()));
             text.push_str(CUT);
         }
-        Self { text, is_error: true }
+        Self { text, is_error: true, image: None }
     }
+
+    pub(crate) fn record(&self) -> Cow<'_, str> {
+        match &self.image {
+            Some(image) => {
+                let (format, data) = image.parts();
+                Cow::Owned(format!("{SHOT_RECORD}{format}\n{data}\n{}", self.text))
+            }
+            None => Cow::Borrowed(&self.text),
+        }
+    }
+
+    pub(crate) fn from_record(mut text: String, is_error: bool) -> Self {
+        let Some(shot) = text.strip_prefix(SHOT_RECORD) else { return Self { text, is_error, image: None } };
+        let error = || Self::error("Collab cannot read the saved browser image. Collab did not repeat the call.");
+        let Some((format, rest)) = shot.split_once('\n') else { return error() };
+        let Some((data, _)) = rest.split_once('\n') else { return error() };
+        let image = match format {
+            "jpeg" => Image::Jpeg(data.into()),
+            "png" => Image::Png(data.into()),
+            _ => return error(),
+        };
+        text = text.split_off(SHOT_RECORD.len() + format.len() + data.len() + 2);
+        Self { text, is_error, image: Some(image) }
+    }
+}
+
+pub(crate) fn shot_count(input: &Value) -> usize {
+    input["steps"].as_array().into_iter().flatten().filter(|step| step["op"] == "shot").count()
 }
 
 pub(super) const TEXT_LIMIT: usize = 12_000;

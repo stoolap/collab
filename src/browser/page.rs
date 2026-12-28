@@ -21,19 +21,19 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::CheckFile;
 use super::cdp::{Error, EventCommand, Wait};
 use super::process::{Executable, Process};
 use super::proxy::Proxy;
+use super::{CheckFile, Image};
 
 mod guards;
 mod interaction;
-// The visual tool's dispatcher is wired up separately.
-#[allow(dead_code)]
 mod screenshot;
 use guards::Guards;
 use interaction::Interaction;
 pub(super) use interaction::Target;
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use screenshot::assert_jpeg_reply;
 
 const PROBE: &str = "collab-browser-check.invalid";
 const SETTLE: Duration = Duration::from_secs(2);
@@ -51,6 +51,7 @@ pub(super) enum Step {
     Type { target: Target, text: String },
     Key { key: String },
     Hover { target: Target },
+    Shot { target: Option<Target>, full: Option<bool> },
 }
 
 #[derive(Deserialize)]
@@ -72,6 +73,7 @@ impl Step {
             Self::Type { .. } => "type",
             Self::Key { .. } => "key",
             Self::Hover { .. } => "hover",
+            Self::Shot { .. } => "shot",
         }
     }
 
@@ -82,6 +84,7 @@ impl Step {
                 | Self::Click { target: Target::Id(_) }
                 | Self::Type { target: Target::Id(_), .. }
                 | Self::Hover { target: Target::Id(_) }
+                | Self::Shot { target: Some(Target::Id(_)), .. }
         )
     }
 }
@@ -276,8 +279,8 @@ impl Page {
         Ok(clean == true)
     }
 
-    pub(super) fn step(&mut self, step: Step, wait: Wait<'_>) -> Result<String, Error> {
-        match step {
+    pub(super) fn step(&mut self, step: Step, wait: Wait<'_>) -> Result<(String, Option<Image>), Error> {
+        let text = match step {
             Step::Open { url, file } => {
                 let url = match (url, file) {
                     (Some(url), None) if url.starts_with("http://") || url.starts_with("https://") => url,
@@ -293,6 +296,10 @@ impl Page {
             Step::Type { target, text } => self.act(interaction::Action::Type(target, text), wait),
             Step::Key { key } => self.act(interaction::Action::Key(key), wait),
             Step::Hover { target } => self.act(interaction::Action::Hover(target), wait),
+            Step::Shot { target, full } => {
+                let capture = self.capture(target.as_ref(), full.unwrap_or(false), wait)?;
+                return Ok((capture.text, Some(capture.image)));
+            }
             Step::Console {} => {
                 // The runtime sends console events on this session. A round
                 // trip reads the events still in the pipe before we answer.
@@ -319,7 +326,8 @@ impl Page {
                 }
                 Ok(text)
             }
-        }
+        }?;
+        Ok((text, None))
     }
 
     fn metrics(&mut self, w: u32, h: u32, wait: Wait<'_>) -> Result<(), Error> {

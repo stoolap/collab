@@ -101,7 +101,7 @@ fn page(exe: &Executable, root: &Path) -> Page {
 }
 
 fn eval(page: &mut Page, js: &str) -> String {
-    page.step(Step::Eval { js: js.into() }, wait()).unwrap()
+    page.step(Step::Eval { js: js.into() }, wait()).unwrap().0
 }
 
 #[test]
@@ -127,7 +127,8 @@ fn browser_shot_keeps_scroll_and_reports_possible_resize() {
         eval(&mut page, "notices=[0,0]");
         page.interact("before", None, None, wait()).unwrap();
         let shot = page.capture(target, full, wait()).unwrap();
-        assert!(shot.jpeg.starts_with("/9j/"));
+        let (mime, data) = shot.image.mime_and_data();
+        assert_eq!(mime, "image/jpeg", "A compatible Chromium should not need a second capture");
         assert!(shot.text.starts_with(text), "{}", shot.text);
         assert_eq!(shot.text.contains("may send a resize event"), beyond, "{}", shot.text);
         if full {
@@ -146,8 +147,7 @@ fn browser_shot_keeps_scroll_and_reports_possible_resize() {
         if target.is_some() || full {
             let (x, y) = if full { ("Math.floor(35*image.height/2400)", "Math.floor(1810*image.height/2400)") } else { ("10", "10") };
             let sample = format!(
-                "(async () => {{ const image = await createImageBitmap(await (await fetch('data:image/jpeg;base64,{}')).blob()); const ctx = new OffscreenCanvas(image.width,image.height).getContext('2d'); ctx.drawImage(image,0,0); const [r,g,b] = ctx.getImageData({x},{y},1,1).data; return r > 240 && g < 15 && b < 15; }})()",
-                shot.jpeg
+                "(async () => {{ const image = await createImageBitmap(await (await fetch('data:{mime};base64,{data}')).blob()); const ctx = new OffscreenCanvas(image.width,image.height).getContext('2d'); ctx.drawImage(image,0,0); const [r,g,b] = ctx.getImageData({x},{y},1,1).data; return r > 240 && g < 15 && b < 15; }})()"
             );
             assert_eq!(eval(&mut page, &sample), "true", "The clip did not contain the red target: {}", shot.text);
         }
@@ -170,7 +170,7 @@ fn browser_shot_crops_large_bounds_and_rejects_bad_targets() {
     assert!(large.starts_with("Target 1280 × 952 px; cropped to 1280 × 952 of 1280 × 8000 CSS px."), "{large}");
     let full = page.capture(None, true, wait()).unwrap().text;
     assert!(full.starts_with("Full 640 × 1568 px at 0.500×; cropped to 1280 × 3136 of 1280 × 8000 CSS px"), "{full}");
-    let read = page.step(Step::Read { target: None }, wait()).unwrap();
+    let read = page.step(Step::Read { target: None }, wait()).unwrap().0;
     let old = read.lines().find(|line| line.contains("button \"Big\"")).unwrap().split_once(']').unwrap().0[1..].parse().unwrap();
     eval(&mut page, "document.querySelector('#big').remove()");
     let stale = page.capture(Some(&Target::Id(old)), false, wait()).err().unwrap().to_string();
@@ -197,7 +197,7 @@ fn browser_shot_checks_noise_and_stop() {
         matches!(page.capture(None, true, stopped), Err(super::cdp::Error::Transport { sent: false, why }) if why.kind() == std::io::ErrorKind::Interrupted)
     );
     match page.capture(None, true, wait()) {
-        Ok(shot) => assert!(shot.jpeg.len() < 2 * 1024 * 1024),
+        Ok(shot) => assert!(shot.image.mime_and_data().1.len() < 2 * 1024 * 1024),
         Err(super::cdp::Error::Rejected(why)) => assert!(why.contains("smaller target"), "{why}"),
         Err(other) => panic!("{other}"),
     }
@@ -222,7 +222,7 @@ fn browser_guard_dialogs_and_choosers_do_not_hold_steps() {
     let address = format!("http://{}/", http.at);
     page.step(Step::Open { url: Some(address.clone()), file: None }, wait()).unwrap();
     let quick = || Wait { until: Instant::now() + Duration::from_secs(2), ..wait() };
-    assert_eq!(page.step(Step::Eval { js: "[alert('One'), confirm('Two'), prompt('Three')]".into() }, quick()).unwrap(), "[null,false,null]");
+    assert_eq!(page.step(Step::Eval { js: "[alert('One'), confirm('Two'), prompt('Three')]".into() }, quick()).unwrap().0, "[null,false,null]");
     assert_eq!(page.take_guard_notices(), ["Dialog alert dismissed: One", "Dialog confirm dismissed: Two", "Dialog prompt dismissed: Three"]);
 
     let reply = page.call("Runtime.evaluate", json!({
@@ -251,7 +251,7 @@ fn browser_guard_dialogs_and_choosers_do_not_hold_steps() {
         page.call("Input.dispatchMouseEvent", json!({"type":kind, "x":400, "y":400, "button":"left", "clickCount":1}), quick()).unwrap();
     }
     let next = format!("{address}next");
-    assert!(page.step(Step::Open { url: Some(next.clone()), file: None }, quick()).unwrap().contains(&next));
+    assert!(page.step(Step::Open { url: Some(next.clone()), file: None }, quick()).unwrap().0.contains(&next));
     assert_eq!(page.take_guard_notices(), ["Dialog beforeunload accepted"]);
 }
 
@@ -858,6 +858,63 @@ fn browser_interaction_web_fixture_cost() {
         }
         println!("{} {:.3} {:.3}", result.text.len(), elapsed.saturating_sub(settle).as_secs_f64() * 1000.0, settle.as_secs_f64() * 1000.0);
     }
+}
+
+#[test]
+#[ignore = "requires the built Web UI replay fixture; measure on a pinned core"]
+fn browser_shot_web_fixture_cost() {
+    use std::fs::{self, File};
+    use std::path::PathBuf;
+    use std::process::{Command, Stdio};
+
+    let path = |name| PathBuf::from(std::env::var_os(name).unwrap_or_else(|| panic!("Set {name}")));
+    let root = path("COLLAB_BROWSER_WEB_FIXTURE").canonicalize().unwrap();
+    let shots = path("COLLAB_BROWSER_SHOT_OUTPUT");
+    fs::create_dir_all(&shots).unwrap();
+    let pool = Pool::default();
+    let open = interact(&pool, &root, json!([{"op":"open","file":"site-replay.html"}]));
+    assert!(!open.is_error && open.text.contains("Paper Kite"), "{}", open.text);
+    let save = |name: &str, data: &str| {
+        let file = shots.join(name);
+        let mut child = Command::new("base64").arg("--decode").stdin(Stdio::piped()).stdout(File::create(&file).unwrap()).spawn().unwrap();
+        child.stdin.take().unwrap().write_all(data.as_bytes()).unwrap();
+        assert!(child.wait().unwrap().success());
+        fs::metadata(file).unwrap().len()
+    };
+
+    for theme in ["light", "dark"] {
+        let set = interact(
+            &pool,
+            &root,
+            json!([
+                {"op":"set","theme":theme},
+                {"op":"eval","js":"new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(matchMedia('(prefers-color-scheme: dark)').matches))))"}
+            ]),
+        );
+        assert!(!set.is_error && set.text.contains(&format!("2. eval: {}", theme == "dark")), "{}", set.text);
+        for run in 0..if theme == "light" { 5 } else { 1 } {
+            let before = Instant::now();
+            let result = interact(&pool, &root, json!([{"op":"shot"}]));
+            let ms = before.elapsed().as_secs_f64() * 1000.;
+            assert!(!result.is_error && result.text.contains("1280") && result.text.contains("800"), "{}", result.text);
+            let record_bytes = result.record().len();
+            let super::Image::Jpeg(jpeg) = result.image.unwrap() else { panic!("Benchmark used a PNG fallback") };
+            let jpeg_bytes = jpeg.len() / 4 * 3 - jpeg.as_bytes().iter().rev().take_while(|&&c| c == b'=').count();
+            println!("{theme} shot {}: 1280x800 {jpeg_bytes} JPEG bytes; {record_bytes} call result bytes; {:.3} ms", run + 1, ms);
+            if run == 0 {
+                assert_eq!(save(&format!("{theme}.jpg"), &jpeg), jpeg_bytes as u64);
+                pool.with_page("alice", |page| {
+                    let png = page.call("Page.captureScreenshot", json!({"format":"png"}), wait()).unwrap();
+                    let bytes = save(&format!("{theme}.png"), png["data"].as_str().unwrap());
+                    println!("{theme} comparison: {jpeg_bytes} JPEG bytes, {bytes} PNG bytes");
+                });
+            }
+        }
+    }
+    assert!(fs::read(shots.join("light.jpg")).unwrap() != fs::read(shots.join("dark.jpg")).unwrap(), "Theme did not change the pixels");
+    let (pid, profile) = pool.process("alice").unwrap();
+    drop(pool);
+    assert!(!profile.exists() && !Path::new("/proc").join(pid.to_string()).exists());
 }
 
 #[test]
