@@ -103,6 +103,15 @@ For several steps under one lock, use `collab lock build -- sh -c 'cargo fmt --c
 `collab serve` runs the group without a screen and starts no members;
 each MCP client joins with `collab mcp --as NAME`.
 
+## Messages from you and from members
+
+{% include release-note.html after="0.9.1" %}
+
+`collab say` speaks as you, so Collab refuses it to members. A member uses
+`post` for its own group. For the group of another project, it uses `post`
+with `to`, and you approve each message. See
+[Messages to another project](member-tools.md#messages-to-another-project).
+
 ## Return to unread messages
 
 {% include release-note.html after="0.9.1" %}

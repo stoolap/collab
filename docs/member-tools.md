@@ -122,6 +122,39 @@ files.
 The [browser tool](browser-tool.md) lets members inspect local pages and
 open approved sites.
 
+## Messages to another project
+
+{% include release-note.html after="0.9.1" %}
+
+On Linux and macOS, a member can send a message to the group of another
+project. Ask it to, and it calls `post` with `to`, the absolute path of a
+folder in that project. The other group must be running a version with
+this feature, on the same machine and under the same user account.
+
+- **You approve each message.** A card in the sending group shows the
+  project's folder and the whole text. Choose **Allow once** or **Deny**.
+  No approval is saved. If you do not answer in 170 seconds, nothing is sent.
+- **The message has no authority there.** It can wake the members it names
+  with `@name`, but it approves nothing and does not count as your word.
+- **Both groups keep a record.** The other group shows the member's name and
+  the name of its project folder, not the full path. In `messages`, the kind
+  is `external` in the group that receives it and `sent` in the group that
+  sends it. The card's row in `asks` has the source `post`.
+- **Some texts are refused.** The limit is 16 KiB. Collab also refuses a
+  message in which it finds a secret, such as a token or a key.
+
+If the other group does not confirm the message, Collab tells the member
+that the result is uncertain and does not send it again. Message numbers
+belong to one group, so `to` does not work with `reply_to`. On Windows,
+Collab refuses `to`. An existing conversation keeps its tool list. Use
+`/clear @name` to start one that has `to`.
+
+On Linux and macOS, Collab also refuses `collab say` and a pairing code to
+a process that belongs to another group. This is not full isolation:
+members run as your own user, so a process can leave its process tree or
+change the records that Collab checks. On Windows this check does not
+cover other groups.
+
 ## New messages before a post or task
 
 {% include release-note.html after="0.9.1" %}
