@@ -3,7 +3,6 @@
 use std::io::{self, Read, Write};
 use std::os::fd::{AsFd, AsRawFd};
 use std::process::{Command, ExitStatus, Stdio};
-#[cfg(target_os = "linux")]
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Instant;
@@ -11,9 +10,22 @@ use std::time::Instant;
 /// The owner asks the worker to force stop and sends this byte without waiting for its reply.
 pub const ARM_FORCE: u8 = b'F';
 
+/// What the thread that waits for the worker sends when it stops waiting.
+/// After a failure the worker can still run.
+const WORKER_ENDED: u8 = 0;
+const WAIT_FAILED: u8 = 1;
+
 /// Run in a supervisor process that owns no other project. EOF on `owner`
 /// ends the worker immediately. `ARM_FORCE` starts a deadline outside the worker.
 pub fn supervise(command: &mut Command, owner: &mut (impl Read + AsFd)) -> io::Result<ExitStatus> {
+    supervise_with(command, owner, wait_for_exit)
+}
+
+fn supervise_with(
+    command: &mut Command,
+    owner: &mut (impl Read + AsFd),
+    wait: impl FnOnce(u32, &Mutex<()>) -> io::Result<()> + Send + 'static,
+) -> io::Result<ExitStatus> {
     let owner_fd = owner.as_fd().as_raw_fd();
     let mut startup = [libc::pollfd { fd: owner_fd, events: libc::POLLIN, revents: 0 }];
     poll(&mut startup, 0)?;
@@ -44,29 +56,23 @@ pub fn supervise(command: &mut Command, owner: &mut (impl Read + AsFd)) -> io::R
         }
     }
 
-    let (done, mut notify) = io::pipe()?;
+    let (mut done, mut notify) = io::pipe()?;
     let mut child = super::spawn_group(command)?;
     command.stdin(Stdio::null()).stdout(Stdio::null());
     let pid = child.id();
-    #[cfg(target_os = "linux")]
     let reaping = Arc::new(Mutex::new(()));
     let waiter = thread::Builder::new().spawn({
-        #[cfg(target_os = "linux")]
         let reaping = reaping.clone();
         move || {
-            #[cfg(target_os = "linux")]
-            let result = wait_for_exit(pid, &reaping);
-            #[cfg(not(target_os = "linux"))]
-            let result = wait_for_exit(pid);
-            let _ = notify.write_all(&[0]);
+            let result = wait(pid, &reaping);
+            let _ = notify.write_all(&[if result.is_ok() { WORKER_ENDED } else { WAIT_FAILED }]);
             result
         }
     });
 
-    let event = if waiter.is_ok() { wait_for_owner_or_exit(owner, &done) } else { Ok(true) };
+    let event = if waiter.is_ok() { wait_for_owner_or_exit(owner, &mut done) } else { Ok(true) };
     // A reaped PID can become another process. Reap nothing between reading
     // the list of descendants and signalling them.
-    #[cfg(target_os = "linux")]
     let hold = reaping.lock().unwrap_or_else(PoisonError::into_inner);
     if !matches!(event, Ok(false)) {
         // SAFETY: the waiter does not reap the leader, so the PID is still
@@ -76,7 +82,6 @@ pub fn supervise(command: &mut Command, owner: &mut (impl Read + AsFd)) -> io::R
     }
     let _ = super::kill_group(pid);
     // The waiter needs the lock to get past adopted processes to the worker.
-    #[cfg(target_os = "linux")]
     drop(hold);
     let waited = waiter.and_then(|worker| worker.join().map_err(|_| io::Error::other("Could not wait for the project worker"))?);
     let outcome = child.wait();
@@ -124,9 +129,16 @@ fn wait_for_exit(pid: u32, reaping: &Mutex<()>) -> io::Result<()> {
         }
         let _reaping = reaping.lock().unwrap_or_else(PoisonError::into_inner);
         // SAFETY: this reaps only the adopted child that waitid named.
-        if unsafe { libc::waitpid(ended, std::ptr::null_mut(), libc::WNOHANG) } == ended {
+        let reaped = unsafe { libc::waitpid(ended, std::ptr::null_mut(), libc::WNOHANG) };
+        if reaped == ended {
             left = 0;
             continue;
+        }
+        if reaped < 0 {
+            let error = io::Error::last_os_error();
+            if error.raw_os_error() != Some(libc::ECHILD) {
+                return Err(error);
+            }
         }
         // Do not spin on a child that waitid names again and waitpid cannot reap.
         if left == ended {
@@ -138,7 +150,7 @@ fn wait_for_exit(pid: u32, reaping: &Mutex<()>) -> io::Result<()> {
 
 /// Wait until the worker ends and leave it for the caller to reap.
 #[cfg(not(target_os = "linux"))]
-fn wait_for_exit(pid: u32) -> io::Result<()> {
+fn wait_for_exit(pid: u32, _reaping: &Mutex<()>) -> io::Result<()> {
     loop {
         let _info = wait_for_child(libc::P_PID, pid as libc::id_t)?;
         // macOS can report CLD_STOPPED even with WEXITED. WNOWAIT
@@ -169,7 +181,7 @@ fn wait_for_child(kind: libc::idtype_t, id: libc::id_t) -> io::Result<libc::sigi
 }
 
 /// True means the supervisor must end the worker. False means it has exited.
-fn wait_for_owner_or_exit(owner: &mut (impl Read + AsFd), done: &impl AsFd) -> io::Result<bool> {
+fn wait_for_owner_or_exit(owner: &mut (impl Read + AsFd), done: &mut (impl Read + AsFd)) -> io::Result<bool> {
     let mut deadline: Option<Instant> = None;
     let mut fds = [
         libc::pollfd { fd: owner.as_fd().as_raw_fd(), events: libc::POLLIN, revents: 0 },
@@ -188,7 +200,9 @@ fn wait_for_owner_or_exit(owner: &mut (impl Read + AsFd), done: &impl AsFd) -> i
             return Err(error);
         }
         if fds[1].revents != 0 {
-            return Ok(false);
+            // No byte means that the waiting thread ended by a panic.
+            let mut byte = [WAIT_FAILED];
+            return Ok(done.read(&mut byte)? != 1 || byte[0] != WORKER_ENDED);
         }
         if fds[0].revents != 0 {
             let mut byte = [0];
@@ -240,5 +254,51 @@ fn drain_adopted() -> io::Result<()> {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::recovery_tests::alive;
+    use super::*;
+
+    #[test]
+    fn only_the_end_of_the_worker_skips_the_force_stop() {
+        let (mut owner, _held) = io::pipe().unwrap();
+        for (sent, force) in [(&[WORKER_ENDED][..], false), (&[WAIT_FAILED][..], true), (&[][..], true)] {
+            let (mut done, mut notify) = io::pipe().unwrap();
+            notify.write_all(sent).unwrap();
+            drop(notify);
+            assert_eq!(wait_for_owner_or_exit(&mut owner, &mut done).unwrap(), force, "{sent:?}");
+        }
+    }
+
+    #[test]
+    fn a_failed_wait_ends_the_worker_and_a_member_outside_its_group() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("member");
+        // Job control puts the member in a process group of its own.
+        let mut worker = Command::new("bash");
+        worker.args(["-c", "set -m; sleep 300 & echo $! > member; wait"]).current_dir(root.path()).stdin(Stdio::null());
+        let (mut owner, _held) = io::pipe().unwrap();
+        let (tell, told) = std::sync::mpsc::channel();
+        let error = supervise_with(&mut worker, &mut owner, move |pid, _| {
+            let end = Instant::now() + std::time::Duration::from_secs(15);
+            let member: i32 = loop {
+                if let Some(member) = std::fs::read_to_string(&file).ok().and_then(|text| text.strip_suffix('\n')?.parse().ok()) {
+                    break member;
+                }
+                assert!(Instant::now() < end, "the member did not start");
+                thread::sleep(std::time::Duration::from_millis(10));
+            };
+            // SAFETY: getpgid takes a pid and no pointer.
+            tell.send((pid as i32, member, unsafe { libc::getpgid(member) })).unwrap();
+            Err(io::Error::from_raw_os_error(libc::EIO))
+        })
+        .unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(libc::EIO));
+        let (worker, member, group) = told.recv().unwrap();
+        assert_eq!(group, member, "the member is in the group of the worker");
+        assert!(!alive(worker) && !alive(member));
     }
 }
