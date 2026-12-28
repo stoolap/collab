@@ -11,6 +11,19 @@ pub(crate) enum SayOrigin {
     OtherGroup,
 }
 
+/// What the process at the other end is, for a message between groups.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(any(target_os = "linux", target_os = "macos")), expect(dead_code, reason = "Only these platforms keep a record of each group's server."))]
+pub(crate) enum PeerServer {
+    /// The server of another group, which no member's process started.
+    Group,
+    /// The server that asks.
+    Own,
+    NotServer,
+    /// This server keeps no record, so it cannot check another.
+    Unknown,
+}
+
 #[derive(Default)]
 pub(crate) struct GroupProcess {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -34,6 +47,18 @@ impl GroupProcess {
             return record.say_origin(peer);
         }
         super::own_descendant(peer).map(|own| if own { SayOrigin::OwnGroup } else { SayOrigin::Person })
+    }
+
+    /// Whether `peer` itself is a group's server. The record of a server is a
+    /// file of this user account, so this does not stop a process that forges
+    /// one.
+    pub(crate) fn peer_server(&self, peer: u32) -> PeerServer {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if let Some(record) = &self.record {
+            return record.peer_server(peer);
+        }
+        let _ = peer;
+        PeerServer::Unknown
     }
 }
 

@@ -206,7 +206,7 @@ impl App {
         } else if p.author == SYSTEM {
             Kind::Notice
         } else {
-            let to_me = p.mentions.iter().any(|m| *m == human || m == "all") || self.answers_mine(&p.body);
+            let to_me = p.mentions.iter().any(|m| *m == human || m == "all") || self.answers_mine(&p.author, &p.body);
             if to_me {
                 self.bell();
             }
@@ -444,7 +444,9 @@ impl App {
             // sized once: the text is built in one allocation
             use std::fmt::Write as _;
             let mut text = String::with_capacity(64 + p.author.len() + p.body.len() + instruction.len() + wake::READ_FIRST.len());
-            let _ = write!(text, "[collab] #{} @{}", p.id, p.author);
+            let foreign = p.kind == crate::store::FOREIGN;
+            // no @ before a name of another project: here it is another member's
+            let _ = write!(text, "[collab] #{} {}{}", p.id, if foreign { "" } else { "@" }, p.author);
             if let Some(skill) = skill.as_deref().filter(|_| p.author == human && p.kind == "say") {
                 // The read can replace the body of a wake, but keeps its header.
                 let _ = write!(text, "{}{skill}{}", wake::SKILL_HINT_START, wake::SKILL_HINT_END);
@@ -460,7 +462,7 @@ impl App {
             } {
                 let _ = writeln!(text, "{marker}:");
             } else {
-                let _ = writeln!(text, " wrote to {whom}:");
+                let _ = writeln!(text, " wrote to {whom}{}:", if foreign { wake::FOREIGN } else { "" });
             }
             text.push_str(&p.body);
             if member_plan {

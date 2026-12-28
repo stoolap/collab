@@ -216,7 +216,8 @@ function Item({ node, attrs, children, useNodeValue, canAct, emit, press }: Node
   const dir = mode.files ? plain(p.detail) : "";
   const path = dir ? `${dir}/${label}` : label;
   const icon = text(p.icon);
-  const mark = !icon && object(p.mark) ? pixelMark(p.mark) : null;
+  // A mark that names an icon has no pixel face.
+  const mark = !icon && object(p.mark) ? p.mark.icon ? <span className="av-pixel-mark" aria-hidden="true"><Icon name={p.mark.icon} /></span> : pixelMark(p.mark) : null;
   const inbox = object(p.inboxRow) ? p.inboxRow : undefined;
   const planRow = mode.plan && !disabled;
   const diffRow = mode.diff ? disabled ? icon === "pen" ? "note" : "hunk" : "line" : undefined;

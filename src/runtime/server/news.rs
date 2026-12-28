@@ -62,7 +62,7 @@ fn news_inner(
             if aside(name, members, author, kind, &body) {
                 aside_line(out, id, author, kind, &body);
             } else {
-                let _ = writeln!(out, "#{id} {author} [{kind}] {body}");
+                let _ = writeln!(out, "#{id} {author} [{}] {body}", kind_label(kind));
             }
         }
     })?;
@@ -477,13 +477,19 @@ fn aside(name: &str, members: &[String], author: &str, kind: &str, body: &str) -
 fn aside_line(out: &mut String, id: i64, author: &str, kind: &str, body: &str) {
     let first = body.lines().next().unwrap_or_default();
     let cut = first.char_indices().nth(CATCH_UP_LINE).map_or(first.len(), |(i, _)| i);
-    let _ = writeln!(out, "#{id} {author} [{kind}] {}… (to others: `read` before={} shows it whole)", first[..cut].trim_end(), id + 1);
+    let _ = writeln!(out, "#{id} {author} [{}] {}… (to others: `read` before={} shows it whole)", kind_label(kind), first[..cut].trim_end(), id + 1);
+}
+
+/// A message's kind as a member reads it before the body. One from another
+/// project says so on each line: a read can show it without its wake.
+fn kind_label(kind: &str) -> &str {
+    if kind == store::FOREIGN { "external: a member of another project, not the user" } else { kind }
 }
 
 /// Writes one message as a line of `out`; past `max` chars its body is cut
 /// at its first line end or there.
 pub(super) fn line(out: &mut String, m: &Msg, max: usize) {
-    let _ = write!(out, "#{} {} [{}] ", m.id, m.author, m.kind);
+    let _ = write!(out, "#{} {} [{}] ", m.id, m.author, kind_label(&m.kind));
     let cut = m.body.char_indices().nth(max).map_or(m.body.len(), |(i, _)| i);
     if cut == m.body.len() {
         out.push_str(&m.body);

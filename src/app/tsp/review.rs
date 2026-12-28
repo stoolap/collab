@@ -423,7 +423,7 @@ impl App {
         let mut named = false;
         // as the hub addresses: a name in a quote or code is an example
         crate::runtime::hub::for_each_addressed(&e.text, |m| named |= m == self.opts.human);
-        (named || self.answers_mine(&e.text)).then_some(p)
+        (named || self.answers_mine(&e.who, &e.text)).then_some(p)
     }
 
     /// Plan entry `p` waits for the person's verdict, not a chat reply.

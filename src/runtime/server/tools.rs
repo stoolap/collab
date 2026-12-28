@@ -588,6 +588,7 @@ impl Conn {
                 }
                 // a reply as the person's is: it names and quotes its post,
                 // and wakes the post's author only (GitHub #1)
+                let mut outside = None;
                 let body = match a.reply_to {
                     Some(id) => {
                         let mut m = Vec::new();
@@ -595,7 +596,9 @@ impl Conn {
                         let Some(m) = m.pop().filter(|m| m.id == id) else {
                             return Err(format!("reply_to: there is no message #{id}"));
                         };
-                        Cow::Owned(hub::reply(&m.author, id, &m.body, &self.name, a.body.trim()))
+                        let body = hub::reply(&m.author, id, &m.body, &self.name, a.body.trim());
+                        outside = (m.kind == store::FOREIGN).then_some(m.author);
+                        Cow::Owned(body)
                     }
                     None => a.body,
                 };
@@ -618,6 +621,9 @@ impl Conn {
                     return Ok(Some(false));
                 };
                 let _ = write!(b.text, "posted #{n}");
+                if let Some(author) = outside {
+                    let _ = write!(b.text, "\nThis reply stays in your group. {author} does not get it.");
+                }
                 // what others wrote meanwhile, so the poster stays current;
                 // when its last read was just before this post there is none
                 if self.seen() >= n - 1 {

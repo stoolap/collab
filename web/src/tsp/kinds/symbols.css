@@ -57,4 +57,5 @@
   background: var(--theme-avatar-pixel-fill);
 }
 .av-pixel-mark { display: grid; place-items: center; width: var(--theme-space-16); height: var(--theme-space-16); }
+.av-pixel-mark:not(.av-pixel) { border-radius: 50%; color: var(--t1); background: var(--cb-fill); }
 .av-pixel-grid { display: block; width: var(--av-grid-size, var(--theme-space-10)); height: var(--av-grid-size, var(--theme-space-10)); }

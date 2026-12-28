@@ -40,6 +40,7 @@ mod builds;
 mod checks;
 mod deps_archive;
 mod door;
+mod foreign;
 mod merge;
 mod news;
 pub(crate) mod pr_flow;
@@ -885,7 +886,7 @@ fn serve_btw(
 /// the person: never a member, so no slot and no join. `cmd` is "NAME CMD
 /// [ARG]", NAME the person's name when collab does not run the members; a
 /// say's text is the rest of the stream. Writes the answer, or "error: "
-/// and why, and closes.
+/// and why, and closes. A `post` is from another group (`foreign`).
 fn cli(shared: &door::Shared, cmd: &str, mut reader: BufReader<Stream>, mut stream: Stream) -> io::Result<()> {
     let mut it = cmd.splitn(3, ' ');
     let (name, cmd, arg) = (it.next().unwrap_or(""), it.next().unwrap_or(""), it.next().unwrap_or(""));
@@ -897,6 +898,9 @@ fn cli(shared: &door::Shared, cmd: &str, mut reader: BufReader<Stream>, mut stre
             Ok(answer) => stream.write_all(answer.as_bytes()),
             Err(why) => write!(stream, "error: {why}"),
         };
+    }
+    if cmd == "post" {
+        return foreign::receive(shared, name, arg, reader, stream);
     }
     let mut body = String::new();
     let mut refused = None;

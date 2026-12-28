@@ -10,6 +10,7 @@ mod branches;
 mod composer;
 mod decisions;
 mod dock;
+mod foreign;
 mod help;
 mod inbox;
 mod jobs;

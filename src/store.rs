@@ -90,6 +90,11 @@ pub use crate::names::SYSTEM;
 /// The name the recaps' usage is kept under in `turns`: no member's, as a
 /// member's name has no parenthesis (`hub::valid_name`).
 pub const RECAP: &str = "(recap)";
+/// The kind of a message from a member of another project (its author is a
+/// `names::foreign_author`). It is no one's word of this group: it wakes the
+/// members it names and approves, answers and opens nothing. The numbers in
+/// it are of the other project.
+pub const FOREIGN: &str = "external";
 /// The kind of a message that holds the result of the person's `$` command.
 /// They are its author, but it is not their word: it wakes no one and
 /// answers nothing, and the stream shows the command's own card.

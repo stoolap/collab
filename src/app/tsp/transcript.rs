@@ -127,10 +127,19 @@ struct MemberMark<'a> {
     variant: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     palette: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    icon: Option<&'static str>,
 }
+
+/// What stands for a member of another project: only a member of this group
+/// has a face and a color of its own.
+const FOREIGN_ICON: &str = "folder";
 
 impl App {
     pub(in crate::app) fn member_avatar(&self, name: &str) -> ui::Avatar<Msg> {
+        if crate::names::is_foreign(name) {
+            return ui::avatar(name).icon(FOREIGN_ICON).size(ui::AvatarSize::Sm);
+        }
         let avatar = ui::avatar(name).seed(name).size(ui::AvatarSize::Sm);
         if !self.surface.browser {
             return avatar;
@@ -152,6 +161,7 @@ impl App {
             seed: name,
             variant: self.surface.browser.then_some("pixel"),
             palette: if self.surface.browser { self.member_palette.get(name).copied() } else { None },
+            icon: crate::names::is_foreign(name).then_some(FOREIGN_ICON),
         }
     }
 
@@ -479,7 +489,7 @@ impl App {
                 let mut visible = body;
                 if addressed_web {
                     m = m.prop("forMe", true);
-                    if let Some((id, quote, reply_body)) = text::reply_parts(body) {
+                    if let Some((id, quote, reply_body)) = text::reply_parts(body).filter(|_| !crate::names::is_foreign(&e.who)) {
                         visible = reply_body;
                         let quote = quote.map(std::borrow::Cow::Borrowed).unwrap_or_else(|| self.web_reply_quote(id));
                         m = m.prop("replyHead", &body[..body.len() - visible.len()]).prop("replyQuote", quote.as_ref());

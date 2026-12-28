@@ -532,10 +532,10 @@ impl App {
         }
     }
 
-    /// Whether `body` answers a post of the person's (its re://N): a
-    /// member's answer to them is to them, an @name or not.
-    pub(in crate::app) fn answers_mine(&self, body: &str) -> bool {
-        answers(body).is_some_and(|n| self.entries.iter().any(|e| e.post == n && e.kind == Kind::Mine))
+    /// Whether `author`'s `body` answers a post of the person's (its re://N):
+    /// a member's answer to them is to them, an @name or not.
+    pub(in crate::app) fn answers_mine(&self, author: &str, body: &str) -> bool {
+        answers_by(author, body).is_some_and(|n| self.entries.iter().any(|e| e.post == n && e.kind == Kind::Mine))
     }
 
     /// Each entry's conversation, as the first post of its thread: what
@@ -552,7 +552,7 @@ impl App {
         for j in order {
             // an answer is newer than what it answers, so its root is known
             let e = &self.entries[j];
-            let up = answers(&e.detail).and_then(|n| ids.get(&n).copied()).filter(|&p| self.entries[p].post < e.post);
+            let up = answers_by(&e.who, &e.detail).and_then(|n| ids.get(&n).copied()).filter(|&p| self.entries[p].post < e.post);
             roots[j] = Some(up.and_then(|p| roots[p]).unwrap_or(j));
         }
         roots

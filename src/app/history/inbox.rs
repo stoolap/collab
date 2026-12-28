@@ -37,7 +37,7 @@ struct Link {
 
 impl Link {
     fn post(links: &HashMap<i64, Self>, id: i64, author: &str, body: &str, human: &str) -> Self {
-        let up = tsp::answers(body).and_then(|id| links.get(&id));
+        let up = tsp::answers_by(author, body).and_then(|id| links.get(&id));
         let root = up.map_or(id, |link| link.root);
         let mine = author == human;
         let mut to_me = !mine && up.is_some_and(|link| link.mine);

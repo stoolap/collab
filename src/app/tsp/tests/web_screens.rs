@@ -1573,6 +1573,11 @@ fn sdk_web_screen_corpus() {
     shell.tool_ended(shell.latest_shell.unwrap(), false, "one\ntwo\nthree\n");
     let view = shell.view_for_web(None, Instant::now(), &[]);
     save("browser-shell-result", record_view(&temp.path().join("browser-shell-result"), SurfaceOptions::inline(), view), "collab.view.shell.result");
+    let mut external = App::offline(&["kite"]);
+    external.surface.browser = true;
+    external.entry("kite (Paper Kite)", None, Kind::Post { to_me: false }, "[external] The export is ready.".into(), "The export is ready.".into());
+    let view = external.view_for_web(None, Instant::now(), &[]);
+    save("browser-external", record_view(&temp.path().join("browser-external"), SurfaceOptions::inline(), view), r#""icon":"folder""#);
     let (mut work, now) = stream_redesign_scene();
     work.surface.browser = true;
     save(

@@ -1355,7 +1355,8 @@ impl Hub {
             each(name);
         }
         if st.last_said == id {
-            let (re, mut tasks) = refs(body);
+            // another project's numbers are not this group's
+            let (re, mut tasks) = if kind == crate::store::FOREIGN { (None, Vec::new()) } else { refs(body) };
             tasks.extend(about.task);
             let by = st.last_said_by.clone();
             if st.said.len() == SAID {
@@ -2010,11 +2011,13 @@ pub(crate) fn for_each_addressed(body: &str, mut f: impl FnMut(&str)) {
 /// `text` from `me` as a reply to post `id` by `to`, which it names and
 /// quotes so its author knows what it answers: `@bob re #12 ("the first
 /// words…"): text`. The quote wakes no one: `me`'s name leading it goes,
-/// an @ in it too.
+/// an @ in it too. A member of another project does not get it, so it is not
+/// named: `@kite (…)` would wake this group's kite.
 pub fn reply(to: &str, id: i64, quoted: &str, me: &str, text: &str) -> String {
     let first = quoted.lines().find(|l| !l.trim().is_empty()).unwrap_or_default();
     let first = first.trim().strip_prefix(&format!("@{me}")).map_or(first, |r| r.trim_start_matches([' ', ',', ':']));
-    format!("@{to} re #{id} (\"{}\"): {text}", cut(own_words(first.trim()), 60).replace('@', ""))
+    let quote = cut(own_words(first.trim()), 60).replace('@', "");
+    if crate::names::is_foreign(to) { format!("re #{id} (\"{quote}\"): {text}") } else { format!("@{to} re #{id} (\"{quote}\"): {text}") }
 }
 
 /// A post's line without the head an answer starts with, `@x re #N ("the

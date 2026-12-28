@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::platform::log::{self, Target};
-use crate::platform::proc::{GroupProcess, SayOrigin};
+use crate::platform::proc::{GroupProcess, PeerServer, SayOrigin};
 use crate::runtime::pairing::{Asks, CLOSING};
 
 pub(super) const STARTING: &str = "This group is starting. Try again when it runs.";
@@ -27,6 +27,8 @@ pub(super) struct Shared {
     process: GroupProcess,
     #[cfg(test)]
     say_origin: Option<Box<dyn Fn() -> Option<SayOrigin> + Send + Sync>>,
+    #[cfg(test)]
+    peer_server: Option<Box<dyn Fn() -> PeerServer + Send + Sync>>,
 }
 
 impl Shared {
@@ -51,6 +53,15 @@ impl Shared {
             return origin();
         }
         self.process.say_origin(ipc::peer_pid(stream)?)
+    }
+
+    /// What the process that sent this `post` is.
+    pub(super) fn peer_server(&self, stream: &Stream) -> PeerServer {
+        #[cfg(test)]
+        if let Some(server) = &self.peer_server {
+            return server();
+        }
+        ipc::peer_pid(stream).map_or(PeerServer::NotServer, |pid| self.process.peer_server(pid))
     }
 }
 
@@ -97,6 +108,11 @@ impl Door {
     #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
     pub(super) fn test_say_origin(&mut self, origin: impl Fn() -> Option<SayOrigin> + Send + Sync + 'static) {
         Arc::get_mut(&mut self.shared).unwrap().say_origin = Some(Box::new(origin));
+    }
+
+    #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+    pub(super) fn test_peer_server(&mut self, server: impl Fn() -> PeerServer + Send + Sync + 'static) {
+        Arc::get_mut(&mut self.shared).unwrap().peer_server = Some(Box::new(server));
     }
 
     /// Answers on the socket before the group runs. `collab web remote`

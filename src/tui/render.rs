@@ -528,6 +528,10 @@ pub(super) fn name_color(name: &str) -> Color {
     if name == SYSTEM {
         return Color::DarkGray;
     }
+    // a member of another project takes no member's color
+    if crate::names::is_foreign(name) {
+        return Color::Reset;
+    }
     let h = name.bytes().fold(0usize, |h, b| h.wrapping_mul(31).wrapping_add(b as usize));
     COLORS[h % COLORS.len()]
 }

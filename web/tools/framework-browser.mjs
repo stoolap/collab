@@ -182,7 +182,7 @@ async function runChecks({ family, address: base, corpus, shots, kinds }) {
 
 async function todayChecks({ base, corpus, shots, kinds, chromium }) {
   assert.ok(corpus && shots, "Pass the Paper Kite recording directory and the screenshot directory.");
-  const captures = ["--rail", "--panels", "--avatars", "--member-bar", "--stream-filter", "--titlebar", "--activity", "--queue", "--usage", "--focus", "--surfaces", "--poll", "--branch", "--connection", "--paired-title", "--working-mark", "--shell-result"];
+  const captures = ["--rail", "--panels", "--avatars", "--member-bar", "--stream-filter", "--titlebar", "--activity", "--queue", "--usage", "--focus", "--surfaces", "--poll", "--branch", "--connection", "--paired-title", "--working-mark", "--shell-result", "--external"];
   assert.ok(!kinds.length || kinds.length === 1 && captures.includes(kinds[0]),
     `Pass only one today capture after the screenshot directory: ${captures.join(", ")}.`);
   if (kinds[0] === "--titlebar") {
@@ -234,6 +234,10 @@ async function todayChecks({ base, corpus, shots, kinds, chromium }) {
   if (kinds[0] === "--shell-result") {
     const { verifyShellResult } = await import("./shell-result-browser.mjs");
     return verifyShellResult(base, browser, corpus, shots);
+  }
+  if (kinds[0] === "--external") {
+    const { verifyExternal } = await import("./external-browser.mjs");
+    return verifyExternal(base, browser, corpus, shots);
   }
   if (kinds[0] === "--surfaces") {
     const { verifySurfaceEdges } = await import("./surface-browser.mjs");

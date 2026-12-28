@@ -81,7 +81,7 @@ pub(crate) use cards::{job_owner, job_ref, with_cache_state};
 pub(crate) use text::{closing, done_task, measure, presence, reply_parts, shot_of, thought_head};
 // the TUI's Diff, Plan and Branch panels read their rows as tern's do
 pub(super) use text::unheaded;
-pub(super) use text::{answers, subject, task_named};
+pub(super) use text::{answers, answers_by, subject, task_named};
 pub(crate) use text::{commit_parts, patch_rows, plan_rows, short_age};
 
 /// State shared by the composer and transcript across screens.

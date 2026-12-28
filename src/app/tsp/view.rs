@@ -790,6 +790,9 @@ impl App {
                     && let Some(g) = self.ghosts.iter().find_map(|g| g.for_member(&e.who))
                 {
                     suggestion_placeholder(g, suggestion_width)
+                } else if crate::names::is_foreign(&e.who) {
+                    // its writer does not get it
+                    "Reply in this group".to_owned()
                 } else {
                     format!("Reply to @{}", e.who)
                 };

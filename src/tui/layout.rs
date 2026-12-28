@@ -922,7 +922,12 @@ impl TerminalApp {
     fn draw_input(&self, f: &mut Frame, area: Rect, rows: Vec<String>, cursor: (usize, usize), breaks: &[crate::text::LineBreak]) {
         let [rule, area] = Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).areas(area);
         // A reply names its writer. A review command is still only a draft.
-        let mut label = self.replying().map_or_else(String::new, |e| format!(" reply to @{} ", e.who));
+        // A writer in another project does not get it.
+        let mut label = match self.replying() {
+            Some(e) if crate::names::is_foreign(&e.who) => " reply in this group ".to_owned(),
+            Some(e) => format!(" reply to @{} ", e.who),
+            None => String::new(),
+        };
         if label.is_empty()
             && !self.tern
             && self.noting.is_none()

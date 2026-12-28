@@ -685,7 +685,7 @@ impl App {
         } else {
             let mut to_me = false;
             hub::for_each_addressed(&p.body, |m| to_me |= m == human || m == "all");
-            Kind::Post { to_me: to_me || self.answers_mine(&p.body) }
+            Kind::Post { to_me: to_me || self.answers_mine(&p.author, &p.body) }
         };
         let body = if kind == Kind::Mine { p.body } else { crate::text::citations::strip_owned(p.body) };
         let text = match kind {

@@ -427,11 +427,23 @@ pub(in crate::app) fn answers(text: &str) -> Option<i64> {
     first.map(|f| f.1)
 }
 
+/// `answers` for a post of `author`: a message from another project has that
+/// project's numbers, so it answers none here.
+pub(in crate::app) fn answers_by(author: &str, text: &str) -> Option<i64> {
+    if crate::names::is_foreign(author) { None } else { answers(text) }
+}
+
 fn reply_address(text: &str) -> Option<(&str, &str)> {
-    let (name, rest) = text.strip_prefix('@')?.split_once(' ')?;
-    let rest = rest.strip_prefix("re #").or_else(|| rest.strip_prefix("re://")).filter(|_| !name.is_empty())?;
+    let named = text.strip_prefix('@').map(|t| t.split_once(' '));
+    let rest = match named {
+        Some(split) => split.filter(|(name, _)| !name.is_empty())?.1,
+        None => text,
+    };
+    let rest = rest.strip_prefix("re #").or_else(|| rest.strip_prefix("re://"))?;
     let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-    (digits != 0).then(|| rest.split_at(digits))
+    let (id, rest) = (digits != 0).then(|| rest.split_at(digits))?;
+    // `hub::reply` names no one of another project: its quote shows the head
+    (named.is_some() || quote_end(rest).is_some()).then_some((id, rest))
 }
 
 fn quote_end(rest: &str) -> Option<usize> {

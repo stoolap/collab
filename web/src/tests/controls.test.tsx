@@ -355,6 +355,8 @@ test("an inbox item draws its own parts and keeps the list action", async () => 
       { id: "plan", k: "item", p: { inboxRow: { name: "cedar", kind: "plan", time: "09:16", count: 2, unread: true, state: "approval" },
         mark: { variant: "pixel", seed: "cedar" }, detail: "Review the new rows." } },
       { id: "answer", k: "item", p: { inboxRow: { name: "finch", kind: "answer", time: "09:14", count: 1, unread: false } } },
+      { id: "external", k: "item", p: { inboxRow: { name: "cedar (Paper Kite)", kind: "external", time: "09:13", count: 1, unread: false },
+        mark: { variant: "pixel", seed: "cedar (Paper Kite)", icon: "folder" } } },
       { id: "failed", k: "item", p: { inboxRow: { name: "moss", kind: "turn failed", time: "09:12", count: 1, unread: true, state: "failed" } } },
     ])] }));
   });
@@ -362,6 +364,10 @@ test("an inbox item draws its own parts and keeps the list action", async () => 
   expect(plan.getAttribute("aria-selected")).toBe("true");
   expect(plan.querySelector(".av-pixel-mark")?.getAttribute("aria-hidden")).toBe("true");
   expect(plan.querySelector(".cb-inbox-item-name")?.textContent).toBe("@cedar");
+  // A mark that names an icon has no face.
+  const external = view.node("external").querySelector(".av-pixel-mark")!;
+  expect(external.querySelector("svg")).not.toBeNull();
+  expect(external.querySelector(".av-pixel-grid")).toBeNull();
   const right = plan.querySelector(".cb-inbox-item-time");
   expect(right?.firstElementChild?.textContent).toBe("Needs approval");
   expect(right?.lastChild?.textContent).toBe("09:16");

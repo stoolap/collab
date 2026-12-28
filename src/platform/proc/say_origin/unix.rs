@@ -1,4 +1,4 @@
-use super::SayOrigin;
+use super::{PeerServer, SayOrigin};
 use crate::platform::{files, paths};
 use std::fs::{File, TryLockError};
 use std::io::{self, Read, Write};
@@ -46,9 +46,25 @@ impl Record {
     }
 
     pub(super) fn say_origin(&self, peer: u32) -> Option<SayOrigin> {
+        classify(peer, self.pid, super::super::parent_of, |pid| self.registered(pid))
+    }
+
+    /// A server that a member's process started is refused too: that member
+    /// could answer there as the person.
+    pub(super) fn peer_server(&self, peer: u32) -> PeerServer {
+        if peer == self.pid {
+            PeerServer::Own
+        } else if self.registered(peer) && self.say_origin(peer) == Some(SayOrigin::Person) {
+            PeerServer::Group
+        } else {
+            PeerServer::NotServer
+        }
+    }
+
+    fn registered(&self, pid: u32) -> bool {
         // The start time is read of a recorded process only. macOS does not
         // give that of another user's process, such as root's `login`.
-        classify(peer, self.pid, super::super::parent_of, |pid| recorded(&self.dir, pid).is_some_and(|start| start_of(pid) == Some(start)))
+        recorded(&self.dir, pid).is_some_and(|start| start_of(pid) == Some(start))
     }
 }
 
@@ -164,6 +180,19 @@ mod tests {
         let other = Record::register(&dir, member.id(), identity).unwrap();
         assert_eq!(receiver.say_origin(peer), Some(SayOrigin::OtherGroup));
         assert_eq!(other.say_origin(peer), Some(SayOrigin::OwnGroup));
+        assert_eq!(receiver.peer_server(member.id()), PeerServer::Group);
+        assert_eq!(receiver.peer_server(peer), PeerServer::NotServer, "a process of that server");
+        assert_eq!(receiver.peer_server(own.id()), PeerServer::Own);
+        assert_eq!(receiver.peer_server(std::process::id()), PeerServer::NotServer);
+        // The server of `other` started `peer`. As a server too, `peer` is one
+        // that a member started: only a group under the same server hears it.
+        let nested = Record::register(&dir, peer, start_of(peer).unwrap()).unwrap();
+        assert_eq!(receiver.peer_server(peer), PeerServer::NotServer);
+        assert_eq!(other.peer_server(peer), PeerServer::NotServer);
+        let test = std::process::id();
+        let parent = Record::register(&dir, test, start_of(test).unwrap()).unwrap();
+        assert_eq!(receiver.peer_server(member.id()), PeerServer::Group, "both trial groups under one server");
+        drop((nested, parent));
         for child in [&mut member, &mut own] {
             drop(child.stdin.take());
             child.wait().unwrap();
