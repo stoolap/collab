@@ -123,10 +123,14 @@ impl Hub {
         st.changes.push((id, reviewer.to_owned(), diff, cmd, due));
     }
 
-    /// Task `id`'s reviewer is woken: its next read carries the change.
-    pub fn change_due(&self, id: i64) {
-        if let Some(c) = self.lock().changes.iter_mut().find(|c| c.0 == id) {
+    /// Task `id`'s `reviewer` is woken: its next read carries the change. A
+    /// restart lost the diff: the read then carries the receipt alone.
+    pub fn change_due(&self, id: i64, reviewer: &str) {
+        let mut st = self.lock();
+        if let Some(c) = st.changes.iter_mut().find(|c| c.0 == id) {
             c.4 = true;
+        } else if st.session.task(id).is_ok_and(|t| t.is_some_and(|t| t.0 == "review")) {
+            st.changes.push((id, reviewer.to_owned(), String::new(), String::new(), true));
         }
     }
 

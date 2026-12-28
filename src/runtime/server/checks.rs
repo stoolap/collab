@@ -194,8 +194,14 @@ pub(super) fn done_evidence(hub: &Hub, id: i64, owner: &str, shot: bool, accept:
     Ok(Err(why))
 }
 
-/// Runs the checks that a restart cut short, at the delivered commit.
+/// Runs the checks that a restart cut short, at the delivered commit. A
+/// reviewer that did not read its wake before the restart gets the receipt
+/// with it now.
 pub fn resume_checks(hub: &Arc<Hub>, root: &Arc<Path>, data: &Arc<Path>) {
+    match hub.read(Session::unread_reviews) {
+        Ok(unread) => unread.iter().for_each(|(id, reviewer)| hub.change_due(*id, reviewer)),
+        Err(e) => crate::log!("collab: could not read the reviews that wait: {e}"),
+    }
     if let Err(e) = resume_deliveries(hub, root, data) {
         crate::log!("collab: the checks to run again: {e}");
     }
@@ -488,7 +494,9 @@ impl PendingCheck {
             // the reviewer's one wake: its done note is in the done notice
             None => {
                 // its read, which the wake carries, has the change
-                hub.change_due(id);
+                if let Some(r) = &reviewer {
+                    hub.change_due(id, r);
+                }
                 let to = reviewer.as_deref().map_or(String::new(), |r| format!(": {}", reviews(hub, r, id)));
                 hub.notice_to("check", &format!("{passed}{to}"), reviewer.as_deref(), about("check.pass"))
             }

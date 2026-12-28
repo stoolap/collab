@@ -162,6 +162,53 @@ fn a_check_that_runs_again_after_a_restart_writes_each_row_once() {
     assert_eq!(table(&hub, open), "result | reason\nstopped | collab restarted\nnot run | collab restarted");
 }
 
+/// A restart loses the diff that the reviewer's wake carries, not the
+/// receipt: its first read has the last states, and only that read.
+#[test]
+fn a_reviewers_first_read_after_a_restart_has_the_receipt_once() {
+    let f = Fixture::new();
+    let read = |member: &mut Local| {
+        let text = call(member, "read", serde_json::json!({}));
+        member.kept(true);
+        text
+    };
+    let mut bob = Local::join(f.hub.clone(), &f.paths, "bob").unwrap();
+    read(&mut bob);
+    let (mut ann, head) = ann(&f, &["$ test -e go || { touch started; sleep 60; }"]);
+    done(&mut ann);
+    f.started(1, &head);
+    drop((ann, bob));
+    f.hub.stop_work();
+    f.hub.drain_work();
+    let db = Database::open(&f.paths.dsn).unwrap();
+    db.execute("UPDATE tasks SET check_commands = REPLACE(check_commands, 'sleep 60', 'true') WHERE id = 1", ()).unwrap();
+    let receipt = |text: &str| text.split_once(&format!("\nReceipt of task 1 at {}:\n", &head[..7])).map(|(_, rows)| rows.to_owned());
+
+    // the check that was cut runs again, then wakes the reviewer
+    let (hub, posts) = restart_checks(&f);
+    let post = posts.recv_timeout(Duration::from_secs(8)).unwrap();
+    assert_eq!((post.about.step.as_deref(), post.about.whom.as_deref()), (Some("check.pass"), Some("bob")), "{}", post.body);
+
+    // cut again before the reviewer reads: the check is over, its wake waits
+    let (again, _posts) = restart_checks(&f);
+    for hub in [hub, again] {
+        let mut bob = Local::join(hub, &f.paths, "bob").unwrap();
+        let rows = receipt(&call(&mut bob, "read", serde_json::json!({}))).expect("no receipt");
+        assert!(rows.starts_with("- not run: no project check (none is set)\n- pass "), "{rows}");
+        assert!(rows.lines().nth(1).unwrap().ends_with(": $ test -e go || { touch started; sleep 60; }"), "{rows}");
+        assert_eq!(rows.matches("test -e go").count(), 1, "{rows}");
+        assert_eq!(receipt(&call(&mut bob, "read", serde_json::json!({}))), None);
+    }
+    // once the read is kept, no later start gives it again
+    let (hub, _posts) = restart_checks(&f);
+    let mut bob = Local::join(hub.clone(), &f.paths, "bob").unwrap();
+    read(&mut bob);
+    drop(bob);
+    let (last, _posts) = restart_checks(&f);
+    let mut bob = Local::join(last, &f.paths, "bob").unwrap();
+    assert_eq!(receipt(&read(&mut bob)), None);
+}
+
 /// The effect and the rows are written, the notice is not: collab was cut
 /// there. The check runs again at the next start, on the same rows.
 #[test]
@@ -198,11 +245,16 @@ fn a_receipt_names_the_shot_and_the_measurements_of_its_commit() {
     metric(&mut ann, 9.0, "q6", None);
     metric(&mut ann, 7.25, "q6", None);
     metric(&mut ann, 40.0, "q9 cold", None);
+    // another member's run of the same name
+    f.hub.add_metric(1, "bob", "q6", 8.5, Some("ms"), Some(&head[..7]), None).unwrap();
     f.hub.add_metric(1, SYSTEM, "cost", 1.0, Some("$"), Some(&head[..7]), None).unwrap();
     call(&mut ann, "done", serde_json::json!({"id": 1, "note": "ready", "shot": "shots/card.png"}));
     let none = "not run: no project check (none is set)";
-    assert_eq!(lines(&f.hub), [none, "given: shot card.png", "given: metric q6 7.25 ms", "given: metric q9 cold 40 ms"]);
+    // each run, not the last of its name
+    let runs = ["given: metric q6 9 ms", "given: metric q6 7.25 ms", "given: metric q9 cold 40 ms", "given: metric q6 8.5 ms"];
+    assert_eq!(lines(&f.hub), [&[none, "given: shot card.png"][..], &runs].concat());
     let rows = f.hub.read(|s| s.receipt(1)).unwrap();
+    assert_eq!(rows[2..].iter().map(|r| r.runner.as_str()).collect::<Vec<_>>(), ["ann", "ann", "ann", "bob"]);
     assert_eq!(rows[1].runner, "ann");
     assert_eq!(rows[1].criterion.as_deref(), Some("shot: the done card, light and dark"));
     assert_eq!((rows[2].kind, rows[2].criterion.as_deref()), (ReceiptKind::Metric, Some("metric: q6 before and after")));

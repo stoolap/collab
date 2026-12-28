@@ -293,20 +293,34 @@ impl Session {
         Ok(())
     }
 
+    /// The tasks in review whose reviewer did not yet read the notice that
+    /// wakes it, with that reviewer. None whose check still runs.
+    pub(crate) fn unread_reviews(&self) -> Result<Vec<(i64, String)>> {
+        self.db
+            .query(
+                "SELECT DISTINCT t.id, t.reviewer FROM tasks t JOIN messages m ON m.task = t.id AND m.whom = t.reviewer \
+                 LEFT JOIN agents a ON a.name = t.reviewer WHERE t.status = 'review' AND m.step IN ('check.pass', 'done.review') \
+                 AND m.id > COALESCE(a.seen, 0) AND (t.check_sha IS NULL OR t.check_passed = true)",
+                (),
+            )?
+            .map(|r| r.and_then(|r| Ok((r.get(0)?, r.get(1)?))))
+            .collect()
+    }
+
     /// The file of the newest shot that a delivery of the task gave.
     pub(crate) fn last_shot(&self, task: i64) -> Result<Option<String>> {
         let mut rows = self.db.query("SELECT what FROM receipts WHERE task = $1 AND kind = 'shot' ORDER BY id DESC LIMIT 1", (task,))?;
         rows.next().transpose()?.map(|r| r.get(0)).transpose()
     }
 
-    /// The members' measurements on the task as a receipt names them, one
-    /// for each name, its last value: those at commit `sha`, or with no
-    /// commit `owner`'s since the task's last done.
+    /// Each measurement of the members on the task as a receipt names it,
+    /// with its member: those at commit `sha`, or with no commit `owner`'s
+    /// since the task's last done.
     pub(crate) fn metrics_at(&self, task: i64, owner: &str, sha: Option<&str>) -> Result<Vec<(String, String)>> {
         let mut done = self.db.query("SELECT MAX(at) FROM messages WHERE task = $1 AND kind = 'done'", (task,))?;
         let done = if done.advance() { done.current_row().get(0).and_then(Value::as_timestamp) } else { None };
         let mut rows = self.db.query("SELECT author, name, value, unit, sha, at FROM metrics WHERE task = $1 AND author <> $2 ORDER BY id", (task, SYSTEM))?;
-        let mut out: Vec<(String, String, String)> = Vec::new();
+        let mut out = Vec::new();
         while rows.advance() {
             let r = rows.current_row();
             let author = text(r, 0);
@@ -317,12 +331,9 @@ impl Session {
             if !here {
                 continue;
             }
-            let name = text(r, 1);
             let value = r.get(2).and_then(Value::as_float64).unwrap_or(0.0);
-            let what = format!("{name} {value} {}", text(r, 3)).trim_end().to_owned();
-            out.retain(|(n, ..)| n != name);
-            out.push((name.to_owned(), author.to_owned(), what));
+            out.push((author.to_owned(), format!("{} {value} {}", text(r, 1), text(r, 3)).trim_end().to_owned()));
         }
-        rows.error().map_or(Ok(out.into_iter().map(|(_, author, what)| (author, what)).collect()), Err)
+        rows.error().map_or(Ok(out), Err)
     }
 }

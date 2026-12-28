@@ -680,12 +680,12 @@ fn a_change_is_read_once_due_and_never_once_reviewed() {
     hub.set_change(2, "bob", "d2".into(), "c2".into(), false);
     // not due till its reviewer is woken
     assert!(hub.take_changes(bob).is_empty());
-    hub.change_due(1);
+    hub.change_due(1, "bob");
     assert_eq!(hub.take_changes(bob), [(1, "bob".to_owned(), "d1".to_owned(), "c1".to_owned(), true)]);
     assert!(hub.take_changes(bob).is_empty());
     // reviewed (or dropped) before its wake: gone
     hub.forget_change(2);
-    hub.change_due(2);
+    hub.change_due(2, "bob");
     assert!(hub.take_changes(bob).is_empty());
 }
 
