@@ -1521,21 +1521,27 @@ mod windows_tests {
 
         let mut shell = Command::new("cmd.exe").args(["/Q", "/K"]).stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
         let family = Family::of(shell.id()).unwrap();
-        let until = |count| {
+        let until = |expected, stage| {
             let deadline = Instant::now() + Duration::from_secs(5);
-            while family.count().unwrap() != count {
-                assert!(Instant::now() < deadline, "not {count}");
+            loop {
+                let count = family.count().unwrap();
+                if count == expected {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "{stage}: expected {expected} active processes, got {count}");
                 std::thread::sleep(Duration::from_millis(20));
             }
         };
-        until(1);
+        until(1, "shell started");
         let mut input = shell.stdin.take().unwrap();
-        input.write_all(b"start /b ping.exe -n 4 127.0.0.1 >nul\r\n").unwrap();
-        until(2);
+        input.write_all(b"start /b ping.exe -n 4 127.0.0.1 >nul 2>nul\r\n").unwrap();
+        until(2, "command started");
         input.write_all(b"exit\r\n").unwrap();
-        shell.wait().unwrap();
-        assert_eq!(family.count().unwrap(), 1, "the command ended with its shell");
-        until(0);
+        assert!(shell.wait().unwrap().success());
+        // The job can count an exited process until Windows releases its references.
+        drop(shell);
+        until(1, "command outlives its shell");
+        until(0, "command exited");
     }
 
     #[test]
