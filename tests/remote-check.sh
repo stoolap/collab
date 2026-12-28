@@ -2,13 +2,15 @@
 # Check a commit on a Mac or Windows machine over SSH: cargo fmt, clippy and
 # nextest in one temporary directory there, each stage with a time limit.
 #
-#   tests/remote-check.sh mac|win SHA [--desktop] [--limit SECONDS] [--only FILTER] [--browser PATH]
+#   tests/remote-check.sh mac|win SHA [--desktop] [--limit SECONDS] [--only FILTER] [--browser PATH] [--jobs N]
 #   tests/remote-check.sh --summarize DIR
 #
 # --desktop runs desktop/check.sh there instead, as the one stage "desktop".
 # --only runs nextest with the given filterset, without fmt or clippy.
 # --browser names the browser of the browser tests on Windows. The default is
 # the first installed one. The Mac takes only Playwright's.
+# --jobs bounds the tests that run at the same time on Windows. Use 2 for
+# tests that start a browser.
 # --limit bounds clippy and nextest each (default 1500 s), or the desktop
 # stage; fmt has 120 s.
 # The first output line of the summary is "SHA · machine · stage · result ·
@@ -123,7 +125,7 @@ exit_status() {
 }
 
 usage() {
-    echo 'usage: tests/remote-check.sh mac|win SHA [--desktop] [--limit SECONDS] [--only FILTER] [--browser PATH]' >&2
+    echo 'usage: tests/remote-check.sh mac|win SHA [--desktop] [--limit SECONDS] [--only FILTER] [--browser PATH] [--jobs N]' >&2
     echo '       tests/remote-check.sh --summarize DIR' >&2
     exit 2
 }
@@ -146,12 +148,14 @@ fi
 limit=1500
 filter=''
 browser=''
+jobs=0
 while [ $# -ne 0 ]; do
     [ $# -ge 2 ] || usage
     case $1 in
         --limit) [[ $2 =~ ^[1-9][0-9]*$ ]] || usage; limit=$2 ;;
         --only) [[ -n $2 && $2 != *[$'\r\n']* ]] || usage; filter=$2 ;;
         --browser) [[ $host = win && -n $2 && $2 != *[$'\r\n']* ]] || usage; browser=$2 ;;
+        --jobs) [[ $host = win && $2 =~ ^[1-9][0-9]*$ ]] || usage; jobs=$2 ;;
         *) usage ;;
     esac
     shift 2
@@ -360,7 +364,7 @@ done
 
 if [ "$host" = win ]; then
     # The execution policy may refuse a script file: run its text instead.
-    on_host "& ([scriptblock]::Create([IO.File]::ReadAllText('$remote\\run.ps1'))) -Dir '$remote' -FmtLimit 120 -BuildLimit $limit$("$desktop" && echo ' -Desktop')" | tr -d '\r' | tee "$out/run.log" || true
+    on_host "& ([scriptblock]::Create([IO.File]::ReadAllText('$remote\\run.ps1'))) -Dir '$remote' -FmtLimit 120 -BuildLimit $limit -Jobs $jobs$("$desktop" && echo ' -Desktop')" | tr -d '\r' | tee "$out/run.log" || true
 else
     on_host "dir=$(printf '%q' "$remote") desktop=$desktop fmt_limit=120 build_limit=$limit
 $(cat "$stage_dir/run.sh")" | tee "$out/run.log" || true
