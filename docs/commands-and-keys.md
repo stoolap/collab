@@ -105,5 +105,12 @@ The advisor reads the command, how it ended and up to 4 KiB of its output
 with its next message; with no advisor running, every member does. The
 result wakes no one. It stays in the group's history, where any member can
 look it up. The password you type for a command is not part of it, but
-what the command prints is: do not print a secret with `$`. The latest
-personal command result can stay beside the composer.
+what the command prints is: do not print a secret with `$`.
+
+### Command results in Web
+
+{% include release-note.html after="0.9.1" %}
+
+The latest personal command result appears inside the composer. Scroll the
+output to read more. Use **Stop** to stop a running command or **Close** to
+hide the result.

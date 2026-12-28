@@ -121,3 +121,12 @@ files.
 
 The [browser tool](browser-tool.md) lets members inspect local pages and
 open approved sites.
+
+## New messages before a post or task
+
+{% include release-note.html after="0.9.1" %}
+
+Collab can hold a member's post or new task to show relevant unread messages
+first. The member can then decide whether to change, retry, or drop the
+action. If the messages were recalled and there is no news to show, Collab
+does not hold the action for them.

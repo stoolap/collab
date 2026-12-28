@@ -103,6 +103,15 @@ For several steps under one lock, use `collab lock build -- sh -c 'cargo fmt --c
 `collab serve` runs the group without a screen and starts no members;
 each MCP client joins with `collab mcp --as NAME`.
 
+## Return to unread messages
+
+{% include release-note.html after="0.9.1" %}
+
+When you return to a conversation you left open in Web or Tern, Collab
+scrolls to the first new message. If you leave the conversation before it
+shows those messages, they stay unread. A conversation opened from search
+keeps the match in view and leaves new messages unread.
+
 ## Follow a turn
 
 - The turn receipt shows elapsed time and, when known, tokens and cost.
