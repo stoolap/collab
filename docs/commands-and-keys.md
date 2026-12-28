@@ -18,7 +18,7 @@ compact between turns to limit context growth.
 | Command | What it does |
 | --- | --- |
 | `/task title` | add a task; `/task at 18:00 @bob title` schedules it |
-| `/quick request` | send a small, clear request to a writer for a short review |
+| `/quick request` | send a small, clear request to a writer for a short review; see [Quick tasks](#quick-tasks) |
 | `/assign 4 @bob` | give task 4 to bob and wake him |
 | `/task-edit 4 [title]` | change the title or acceptance criteria |
 | `/task-drop 4 reason`, `/task-reopen 4 handoff` | drop a task or return it to the open list |
@@ -41,7 +41,7 @@ compact between turns to limit context growth.
 | `/rename title`, `/rename -` | name the session or clear its title |
 | `/login [platform]` | show provider sign-in options |
 | `/logout openai` | show how to sign out of ChatGPT or remove the saved API key |
-| `/browser-sites`, `/browser-sites revoke ORIGIN` | list or remove saved site browser approvals for this project |
+| `/browser-sites`, `/browser-sites revoke ORIGIN` | list or remove saved site approvals of the [browser tool](browser-tool.md) for this project |
 | `/pause`, `/resume` | send members nothing new; then send what waited |
 | `/restart` | rebuild Collab (in its own repository) and start the members again |
 | `/usage`, `/tape` | open Usage (`/spend` and `/cost` also work); open the Work Tape of calls and task stages |
@@ -70,6 +70,8 @@ compact between turns to limit context growth.
 | Ctrl+C | while Collab closes, leave without waiting for the members |
 
 ## Quick tasks
+
+{% include release-note.html after="0.9.1" %}
 
 Use `/quick` for a small, clear change. Collab assigns it to an eligible
 writer or waits for one to become free. If no session can take quick tasks,

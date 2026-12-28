@@ -160,12 +160,12 @@ See [Releases](https://github.com/stoolap/collab/releases) for changes in each v
 
 ## Documentation
 
-- [Desktop app](docs/desktop.md) and [browser workspace](docs/browser.md): projects, tabs, SSH and pairing.
+- [Desktop app](docs/desktop.md) and [browser workspace](docs/browser.md): projects, tabs, [terminal tabs](docs/desktop.md#terminal-tab), SSH and pairing.
 - [Projects in Docker](docs/docker.md): what the container limits and what it shares with your repository.
 - [Commands and keys](docs/commands-and-keys.md) and [screens and shells](docs/screens-and-shells.md): shortcuts, Tern, other terminals and personal commands.
 - [Roles and plans](docs/roles-and-plans.md): task assignment, reviews and merges.
 - [Providers and sign-in](docs/providers-and-sign-in.md): accounts, models and usage. See also [OpenAI usage data](docs/openai-usage.md).
-- [Member tools](docs/member-tools.md), [MCP servers](docs/mcp-servers.md) and [repository trust](docs/repository-trust.md): what members can use and what needs your approval.
+- [Member tools](docs/member-tools.md), the [browser tool](docs/browser-tool.md), [MCP servers](docs/mcp-servers.md) and [repository trust](docs/repository-trust.md): what members can use and what needs your approval.
 - [Data and maintenance](docs/data-and-maintenance.md) and [verification notes](docs/verification.md): local storage, checks and what was tested.
 
 ## Development
@@ -315,5 +315,6 @@ Their notices are in `web-licenses.txt` in each release archive, built from the
 installed packages by `web/tools/licenses.ts`.
 
 The binary links Rust crates under their own licenses. Their notices, and the
-Rust standard library's, are in `rust-licenses.txt` in each release archive,
-built from the crates' own license files by `release/rust_licenses.py`.
+Rust standard library's, are in `rust-licenses.txt` in each release archive
+and desktop package, built from the crates' own license files by
+`release/rust_licenses.py`.

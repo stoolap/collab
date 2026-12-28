@@ -26,9 +26,6 @@ member's own background job. `compare_shots` compares two images pixel by
 pixel and returns a bounded preview when the images differ. The `refusals`
 table records rule denials with sensitive values masked.
 
-The [browser tool](browser-tool.md) lets members inspect local pages and
-open approved sites.
-
 An `ask` call returns as soon as the card is saved. You can answer later,
 even after a restart. A reply wakes only the member who asked. Existing
 Claude Code and OpenAI conversations keep their tool lists. Use
@@ -117,3 +114,10 @@ one-time approval to edit one of these files with Edit or Write. The
 card shows the change. An Antigravity member needs one-time approval
 with `edit_file` or `write_file`. An OpenAI member cannot edit these
 files.
+
+## Browser tool
+
+{% include release-note.html after="0.9.1" %}
+
+The [browser tool](browser-tool.md) lets members inspect local pages and
+open approved sites.
