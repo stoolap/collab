@@ -95,6 +95,14 @@ Chromium cannot pass the sandbox check, the tool returns:
 
 > Chromium's sandbox does not work on this system. Sites stay closed; local pages work.
 
+{% include release-note.html after="0.9.2" %}
+
+The refusal also names the browser that Collab tried and says what can
+help: install Google Chrome or Chromium and open the site again, or
+restart Collab with `COLLAB_BROWSER` set to a browser whose sandbox works.
+After a refusal, or when it found no browser, Collab searches again at the
+next call. You do not need to restart Collab after you install one.
+
 On macOS, the check relies on the system call `sandbox_check`, which Apple
 does not document. If a macOS version answers it differently, sites stay
 closed there. They also stay closed when Collab itself runs inside a macOS

@@ -22,7 +22,7 @@ fn browser_site_start_proves_the_sandbox_or_refuses() {
     drop(local);
     if let Err(why) = Page::start_site(exe, Proxy::start_site().unwrap(), wait(), false) {
         // A Linux system can refuse Chromium its namespaces. macOS always has the sandbox.
-        assert!(why == SITE_SANDBOX && std::env::consts::OS == "linux", "{why}");
+        assert!(why == exe.sandbox_refused() && std::env::consts::OS == "linux", "{why}");
         println!("{why}");
     }
 }

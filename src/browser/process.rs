@@ -18,7 +18,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock, TryLockError};
+use std::sync::{Mutex, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -52,6 +52,7 @@ pub(super) const CHECK_IN: &str = "--gcm-checkin-url=data:,";
 /// prediction models 10 seconds after the start. No feature turns it off.
 pub(super) const MODELS: &str = "--disable-optimization-guide-model-downloads-for-benchmarking";
 pub(super) const SITE_SANDBOX: &str = "Chromium's sandbox does not work on this system. Sites stay closed; local pages work.";
+const SITE_SANDBOX_HELP: &str = "Ask the person to install Google Chrome or Chromium and open the site again, or to restart Collab with COLLAB_BROWSER set to a browser whose sandbox works.";
 const INSIDE_SANDBOX: &str = "Collab runs inside a sandbox, so it cannot check Chromium's sandbox. Sites stay closed; local pages work.";
 pub(super) const FLAGS: &[&str] = &[
     "--headless=new",
@@ -84,6 +85,7 @@ pub(super) const FLAGS: &[&str] = &[
 
 pub(super) struct Executable {
     path: PathBuf,
+    search_again: AtomicBool,
     no_sandbox: AtomicBool,
     webrtc: Mutex<Option<(String, bool)>>,
     #[cfg(test)]
@@ -96,20 +98,42 @@ impl Executable {
     }
 
     pub(super) fn installed_for(stopped: &dyn Fn() -> bool) -> Option<&'static Self> {
-        static FOUND: OnceLock<Option<Executable>> = OnceLock::new();
-        if FOUND.get().is_none() {
-            let found = find(stopped).map(Self::new);
-            if stopped() {
-                return None;
-            }
-            let _ = FOUND.set(found);
+        static FOUND: Mutex<Option<&Executable>> = Mutex::new(None);
+        Self::known_or(&FOUND, stopped, || find(stopped))
+    }
+
+    /// The browser in `found`. Without one, or after a sandbox refusal, it
+    /// searches: the person can install a browser while Collab runs.
+    fn known_or(found: &Mutex<Option<&'static Self>>, stopped: &dyn Fn() -> bool, find: impl FnOnce() -> Option<PathBuf>) -> Option<&'static Self> {
+        let known = *found.lock().unwrap_or_else(PoisonError::into_inner);
+        if known.is_some_and(|exe| !exe.search_again.load(Ordering::Acquire)) {
+            return known;
         }
-        FOUND.get()?.as_ref()
+        // The search runs programs, so it does not hold the lock.
+        let path = find();
+        if stopped() {
+            return None;
+        }
+        let mut found = found.lock().unwrap_or_else(PoisonError::into_inner);
+        match (path, *found) {
+            (Some(path), Some(exe)) if exe.path == path => exe.search_again.store(false, Ordering::Release),
+            // Pages keep a reference. Only a change of the browser leaks one.
+            (Some(path), _) => *found = Some(Box::leak(Box::new(Self::new(path)))),
+            (None, _) => {}
+        }
+        *found
+    }
+
+    /// Why no site opens with this browser. The next call searches again.
+    pub(super) fn sandbox_refused(&self) -> String {
+        self.search_again.store(true, Ordering::Release);
+        format!("{SITE_SANDBOX} Collab tried {}. {SITE_SANDBOX_HELP}", self.path.display())
     }
 
     pub(super) fn new(path: PathBuf) -> Self {
         Self {
             path,
+            search_again: AtomicBool::new(false),
             no_sandbox: AtomicBool::new(false),
             webrtc: Mutex::new(None),
             #[cfg(test)]
@@ -449,6 +473,29 @@ impl Drop for Process {
 
 fn chromium(product: &str) -> bool {
     ["Chrome/", "Chromium/", "HeadlessChrome/", "Edg/"].iter().any(|prefix| product.starts_with(prefix))
+}
+
+#[test]
+fn browser_search_runs_again_after_no_result_or_a_sandbox_refusal() {
+    let found = Mutex::new(None);
+    let search = |result: Option<&str>| Executable::known_or(&found, &|| false, || result.map(PathBuf::from));
+    let known = || Executable::known_or(&found, &|| false, || panic!("searched for a known browser"));
+    assert!(search(None).is_none());
+    let first = search(Some("first")).unwrap();
+    assert!(std::ptr::eq(known().unwrap(), first));
+
+    let why = first.sandbox_refused();
+    assert!(why.starts_with(SITE_SANDBOX) && why.contains("Collab tried first.") && why.contains("COLLAB_BROWSER"), "{why}");
+    // A stopped search decides nothing.
+    assert!(Executable::known_or(&found, &|| true, || None).is_none());
+    // The same browser again: one search for each refusal.
+    assert!(std::ptr::eq(search(Some("first")).unwrap(), first));
+    assert!(std::ptr::eq(known().unwrap(), first));
+
+    first.sandbox_refused();
+    let second = search(Some("second")).unwrap();
+    assert_eq!(second.path, Path::new("second"));
+    assert!(std::ptr::eq(known().unwrap(), second));
 }
 
 /// It runs itself again in a sandbox. No browser starts there.

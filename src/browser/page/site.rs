@@ -16,6 +16,18 @@ impl Page {
         if !proxy.is_site() {
             return Err("A site browser needs a site proxy. Sites stay closed.".into());
         }
+        let result = Self::start_checked_site(
+            exe,
+            proxy,
+            wait,
+            #[cfg(test)]
+            allow_without_sandbox,
+        );
+        // Without site support no other browser helps.
+        result.map_err(|why| if browser::SITE_SUPPORTED && why == SITE_SANDBOX { exe.sandbox_refused() } else { why })
+    }
+
+    fn start_checked_site(exe: &Executable, proxy: Proxy, wait: Wait<'_>, #[cfg(test)] allow_without_sandbox: bool) -> Result<Self, String> {
         let process = exe.start_site(
             proxy.address(),
             wait,
