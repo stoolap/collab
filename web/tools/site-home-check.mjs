@@ -116,7 +116,7 @@ assert.deepEqual([6, 22, 38].map(at => [ico[at], ico[at + 1]]), [[16, 16], [32, 
 const docGroups = {
   Start: ["desktop", "browser", "providers-and-sign-in"],
   Guides: ["roles-and-plans", "docker", "screens-and-shells", "repository-trust"],
-  Reference: ["commands-and-keys", "member-tools", "mcp-servers", "data-and-maintenance", "openai-usage", "verification"],
+  Reference: ["commands-and-keys", "member-tools", "browser-tool", "mcp-servers", "data-and-maintenance", "openai-usage", "verification"],
 };
 const version = text(documents.get("/index.html").find(node => attr(node, "class") === "version")).slice(1);
 assert.match(version, /^\d+\.\d+\.\d+$/, "Set the published version in docs/_config.yml.");
@@ -134,6 +134,7 @@ const descriptions = {
   "repository-trust": "Decide whether to trust a repository before members start.",
   "commands-and-keys": "Look up Collab's commands and keys, and run a personal command.",
   "member-tools": "See the tools that members use to post, take tasks, review work and ask you questions.",
+  "browser-tool": "Let members inspect local pages and open public sites with approval.",
   "mcp-servers": "Add an MCP server for all members, and approve the tools it offers.",
   "data-and-maintenance": "See where Collab keeps a project's data, and update or check the standalone CLI.",
   "openai-usage": "Read the token counts that Collab keeps for OpenAI requests, and remove old request detail.",

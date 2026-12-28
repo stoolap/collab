@@ -4,7 +4,7 @@
 //! site's own search index. Use only `std` here.
 
 /// The guides in the order of `docs/_data/documentation.yml`.
-const GUIDES: [(&str, &str); 13] = [
+const GUIDES: &[(&str, &str)] = &[
     ("desktop", include_str!("../../docs/desktop.md")),
     ("browser", include_str!("../../docs/browser.md")),
     ("providers-and-sign-in", include_str!("../../docs/providers-and-sign-in.md")),
@@ -14,6 +14,7 @@ const GUIDES: [(&str, &str); 13] = [
     ("repository-trust", include_str!("../../docs/repository-trust.md")),
     ("commands-and-keys", include_str!("../../docs/commands-and-keys.md")),
     ("member-tools", include_str!("../../docs/member-tools.md")),
+    ("browser-tool", include_str!("../../docs/browser-tool.md")),
     ("mcp-servers", include_str!("../../docs/mcp-servers.md")),
     ("data-and-maintenance", include_str!("../../docs/data-and-maintenance.md")),
     ("openai-usage", include_str!("../../docs/openai-usage.md")),
@@ -34,7 +35,7 @@ pub(crate) struct Topic {
 
 pub(crate) fn topics() -> Vec<Topic> {
     let mut topics = Vec::new();
-    for (file, source) in GUIDES {
+    for &(file, source) in GUIDES {
         read(file, source, &mut topics);
     }
     topics
