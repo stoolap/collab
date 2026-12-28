@@ -225,8 +225,32 @@ fn browser_site_open_tells_a_dead_address_from_a_refused_origin() {
     let mut call = fixture("alice", root.path(), json!([{"op":"open","url":"https://site.test/"}]));
     call.site = Some(Site { saved: &|_| Ok(vec![]), approve: &|_, _| Ok(true), proxy: Some(&make) });
     let output = pool.run_with(call, exe);
-    assert!(output.is_error && output.text.contains("No connection: https://site.test:443, connect failed.\n"), "{}", output.text);
+    assert!(output.is_error && output.text.contains("No connection: https://site.test:443, connect failed."), "{}", output.text);
     assert!(!output.text.contains("Blocked: https://site.test"), "{}", output.text);
+}
+
+#[test]
+fn browser_site_result_leaves_out_only_the_start_check() {
+    if !crate::platform::browser::SITE_SUPPORTED {
+        return;
+    }
+    let Some(exe) = Executable::installed() else { return };
+    let root = tempfile::tempdir().unwrap();
+    let server = Http::new();
+    let pool = Pool::default();
+    let make = || site_proxy(server.at, server.at);
+    let run = |steps| {
+        let mut call = fixture("alice", root.path(), steps);
+        call.site = Some(Site { saved: &|_| Ok(vec![]), approve: &|_, _| Ok(true), proxy: Some(&make) });
+        pool.run_with(call, exe)
+    };
+    let opened = run(json!([{"op":"open","url":"http://site.test/"}]));
+    assert!(!opened.is_error && !opened.text.contains("browser-check"), "{}", opened.text);
+    let page = run(json!([{"op":"eval","js":"Promise.all(['collab-browser-check', 'collab-browser-check-0000000000000000', 'other']
+        .map(name => fetch(`https://${name}.invalid/`).catch(() => 'blocked')))"}]));
+    for name in ["collab-browser-check", "collab-browser-check-0000000000000000", "other"] {
+        assert!(page.text.contains(&format!("Blocked: https://{name}.invalid:443, ")), "{}", page.text);
+    }
 }
 
 #[test]

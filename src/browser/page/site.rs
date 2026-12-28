@@ -1,13 +1,13 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use ring::rand;
 use serde_json::{Value, json};
 
 use super::{Error, EventCommand, Executable, Page, Proxy, Wait};
 use crate::browser::process::SITE_SANDBOX;
 use crate::platform::browser;
 
-const PROBE: &str = "https://collab-browser-check.invalid/pickers";
 const PROCESSES: &str = "SystemInfo.getProcessInfo";
 const SANDBOX_WAIT: Duration = Duration::from_secs(1);
 
@@ -68,13 +68,19 @@ impl Page {
     }
 
     fn open_site_probe(&mut self, wait: Wait<'_>) -> Result<(), String> {
-        self.call("Fetch.enable", json!({"patterns":[{"urlPattern":PROBE}]}), wait).map_err(|e| e.to_string())?;
+        if self.site_check.is_empty() {
+            // A page cannot guess the name and so hide its own request.
+            let random = rand::generate::<[u8; 8]>(&rand::SystemRandom::new()).map_err(|_| "Cannot get random bytes. Sites stay closed.")?;
+            self.site_check = format!("https://collab-browser-check-{:016x}.invalid", u64::from_be_bytes(random.expose()));
+        }
+        let url = format!("{}/pickers", self.site_check);
+        self.call("Fetch.enable", json!({"patterns":[{"urlPattern":url}]}), wait).map_err(|e| e.to_string())?;
         let session = self.session.as_str();
         self.process
             .cdp
-            .call_with_events(Some(session), "Page.navigate", json!({"url":PROBE}), wait, |event| {
+            .call_with_events(Some(session), "Page.navigate", json!({"url":url}), wait, |event| {
                 let params = &event["params"];
-                if event["sessionId"] != session || event["method"] != "Fetch.requestPaused" || params["request"]["url"] != PROBE {
+                if event["sessionId"] != session || event["method"] != "Fetch.requestPaused" || params["request"]["url"] != url {
                     return None;
                 }
                 Some(EventCommand {
@@ -86,11 +92,19 @@ impl Page {
             })
             .map_err(|e| e.to_string())?;
         let context = self.evaluate("[location.href, isSecureContext]", wait).map_err(|e| e.to_string())?;
-        if context != json!([PROBE, true]) {
+        if context != json!([url, true]) {
             return Err("Cannot verify the browser in a secure context. Sites stay closed.".into());
         }
         self.call("Fetch.disable", json!({}), wait).map_err(|e| e.to_string())?;
         Ok(())
+    }
+
+    /// The requests that the proxy refused, without those for the start
+    /// check: Chromium can still connect to its origin after the check ends.
+    pub(in crate::browser) fn take_blocked(&self) -> Vec<(String, usize)> {
+        let mut blocked = self.proxy.take_blocked();
+        blocked.retain(|(origin, _)| self.site_check.is_empty() || origin.strip_suffix(":443") != Some(&self.site_check));
+        blocked
     }
 }
 

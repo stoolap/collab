@@ -546,7 +546,7 @@ fn collect_notices(page: &mut Page, notices: &mut Text, site_blocks: &mut BTreeM
     for notice in page.take_guard_notices() {
         let _ = writeln!(notices, "{notice}");
     }
-    for (target, n) in page.proxy.take_blocked() {
+    for (target, n) in page.take_blocked() {
         if page.proxy.is_site() {
             let count = site_blocks.entry(target).or_default();
             *count = count.saturating_add(n);

@@ -99,6 +99,8 @@ pub(super) struct Page {
     interaction: Interaction,
     width: u32,
     height: u32,
+    /// The origin of the site start check. Empty in local mode.
+    site_check: String,
     #[cfg(test)]
     pub(super) settle_time: Duration,
     #[cfg(test)]
@@ -150,6 +152,7 @@ impl Page {
             interaction: Interaction::default(),
             width: 1280,
             height: 800,
+            site_check: String::new(),
             #[cfg(test)]
             settle_time: Duration::ZERO,
             #[cfg(test)]

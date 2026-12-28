@@ -38,6 +38,27 @@ fn browser_site_proof_fails_for_a_browser_without_a_sandbox() {
     assert_eq!(page.prove_sandbox(wait()).unwrap_err(), SITE_SANDBOX);
 }
 
+#[test]
+fn browser_site_start_check_has_a_random_name_and_the_proxy_refuses_it() {
+    if !browser::SITE_SUPPORTED {
+        return;
+    }
+    let Some(exe) = Executable::installed() else { return };
+    let names = [(); 2].map(|()| {
+        let page = Page::start_site(exe, Proxy::start_site().unwrap(), wait(), true).unwrap();
+        let origin = format!("{}:443", page.site_check);
+        let mut blocked = Vec::new();
+        let until = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < until && !blocked.iter().any(|(to, _)| *to == origin) {
+            blocked.extend(page.proxy.take_blocked());
+            std::thread::park_timeout(Duration::from_millis(5));
+        }
+        assert!(blocked.iter().any(|(to, _)| *to == origin), "{origin}: {blocked:?}");
+        origin
+    });
+    assert_ne!(names[0], names[1]);
+}
+
 #[cfg(unix)]
 #[test]
 fn browser_site_proof_needs_the_systems_word_for_each_renderer() {

@@ -123,8 +123,10 @@ blocks loopback, private, and other non-public addresses. If a name
 resolves to any non-public address, the proxy refuses it. Redirects and
 page resources do not open approval cards. An unapproved origin gives a
 `Blocked:` line. Ask the member to open that origin explicitly if it needs
-approval. The site browser has no file door and denies location,
-notifications, camera, microphone, and clipboard reads.
+approval. The result leaves out only the origin of Collab's own start
+check, which has a new random name at each browser start. The site browser
+has no file door and denies location, notifications, camera, microphone,
+and clipboard reads.
 
 A `No connection:` line names an approved origin that the proxy could not
 reach, with the reason. The proxy waits up to 3 seconds for each address
