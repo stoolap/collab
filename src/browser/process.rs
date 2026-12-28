@@ -34,6 +34,13 @@ const NAMES: &[&str] =
     &["chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "microsoft-edge", "microsoft-edge-stable", "chrome-headless-shell"];
 const WEBRTC: &str = "--force-webrtc-ip-handling-policy=disable_non_proxied_udp";
 pub(super) const PICKERS: &str = "--disable-blink-features=FileSystemAccessLocal";
+/// Requests that Chromium makes itself. In a step result, each would look
+/// like one that the page made. In order: the time, form predictions, a
+/// connection to the search engine, its AI mode, and in 159 the spelling
+/// dictionary, which the profile turns off too. An unknown name is ignored,
+/// but a second `--disable-features` replaces the first.
+pub(super) const OWN_REQUESTS: &str =
+    "--disable-features=NetworkTimeServiceQuerying,AutofillServerCommunication,PreconnectToSearch,AimEnabled,OnDemandSpellcheckInitialization";
 pub(super) const SITE_SANDBOX: &str = "Chromium's sandbox does not work on this system. Sites stay closed; local pages work.";
 pub(super) const FLAGS: &[&str] = &[
     "--headless=new",
@@ -47,6 +54,7 @@ pub(super) const FLAGS: &[&str] = &[
     // Chromium 159 and older cannot cancel the pickers that a page opens
     // with `showOpenFilePicker` and its siblings.
     PICKERS,
+    OWN_REQUESTS,
     // Without this, Chrome can ask the person for their Keychain.
     #[cfg(target_os = "macos")]
     "--use-mock-keychain",
@@ -287,11 +295,16 @@ impl Process {
         std::fs::write(profile.path().join("Local State"), state)?;
         // Full Chromium gets the WebRTC policy from the profile, not the
         // force-policy switch alone (chrome/browser/renderer_preferences_util.cc).
+        let mut prefs = json!({});
         if flags.clone().any(|flag| flag == WEBRTC) {
-            let default = profile.path().join("Default");
-            std::fs::create_dir(&default)?;
-            std::fs::write(default.join("Preferences"), br#"{"webrtc":{"ip_handling_policy":"disable_non_proxied_udp"}}"#)?;
+            prefs["webrtc"] = json!({"ip_handling_policy":"disable_non_proxied_udp"});
         }
+        if flags.clone().any(|flag| flag == OWN_REQUESTS) {
+            prefs["browser"] = json!({"enable_spellchecking":false});
+        }
+        let default = profile.path().join("Default");
+        std::fs::create_dir(&default)?;
+        std::fs::write(default.join("Preferences"), prefs.to_string())?;
         let mut dir = std::ffi::OsString::from("--user-data-dir=");
         dir.push(profile.path());
         let mut cmd = Command::new(&exe.path);

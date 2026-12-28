@@ -13,7 +13,7 @@ use serde_json::json;
 use super::cdp::{Error, Wait};
 use super::page::{Page, Step};
 use super::pool::Pool;
-use super::process::{Executable, FLAGS, PICKERS};
+use super::process::{Executable, FLAGS, OWN_REQUESTS, PICKERS};
 use super::proxy::Proxy;
 use super::{Call, Output};
 
@@ -384,6 +384,17 @@ fn command_line(page: &Page) -> String {
     processes::command_line(page.pid())
 }
 
+/// Chromium reads only the last `--disable-features` that it gets.
+pub(super) fn assert_own_requests_off(page: &Page) {
+    let args = command_line(page);
+    assert!(args.contains(OWN_REQUESTS) && args.matches("--disable-features=").count() == 1, "{args}");
+    assert!(args.matches("--enable-features=").count() <= 1, "{args}");
+    let prefs = std::fs::read(page.profile().join("Default/Preferences")).unwrap();
+    let prefs: serde_json::Value = serde_json::from_slice(&prefs).unwrap();
+    assert_eq!(prefs["browser"]["enable_spellchecking"], false, "{prefs}");
+    assert_eq!(prefs["webrtc"]["ip_handling_policy"], "disable_non_proxied_udp", "{prefs}");
+}
+
 #[test]
 fn browser_remembers_the_webrtc_check_for_the_tested_version() {
     let exe = Executable::new("chromium-fixture".into());
@@ -562,6 +573,54 @@ fn browser_proxy_is_the_network_door_for_page_requests() {
         assert!(eventually(|| page.proxy.take_blocked().iter().any(|(to, _)| *to == target)), "{name}: the proxy did not see {target}");
         assert_eq!(observer.connections(), 0, "{name}: the blocked request connected");
     }
+}
+
+/// A member reads each `Blocked:` line as a request of the page.
+#[test]
+fn browser_makes_no_request_of_its_own() {
+    let Some(exe) = Executable::installed() else { return };
+    let root = tempfile::tempdir().unwrap();
+    let form = "<!doctype html><form><input id=name name=name><input type=password name=password><button type=button>Send</button></form><textarea></textarea>";
+    std::fs::write(root.path().join("form.html"), form).unwrap();
+    let run = |control| {
+        let proxy = Proxy::start(root.path(), root.path(), Box::new(|_| None)).unwrap();
+        let flags = FLAGS.iter().copied().filter(|flag| !control || *flag != OWN_REQUESTS);
+        let process = exe.start_with(Some(proxy.address()), wait(), flags).unwrap();
+        // The page takes what was blocked before it checks the proxy.
+        thread::sleep(Duration::from_millis(500));
+        let mut blocked = proxy.take_blocked();
+        let mut page = Page::attach(process, proxy, wait()).unwrap();
+        if !control {
+            assert_own_requests_off(&page);
+        }
+        for step in [
+            json!({"op":"open", "file":"form.html"}),
+            json!({"op":"type", "target":"#name", "text":"speling"}),
+            json!({"op":"type", "target":"textarea", "text":"speling"}),
+            json!({"op":"click", "target":"button"}),
+            json!({"op":"open", "file":"form.html"}),
+        ] {
+            page.step(serde_json::from_value(step).unwrap(), wait()).unwrap();
+        }
+        let form_predictions = |blocked: &[(String, usize)]| blocked.iter().any(|(to, _)| to == "content-autofill.googleapis.com:443");
+        if control {
+            eventually(|| {
+                blocked.extend(page.proxy.take_blocked());
+                form_predictions(&blocked)
+            });
+        } else {
+            thread::sleep(Duration::from_millis(1000));
+            blocked.extend(page.proxy.take_blocked());
+        }
+        (form_predictions(&blocked), blocked, command_line(&page).contains("chrome-headless-shell"))
+    };
+    let ((_, own, _), (predictions, seen, shell)) = thread::scope(|scope| {
+        let control = scope.spawn(|| run(true));
+        (run(false), control.join().unwrap())
+    });
+    // Unlike full Chromium, the Headless Shell has none of these services.
+    assert!(shell || predictions, "{seen:?}");
+    assert!(own.is_empty(), "{own:?}");
 }
 
 #[test]

@@ -45,6 +45,7 @@ fn browser_site_denies_permissions_and_http_auth() {
     .unwrap();
     assert!(proxy.allow_origin(Origin::parse("http://site.test").unwrap()));
     let mut page = Page::start_site(exe, proxy, wait(), true).unwrap();
+    crate::browser::tests::assert_own_requests_off(&page);
     listener.set_nonblocking(true).unwrap();
     let fixture = std::thread::spawn(move || {
         let until = Instant::now() + Duration::from_secs(8);
