@@ -115,5 +115,5 @@ pub(super) const TEXT_LIMIT: usize = 12_000;
 pub(super) const CUT: &str = "\n[Output cut.]";
 
 pub(crate) fn available() -> bool {
-    super::process::Executable::installed().is_some()
+    super::process::Executable::installed_for(&|| false).is_some()
 }

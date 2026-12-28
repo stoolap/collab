@@ -18,7 +18,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, PoisonError, TryLockError};
+use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -93,20 +93,22 @@ pub(super) struct Executable {
 }
 
 impl Executable {
+    /// A test keeps its browser until its process ends.
+    #[cfg(test)]
     pub(super) fn installed() -> Option<&'static Self> {
-        Self::installed_for(&|| false)
+        Self::installed_for(&|| false).map(|exe| &**Box::leak(Box::new(exe)))
     }
 
-    pub(super) fn installed_for(stopped: &dyn Fn() -> bool) -> Option<&'static Self> {
-        static FOUND: Mutex<Option<&Executable>> = Mutex::new(None);
+    pub(super) fn installed_for(stopped: &dyn Fn() -> bool) -> Option<Arc<Self>> {
+        static FOUND: Mutex<Option<Arc<Executable>>> = Mutex::new(None);
         Self::known_or(&FOUND, stopped, || find(stopped))
     }
 
     /// The browser in `found`. Without one, or after a sandbox refusal, it
     /// searches: the person can install a browser while Collab runs.
-    fn known_or(found: &Mutex<Option<&'static Self>>, stopped: &dyn Fn() -> bool, find: impl FnOnce() -> Option<PathBuf>) -> Option<&'static Self> {
-        let known = *found.lock().unwrap_or_else(PoisonError::into_inner);
-        if known.is_some_and(|exe| !exe.search_again.load(Ordering::Acquire)) {
+    fn known_or(found: &Mutex<Option<Arc<Self>>>, stopped: &dyn Fn() -> bool, find: impl FnOnce() -> Option<PathBuf>) -> Option<Arc<Self>> {
+        let known = found.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        if known.as_ref().is_some_and(|exe| !exe.search_again.load(Ordering::Acquire)) {
             return known;
         }
         // The search runs programs, so it does not hold the lock.
@@ -115,13 +117,11 @@ impl Executable {
             return None;
         }
         let mut found = found.lock().unwrap_or_else(PoisonError::into_inner);
-        match (path, *found) {
+        match (path, &*found) {
             (Some(path), Some(exe)) if exe.path == path => exe.search_again.store(false, Ordering::Release),
-            // Pages keep a reference. Only a change of the browser leaks one.
-            (Some(path), _) => *found = Some(Box::leak(Box::new(Self::new(path)))),
-            (None, _) => {}
+            (path, _) => *found = path.map(|path| Arc::new(Self::new(path))),
         }
-        *found
+        found.clone()
     }
 
     /// Why no site opens with this browser. The next call searches again.
@@ -482,20 +482,29 @@ fn browser_search_runs_again_after_no_result_or_a_sandbox_refusal() {
     let known = || Executable::known_or(&found, &|| false, || panic!("searched for a known browser"));
     assert!(search(None).is_none());
     let first = search(Some("first")).unwrap();
-    assert!(std::ptr::eq(known().unwrap(), first));
+    assert!(Arc::ptr_eq(&known().unwrap(), &first));
 
     let why = first.sandbox_refused();
     assert!(why.starts_with(SITE_SANDBOX) && why.contains("Collab tried first.") && why.contains("COLLAB_BROWSER"), "{why}");
     // A stopped search decides nothing.
     assert!(Executable::known_or(&found, &|| true, || None).is_none());
     // The same browser again: one search for each refusal.
-    assert!(std::ptr::eq(search(Some("first")).unwrap(), first));
-    assert!(std::ptr::eq(known().unwrap(), first));
+    assert!(Arc::ptr_eq(&search(Some("first")).unwrap(), &first));
+    assert!(Arc::ptr_eq(&known().unwrap(), &first));
 
+    // The refused browser was removed, then another one was installed.
     first.sandbox_refused();
+    assert!(search(None).is_none());
     let second = search(Some("second")).unwrap();
     assert_eq!(second.path, Path::new("second"));
-    assert!(std::ptr::eq(known().unwrap(), second));
+    assert!(Arc::ptr_eq(&known().unwrap(), &second));
+
+    // A replaced browser goes with its last call.
+    second.sandbox_refused();
+    search(Some("third")).unwrap();
+    let replaced = Arc::downgrade(&second);
+    drop(second);
+    assert!(replaced.upgrade().is_none());
 }
 
 /// It runs itself again in a sandbox. No browser starts there.

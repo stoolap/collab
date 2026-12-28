@@ -116,7 +116,7 @@ impl Pool {
         let Some(exe) = exe else {
             return Output::error("No Chromium executable was found.");
         };
-        self.run_with(call, exe)
+        self.run_with(call, &exe)
     }
 
     fn run_with(&self, mut call: Call<'_>, exe: &Executable) -> Output {
