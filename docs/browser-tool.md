@@ -89,11 +89,16 @@ link outside those folders cannot extend access. The tool does not use
 
 ## Open a public site
 
-Site mode requires Linux and a Chromium sandbox that Collab can verify.
-It is closed on macOS, on Windows, and in Docker when running as root.
-If Chromium cannot pass the sandbox check, the tool returns:
+Site mode requires Linux or macOS and a Chromium sandbox that Collab can
+verify. It is closed on Windows and in Docker when running as root. If
+Chromium cannot pass the sandbox check, the tool returns:
 
 > Chromium's sandbox does not work on this system. Sites stay closed; local pages work.
+
+On macOS, the check relies on the system call `sandbox_check`, which Apple
+does not document. If a macOS version answers it differently, sites stay
+closed there. They also stay closed when Collab itself runs inside a macOS
+sandbox.
 
 Set `COLLAB_BROWSER` to a Chromium or Chrome executable whose sandbox
 works on the Collab host. A launcher that adds unexpected arguments can
