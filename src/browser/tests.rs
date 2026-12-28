@@ -13,7 +13,7 @@ use serde_json::json;
 use super::cdp::{Error, Wait};
 use super::page::{Page, Step};
 use super::pool::Pool;
-use super::process::{CHECK_IN, Executable, FLAGS, OWN_REQUESTS, PICKERS};
+use super::process::{CHECK_IN, Executable, FLAGS, OWN_REQUESTS, PICKERS, WEBRTC};
 use super::proxy::Proxy;
 use super::{Call, Output};
 
@@ -490,6 +490,23 @@ fn browser_webrtc_sends_no_udp_with_the_policy_on() {
     let (packets, answer) = run(false);
     assert_eq!(packets, 0);
     assert!(!answer.contains("udp"), "{answer}");
+}
+
+#[test]
+fn browser_refuses_to_start_without_the_webrtc_policy_in_both_modes() {
+    let Some(exe) = Executable::installed() else { return };
+    if !udp_control() {
+        return;
+    }
+    let refused = Some("Chromium did not block direct WebRTC UDP. No page opened.");
+    let root = tempfile::tempdir().unwrap();
+    // Each start has its own executable, because one keeps its first answer.
+    let local = Page::start(&exe.without(WEBRTC), root.path(), root.path(), Arc::new(|_| None), wait());
+    assert_eq!(local.err().as_deref(), refused, "local mode");
+    if crate::platform::browser::SITE_SUPPORTED {
+        let site = Page::start_site(&exe.without(WEBRTC), Proxy::start_site().unwrap(), wait(), true);
+        assert_eq!(site.err().as_deref(), refused, "site mode");
+    }
 }
 
 #[test]

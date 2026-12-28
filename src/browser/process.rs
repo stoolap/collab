@@ -32,7 +32,7 @@ use crate::platform::{browser, capture::Capture, files};
 #[cfg(unix)]
 const NAMES: &[&str] =
     &["chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "microsoft-edge", "microsoft-edge-stable", "chrome-headless-shell"];
-const WEBRTC: &str = "--force-webrtc-ip-handling-policy=disable_non_proxied_udp";
+pub(super) const WEBRTC: &str = "--force-webrtc-ip-handling-policy=disable_non_proxied_udp";
 pub(super) const PICKERS: &str = "--disable-blink-features=FileSystemAccessLocal";
 /// Requests that Chromium makes itself. In a step result, each would look
 /// like one that the page made. In order: the time, form predictions, a
@@ -82,6 +82,8 @@ pub(super) struct Executable {
     path: PathBuf,
     no_sandbox: AtomicBool,
     webrtc: Mutex<Option<(String, bool)>>,
+    #[cfg(test)]
+    left_out: Option<&'static str>,
 }
 
 impl Executable {
@@ -102,7 +104,29 @@ impl Executable {
     }
 
     pub(super) fn new(path: PathBuf) -> Self {
-        Self { path, no_sandbox: AtomicBool::new(false), webrtc: Mutex::new(None) }
+        Self {
+            path,
+            no_sandbox: AtomicBool::new(false),
+            webrtc: Mutex::new(None),
+            #[cfg(test)]
+            left_out: None,
+        }
+    }
+
+    /// The same browser, but each start leaves out `flag`.
+    #[cfg(test)]
+    pub(super) fn without(&self, flag: &'static str) -> Self {
+        Self { left_out: Some(flag), ..Self::new(self.path.clone()) }
+    }
+
+    #[cfg(not(test))]
+    fn flags(&self) -> impl Iterator<Item = &'static str> + Clone {
+        FLAGS.iter().copied()
+    }
+
+    #[cfg(test)]
+    fn flags(&self) -> impl Iterator<Item = &'static str> + Clone {
+        FLAGS.iter().copied().filter(|flag| Some(*flag) != self.left_out)
     }
 
     pub(super) fn check_webrtc(&self, version: String, wait: Wait<'_>, probe: impl FnOnce() -> Result<bool, String>) -> Result<(), String> {
@@ -134,7 +158,7 @@ impl Executable {
     }
 
     pub(super) fn start(&self, proxy: Option<SocketAddr>, wait: Wait<'_>) -> Result<Process, String> {
-        self.start_with(proxy, wait, FLAGS.iter().copied())
+        self.start_with(proxy, wait, self.flags())
     }
 
     pub(super) fn start_site(&self, proxy: SocketAddr, wait: Wait<'_>, #[cfg(test)] allow_without_sandbox: bool) -> Result<Process, String> {
@@ -146,7 +170,7 @@ impl Executable {
         }
         #[cfg(not(test))]
         let allow_without_sandbox = false;
-        Process::start(self, Some(proxy), wait, !allow_without_sandbox, true, FLAGS.iter().copied())
+        Process::start(self, Some(proxy), wait, !allow_without_sandbox, true, self.flags())
             .map_err(|failure| if failure.sandbox_failed { SITE_SANDBOX.into() } else { failure.why })
     }
 
