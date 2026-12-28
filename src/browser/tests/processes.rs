@@ -94,7 +94,8 @@ fn browser_leaves_no_process_or_profile_after_its_page_closes() {
 /// By default the report goes to a folder of the person's own browser. The
 /// handler does not use the tool's proxy, and only Google Chrome gives it an
 /// address. The launcher gives the consent that a company policy gives, and a
-/// proxy of the test, so a connection of the handler ends here.
+/// proxy of the test without exceptions, so a connection of the handler ends
+/// here.
 #[cfg(target_os = "linux")]
 #[test]
 fn browser_keeps_a_crash_report_in_its_profile_and_sends_nothing() {
@@ -103,9 +104,9 @@ fn browser_keeps_a_crash_report_in_its_profile_and_sends_nothing() {
     let home = root.path().join("home");
     std::fs::create_dir(&home).unwrap();
     let (http, sent) = (Http::new(), Http::new());
+    // The launcher is in `root`, beside `home`.
     let before = format!(
-        "export HOME='{}' https_proxy=http://{at} HTTPS_PROXY=http://{at}\nunset XDG_CONFIG_HOME\nfor a; do case \"$a\" in --user-data-dir=*) : > \"${{a#*=}}/Consent To Send Stats\";; esac; done",
-        home.display(),
+        "export HOME=\"${{0%/*}}/home\" https_proxy=http://{at} HTTPS_PROXY=http://{at}\nunset XDG_CONFIG_HOME no_proxy NO_PROXY\nfor a; do case \"$a\" in --user-data-dir=*) : > \"${{a#*=}}/Consent To Send Stats\";; esac; done",
         at = sent.at
     );
     let exe = crate::browser::process::launcher(exe, root.path(), &before, "");
