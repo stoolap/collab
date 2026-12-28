@@ -32,6 +32,9 @@ use super::{Call, Origin, Output};
 
 const IDLE: Duration = Duration::from_secs(10 * 60);
 const STEP_LIMIT: Duration = Duration::from_secs(15);
+/// The first start after a boot reads the browser's files from the disk. On a
+/// slow disk that can take longer than a step may.
+const START_LIMIT: Duration = Duration::from_secs(30);
 const TOTAL_LIMIT: Duration = Duration::from_secs(60);
 const REVOKED: &str = "A saved site approval was revoked. Open the site again.";
 
@@ -438,11 +441,11 @@ impl Run<'_> {
                     break;
                 }
             };
-            let wait = Wait { until: call_wait.until.min(Instant::now() + STEP_LIMIT), ..call_wait };
+            let within = |limit| Wait { until: call_wait.until.min(Instant::now() + limit), ..call_wait };
             if matches!(step, Step::Open { .. })
                 && let Some(page) = self.state.page.as_mut().filter(|page| page.proxy.is_site() != approved.is_some())
             {
-                let drained = page.drain_guard_events(wait, wait_for_guards);
+                let drained = page.drain_guard_events(within(STEP_LIMIT), wait_for_guards);
                 collect_notices(page, &mut boundary, &mut site_blocks);
                 self.slot.clear_page(self.state);
                 if approved.is_none() && !revoked() {
@@ -465,10 +468,11 @@ impl Run<'_> {
             let ready = if self.state.page.is_some() {
                 Ok(())
             } else if approved.is_some() {
-                self.start_site(wait)
+                self.start_site(within(START_LIMIT))
             } else {
-                Page::start(self.exe, self.call.tree, self.call.scratch, self.call.check_file.clone(), wait).and_then(|page| self.start(page))
+                Page::start(self.exe, self.call.tree, self.call.scratch, self.call.check_file.clone(), within(START_LIMIT)).and_then(|page| self.start(page))
             };
+            let wait = within(STEP_LIMIT);
             if let Err(error) = ready.and_then(|_| approved.map_or(Ok(()), |(origin, saved)| self.grant(origin, saved, wait))) {
                 let _ = writeln!(notices, "{}. {name}: {error}", i + 1);
                 failed = true;
@@ -690,6 +694,29 @@ mod tests {
         assert!(lock(&lock(&pool.slots).members["alice"].state).page.is_none());
         let result = pool.run_with(fixture("alice", root.path(), input), exe);
         assert!(result.is_error && result.text.contains("HTTP or HTTPS") && !result.text.contains("Must not run"), "{}", result.text);
+    }
+
+    /// On a slow disk the first start can take longer than a step may.
+    #[cfg(unix)]
+    #[test]
+    fn browser_start_can_take_longer_than_a_step_and_still_ends_at_stop() {
+        let Some(exe) = Executable::installed() else { return };
+        let root = tempfile::tempdir().unwrap();
+        // Without the flag, a system that has no sandbox starts it twice.
+        let slow = crate::browser::process::launcher(exe, root.path(), &format!("sleep {}", STEP_LIMIT.as_secs() + 1), "--no-sandbox");
+        let input = json!({"steps":[{"op":"eval","js":"'Ran'"}]});
+        thread::scope(|scope| {
+            let stopped = scope.spawn(|| {
+                let start = Instant::now();
+                let stop = || start.elapsed() > Duration::from_millis(500);
+                let result = Pool::default().run_with(Call { stop: &stop, ..fixture("alice", root.path(), input.clone()) }, &slow);
+                assert!(result.is_error && result.text.contains("stopped"), "{}", result.text);
+                assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
+            });
+            let result = Pool::default().run_with(fixture("bob", root.path(), input.clone()), &slow);
+            assert!(!result.is_error && result.text.contains("Ran"), "{}", result.text);
+            stopped.join().unwrap();
+        });
     }
 
     #[test]
