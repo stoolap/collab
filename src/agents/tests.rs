@@ -508,7 +508,8 @@ fn a_side_answer_is_the_result_alone_or_last_of_the_events() {
 /// What each program is started with, every argument as collab gave it
 /// before the harness split: a new Claude Code member, one
 /// rewound, a side question, and a Codex member. The test binary's path
-/// reads <exe>; `--tools` follows COLLAB_TOOLS and the connectors switch
+/// reads <exe> and a new conversation's tool set flag <newest tool set>;
+/// `--tools` follows COLLAB_TOOLS and the connectors switch
 /// the person's env, so they are left out. A change meant to be:
 /// `COLLAB_FIXTURES=1 cargo test members_start` writes it anew. Unix
 /// only: its paths are Unix ones, and Windows escapes its own in JSON.
@@ -526,9 +527,16 @@ fn members_start_with_the_commands_they_did_before_the_split() {
     // claude::tests pins its bytes for this member.
     let new_brief = claude::brief("ann", true, false);
     let old_brief = claude::brief("ann", false, false);
+    // A new conversation's tool set follows the browser this computer has.
+    let newest = format!(r#""--{}""#, crate::runtime::mcp::Query::newest().name());
     let shown = |cmd: &Command| {
-        let mut args: Vec<String> =
-            cmd.get_args().map(|s| s.to_string_lossy().replace(&exe, "<exe>").replace(&new_brief, "<brief>").replace(&old_brief, "<brief>")).collect();
+        let mut args: Vec<String> = cmd
+            .get_args()
+            .map(|s| {
+                let s = s.to_string_lossy().replace(&exe, "<exe>").replace(&new_brief, "<brief>").replace(&old_brief, "<brief>");
+                s.replace(&newest, r#""<newest tool set>""#)
+            })
+            .collect();
         if let Some(i) = args.iter().position(|s| s == "--tools") {
             args.drain(i..i + 2);
         }
