@@ -82,12 +82,12 @@ async function findFont(name) {
 
 /** The options of the terminal that the person sets. */
 function look() {
-  const { font, size, line_height } = settings, own = getComputedStyle(document.body).getPropertyValue("--theme-mono");
+  const { font, font_weight, size, line_height } = settings, own = getComputedStyle(document.body).getPropertyValue("--theme-mono");
   // A family with a sign that the terminal's font does not have gets it from the app's own fonts.
   const family = font && fonts.includes(font) ? `"${font.replace(/["\\]/g, "\\$&")}", ${own}` : own;
   // xterm.js multiplies the height of the font's own line, and not its size as CSS does.
   const pen = /** @type {CanvasRenderingContext2D} */ (document.createElement("canvas").getContext("2d"));
-  pen.font = `${size}px ${family}`;
+  pen.font = `${font_weight} ${size}px ${family}`;
   const { fontBoundingBoxAscent, fontBoundingBoxDescent } = pen.measureText("W");
   return {
     cursorBlink: settings.blink,
@@ -96,6 +96,8 @@ function look() {
     cursorStyle: settings.cursor,
     fontFamily: family,
     fontSize: size,
+    fontWeight: font_weight,
+    fontWeightBold: font_weight + 200,
     lineHeight: Math.max(1, size * line_height / (fontBoundingBoxAscent + fontBoundingBoxDescent) || 1),
     scrollback: settings.scrollback,
     theme: theme(),
@@ -114,7 +116,6 @@ const term = new Terminal({
   ...look(),
   allowProposedApi: true, // for the widths of Unicode 11
   drawBoldTextInBrightColors: false,
-  fontWeightBold: 600,
   linkHandler: { activate: openLink },
   logLevel: "off",
   macOptionClickForcesSelection: true, // in a program that takes the mouse; elsewhere the key is Shift

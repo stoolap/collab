@@ -32,6 +32,7 @@ fn look(page: &Webview) -> serde_json::Value {
         "(() => { const style = (name, field) => getComputedStyle(document.querySelector(name))[field], fields = document.getElementById('console-settings').elements;
            return { behind: style('#console-screen', 'backgroundColor'), background: style('.xterm-scrollable-element', 'backgroundColor'), text: style('.xterm-rows', 'color'),
              font: style('.xterm-rows', 'fontFamily').split(',')[0].replaceAll('\"', ''), size: style('.xterm-rows', 'fontSize'), row: parseFloat(style('.xterm-rows > div', 'height')),
+             weight: style('.xterm-rows span:not(.xterm-bold)', 'fontWeight'), chosenWeight: fields.font_weight.value,
              shown: [fields.scheme.value, fields.font.value, fields.size.value, fields.line_height.value, fields.cursor.value, fields.blink.checked, fields.scrollback.value, fields.copy_on_select.checked] }; })()",
     );
     serde_json::from_str(&look).unwrap_or_default()
@@ -51,7 +52,7 @@ fn a_change_reaches_every_open_terminal_at_once_and_is_saved() {
         for page in others {
             page.eval("window.told = 0; addEventListener('collab-console-settings', () => { window.told++; })").unwrap();
         }
-        let pages = [open(app, ""), open(app, "")];
+        let pages: [_; 2] = std::array::from_fn(|_| open(app, "printf 'Normal \\033[1mBold\\033[0m\\n'"));
         for page in &pages {
             tabs::raise(page);
             until(|| page.is_front());
@@ -67,6 +68,8 @@ fn a_change_reaches_every_open_terminal_at_once_and_is_saved() {
         let default = look(page);
         assert_eq!(default["shown"], serde_json::json!(["Collab", "", "13", "1.2", "block", false, "10,000", true]));
         assert_eq!(default["behind"], LIGHT);
+        assert_eq!(default["weight"], "400");
+        assert_eq!(default["chosenWeight"], "400");
 
         // The panel lies over the terminal, which keeps its width.
         let width = "document.querySelector('.xterm-screen').getBoundingClientRect().width";
@@ -83,6 +86,8 @@ fn a_change_reaches_every_open_terminal_at_once_and_is_saved() {
         assert_eq!(answer(page, list), r#"["Collab","Collab Light","Collab Dark","Dark","Light"]"#);
         let group = "['Dracula', 'Solarized Light'].map(name => [...document.getElementById('console-scheme').options].find(one => one.value === name).parentElement.label)";
         assert_eq!(answer(page, group), r#"["Dark","Light"]"#);
+        let weights = "[...document.getElementById('console-font-weight').options].map(one => one.text)";
+        assert_eq!(answer(page, weights), r#"["Light (300)","Regular (400)","Medium (500)","Semibold (600)"]"#);
 
         let both = |what: &str, wanted: &dyn Fn(&serde_json::Value) -> bool| {
             let mut seen = serde_json::Value::Null;
@@ -99,6 +104,15 @@ fn a_change_reaches_every_open_terminal_at_once_and_is_saved() {
         both("scheme", &|look| look["behind"] == "rgb(40, 42, 54)" && look["background"] == look["behind"] && look["text"] == "rgb(248, 248, 242)");
         set(page, "font", &font);
         both("font", &|look| look["font"] == *font && look["shown"][1] == *font);
+        for weight in [300, 400, 600, 500] {
+            let normal = weight.to_string();
+            set(page, "font_weight", &normal);
+            both("font weight", &|look| look["weight"] == normal && look["chosenWeight"] == normal);
+            let bold = format!("getComputedStyle(document.querySelector('.xterm-rows .xterm-bold')).fontWeight === '{}'", weight + 200);
+            for page in &pages {
+                until(|| page_has(page, &bold));
+            }
+        }
         set(page, "size", "20");
         both("size", &|look| look["size"] == "20px");
         let row_height = look(page)["row"].as_f64().unwrap();
@@ -117,7 +131,7 @@ fn a_change_reaches_every_open_terminal_at_once_and_is_saved() {
         set(page, "copy_on_select", "");
         both("copy", &|look| look["shown"][7] == false);
         let wanted = serde_json::json!({
-            "scheme": "Dracula", "font": font, "size": 20, "line_height": 2.0, "cursor": "bar", "blink": true, "scrollback": 1500, "copy_on_select": false,
+            "scheme": "Dracula", "font": font, "font_weight": 500, "size": 20, "line_height": 2.0, "cursor": "bar", "blink": true, "scrollback": 1500, "copy_on_select": false,
         });
         assert_eq!(saved(), wanted);
 
@@ -146,6 +160,7 @@ fn a_change_reaches_every_open_terminal_at_once_and_is_saved() {
         without_webgl(&late);
         assert_eq!(look(&late)["shown"], look(page)["shown"]);
         assert_eq!(look(&late)["background"], "rgb(40, 42, 54)");
+        assert_eq!(look(&late)["weight"], "500");
         close_tab(&late);
 
         page.eval("document.getElementById('console-reset').click()").unwrap();
@@ -153,7 +168,7 @@ fn a_change_reaches_every_open_terminal_at_once_and_is_saved() {
         assert_eq!(
             saved(),
             serde_json::json!({
-                "scheme": "Collab", "font": null, "size": 13, "line_height": 1.2, "cursor": "block", "blink": false, "scrollback": 10000, "copy_on_select": true,
+                "scheme": "Collab", "font": null, "font_weight": 400, "size": 13, "line_height": 1.2, "cursor": "block", "blink": false, "scrollback": 10000, "copy_on_select": true,
             })
         );
         for page in others {
@@ -303,10 +318,10 @@ fn a_paste_goes_to_the_shell_only_from_the_terminal() {
 pub(super) fn scenes(app: &tauri::AppHandle, page: &Webview, folder: &std::ffi::OsStr) {
     let window = app.get_window(tabs::window::LABEL).unwrap();
     let size = window.inner_size().unwrap();
-    window.set_size(tauri::PhysicalSize::new(size.width, 540)).unwrap();
+    window.set_size(tauri::PhysicalSize::new(size.width, 620)).unwrap();
     page.eval("dispatchEvent(new CustomEvent('collab-console', { detail: 'settings' }))").unwrap();
     page_shows(page, "scene-settings", &format!("{OPEN} && document.getElementById('console-font').options.length > 1"));
-    screenshot(page, "terminal-settings", "true");
+    screenshot(page, "terminal-settings", "document.getElementById('console-font-weight').value === '400'");
     let paints = |scheme: &str, color: &str| {
         set(page, "scheme", scheme);
         until(|| page_has(page, &format!("getComputedStyle(document.getElementById('console-screen')).backgroundColor === '{color}'")));
@@ -355,5 +370,20 @@ pub(super) fn scenes(app: &tauri::AppHandle, page: &Webview, folder: &std::ffi::
     }
     set(page, "scheme", "Collab");
     until(|| saved()["scheme"] == "Collab");
+    page.eval("dispatchEvent(new CustomEvent('collab-console', { detail: 'settings' }))").unwrap();
+    page_shows(page, "scene-font-weight", OPEN);
+    for (weight, scene) in [(300, "terminal-weight-300"), (500, "terminal-weight-500")] {
+        set(page, "font_weight", &weight.to_string());
+        until(|| saved()["font_weight"] == weight);
+        let chosen = format!("document.getElementById('console-font-weight').value === '{weight}'");
+        until(|| page_has(page, &chosen));
+        press(app, (keys::Escape, 9), ModifierType::empty());
+        screenshot(page, scene, CLOSED);
+        page.eval("dispatchEvent(new CustomEvent('collab-console', { detail: 'settings' }))").unwrap();
+        page_shows(page, "scene-font-weight-again", OPEN);
+    }
+    set(page, "font_weight", "400");
+    until(|| saved()["font_weight"] == 400);
+    press(app, (keys::Escape, 9), ModifierType::empty());
     window.set_size(size).unwrap();
 }

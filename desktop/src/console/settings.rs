@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 pub(super) const FILE: &str = "desktop-terminal.json";
 /// The most bytes in the name of a scheme or a font.
 const NAME: usize = 200;
+const FONT_WEIGHT: u16 = 400;
 
 /// A field that the file does not have gets its default.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -20,6 +21,8 @@ pub(crate) struct Settings {
     scheme: String,
     /// A family of `fonts`. None is the app's own font, as the page also shows a family that this computer does not have.
     font: Option<String>,
+    #[serde(deserialize_with = "font_weight")]
+    font_weight: u16,
     size: i64,
     line_height: f64,
     cursor: String,
@@ -30,7 +33,17 @@ pub(crate) struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { scheme: "Collab".into(), font: None, size: 13, line_height: 1.2, cursor: "block".into(), blink: false, scrollback: 10_000, copy_on_select: true }
+        Self {
+            scheme: "Collab".into(),
+            font: None,
+            font_weight: FONT_WEIGHT,
+            size: 13,
+            line_height: 1.2,
+            cursor: "block".into(),
+            blink: false,
+            scrollback: 10_000,
+            copy_on_select: true,
+        }
     }
 }
 
@@ -69,6 +82,13 @@ impl Settings {
         write_secret(home, FILE, &settings)?;
         Ok(settings)
     }
+}
+
+fn font_weight<'de, D: serde::Deserializer<'de>>(input: D) -> Result<u16, D::Error> {
+    Ok(match serde_json::Value::deserialize(input)?.as_u64() {
+        Some(weight @ (300 | 400 | 500 | 600)) => weight as u16,
+        _ => FONT_WEIGHT,
+    })
 }
 
 fn is_name(name: &str) -> bool {
@@ -119,6 +139,26 @@ mod tests {
     }
 
     #[test]
+    fn an_old_or_invalid_font_weight_does_not_change_other_settings() {
+        let defaults = Settings { size: 19, ..Settings::default() };
+        assert_eq!(read(r#"{"size":19}"#), defaults);
+        for weight in ["0", "450", "700", "-1", "300.5", "\"500\"", "null", "[]"] {
+            assert_eq!(read(&format!(r#"{{"size":19,"font_weight":{weight}}}"#)), defaults, "{weight}");
+        }
+    }
+
+    #[test]
+    fn each_font_weight_survives_saving_and_reopening() {
+        let dir = tempfile::tempdir().unwrap();
+        for font_weight in [300, 400, 500, 600] {
+            let expected = Settings { font_weight, ..Settings::default() };
+            let received = serde_json::from_value::<Settings>(serde_json::json!({ "font_weight": font_weight })).unwrap();
+            assert_eq!(received.save(dir.path()).unwrap(), expected);
+            assert_eq!(Settings::read(dir.path()), expected);
+        }
+    }
+
+    #[test]
     fn only_known_fields_in_their_range_are_saved() {
         let dir = tempfile::tempdir().unwrap();
         let sent = serde_json::json!({
@@ -132,7 +172,7 @@ mod tests {
         let file: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(&fs::read(dir.path().join(FILE)).unwrap()).unwrap();
         let mut fields: Vec<_> = file.keys().map(String::as_str).collect();
         fields.sort_unstable();
-        assert_eq!(fields, ["blink", "copy_on_select", "cursor", "font", "line_height", "scheme", "scrollback", "size"]);
+        assert_eq!(fields, ["blink", "copy_on_select", "cursor", "font", "font_weight", "line_height", "scheme", "scrollback", "size"]);
 
         // The page shows another value for a name that it does not know, and the name stays.
         let unknown = Settings { scheme: "Of a later version".into(), font: Some("Not Here Mono".into()), line_height: 1.34, ..Settings::default() };

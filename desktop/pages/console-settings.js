@@ -7,6 +7,7 @@ const scheme = /** @type {HTMLSelectElement} */ (document.getElementById("consol
 const follows = /** @type {HTMLElement} */ (document.getElementById("console-follows"));
 const swatches = /** @type {HTMLElement} */ (document.getElementById("console-swatches"));
 const font = /** @type {HTMLSelectElement} */ (document.getElementById("console-font"));
+const fontWeight = /** @type {HTMLSelectElement} */ (document.getElementById("console-font-weight"));
 const size = /** @type {HTMLSelectElement} */ (document.getElementById("console-size"));
 const lineHeight = /** @type {HTMLSelectElement} */ (document.getElementById("console-line-height"));
 const scrollback = /** @type {HTMLInputElement} */ (document.getElementById("console-scrollback"));
@@ -53,6 +54,7 @@ export function showSettings(settings) {
   scheme.value = NAMES.includes(settings.scheme) ? settings.scheme : COLLAB;
   follows.hidden = scheme.value !== COLLAB;
   font.value = settings.font && listed?.includes(settings.font) ? settings.font : "";
+  fontWeight.value = String(settings.font_weight);
   size.value = String(settings.size);
   lineHeight.value = String(settings.line_height);
   scrollback.value = settings.scrollback.toLocaleString("en-US");
@@ -81,7 +83,7 @@ panel.addEventListener("change", event => {
   /** @type {string | number | boolean | null} */
   let value = field.value;
   if (field === font) value = value || null;
-  else if (field === size || field === lineHeight) value = Number(value);
+  else if (field === fontWeight || field === size || field === lineHeight) value = Number(value);
   // A text without a number changes nothing. The app keeps the number in its range.
   else if (field === scrollback) value = Number(field.value.replace(/\D/g, "").slice(0, 9)) || shown.scrollback;
   else if (field.type === "checkbox") value = /** @type {HTMLInputElement} */ (field).checked;

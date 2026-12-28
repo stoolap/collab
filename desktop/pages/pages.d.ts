@@ -151,6 +151,7 @@ type ConsoleEnd = { code: number } | { signal: number } | { error: string };
 type ConsoleSettings = {
   scheme: string;
   font: string | null;
+  font_weight: number;
   size: number;
   line_height: number;
   cursor: "block" | "bar" | "underline";
