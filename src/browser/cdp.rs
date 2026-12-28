@@ -312,7 +312,14 @@ mod tests {
         chrome_out.write_all(b"\"}\0").unwrap();
         let stopped = Wait { stopped: &|| true, ..wait };
         assert_eq!(cdp.receive_ready(stopped).unwrap_err().kind(), io::ErrorKind::Interrupted);
-        assert_eq!(cdp.receive_ready(wait).unwrap()["method"], "Page.windowOpen");
+        // On Windows a thread reads the pipe, so the rest can come later.
+        let event = loop {
+            match cdp.receive_ready(wait) {
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => std::thread::yield_now(),
+                event => break event.unwrap(),
+            }
+        };
+        assert_eq!(event["method"], "Page.windowOpen");
     }
 
     #[test]
