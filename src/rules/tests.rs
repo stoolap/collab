@@ -34,11 +34,19 @@ fn named_locks_keep_the_command_permissions() {
         "cat f && touch scratch",
         "sh",
     ] {
-        let locked = format!("collab lock build -- {plain}");
-        assert_eq!(hooked(&locked), hooked(plain), "hook: {plain}");
-        for mode in ["auto", "default", "plan"] {
-            assert_eq!(native(&locked, mode), native(plain, mode), "{mode}: {plain}");
+        for wrapper in ["lock build --", "verify --", "verify --task 12 --", "lock build -- collab verify --", "verify -- collab lock build --"] {
+            let wrapped = format!("collab {wrapper} {plain}");
+            assert_eq!(hooked(&wrapped), hooked(plain), "hook: {wrapped}");
+            for mode in ["auto", "default", "plan"] {
+                assert_eq!(native(&wrapped, mode), native(plain, mode), "{mode}: {wrapped}");
+            }
         }
+    }
+    let refused = "collab verify -- npm publish";
+    assert!(hooked(refused).unwrap().contains("blocked by the group"));
+    assert!(matches!(native(refused, "auto"), Decision::Deny(_)));
+    for invalid in ["collab verify npm publish", "collab verify --task 12 npm publish", "collab verify -- \"$PROGRAM\" f"] {
+        assert!(hooked(invalid).is_some() && matches!(native(invalid, "auto"), Decision::Deny(_)), "{invalid}");
     }
     assert_eq!(native("collab lock build -- git log -1", "plan"), Decision::Allow);
     assert_eq!(native("collab lock build -- touch scratch", "default"), Decision::Ask);

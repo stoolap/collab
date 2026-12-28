@@ -431,9 +431,10 @@ pub(super) fn read_group(words: &[Word], mut read: impl FnMut(&[&str], Option<(&
     }
     closed.then_some(words.len())
 }
-/// The literal argv of a single lock call. Leave expansions and compound
-/// commands to the shell; a caller may run this argv without a shell.
-pub(crate) fn direct_lock(command: &str) -> Option<Vec<String>> {
+
+/// The argv of a single command with literal words only: a caller may run
+/// it without a shell. None for expansions and compound commands.
+pub(crate) fn literal_argv(command: &str) -> Option<Vec<String>> {
     let mut quote = None;
     for c in command.chars() {
         match quote {
@@ -448,13 +449,18 @@ pub(crate) fn direct_lock(command: &str) -> Option<Vec<String>> {
     if quote.is_some() {
         return None;
     }
-    let argv = shell_words(command)
+    shell_words(command)
         .into_iter()
         .map(|word| match word {
             Word::Text(s, _) => Some(s),
             Word::Op(_) => None,
         })
-        .collect::<Option<Vec<_>>>()?;
+        .collect()
+}
+
+/// The literal argv of a single lock call.
+pub(crate) fn direct_lock(command: &str) -> Option<Vec<String>> {
+    let argv = literal_argv(command)?;
     let [program, lock, name, separator, command, ..] = argv.as_slice() else { return None };
     (program == "collab" && lock == "lock" && crate::names::valid_lock_name(name) && separator == "--" && !command.is_empty()).then_some(argv)
 }

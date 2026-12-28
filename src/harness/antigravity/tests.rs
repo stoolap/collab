@@ -294,6 +294,23 @@ fn newly_automatic_tools_respect_explicit_denials_and_require_recorded_arguments
 }
 
 #[test]
+fn the_rules_judge_the_command_of_a_collab_verify() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    let cwd = data.join("worktrees/alice");
+    std::fs::create_dir_all(&cwd).unwrap();
+    std::fs::write(data.join(crate::rules::FILE), "Bash | npm publish | blocked by the group\n").unwrap();
+    for (command, denied) in [("collab verify -- npm publish", true), ("collab verify -- npm test", false)] {
+        let call = rule_call(&cwd, "run_command", json!({"CommandLine":command}));
+        let hook = super::hook(data, "alice", &cwd, Path::new("unused"), "unused", &call.to_string());
+        assert_eq!(hook["decision"] == "deny", denied, "{hook}");
+        assert_eq!(hook.to_string().contains("blocked by the group"), denied, "{hook}");
+        let asked = hooks::permission(data, "alice", &cwd, false, false, &call["toolCall"]);
+        assert_eq!(matches!(asked, acp::Permission::Deny), denied, "{command}");
+    }
+}
+
+#[test]
 fn antigravity_auto_reads_only_plain_commands_in_the_member_root() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path();

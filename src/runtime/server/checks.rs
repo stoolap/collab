@@ -310,6 +310,15 @@ pub(super) fn arm_check(hub: &Hub, root: &Path, id: i64, commit: &str, cmd: &Che
 
 /// How many of a failed check's last lines go back with the task.
 const CHECK_TAIL: usize = 15;
+/// How much of an output's end has them.
+pub(crate) const TAIL_BYTES: usize = 64 * 1024;
+
+/// The last lines of an output that ends with `end`.
+pub(crate) fn last_lines(end: &[u8]) -> String {
+    let text = String::from_utf8_lossy(&end[end.len().saturating_sub(TAIL_BYTES)..]);
+    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    lines[lines.len().saturating_sub(CHECK_TAIL)..].join("\n")
+}
 
 /// Runs the `project`'s check, if it has one, on task `id`'s `commit` in a
 /// worktree of its own, then the task's "$ cmd" accept lines, one check at
@@ -1004,7 +1013,7 @@ fn check_work(
                     rows.set(i, ReceiptResult::Pass, None, Some(took));
                     continue;
                 }
-                End::Exit(s) => match signal(s) {
+                End::Exit(s) => match crate::platform::proc::signal_of(s) {
                     Some(n) => {
                         let why = format!("`{cmd}` was killed by signal {n} from outside collab after {:.1} s", start.elapsed().as_secs_f64());
                         (ReceiptResult::Killed, format!("signal {n}"), Outcome::Signal(details(why)))
@@ -1056,19 +1065,6 @@ fn check_work(
             }
             result => return result,
         }
-    }
-}
-
-fn signal(status: ExitStatus) -> Option<i32> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::ExitStatusExt;
-        status.signal()
-    }
-    #[cfg(windows)]
-    {
-        let _ = status;
-        None
     }
 }
 
@@ -1209,11 +1205,8 @@ fn run_watched(
     {
         seen(None);
     }
-    const TAIL_BYTES: u64 = 64 * 1024;
     let mut bytes = Vec::new();
-    out.seek(SeekFrom::Start(out.metadata()?.len().saturating_sub(TAIL_BYTES)))?;
-    out.take(TAIL_BYTES).read_to_end(&mut bytes)?;
-    let text = String::from_utf8_lossy(&bytes);
-    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
-    Ok((end?, lines[lines.len().saturating_sub(CHECK_TAIL)..].join("\n")))
+    out.seek(SeekFrom::Start(out.metadata()?.len().saturating_sub(TAIL_BYTES as u64)))?;
+    out.take(TAIL_BYTES as u64).read_to_end(&mut bytes)?;
+    Ok((end?, last_lines(&bytes)))
 }

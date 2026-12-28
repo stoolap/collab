@@ -1209,26 +1209,30 @@ fn review_cards() -> App {
 /// A receipt row's kind, what, result, reason and time.
 type Row<'a> = (ReceiptKind, &'a str, ReceiptResult, Option<&'a str>, Option<i64>);
 
+fn receipt(app: &App, task: i64, rows: &[Row]) {
+    let row = |&(kind, what, result, reason, ms): &Row| Receipt { result, reason: reason.map(str::to_owned), ms, ..Receipt::waiting(kind, what, None) };
+    receipt_of(app, task, rows.iter().map(row).collect());
+}
+
 /// Writes the receipt of `task`: `rows`, then the shot that each scene's done
 /// notice has.
-fn receipt(app: &App, task: i64, rows: &[Row]) {
-    let mut rows: Vec<Receipt> = rows
-        .iter()
-        .map(|&(kind, what, result, reason, ms)| Receipt { result, reason: reason.map(str::to_owned), ms, ..Receipt::waiting(kind, what, None) })
-        .collect();
+fn receipt_of(app: &App, task: i64, mut rows: Vec<Receipt>) {
     rows.push(Receipt::given(ReceiptKind::Shot, "fixture-shot.png".into(), None, "cedar", None));
     app.hub.write_receipt(task, |s| s.scene_receipt(task, &ReceiptRows { sha: Some("cd34ef5"), tree: None, rows: &rows }).map(|()| true));
 }
 
-/// Two finished tasks whose checks did not pass: one has a command that
-/// failed, the other one that took too long.
+/// Three finished tasks. The checks of two did not pass: one has a command
+/// that failed, the other one that took too long. The member ran the third
+/// one's commands with `collab verify`.
 fn receipt_cards() -> App {
     use crate::runtime::hub::{About, SYSTEM};
 
     let mut app = App::offline(&["cedar", "finch"]);
-    for (task, actor, whom, note) in
-        [(44, "cedar", "finch", "The label keeps its spaces."), (45, "finch", "cedar", "The preview reads a report of any length.")]
-    {
+    for (task, actor, whom, note) in [
+        (44, "cedar", "finch", "The label keeps its spaces."),
+        (45, "finch", "cedar", "The preview reads a report of any length."),
+        (46, "cedar", "finch", "The label keeps its tabs."),
+    ] {
         let about = About { whom: Some(whom.into()), ..About::of(actor, Some(task), Some("done.check")) };
         let body = format!("@{actor} finished task {task} at cd34ef5 ({note}); @{whom} reviews it once its check passes\nshot: fixture-shot.png");
         let id = app.hub.post_about(SYSTEM, "done", &body, &about).unwrap();
@@ -1255,6 +1259,21 @@ fn receipt_cards() -> App {
             (none.kind, &none.what, none.result, none.reason.as_deref(), None),
             (ReceiptKind::Command, "sh checks/long-report.sh", ReceiptResult::TimedOut, Some("check limit: 600 s"), Some(600_000)),
             (ReceiptKind::Command, "sh checks/short-report.sh", ReceiptResult::NotRun, earlier, None),
+        ],
+    );
+    let run = |what: &str, result, reason: Option<&str>, ms, old: Option<&str>| {
+        let (reason, old) = (reason.map(str::to_owned), old.map(str::to_owned));
+        Receipt { result, reason, ms, old, ..Receipt::started(what.into(), "cedar", None) }
+    };
+    receipt_of(
+        &app,
+        46,
+        vec![
+            none,
+            run("sh checks/tabs.sh", ReceiptResult::Pass, None, Some(12_300), None),
+            run("sh checks/fix-labels.sh", ReceiptResult::Changed, Some("tree changed: 2 paths; exit status: 0"), Some(3_800), None),
+            run("sh checks/all-reports.sh", ReceiptResult::Unknown, Some("its `collab verify` ended first"), None, None),
+            run("sh checks/spaces.sh", ReceiptResult::Pass, None, Some(2_400), Some("1a2b3c4d5e6f")),
         ],
     );
     app

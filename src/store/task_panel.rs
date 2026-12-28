@@ -281,15 +281,25 @@ impl Session {
             Some(source) if self.db.query_one::<bool, _>("SELECT EXISTS (SELECT 1 FROM messages WHERE id = $1)", (source,))? => Some(source),
             _ => None,
         };
-        let mut rows = self.db.query("SELECT author, pr, done_at, note, handoff, accept, check_commands, check_passed FROM tasks WHERE id = $1", (id,))?;
+        let mut rows =
+            self.db.query("SELECT author, pr, done_at, note, handoff, accept, check_commands, check_passed, delivery FROM tasks WHERE id = $1", (id,))?;
         if !rows.advance() {
             return rows.error().map_or(Ok(None), Err);
         }
         let row = rows.current_row();
-        let passed_commands = match (row.get(7).and_then(Value::as_boolean), serde_json::from_str::<(DeliveryCommands, bool)>(text(row, 6))) {
-            (Some(true), Ok((DeliveryCommands::Commands { accept, .. }, _))) => accept.lines().map(str::to_owned).collect(),
+        let checked: Vec<String> = match serde_json::from_str::<(DeliveryCommands, bool)>(text(row, 6)) {
+            Ok((DeliveryCommands::Commands { accept, .. }, _)) => accept.lines().map(str::to_owned).collect(),
             _ => Vec::new(),
         };
+        // the check leaves out what passed in the member's worktree
+        let mut passed_commands = match (row.get(8).and_then(Value::as_int64), row.get(2).and_then(Value::as_str)) {
+            (Some(delivery), Some(sha)) => self.passed_runs(id, sha, delivery)?,
+            _ => Vec::new(),
+        };
+        passed_commands.retain(|line| !checked.contains(line));
+        if row.get(7).and_then(Value::as_boolean) == Some(true) {
+            passed_commands.extend(checked);
+        }
         let mut parts = Vec::new();
         let mut children = self.db.query(&format!("{SUMMARY} WHERE t.parent = $1 ORDER BY t.id"), (id,))?;
         while children.advance() {

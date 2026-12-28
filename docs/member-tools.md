@@ -115,6 +115,46 @@ card shows the change. An Antigravity member needs one-time approval
 with `edit_file` or `write_file`. An OpenAI member cannot edit these
 files.
 
+## Test results of a member
+
+A member can run the final tests of its change with `collab verify`. Collab
+keeps the result for the task, so the same test need not run twice:
+
+```sh
+collab verify -- cargo nextest run lexer
+collab verify --task 12 -- sh -c 'cargo build && cargo nextest run lexer'
+```
+
+- **It runs once, in the member's shell.** The group's rules check the
+  command as if the member ran it alone. The member sees the exit code, the
+  last 15 lines and the path of the log. The log keeps the first and the
+  last 2 MiB of the output.
+- **The commit must be clean.** Collab checks the member's worktree before
+  and after the run. With a changed file, or a new file that Git does not
+  ignore, the command does not start. If the commit or a file changes
+  during the run, the result is `changed` and does not count.
+- **The result is on the task's receipt.** `done` adds the runs at its
+  commit, marked `member's worktree`. If a command ran only at an earlier
+  commit, its newest result is shown with that commit, as `old pass` for
+  example.
+- **A passed `$` line does not run again.** If an accept line that starts
+  with `$ ` passed each time at the commit of `done`, Collab leaves it out
+  of its own check. After any other result, or a new commit, the line runs
+  in the check. The project's check always runs.
+- **`/stop` ends the run.** The result is then `stopped`. If
+  `collab verify` or Collab itself ends first, the result is `unknown`.
+  Collab does not repeat the run.
+
+The run shares the member's worktree, user account and environment. Files
+that Git ignores, such as build output, and environment variables can change
+its result, and Collab does not record them. A process that leaves the
+command's process tree can go on after the run. A change that is undone
+before the run ends is not found.
+
+To have a command run apart from the member's files, a reviewer sends the
+task back with a finding that starts with `$ `. Collab always runs that
+command in a separate worktree of the commit.
+
 ## Browser tool
 
 The [browser tool](browser-tool.md) lets members inspect local pages and

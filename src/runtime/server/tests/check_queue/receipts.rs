@@ -4,7 +4,7 @@
 use super::*;
 use crate::store::{Receipt, ReceiptKind, ReceiptResult};
 
-fn call(member: &mut Local, name: &str, args: serde_json::Value) -> String {
+pub(super) fn call(member: &mut Local, name: &str, args: serde_json::Value) -> String {
     let (text, failed) = member.call(name, Some(&RawValue::from_string(args.to_string()).unwrap()), "1", &AtomicBool::new(false));
     assert!(!failed, "{name}: {text}");
     text
@@ -24,13 +24,16 @@ fn done(member: &mut Local) {
 }
 
 /// The newest receipt of task 1, a line for each row, without its times.
-fn lines(hub: &Hub) -> Vec<String> {
-    let line = |row: &Receipt| format!("{}: {}", row.result.name(), row.line().what);
-    hub.read(|s| s.receipt(1)).unwrap().iter().map(line).collect()
+pub(super) fn lines(hub: &Hub) -> Vec<String> {
+    let line = |row| {
+        let line = Receipt { ms: None, ..row }.line();
+        format!("{}: {}", line.head, line.what)
+    };
+    hub.read(|s| s.receipt(1)).unwrap().into_iter().map(line).collect()
 }
 
 /// What a member's `query` answers.
-fn table(hub: &Hub, sql: &str) -> String {
+pub(super) fn table(hub: &Hub, sql: &str) -> String {
     let mut out = String::new();
     hub.read(|s| s.query(sql, 4096, &mut out)).unwrap();
     out

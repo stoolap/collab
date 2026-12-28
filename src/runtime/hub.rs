@@ -129,6 +129,8 @@ pub struct Hub {
     pub(crate) askpass: Arc<super::askpass::Askpass>,
     /// The long runs of the members' shells.
     pub runs: Arc<super::runs::Runs>,
+    /// The members' `collab verify` runs.
+    pub(crate) verifies: super::server::verify::Runs,
     auto_effort: auto_effort::State,
 }
 
@@ -547,6 +549,7 @@ impl Hub {
             personal_mcp: Arc::default(),
             askpass: Arc::default(),
             runs: Arc::default(),
+            verifies: Default::default(),
             auto_effort: Default::default(),
         })
     }

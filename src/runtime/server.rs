@@ -49,6 +49,7 @@ pub(crate) mod project_check;
 pub(crate) mod review;
 mod task_waits;
 mod tools;
+pub(crate) mod verify;
 
 use checks::*;
 use merge::*;
@@ -58,6 +59,7 @@ use tools::*;
 
 const PR_MAIN_FLOW: &str = "This project merges through pull requests. Push your task branch, open a PR into main, and call done with its PR number.";
 
+pub(crate) use checks::{TAIL_BYTES, last_lines};
 pub use checks::{finish_rebases, resume_checks};
 pub(crate) use door::Door;
 pub(crate) use merge::git;
@@ -492,10 +494,14 @@ fn serve(shared: &door::Shared, mut stream: Stream) -> io::Result<()> {
         let cmd = String::from_utf8_lossy(cmd).trim_end().to_owned();
         return cli(shared, &cmd, reader, stream);
     }
-    let door::Group { hub, db, root, data } = match shared.group() {
+    let group = match shared.group() {
         Ok(group) => group,
         Err(why) => return write!(stream, "error: {why}"),
     };
+    if let Some(request) = line.strip_prefix(verify::HELLO.as_bytes()) {
+        return verify::serve(&group, request, reader, &stream);
+    }
+    let door::Group { hub, db, root, data } = group;
     if let Some(request) = line.strip_prefix(super::askpass::HELLO) {
         return hub.askpass.serve(request, reader, stream, || hub.is_stopping());
     }

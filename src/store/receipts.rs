@@ -14,8 +14,12 @@
 
 //! A delivery's receipt: a row for each thing that collab ran for it, did
 //! not run or was given with it. It records; `tasks.check_*` decides.
+//!
+//! A run that a member makes with `collab verify` is a row of no delivery
+//! (`NO_DELIVERY`). Each delivery gets a copy of the ones that it shows.
 
 use super::*;
+use std::borrow::Cow;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ReceiptKind {
@@ -42,11 +46,15 @@ pub(crate) enum ReceiptResult {
     CollabError,
     /// Collab saw it but did not judge it.
     Given,
+    /// It started, and collab did not get its result.
+    Unknown,
+    /// The commit or the files changed while it ran: its result is of neither.
+    Changed,
 }
 
 const KINDS: [(ReceiptKind, &str); 4] =
     [(ReceiptKind::Check, "check"), (ReceiptKind::Command, "command"), (ReceiptKind::Shot, "shot"), (ReceiptKind::Metric, "metric")];
-const RESULTS: [(ReceiptResult, &str); 10] = [
+const RESULTS: [(ReceiptResult, &str); 12] = [
     (ReceiptResult::Waiting, "waiting"),
     (ReceiptResult::Running, "running"),
     (ReceiptResult::Pass, "pass"),
@@ -57,6 +65,8 @@ const RESULTS: [(ReceiptResult, &str); 10] = [
     (ReceiptResult::NotRun, "not run"),
     (ReceiptResult::CollabError, "collab error"),
     (ReceiptResult::Given, "given"),
+    (ReceiptResult::Unknown, "unknown"),
+    (ReceiptResult::Changed, "changed"),
 ];
 
 /// The table's word for `value`.
@@ -78,6 +88,10 @@ impl ReceiptResult {
 pub(crate) const NO_PROJECT_CHECK: &str = "no project check";
 /// Where a check runs: a worktree that collab makes of the commit.
 pub(crate) const AT_COMMIT: &str = "commit";
+/// Where `collab verify` runs: the worktree of the member that called it.
+pub(crate) const IN_WORKTREE: &str = "worktree";
+/// The delivery of a member's own run.
+const NO_DELIVERY: i64 = 0;
 const REPLACED: &str = "a newer delivery replaced this one";
 /// The most of a row's command that a line shows.
 const WHAT_CHARS: usize = 100;
@@ -93,30 +107,39 @@ pub(crate) struct Receipt {
     pub place: Option<&'static str>,
     /// The line of the task's accept that it belongs to.
     pub criterion: Option<String>,
+    /// The commit that it ran at, when it is not the delivery's.
+    pub old: Option<String>,
 }
 
 impl Receipt {
     /// A command of collab's check, before its turn.
     pub(crate) fn waiting(kind: ReceiptKind, what: &str, criterion: Option<String>) -> Self {
         let (result, place) = (ReceiptResult::Waiting, Some(AT_COMMIT));
-        Self { kind, what: what.to_owned(), result, reason: None, ms: None, runner: SYSTEM.to_owned(), place, criterion }
+        Self { kind, what: what.to_owned(), result, reason: None, ms: None, runner: SYSTEM.to_owned(), place, criterion, old: None }
     }
 
     /// The project check that this delivery does not run.
     pub(crate) fn no_check(reason: &str) -> Self {
         let what = NO_PROJECT_CHECK.to_owned();
-        let runner = SYSTEM.to_owned();
-        Self { kind: ReceiptKind::Check, what, result: ReceiptResult::NotRun, reason: Some(reason.to_owned()), ms: None, runner, place: None, criterion: None }
+        let (runner, reason) = (SYSTEM.to_owned(), Some(reason.to_owned()));
+        Self { kind: ReceiptKind::Check, what, result: ReceiptResult::NotRun, reason, ms: None, runner, place: None, criterion: None, old: None }
     }
 
     /// A shot or a metric that `member` gave.
     pub(crate) fn given(kind: ReceiptKind, what: String, reason: Option<String>, member: &str, criterion: Option<&str>) -> Self {
         let (runner, criterion) = (member.to_owned(), criterion.map(str::to_owned));
-        Self { kind, what, result: ReceiptResult::Given, reason, ms: None, runner, place: None, criterion }
+        Self { kind, what, result: ReceiptResult::Given, reason, ms: None, runner, place: None, criterion, old: None }
+    }
+
+    /// A command that `member` starts in its own worktree.
+    pub(crate) fn started(what: String, member: &str, criterion: Option<String>) -> Self {
+        let (kind, result, runner) = (ReceiptKind::Command, ReceiptResult::Running, member.to_owned());
+        Self { kind, what, result, reason: None, ms: None, runner, place: Some(IN_WORKTREE), criterion, old: None }
     }
 
     pub(crate) fn line(&self) -> ReceiptLine {
-        let mut head = self.result.name().to_owned();
+        // first in the line: a narrow screen cuts its end
+        let mut head = format!("{}{}", if self.old.is_some() { "old " } else { "" }, self.result.name());
         if let Some(ms) = self.ms {
             head = format!("{head} {}", took(ms));
         }
@@ -133,10 +156,14 @@ impl Receipt {
         if first.len() < self.what.len() || first.chars().nth(WHAT_CHARS).is_some() {
             what.push('…');
         }
-        if let Some(reason) = &self.reason {
-            what = format!("{} ({})", what.trim_end(), reason.lines().next().unwrap_or_default());
+        let mut more: Vec<Cow<str>> = Vec::new();
+        more.extend(self.reason.as_deref().map(|reason| reason.lines().next().unwrap_or_default().into()));
+        more.extend((self.place == Some(IN_WORKTREE)).then_some("member's worktree".into()));
+        more.extend(self.old.as_deref().map(|sha| format!("old commit {}", &sha[..sha.len().min(7)]).into()));
+        if !more.is_empty() {
+            what = format!("{} ({})", what.trim_end(), more.join("; "));
         }
-        ReceiptLine { result: self.result, head, what }
+        ReceiptLine { result: self.result, old: self.old.is_some(), head, what }
     }
 }
 
@@ -144,6 +171,8 @@ impl Receipt {
 /// place that shows a receipt shows these two.
 pub(crate) struct ReceiptLine {
     pub result: ReceiptResult,
+    /// It is of another commit than the delivery's.
+    pub old: bool,
     pub head: String,
     pub what: String,
 }
@@ -161,10 +190,10 @@ pub(crate) struct ReceiptRows<'a> {
     pub rows: &'a [Receipt],
 }
 
-/// Ends a task's open rows: one that runs as $1, one that waits as $2, both
-/// with the reason $3.
+/// Ends the open rows of a task's checks: one that runs as $1, one that
+/// waits as $2, both with the reason $3. A member's own run goes on.
 const CLOSE: &str = "UPDATE receipts SET result = CASE WHEN result = 'running' THEN $1 ELSE $2 END, reason = $3 \
-                     WHERE result IN ('waiting', 'running') AND task = $4";
+                     WHERE result IN ('waiting', 'running') AND task = $4 AND delivery > 0";
 
 fn insert(tx: &mut stoolap::ApiTransaction, task: i64, delivery: i64, receipt: &ReceiptRows) -> Result<()> {
     for r in receipt.rows {
@@ -174,8 +203,8 @@ fn insert(tx: &mut stoolap::ApiTransaction, task: i64, delivery: i64, receipt: &
             (
                 task,
                 delivery,
-                receipt.sha,
-                receipt.tree,
+                r.old.as_deref().or(receipt.sha),
+                receipt.tree.filter(|_| r.old.is_none()),
                 word(&KINDS, r.kind),
                 r.what.as_str(),
                 r.result.name(),
@@ -195,7 +224,38 @@ fn insert(tx: &mut stoolap::ApiTransaction, task: i64, delivery: i64, receipt: &
 pub(super) fn open(tx: &mut stoolap::ApiTransaction, task: i64, receipt: &ReceiptRows) -> Result<()> {
     tx.execute(CLOSE, (ReceiptResult::Stopped.name(), ReceiptResult::NotRun.name(), REPLACED, task))?;
     let delivery = tx.query("SELECT delivery FROM tasks WHERE id = $1", (task,))?.next().transpose()?.map(|r| r.get::<i64>(0)).transpose()?;
-    delivery.map_or(Ok(()), |delivery| insert(tx, task, delivery, receipt))
+    let Some(delivery) = delivery else { return Ok(()) };
+    insert(tx, task, delivery, receipt)?;
+    copy_runs(tx, task, delivery, receipt.sha)
+}
+
+/// Copies the member's own runs that delivery `delivery` at commit `sha`
+/// shows: each run at that commit, and of a command with none there its
+/// newest run at another one. A run that goes on is no result yet.
+fn copy_runs(tx: &mut stoolap::ApiTransaction, task: i64, delivery: i64, sha: Option<&str>) -> Result<()> {
+    let runs = "SELECT id, sha, what, result = 'not run' FROM receipts WHERE task = $1 AND delivery = $2 AND result <> 'running' ORDER BY id DESC";
+    let runs = tx.query(runs, (task, NO_DELIVERY))?.map(|r| r.and_then(|r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))));
+    let runs: Vec<(i64, String, String, bool)> = runs.collect::<Result<_>>()?;
+    let here = |run: &(i64, String, String, bool)| sha == Some(run.1.as_str());
+    let mut shown: Vec<&str> = runs.iter().filter(|run| here(run)).map(|run| run.2.as_str()).collect();
+    let mut ids = Vec::new();
+    for run in &runs {
+        let (id, _, what, not_run) = run;
+        if here(run) {
+            ids.push(*id);
+        } else if !not_run && !shown.contains(&what.as_str()) {
+            shown.push(what);
+            ids.push(*id);
+        }
+    }
+    for id in ids.into_iter().rev() {
+        tx.execute(
+            "INSERT INTO receipts (task, delivery, sha, tree, kind, what, result, reason, ms, runner, place, criterion) \
+             SELECT task, $2, sha, tree, kind, what, result, reason, ms, runner, place, criterion FROM receipts WHERE id = $1",
+            (id, delivery),
+        )?;
+    }
+    Ok(())
 }
 
 /// Copies what the members gave with the task's last delivery to the one
@@ -215,14 +275,18 @@ impl Session {
     /// written. Empty for a task that was done before collab kept receipts.
     pub(crate) fn receipt(&self, task: i64) -> Result<Vec<Receipt>> {
         let mut rows = self.db.query(
-            "SELECT kind, what, result, reason, ms, runner, place, criterion FROM receipts \
-             WHERE task = $1 AND delivery = (SELECT MAX(delivery) FROM receipts WHERE task = $1) ORDER BY id",
+            "SELECT kind, what, result, reason, ms, runner, place, criterion, sha FROM receipts \
+             WHERE task = $1 AND delivery > 0 AND delivery = (SELECT MAX(delivery) FROM receipts WHERE task = $1) ORDER BY id",
             (task,),
         )?;
         let mut out = Vec::new();
+        // the first row is of the delivery's own check, at its commit
+        let mut at = None;
         while rows.advance() {
             let r = rows.current_row();
             let owned = |i| r.get(i).and_then(Value::as_str).map(str::to_owned);
+            let sha = owned(8);
+            let at = at.get_or_insert_with(|| sha.clone());
             out.push(Receipt {
                 kind: read_word(&KINDS, text(r, 0))?,
                 what: text(r, 1).to_owned(),
@@ -230,8 +294,9 @@ impl Session {
                 reason: owned(3),
                 ms: r.get(4).and_then(Value::as_int64),
                 runner: text(r, 5).to_owned(),
-                place: r.get(6).and_then(Value::as_str).filter(|p| *p == AT_COMMIT).map(|_| AT_COMMIT),
+                place: r.get(6).and_then(Value::as_str).and_then(|p| [AT_COMMIT, IN_WORKTREE].into_iter().find(|place| *place == p)),
                 criterion: owned(7),
+                old: sha.filter(|_| at.is_some()).filter(|sha| Some(sha) != at.as_ref()),
             });
         }
         rows.error().map_or(Ok(out), Err)
@@ -268,6 +333,35 @@ impl Session {
         tx.commit()
     }
 
+    /// Writes that a member starts `run` at commit `sha`: the row's id.
+    pub(crate) fn start_run(&self, task: i64, sha: &str, tree: Option<&str>, run: &Receipt) -> Result<i64> {
+        let mut tx = self.db.begin()?;
+        insert(&mut tx, task, NO_DELIVERY, &ReceiptRows { sha: Some(sha), tree, rows: std::slice::from_ref(run) })?;
+        let id = tx.query("SELECT MAX(id) FROM receipts WHERE task = $1 AND delivery = $2", (task, NO_DELIVERY))?.next().transpose()?;
+        let id = id.map(|r| r.get(0)).transpose()?.ok_or_else(|| stoolap::Error::internal("No row for a started run"))?;
+        tx.commit()?;
+        Ok(id)
+    }
+
+    /// The `$` lines of the task's accept that its member ran at commit
+    /// `sha` and that passed each time there. One bad or open run between
+    /// them is a reason to run the line again: a test can pass by chance.
+    pub(crate) fn passed_lines(&self, task: i64, sha: &str) -> Result<Vec<String>> {
+        self.passed_runs(task, sha, NO_DELIVERY)
+    }
+
+    /// `passed_lines` as delivery `delivery` has them.
+    pub(super) fn passed_runs(&self, task: i64, sha: &str, delivery: i64) -> Result<Vec<String>> {
+        self.db
+            .query(
+                "SELECT criterion FROM receipts WHERE task = $1 AND sha = $2 AND delivery = $3 AND place = $4 AND criterion IS NOT NULL \
+                 AND result <> 'not run' GROUP BY criterion HAVING SUM(CASE WHEN result = 'pass' THEN 0 ELSE 1 END) = 0",
+                (task, sha, delivery, IN_WORKTREE),
+            )?
+            .map(|r| r?.get(0))
+            .collect()
+    }
+
     /// Writes row `id`'s state. A row that has ended keeps its result.
     pub(crate) fn set_receipt(&self, id: i64, result: ReceiptResult, reason: Option<&str>, ms: Option<i64>) -> Result<bool> {
         Ok(self.db.execute(
@@ -282,11 +376,13 @@ impl Session {
         Ok(self.db.execute(&format!("{CLOSE} AND delivery = $5"), (started.name(), rest.name(), reason, task, delivery))? > 0)
     }
 
-    /// Ends each open row whose check does not run again after a restart.
+    /// Ends each open row whose check does not run again after a restart. A
+    /// member's own run can have ended meanwhile: its result is not known.
     pub(crate) fn close_lost_receipts(&self) -> Result<()> {
+        self.db.execute("UPDATE receipts SET result = 'unknown', reason = 'collab restarted' WHERE result = 'running' AND delivery = 0", ())?;
         self.db.execute(
             "UPDATE receipts SET result = CASE WHEN result = 'running' THEN 'stopped' ELSE 'not run' END, reason = 'collab restarted' \
-             WHERE result IN ('waiting', 'running') AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = receipts.task \
+             WHERE result IN ('waiting', 'running') AND delivery > 0 AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = receipts.task \
              AND t.delivery = receipts.delivery AND t.status IN ('review', 'done') AND t.check_sha IS NOT NULL AND t.check_passed = false)",
             (),
         )?;

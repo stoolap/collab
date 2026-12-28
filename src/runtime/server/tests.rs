@@ -3290,6 +3290,7 @@ mod check_queue {
     use std::time::Instant;
 
     mod receipts;
+    mod verify;
 
     struct Fixture {
         paths: Paths,

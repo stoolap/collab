@@ -18,6 +18,21 @@ fn untimed(text: &str) -> String {
     (1..10).fold(text.to_owned(), |text, s| text.replace(&format!(" {s}s:"), " 0s:"))
 }
 
+#[test]
+fn a_pass_of_an_old_commit_does_not_look_like_a_pass() {
+    use crate::app::tsp::receipt_tone;
+    use crate::store::{Receipt, ReceiptResult};
+
+    let run = |old: Option<&str>| {
+        let old = old.map(str::to_owned);
+        Receipt { result: ReceiptResult::Pass, ms: Some(2_000), old, ..Receipt::started("make".into(), "ann", None) }.line()
+    };
+    let (now, old) = (run(None), run(Some("1a2b3c4d5e6f")));
+    assert_eq!((now.head.as_str(), receipt_tone(&now)), ("pass 2s", ui::Token::Success));
+    assert_eq!((old.head.as_str(), receipt_tone(&old)), ("old pass 2s", ui::Token::Dim));
+    assert_eq!(old.what, "$ make (member's worktree; old commit 1a2b3c4)");
+}
+
 fn find<'a>(node: &'a Value, key: &str) -> Option<&'a Value> {
     if node["p"]["key"] == key {
         return Some(node);

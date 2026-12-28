@@ -100,6 +100,9 @@ The lock ends when the executed command exits, even if it leaves children runnin
 Commands that close or reuse the inherited lock descriptor can release the lock early and are not supported.
 For several steps under one lock, use `collab lock build -- sh -c 'cargo fmt --check && cargo nextest run'`.
 
+Members also have `collab verify`, which keeps the result of a test for
+their task. See [Test results of a member](member-tools.md#test-results-of-a-member).
+
 `collab serve` runs the group without a screen and starts no members;
 each MCP client joins with `collab mcp --as NAME`.
 

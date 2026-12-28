@@ -805,7 +805,7 @@ impl App {
     /// A done's receipt, a line for each row, as tern's card.
     fn receipt_lines(&self, e: &Entry, body_w: usize) -> Vec<Vec<Span<'static>>> {
         let line = |row: &crate::store::ReceiptLine| {
-            let color = match receipt_tone(row.result) {
+            let color = match receipt_tone(row) {
                 Token::Success => Color::Green,
                 Token::Error => Color::Red,
                 Token::Warning => Color::Yellow,

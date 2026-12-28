@@ -378,8 +378,9 @@ impl App {
     fn receipt_view(&self, e: &super::super::Entry) -> Option<ui::Col<Msg>> {
         let rows = self.receipt_of(e)?;
         let lines = rows.iter().enumerate().map(|(i, row)| -> Node<Msg> {
-            let spans = vec![ui::span(row.head.as_str()).style(receipt_tone(row.result)), ui::span(format!("  {}", row.what)).style(ui::Token::Dim)];
-            ui::text(spans).key(i).prop("wrap", "none").prop("truncate", "end").into()
+            let spans = vec![ui::span(row.head.as_str()).style(receipt_tone(row)), ui::span(format!("  {}", row.what)).style(ui::Token::Dim)];
+            // the reason and the place stand last: a narrow card must keep them
+            ui::text(spans).key(i).prop("wrap", "word").into()
         });
         Some(ui::col().key("receipt").children(lines))
     }

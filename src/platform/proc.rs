@@ -991,6 +991,60 @@ pub fn kill_tree_of(pid: u32) {
     }
 }
 
+/// The signal that ended a process. Windows has none.
+pub(crate) fn signal_of(status: std::process::ExitStatus) -> Option<i32> {
+    #[cfg(unix)]
+    return std::os::unix::process::ExitStatusExt::signal(&status);
+    #[cfg(windows)]
+    {
+        let _ = status;
+        None
+    }
+}
+
+/// Starts `cmd` for a wrapper such as `collab verify`. On Unix it stays in
+/// the wrapper's own group and session, so what ends the shell call that
+/// has the wrapper ends both. On Windows it goes with the wrapper's end.
+pub(crate) fn spawn_inside(cmd: &mut Command) -> io::Result<Child> {
+    #[cfg(unix)]
+    return cmd.spawn();
+    #[cfg(windows)]
+    spawn_tied(cmd)
+}
+
+/// Kills the `child` of `spawn_inside` and what it started. The caller waits
+/// for it.
+pub(crate) fn kill_inside(child: &mut Child) {
+    #[cfg(unix)]
+    kill_tree_of(child.id());
+    #[cfg(windows)]
+    let _ = kill_group(child.id());
+    let _ = child.kill();
+}
+
+/// The child of another process, to kill once that process is gone. A
+/// SIGKILL of a wrapper leaves its command running on Unix.
+pub(crate) struct Ward {
+    pid: u32,
+    started: i64,
+}
+
+impl Ward {
+    /// None when `pid` is not `parent`'s child, or on Windows, where the
+    /// child's job ends with its parent.
+    pub(crate) fn of(pid: u32, parent: u32) -> Option<Self> {
+        let started = started_at(pid)?;
+        (parent_of(pid) == Some(parent)).then_some(Self { pid, started })
+    }
+
+    /// Kills it with what it started, unless its number is another's now.
+    pub(crate) fn kill(&self) {
+        if started_at(self.pid) == Some(self.started) {
+            kill_tree_of(self.pid);
+        }
+    }
+}
+
 #[cfg(unix)]
 fn signal_pid(pid: i32) {
     if pid > 0 {

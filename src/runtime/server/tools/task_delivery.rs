@@ -20,6 +20,8 @@ thread_local! {
     /// Runs in done just before the write that finishes the task: a test's
     /// subtask added meanwhile.
     pub(in crate::runtime::server) static BEFORE_DONE_WRITE: std::cell::RefCell<Option<Box<dyn Fn()>>> = const { std::cell::RefCell::new(None) };
+    /// Runs in done after it chose the check's commands and before that write.
+    pub(in crate::runtime::server) static AFTER_CHECK_CHOICE: std::cell::RefCell<Option<Box<dyn Fn()>>> = const { std::cell::RefCell::new(None) };
     /// Cut the delivery after its task write and before publishing its notice.
     pub(in crate::runtime::server) static CUT_AFTER_DONE_WRITE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -142,6 +144,17 @@ impl Conn {
         let to = dir.join(format!("task-{id}-{secs}.png"));
         std::fs::create_dir_all(&dir).and_then(|()| std::fs::copy(from, &to)).map_err(|e| format!("shot {label}: {e}"))?;
         Ok(to)
+    }
+
+    /// What the reply to a claim says of `collab verify`: nothing to a member
+    /// that has no worktree of collab's. No one claims a quick task.
+    fn verify_hint(&self, id: i64) -> stoolap::Result<String> {
+        if !self.data.join("worktrees").join(&self.name).is_dir() {
+            return Ok(String::new());
+        }
+        let commands = self.hub.read(|s| s.accept(id))?.lines().any(|l| l.starts_with("$ "));
+        let end = if commands { ", which does not run a $ line again that passed at the same commit." } else { "." };
+        Ok(format!("\nCommit your change first. Then run its tests as `collab verify -- COMMAND`. Collab keeps each result for `done`{end}"))
     }
 
     fn delivery_branch(&self, pr: Option<i64>, stop: Option<&AtomicBool>, out: &mut String) -> Option<String> {
@@ -415,7 +428,14 @@ impl Conn {
             Some(guard)
         };
         // Choose the command only now: the person can save it while Git runs.
-        let check = (!claim).then(|| Checks::new(&self.data, !none, accept.clone())).flatten();
+        // Leave out what passed at this commit in the member's worktree. A
+        // rebase that keeps its approval has only its check to look at it.
+        let left_out = match &head {
+            Some(c) if !same_lines => self.hub.read(|s| super::super::verify::left_out(s, a.id, c, &accept)).map_err(db)?,
+            _ => Vec::new(),
+        };
+        let to_run: Vec<&str> = accept.lines().filter(|l| !left_out.iter().any(|done| done == l)).collect();
+        let check = (!claim).then(|| Checks::new(&self.data, !none, to_run.join("\n"))).flatten();
         let carry = same_lines && check.is_some();
         let offer_check = head.is_some()
             && !matches!(&check, Some(Checks::Commands { project: Some(_), .. }))
@@ -436,6 +456,8 @@ impl Conn {
         let sha = record.as_ref().map(|(sha, _)| *sha).or(head.as_deref());
         let tree = sha.and_then(|c| tree_of(&self.root, c));
         let mut delivery = None;
+        #[cfg(test)]
+        AFTER_CHECK_CHOICE.with(|f| f.borrow().as_ref().map(|f| f()));
         let refused = self
             .hub
             .write(|s| -> stoolap::Result<_> {
@@ -444,6 +466,13 @@ impl Conn {
                 }
                 if !store::task_criteria(&s.accept(a.id)?).eq(store::task_criteria(&accept)) {
                     return Ok(Err("Acceptance criteria changed during `done`. Read the new criteria and call `done` again.".to_owned()));
+                }
+                // the check leaves these out only for what the receipt shows
+                if let Some(c) = head.as_deref().filter(|_| !left_out.is_empty()) {
+                    let now = super::super::verify::left_out(s, a.id, c, &accept)?;
+                    if let Some(line) = left_out.iter().find(|line| !now.contains(line)) {
+                        return Ok(Err(format!("A new `collab verify` of `{line}` started during `done`. Wait for its result, then call `done` again.")));
+                    }
                 }
                 // read again in the write that finishes it, so a
                 // subtask added since is not left on the board
@@ -627,6 +656,7 @@ impl Conn {
                 }
                 if claim {
                     super::super::builds::after_claim(&self.hub, &self.data, &self.name);
+                    b.text.push_str(&self.verify_hint(a.id).map_err(db)?);
                 }
                 // what the one who held it before left
                 let handoff = if claim { self.hub.write(|s| s.handoff(a.id)).map_err(db)? } else { String::new() };

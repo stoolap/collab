@@ -21,7 +21,7 @@ mod task_delivery;
 pub(super) use task_delivery::BEFORE_DONE_WRITE;
 // only the unix check_queue tests cut a delivery
 #[cfg(all(test, unix))]
-pub(super) use task_delivery::{CUT_AFTER_DONE_WRITE, SentBack, wrong_delivery};
+pub(super) use task_delivery::{AFTER_CHECK_CHOICE, CUT_AFTER_DONE_WRITE, SentBack, wrong_delivery};
 
 pub(super) fn args<'a, T: Deserialize<'a>>(raw: Option<&'a RawValue>) -> Result<T, serde_json::Error> {
     serde_json::from_str(raw.map_or("{}", RawValue::get))

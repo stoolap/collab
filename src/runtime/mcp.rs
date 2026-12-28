@@ -666,6 +666,16 @@ pub(crate) mod tests {
         }
     }
 
+    /// A new member's conversation keeps this list. A change of it is a new
+    /// tool set: the conversations that have this one keep it.
+    #[test]
+    fn the_newest_tool_list_stays_as_released() {
+        use sha2::Digest;
+        let list = tools(true, true, true, true, Query::SiteOutside);
+        assert!(!list.contains("collab verify"));
+        assert_eq!(format!("{:x}", sha2::Sha256::digest(&list)), "e0e33712dfe0c1edb3c3935dc4839855ffef1248714564238ff914e824380dab");
+    }
+
     #[test]
     fn the_plan_mode_tool_describes_the_same_scope_as_the_brief() {
         let list: serde_json::Value = serde_json::from_str(&tools(true, true, false, true, Query::Refusals)).unwrap();

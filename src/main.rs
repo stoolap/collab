@@ -16,7 +16,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use collab::agents::Options;
-use collab::cli::{locks, mcp_server, shim};
+use collab::cli::{locks, mcp_server, shim, verify};
 use collab::platform::paths::{Paths, person};
 use collab::runtime::hub::valid_name;
 use collab::runtime::mcp::Query;
@@ -292,6 +292,17 @@ example:
     ),
     (
         "Tools",
+        "verify",
+        "run a member's test and keep its result",
+        "usage: collab verify [--task ID] -- COMMAND [ARGS ...]\n\
+         For members. Run COMMAND in the root of your worktree and keep its result on the receipt of your task.\n\
+         Commit first: it runs only when each file is in a commit or ignored.\n\
+         It prints the last 15 lines, the file with the output (4 MiB at most) and the result. Its exit code is COMMAND's.\n\
+         done does not run a $ line of the task again when each run of it at that commit passed.\n\
+         Example: collab verify -- cargo nextest run lexer",
+    ),
+    (
+        "Tools",
         "main-flow",
         "show or set how this project advances main",
         "usage: collab main-flow [local|pr]\n\n\
@@ -468,10 +479,14 @@ fn main() -> ExitCode {
     run.state();
     // A command's arguments are not collab flags. Keep their original bytes.
     if let [cmd, rest @ ..] = args.as_slice()
-        && cmd == "lock"
         && !matches!(rest, [flag] if flag == "-h" || flag == "--help")
     {
-        return exit(locks::run(rest));
+        if cmd == "lock" {
+            return exit(locks::run(rest));
+        }
+        if cmd == "verify" {
+            return verify::run(rest).map_or_else(|e| exit(Err(e)), ExitCode::from);
+        }
     }
     let args: Vec<String> = args.into_iter().map(|arg| arg.into_string().expect("command arguments must be UTF-8")).collect();
     let first = args.first().map(String::as_str);

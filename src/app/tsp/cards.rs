@@ -175,13 +175,15 @@ pub(crate) fn loud(e: &Entry) -> Option<ui::Token> {
 }
 
 /// The color of a receipt row's result. Only a pass is green and only a
-/// failure of the work is red: what was cut or not judged is neither.
-pub(crate) fn receipt_tone(result: crate::store::ReceiptResult) -> ui::Token {
+/// failure of the work is red: what was cut or not judged is neither, nor is
+/// a result of an old commit.
+pub(crate) fn receipt_tone(row: &crate::store::ReceiptLine) -> ui::Token {
     use crate::store::ReceiptResult as R;
-    match result {
+    match row.result {
+        _ if row.old => ui::Token::Dim,
         R::Pass => ui::Token::Success,
         R::Fail => ui::Token::Error,
-        R::TimedOut | R::Stopped | R::Killed | R::CollabError => ui::Token::Warning,
+        R::TimedOut | R::Stopped | R::Killed | R::CollabError | R::Unknown | R::Changed => ui::Token::Warning,
         R::Running => ui::Token::Info,
         R::Waiting | R::NotRun | R::Given => ui::Token::Dim,
     }

@@ -23,7 +23,7 @@ use std::thread;
 use crate::platform::ipc::{self, Stream};
 use crate::platform::paths::Paths;
 
-fn connect(paths: &Paths) -> io::Result<Stream> {
+pub(super) fn connect(paths: &Paths) -> io::Result<Stream> {
     ipc::connect(&paths.sock).map_err(|e| io::Error::new(e.kind(), format!("collab is not running for {} (start it with `collab`): {e}", paths.root.display())))
 }
 

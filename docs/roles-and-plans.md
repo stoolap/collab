@@ -52,7 +52,9 @@ from its next start.
    Before it hands in the task, it rebases its branch on the main branch.
 4. **Done.** The member calls `done` with a note. Collab runs the
    [project check](data-and-maintenance.md) and the task's `$ command` lines
-   on that commit in a separate worktree. If a
+   on that commit in a separate worktree. A `$ command` line that passed at
+   that commit with [`collab verify`](member-tools.md#test-results-of-a-member)
+   does not run again. If a
    check fails, the task goes back to the owner with the output. A new
    project has no check: put the project's check command in the `check`
    file. If that file is missing or empty and the task has no

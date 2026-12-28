@@ -5,6 +5,8 @@ pub const SYSTEM: &str = "collab";
 
 pub const LOCK_NAME_ERROR: &str = "Lock name must have 1 to 64 characters: letters (A–Z, a–z), digits, '.', '_' or '-'.";
 
+pub const VERIFY_USAGE: &str = "Use collab verify [--task ID] -- COMMAND [ARGS ...].";
+
 pub fn valid_lock_name(name: &str) -> bool {
     !name.is_empty() && name.len() <= 64 && name.bytes().all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
 }

@@ -51,7 +51,7 @@ use paths::{
     own_tree, patched, person_file, private_settings, resolve, shut, under,
 };
 use shell::{Dollar, command_slice, dollars, read_group, shell_words_with_patches, shell_words_with_stdin, simple_group_source, starts};
-pub(crate) use shell::{Word, direct_lock, shell_words, starts as starts_shell_command, substitutions};
+pub(crate) use shell::{Word, direct_lock, literal_argv, shell_words, starts as starts_shell_command, substitutions};
 
 use crate::platform::git::{branch, branch_member};
 
@@ -91,7 +91,7 @@ fn said(command: &str) -> String {
     let words = shell_words(command);
     let mut out = String::new();
     let (mut shell, mut start) = (false, true);
-    let may_lock = command.contains("lock");
+    let may_lock = command.contains("lock") || command.contains("verify");
     let mut locked_shell = None;
     for (i, w) in words.iter().enumerate() {
         match w {
@@ -480,25 +480,36 @@ fn command_at(args: &[&str]) -> usize {
     at
 }
 
-/// The executable passed to a named lock. The CLI takes argv, not shell
-/// source: do not interpret its command word as an assignment or keyword.
+/// The executable passed to `collab lock` or `collab verify`, also to one
+/// in the other. The CLI takes argv, not shell source: do not interpret its
+/// command word as an assignment or keyword.
 fn lock_command_at(args: &[&str], mut at: usize) -> Result<usize, &'static str> {
     use crate::names::{LOCK_NAME_ERROR, valid_lock_name};
-    while let [tool, "lock", tail @ ..] = &args[at..] {
+    while let [tool, wrapper @ ("lock" | "verify"), tail @ ..] = &args[at..] {
         if program(tool) != "collab" || matches!(tail, [] | ["--help" | "-h"]) {
             break;
         }
-        let [name, "--", command, ..] = tail else { return Err("Use collab lock NAME -- COMMAND [ARGS ...].") };
-        if !valid_lock_name(name) {
-            return Err(LOCK_NAME_ERROR);
-        }
+        let verify = *wrapper == "verify";
+        let (words, command) = match tail {
+            ["--", command, ..] if verify => (3, command),
+            ["--task", _, "--", command, ..] if verify => (5, command),
+            _ if verify => return Err(crate::names::VERIFY_USAGE),
+            [name, "--", command, ..] if valid_lock_name(name) => (4, command),
+            [_, "--", _, ..] => return Err(LOCK_NAME_ERROR),
+            _ => return Err("Use collab lock NAME -- COMMAND [ARGS ...]."),
+        };
+        let literal = if verify {
+            "Write the command after collab verify -- as a literal executable name."
+        } else {
+            "Write the command after collab lock -- as a literal executable name."
+        };
         if command.is_empty() || !command.bytes().all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b)) {
-            return Err("Write the command after collab lock -- as a literal executable name.");
+            return Err(literal);
         }
-        at += 4;
+        at += words;
         at += command_at(&args[at..]);
         if at == args.len() {
-            return Err("Write the command after collab lock -- as a literal executable name.");
+            return Err(literal);
         }
     }
     Ok(at)
