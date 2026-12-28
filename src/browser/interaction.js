@@ -263,9 +263,12 @@
         return true;
     }
 
+    // Resolves true after 100 ms with no DOM change. Resolves false if the
+    // page still changes after 400 ms.
     function stable() {
         return new Promise((resolve) => {
             const observed = new WeakSet();
+            const started = performance.now();
             let timer;
             const observer = new MutationObserver(reset);
             function observe(root) {
@@ -274,10 +277,15 @@
                     observer.observe(root, {subtree: true, childList: true, attributes: true, characterData: true});
                 }
             }
+            function end(quiet) {
+                observer.disconnect();
+                resolve(quiet);
+            }
             function reset() {
-                for (const e of walk(document)) if (e.shadowRoot) observe(e.shadowRoot);
                 clearTimeout(timer);
-                timer = setTimeout(() => { observer.disconnect(); resolve(true); }, 100);
+                if (performance.now() - started >= 400) return end(false);
+                for (const e of walk(document)) if (e.shadowRoot) observe(e.shadowRoot);
+                timer = setTimeout(end, 100, true);
             }
             observe(document);
             reset();

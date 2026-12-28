@@ -370,25 +370,36 @@ impl Page {
         Ok(nav)
     }
 
-    pub(super) fn settle(&mut self, nav: &Value, wait: Wait<'_>) -> Result<bool, Error> {
+    /// Waits for the page to load and stop changing. Returns the reason if it
+    /// does not.
+    pub(super) fn settle(&mut self, nav: &Value, wait: Wait<'_>) -> Result<Option<String>, Error> {
         let limit = Wait { until: wait.until.min(Instant::now() + SETTLE), ..wait };
         let loader = nav["loaderId"].as_str();
         loop {
             while loader.is_some_and(|id| !self.events.loaded.iter().any(|loaded| loaded == id)) || !self.events.pending.is_empty() {
                 match self.process.cdp.receive(limit) {
                     Ok(event) => self.handle_event(event, limit)?,
-                    Err(e) if e.kind() == io::ErrorKind::TimedOut => return Ok(false),
+                    Err(e) if e.kind() == io::ErrorKind::TimedOut => return Ok(Some(self.unsettled())),
                     Err(why) => return Err(Error::Transport { why, sent: true }),
                 }
             }
             let started = self.events.started;
             match self.interact("stable", None, None, limit) {
-                Ok(_) if self.events.started == started => return Ok(true),
+                Ok(quiet) if quiet == false && self.events.pending.is_empty() => return Ok(Some("The page keeps changing.".into())),
+                Ok(_) if self.events.started == started => return Ok(None),
                 Ok(_) => {} // A new request started during the quiet window.
-                Err(Error::Transport { why, .. }) if why.kind() == io::ErrorKind::TimedOut => return Ok(false),
+                Err(Error::Transport { why, .. }) if why.kind() == io::ErrorKind::TimedOut => return Ok(Some(self.unsettled())),
                 Err(Error::Transport { why, .. }) => return Err(Error::Transport { why, sent: true }),
-                Err(Error::Rejected(_)) => return Ok(false),
+                Err(Error::Rejected(_)) => return Ok(Some(self.unsettled())),
             }
+        }
+    }
+
+    fn unsettled(&self) -> String {
+        match self.events.pending.len() {
+            0 => "The page did not settle in time.".into(),
+            1 => "Still loading: 1 request.".into(),
+            n => format!("Still loading: {n} requests."),
         }
     }
 

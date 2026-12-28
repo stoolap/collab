@@ -860,6 +860,87 @@ fn browser_interaction_keeps_a_sentence_with_inline_children_whole() {
     assert!(changed.text.contains("2. click: Address: ") && changed.text.contains("fixture.html#next"), "{}", changed.text);
 }
 
+/// `/moving` changes its DOM every 50 ms. `/late` shows a reply that takes
+/// 800 ms. `/silent` waits for a reply that does not come.
+fn restless_site() -> Http {
+    let open = std::sync::Mutex::new(Vec::new());
+    Http::with_reply(move |socket| match request_target(socket).as_str() {
+        "/moving" => html(
+            socket,
+            "<!doctype html><title>Moving</title><button>Still</button><p id='clock'>0</p><ul></ul><script>let n = 0; setInterval(() => {
+                document.querySelector('#clock').textContent = ++n;
+                document.querySelector('ul').innerHTML = `<li>Tick ${n}</li>`;
+            }, 50)</script>",
+        ),
+        "/late" => html(
+            socket,
+            "<!doctype html><p>Waiting</p><script>fetch('/reply').then(r => r.text()).then(t => document.querySelector('p').textContent = t)</script>",
+        ),
+        "/reply" => {
+            thread::sleep(Duration::from_millis(800));
+            html(socket, "Late content");
+        }
+        "/silent" => html(socket, "<!doctype html><p>Shown</p><script>fetch('/none')</script>"),
+        "/none" => open.lock().unwrap().push(socket.try_clone().unwrap()),
+        _ => html(socket, ""),
+    })
+}
+
+#[test]
+fn browser_settle_ends_early_on_a_page_that_keeps_changing() {
+    if !super::available() {
+        return;
+    }
+    let (root, http, pool) = (tempfile::tempdir().unwrap(), restless_site(), Pool::default());
+    let opened = interact(&pool, root.path(), json!([{"op":"open","url":format!("http://{}/moving", http.at)}]));
+    assert!(!opened.is_error && opened.text.ends_with("\nThe page keeps changing."), "{}", opened.text);
+    let settle = pool.take_settle_time("alice");
+    assert!(settle < Duration::from_millis(1200), "{settle:?}");
+    let clicked = interact(&pool, root.path(), json!([{"op":"click","target":"button"}]));
+    assert!(clicked.text.contains("~ [2] p ") && clicked.text.contains("+ ") && clicked.text.ends_with("\nThe page keeps changing."), "{}", clicked.text);
+}
+
+#[test]
+fn browser_settle_waits_for_requests_and_names_the_pending_ones() {
+    if !super::available() {
+        return;
+    }
+    let (root, http, pool) = (tempfile::tempdir().unwrap(), restless_site(), Pool::default());
+    let late = interact(&pool, root.path(), json!([{"op":"open","url":format!("http://{}/late", http.at)}]));
+    assert!(!late.is_error && late.text.ends_with("p \"Late content\""), "{}", late.text);
+    let silent = interact(&pool, root.path(), json!([{"op":"open","url":format!("http://{}/silent", http.at)}]));
+    assert!(!silent.is_error && silent.text.ends_with("p \"Shown\"\nStill loading: 1 request."), "{}", silent.text);
+}
+
+#[test]
+fn browser_settle_ends_at_stop() {
+    if !super::available() {
+        return;
+    }
+    let (root, http, pool) = (tempfile::tempdir().unwrap(), restless_site(), Pool::default());
+    let before = http.connections();
+    let stopped = std::cell::Cell::new(None);
+    let output = pool.run(Call {
+        member: "alice",
+        tree: root.path(),
+        scratch: root.path(),
+        input: json!({"steps":[{"op":"open","url":format!("http://{}/silent", http.at)}]}),
+        earlier: false,
+        // The page and its request are at the server: the step waits to settle.
+        stop: &|| {
+            let stop = http.connections() >= before + 2;
+            if stop && stopped.get().is_none() {
+                stopped.set(Some(Instant::now()));
+            }
+            stop
+        },
+        check_file: Arc::new(|_| None),
+        site: None,
+    });
+    let took = stopped.get().unwrap().elapsed();
+    assert!(output.is_error && took < Duration::from_millis(1200), "{took:?} {}", output.text);
+}
+
 #[test]
 fn browser_interaction_uses_real_input_and_refuses_covered_targets() {
     use serde_json::json;
@@ -1137,7 +1218,7 @@ fn browser_start_warm_and_proxy_cost() {
         let start = Instant::now();
         let nav = warm.navigate(&url, wait()).unwrap();
         let settle = Instant::now();
-        assert!(warm.settle(&nav, wait()).unwrap());
+        assert_eq!(warm.settle(&nav, wait()).unwrap(), None);
         let waiting = ms(settle.elapsed());
         assert_eq!(eval(&mut warm, "document.title"), "Local fixture");
         let collab = ms(start.elapsed()) - waiting;

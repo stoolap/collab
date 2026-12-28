@@ -115,7 +115,7 @@ fn browser_site_denies_permissions_and_http_auth() {
     assert_eq!(page.evaluate("fetch('/auth').then(r => r.status, () => 0)", within_settle).unwrap(), 401);
     let within_settle = Wait { until: Instant::now() + super::super::SETTLE, ..wait() };
     match page.navigate("http://site.test/auth?navigation", within_settle) {
-        Ok(nav) => assert!(page.settle(&nav, within_settle).unwrap()),
+        Ok(nav) => assert!(page.settle(&nav, within_settle).unwrap().is_none()),
         Err(crate::browser::cdp::Error::Rejected(why)) => assert!(why.contains("ERR_HTTP_RESPONSE_CODE_FAILURE"), "{why}"),
         Err(error) => panic!("The authentication challenge held the navigation: {error}"),
     }

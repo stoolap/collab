@@ -183,21 +183,18 @@ impl Page {
     pub(super) fn after_effect(&mut self, nav: &Value, wait: Wait<'_>) -> Result<String, Error> {
         #[cfg(test)]
         let before = std::time::Instant::now();
-        let settled = self.settle(nav, wait).map_err(after_send)?;
+        let unsettled = self.settle(nav, wait).map_err(after_send)?;
         #[cfg(test)]
         {
             self.settle_time += before.elapsed();
         }
         let reply = self.interact("after", None, None, wait).map_err(after_send)?;
         let mut text = reply.as_str().unwrap_or_default().to_owned();
-        for notice in self.events.console_errors.drain(..).chain(self.events.failed_requests.drain(..)) {
+        for notice in self.events.console_errors.drain(..).chain(self.events.failed_requests.drain(..)).chain(unsettled) {
             if !text.is_empty() {
                 text.push('\n');
             }
             text.push_str(&notice);
-        }
-        if !settled {
-            text.push_str("\nThe page did not settle in time.");
         }
         if text.is_empty() {
             text.push_str("No visible change.");
