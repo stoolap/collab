@@ -1,0 +1,109 @@
+---
+title: Browser tool
+---
+# Browser tool
+
+Members use `browser` to inspect and test web pages. The tool starts a
+headless Chromium browser on the machine or in the container that runs
+Collab. It does not control the browser you use for the
+[Collab workspace](browser.md).
+
+## Use the tool
+
+Ask a member to open a page and check what it sees. For example, once the
+development server is running, ask: “Open `http://127.0.0.1:5173/` and
+check the page heading.” A member can send both steps in one call:
+
+```json
+{"steps":[{"op":"open","url":"http://127.0.0.1:5173/"},{"op":"read"}]}
+```
+
+Steps run in order and stop at the first error. Use `read` for visible
+text and numbered targets. Use a number from `read` or a CSS selector
+with `click`, `type`, or `hover`. `type` replaces the field's text.
+`key` sends a key such as Enter. `eval` runs JavaScript in the page.
+`console` reads recent messages. `set` changes the viewport or theme.
+
+Claude Code and native OpenAI members can use `shot` to return one image
+per call. It captures the viewport by default. Use `target` to crop to an
+element or `full: true` for a reduced view of the page. A large page can
+be cropped. Antigravity does not offer `shot`.
+
+In plan mode, members can open pages, read them, inspect the console,
+change the viewport or theme, and take a shot if supported. A call that
+contains `eval`, `click`, `type`, `key`, or `hover` runs no steps.
+
+## Find Chromium
+
+Collab looks for Chromium, Chrome, Edge, or Chrome Headless Shell on
+`PATH` and in standard install locations. If it finds none, it checks the
+local Playwright cache. It does not download a browser. Set
+`COLLAB_BROWSER` to the executable path in the environment that starts
+Collab to use a particular binary. If that override is invalid, Collab
+does not fall back to another browser.
+
+Linux and macOS support local mode. Windows is not enabled in this
+version. Collab offers the tool to new supported member sessions when it
+finds a browser. Existing sessions keep their tool capabilities. Start a
+new member conversation to get the current tool. OpenAI compaction does
+not add site access to an existing session.
+
+The [Collab Docker image](docker.md) does not include Chromium. A browser
+on your computer does not make the tool available inside the container.
+Local mode requires a compatible browser and its dependencies inside the
+container. On Linux, opening files also requires `openat2`. A container
+that blocks it cannot use the file door. Site mode cannot run as root or
+without a working Chromium sandbox.
+
+## Open a local page
+
+Use an HTTP(S) URL at `localhost` or a loopback IP such as `127.0.0.1` or
+`[::1]`. Loopback is relative to Collab, not your own computer. The local
+browser's network door blocks other destinations, including requests for
+page resources. A `Blocked:` line names a refused destination.
+
+Use `open` with `file` instead of `url` for a local file. For example,
+`{"op":"open","file":"preview/index.html"}` opens a file in the member's
+worktree. The file door serves only regular files within that worktree or
+the member's scratch folder. It checks the file rules for each read. A
+link outside those folders cannot extend access. The tool does not use
+`file://` URLs.
+
+## Open a public site
+
+Site mode requires Linux and a Chromium sandbox that Collab can verify.
+If verification fails, Collab refuses to open the site. Local mode stays
+available. HTTP/2 is disabled in site mode, and a site can detect browser
+automation.
+
+Only an explicit `open` of a public HTTP(S) URL can ask for approval. The
+card shows the exact origin: scheme, host, and port, such as
+`https://docs.example:443`. The card does not show the path or query.
+Changing the scheme, port, or subdomain requires its own approval.
+
+- **Allow** grants access until that member's site browser closes.
+- **Always Allow** saves access for all members of this project, including
+  access to that origin from other pages in site mode.
+- **Deny** stops the open.
+
+The site proxy checks network requests against approved origins. It
+blocks loopback, private, and other non-public addresses. If a name
+resolves to any non-public address, the proxy refuses it. Redirects and
+page resources do not open approval cards. Ask the member to open a
+blocked origin explicitly if it needs approval. The site browser has no
+file door and denies location, notifications, camera, microphone, and
+clipboard reads.
+
+Use `/browser-sites` to list saved approvals. Use
+`/browser-sites revoke https://docs.example:443` to remove one. Revocation
+closes active site browsers for the project but does not close local
+browsers. To grant access again, approve a new explicit open.
+
+## What the tool does not do
+
+Each member has a separate browser process and temporary profile. Opening
+a page in the other mode closes the old process and discards its profile.
+The tool does not open or reuse your personal Chrome profile or its logins.
+It does not upload or download files, or let a member control several
+tabs. For sign-in or file transfer in your own browser, use that browser
+directly.

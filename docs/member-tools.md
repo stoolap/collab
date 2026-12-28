@@ -26,6 +26,9 @@ member's own background job. `compare_shots` compares two images pixel by
 pixel and returns a bounded preview when the images differ. The `refusals`
 table records rule denials with sensitive values masked.
 
+The [browser tool](browser-tool.md) lets members inspect local pages and
+open approved sites.
+
 An `ask` call returns as soon as the card is saved. You can answer later,
 even after a restart. A reply wakes only the member who asked. Existing
 Claude Code and OpenAI conversations keep their tool lists. Use
@@ -58,7 +61,7 @@ can show the same messages again.
 
 `asks` has one row for each approval card shown to you: the member, the
 tool, the card's line with credentials masked and URL queries removed,
-the source (`rule`, `provider`, `mcp`, `move`, `files` or `commands`),
+the source (`rule`, `provider`, `mcp`, `move`, `files`, `commands` or `browser`),
 the reason when one was given, and your answer (`allowed`, `always`,
 `denied`, `withdrawn`, or empty when no answer came). Use it to see why
 a card came. A conversation that began before 0.6.1 keeps the old

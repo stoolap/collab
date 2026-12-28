@@ -24,6 +24,8 @@
       description: Look up Collab's commands and keys, and run a personal command.
     - path: /member-tools.html
       description: See the tools that members use to post, take tasks, review work and ask you questions.
+    - path: /browser-tool.html
+      description: Let members inspect local pages and open public sites with approval.
     - path: /mcp-servers.html
       description: Add an MCP server for all members, and approve the tools it offers.
     - path: /data-and-maintenance.html
