@@ -254,7 +254,7 @@ remote_gone
 canned() {
     rm -rf "$tmp/canned"
     mkdir -p "$tmp/canned/logs"
-    printf 'fmt 0 1 0\nclippy 0 9 0\ntest 124 60 1\n' >"$tmp/canned/logs/stages"
+    printf 'fmt 0 1 0\nclippy 0 9 0\ntest %s\n' "${1:-124 60 1}" >"$tmp/canned/logs/stages"
     cat >"$tmp/canned/logs/test.log"
     status=0
     "$checker" --summarize "$tmp/canned" >"$tmp/stdout" 2>&1 || status=$?
@@ -287,4 +287,10 @@ test $status = 2 || fail 'only a stop after the limit'
 grep -qx '  timed out: collab a::slow' "$tmp/stdout" || fail 'the stopped test'
 ! grep -q 'failed: ' "$tmp/stdout" || fail 'the stop counted as a failure'
 ! grep -q 'a::quick' "$tmp/stdout" || fail 'a test that passed at the stop counted as timed out'
+# All tests passed, but a failed sign-in stopped the run.
+canned '126 60 0' <<'EOF'
+    Starting 1 test across 1 binary
+        PASS [   0.010s] (1/1) collab a::passes
+EOF
+test $status = 1 || fail 'a run with a failed sign-in passed'
 echo 'remote-check: all cases pass'

@@ -182,7 +182,6 @@ function Invoke-Stage([string] $Name, [int] $Limit, [string] $Arguments, [string
             # refuses it too.
             $failed = (Get-FailedSignIns) - $failedBefore
         } while ($hit -and $left -gt 1000 -and $failed -lt 1)
-        if ($failed -ge 1) { Write-Output "stopped: $failed failed sign-ins to this account during the run" }
         $cut = @(0, 0)
         if ($hit) {
             $cut = @((Get-Item -LiteralPath "$log.out").Length, (Get-Item -LiteralPath "$log.err").Length)
@@ -207,7 +206,9 @@ function Invoke-Stage([string] $Name, [int] $Limit, [string] $Arguments, [string
         }
         [IO.File]::WriteAllText($log, $text)
         Remove-Item -LiteralPath "$log.out", "$log.err"
-        $code = if ($hit) { 124 } elseif ($null -eq $process.ExitCode) { 125 } else { $process.ExitCode }
+        # A program can end by itself before the failed sign-in is seen: the
+        # stage does not pass then either.
+        $code = if ($hit) { 124 } elseif ($failed -ge 1) { 126 } elseif ($null -eq $process.ExitCode) { 125 } else { $process.ExitCode }
         $seconds = [int]$clock.Elapsed.TotalSeconds
         # The connection that brings the logs back can fail.
         $lines = $text.TrimEnd() -split "`n"
@@ -216,6 +217,8 @@ function Invoke-Stage([string] $Name, [int] $Limit, [string] $Arguments, [string
         Write-Output "<<< $Name exit $code ${seconds}s"
         Write-Health
         [IO.File]::AppendAllText((Join-Path $logs 'stages'), "$Name $code $seconds $([int]$hit)`n")
+        # This also keeps the next stages from starting.
+        if ($failed -ge 1) { throw "stopped: $failed failed sign-ins to this account during the run" }
     } finally {
         $process.Dispose()
     }
