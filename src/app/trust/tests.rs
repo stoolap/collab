@@ -6,23 +6,28 @@ use std::fs;
 
 /// A long review, for the screen corpus: both platforms, every kind, a
 /// member's worktree and an outside file. `open` shows the full list.
-pub(in crate::app) fn record_trust(session: &mut tern_sdk::Session<Msg>, open: bool) -> ratatui::buffer::Buffer {
+pub(in crate::app) fn record_trust(session: &mut tern_sdk::Session<Msg>, open: bool, unreadable: bool) -> ratatui::buffer::Buffer {
     let row = |provider, what, detail: &str, place: &str| Row { provider, what, detail: detail.to_owned(), places: vec![place.to_owned()] };
     let here = "This repository";
-    let review = Review {
-        outside: BTreeSet::from([format!("{OUTSIDE}: /work/customers/northwind/.mcp.json")]),
-        rows: vec![
-            row(CLAUDE, What::Hook, "PreToolUse hook: ./tools/hooks/check-command.sh --config tools/hooks/allowed-commands.json", here),
-            row(CLAUDE, What::Hook, "Stop hook: npm run lint -- --max-warnings 0", here),
-            row(CLAUDE, What::Mcp, "MCP inventory-db: node ./tools/mcp/inventory-server.mjs --read-only", here),
-            row(CLAUDE, What::Mcp, "MCP tickets: npx -y tickets-mcp-server", OUTSIDE),
-            row(CLAUDE, What::Setting, "Sets environment variables.", here),
-            row(CLAUDE, What::File, ".claude/skills/release/SKILL.md", "@cedar's worktree"),
-            row(ANTIGRAVITY, What::Hook, "PreInvocation hook: ./tools/hooks/check-command.sh", here),
-            row(ANTIGRAVITY, What::File, ".agents/rules.md", here),
-        ],
-        open,
-        ..Review::default()
+    let review = if unreadable {
+        let error = io::Error::other("/work/paper-kite/.mcp.json: a launcher or trust record is not a regular file");
+        Review { issue: Some(cannot_inspect(CLAUDE, &error)), ..Review::default() }
+    } else {
+        Review {
+            outside: BTreeSet::from([format!("{OUTSIDE}: /work/customers/northwind/.mcp.json")]),
+            rows: vec![
+                row(CLAUDE, What::Hook, "PreToolUse hook: ./tools/hooks/check-command.sh --config tools/hooks/allowed-commands.json", here),
+                row(CLAUDE, What::Hook, "Stop hook: npm run lint -- --max-warnings 0", here),
+                row(CLAUDE, What::Mcp, "MCP inventory-db: node ./tools/mcp/inventory-server.mjs --read-only", here),
+                row(CLAUDE, What::Mcp, "MCP tickets: npx -y tickets-mcp-server", OUTSIDE),
+                row(CLAUDE, What::Setting, "Sets environment variables.", here),
+                row(CLAUDE, What::File, ".claude/skills/release/SKILL.md", "@cedar's worktree"),
+                row(ANTIGRAVITY, What::Hook, "PreInvocation hook: ./tools/hooks/check-command.sh", here),
+                row(ANTIGRAVITY, What::File, ".agents/rules.md", here),
+            ],
+            open,
+            ..Review::default()
+        }
     };
     let paths = Paths::new(PathBuf::from("/work/customers/northwind/warehouse-inventory-service"), PathBuf::from("/work/sock"));
     let buf = crate::tui::setup_terminal::capture_start(|f| {
@@ -42,6 +47,8 @@ fn a_review_that_could_not_be_read_says_so_in_red_above_the_rest() {
     assert_eq!(lines[title].style.fg, Some(ratatui::style::Color::Red));
     assert_eq!(at("Cannot inspect files. Check the files and restart."), title + 1);
     assert!(at(WHY) > title);
+    assert!(at("Collab saves no new trust. Members use project settings only if their own trust check passes.") > title);
+    assert_eq!(review.skip_label(), "Start without saving trust");
 }
 
 fn paths() -> (tempfile::TempDir, Paths) {
@@ -57,6 +64,30 @@ fn put(dir: &Path, name: &str, contents: &str) {
     let path = dir.join(name);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, contents).unwrap();
+}
+
+#[test]
+fn stray_worktree_file_does_not_change_the_trust_review() {
+    let (_tmp, paths) = paths();
+    put(&paths.data, "worktrees/cedar/.mcp.json", "{}");
+    let before = Review::needed(&paths).unwrap();
+    put(&paths.data, "worktrees/stray", "");
+    let after = Review::needed(&paths).unwrap();
+    assert!(after.can_trust());
+    assert_eq!(before.keys, after.keys);
+    assert_eq!(format!("{:?}", before.rows), format!("{:?}", after.rows));
+}
+
+#[test]
+fn unreadable_launch_file_names_its_path_with_a_bounded_reason() {
+    let (_tmp, paths) = paths();
+    let launcher = paths.root.join(".mcp.json");
+    fs::create_dir(&launcher).unwrap();
+    let issue = Review::needed(&paths).unwrap().issue.unwrap();
+    assert!(issue.contains(&*launcher.to_string_lossy()), "{issue}");
+    let issue = cannot_inspect(CLAUDE, &io::Error::other("é".repeat(200)));
+    let reason = issue.split_once(": ").unwrap().1.split_once(". Check").unwrap().0;
+    assert!(reason.len() <= 120 && reason.ends_with('…'), "{issue}");
 }
 
 #[test]

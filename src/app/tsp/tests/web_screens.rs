@@ -1741,8 +1741,10 @@ fn sdk_web_screen_corpus() {
         let log = start_screen(&temp.path().join(scene), |session| ansi(scene, &crate::app::nocommit::identity::record(session, error)));
         save(scene, log, marker);
     }
-    for (scene, open, marker) in [("trust", false, "Trust it only if"), ("trust-details", true, "collab.trust.place")] {
-        let log = start_screen(&temp.path().join(scene), |session| ansi(scene, &crate::app::trust::record_trust(session, open)));
+    for (scene, open, marker) in
+        [("trust", false, "Trust it only if"), ("trust-details", true, "collab.trust.place"), ("trust-unreadable", false, "/work/paper-kite/.mcp.json")]
+    {
+        let log = start_screen(&temp.path().join(scene), |session| ansi(scene, &crate::app::trust::record_trust(session, open, scene == "trust-unreadable")));
         save(scene, log, marker);
     }
     let mut check = App::offline(&["cedar"]);

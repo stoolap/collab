@@ -193,7 +193,10 @@ pub(crate) fn worktrees(paths: &Paths) -> io::Result<BTreeMap<PathBuf, String>> 
     for entry in dir {
         let entry = entry?;
         if let Some(name) = entry.file_name().to_str().filter(|name| crate::names::valid_name(name)) {
-            trees.insert(canonical(&entry.path())?, name.to_owned());
+            let path = canonical(&entry.path())?;
+            if path.metadata()?.is_dir() {
+                trees.insert(path, name.to_owned());
+            }
         }
     }
     Ok(trees)
@@ -229,13 +232,13 @@ pub(crate) fn checkout(dir: &Path) -> io::Result<Option<PathBuf>> {
 /// `None` means no launcher files. An empty file is still a launcher.
 /// External snapshots bind their path as well as their content.
 pub fn scan<N: AsRef<Path>>(dir: &Path, names: &[N], external: bool) -> io::Result<Option<Snapshot>> {
-    let base = canonical(dir)?;
+    let base = canonical(dir).map_err(|e| at_path(dir, e))?;
     let mut digest = Sha256::new();
     let mut files = Vec::new();
     hash(&mut digest, b"collab repository trust v1");
     for name in names {
         let name = name.as_ref();
-        if let Some((path, bytes)) = read(&base, name, external, true)? {
+        if let Some((path, bytes)) = read(&base, name, external, true).map_err(|e| at_path(&base.join(name), e))? {
             hash(&mut digest, name.as_os_str().as_encoded_bytes());
             hash(&mut digest, if external { path.as_os_str().as_encoded_bytes() } else { b"" });
             hash(&mut digest, &bytes);
@@ -490,6 +493,10 @@ fn hash(digest: &mut Sha256, bytes: &[u8]) {
 
 fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+fn at_path(path: &Path, error: io::Error) -> io::Error {
+    io::Error::new(error.kind(), format!("{}: {error}", path.display()))
 }
 
 /// Resolve links in each component. A dangling link is not an absent file.

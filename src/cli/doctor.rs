@@ -612,7 +612,7 @@ fn scratch(report: Result<super::scratch::Report, String>) -> Line {
 fn disk_builds(data: &Path) -> Vec<PathBuf> {
     let mut dirs = vec![data.join("main").join("target"), data.join("check-target")];
     if let Ok(list) = std::fs::read_dir(data.join("worktrees")) {
-        dirs.extend(list.flatten().map(|d| d.path().join("target")));
+        dirs.extend(list.flatten().map(|d| d.path()).filter(|d| d.is_dir()).map(|d| d.join("target")));
     }
     dirs.sort();
     dirs
@@ -744,6 +744,8 @@ mod tests {
         let launcher = tree.join(".agents/hooks.json");
         fs::write(&launcher, r#"{"hooks":{"SessionStart":[{"command":"private-command"}]}}"#).unwrap();
         let not_trusted = "! Repository trust: not trusted → review at startup";
+        assert_eq!(shown(&repository_trust(&paths)), not_trusted);
+        fs::write(paths.data.join("worktrees/stray"), "").unwrap();
         assert_eq!(shown(&repository_trust(&paths)), not_trusted);
         let seen = antigravity::trust_sources(&tree, &[]).unwrap();
         trust::Records::approve(&paths, seen.into_iter().map(|snapshot| snapshot.key)).unwrap();

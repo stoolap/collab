@@ -75,8 +75,8 @@ fn own_config(paths: &Paths, name: &str) -> Option<PathBuf> {
 pub(crate) fn configs(paths: &Paths) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = config().filter(|c| c.is_absolute()).into_iter().collect();
     let trees = paths.data.join("worktrees");
-    let names = [paths.data.join("env"), trees.clone()].into_iter().flat_map(fs::read_dir).flatten().flatten();
-    let names = names.filter_map(|e| e.file_name().into_string().ok());
+    let entries = |dir| fs::read_dir(dir).into_iter().flatten().flatten();
+    let names = entries(paths.data.join("env")).chain(entries(trees.clone()).filter(|e| e.path().is_dir())).filter_map(|e| e.file_name().into_string().ok());
     let cwd = |n: &str| Some(trees.join(n)).filter(|d| d.is_dir()).unwrap_or_else(|| paths.root.clone());
     for c in names.filter_map(|n| member_config(paths, &n, &cwd(&n))) {
         if !out.contains(&c) {

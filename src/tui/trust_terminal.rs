@@ -20,7 +20,7 @@ pub(crate) fn terminal_lines(review: &Review, area: Rect, page: &mut usize) -> (
     intro.push(if review.open { LIMIT } else { WHY }.into());
     let mut footer = Vec::new();
     if review.open {
-        footer.push(DECLINE.into());
+        footer.push(review.detail_decline().into());
     } else {
         intro.extend(review.summary().into_iter().map(Line::from));
         if review.can_trust() {
@@ -32,12 +32,12 @@ pub(crate) fn terminal_lines(review: &Review, area: Rect, page: &mut usize) -> (
     if review.can_trust() {
         footer.push(key_hints(&[("T", TRUST), ("S", SKIP)]));
     } else {
-        footer.push(key_hints(&[("S", SKIP)]));
+        footer.push(key_hints(&[("S", review.skip_label())]));
     }
     footer.push(key_hints(&[("D", if review.open { "Hide details" } else { "Details" }), ("Esc", "Exit")]));
     let room = height.saturating_sub(wrapped_rows(&intro, width) + wrapped_rows(&footer, width));
     if room <= usize::from(review.open) {
-        return (vec![key_hints(&[("S", SKIP), ("Esc", "Exit")]), Line::from("Enlarge the window to review launch files.")], false);
+        return (vec![key_hints(&[("S", review.skip_label()), ("Esc", "Exit")]), Line::from("Enlarge the window to review launch files.")], false);
     }
     if !review.open {
         intro.extend(footer);

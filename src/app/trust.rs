@@ -37,7 +37,8 @@ pub(crate) const WHEN: &str = "Trust it only if you know who wrote these files."
 const SKIPS: &str = "Without trust, members start without project settings.";
 const NO_START: &str = "Antigravity members do not start.";
 pub(crate) const LIMIT: &str = "The list is for review. It does not show the scripts these commands call.";
-pub(crate) const DECLINE: &str = "Without trust, Claude Code skips project settings, CLAUDE.md, skills, commands and subagents. Antigravity members with untrusted launch files do not start.";
+const DECLINE: &str = "Without trust, Claude Code skips project settings, CLAUDE.md, skills, commands and subagents. Antigravity members with untrusted launch files do not start.";
+const DECLINE_UNAVAILABLE: &str = "Collab saves no new trust. Members use project settings only if their own trust check passes.";
 pub(crate) const TRUST: &str = "Trust repository";
 pub(crate) const SKIP: &str = "Start without project settings";
 const CLAUDE: &str = "Claude Code";
@@ -296,6 +297,9 @@ impl Review {
 
     /// What the person loses without trust, for the platforms on the list.
     pub(crate) fn decline(&self) -> Option<String> {
+        if !self.can_trust() {
+            return Some(DECLINE_UNAVAILABLE.to_owned());
+        }
         let has = |provider| self.rows.iter().any(|row| row.provider == provider);
         match (has(CLAUDE), has(ANTIGRAVITY)) {
             (true, true) => Some(format!("{SKIPS} {NO_START}")),
@@ -303,6 +307,14 @@ impl Review {
             (false, true) => Some(format!("Without trust, {NO_START}")),
             (false, false) => None,
         }
+    }
+
+    pub(crate) fn skip_label(&self) -> &'static str {
+        if self.can_trust() { SKIP } else { "Start without saving trust" }
+    }
+
+    pub(crate) fn detail_decline(&self) -> &'static str {
+        if self.can_trust() { DECLINE } else { DECLINE_UNAVAILABLE }
     }
 
     /// On a save error keep the choice open, but never offer to overwrite
@@ -418,7 +430,12 @@ fn cannot_inspect(provider: &str, e: &io::Error) -> String {
         io::ErrorKind::TimedOut | io::ErrorKind::FileTooLarge => "Run git ls-files in the repository to see why, then restart.",
         _ => "Check the files and restart.",
     };
-    format!("Cannot inspect {provider} launch files: {}. {next}", plain(&e.to_string(), 120))
+    let mut reason = plain(&e.to_string(), 120);
+    if reason.len() > 120 {
+        reason.truncate(reason.floor_char_boundary(117));
+        reason.push('…');
+    }
+    format!("Cannot inspect {provider} launch files: {reason}. {next}")
 }
 
 pub(crate) const NOT_REVIEWED: &str = "Could not review launch files";
@@ -441,7 +458,7 @@ fn view(review: &Review, head: &Head) -> ui::View<Msg> {
                 .child(ui::text(row.detail.as_str()).key(format!("source-{i}")));
         }
         content.push(files.into());
-        content.push(ui::text(DECLINE).key("decline").into());
+        content.push(ui::text(review.detail_decline()).key("decline").into());
     } else {
         for (i, line) in review.summary().into_iter().enumerate() {
             content.push(ui::text(line).key(format!("summary-{i}")).into());
@@ -453,7 +470,7 @@ fn view(review: &Review, head: &Head) -> ui::View<Msg> {
             content.push(ui::text(decline).key("decline").into());
         }
     }
-    let skip = tsp::keyed(SKIP, S).key("skip").on_click(Msg::Trust(Action::Skip));
+    let skip = tsp::keyed(review.skip_label(), S).key("skip").on_click(Msg::Trust(Action::Skip));
     let details = tsp::keyed(if review.open { "Hide details" } else { "Details" }, D).key("details").on_click(Msg::Trust(Action::Details));
     let (main, secondary) =
         if review.can_trust() { (tsp::keyed(TRUST, T).key("trust").on_click(Msg::Trust(Action::Trust)), vec![skip, details]) } else { (skip, vec![details]) };

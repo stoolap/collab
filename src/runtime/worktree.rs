@@ -336,7 +336,7 @@ pub fn clean_builds(paths: &Paths, limit: u64) {
     }
     let mut builds = vec![paths.data.join("main").join("target"), paths.data.join("check-target")];
     if let Ok(dirs) = std::fs::read_dir(paths.data.join("worktrees")) {
-        builds.extend(dirs.flatten().map(|d| d.path().join("target")));
+        builds.extend(dirs.flatten().map(|d| d.path()).filter(|d| d.is_dir()).map(|d| d.join("target")));
     }
     for dir in builds {
         let size = size(&dir);
