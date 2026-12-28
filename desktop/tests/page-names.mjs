@@ -149,6 +149,28 @@ test("each ready colour scheme of the terminal is in the notices with its author
   }
 });
 
+test("each ready colour scheme is in the group of its background, in the order of the alphabet", async () => {
+  const { NAMES, OWN, groups } = await import("../pages/console-schemes.js");
+  const { Dark, Light } = groups();
+  assert.deepEqual(OWN, ["Collab", "Collab Light", "Collab Dark"]);
+  assert.deepEqual([...OWN, ...Dark, ...Light].sort(), [...NAMES].sort());
+  for (const names of [Dark, Light]) assert.deepEqual(names, [...names].sort(new Intl.Collator("en").compare));
+  // A saved choice keeps its name. The names do not decide the group: some have neither word.
+  for (const name of ["Catppuccin Mocha", "Dracula", "Nord", "One Half Dark", "Rosé Pine", "Solarized Dark"]) assert.ok(Dark.includes(name), name);
+  for (const name of ["Catppuccin Latte", "One Half Light", "Rosé Pine Dawn", "Solarized Light"]) assert.ok(Light.includes(name), name);
+});
+
+test("the current hit of Find has the text that reads on the yellow of its scheme", async () => {
+  const { groups, paint, textOn } = await import("../pages/console-schemes.js");
+  assert.equal(textOn("4d2d00"), "white");
+  for (const name of Object.values(groups()).flat()) {
+    const style = new Map();
+    paint({ style: { setProperty: (key, value) => style.set(key, value), removeProperty: key => style.delete(key) } }, name);
+    assert.equal(style.get("--console-hit-now-text"), textOn(style.get("--console-3").slice(1)), name);
+    if (["Dracula", "Nord", "Solarized Dark", "Solarized Light"].includes(name)) assert.equal(style.get("--console-hit-now-text"), "black", name);
+  }
+});
+
 test("desktop styles and scripts use names that the pages define", () => {
   const theme = read("../../web/src/tsp/theme.css");
   const editor = read("../../web/src/tsp/view.tsx");

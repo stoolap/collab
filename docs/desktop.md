@@ -114,7 +114,8 @@ terminal shows.
 | Copy on select | on or off | on |
 
 The scheme **Collab** follows the theme of the app. **Collab Light**,
-**Collab Dark** and the ten other schemes do not change with it. The font
+**Collab Dark** and the ten other schemes do not change with it. The list
+groups those by their background, **Dark** and **Light**. The font
 **Default** is the app's own. The list then has the monospaced fonts of your
 computer. If your computer does not have the saved font, the terminal uses
 **Default**. Scrollback is a number of lines.

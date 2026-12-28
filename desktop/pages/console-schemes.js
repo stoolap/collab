@@ -22,7 +22,26 @@ const ROWS = {
 export const COLLAB = "Collab";
 /** The same colours, but always those of one theme. @type {Record<string, "light" | "dark">} */
 const FIXED = { "Collab Light": "light", "Collab Dark": "dark" };
-export const NAMES = [COLLAB, ...Object.keys(FIXED), ...Object.keys(ROWS)];
+/** The app's own schemes, then the ready ones. */
+export const OWN = [COLLAB, ...Object.keys(FIXED)];
+export const NAMES = [...OWN, ...Object.keys(ROWS)];
+
+/** The names of the ready schemes by their background, each group in the order of the alphabet. */
+export function groups() {
+  /** @type {{ Dark: string[], Light: string[] }} */
+  const found = { Dark: [], Light: [] };
+  for (const name of Object.keys(ROWS).sort((a, b) => a.localeCompare(b, "en"))) found[textOn(ROWS[name].slice(0, 6)) === "black" ? "Light" : "Dark"].push(name);
+  return found;
+}
+
+/** What reads better on `color`: black, if its relative luminance (WCAG 2) is over 0.179. @param {string} color Six digits, as in a row. */
+export function textOn(color) {
+  const [red, green, blue] = [0, 2, 4].map(at => {
+    const part = parseInt(color.slice(at, at + 2), 16) / 255;
+    return part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * red + 0.7152 * green + 0.0722 * blue > 0.179 ? "black" : "white";
+}
 
 /** Give `screen` the colours of the scheme `name`. A name that is not in `NAMES` is `Collab`.
  * @param {HTMLElement} screen @param {string} name
@@ -31,8 +50,8 @@ export function paint(screen, name) {
   for (const part of [...PARTS, "hit-now-text"]) screen.style.removeProperty(`--console-${part}`);
   const colors = Object.hasOwn(ROWS, name) ? ROWS[name].split(" ").map(color => `#${color}`) : Object.hasOwn(FIXED, name) ? own(screen, FIXED[name]) : [];
   colors.forEach((color, index) => screen.style.setProperty(`--console-${PARTS[index]}`, color));
-  // On the yellow of each ready scheme, black reads better than the scheme's own background and text.
-  if (Object.hasOwn(ROWS, name)) screen.style.setProperty("--console-hit-now-text", "black");
+  // On the yellow of a ready scheme, black or white reads better than the scheme's own background and text.
+  if (Object.hasOwn(ROWS, name)) screen.style.setProperty("--console-hit-now-text", textOn(colors[PARTS.indexOf("3")].slice(1)));
 }
 
 /** The app's colours in `theme`. The styles find them for the whole page only, so it has that theme until they are read: nothing is drawn between.

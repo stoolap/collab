@@ -1,5 +1,5 @@
 // The panel with the settings of every terminal. A change is saved at once, and the app then gives it to each terminal page (src/console.rs).
-import { COLLAB, NAMES } from "./console-schemes.js";
+import { COLLAB, NAMES, OWN, groups } from "./console-schemes.js";
 
 const { invoke } = window.__TAURI_INTERNALS__;
 const panel = /** @type {HTMLFormElement} */ (document.getElementById("console-settings"));
@@ -16,7 +16,13 @@ const trouble = /** @type {HTMLElement} */ (document.getElementById("console-set
 function fill(select, options) {
   select.replaceChildren(...options.map(([value, text]) => new Option(text, value)));
 }
-fill(scheme, NAMES.map(name => [name, name]));
+fill(scheme, OWN.map(name => [name, name]));
+for (const [label, names] of Object.entries(groups())) {
+  const group = document.createElement("optgroup");
+  group.label = label;
+  group.append(...names.map(name => new Option(name)));
+  scheme.append(group);
+}
 fill(size, Array.from({ length: 25 }, (_, index) => [String(8 + index), String(8 + index)]));
 fill(lineHeight, Array.from({ length: 11 }, (_, index) => [String((10 + index) / 10), ((10 + index) / 10).toFixed(1)]));
 swatches.append(...Array.from({ length: 16 }, () => document.createElement("i")));

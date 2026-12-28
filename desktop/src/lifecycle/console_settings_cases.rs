@@ -79,6 +79,10 @@ fn a_change_reaches_every_open_terminal_at_once_and_is_saved() {
         assert_eq!(answer(page, width), before);
         page_shows(page, "settings-fonts", "document.getElementById('console-font').options.length > 1");
         let font: String = serde_json::from_str(&answer(page, "document.getElementById('console-font').options[1].value")).unwrap();
+        let list = "[...document.getElementById('console-scheme').children].map(one => one.label)";
+        assert_eq!(answer(page, list), r#"["Collab","Collab Light","Collab Dark","Dark","Light"]"#);
+        let group = "['Dracula', 'Solarized Light'].map(name => [...document.getElementById('console-scheme').options].find(one => one.value === name).parentElement.label)";
+        assert_eq!(answer(page, group), r#"["Dark","Light"]"#);
 
         let both = |what: &str, wanted: &dyn Fn(&serde_json::Value) -> bool| {
             let mut seen = serde_json::Value::Null;
@@ -315,16 +319,18 @@ pub(super) fn scenes(app: &tauri::AppHandle, page: &Webview, folder: &std::ffi::
         let mut windows = gtk::Window::list_toplevels().into_iter().filter_map(|window| window.downcast::<gtk::Window>().ok());
         windows.any(|window| window.is_visible() && window.window_type() == gtk::WindowType::Popup)
     };
-    let field: (f64, f64) = serde_json::from_str(&answer(
-        page,
-        "(() => { const box = document.getElementById('console-font').getBoundingClientRect(); return [box.left + 20, box.top + 10]; })()",
-    ))
-    .unwrap();
-    mouse_at(page, gtk::gdk::EventType::ButtonPress, field);
-    until(|| on_main(app, list));
-    screenshot_pixels(folder.to_owned(), "terminal-fonts");
-    press(app, (keys::Escape, 9), ModifierType::empty());
-    until(|| !on_main(app, list));
+    for (id, scene) in [("console-scheme", "terminal-schemes"), ("console-font", "terminal-fonts")] {
+        let field: (f64, f64) = serde_json::from_str(&answer(
+            page,
+            &format!("(() => {{ const box = document.getElementById('{id}').getBoundingClientRect(); return [box.left + 20, box.top + 10]; }})()"),
+        ))
+        .unwrap();
+        mouse_at(page, gtk::gdk::EventType::ButtonPress, field);
+        until(|| on_main(app, list));
+        screenshot_pixels(folder.to_owned(), scene);
+        press(app, (keys::Escape, 9), ModifierType::empty());
+        until(|| !on_main(app, list));
+    }
     for (scheme, color, scene) in
         [("Dracula", "rgb(40, 42, 54)", "terminal-find-dracula"), ("Solarized Light", "rgb(253, 246, 227)", "terminal-find-solarized-light")]
     {
