@@ -202,6 +202,23 @@ fn personal_shell_dock_draws_only_a_failed_end_in_the_error_tone() {
 }
 
 #[test]
+fn personal_shell_result_is_the_composers_first_child_on_every_surface() {
+    let mut app = app();
+    app.shell("printf report");
+    let now = Instant::now();
+    for (browser, web) in [(false, false), (true, false), (true, true)] {
+        app.surface.browser = browser;
+        let view = if web { app.view_for_web(None, now, &[]) } else { app.view_for_tern(None, now) };
+        let dock = view.regions()[1].unwrap().to_json();
+        let rows = dock["c"].as_array().unwrap();
+        let result = screen_role!(browser, "shell.result");
+        assert!(rows.iter().all(|row| row["p"]["role"] != result), "{dock}");
+        let composer = rows.iter().find(|row| row["p"]["role"] == screen_role!(browser, "editor")).unwrap();
+        assert_eq!(composer["c"][0]["p"]["role"], result, "{dock}");
+    }
+}
+
+#[test]
 fn personal_shell_stop_only_ends_the_command_named_by_the_latest_dock() {
     let mut app = app();
     let (tx, rx) = mpsc::channel();

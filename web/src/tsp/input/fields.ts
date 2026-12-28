@@ -185,10 +185,11 @@ function nativeControlKey(e: KeyboardEvent, target: HTMLElement, view: HTMLEleme
   const panelJump = target.closest(".cb-scroll-dock") ||
     target.matches(".cb-scroll-view") && target.nextElementSibling?.matches(".cb-scroll-dock");
   const linkCard = e.key === "Tab" ? target.closest(`${modalCard}:has(${webButton})`) : null;
+  const shellResult = target.closest('[data-role="collab.view.shell.result"]');
   // In a resizable panel, Tab reaches the separator instead of going to the program.
   if (e.key === "Tab" && target.tabIndex >= 0 && target.closest('.cb-ov-card[data-panel-resize]')?.querySelector('.cb-panel-resize:not([hidden])')) return true;
   // Rows above the tray, the member bar, sheet heads with start actions and the Usage legend contain native controls.
-  if (!linkCard && !panelJump && !area?.contains(target) && (!target.closest(".cb-reader > .cb-dock") ||
+  if (!linkCard && !panelJump && !shellResult && !area?.contains(target) && (!target.closest(".cb-reader > .cb-dock") ||
     target.closest(".cb-tray, [data-composer-part='composer']")) &&
     !target.closest(`.cb-show-tabs, .cb-member-capsule, .cb-member-actions button, .cb-ov-head:has(> .cb-ov-start), [data-role="collab.view.context-legend"], [data-id="layer.branch-screen"] button, ${filterButton}, ${pickerClose}`)) return false;
   if (e.key !== "Tab") return !e.shiftKey && (e.key === "Enter" || e.key === " ") && target.matches("button");

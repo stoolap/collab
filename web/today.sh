@@ -1,8 +1,8 @@
 #!/bin/sh
 # Record the current browser scene or one of its focused captures.
 set -eu
-usage() { echo 'Usage: sh web/today.sh SCREENSHOT_DIRECTORY [--rail|--panels|--avatars|--member-bar|--titlebar|--activity|--surfaces|--queue|--usage|--focus|--poll]' >&2; exit 2; }
-case "$#:${2:-}" in 1:|2:--rail|2:--panels|2:--avatars|2:--member-bar|2:--titlebar|2:--activity|2:--surfaces|2:--queue|2:--usage|2:--focus|2:--poll) ;; *) usage ;; esac
+usage() { echo 'Usage: sh web/today.sh SCREENSHOT_DIRECTORY [--rail|--panels|--avatars|--member-bar|--titlebar|--activity|--surfaces|--queue|--usage|--focus|--poll|--shell-result]' >&2; exit 2; }
+case "$#:${2:-}" in 1:|2:--rail|2:--panels|2:--avatars|2:--member-bar|2:--titlebar|2:--activity|2:--surfaces|2:--queue|2:--usage|2:--focus|2:--poll|2:--shell-result) ;; *) usage ;; esac
 shots=$1
 shift
 case $shots in /*) ;; *) shots=$PWD/$shots ;; esac
@@ -18,6 +18,7 @@ case "${1:-}" in
   --queue) scene=queued::paper_kite_queued_scene ;;
   --usage) scene=usage::paper_kite_usage_chart_scene ;;
   --poll) scene=poll::paper_kite_poll_scenes ;;
+  --shell-result) scene=paper_kite_shell_result_scenes ;;
 esac
 prefix=app::tsp::web_screen::tests::
 filter="test(=$prefix$scene)"

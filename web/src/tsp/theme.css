@@ -321,6 +321,7 @@
     0 8px 21px -7px light-dark(rgb(0 0 0 / 9%), rgb(0 0 0 / 55%));
   --theme-raised-surface-shadow: 0 0 0 0.5px var(--theme-raised-surface-edge), var(--theme-raised-surface-depth);
   --theme-composer-inset: var(--theme-space-8);
+  --theme-composer-shell-fill: light-dark(var(--theme-inset-fill), var(--theme-page));
   --theme-composer-bottom: var(--theme-space-24);
   --theme-composer-action-size: 36px;
   --theme-composer-action-padding: calc(var(--theme-space-10) - 1px); /* The frame adds the last pixel. */

@@ -1364,6 +1364,47 @@ fn paper_kite_frame(browser: &mut Browser, tab: &Tab, app: &mut App, now: Instan
 }
 
 #[test]
+fn paper_kite_shell_result_scenes() {
+    let mut app = App::offline(&["cedar", "pebble"]);
+    app.head = "main".into();
+    app.entry("cedar", Some(0), crate::app::Kind::Text, "The export comparison is ready.".into(), String::new());
+    app.shell("cargo nextest run export");
+    let latest = app.latest_shell.unwrap();
+    let now = Instant::now() + Duration::from_secs(12);
+    let root = Path::new("/projects/paper-kite");
+    save_paper_kite("shell-running", &record_paper_kite(&mut app, now, root));
+
+    app.tool_ended(latest, false, "The saved header is unchanged.\nThe two row counts match.\nThe sample is ready to send.");
+    app.shell_seen = Some("Advisor sees this result");
+    app.input.set("The tests pass here.".into());
+    save_paper_kite("shell-finished", &record_paper_kite(&mut app, now, root));
+
+    app.shell("npm run check");
+    let latest = app.latest_shell.unwrap();
+    let output = (1..=14).map(|i| format!("Report check {i:02}: missing header")).collect::<Vec<_>>().join("\n");
+    app.tool_ended(latest, true, &format!("Exit code 1\n{output}"));
+    app.shell_seen = Some("Advisor sees this result");
+    save_paper_kite("shell-failed", &record_paper_kite(&mut app, now, root));
+
+    app.input.set((1..=12).map(|i| format!("Draft line {i}")).collect::<Vec<_>>().join("\n"));
+    save_paper_kite("shell-tall", &record_paper_kite(&mut app, now, root));
+
+    // The browser surface without the /web folder bar keeps its tray in the dock.
+    if let Some(dir) = paper_kite_dir() {
+        app.surface.browser = true;
+        for (name, result) in [("tray-with", Some(latest)), ("tray-without", None)] {
+            app.latest_shell = result;
+            let (tab, terminal, _) = Tab::new("collab-web", 128, 100);
+            let mut session = Session::with_terminal(terminal, super::super::options().record(None)).unwrap().unwrap();
+            let surface = session.open(SurfaceOptions::inline()).unwrap();
+            session.render(surface, app.view_for_tern(None, now)).unwrap();
+            let stream: Vec<u8> = tab.output.try_iter().flatten().collect();
+            std::fs::write(dir.join(format!("shell-{name}.tsp")), stream).unwrap();
+        }
+    }
+}
+
+#[test]
 fn personal_shell_dock_sends_output_once_while_member_rows_arrive() {
     let (mut app, now) = paper_kite_scene(false);
     let (mut browser, tab, events) = paper_kite_tab(&mut app, Path::new(PROJECT));

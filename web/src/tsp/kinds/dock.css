@@ -123,11 +123,25 @@
   }
 }
 .cb-reader .cb-dock > :not(.cb-tray, .cb-editor, :has(> .cb-editor)) { min-height: 0; overflow: auto; }
-.cb-reader .cb-dock > [data-role="collab.view.shell.result"] {
-  padding: var(--theme-space-6) var(--theme-space-10); border: 1px solid var(--theme-line);
-  border-radius: var(--theme-space-12); background: var(--card);
+.cb-reader .cb-dock > [data-composer-part="composer"]:has(> [data-role="collab.view.shell.result"]) {
+  /* Share the dock's available height between the two scrollers, not their controls. */
+  flex-shrink: 1;
+  min-height: 0;
+  padding-block-start: var(--theme-composer-inset);
+  > .cb-editor { flex-shrink: 1; min-height: 0; }
+  > .cb-editor > .cb-ed-scroll { align-self: stretch; }
 }
-[data-role="collab.view.shell.result"] > .cb-row { flex: none; }
+.cb-reader [data-composer-part="composer"] > [data-role="collab.view.shell.result"] {
+  --cb-lh: var(--theme-ui-line);
+  min-height: 0;
+  margin-inline-end: calc(var(--theme-composer-inset) - var(--theme-composer-action-padding));
+  margin-block-end: var(--theme-space-8);
+  padding: var(--theme-space-6) var(--theme-space-10);
+  border-radius: calc(var(--theme-composer-radius) - var(--theme-composer-inset));
+  background: var(--theme-composer-shell-fill);
+  > .cb-scroll { display: flex; flex-direction: column; min-height: 0; }
+  > :not(.cb-scroll) { flex-shrink: 0; }
+}
 [data-role="collab.view.shell.result"] .cb-row > .cb-text:first-child { min-width: 0; }
 [data-role="collab.view.shell.result"] > .cb-row > .cb-row { flex: none; }
 @media (width <= 480px) {
@@ -135,7 +149,7 @@
   [data-role="collab.view.shell.result"] .cb-row > .cb-text:first-child { flex-basis: 100%; }
   [data-role="collab.view.shell.result"] > .cb-row > .cb-row { margin-inline-end: auto; }
 }
-[data-role="collab.view.shell.result.output"] { white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--theme-mono); }
+[data-composer-part="composer"] [data-role="collab.view.shell.result.output"] { white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--theme-mono); }
 .cb-reader .cb-dock > .cb-tool.st-ask { display: flex; flex-direction: column; background: var(--page); }
 .cb-reader .cb-dock > .cb-tool.st-ask > :is(.cb-tool-body, .cb-tool-ask.card) { min-height: 0; overflow: auto; }
 .cb-reader .cb-tool-ask.card > .cb-tool-ask-text { min-height: 0; overflow: auto; }

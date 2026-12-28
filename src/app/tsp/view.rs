@@ -271,10 +271,7 @@ impl App {
         self.autocomplete_overlay(&mut layer);
         let mut stream_end = Vec::new();
         self.dock_status(&mut dock, &board, web.then_some(&mut stream_end));
-        let mut shell_result = self.shell_dock(now, web);
-        if self.surface.browser || web {
-            dock.extend(shell_result.take());
-        }
+        let shell_result = self.shell_dock(now, web);
         let fresh = self.dock_composer(&mut dock, &board, why_shown, suggestion_width, folder, shell_result);
         if self.tape {
             layer.push(if self.surface.browser { self.web_task_tape(&board) } else { self.tape() });
@@ -1268,7 +1265,6 @@ impl App {
         let fresh = self.first_screen();
         let secret_window = self.secret_window();
         let replying = self.replying().is_some();
-        // Tern sizes omp.editor as one unit, including the personal result.
         composer = composer.children(shell_result);
         let suggest = !secret_window && self.input.is_empty() && !replying && !why_shown && self.searching.is_none();
         if !fresh && !self.surface.no_tray && folder.is_none() {
