@@ -47,7 +47,10 @@ impl Output {
 pub(super) const TEXT_LIMIT: usize = 12_000;
 pub(super) const CUT: &str = "\n[Output cut.]";
 
-/// Windows stays closed until the browser tests pass there.
+/// Windows stays closed until the browser tests pass there. Both the tool
+/// lists and each call obey this.
+pub(super) const OPEN: bool = !cfg!(windows);
+
 pub(crate) fn available() -> bool {
-    !cfg!(windows) && super::process::Executable::installed().is_some()
+    OPEN && super::process::Executable::installed().is_some()
 }

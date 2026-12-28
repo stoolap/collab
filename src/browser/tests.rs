@@ -205,15 +205,10 @@ fn browser_shot_checks_noise_and_stop() {
 }
 
 fn browser_call(pool: &Pool, root: &Path, steps: serde_json::Value) -> Output {
-    let output = pool.run(Call {
-        member: "fixture",
-        tree: root,
-        scratch: root,
-        input: json!({"steps": steps}),
-        earlier: false,
-        stop: &|| false,
-        check_file: Box::new(|_| None),
-    });
+    // This also tests a system where the tool is still closed.
+    let call =
+        Call { member: "fixture", tree: root, scratch: root, input: json!({"steps": steps}), earlier: false, stop: &|| false, check_file: Box::new(|_| None) };
+    let output = pool.run_if(true, call);
     assert!(!output.is_error, "{}", output.text);
     output
 }
