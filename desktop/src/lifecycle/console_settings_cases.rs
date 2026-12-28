@@ -319,7 +319,7 @@ pub(super) fn scenes(app: &tauri::AppHandle, page: &Webview, folder: &std::ffi::
         let mut windows = gtk::Window::list_toplevels().into_iter().filter_map(|window| window.downcast::<gtk::Window>().ok());
         windows.any(|window| window.is_visible() && window.window_type() == gtk::WindowType::Popup)
     };
-    for (id, scene) in [("console-scheme", "terminal-schemes"), ("console-font", "terminal-fonts")] {
+    let open_list = |id: &str, scene: &str| {
         let field: (f64, f64) = serde_json::from_str(&answer(
             page,
             &format!("(() => {{ const box = document.getElementById('{id}').getBoundingClientRect(); return [box.left + 20, box.top + 10]; }})()"),
@@ -330,7 +330,12 @@ pub(super) fn scenes(app: &tauri::AppHandle, page: &Webview, folder: &std::ffi::
         screenshot_pixels(folder.to_owned(), scene);
         press(app, (keys::Escape, 9), ModifierType::empty());
         until(|| !on_main(app, list));
-    }
+    };
+    paints("Apprentice", "rgb(38, 38, 38)");
+    open_list("console-scheme", "terminal-schemes");
+    paints("Ayu Light", "rgb(248, 249, 250)");
+    open_list("console-scheme", "terminal-schemes-light-group");
+    open_list("console-font", "terminal-fonts");
     for (scheme, color, scene) in
         [("Dracula", "rgb(40, 42, 54)", "terminal-find-dracula"), ("Solarized Light", "rgb(253, 246, 227)", "terminal-find-solarized-light")]
     {
@@ -339,6 +344,14 @@ pub(super) fn scenes(app: &tauri::AppHandle, page: &Webview, folder: &std::ffi::
         page_shows(page, &format!("{scene}-open"), "document.activeElement?.id === 'console-query'");
         screenshot(page, scene, "document.getElementById('console-count').textContent.endsWith(' of 7')");
         press(app, (keys::Escape, 9), ModifierType::empty());
+    }
+    for (scheme, color, scene) in [
+        ("TokyoNight Night", "rgb(26, 27, 38)", "terminal-tokyonight-night"),
+        ("Everforest Light Hard", "rgb(242, 239, 223)", "terminal-everforest-light-hard"),
+    ] {
+        paints(scheme, color);
+        assert_eq!(saved()["scheme"], scheme);
+        screenshot(page, scene, "document.getElementById('console-settings').hidden");
     }
     set(page, "scheme", "Collab");
     until(|| saved()["scheme"] == "Collab");

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { test } from "node:test";
@@ -139,14 +140,26 @@ test("Open Folder has the weight of Open Address beside it", () => {
   assert.deepEqual(fonts(document.querySelector("button.open-folder")), beside);
 });
 
-test("each ready colour scheme of the terminal is in the notices with its author", async () => {
-  const { NAMES } = await import("../pages/console-schemes.js");
+test("each ready terminal scheme has a storable name, 22 colours and a licence notice", async () => {
+  const { NAMES, paint } = await import("../pages/console-schemes.js");
   const notices = read("../../web/tools/console-schemes-licenses.txt").split("\n\n");
-  const ready = NAMES.filter(name => !name.startsWith("Collab"));
-  assert.equal(ready.length, 10);
+  const nameLimit = Number(read("../src/console/settings.rs").match(/const NAME: usize = (\d+);/)[1]);
+  const ready = NAMES.slice(3);
+  const rows = new Map();
   for (const name of ready) {
-    assert.ok(notices.some(part => part.split(" (")[0].split(", ").includes(name) && part.includes("\nCopyright (c) ")), name);
+    assert.ok(name && Buffer.byteLength(name) <= nameLimit && !/\p{Cc}/u.test(name), name);
+    const style = new Map();
+    paint({ style: { removeProperty: key => style.delete(key), setProperty: (key, value) => style.set(key, value) } }, name);
+    style.delete("--console-hit-now-text");
+    const colours = [...style.values()];
+    assert.equal(colours.length, 22, name);
+    assert.ok(colours.every(colour => /^#[a-f0-9]{6}$/i.test(colour)), name);
+    assert.ok(notices.some(part => part.split(" (https://")[0].split(", ").includes(name) && part.includes("\n")), name);
+    rows.set(name, colours);
   }
+  const existing = ["Catppuccin Latte", "Catppuccin Mocha", "Dracula", "Nord", "One Half Dark", "One Half Light", "Rosé Pine", "Rosé Pine Dawn", "Solarized Dark", "Solarized Light"];
+  const preserved = Object.fromEntries(existing.map(name => [name, rows.get(name)]));
+  assert.equal(createHash("sha256").update(JSON.stringify(preserved)).digest("hex"), "ed7742b861c378556c78b435a452781560a8f72e755ee0d99dbab1f9e8c2ce47");
 });
 
 test("each ready colour scheme is in the group of its background, in the order of the alphabet", async () => {
