@@ -2638,3 +2638,50 @@ fn hook_cost() {
         println!("hook {what}: {allocs} allocations, {bytes} bytes, {took:?} per call");
     }
 }
+#[test]
+fn a_claude_search_hook_allows_only_foreground_search_in_the_worktree() {
+    let temp = tempfile::tempdir().unwrap();
+    let tree = temp.path().join("tree");
+    let data = temp.path().join("data");
+    std::fs::create_dir(&tree).unwrap();
+    std::fs::create_dir(&data).unwrap();
+    let tree = crate::platform::paths::canonical(&tree).unwrap();
+    std::fs::write(tree.join("kite.txt"), "fixture").unwrap();
+    let escaped = temp.path().join("moss.txt");
+    std::fs::write(&escaped, "outside fixture").unwrap();
+    let check = |tool: &str, input: serde_json::Value, agent: bool| {
+        let mut event = serde_json::json!({"hook_event_name":"PreToolUse", "session_id":"trial", "tool_use_id":"call", "cwd":tree,
+            "tool_name":tool, "tool_input":input, "permission_mode":"default", "model":"claude-opus-4-6"});
+        if agent {
+            event["agent_id"] = "search-1".into();
+            event["agent_type"] = "collab-search".into();
+        }
+        hook_with_search(&data, None, &event.to_string(), &tree, |_, _| None).map(|out| {
+            let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+            assert_eq!(v["hookSpecificOutput"]["permissionDecision"], "deny");
+            v["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap().to_owned()
+        })
+    };
+    let start = |kind: &str, background: bool| serde_json::json!({"subagent_type":kind,"run_in_background":background});
+    assert_eq!(check("Agent", start("collab-search", false), false), None);
+    for (kind, background, reason) in [("general-purpose", false, "only the collab-search"), ("collab-search", true, "run_in_background to false")] {
+        assert!(check("Agent", start(kind, background), false).unwrap().contains(reason));
+    }
+    for tool in ["Write", "Edit", "Bash", "WebFetch", "WebSearch", "mcp__collab__post", "Agent"] {
+        assert!(check(tool, serde_json::json!({}), true).unwrap().contains("only Read, Grep, and Glob"));
+    }
+    assert_eq!(check("Read", serde_json::json!({"file_path":"kite.txt"}), true), None);
+    assert_eq!(check("Grep", serde_json::json!({"pattern":"fixture"}), true), None);
+    assert_eq!(check("Glob", serde_json::json!({"pattern":"**/*.txt"}), true), None);
+    assert!(check("Read", serde_json::json!({"file_path":escaped}), true).unwrap().contains("worktree"));
+    assert!(check("Read", serde_json::json!({"file_path":"../moss.txt"}), true).unwrap().contains("worktree"));
+    assert!(check("Grep", serde_json::json!({"path":"..","pattern":"fixture"}), true).unwrap().contains("worktree"));
+    assert!(check("Glob", serde_json::json!({"pattern":"../*.txt"}), true).unwrap().contains("worktree"));
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(escaped.parent().unwrap(), tree.join("link")).unwrap();
+        assert!(check("Read", serde_json::json!({"file_path":"link/moss.txt"}), true).unwrap().contains("worktree"));
+        assert!(check("Grep", serde_json::json!({"path":"link","pattern":"fixture"}), true).unwrap().contains("worktree"));
+        assert!(check("Glob", serde_json::json!({"pattern":"link/*.txt"}), true).unwrap().contains("worktree"));
+    }
+}

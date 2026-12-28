@@ -40,6 +40,7 @@ use crate::runtime::worktree::{prompt_file, workdir_for};
 use crate::store::Paid;
 use crate::trust::{self, Blocked, Snapshot};
 
+mod search;
 pub(crate) mod session_env;
 pub(crate) mod sessions;
 mod steer;
@@ -189,12 +190,18 @@ pub(crate) fn tools(set: Option<&str>) -> Option<&str> {
 }
 
 pub(crate) fn brief(name: &str, personal_command: bool, watched: bool) -> String {
+    member_brief(name, personal_command, watched, false)
+}
+
+fn member_brief(name: &str, personal_command: bool, watched: bool, search: bool) -> String {
     use crate::runtime::mcp::{Brief, Idle, JOINED, long_runs};
-    let claude_code = format!(
+    let tools = if search {
+        search::BRIEF
+    } else {
         "Asked for what a Claude Code tool you lack does (a subagent, a monitor): say collab \
-starts members with a short list, and `COLLAB_TOOLS=default collab` gives the full set. {}",
-        long_runs(watched, false)
-    );
+starts members with a short list, and `COLLAB_TOOLS=default collab` gives the full set."
+    };
+    let claude_code = format!("{tools} {}", long_runs(watched, false));
     Brief { moves: true, idle: Idle::EndTurn(&claude_code), ..JOINED }.render(name, personal_command)
 }
 
@@ -209,6 +216,8 @@ pub(crate) fn command(l: &Launch, server: &str) -> io::Result<(Command, String, 
     let kept = l.session.and_then(|_| std::fs::read_to_string(prompt_file(l.paths, l.name)).ok()).unwrap_or_default();
     let set = tool_set(l, &kept);
     let questions = set.is_some();
+    let begins = l.session.is_none() && l.origin.is_none() && server != "--btw";
+    let search = set.is_some() && if begins { search::wanted(&l.paths.data, l.name) } else { search::enabled_in(&kept) };
     let mut args = vec![json!("mcp"), json!("--as"), json!(l.name), json!(server)];
     if let Some((_, flag)) = set {
         args.push(json!(flag));
@@ -225,28 +234,39 @@ pub(crate) fn command(l: &Launch, server: &str) -> io::Result<(Command, String, 
     // a side question's fork runs none; a skill's description cut at 500
     // characters, when to use it, in every call's prefix: a person's own
     // skill is whole, a long bundled one is cut
-    let mut hook = hook_command(exe, &l.paths.data, l.name);
-    if server == "--btw" {
-        hook.push_str(" --btw");
-    }
+    let hook = if search && server != "--btw" {
+        let tree = crate::platform::paths::canonical(l.dir)?;
+        json!({"type":"command", "command":exe, "args":[json!("hook"),json!(l.paths.data),json!(l.name),json!("--search-worktree"),json!(tree)],
+            "onFailure":"block"})
+    } else {
+        let mut hook = hook_command(exe, &l.paths.data, l.name);
+        if server == "--btw" {
+            hook.push_str(" --btw");
+        }
+        json!({"type": "command", "command": hook})
+    };
     let hooks = json!({
-        "hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": hook}]}]},
+        "hooks": {"PreToolUse": [{"matcher": "*", "hooks": [hook]}]},
         "skillListingMaxDescChars": 500,
     });
     // the brief in the system prompt, where nothing cuts it, and not in
     // the server's instructions, which Claude Code cuts at 4096 chars
     // (16 KB came whole)
-    let begins = l.session.is_none() && l.origin.is_none() && server != "--btw";
     let personal_command = begins || kept.contains(crate::runtime::mcp::PERSONAL_COMMAND);
     // a session that continues keeps its text, also when the watch is
     // turned off after it began
     let watched = if begins { super::runs_watched(&l.paths.data, l.name) } else { kept.contains(crate::runtime::mcp::WATCH_CI) };
-    let system = format!("{}\n\n{}", brief(l.name, personal_command, watched), l.place);
+    let brief = if search { member_brief(l.name, personal_command, watched, true) } else { brief(l.name, personal_command, watched) };
+    let system = format!("{brief}\n\n{}", l.place);
     let asked = std::env::var("COLLAB_TOOLS").ok();
     let tools = tools(asked.as_deref());
     let fresh_tools;
     let tools = if questions && let Some(list) = tools {
-        fresh_tools = list.split(',').filter(|name| name.trim() != "AskUserQuestion").collect::<Vec<_>>().join(",");
+        let mut chosen = list.split(',').filter(|name| name.trim() != "AskUserQuestion").collect::<Vec<_>>();
+        if search && !chosen.iter().any(|name| matches!(name.trim(), "Agent" | "Task")) {
+            chosen.push("Agent");
+        }
+        fresh_tools = chosen.join(",");
         Some(fresh_tools.as_str())
     } else {
         tools
@@ -260,6 +280,9 @@ pub(crate) fn command(l: &Launch, server: &str) -> io::Result<(Command, String, 
     // requests stay the same (cache read whole), so not in the prompt
     let mut settings = hooks;
     settings["showThinkingSummaries"] = json!(true);
+    if search && server != "--btw" {
+        settings["disableAllHooks"] = json!(false);
+    }
     // nor is the speed, which the person switches: only the request's
     // `speed` field changes with it
     if l.speed == Some(super::Speed::Fast) {
@@ -274,6 +297,9 @@ pub(crate) fn command(l: &Launch, server: &str) -> io::Result<(Command, String, 
     }
     if questions {
         cmd.args(["--disallowedTools", "AskUserQuestion"]);
+    }
+    if search {
+        cmd.arg("--agents").arg(search::definition().to_string());
     }
     if let Some(m) = l.model {
         cmd.args(["--model", m]);
@@ -300,10 +326,16 @@ pub(crate) fn command(l: &Launch, server: &str) -> io::Result<(Command, String, 
             Some(reason)
         }
     };
+    if search {
+        prompt.push_str(search::ATTESTATION);
+    }
     if let Some((suffix, _)) = set {
         prompt.push_str(suffix);
     }
     place(&mut cmd, l);
+    if search {
+        cmd.env("CLAUDE_CODE_SUBAGENT_MODEL", "haiku");
+    }
     Ok((cmd, prompt, blocked, first_note_brief))
 }
 
@@ -2175,6 +2207,85 @@ mod tests {
         assert_eq!(mcp_args(&resumed), mcp_args(&fresh));
     }
 
+    #[test]
+    fn a_claude_search_opt_in_belongs_to_one_new_conversation() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = crate::platform::paths::Paths::new(root.path().to_owned(), root.path().join("sock"));
+        let mut l = Launch {
+            name: "kite",
+            dir: root.path(),
+            paths: &paths,
+            model: Some("opus"),
+            effort: None,
+            speed: None,
+            session: None,
+            origin: None,
+            rewind_at: None,
+            place: "place",
+            mode: "default",
+            edits: false,
+            group: None,
+            hub: None,
+        };
+        let setting = paths.data.join("env/kite");
+        let saved = prompt_file(&paths, "kite");
+        std::fs::create_dir_all(setting.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(saved.parent().unwrap()).unwrap();
+        let arg = |cmd: &Command, flag: &str| cmd.get_args().skip_while(|a| *a != flag).nth(1).map(|a| a.to_string_lossy().into_owned());
+        let args = |cmd: &Command| cmd.get_args().map(std::ffi::OsStr::to_os_string).collect::<Vec<_>>();
+        let (off, old, ..) = member(&l).unwrap();
+        std::fs::write(&setting, "COLLAB_CLAUDE_SEARCH=0\n").unwrap();
+        let (explicit_off, same, ..) = member(&l).unwrap();
+        assert_eq!(args(&explicit_off), args(&off));
+        assert_eq!(same, old);
+        assert!(arg(&off, "--agents").is_none());
+
+        std::fs::write(&saved, &old).unwrap();
+        l.session = Some("already-open");
+        let (old_cmd, ..) = member(&l).unwrap();
+        std::fs::write(&setting, "COLLAB_CLAUDE_SEARCH=1\n").unwrap();
+        assert_eq!(args(&member(&l).unwrap().0), args(&old_cmd));
+        l.session = None;
+        l.name = "moss";
+        assert!(arg(&member(&l).unwrap().0, "--agents").is_none());
+        l.name = "kite";
+        l.origin = Some("outside-session");
+        assert!(arg(&member(&l).unwrap().0, "--agents").is_none());
+        l.origin = None;
+        let (on, new, ..) = member(&l).unwrap();
+        let definition: Value = serde_json::from_str(&arg(&on, "--agents").unwrap()).unwrap();
+        let child = &definition["collab-search"];
+        assert_eq!(child["tools"], json!(["Read", "Grep", "Glob"]));
+        assert_eq!(child["model"], "haiku");
+        assert_eq!(child["background"], false);
+        assert_eq!(child["permissionMode"], "dontAsk");
+        let settings: Value = serde_json::from_str(&arg(&on, "--settings").unwrap()).unwrap();
+        let guard = &settings["hooks"]["PreToolUse"][0]["hooks"][0];
+        assert_eq!(settings["disableAllHooks"], false);
+        assert!(on.get_envs().any(|(key, value)| key == "CLAUDE_CODE_SUBAGENT_MODEL" && value.is_some_and(|v| v == "haiku")));
+        assert_eq!(guard["onFailure"], "block");
+        assert_eq!(guard["args"][3], "--search-worktree");
+        assert_eq!(guard["args"][4], json!(crate::platform::paths::canonical(root.path()).unwrap()));
+        assert!(arg(&on, "--append-system-prompt").unwrap().contains(search::BRIEF));
+        assert!(search::enabled_in(&new));
+
+        std::fs::write(&saved, &new).unwrap();
+        std::fs::remove_file(&setting).unwrap();
+        l.session = Some("trial-session");
+        let (resume, same, ..) = member(&l).unwrap();
+        assert_eq!(new, same);
+        for flag in ["--tools", "--agents", "--append-system-prompt", "--settings"] {
+            assert_eq!(arg(&resume, flag), arg(&on, flag), "{flag}");
+        }
+        let (side, ..) = command(&l, "--btw").unwrap();
+        assert_eq!(arg(&side, "--append-system-prompt"), arg(&resume, "--append-system-prompt"));
+        assert!(arg(&side, "--settings").unwrap().contains(" --btw"));
+        l.session = None;
+        let (clear, prompt, ..) = member(&l).unwrap();
+        assert_eq!(args(&clear), args(&off));
+        assert_eq!(prompt, old);
+    }
+
     /// The keys of a tree's sources, one hex string each.
     fn trust_keys(dir: &Path) -> Vec<String> {
         trust_sources(dir, dir, None).unwrap().iter().map(|s| s.key.to_string()).collect()
@@ -2916,6 +3027,54 @@ command, with no pipe or redirect. ";
         while claude.write(&user("x")).is_ok() {
             assert!(std::time::Instant::now() < deadline, "the write did not fail");
             std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_claude_search_stops_before_launch_or_while_in_the_child() {
+        let script = r#"
+            IFS= read -r first
+            printf '%s\n' '{"type":"system","subtype":"init","session_id":"trial"}'
+            if [ "$1" = during ]; then
+                printf '%s\n' '{"type":"system","subtype":"task_progress","task_id":"a1","tool_use_id":"s1","subagent_type":"collab-search","last_tool_name":"Read"}'
+            fi
+            IFS= read -r stop
+            case "$stop" in *'"subtype":"interrupt"'*) ;; *) exit 1;; esac
+            printf '%s\n' '{"type":"result","is_error":true}'
+            IFS= read -r next
+            case "$next" in *'"content":"next"'*) ;; *) exit 2;; esac
+            printf '%s\n' '{"type":"result","result":"next","is_error":false}'
+        "#;
+        for phase in ["before", "during"] {
+            let mut child = Command::new("sh").args(["-c", script, "fixture", phase]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+            let stdin = child.stdin.take().unwrap();
+            let stdout = child.stdout.take().unwrap();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let mut claude = Claude::new(child, stdin, "kite").unwrap();
+            claude.listen(stdout, 0, tx, events).unwrap();
+            claude.send_user("search", None).unwrap();
+            let receive = || rx.recv_timeout(Duration::from_secs(3)).unwrap().1;
+            loop {
+                match receive() {
+                    AgentEvent::Session(_) if phase == "before" => break,
+                    AgentEvent::SubAgent { id, .. } if phase == "during" && id == "s1" => break,
+                    AgentEvent::Exited => panic!("The fixture exited before stop ({phase})."),
+                    _ => {}
+                }
+            }
+            let end = || loop {
+                match receive() {
+                    AgentEvent::TurnEnd { is_error, .. } => break is_error,
+                    AgentEvent::Exited => panic!("The fixture exited before its result ({phase})."),
+                    _ => {}
+                }
+            };
+            claude.interrupt().unwrap();
+            assert!(end());
+            claude.send_user("next", None).unwrap();
+            assert!(!end());
+            assert!(matches!(receive(), AgentEvent::Exited));
         }
     }
 

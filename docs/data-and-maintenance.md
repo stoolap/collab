@@ -80,6 +80,15 @@ Collab keeps its progress data in memory only. `COLLAB_RUN_WATCH=0` in
 member's instructions follow in its next new conversation, or, for an
 OpenAI member, at its next compaction.
 
+## Try the Claude Code search agent
+
+In `env/<name>`, add `COLLAB_CLAUDE_SEARCH=1` for one Claude Code member
+that does not run Haiku. Then run `/clear @name` to start a new conversation.
+The search agent runs Haiku and can only read and search the member's
+worktree. It cannot run a shell, use the network or call Collab tools.
+To turn it off, remove the line and run `/clear @name` again. A resumed
+conversation keeps its initial setting.
+
 ## Standalone CLI updates and diagnostics
 
 An installed standalone CLI checks for updates every hour and offers a restart.

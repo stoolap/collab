@@ -2385,6 +2385,62 @@ pub fn hook(data: &Path, name: Option<&str>, event: &str) -> Option<String> {
 
 /// The Claude hook with a nonblocking query for the current resource lock holder.
 pub fn hook_with_lock(data: &Path, name: Option<&str>, event: &str, held: impl FnOnce(&str, &Path) -> Option<String>) -> Option<String> {
+    hook_rules(data, name, event, None, held)
+}
+
+/// Also enforces the search agent's narrower tool rules in an opted-in session.
+pub fn hook_with_search(data: &Path, name: Option<&str>, event: &str, tree: &Path, held: impl FnOnce(&str, &Path) -> Option<String>) -> Option<String> {
+    hook_rules(data, name, event, Some(tree), held)
+}
+
+pub(crate) const CLAUDE_SEARCH_AGENT: &str = "collab-search";
+
+fn search_refusal(event: &serde_json::Value, tool: &str, input: &serde_json::Value, cwd: &Path, tree: &Path) -> Option<&'static str> {
+    if event["agent_id"].is_null() && event["agent_type"].is_null() {
+        if !matches!(tool, "Agent" | "Task") {
+            return None;
+        }
+        if input["subagent_type"] != CLAUDE_SEARCH_AGENT {
+            return Some("Use only the collab-search agent.");
+        }
+        if input["run_in_background"] != false {
+            return Some("Set run_in_background to false for collab-search.");
+        }
+        if !input.as_object().is_some_and(|o| o.keys().all(|k| matches!(k.as_str(), "description" | "prompt" | "subagent_type" | "run_in_background"))) {
+            return Some("Use only description, prompt, subagent_type, and run_in_background for collab-search.");
+        }
+        if event["model"].as_str().is_none_or(|m| m.contains("haiku")) {
+            return Some("Use collab-search from a member on a model other than Haiku.");
+        }
+        return None;
+    }
+    if event["agent_type"] != CLAUDE_SEARCH_AGENT || event["agent_id"].as_str().is_none_or(str::is_empty) {
+        return Some("Collab cannot verify the collab-search agent.");
+    }
+    let path = match tool {
+        "Read" => input["file_path"].as_str(),
+        "Grep" | "Glob" if input["path"].is_null() => Some("."),
+        "Grep" | "Glob" => input["path"].as_str(),
+        _ => return Some("The collab-search agent can use only Read, Grep, and Glob."),
+    };
+    let within = |path: &Path| crate::platform::paths::canonical(&cwd.join(path)).is_ok_and(|p| p.starts_with(tree));
+    let Some(path) = path.map(Path::new).filter(|p| !p.as_os_str().is_empty() && within(p)) else {
+        return Some("Use a path inside this member's worktree.");
+    };
+    if tool == "Glob" {
+        let pattern = input["pattern"].as_str().unwrap_or_default();
+        // Keep the search relative and check its literal directory prefix.
+        // This also checks links encoded in the pattern instead of `path`.
+        let head = pattern.split(['*', '?', '[', '{']).next().unwrap_or_default();
+        let prefix = head.rsplit_once('/').map_or("", |(prefix, _)| prefix);
+        if pattern.is_empty() || pattern.starts_with('/') || pattern.contains(['\\', ':']) || pattern.contains("..") || !within(&path.join(prefix)) {
+            return Some("Use a relative glob inside this member's worktree.");
+        }
+    }
+    None
+}
+
+fn hook_rules(data: &Path, name: Option<&str>, event: &str, search_tree: Option<&Path>, held: impl FnOnce(&str, &Path) -> Option<String>) -> Option<String> {
     // each refusal of a member's call is kept (`refusals`)
     let keep = |tool: &str, input: &serde_json::Value, rule: &str, reason: &str| {
         if let Some(name) = name {
@@ -2404,6 +2460,11 @@ pub fn hook_with_lock(data: &Path, name: Option<&str>, event: &str, held: impl F
         return Some(decided("deny", crate::mcp::ASK_FALLBACK));
     }
     let cwd = Path::new(e["cwd"].as_str().unwrap_or(""));
+    let input = &e["tool_input"];
+    if let Some(reason) = search_tree.and_then(|tree| search_refusal(&e, tool, input, cwd, tree)) {
+        keep(tool, input, "claude-search", reason);
+        return Some(decided("deny", reason));
+    }
     let moving = tool == "mcp__collab__move_lines";
     let forwarded = crate::mcp::is_forwarded(tool);
     let refused = match (moving, forwarded) {
@@ -2414,7 +2475,6 @@ pub fn hook_with_lock(data: &Path, name: Option<&str>, event: &str, held: impl F
     let refused = refused.map(|m| Verdict::Deny(Denial { reason: m.to_owned(), rule: "turn", focus: None }));
     let main_turn = e["permission_mode"] != "plan" && e["agent_id"].is_null() && e["agent_type"].is_null();
     let mode = e["permission_mode"].as_str().unwrap_or_default();
-    let input = &e["tool_input"];
     if tool == "mcp__collab__browser"
         && mode == "plan"
         && let Some(reason) = browser_plan_refusal(input)
