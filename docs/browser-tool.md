@@ -27,7 +27,8 @@ with `click`, `type`, or `hover`. `type` replaces the field's text.
 Claude Code and native OpenAI members can use `shot` to return one image
 per call. It captures the viewport by default. Use `target` to crop to an
 element or `full: true` for a reduced view of the page. A large page can
-be cropped. Antigravity does not offer `shot`.
+be cropped. A capture beyond the viewport can cause a `resize` event.
+Antigravity does not offer `shot`.
 
 In plan mode, members can open pages, read them, inspect the console,
 change the viewport or theme, and take a shot if supported. A call that
@@ -47,6 +48,10 @@ version. Collab offers the tool to new supported member sessions when it
 finds a browser. Existing sessions keep their tool capabilities. Start a
 new member conversation to get the current tool. OpenAI compaction does
 not add site access to an existing session.
+
+With Chromium and Chrome for Testing, Collab turns off background requests
+for features such as form predictions and spelling. Spelling marks do not
+appear in screenshots.
 
 The [Collab Docker image](docker.md) does not include Chromium. A browser
 on your computer does not make the tool available inside the container.
@@ -72,30 +77,39 @@ link outside those folders cannot extend access. The tool does not use
 ## Open a public site
 
 Site mode requires Linux and a Chromium sandbox that Collab can verify.
-If verification fails, Collab refuses to open the site. Local mode stays
-available. HTTP/2 is disabled in site mode, and a site can detect browser
-automation.
+It is closed on macOS, on Windows, and in Docker when running as root.
+If Chromium cannot pass the sandbox check, the tool returns:
+
+> Chromium's sandbox does not work on this system. Sites stay closed; local pages work.
+
+Set `COLLAB_BROWSER` to a Chromium or Chrome executable whose sandbox
+works on the Collab host. A launcher that adds unexpected arguments can
+also cause a refusal. Local mode does not require the site sandbox check.
+
+Site mode disables HTTP/2. Sites that require HTTP/2 were not tested.
+Site mode also sets `--enable-automation`, so pages can see
+`navigator.webdriver`.
 
 Only an explicit `open` of a public HTTP(S) URL can ask for approval. The
 card shows the exact origin: scheme, host, and port, such as
-`https://docs.example:443`. The card does not show the path or query.
+`https://site.test:443`. The card does not show the path or query.
 Changing the scheme, port, or subdomain requires its own approval.
 
-- **Allow** grants access until that member's site browser closes.
-- **Always Allow** saves access for all members of this project, including
+- **Allow once** grants access until that member's site browser closes.
+- **Always allow** saves access for all members of this project, including
   access to that origin from other pages in site mode.
 - **Deny** stops the open.
 
 The site proxy checks network requests against approved origins. It
 blocks loopback, private, and other non-public addresses. If a name
 resolves to any non-public address, the proxy refuses it. Redirects and
-page resources do not open approval cards. Ask the member to open a
-blocked origin explicitly if it needs approval. The site browser has no
-file door and denies location, notifications, camera, microphone, and
-clipboard reads.
+page resources do not open approval cards. An unapproved origin gives a
+`Blocked:` line. Ask the member to open that origin explicitly if it needs
+approval. The site browser has no file door and denies location,
+notifications, camera, microphone, and clipboard reads.
 
 Use `/browser-sites` to list saved approvals. Use
-`/browser-sites revoke https://docs.example:443` to remove one. Revocation
+`/browser-sites revoke https://site.test:443` to remove one. Revocation
 closes active site browsers for the project but does not close local
 browsers. To grant access again, approve a new explicit open.
 
