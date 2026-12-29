@@ -26,7 +26,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["raw_value"] }
 sha2 = "0.10.9"
 stoolap = { version = "0.5.2", default-features = false }
-stoolap-jemalloc = "0.1"
+stoolap-jemalloc = "0.1.7"
 tempfile = "3.27.0"
 tern-sdk = "0.2.0"
 unicode-segmentation = "1.13.3"
