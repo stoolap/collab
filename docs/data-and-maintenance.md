@@ -147,7 +147,8 @@ member. Do not use the member in the Claude search trial. If both switches
 are on, the task context trial stays off. `collab doctor` shows the conflict.
 
 A new task can start in a new conversation with its task record. A member
-does not change conversations in the middle of a turn. Existing work,
+does not change conversations in the middle of a turn: Collab ends the turn
+that claimed the task and refuses its later tool calls. Existing work,
 reviews, questions and quick tasks keep their current conversation. If a
 member changes files or commits after claiming a task in a turn, that task
 also keeps its conversation. Earlier conversations are not deleted or reopened.

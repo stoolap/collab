@@ -14,6 +14,7 @@
 
 use super::*;
 use crate::harness::claude::{FirstDelivery, FirstTurn};
+use crate::rules::task_gate;
 use crate::runtime::forward;
 use crate::runtime::hub::MemberState;
 use crate::runtime::task_context::{self as trial, Setting};
@@ -46,6 +47,7 @@ impl App {
 
     pub(super) fn recover_task_contexts(&mut self) {
         self.delivery.task_context.replaying_wakes = true;
+        task_gate::open_all(&self.paths.data);
         for i in 0..self.agents.len() {
             if self.agents[i].harness == harness::Kind::Claude {
                 self.arm_task_context(i);
@@ -78,6 +80,54 @@ impl App {
 
     pub(super) fn hold_for_task_context(&self, i: usize) -> bool {
         self.delivery.task_context.starts.get(&i).is_some_and(|s| !matches!(s.phase, Phase::Launched))
+    }
+
+    /// Ends the turn that claimed the task, once Claude Code has the claim's
+    /// `reply`, as /stop does but with the start kept. The member's own word
+    /// is not enough: most went on in the same turn.
+    pub(super) fn end_claim_turn(&mut self, i: usize, reply: &str) {
+        // `claim`, or `task` with claim set
+        if !(reply.starts_with("claimed task ") || reply.starts_with("added task ")) || !reply.contains(trial::END_TURN) {
+            return;
+        }
+        // the claim's notice comes on another channel, maybe after this
+        self.arm_claim(i);
+        if self.claim_armed(i)
+            && let Err(e) = self.agents[i].interrupt()
+        {
+            self.error(format!("Could not end @{}'s turn: {e}", self.agents[i].name));
+        }
+    }
+
+    pub(super) fn claim_noticed(&mut self, i: usize) {
+        self.arm_claim(i);
+        if self.hold_for_task_context(i) && !self.agents[i].is_busy() {
+            // that turn ended before the notice came
+            self.claim_turn_ended(i);
+            self.flush_member(i);
+        }
+    }
+
+    /// Takes up the start of a claim made in a turn. One the person stopped
+    /// while the claim ran starts nothing.
+    fn arm_claim(&mut self, i: usize) {
+        if !self.hold_for_task_context(i) {
+            self.arm_task_context(i);
+            if self.agents[i].stopped {
+                self.stop_task_context(i);
+            }
+        }
+    }
+
+    fn claim_armed(&self, i: usize) -> bool {
+        self.delivery.task_context.starts.get(&i).is_some_and(|s| s.record.head.is_some() && matches!(s.phase, Phase::Armed))
+    }
+
+    /// Its turn is over, so its next one may use tools. True when that turn
+    /// ended for a task that starts next.
+    pub(super) fn claim_turn_ended(&mut self, i: usize) -> bool {
+        task_gate::open(&self.paths.data, &self.agents[i].name);
+        self.claim_armed(i)
     }
 
     /// A single task in the group's ordinary writer wake. The rendered title
@@ -119,8 +169,22 @@ impl App {
             self.defer_task_context(i);
             return false;
         }
-        if a.removed || !self.task_context_enabled(i) || a.has_jobs() || a.planning {
+        if a.removed {
             self.stop_task_context(i);
+            return false;
+        }
+        let blocked = [
+            (!self.task_context_enabled(i), "the task context setting is off"),
+            (a.has_jobs(), "a background job still runs"),
+            (a.planning, "you are in plan mode"),
+        ];
+        if let Some((_, why)) = blocked.iter().find(|(is, _)| *is) {
+            // told to end its turn, it waits for a word to go on
+            if start.record.head.is_some() {
+                self.fall_back_to_task_context(i, Some(why));
+            } else {
+                self.stop_task_context(i);
+            }
             return false;
         }
         match start.phase {
@@ -177,7 +241,7 @@ impl App {
             start.phase = Phase::Armed;
             return;
         } else {
-            self.fall_back_to_task_context(i, true);
+            self.fall_back_to_task_context(i, Some("your worktree changed after the claim"));
         }
         self.flush_member(i);
     }
@@ -188,7 +252,7 @@ impl App {
         match self.hub.read(|s| s.can_start_task_context(&name, message)) {
             Ok(true) => {}
             Ok(false) => {
-                self.fall_back_to_task_context(i, false);
+                self.fall_back_to_task_context(i, None);
                 return false;
             }
             Err(e) => {
@@ -310,10 +374,12 @@ impl App {
         }
     }
 
-    fn fall_back_to_task_context(&mut self, i: usize, moved: bool) {
+    /// Keeps the old conversation and tells it why: `why`, unless the board
+    /// changed under the task.
+    fn fall_back_to_task_context(&mut self, i: usize, why: Option<&str>) {
         let task = self.delivery.task_context.starts[&i].record.task;
         self.stop_task_context(i);
-        if !self.task_context_enabled(i) {
+        if why.is_none() && !self.task_context_enabled(i) {
             return;
         }
         let name = &self.agents[i].name;
@@ -332,7 +398,7 @@ impl App {
                 let why = if s.task_wait(task)?.is_some() { "the task now waits" } else { "the task is open again" };
                 return Ok(Some(format!("{why}. Read the board.")));
             }
-            Ok(moved.then(|| format!("your worktree changed after the claim. Go on with task {task} in this conversation.")))
+            Ok(why.map(|why| format!("{why}. Go on with task {task} in this conversation.")))
         });
         if let Ok(Some(reason)) = reason {
             self.tell(i, 0, format!("[collab] Task {task} did not start a new conversation: {reason}"));
@@ -583,6 +649,16 @@ while IFS= read -r line; do
         printf '{"type":"system","subtype":"init","session_id":"%s"}\n' "$resumed"
         for attempt in $(seq 1 500); do [ -s "$FAKE_ID" ] && break; sleep 0.02; done
         [ -s "$FAKE_ID" ] || exit 1
+        if [ -s "$FAKE_ID.claim" ]; then
+            cat "$FAKE_ID.claim"
+            rm "$FAKE_ID.claim"
+            while IFS= read -r line; do
+                case "$line" in *'"subtype":"interrupt"'*) break ;; esac
+            done
+            [ -e "$FAKE_ID.dies" ] && exit 1
+            printf '{"type":"result","subtype":"error_during_execution","session_id":"%s","is_error":true}\n' "$resumed"
+            continue
+        fi
         printf '{"type":"result","session_id":"%s","is_error":false}\n' "$resumed"
         continue
     fi
@@ -620,8 +696,25 @@ done
         managed_claim(false);
     }
 
+    /// A claim made through the member's own connection, in a turn that the
+    /// fake Claude Code still holds open.
     #[cfg(unix)]
-    fn managed_claim(enabled: bool) {
+    struct InTurn {
+        app: App,
+        server: server::Server,
+        reader: std::io::BufReader<crate::platform::ipc::Stream>,
+        reply: String,
+        start: Option<TaskStart>,
+        old: Option<String>,
+        input: std::path::PathBuf,
+        release: std::path::PathBuf,
+        old_path: std::path::PathBuf,
+        events: mpsc::Receiver<Ev>,
+        agent: mpsc::Receiver<(usize, AgentEvent)>,
+    }
+
+    #[cfg(unix)]
+    fn claim_in_turn(enabled: bool, tool: &str) -> InTurn {
         use std::io::{BufRead, BufReader};
 
         use crate::platform::ipc;
@@ -653,7 +746,13 @@ done
             }
         }
 
-        app.hub.write(|s| s.add_task(1, "Keep the source for each report", "bob", None, Some(TRIAGE))).unwrap();
+        const TITLE: &str = "Keep the source for each report";
+        let arguments = if tool == "task" {
+            serde_json::json!({"title":TITLE, "claim":true})
+        } else {
+            app.hub.write(|s| s.add_task(1, TITLE, "bob", None, Some(TRIAGE))).unwrap();
+            serde_json::json!({"id":1})
+        };
         let (tx, posts) = mpsc::channel();
         app.hub.set_listener(tx);
         let mut socket = ipc::connect(&app.paths.sock).unwrap();
@@ -663,7 +762,7 @@ done
             socket,
             "{}",
             serde_json::json!({"jsonrpc":"2.0", "id":1, "method":"tools/call", "params":{
-                "name":"claim", "arguments":{"id":1}, "_meta":{"claudecode/toolUseId":"toolu_claim"}
+                "name":tool, "arguments":arguments, "_meta":{"claudecode/toolUseId":"toolu_claim"}
             }})
         )
         .unwrap();
@@ -672,7 +771,8 @@ done
         reader.read_line(&mut line).unwrap();
         let reply: Value = serde_json::from_str(&line).unwrap();
         let text = reply["result"]["content"][0]["text"].as_str().unwrap();
-        assert!(text.starts_with("claimed task 1") && reply["result"]["isError"] != true, "{reply}");
+        let begins = if tool == "task" { "added task 1; claimed task 1" } else { "claimed task 1" };
+        assert!(text.starts_with(begins) && reply["result"]["isError"] != true, "{reply}");
         assert_eq!(text.ends_with(trial::END_TURN), enabled, "{text}");
         let notice = posts.try_iter().find(|post| post.kind == "claim").unwrap();
         assert_eq!(notice.about.step.as_deref(), enabled.then_some(trial::CLAIM_START));
@@ -682,6 +782,25 @@ done
         assert!(app.agents[0].status == Status::Working);
         assert_eq!(app.agents[0].session, old);
         assert!(events.try_recv().is_err(), "The claim started a worktree check inside the turn.");
+        assert_eq!(hook_refuses(&app, "Bash"), enabled);
+        InTurn { reply: text.to_owned(), app, server, reader, start, old, input, release, old_path, events, agent }
+    }
+
+    /// Whether the member's hook refuses its call of `tool` for the gate.
+    #[cfg(unix)]
+    fn hook_refuses(app: &App, tool: &str) -> bool {
+        let event = serde_json::json!({"hook_event_name":"PreToolUse", "session_id":"s", "tool_use_id":"toolu_next", "permission_mode":"auto",
+            "tool_name":tool, "tool_input":{"command":"true", "file_path":"a.txt", "id":1}, "cwd":app.agents[0].dir});
+        crate::rules::hook(&app.paths.data, Some("ann"), &event.to_string()).is_some_and(|out| {
+            let out: Value = serde_json::from_str(&out).unwrap();
+            assert_eq!(out["hookSpecificOutput"]["permissionDecision"], "deny");
+            out["hookSpecificOutput"]["permissionDecisionReason"] == "Task 1 starts in a new conversation. End your turn."
+        })
+    }
+
+    #[cfg(unix)]
+    fn managed_claim(enabled: bool) {
+        let InTurn { mut app, server, reader, start, old, input, release, old_path, events, agent, .. } = claim_in_turn(enabled, "claim");
         std::fs::write(&release, format!("{}\n", start.as_ref().map_or("no task context", |start| start.message.as_str()))).unwrap();
         let until_end = |app: &mut App| loop {
             let (i, event) = agent.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -724,6 +843,202 @@ done
         assert_eq!(std::fs::read_to_string(old_path).unwrap(), "the earlier conversation\n");
         drop(reader);
         server.close().unwrap();
+    }
+
+    /// What happens to a turn that goes on after the claim's reply.
+    #[cfg(unix)]
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    enum After {
+        Ends,
+        /// The claim came with `task`, which adds the task too.
+        EndsByTask,
+        Dies,
+        Restarts,
+        StopFirst,
+        StopThen,
+        Dirty,
+        Committed,
+        Job,
+        Plan,
+        Off,
+        Dropped,
+    }
+
+    /// The fake member does not end its turn after the claim: only an
+    /// interrupt ends it. Gives the messages it was sent.
+    #[cfg(unix)]
+    fn goes_on(after: After) {
+        let InTurn { mut app, server, reader, reply, start, old, input, release, old_path, events, agent } =
+            claim_in_turn(true, if after == After::EndsByTask { "task" } else { "claim" });
+        let start = start.unwrap();
+        let line = |role: &str, content: Value| format!("{}\n", serde_json::json!({"type":role, "message":{"id":"msg_1", "role":role, "content":[content]}}));
+        let call = line("assistant", serde_json::json!({"type":"tool_use", "id":"toolu_claim", "name":"mcp__collab__claim", "input":{"id":1}}));
+        // as collab's server adds the group's news to a reply
+        let text = format!("{reply}\n\nNew in the group since your last read:\n#9 bob [finding] News.");
+        let result = line("user", serde_json::json!({"type":"tool_result", "tool_use_id":"toolu_claim", "content":[{"type":"text", "text":text}]}));
+        std::fs::write(release.with_extension("claim"), call + &result).unwrap();
+        if after == After::Dies {
+            std::fs::write(release.with_extension("dies"), "").unwrap();
+        }
+        if after == After::StopFirst {
+            app.interrupt(&["ann".into()]);
+        }
+        std::fs::write(&release, format!("{}\n", start.message)).unwrap();
+        loop {
+            let (i, event) = agent.recv_timeout(Duration::from_secs(5)).unwrap();
+            let replied = matches!(event, AgentEvent::ToolResult { .. });
+            app.agent_event(i, event);
+            if replied {
+                break;
+            }
+        }
+        assert!(app.agents[0].stopped, "collab did not end the turn");
+        // what the member calls until its turn is over has no effect
+        for tool in ["Bash", "Edit", "Agent", "mcp__collab__done", "AskUserQuestion"] {
+            assert!(hook_refuses(&app, tool), "{tool}");
+        }
+        match after {
+            After::StopThen => app.interrupt(&["ann".into()]),
+            After::Dirty => std::fs::write(app.agents[0].dir.join("unfinished"), "a call beside the claim").unwrap(),
+            After::Committed => git(&app.agents[0].dir, &["commit", "--allow-empty", "-qm", "A call beside the claim"]),
+            After::Plan => app.agents[0].planning = true,
+            After::Dropped => assert!(app.hub.write(|s| s.drop_task(1, "ann", "Not needed.", &mut String::new())).unwrap().is_none()),
+            After::Job => app.update_live_jobs(0, std::iter::once(("b1".into(), "cargo build".into(), None)), None),
+            After::Off => {
+                let vars = app.paths.data.join("env/ann");
+                let text = std::fs::read_to_string(&vars).unwrap().replace("COLLAB_TASK_CONTEXT=1\n", "");
+                std::fs::write(vars, text).unwrap();
+            }
+            After::Restarts => {
+                app.agents[0].kill();
+                while !matches!(agent.recv_timeout(Duration::from_secs(5)).unwrap().1, AgentEvent::Exited) {}
+                app.agents[0].on_exit();
+                app.delivery.task_context = State::default();
+                app.recover_task_contexts();
+                assert!(!hook_refuses(&app, "Bash"));
+                app.flush_task_contexts();
+            }
+            _ => {}
+        }
+        let pump = |app: &mut App, done: &dyn Fn(&App) -> bool| {
+            let end = Instant::now() + Duration::from_secs(10);
+            while !done(app) {
+                assert!(Instant::now() < end, "{after:?}: the member did not get there: {}", std::fs::read_to_string(&input).unwrap());
+                if let Ok((i, event)) = agent.recv_timeout(Duration::from_millis(5)) {
+                    app.agent_event(i, event);
+                }
+                while let Ok(event) = events.try_recv() {
+                    app.handle(event);
+                }
+            }
+        };
+        let new = matches!(after, After::Ends | After::EndsByTask | After::Dies | After::Restarts);
+        let stopped = matches!(after, After::StopFirst | After::StopThen);
+        // told nothing more: the person stopped it, or the task is gone
+        let quiet = stopped || after == After::Dropped;
+        let sent = || std::fs::read_to_string(&input).unwrap().lines().count();
+        pump(&mut app, &|app| app.agents[0].status == Status::Idle && app.delivery.task_context.starts.is_empty() && (quiet || sent() == 2));
+        assert!(!hook_refuses(&app, "Bash"), "the gate stayed after the turn");
+        assert_eq!(mode(&app), if new { "new" } else { "old" });
+        assert_eq!(app.agents[0].session, if new { Some(start.session.clone()) } else { old });
+        // only the person's own /stop reads as a stop; the turn is kept as any other
+        assert_eq!(app.entries.iter().any(|line| line.text.contains("turn ended early")), stopped, "{after:?}");
+        if !matches!(after, After::Dies | After::Restarts) {
+            let mut turns = String::new();
+            app.hub.read(|s| s.query("SELECT COUNT(*) FROM turns WHERE name = 'ann'", 4096, &mut turns)).unwrap();
+            assert_eq!(turns.lines().nth(1), Some(if quiet { "1" } else { "2" }), "{after:?}");
+        }
+        app.tell(0, 0, "The next wake.".into());
+        // a member with no task left may be compacted next: one more
+        pump(&mut app, &|_| sent() >= if quiet { 2 } else { 3 });
+        app.agents[0].kill();
+        let messages = std::fs::read_to_string(&input).unwrap();
+        assert_eq!(messages.matches("[collab] Task 1: Keep the source for each report").count(), usize::from(new));
+        let why = match after {
+            After::Dirty | After::Committed => Some("your worktree changed after the claim"),
+            After::Plan => Some("you are in plan mode"),
+            After::Job => Some("a background job still runs"),
+            After::Off => Some("the task context setting is off"),
+            _ => None,
+        };
+        let told = why.map(|why| format!("[collab] Task 1 did not start a new conversation: {why}. Go on with task 1 in this conversation."));
+        assert_eq!(messages.matches("did not start a new conversation").count(), usize::from(told.is_some()));
+        assert!(told.is_none_or(|told| messages.contains(&told)), "{messages}");
+        assert_eq!(std::fs::read_to_string(old_path).unwrap(), "the earlier conversation\n");
+        drop(reader);
+        server.close().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn task_context_ends_a_turn_that_goes_on_after_the_claim() {
+        goes_on(After::Ends);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn task_context_ends_a_turn_that_adds_and_claims_a_task() {
+        goes_on(After::EndsByTask);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn task_context_tells_a_member_that_committed_to_go_on() {
+        goes_on(After::Committed);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn task_context_tells_a_member_in_plan_mode_to_go_on() {
+        goes_on(After::Plan);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn task_context_says_nothing_of_a_task_dropped_meanwhile() {
+        goes_on(After::Dropped);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn task_context_starts_once_when_the_ended_turn_dies() {
+        goes_on(After::Dies);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn task_context_starts_once_after_a_restart_as_the_turn_ends() {
+        goes_on(After::Restarts);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn task_context_stop_before_the_turn_ends_starts_nothing() {
+        goes_on(After::StopFirst);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn task_context_stop_while_the_turn_ends_starts_nothing() {
+        goes_on(After::StopThen);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn task_context_tells_a_dirty_worktree_to_go_on() {
+        goes_on(After::Dirty);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn task_context_tells_a_member_with_a_job_to_go_on() {
+        goes_on(After::Job);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn task_context_tells_a_member_switched_off_to_go_on() {
+        goes_on(After::Off);
     }
 
     #[cfg(unix)]

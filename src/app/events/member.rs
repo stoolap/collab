@@ -330,7 +330,10 @@ impl App {
             self.entries[ix].bg = Some(task.to_owned());
             return;
         }
-        let Some(ix) = self.tools.remove(&id) else { return };
+        let Some(ix) = self.tools.remove(&id) else {
+            // a claim is one of the calls that show no card
+            return self.end_claim_turn(i, &text);
+        };
         // Close unanswered steps without guessing their results.
         if !self.entries[ix].call.is_empty() {
             let now = Instant::now();
@@ -499,6 +502,7 @@ impl App {
     ) {
         self.hub.held_calls.clear(&name);
         let stopped = self.agents[i].stopped;
+        let claimed = self.claim_turn_ended(i);
         let steer_continues = std::mem::take(&mut self.agents[i].steer_continues);
         let safe = self.live_masks[i].finish();
         self.append_delta(i, &name, safe);
@@ -540,7 +544,7 @@ impl App {
         // a failure nobody asked for, not a /stop
         let failed = is_error && !self.agents[i].stopped && !error.is_empty();
         // a call it did not finish writing never ran; a stop shows where it was
-        if !self.agents[i].stopped {
+        if !stopped || claimed {
             self.drop_prepared(i);
         }
         self.interrupt_tools(i, false);
@@ -558,7 +562,7 @@ impl App {
         let receipt = self.agents[i].since.map(|since| {
             let verb = match (failed, is_error) {
                 (true, _) => "failed",
-                (_, true) => "stopped",
+                (_, true) if !claimed => "stopped",
                 _ => "finished",
             };
             (since, verb)
@@ -589,8 +593,10 @@ impl App {
         let stale = self.agents[i].prompt_stale && self.agents[i].harness.features().prompt_attested;
         let context = self.agents[i].context;
         let above = above_floor(context, self.agents[i].floor);
+        // one it is about to leave for its task is not
         if !steer_continues
             && !is_error
+            && !claimed
             && !self.waiting
             && !self.paused
             && ((compacts(context, w, TURN_COMPACT_AT) && above) || stale)
@@ -702,7 +708,7 @@ impl App {
         } else {
             self.events.retries.remove(&name);
         }
-        if is_error && !failed {
+        if is_error && !failed && !claimed {
             self.info(format!("@{name}'s turn ended early (interrupted or failed)"));
         }
         if worked {
@@ -810,6 +816,7 @@ impl App {
 
     pub(super) fn member_process_exited(&mut self, i: usize, name: String, e: AgentEvent) {
         self.hub.held_calls.clear(&name);
+        let claimed = self.claim_turn_ended(i);
         let safe = self.live_masks[i].finish();
         self.append_delta(i, &name, safe);
         let stopped = self.agents[i].stopped;
@@ -871,6 +878,9 @@ impl App {
         // a rewind waited for it to end: the fork starts on its note
         if let Some(note) = self.agents[i].rewound.take() {
             self.tell(i, 0, note);
+        } else if claimed && !launch_failed && !self.agents[i].removed {
+            // it died as collab ended the turn: the task starts all the same
+            self.flush_member(i);
         } else if ran && !self.agents[i].removed && !self.agents[i].queue.is_empty() {
             self.info(format!("@{name}'s process ended with messages waiting for it; it starts again"));
             for (about, text) in std::mem::take(&mut self.agents[i].queue) {

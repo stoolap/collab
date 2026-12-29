@@ -15,6 +15,7 @@
 //! Task claims and delivery for review.
 
 use super::*;
+use crate::rules::task_gate;
 use crate::runtime::task_context::{self, Setting};
 #[cfg(test)]
 thread_local! {
@@ -558,6 +559,10 @@ impl Conn {
                 Ok(Ok(refused))
             })
             .map_err(db)??;
+        // before the notice and the reply: the app opens it when this turn ends
+        if staged && let Err(e) = task_gate::close(&self.data, &self.name, a.id) {
+            crate::log!("collab: could not close @{}'s task gate: {e}", self.name);
+        }
         #[cfg(test)]
         if !claim && refused.is_none() && CUT_AFTER_DONE_WRITE.with(|cut| cut.replace(false)) {
             return Err("Test cut after the task write".into());

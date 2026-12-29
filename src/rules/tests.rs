@@ -686,6 +686,43 @@ fn move_lines_checks_edit_rules_for_both_paths() {
     }
 }
 
+/// The gate holds each call of its own member only, and no member's call
+/// changes it, whether it is closed or open.
+#[test]
+fn a_task_gate_is_collabs_alone() {
+    let data = tempfile::tempdir().unwrap();
+    let cwd = data.path().join("worktrees/alice");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let gate = data.path().join("task-starts/alice");
+    let ask = |name: &str, tool: &str, input: serde_json::Value| {
+        let event = serde_json::json!({"hook_event_name":"PreToolUse", "session_id":"s", "tool_use_id":"toolu_1", "permission_mode":"auto",
+            "tool_name":tool, "tool_input":input, "cwd":cwd});
+        hook(data.path(), Some(name), &event.to_string())
+    };
+    let changes = [
+        ("Write", serde_json::json!({"file_path":gate, "content":""})),
+        ("Edit", serde_json::json!({"file_path":"../../task-starts/alice", "old_string":"4", "new_string":"5"})),
+        ("Bash", serde_json::json!({"command":"rm ../../task-starts/alice"})),
+        ("Bash", serde_json::json!({"command":"rm -rf ../../task-starts"})),
+        ("Bash", serde_json::json!({"command":"echo 4 > ../../task-starts/bob"})),
+        ("Bash", serde_json::json!({"command":"mv ../../task-starts/alice kept"})),
+    ];
+    for (tool, input) in &changes {
+        let out = ask("alice", tool, input.clone()).unwrap_or_else(|| panic!("{tool} {input} may change the gate"));
+        assert!(out.contains("\"deny\"") && out.contains("collab's"), "{input}: {out}");
+    }
+    let harmless = || serde_json::json!({"command":"true"});
+    assert_eq!(ask("alice", "Bash", harmless()), None);
+    task_gate::close(data.path(), "alice", 42).unwrap();
+    assert!(ask("alice", "Bash", harmless()).unwrap().contains("Task 42 starts in a new conversation. End your turn."));
+    assert_eq!(ask("bob", "Bash", harmless()), None);
+    task_gate::open(data.path(), "alice");
+    assert_eq!(ask("alice", "Bash", harmless()), None);
+    task_gate::close(data.path(), "alice", 42).unwrap();
+    task_gate::open_all(data.path());
+    assert_eq!(ask("alice", "Bash", harmless()), None);
+}
+
 #[test]
 fn move_lines_reads_the_mode_and_caller_from_each_hook_event() {
     let data = tempfile::tempdir().unwrap();

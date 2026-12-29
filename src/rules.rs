@@ -48,6 +48,7 @@ mod runs;
 mod sed;
 mod shell;
 mod shell_compare;
+pub(crate) mod task_gate;
 mod waits;
 mod writes;
 

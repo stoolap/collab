@@ -217,10 +217,7 @@ impl App {
         if p.about.step.as_deref() == Some(crate::runtime::task_context::CLAIM_START)
             && let Some(i) = p.about.actor.as_deref().and_then(|name| agents::find(&self.agents, name))
         {
-            self.arm_task_context(i);
-            if self.hold_for_task_context(i) && !self.agents[i].is_busy() {
-                self.flush_member(i);
-            }
+            self.claim_noticed(i);
         }
         if kind == (Kind::Post { to_me: true }) {
             self.unread.push(ix);

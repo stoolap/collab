@@ -18,7 +18,7 @@
 use std::path::Path;
 
 use super::shell::direct_lock;
-use super::{Denial, UNREAD, Verdict, browser_plan_refusal, refusals, verdict};
+use super::{Denial, UNREAD, Verdict, browser_plan_refusal, refusals, task_gate, verdict};
 
 /// The refusals of a Move Lines call, in `main_turn_refusal`'s order.
 const MOVE_REFUSALS: [&str; 4] = [
@@ -181,11 +181,15 @@ fn hook_rules(data: &Path, name: Option<&str>, event: &str, search: Option<(&Pat
         Err(why) => return unread_event(&format!("the event is not JSON: {why}")),
     };
     let Some(tool) = e["tool_name"].as_str() else { return unread_event("the event has no tool_name") };
+    let input = &e["tool_input"];
+    if let Some(reason) = name.and_then(|name| task_gate::refusal(data, name)) {
+        keep(tool, input, "task-gate", &reason);
+        return Some(decided("deny", &reason));
+    }
     if name.is_some() && tool == "AskUserQuestion" {
         return Some(decided("deny", crate::mcp::ASK_FALLBACK));
     }
     let cwd = Path::new(e["cwd"].as_str().unwrap_or(""));
-    let input = &e["tool_input"];
     if let Some(reason) = search.and_then(|(tree, retired)| search_refusal(&e, tool, input, cwd, tree, retired)) {
         keep(tool, input, "claude-search", reason);
         return Some(decided("deny", reason));
