@@ -5,6 +5,9 @@ use super::receipts::{call, lines, table};
 use super::*;
 use crate::runtime::server::verify::{self, Answer, Said, write_line};
 
+/// The most that a look at the changed paths goes on after a stop.
+pub(super) const STOP_TIME: Duration = Duration::from_secs(2);
+
 /// ann works on task 1, with this accept, in her own worktree.
 pub(super) struct Bed {
     /// Before the fixture: it closes the database when nobody else holds it.
@@ -295,10 +298,47 @@ fn a_stop_before_the_start_keeps_the_command_from_running() {
     let run = bed.ask("echo x");
     wait_until(|| asked.exists());
     bed.f.hub.stop_checks(&["bob".into()]);
+    let stopped = Instant::now();
     bed.f.hub.stop_checks(&["ann".into()]);
     assert_eq!(run.refused(), "The person stopped it with /stop before the command started.");
+    assert!(stopped.elapsed() < STOP_TIME, "{:?}", stopped.elapsed());
     std::fs::write(go, "").unwrap();
     assert_eq!(bed.runs(), "not run | /stop");
+}
+
+#[test]
+fn a_group_stop_in_the_look_before_a_run_ends_it_with_no_row() {
+    let bed = Bed::new(&[]);
+    let (asked, go) = bed.slow_git();
+    let run = bed.ask("echo x");
+    wait_until(|| asked.exists());
+    let stopped = Instant::now();
+    bed.f.hub.stop_work();
+    assert_eq!(run.refused(), "Git could not read your worktree. Run the command again.");
+    assert!(stopped.elapsed() < STOP_TIME, "{:?}", stopped.elapsed());
+    std::fs::write(go, "").unwrap();
+    assert_eq!(bed.runs(), "");
+}
+
+#[test]
+fn a_group_stop_in_the_look_after_a_run_ends_it_and_keeps_no_pass() {
+    let bed = Bed::new(&["$ echo x"]);
+    let mut run = bed.ask("echo x");
+    run.allowed();
+    let (asked, go) = bed.slow_git();
+    let hub = bed.f.hub.clone();
+    let stop = thread::spawn(move || {
+        wait_until(|| asked.exists());
+        hub.stop_work();
+        Instant::now()
+    });
+    let said = run.end(0);
+    let ended = Instant::now();
+    assert!(said.ends_with(": unknown 12s (collab could not read the worktree after it; exit status: 0)."), "{said}");
+    let took = ended.saturating_duration_since(stop.join().unwrap());
+    assert!(took < STOP_TIME, "{took:?}");
+    std::fs::write(go, "").unwrap();
+    assert_eq!(bed.runs(), "unknown | collab could not read the worktree after it; exit status: 0");
 }
 
 #[test]
@@ -329,12 +369,15 @@ fn a_stop_in_the_look_after_a_run_ends_it_and_keeps_no_pass() {
     let stop = thread::spawn(move || {
         wait_until(|| asked.exists());
         hub.stop_checks(&["ann".into()]);
+        Instant::now()
     });
     // git still waits when the answer comes
     let said = run.end(0);
+    let ended = Instant::now();
     assert!(said.ends_with(": stopped (/stop)."), "{said}");
     assert!(!go.exists());
-    stop.join().unwrap();
+    let took = ended.saturating_duration_since(stop.join().unwrap());
+    assert!(took < STOP_TIME, "{took:?}");
     std::fs::write(go, "").unwrap();
     assert_eq!(bed.runs(), "stopped | /stop");
 }

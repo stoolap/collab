@@ -2,7 +2,7 @@
 //! the delivery changes, and what its receipt says of it.
 
 use super::receipts::{call, lines, table};
-use super::verify::Bed;
+use super::verify::{Bed, STOP_TIME};
 use super::*;
 
 const NONE: &str = "not run: no project check (none is set)";
@@ -165,6 +165,35 @@ fn a_run_that_starts_while_done_reads_the_rules_sends_it_back() {
     super::super::super::tools::AFTER_CHECK_CHOICE.with(|f| *f.borrow_mut() = None);
     assert!(text.contains("A new `collab verify` of `$ true` started during `done`."), "{text}");
     assert_eq!(status(&bed), "claimed");
+}
+
+#[test]
+fn a_stop_while_done_reads_the_changed_paths_leaves_the_task_claimed() {
+    let mut bed = bed("web/**: shot\nweb/*.css: metric\n", &["$ true"], &["web/a.css"]);
+    // git waits in its diff for the end of this pipe; only the main checkout
+    // has it, where the rules' paths are read
+    let order = bed.f.paths.data.join("order");
+    assert!(std::process::Command::new("mkfifo").arg(&order).status().unwrap().success());
+    git(&bed.f.paths.root, &["config", "extensions.worktreeConfig", "true"]).unwrap();
+    git(&bed.f.paths.root, &["config", "--worktree", "diff.orderFile", order.to_str().unwrap()]).unwrap();
+    let args = RawValue::from_string(serde_json::json!({"id": 1, "note": "ready"}).to_string()).unwrap();
+    let stop = AtomicBool::new(false);
+    let (text, took) = thread::scope(|s| {
+        let done = s.spawn(|| (bed.ann.call("done", Some(&args), "1", &stop).0, Instant::now()));
+        // opens once git reads it
+        let pipe = std::fs::OpenOptions::new().write(true).open(&order).unwrap();
+        let stopped = Instant::now();
+        stop.store(true, Ordering::Release);
+        let (text, ended) = done.join().unwrap();
+        drop(pipe);
+        (text, ended.saturating_duration_since(stopped))
+    });
+    assert_eq!(text, "Done was stopped before it was accepted. Call done again.");
+    assert!(took < STOP_TIME, "{took:?}");
+    assert_eq!(status(&bed), "claimed");
+    assert!(!bed.f.hub.checking(1));
+    assert_eq!(table(&bed.f.hub, "SELECT COUNT(*) AS n FROM receipts"), "n\n0");
+    assert_eq!(table(&bed.f.hub, "SELECT COUNT(*) AS n FROM messages WHERE kind IN ('done', 'refused')"), "n\n0");
 }
 
 #[test]
