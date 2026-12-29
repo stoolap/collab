@@ -43,8 +43,10 @@ fn end(page: &Webview, lifecycle: &Lifecycle) {
     lifecycle.finish(page, Ok(()));
 }
 
-fn list(app: &tauri::AppHandle) -> Option<Webview> {
-    app.state::<Projects>().chooser(app)
+/// The Projects tab. It asks on the main thread: a tab that closes leaves the pages before it leaves the row,
+/// and a test that looks between the two counts a tab too many.
+pub(super) fn list(app: &tauri::AppHandle) -> Option<Webview> {
+    on_main(app, |app| app.state::<Projects>().chooser(app))
 }
 
 fn list_alone(app: &tauri::AppHandle) -> bool {

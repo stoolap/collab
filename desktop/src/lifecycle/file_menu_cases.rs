@@ -170,7 +170,7 @@ fn the_file_menu_opens_a_tab_and_each_recent_project() {
             let id = id.to_owned();
             assert!(on_main(app, move |app| file_menu::selected(app, &id)));
         };
-        let list = || app.state::<Projects>().chooser(app);
+        let list = || super::tab_cases::list(app);
         let front = || tabs::front(app).map(|page| page.label().to_owned());
 
         // An open project comes to the front. The list stays when it was behind.
