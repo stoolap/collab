@@ -82,7 +82,7 @@ fn each_capability_decides_as_the_program_check_did() {
         let f = k.features();
         let (claude, openai, agy, others) = (k == Kind::Claude, k == Kind::OpenAi, k == Kind::Antigravity, k == Kind::Others);
         // tui.rs requested, context.rs, events.rs Context and Compacted,
-        // delivery.rs kept_prompt, tsp/cards.rs and panels.rs cache state,
+        // delivery/cost.rs kept_prompt, tsp/cards.rs and panels.rs cache state,
         // spend.rs openai_card
         assert_eq!(f.records_requests, openai, "{k:?} records_requests");
         // events.rs: the idle compaction before a long cache ends; an
@@ -107,7 +107,7 @@ fn each_capability_decides_as_the_program_check_did() {
         assert_eq!(f.prompt_attested, !agy, "{k:?} prompt_attested");
         // agents.rs interrupt, events.rs Exited
         assert_eq!(f.stop_ends_start, agy, "{k:?} stop_ends_start");
-        // agents.rs start, delivery.rs project_settings
+        // agents.rs start, delivery/tell.rs project_settings
         assert_eq!(f.trust_blocks_start, agy, "{k:?} trust_blocks_start");
         // events.rs Exited while resuming
         assert_eq!(f.lost_session.is_some(), claude, "{k:?} lost_session");
@@ -121,8 +121,8 @@ fn each_capability_decides_as_the_program_check_did() {
         assert_eq!(f.move_lines_asks, claude, "{k:?} move_lines_asks");
         // panels.rs answers
         assert_eq!(f.always_allow, !agy, "{k:?} always_allow");
-        // spend.rs, delivery.rs paid_now and turn_paid_api, close_screen.rs,
-        // panels.rs and tsp/members.rs routes, events.rs and commands.rs
+        // spend.rs, delivery/cost.rs paid_now and turn_paid_api,
+        // close_screen.rs, panels.rs and tsp/members.rs routes, events.rs and commands.rs
         // quota reads
         let billing = match k {
             Kind::Claude => Billing::Login,
@@ -134,7 +134,7 @@ fn each_capability_decides_as_the_program_check_did() {
         // store.rs add_turn's kept tokens, spend.rs token rows, events.rs
         // a compaction's turn
         assert_eq!(f.turn_tokens, agy, "{k:?} turn_tokens");
-        // events.rs Session's read, delivery.rs keep_turn, spend.rs rows
+        // events.rs Session's read, delivery/cost.rs keep_turn, spend.rs rows
         assert_eq!(f.turns_usage, others, "{k:?} turns_usage");
         // tui.rs efforts_for and members_effort_label
         let efforts: Option<&[&str]> = match k {
