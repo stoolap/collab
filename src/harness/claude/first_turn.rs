@@ -90,7 +90,7 @@ impl FirstTurn {
 mod tests {
     use super::*;
     use crate::harness::Launch;
-    use crate::harness::claude::{member, member_with_first};
+    use crate::harness::claude::launch::{member, member_with_first};
     use serde_json::json;
 
     fn first() -> FirstTurn {

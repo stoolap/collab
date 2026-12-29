@@ -11,7 +11,6 @@ src/app/tsp/review.rs 1461 # Diff, Plan and Branch panels share one review state
 src/app/tsp/view.rs 1788 # Layout, first screen and composer are together.
 src/app/tsp/web_tape.rs 1362 # About 500 lines are in-file tests.
 src/cli/doctor.rs 1318 # About 640 lines are in-file tests.
-src/harness/claude.rs 3747 # About 1,770 lines are in-file tests.
 src/harness/openai/member.rs 1269 # Sign-in, instructions, side questions and turns are together.
 src/harness/openai/oauth.rs 1291 # Sign-in, token store and refresh are together.
 src/http.rs 1249 # About 530 lines are in-file tests.
