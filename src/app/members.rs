@@ -136,9 +136,48 @@ impl App {
         }
     }
 
+    pub(super) fn remove(&mut self, rest: &str) {
+        let name = rest.trim_start_matches('@');
+        let Some(i) = agents::find(&self.agents, name).filter(|&i| !self.agents[i].removed) else {
+            return self.command_reply(format!("/kill @name: @{name} is not a member"));
+        };
+        self.hub.stop_question_calls(std::slice::from_ref(&self.agents[i].name));
+        self.cancel_model_choice(Some(i));
+        self.stop_tool_move(i);
+        self.withdraw_asks(i);
+        self.member_jobs_exited(i);
+        self.agents[i].remove();
+        // the session it was to go on with, never started
+        if self.agents[i].session.is_none()
+            && self.agents[i].origin.is_some()
+            && let Err(e) = self.hub.write(|s| s.forget_session(name))
+        {
+            self.error(format!("could not forget @{name}'s session: {e}"));
+        }
+        crate::runtime::forward::end_member(&self.hub.personal_mcp, name);
+        self.held.retain(|(member, id, text)| member != name || !wake::is_question_reply(*id, text));
+        if let Err(e) = self.hub.close_member_question(name, &self.opts.human) {
+            self.error(format!("could not close @{name}'s question: {e}"));
+        }
+        self.forget_context_selection(i);
+        self.sync_roster();
+        // its dropped connection keeps what it held: this takes it
+        let gone = self.agents[i].name.clone();
+        // a part it gave back in its last turn has no end now
+        self.end_parts(&gone, None, false);
+        crate::runtime::server::give_back(&self.hub, &gone, &format!("@{gone} is not a member"));
+        if let Filter::Agent(f) = self.filter
+            && f == i
+        {
+            self.filter = Filter::All;
+        }
+        self.command_reply(format!("@{name} stopped and left the group; its worktree stays; /spawn {name} brings it back"));
+    }
+
     /// Starts member `i` on a new conversation, or once its turn ends.
     pub(super) fn clear_member(&mut self, i: usize) {
         self.stop_task_context(i);
+        self.stop_tool_move(i);
         let name = self.agents[i].name.clone();
         self.hub.stop_question_calls(std::slice::from_ref(&name));
         self.agents[i].queue.retain(|(id, text)| !wake::is_question_reply(*id, text));
@@ -193,11 +232,13 @@ impl App {
         if self.agents[i].clear_due && self.agents[i].status == Status::Idle {
             return self.clear_member(i);
         }
-        if self.task_context_boundary(i) {
+        if self.tool_move_boundary(i) || self.task_context_boundary(i) {
             return;
         }
+        let first_move_wake = self.tool_move_session_pending(i);
         let a = &mut self.agents[i];
         let name = a.name.clone();
+        let original_wakes = (first_move_wake && a.status == Status::Idle && a.joining.is_none()).then(|| a.queue.clone());
         let by_command = a.harness.features().diff_by_command;
         let cut = self.mcp_cut.get(&name);
         let words: Vec<String> = cut.iter().flat_map(|c| c.iter()).map(|(_, full)| format!("[collab] {}", forward::unknown(full))).collect();
@@ -231,6 +272,9 @@ impl App {
             }
             Ok(()) => {}
             Err(e) => {
+                if let Some(wakes) = original_wakes {
+                    self.tool_move_wake_failed(i, wakes);
+                }
                 self.task_context_send_failed(i);
                 self.error(format!("could not reach @{name}: {e}"));
             }
@@ -660,6 +704,7 @@ impl App {
             return;
         }
         let Some(turn) = self.agents[i].turns.drain(k..).next() else { return };
+        self.stop_tool_move(i);
         let mut held = Vec::new();
         let _ = self.hub.write(|s| s.held(&mut held));
         let tasks: Vec<String> = held.iter().filter(|h| !h.review && h.owner == name).map(|h| format!("\n- task {} is yours: {}", h.id, h.title)).collect();
@@ -702,7 +747,7 @@ impl App {
         if agents::find(&self.agents, new).is_some() {
             return self.command_reply(format!("@{new} is a member here, or was: /spawn {new} brings it back"));
         }
-        if matches!(self.agents[i].status, Status::Working | Status::Asking) {
+        if matches!(self.agents[i].status, Status::Working | Status::Asking) || self.tool_move_session_pending(i) {
             return self.command_reply(format!("@{old} is in a turn: /stop @{old} or wait for it to end, then /rename again"));
         }
         // what would still go to the old name
@@ -723,7 +768,10 @@ impl App {
             // Register members that never ran. On restart the old row
             // tells finish_rename that the database move has not run yet.
             .and_then(|()| self.hub.write(|s| s.join(old)).map(drop).map_err(|e| e.to_string()))
-            .and_then(|()| self.paths.begin_rename(old, new).map_err(|e| e.to_string()))
+            .and_then(|()| {
+                self.stop_tool_move(i);
+                self.paths.begin_rename(old, new).map_err(|e| e.to_string())
+            })
         {
             return self.error(format!("could not rename @{old}: {e}"));
         }

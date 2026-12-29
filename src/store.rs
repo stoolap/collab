@@ -59,6 +59,7 @@ pub mod task_context;
 mod task_effort;
 mod task_panel;
 mod tasks;
+pub(crate) mod tool_moves;
 pub use messages::{About, Msg, Poll, Recent};
 pub(crate) use messages::{InboxSearchPost, OpenPoll};
 pub(crate) use openai_migration::backup::BACKUP;

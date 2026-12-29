@@ -53,6 +53,17 @@ impl FirstTurn {
         sessions::first_delivery(&Self::folder(paths, name, cwd)?, self)
     }
 
+    pub(crate) fn transcript(paths: &Paths, name: &str, cwd: &Path, session: &str) -> io::Result<PathBuf> {
+        if !sessions::is_id(session) {
+            return Err(io::Error::other("invalid Claude Code session UUID"));
+        }
+        Ok(Self::folder(paths, name, cwd)?.join(format!("{session}.jsonl")))
+    }
+
+    pub(crate) fn preserved_messages(path: &Path, session: &str, boundary: &str, anchor: &str) -> io::Result<String> {
+        sessions::preserved_messages(path, session, boundary, anchor)
+    }
+
     // Claude Code 2.1.358, with --replay-user-messages. The init also
     // names its input UUIDs but can precede any durable user row.
     fn acknowledges(&self, m: &Value) -> bool {

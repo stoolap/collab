@@ -138,6 +138,8 @@ pub(super) const SCHEMA: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS task_context_starts (id INTEGER PRIMARY KEY AUTO_INCREMENT, task INTEGER NOT NULL, member TEXT NOT NULL, \
      mode TEXT NOT NULL, session TEXT, message TEXT, record TEXT, head TEXT, offer BOOLEAN NOT NULL, at TIMESTAMP NOT NULL DEFAULT NOW())",
     "CREATE UNIQUE INDEX IF NOT EXISTS task_context_start ON task_context_starts (member, task)",
+    "CREATE TABLE IF NOT EXISTS tool_moves (id INTEGER PRIMARY KEY AUTO_INCREMENT, member TEXT NOT NULL UNIQUE, old_session TEXT NOT NULL, old_prompt TEXT, cwd TEXT NOT NULL, \
+     session TEXT NOT NULL, message TEXT NOT NULL, body TEXT NOT NULL, writing BOOLEAN NOT NULL)",
 ];
 
 /// The columns added after their table's first version.

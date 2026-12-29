@@ -92,6 +92,7 @@ mod suggestions;
 mod task_context;
 mod task_parts;
 pub(crate) mod testrun;
+mod tool_moves;
 pub(crate) mod trust;
 pub(crate) mod tsp;
 mod undo;

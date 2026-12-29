@@ -78,6 +78,10 @@ pub(super) fn newest_set() -> Option<(&'static str, &'static str)> {
     TOOL_SETS.into_iter().find(|(_, flag)| flag.strip_prefix("--") == Some(name))
 }
 
+pub(crate) fn has_older_tools(prompt: &str) -> bool {
+    newest_set().is_some_and(|(suffix, _)| !prompt.ends_with(suffix))
+}
+
 /// The tool set `l`'s conversation began with: none before the ask tool,
 /// else its suffix and server flag; a new conversation takes the newest.
 fn tool_set(l: &Launch, kept: &str) -> Option<(&'static str, &'static str)> {

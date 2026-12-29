@@ -32,6 +32,7 @@ use plans::{PLAN_CANCEL_HINT, PLAN_LEFT};
 pub(crate) struct State {
     pub(super) agent_tx: Sender<(usize, AgentEvent)>,
     pub(super) task_context: super::task_context::State,
+    pub(super) tool_moves: super::tool_moves::State,
     /// Skill requests approved by the composer, until their posts reach delivery.
     pub(super) skill_wakes: HashMap<i64, String>,
     pub(super) steer_wakes: HashMap<i64, Vec<String>>,
@@ -73,6 +74,7 @@ impl State {
         Self {
             agent_tx,
             task_context: super::task_context::State::default(),
+            tool_moves: super::tool_moves::State::default(),
             skill_wakes: HashMap::new(),
             steer_wakes: HashMap::new(),
             reached: HashSet::new(),

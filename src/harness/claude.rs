@@ -55,8 +55,8 @@ pub(crate) use events::{events, member_events, process_events};
 pub use first_turn::{FirstDelivery, FirstTurn};
 #[cfg(test)]
 pub(crate) use launch::{FAKE_EXECUTABLE, NO_CONNECTORS, TOOLS, brief, command, member, resume_args, tools};
+pub(crate) use launch::{has_older_tools, start_task, trust_sources_stoppable};
 pub use launch::{start, trust_sources};
-pub(crate) use launch::{start_task, trust_sources_stoppable};
 pub use side::btw_result;
 #[cfg(test)]
 pub(crate) use side::side_answer;

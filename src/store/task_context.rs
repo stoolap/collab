@@ -21,7 +21,7 @@ const LIMIT: usize = 19_000;
 const NAMED_MOST: usize = 20;
 const INSERT_START: &str = "INSERT INTO task_context_starts (task, member, mode, session, message, record, head, offer) \
                             VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (member, task) DO NOTHING";
-const HAVE_WORK: &str = "SELECT id FROM tasks WHERE owner = $1 AND status = 'claimed' LIMIT 1";
+pub(super) const HAVE_WORK: &str = "SELECT id FROM tasks WHERE owner = $1 AND status = 'claimed' LIMIT 1";
 const CAN_START: &str = "SELECT c.task FROM task_context_starts c JOIN tasks t ON t.id = c.task \
     WHERE c.member = $1 AND c.message = $2 AND c.mode = 'pending' \
     AND ((t.status = 'claimed' AND t.owner = $1) OR (t.status = 'open' AND c.offer = TRUE AND t.id NOT IN (SELECT task FROM task_waits))) \

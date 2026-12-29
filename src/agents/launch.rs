@@ -45,6 +45,14 @@ impl Agent {
         }
     }
 
+    pub(crate) fn can_summarize_for_tools(&self) -> bool {
+        self.harness == Kind::Claude
+            && self.session.is_some()
+            && !self.prompt.is_empty()
+            && !self.compact_due
+            && crate::harness::claude::has_older_tools(&self.prompt)
+    }
+
     /// Its session has this process's system prompt and tool list now: a
     /// new session began with them, or a compaction took them.
     pub fn prompt_taken(&mut self, paths: &Paths) {

@@ -487,6 +487,7 @@ fn begin(
     app.sync_roster();
     app.refresh_questions();
     app.recover_task_contexts();
+    app.recover_tool_moves();
     if let Err(e) = server::recover_task_waits(&app.hub, &app.paths.root) {
         app.error(format!("could not recover task waits: {e}"));
     }

@@ -209,40 +209,69 @@ fn ask_call(m: &Value) -> Option<AgentEvent> {
 pub(super) const SUMMARY_PREAMBLE: &str = "This session is being continued from a previous conversation";
 pub(super) const SUMMARY_END: &str = "\n\nIf you need specific details from before compaction";
 
+struct CompactBoundary {
+    event: AgentEvent,
+    session: Value,
+    uuid: Value,
+    partial: bool,
+}
+
 /// Line `m` through `parse`. A compaction's end waits for the next line,
 /// which may be its summary: it goes out first, with the summary or none.
 /// Nothing else waits. `Value::Null`: the output ended.
-fn with_summary(held: &mut Option<(AgentEvent, Value)>, m: Value, parse: impl FnOnce(Value) -> Vec<AgentEvent>) -> Vec<AgentEvent> {
-    let released = held.take().map(|(mut e, session)| {
-        if let AgentEvent::Compacted { summary, .. } = &mut e {
-            *summary = compact_summary(&m, &session);
+fn with_summary(held: &mut Option<CompactBoundary>, m: Value, parse: impl FnOnce(Value) -> Vec<AgentEvent>) -> Vec<AgentEvent> {
+    let released = held.take().map(|CompactBoundary { mut event, session, uuid, partial }| {
+        let mut tail = None;
+        if let AgentEvent::Compacted { summary, .. } = &mut event {
+            let content = compact_content(&m, &session);
+            *summary = content.and_then(compact_summary);
+            if partial || content.is_some_and(|s| s.contains("\n\nThe messages after this summary are the most recent messages from before compaction")) {
+                let ids = content.and_then(|_| Some((uuid.as_str()?.to_owned(), m["uuid"].as_str()?.to_owned())));
+                tail = Some(AgentEvent::ClaudeCompactionTail(ids));
+            }
         }
-        e
+        (tail, event)
     });
     if m.is_null() {
-        return released.into_iter().collect();
+        return released.into_iter().flat_map(|(tail, event)| tail.into_iter().chain([event])).collect();
     }
-    let session = (m["type"] == "system" && m["subtype"] == "compact_boundary").then(|| m["session_id"].clone());
+    let boundary = (m["type"] == "system" && m["subtype"] == "compact_boundary").then(|| {
+        let meta = &m["compact_metadata"];
+        (m["session_id"].clone(), m["uuid"].clone(), !meta["preserved_segment"].is_null() || !meta["preserved_messages"].is_null())
+    });
     let mut out = parse(m);
-    if let Some(session) = session
+    if let Some((session, uuid, partial)) = boundary
         && let Some(i) = out.iter().position(|e| matches!(e, AgentEvent::Compacted { .. }))
     {
-        *held = Some((out.remove(i), session));
+        *held = Some(CompactBoundary { event: out.remove(i), session, uuid, partial });
     }
-    if let Some(e) = released {
-        out.insert(0, e);
+    if let Some((tail, event)) = released {
+        out.insert(0, event);
+        if let Some(tail) = tail {
+            out.insert(0, tail);
+        }
     }
     out
 }
 
 /// The summary on line `m`, if it is the synthetic message of the main
 /// conversation of `session` that follows its compaction.
-fn compact_summary(m: &Value, session: &Value) -> Option<String> {
+fn compact_content<'a>(m: &'a Value, session: &Value) -> Option<&'a str> {
     let main = m["parent_tool_use_id"].is_null() && session.is_string() && m["session_id"] == *session;
     if m["type"] != "user" || m["isSynthetic"] != true || m["isReplay"] == true || !main {
         return None;
     }
-    let (_, rest) = m["message"]["content"].as_str()?.strip_prefix(SUMMARY_PREAMBLE)?.split_once("\nSummary:\n")?;
+    m["message"]["content"].as_str()?.strip_prefix(SUMMARY_PREAMBLE)
+}
+
+fn compact_summary(body: &str) -> Option<String> {
+    // 2.1.358 writes the summary after the tool reminder, with no heading.
+    let rest = if let Some((_, reminder)) = body.split_once("\n\n<system-reminder>\n<tools-used-before-summary>") {
+        let (_, summary) = reminder.split_once("\n</system-reminder>\n")?;
+        summary.strip_prefix("Summary:\n").unwrap_or(summary)
+    } else {
+        body.split_once("\nSummary:\n")?.1
+    };
     // the summary may quote the pointer an earlier compaction left
     let summary = rest.rfind(SUMMARY_END).map_or(rest, |i| &rest[..i]).trim();
     Some(summary.to_owned()).filter(|s| !s.is_empty())

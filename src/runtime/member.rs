@@ -383,6 +383,9 @@ pub enum AgentEvent {
         after: u64,
         summary: Option<String>,
     },
+    /// Before `Compacted` if Claude kept messages outside the summary.
+    /// The transcript boundary and summary UUIDs; none if not identified.
+    ClaudeCompactionTail(Option<(String, String)>),
     /// New tools kept with a successful compaction.
     CompactedTools(Vec<String>),
     /// The shells it runs in the background now (Bash's run_in_background),

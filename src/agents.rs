@@ -506,6 +506,14 @@ impl Agent {
         self.cost_before
     }
 
+    /// Rejoins the old session after a new first write did not settle.
+    /// A cost from the new session stays in the total, not in the old session.
+    pub(crate) fn restore_session_cost(&mut self, base: f64) {
+        if self.cost_before != base {
+            (self.cost_before, self.cost_now) = (base + self.cost_now, self.cost_before - base);
+        }
+    }
+
     /// Carries on from its turns before a restart, oldest first (each its
     /// spend in all and its context), and the last one's `base`: the rest
     /// is its session's, which that session reports again when resumed.

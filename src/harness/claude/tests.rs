@@ -825,6 +825,23 @@ fn a_compaction_carries_the_summary_on_the_line_after_it() {
     assert_eq!(summaries(&events(summary_line("s1", &quoted))), [(true, Some(quoted.as_str()))]);
 }
 
+#[test]
+fn claude_compaction_summary_without_a_heading_follows_the_tool_reminder() {
+    let mut events = process_events("ann".into(), None, None);
+    let mut compacted = boundary("manual", "s1");
+    compacted["compact_metadata"]["preserved_messages"] = json!({"anchor_uuid":"u2","uuids":["u3"]});
+    events(compacted);
+    let mut line = summary_line("s1", "Unused.");
+    line["message"]["content"] = json!(format!(
+        "{SUMMARY_PREAMBLE} that ran out of context. The summary below covers the earlier portion of the conversation.\n\n\
+         <system-reminder>\n<tools-used-before-summary></tools-used-before-summary>\n</system-reminder>\n\
+         The work so far.\nSummary:\nThis heading is part of the summary.{SUMMARY_END} (like exact code snippets), read the full transcript at: /tmp/old.jsonl"
+    ));
+    let out = events(line);
+    assert!(matches!(&out[0], AgentEvent::ClaudeCompactionTail(Some((boundary, anchor))) if boundary == "u1" && anchor == "u2"));
+    assert_eq!(summaries(&out), [(false, Some("The work so far.\nSummary:\nThis heading is part of the summary."))]);
+}
+
 /// Only Claude Code's own summary of the main conversation counts:
 /// with no preamble, no heading, another session, a subagent's line or
 /// a replay, the compaction comes with none.

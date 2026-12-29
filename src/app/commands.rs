@@ -684,43 +684,6 @@ impl App {
         self.command_reply(format!("@{name}'s side answer: {cost}{}k tokens read from its cache; not in its conversation", cached / 1000));
     }
 
-    pub(super) fn remove(&mut self, rest: &str) {
-        let name = rest.trim_start_matches('@');
-        let Some(i) = agents::find(&self.agents, name).filter(|&i| !self.agents[i].removed) else {
-            return self.command_reply(format!("/kill @name: @{name} is not a member"));
-        };
-        self.hub.stop_question_calls(std::slice::from_ref(&self.agents[i].name));
-        self.cancel_model_choice(Some(i));
-        self.withdraw_asks(i);
-        self.member_jobs_exited(i);
-        self.agents[i].remove();
-        // the session it was to go on with, never started
-        if self.agents[i].session.is_none()
-            && self.agents[i].origin.is_some()
-            && let Err(e) = self.hub.write(|s| s.forget_session(name))
-        {
-            self.error(format!("could not forget @{name}'s session: {e}"));
-        }
-        crate::runtime::forward::end_member(&self.hub.personal_mcp, name);
-        self.held.retain(|(member, id, text)| member != name || !wake::is_question_reply(*id, text));
-        if let Err(e) = self.hub.close_member_question(name, &self.opts.human) {
-            self.error(format!("could not close @{name}'s question: {e}"));
-        }
-        self.forget_context_selection(i);
-        self.sync_roster();
-        // its dropped connection keeps what it held: this takes it
-        let gone = self.agents[i].name.clone();
-        // a part it gave back in its last turn has no end now
-        self.end_parts(&gone, None, false);
-        crate::runtime::server::give_back(&self.hub, &gone, &format!("@{gone} is not a member"));
-        if let Filter::Agent(f) = self.filter
-            && f == i
-        {
-            self.filter = Filter::All;
-        }
-        self.command_reply(format!("@{name} stopped and left the group; its worktree stays; /spawn {name} brings it back"));
-    }
-
     /// Takes back the person's post `id` that waits in members' queues:
     /// out of them, out of the group, and a line in the stream for it.
     /// Only while no member has it: none got it idle, none read it in the
@@ -814,6 +777,7 @@ impl App {
         for i in 0..self.agents.len() {
             if all || named.contains(&self.agents[i].name) {
                 self.stop_task_context(i);
+                let move_stopped = self.stop_tool_move(i);
                 if !all {
                     self.cancel_model_choice(Some(i));
                 }
@@ -822,7 +786,8 @@ impl App {
                 if !all && self.agents[i].harness.features().billing == harness::Billing::Quota {
                     self.stop_antigravity_quota();
                 }
-                if let Err(e) = self.agents[i].interrupt() {
+                let interrupted = if move_stopped { Ok(()) } else { self.agents[i].interrupt() };
+                if let Err(e) = interrupted {
                     let name = self.agents[i].name.clone();
                     self.error(format!("could not interrupt @{name}: {e}"));
                 } else if self.agents[i].stopped {

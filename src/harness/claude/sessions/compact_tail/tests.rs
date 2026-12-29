@@ -1,0 +1,55 @@
+use serde_json::json;
+
+use super::*;
+
+const SESSION: &str = "00000000-0000-4000-8000-000000000000";
+const BOUNDARY: &str = "00000000-0000-4000-8000-000000000001";
+const ANCHOR: &str = "00000000-0000-4000-8000-000000000002";
+const USER: &str = "00000000-0000-4000-8000-000000000003";
+const ASSISTANT: &str = "00000000-0000-4000-8000-000000000004";
+const TOOL_RESULT: &str = "00000000-0000-4000-8000-000000000005";
+
+fn transcript(user: &str, ids: &[&str], anchor: &str) -> String {
+    [
+        json!({"uuid": USER, "sessionId": SESSION, "type": "user", "message": {"role": "user", "content": user}}),
+        json!({"uuid": ASSISTANT, "sessionId": SESSION, "type": "assistant", "message": {"role": "assistant", "content": [
+            {"type": "thinking", "thinking": "Do not carry this thought."},
+            {"type": "text", "text": "I will look."},
+            {"type": "tool_use", "name": "Read", "input": {"path": "not part of the record"}},
+            {"type": "text", "text": "One report."},
+        ]}}),
+        json!({"uuid": TOOL_RESULT, "sessionId": SESSION, "type": "user", "message": {"role": "user", "content": [
+            {"type": "tool_result", "content": "Do not carry the tool result."},
+        ]}}),
+        json!({"uuid": BOUNDARY, "sessionId": SESSION, "type": "system", "subtype": "compact_boundary", "compactMetadata": {
+            "preservedMessages": {"anchorUuid": anchor, "uuids": ids},
+        }}),
+        json!({"uuid": ANCHOR, "parentUuid": BOUNDARY, "sessionId": SESSION, "type": "user", "isCompactSummary": true}),
+    ]
+    .into_iter()
+    .fold(String::new(), |text, row| format!("{text}{row}\n"))
+}
+
+#[test]
+fn claude_compaction_tail_preserves_text_and_tool_names_in_message_order() {
+    let rows = transcript("Open the report.", &[USER, ASSISTANT, TOOL_RESULT], ANCHOR);
+    assert_eq!(
+        render(rows.as_bytes(), SESSION, BOUNDARY, ANCHOR).unwrap(),
+        "User: Open the report.\nAssistant: I will look.\nAssistant: tool: Read\nAssistant: One report."
+    );
+    let large = transcript(&"ö".repeat(TEXT_LIMIT / 2), &[USER, ASSISTANT], ANCHOR);
+    assert_eq!(
+        render(large.as_bytes(), SESSION, BOUNDARY, ANCHOR).unwrap(),
+        "1 earlier messages are only in the transcript.\nAssistant: I will look.\nAssistant: tool: Read\nAssistant: One report."
+    );
+}
+
+#[test]
+fn claude_compaction_tail_rejects_an_unknown_boundary_anchor_or_message() {
+    for (ids, anchor, boundary) in [(&[USER][..], USER, BOUNDARY), (&[BOUNDARY][..], ANCHOR, BOUNDARY), (&[USER][..], ANCHOR, ASSISTANT)] {
+        let rows = transcript("Open the report.", ids, anchor);
+        assert!(render(rows.as_bytes(), SESSION, boundary, ANCHOR).is_none());
+    }
+    let rows = transcript("Open the report.", &[USER], ANCHOR).lines().skip(1).collect::<Vec<_>>().join("\n") + "\n";
+    assert!(render(rows.as_bytes(), SESSION, BOUNDARY, ANCHOR).is_none());
+}

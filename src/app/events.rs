@@ -406,12 +406,6 @@ impl App {
         }
     }
 
-    /// Keep a member's notice separate from its work in the Tern stream.
-    pub(super) fn member_notice(&mut self, i: usize, text: String, topic: &str) {
-        let ix = self.entry("collab", Some(i), Kind::Info, text, String::new());
-        self.entries[ix].topic = topic.into();
-    }
-
     pub(super) fn discard_thought(&mut self, i: usize) {
         let Some(row) = std::mem::take(&mut self.thoughts[i]).row else { return };
         self.discard_row(row);
@@ -827,7 +821,10 @@ impl App {
                     self.error(format!("Could not interrupt @{name}: {e}"));
                 }
             }
-            AgentEvent::TaskFirstMessage { session_id, message_id } => self.task_context_delivered(i, &session_id, &message_id),
+            AgentEvent::TaskFirstMessage { session_id, message_id } => {
+                self.task_context_delivered(i, &session_id, &message_id);
+                self.tool_move_delivered(i, &session_id, &message_id);
+            }
             AgentEvent::TurnEnd { is_error, cost, window, error, retry } => self.member_turn_end(i, name, is_error, cost, window, (error, retry)),
             // silent in Claude Code's output otherwise: the person sees why
             // a member may have forgotten something
@@ -840,6 +837,7 @@ impl App {
             // collab's own compaction waits for a turn that can take it
             AgentEvent::CompactUnavailable => {
                 self.agents[i].skip_compaction();
+                self.end_tool_summary(i, false);
                 if !self.agents[i].compact_auto {
                     self.command_reply(format!("@{name}'s Antigravity session did not advertise /compact. Try again after its next turn."));
                 }
@@ -852,6 +850,7 @@ impl App {
                     (a.doing, a.doing_since) = if on { (Some(wake::RESENDING.into()), Some(Instant::now())) } else { (None, None) };
                 }
             }
+            AgentEvent::ClaudeCompactionTail(ids) => self.tool_summary_tail(i, ids),
             AgentEvent::Compacted { auto, before, after, summary } => self.member_compacted(i, name, auto, before, after, summary),
             AgentEvent::CompactedTools(tools) => self.info(format!("@{name}'s compaction added tools: {}", tools.join(", "))),
             AgentEvent::Jobs(now) => self.update_live_jobs(i, now.into_iter().map(|(id, label)| (id, label, None)), None),
@@ -925,8 +924,9 @@ impl App {
                 {
                     self.agents[i].tokens = used;
                 }
+                let moving = self.tool_move_session_pending(i);
                 let a = &mut self.agents[i];
-                if a.session.as_deref() != Some(&id) {
+                if !moving && a.session.as_deref() != Some(&id) {
                     let origin = a.origin.clone();
                     if let Err(e) = self.hub.write(|s| s.save_session_at(&name, &id, origin.as_deref(), cwd.as_deref().and_then(std::path::Path::to_str))) {
                         self.error(format!("could not save @{name}'s session: {e}"));

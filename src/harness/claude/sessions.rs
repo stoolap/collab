@@ -29,6 +29,9 @@ use serde_json::Value;
 use super::{FirstDelivery, FirstTurn};
 use crate::platform::files;
 
+mod compact_tail;
+pub(super) use compact_tail::preserved_messages;
+
 /// The most of a session's file that is read, at its start and at its end.
 const PART: u64 = 64 << 10;
 

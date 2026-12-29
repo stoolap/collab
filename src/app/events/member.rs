@@ -55,6 +55,12 @@ fn edits(tool: &str) -> bool {
 }
 
 impl App {
+    /// Keep a member's notice separate from its work in the Tern stream.
+    pub(in crate::app) fn member_notice(&mut self, i: usize, text: String, topic: &str) {
+        let ix = self.entry("collab", Some(i), Kind::Info, text, String::new());
+        self.entries[ix].topic = topic.into();
+    }
+
     fn show_tool(&mut self, i: usize, tool: &str, input: &Value) {
         let member = &mut self.agents[i];
         member.doing = Some(secrets::mask(&agents::summary(tool, input, &member.dir)));
@@ -572,7 +578,8 @@ impl App {
         }
         let was_context = self.agents[i].context_asked;
         // a compaction or /context that collab asked for is no work
-        let worked = !stopped && !steer_continues && !was_context && !self.agents[i].compacting;
+        let was_compacting = self.agents[i].compacting;
+        let worked = !stopped && !steer_continues && !was_context && !was_compacting;
         // a work boundary: its turn ended with no task of its own
         // under way, so a big context is compacted, as after a merge,
         // and each later call reads less; with one under way, only a
@@ -590,22 +597,35 @@ impl App {
         // or tool list, which only a compaction brings it; not an
         // Antigravity one: its /compact does not attest the prompt
         // it took, and each turn would compact again
-        let stale = self.agents[i].prompt_stale && self.agents[i].harness.features().prompt_attested;
+        let stale = self.agents[i].prompt_stale
+            && self.agents[i].harness.features().prompt_attested
+            && !(self.tool_move_exhausted(i) && self.agents[i].can_summarize_for_tools());
         let context = self.agents[i].context;
         let above = above_floor(context, self.agents[i].floor);
+        let tool_summary = worked && self.wants_tool_summary(i);
         // one it is about to leave for its task is not
         if !steer_continues
+            && !stopped
+            && !was_compacting
+            && !self.awaiting_tool_summary(i)
             && !is_error
             && !claimed
             && !self.waiting
             && !self.paused
-            && ((compacts(context, w, TURN_COMPACT_AT) && above) || stale)
-            && ((context >= TASK_COMPACT_AT && above) || !self.works_on(&name))
-            && let Err(e) = self.agents[i].compact_automatically()
+            && (tool_summary
+                || (((compacts(context, w, TURN_COMPACT_AT) && above) || stale) && ((context >= TASK_COMPACT_AT && above) || !self.works_on(&name))))
         {
-            self.error(format!("could not reach @{name}: {e}"));
+            match self.agents[i].compact_automatically() {
+                Ok(()) if tool_summary => self.expect_tool_summary(i),
+                Ok(()) => {}
+                Err(e) => self.error(format!("could not reach @{name}: {e}")),
+            }
         }
         let reported = self.agents[i].on_turn_end(cost, window);
+        if was_compacting {
+            self.end_tool_summary(i, !is_error && !stopped);
+        }
+        self.tool_move_turn_ended(i);
         self.tokens(i);
         if let Some((since, verb)) = receipt {
             self.turn_receipt(i, since, verb);
@@ -748,8 +768,9 @@ impl App {
         };
         let ix = self.entry(&name, Some(i), Kind::Info, text, String::new());
         self.entries[ix].topic = "compacted".into();
-        if let Some(summary) = summary {
-            self.set_compaction_summary(ix, &summary);
+        let moving = self.capture_tool_summary(i, summary.as_deref());
+        if let Some(summary) = summary.as_deref() {
+            self.set_compaction_summary(ix, summary);
         }
         // its context is the summary now, not what the last reply
         // said: a merge before its next reply sees no big context.
@@ -774,7 +795,8 @@ impl App {
         // only after one collab asked for, a turn of its own: one
         // in the middle of its work goes on in that turn, and the
         // note at its end would start another for nothing
-        if self.agents[i].compacting
+        if !moving
+            && self.agents[i].compacting
             && let Some(note) = self.compacted_note(&name)
             && matches!(self.agents[i].status, Status::Idle | Status::Working | Status::Asking)
         {
@@ -868,7 +890,7 @@ impl App {
         self.end_parts(&name, None, false);
         self.costed(&name);
         self.agents[i].on_exit();
-        if self.task_context_exited(i) {
+        if self.tool_move_exited(i, stopped) || self.task_context_exited(i) {
             return;
         }
         // told mid-turn and that turn never ended: no point to go back to

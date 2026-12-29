@@ -158,6 +158,11 @@ impl App {
                 return;
             }
         }
+        if self.queue_for_tool_move(i) {
+            self.agents[i].queue.push((about, text));
+            self.flush_member(i);
+            return;
+        }
         let a = &mut self.agents[i];
         if matches!(a.status, Status::NotStarted | Status::Exited) && a.session.is_none() {
             // a new conversation has read none of the group
