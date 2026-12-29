@@ -668,6 +668,7 @@ pub(crate) fn button(m: &Msg) -> Option<String> {
             | Msg::Undo(_)
             | Msg::InboxSearchEdit(..)
             | Msg::InboxSearchFocus
+            | Msg::WebTask(web_tasks::Action::SearchEdit(..) | web_tasks::Action::SearchFocus)
             | Msg::ProjectCheck(..)
             | Msg::EndpointField(..)
             | Msg::Submit(_)

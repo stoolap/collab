@@ -199,6 +199,7 @@ pub(crate) enum Ev {
     BranchRead(Option<BranchLog>),
     BranchPreview(String, Result<Vec<DiffFile>, String>),
     InboxSearch(u64, Result<Option<history::inbox::search::Answer>, String>),
+    TaskSearch(u64, tsp::web_tasks::search::Answer),
     TaskWaitChanged(i64, Result<Result<bool, String>, String>),
     /// The repository's pull requests and issues gh listed, for `#`.
     Refs(Vec<refs::GhRef>),

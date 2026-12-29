@@ -3,13 +3,15 @@
 .cb-tasks { display:flex; flex:1; flex-direction:column; min-block-size:0; min-inline-size:0; }
 .cb-tasks-head, .cb-task-filters { display:flex; align-items:center; flex-wrap:wrap; gap:var(--theme-space-6); padding:var(--theme-space-10) var(--theme-space-14); }
 .cb-tasks-head { position:relative; background:linear-gradient(var(--theme-line),var(--theme-line)) center bottom / calc(100% - 2 * var(--theme-space-14)) 1px no-repeat; }
+.cb-tasks-head > [data-role="collab.view.tasks.search"].cb-input[data-variant="field"] { flex:1 0 100%; min-inline-size:0; margin-inline:0; }
+.cb-task-row mark { color:var(--theme-accent-on-tint); background:var(--theme-decision-band-blue); }
 .cb-task-count { font-size:var(--theme-detail-size); color:var(--theme-muted); }
 .cb-task-crumb { display:flex; flex:1; align-items:center; gap:var(--theme-space-6); min-inline-size:max-content; }
 .cb-task-crumb > .ico { width:var(--theme-space-16); height:var(--theme-space-16); }
 .cb-task-crumb > span, .cb-tasks small { color:var(--theme-muted); }
 .cb-task-head-actions { display:flex; flex-wrap:wrap; gap:var(--theme-space-4); }
 .cb-tasks button, .cb-member-checklist button.cb-ck-item { font:inherit; color:inherit; cursor:pointer; }
-.cb-tasks-head button, .cb-task-menu button, .cb-task-form-actions button {
+.cb-tasks-head button:not(.cb-in-act), .cb-task-menu button, .cb-task-form-actions button {
   display:inline-flex; align-items:center; gap:var(--theme-space-4); padding:var(--theme-space-4) var(--theme-space-8);
   border:1px solid var(--theme-line); background:none; border-radius:var(--theme-radius-small);
 }

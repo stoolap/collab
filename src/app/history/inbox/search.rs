@@ -17,7 +17,7 @@ use crate::store::{InboxSearchPost, Recent};
 use std::ops::Range;
 
 const LIMIT: usize = 50;
-const DEBOUNCE: Duration = Duration::from_millis(120);
+pub(in crate::app) const DEBOUNCE: Duration = Duration::from_millis(120);
 const SHOW_PENDING: Duration = Duration::from_millis(300);
 
 #[derive(Default)]
@@ -34,10 +34,35 @@ pub(in crate::app) struct State {
     inserted: HashSet<u64>,
 }
 
-struct Job {
+pub(in crate::app) struct Job {
     stop: Arc<AtomicBool>,
     thread: thread::Thread,
     show_at: Instant,
+}
+
+impl Job {
+    pub(in crate::app) fn start(
+        name: &str,
+        hub: Arc<Hub>,
+        delay: Duration,
+        run: impl FnOnce(&Hub, &dyn Fn() -> bool) + Send + 'static,
+    ) -> std::io::Result<Self> {
+        use std::sync::atomic::Ordering::Relaxed;
+        let started = Instant::now();
+        let stop = Arc::new(AtomicBool::new(false));
+        let cancel = stop.clone();
+        let handle = crate::platform::log::spawn(thread::Builder::new().name(name.into()), move || {
+            let stopped = || stop.load(Relaxed) || hub.is_stopping();
+            let due = started + delay;
+            while !stopped() && Instant::now() < due {
+                thread::park_timeout(due.saturating_duration_since(Instant::now()));
+            }
+            if !stopped() {
+                run(&hub, &stopped);
+            }
+        })?;
+        Ok(Self { stop: cancel, thread: handle.thread().clone(), show_at: started + SHOW_PENDING })
+    }
 }
 
 impl Drop for Job {
@@ -115,7 +140,6 @@ impl App {
     }
 
     fn start_inbox_job(&mut self, delay: Duration, run: impl FnOnce(&Hub, &dyn Fn() -> bool) -> stoolap::Result<Option<Answer>> + Send + 'static) {
-        use std::sync::atomic::Ordering::Relaxed;
         let state = &mut self.surface.inbox_search;
         state.cancel();
         state.revision = state.revision.wrapping_add(1);
@@ -124,24 +148,13 @@ impl App {
             let result = run(&self.hub, &|| false).map_err(|error| error.to_string());
             return self.apply_inbox_search(id, result);
         };
-        let started = Instant::now();
-        let hub = self.hub.clone();
-        let stop = Arc::new(AtomicBool::new(false));
-        let cancel = stop.clone();
-        match crate::platform::log::spawn(thread::Builder::new().name("inbox search".into()), move || {
-            let stopped = || stop.load(Relaxed) || hub.is_stopping();
-            let due = started + delay;
-            while !stopped() && Instant::now() < due {
-                thread::park_timeout(due.saturating_duration_since(Instant::now()));
-            }
+        match Job::start("inbox search", self.hub.clone(), delay, move |hub, stopped| {
+            let result = run(hub, stopped).map_err(|error| error.to_string());
             if !stopped() {
-                let result = run(&hub, &stopped).map_err(|error| error.to_string());
-                if !stopped() {
-                    let _ = tx.send(Ev::InboxSearch(id, result));
-                }
+                let _ = tx.send(Ev::InboxSearch(id, result));
             }
         }) {
-            Ok(handle) => state.job = Some(Job { stop: cancel, thread: handle.thread().clone(), show_at: started + SHOW_PENDING }),
+            Ok(job) => state.job = Some(job),
             Err(error) => self.apply_inbox_search(id, Err(error.to_string())),
         }
     }
@@ -385,9 +398,9 @@ impl Hit {
     }
 }
 
-struct Query {
+pub(in crate::app) struct Query {
     folded: String,
-    number: Option<i64>,
+    pub(in crate::app) number: Option<i64>,
 }
 
 fn fold_char(c: char) -> std::char::ToLowercase {
@@ -409,7 +422,7 @@ fn fold(text: &str) -> String {
 }
 
 impl Query {
-    fn new(text: &str) -> Self {
+    pub(in crate::app) fn new(text: &str) -> Self {
         let digits = text.strip_prefix('#').unwrap_or(text);
         let number = digits.bytes().all(|b| b.is_ascii_digit()).then(|| digits.parse().ok()).flatten();
         Self { folded: fold(text), number }
@@ -457,7 +470,10 @@ impl Query {
     }
 
     fn body_match(&self, post: &InboxSearchPost<'_>) -> Option<(String, Range<usize>)> {
-        let body = tsp::unheaded(post.body);
+        self.visible_match(tsp::unheaded(post.body))
+    }
+
+    pub(in crate::app) fn visible_match(&self, body: &str) -> Option<(String, Range<usize>)> {
         // Search stored text, not the synthetic redaction marker. Never
         // publish a match or its count unless it is also visible after masking.
         self.range(body)?;
@@ -502,7 +518,7 @@ impl Query {
     }
 }
 
-fn excerpt(text: &str, range: Range<usize>) -> Snippet {
+pub(in crate::app) fn excerpt(text: &str, range: Range<usize>) -> Snippet {
     let left = text[..range.start].char_indices().rev().nth(28).map_or(0, |(i, c)| i + c.len_utf8());
     let right = text[range.end..].char_indices().nth(96).map_or(text.len(), |(i, _)| range.end + i);
     let mut out = String::new();

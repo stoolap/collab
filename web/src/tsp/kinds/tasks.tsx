@@ -75,10 +75,14 @@ function TaskForm({ form, detail, error, waiting, close, submit }: {
   </form>;
 }
 
-function Person({ value, role }: { value: unknown; role?: string }) {
+function Person({ value, role, match }: { value: unknown; role?: string; match?: Row }) {
   if (!object(value)) return <span>no owner</span>;
   return <span className="cb-task-person">{object(value.mark) && pixelMark(value.mark)}{role
-    ? <span>{text(value.name)}<span className="cb-task-role"> · {role}</span></span> : text(value.name)}</span>;
+    ? <span>{text(value.name)}<span className="cb-task-role"> · {role}</span></span> : match ? <Match value={match} /> : text(value.name)}</span>;
+}
+
+function Match({ value }: { value: Row }) {
+  return <>{text(value.before)}<mark>{text(value.marked)}</mark>{text(value.after)}</>;
 }
 
 function State({ row }: { row: Row }) {
@@ -91,16 +95,19 @@ function TaskRow({ row, now, indent, target, open }: { row: Row; now: number; in
   const id = number(row.id);
   if (id === undefined) return null;
   const progress = Array.isArray(row.progress) ? row.progress : [];
+  const match = object(row.match) ? row.match : undefined;
   return <button type="button" className="cb-task-row" data-task-row={id} data-indent={indent || undefined} data-task-target={target || undefined}
     {...localButton(() => open(id))}>
     <span className="cb-task-mark" data-state={row.needsYou ? "needs" : waiting(row) ? "wait" : text(row.state)} data-waiting={waiting(row) || undefined} aria-hidden="true" />
-    <span className="cb-task-row-main"><span className="cb-task-title"><span>#{id}</span> {text(row.title)}</span>
+    <span className="cb-task-row-main"><span className="cb-task-title"><span>{match?.field === "id" ? <Match value={match} /> : `#${id}`}</span> {match?.field === "title" ? <Match value={match} /> : text(row.title)}</span>
       <span className="cb-task-line"><State row={row} />{progress.length === 2 && <span className="cb-task-progress">
         <span aria-hidden="true" style={{ "--cb-task-progress": `${100 * Number(progress[0]) / Number(progress[1])}%` } as CSSProperties} />{progress.join(" of ")} parts</span>}
-        <Person value={row.owner} />{object(row.reviewer) && row.state === "review" && <>→ <Person value={row.reviewer} /></>}
+        <Person value={row.owner} match={match?.field === "owner" ? match : undefined} />{object(row.reviewer) && row.state === "review" && <>→ <Person value={row.reviewer} /></>}
+        {match && number(row.parent) !== undefined && <span>Part of #{number(row.parent)}</span>}
         {age(row.since, now) && <span>{age(row.since, now)}</span>}{text(row.effort) && <span>effort {text(row.effort)}</span>}</span>
       {!!row.heldReply && <span className="cb-task-note">{releaseBy(row)}</span>}
       {!!text(row.note) && <span className="cb-task-note">{text(row.note)}</span>}
+      {match && !["id", "title", "owner"].includes(String(match.field)) && <span className="cb-task-note">{text(match.field)}: <Match value={match} /></span>}
     </span>
   </button>;
 }
@@ -120,6 +127,7 @@ function TasksPanel({ node, attrs, emit, canAct, children }: NodeView) {
   const restore = useRef({ y: 0, id: undefined as number | undefined });
   const previous = useRef<number | undefined>(undefined);
   const selected = number(p.selected);
+  const searchState = text(p.searchState);
   const detail = object(p.detail) ? p.detail : undefined;
   const form = draft?.id === selected ? draft : undefined;
   const result = form?.request && object(p.changeResult) && p.changeResult.id === form.id && p.changeResult.request === form.request ? p.changeResult : undefined;
@@ -155,6 +163,12 @@ function TasksPanel({ node, attrs, emit, canAct, children }: NodeView) {
     setNotice(undefined);
   }, [selected]);
   useLayoutEffect(() => {
+    if (searchState === "pending" && scroll.current) scroll.current.scrollTop = 0;
+  }, [searchState]);
+  useLayoutEffect(() => {
+    if (p.searchFirst) scroll.current?.querySelector<HTMLButtonElement>("[data-task-row]")?.focus();
+  }, [p.searchFirst]);
+  useLayoutEffect(() => {
     if (!form || result?.ok !== true) return;
     finish(form.mode);
     setNotice(text(result.text));
@@ -166,12 +180,18 @@ function TasksPanel({ node, attrs, emit, canAct, children }: NodeView) {
       return;
     }
     const target = e.target instanceof HTMLElement ? e.target.closest<HTMLButtonElement>("[data-task-row]") : null;
+    if (searchState && target && e.key === "Enter" && !e.nativeEvent.isComposing) {
+      e.preventDefault(); e.stopPropagation();
+      open(Number(target.dataset.taskRow));
+      return;
+    }
     if (!target || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
     const buttons = [...(scroll.current?.querySelectorAll<HTMLButtonElement>("[data-task-row]") ?? [])];
     const index = buttons.indexOf(target);
     if (index < 0) return;
     e.preventDefault(); e.stopPropagation();
-    buttons[index + (e.key === "ArrowDown" ? 1 : -1)]?.focus();
+    if (index === 0 && e.key === "ArrowUp" && searchState) go("search-focus");
+    else buttons[index + (e.key === "ArrowDown" ? 1 : -1)]?.focus();
   };
   const all = rows(p.rows);
   const active = all.filter(row => !finalState(row));
@@ -188,13 +208,15 @@ function TasksPanel({ node, attrs, emit, canAct, children }: NodeView) {
   const actions = Array.isArray(detail?.actions) ? detail.actions : [];
   const has = (action: string) => actions.includes(action);
   const renderRow = (item: Row, indent = false) => <TaskRow key={number(item.id)} row={item} open={open} now={now} indent={indent} target={item.id === restore.current.id} />;
+  const searchIndex = node.children.findIndex(id => id.endsWith(".task-search"));
   const planChildren = children.filter((_child, i) => node.children[i]?.includes(".plan-") === true);
-  const settings = children.filter((_child, i) => node.children[i]?.includes(".plan-") !== true);
+  const settings = children.filter((_child, i) => i !== searchIndex && node.children[i]?.includes(".plan-") !== true);
+  const matches = rows(p.searchRows);
   return <section {...attrs} className="cb-tasks" onKeyDown={move}>
     <WindowHead className="cb-tasks-head">
       {selected === undefined ? <><span className="cb-task-crumb"><Icon name="list-checks" /><strong>Tasks</strong></span>
         <button type="button" {...localButton(() => go("new"))}><Icon name="plus" />New task</button>
-        <span className="cb-task-count">{active.length} open {active.length === 1 ? "task" : "tasks"}</span></> : <>
+        {!searchState && <span className="cb-task-count">{active.length} open {active.length === 1 ? "task" : "tasks"}</span>}</> : <>
         <span className="cb-task-crumb"><button ref={back} type="button" aria-label="Back to Tasks" {...localButton(() => go("back"))}><Icon name="chevron-left" />Tasks</button>
           {number(row.parent) !== undefined && <><span>/</span><button type="button" {...localButton(() => open(Number(row.parent)))}>#{number(row.parent)}</button></>}
           <span>/</span><strong>#{selected}</strong></span>
@@ -208,14 +230,18 @@ function TasksPanel({ node, attrs, emit, canAct, children }: NodeView) {
             {has("drop") && <button type="button" {...localButton(() => start("drop"))}>Drop</button>}
             {has("reopen") && <button type="button" {...localButton(() => start("reopen"))}>Reopen</button>}</span>}</span>
       </>}
-      <WindowClose ref={close} escape={!form} {...localButton(() => go("close"))} />
+      <WindowClose ref={close} escape={!form && !searchState} {...localButton(() => go("close"))} />
+      {searchIndex >= 0 && children[searchIndex]}
     </WindowHead>
-    {selected === undefined && active.length > 0 && <nav className="cb-task-filters" aria-label="Filter tasks">{filters.map(([label, match], i) => {
+    {selected === undefined && !searchState && active.length > 0 && <nav className="cb-task-filters" aria-label="Filter tasks">{filters.map(([label, match], i) => {
       const n = active.filter(match).length;
       return n > 0 && <button key={label} type="button" aria-pressed={chosen === i} {...localButton(() => setFilter(i))}>{label} {n}</button>;
     })}</nav>}
     <div className="cb-task-main"><div ref={scroll} className="cb-tasks-scroll">
-      {selected === undefined ? <>
+      {selected === undefined ? searchState ? <>
+        {matches.length ? matches.map(item => renderRow(item)) : <p role="status">{searchState === "pending" ? "Searching…" :
+          searchState === "failed" ? "Could not search tasks" : searchState === "stopped" ? "Search stopped" : "No tasks match"}</p>}
+      </> : <>
         {!active.length && !polls.length && <p>No open tasks</p>}
         {(needy.length > 0 || planChildren.length > 0) && <section><h3>Needs you</h3>{needy.map(item => renderRow(item))}{planChildren}</section>}
         {ordered.length > 0 && <section><h3>In progress</h3>{ordered.map(item => renderRow(item, item.parent != null))}</section>}
@@ -317,5 +343,5 @@ function TaskDetail({ detail, row, now, go, renderRow }: { detail: Row; row: Row
 }
 
 export const tasksRoles = {
-  "collab.view.tasks": { props: ["rows", "finished", "finishedToday", "polls", "selected", "detail", "changeResult"], View: TasksPanel },
+  "collab.view.tasks": { props: ["rows", "finished", "finishedToday", "polls", "selected", "detail", "changeResult", "searchState", "searchRows", "searchFirst"], View: TasksPanel },
 } satisfies Roles;

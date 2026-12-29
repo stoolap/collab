@@ -284,10 +284,10 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
   const underSheet = (node: Node) => inDock(store, node) && (!!root.querySelector(".cb-dock.cb-covered") ||
     root.dataset.sheet !== "beside" && !!root.querySelector(".cb-layer > .cb-overlay.at-side:is(.side-left, .side-right):not(.cb-hidden, .cb-sheet-exit)"));
   const local = (node?: Node): node is Node => native(store, node) && !underSheet(node);
-  const inboxField = (node: Node) => node.props.role === "collab.view.inbox.search";
+  const searchField = (node: Node) => node.props.role === "collab.view.inbox.search" || node.props.role === "collab.view.tasks.search";
 
   // These fields take typed text and caret keys as edits, which are measured on the text they change.
-  const addressed = (node?: Node): node is Node => local(node) && (besideSheet(node) || inboxField(node));
+  const addressed = (node?: Node): node is Node => local(node) && (besideSheet(node) || searchField(node));
   // The text of such a field is not known until the program answers: the next edit waits for it, and all after it.
   const later = (run: () => void, needed = addressed(focused())) => {
     const node = focused();
@@ -340,7 +340,7 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
     };
     // An empty field has nothing to select: its keys stay the program's. So do they while only the program knows the text.
     if (!text || !sel && store.local(node.id).waits) return false;
-    if (inboxField(node) && plain && !e.shiftKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) return false;
+    if (searchField(node) && plain && !e.shiftKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) return false;
     if (primary && !e.shiftKey && !e.altKey && e.code === "KeyA") return select(store, node, 0, text.length), true;
     if (e.shiftKey) {
       const lineEdge = program.mac ? e.metaKey && !e.altKey && !e.ctrlKey : plain;

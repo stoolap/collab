@@ -765,6 +765,7 @@ impl App {
             self.hub.stop_pr_poll();
             self.stop_branch_read();
             self.surface.inbox_search.stop();
+            self.stop_task_search();
         }
         if named.iter().any(|n| n == "all" || Some(n.as_str()) == self.branch_pick.strip_prefix("m:")) {
             self.stop_branch_preview(true);

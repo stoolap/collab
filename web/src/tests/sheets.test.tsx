@@ -46,6 +46,52 @@ test("a declaration list written for Tern keeps its order and strings, with the 
     .toBe('--cb-pad: 2px; padding-left: var(--cb-pad); padding: 0; color: var(--a, var( --cb-c-accent)); content: "var(--sf-x)"; --my-sf-x: 1px;');
 });
 
+test("task search marks a result and restores the query, scroll and focus after Back", async () => {
+  const view = mount();
+  const user = userEvent.setup();
+  const tasks = "layer.board.tasks";
+  const input = `${tasks}.task-search`;
+  const field = { id: input, k: "input", p: { role: "collab.view.tasks.search", placeholder: "Search tasks", variant: "field",
+    text: "map", clear: true, actions: { clear: "clear" } } };
+  const match = { id: 42, title: "Fold the map", parent: 40, state: "done",
+    match: { field: "title", before: "Fold the ", marked: "map", after: "" } };
+  const list = { selected: null, searchState: "ready", searchRows: [match] };
+  const acts = { detail: "detail", back: "back", "search-focus": "search-focus" };
+  let seq = 0;
+  const frame = (...ops: unknown[]) => act(() => view.tsp.accept(out("f", { sf: "s", s: ++seq, ops })));
+  act(() => view.tsp.accept(out("o", { id: "s" })));
+  frame(add("layer", "s", "col", {}, [{ id: "layer.board", k: "overlay", p: { side: "right" }, c: [{ id: tasks, k: "col",
+    p: { role: "collab.view.tasks", actions: acts, ...list }, c: [field] }] }]));
+  const row = () => view.$('[data-task-row="42"]');
+  const scroll = () => view.$(".cb-tasks-scroll");
+  expect(row().querySelector("mark")?.textContent).toBe("map");
+  expect(row().textContent).toContain("Part of #40");
+  expect(view.node(input).textContent).toContain("map");
+  await user.click(view.node(input).querySelector<HTMLButtonElement>('[data-act="clear"]')!);
+  expect(view.sent.at(-1)).toMatchObject({ id: input, act: "clear" });
+  scroll().scrollTop = 187;
+  act(() => row().focus());
+  await user.keyboard("{Enter}");
+  expect(view.sent.at(-1)).toMatchObject({ id: tasks, act: "detail", value: 42 });
+  frame(["del", input], ["set", tasks, { selected: 42, searchState: null, searchRows: null, detail: { row: match } }]);
+  expect(scroll().scrollTop).toBe(0);
+  await user.click(view.$('[aria-label="Back to Tasks"]'));
+  expect(view.sent.at(-1)).toMatchObject({ id: tasks, act: "back" });
+  frame(["set", tasks, { ...list, detail: null }], add(input, tasks, field.k, field.p));
+  expect(scroll().scrollTop).toBe(187);
+  expect(view.shadow().activeElement).toBe(row());
+  expect(view.node(input).textContent).toContain("map");
+  await user.keyboard("{ArrowUp}");
+  expect(view.sent.at(-1)).toMatchObject({ id: tasks, act: "search-focus" });
+  frame(["set", tasks, { searchState: "ready", searchRows: [] }]);
+  expect(scroll().textContent).toContain("No tasks match");
+  frame(["set", tasks, { searchState: "failed" }]);
+  expect(scroll().textContent).toContain("Could not search tasks");
+  frame(["set", tasks, { searchState: "stopped" }]);
+  expect(scroll().textContent).toContain("Search stopped");
+  view.done();
+});
+
 test.each(["overlay", "picker", "side"])("%s sends the events Tern recorded for the same gestures", async kind => {
   const view = mount();
   view.play(kind);

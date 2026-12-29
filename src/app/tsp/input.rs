@@ -1012,6 +1012,7 @@ impl App {
         self.settle_review_navigation();
         self.refresh_review_draft();
         self.clear_inbox_search_on_close();
+        self.cancel_closed_task_search();
         if self.tern && fx.caret.is_none() && (focus_editor || had_reply != self.reply_index().is_some()) {
             fx.caret = Some(self.editor_focus());
         }
@@ -1206,6 +1207,7 @@ impl App {
                 self.left_post();
             }
             self.clear_inbox_search_on_close();
+            self.cancel_closed_task_search();
             // an armed recap wakes the loop when the group has been settled
             // long enough; one due now is written before this frame
             let now = Instant::now();
@@ -1669,6 +1671,7 @@ impl App {
             }
             Input::Clipboard(_) => {}
         }
+        self.cancel_closed_task_search();
         effect
     }
 
@@ -1781,7 +1784,7 @@ impl App {
 
     pub(super) fn tern_key_at(&mut self, k: KeyEvent, now: Instant) -> Effect {
         use tern_sdk::wire::ScrollBy;
-        if let Some(effect) = self.inbox_search_key(k) {
+        if let Some(effect) = self.inbox_search_key(k).or_else(|| self.task_search_key(k)) {
             return effect;
         }
         if matches!(self.panel, Some((Panel::Branch, _)))

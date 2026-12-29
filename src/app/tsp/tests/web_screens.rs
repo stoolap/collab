@@ -670,6 +670,59 @@ fn inbox_search_recordings(dir: &Path) -> Vec<(&'static str, String, &'static st
     frames
 }
 
+fn web_tasks_search_recordings(dir: &Path) -> Vec<(&'static str, String, &'static str)> {
+    use super::super::web_tasks::Action;
+    let mut app = App::offline(&["kite", "moss"]);
+    app.opts.name = Some("Paper Kite".into());
+    app.opts.human = "kite".into();
+    app.tern = true;
+    app.surface.browser = true;
+    app.hub.write(|s| {
+        s.add_task(40, "Fold the map", "kite", None, Some("Show the legend.")).unwrap();
+        s.claim(40, "moss", &mut String::new()).unwrap();
+        s.done(40, "moss", Some("The folded map shows the route."), None, &mut String::new()).unwrap();
+        s.add_task(42, "Check the paper map", "kite", None, Some("Read the scale on the printed copy.")).unwrap();
+        s.add_task(43, "Verify the north arrow", "kite", Some(42), Some("Match the map legend.")).unwrap();
+        s.add_task(44, "Draft a compass diagram", "kite", None, None).unwrap();
+        s.drop_task(44, "kite", "Replaced by the map.", &mut String::new()).unwrap();
+    });
+    app.on_msg(Msg::WebTask(Action::List));
+    let mut frames = Vec::new();
+    let mut capture = |app: &App, name, marker: &'static str| {
+        let view = app.view_for_web(None, Instant::now(), &[]);
+        web_registry::check(&view, Some(true));
+        let log = record_view(&dir.join(format!("{name}.jsonl")), SurfaceOptions::inline(), view);
+        assert!(log.contains(marker));
+        frames.push((name, log, marker));
+    };
+    capture(&app, "browser-task-search-empty", "Search tasks");
+    app.on_msg(Msg::WebTask(Action::SearchEdit(0, 0, "map".into(), 3)));
+    app.tern_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    capture(&app, "browser-task-search-word", "searchFirst");
+    app.on_msg(Msg::WebTask(Action::SearchEdit(0, 3, "#42".into(), 3)));
+    capture(&app, "browser-task-search-number", "searchRows");
+    app.on_msg(Msg::WebTask(Action::SearchEdit(0, 3, "no such task".into(), 12)));
+    capture(&app, "browser-task-search-none", "no such task");
+    app.on_msg(Msg::WebTask(Action::SearchEdit(0, 12, "#42".into(), 3)));
+    app.tern_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    capture(&app, "browser-task-search-detail", "Read the scale on the printed copy.");
+    frames
+}
+
+#[test]
+fn web_tasks_search_recording() {
+    let dir = tempfile::tempdir().unwrap();
+    let frames = web_tasks_search_recordings(dir.path());
+    if let Some(export) = std::env::var_os("COLLAB_WEB_TASK_SEARCH_SHOTS") {
+        let export = Path::new(&export).canonicalize().unwrap();
+        let tmp = std::env::temp_dir().canonicalize().unwrap();
+        assert!(export.starts_with(&tmp) && export != tmp);
+        for (name, log, _) in frames {
+            std::fs::write(export.join(format!("{name}.jsonl")), log).unwrap();
+        }
+    }
+}
+
 #[test]
 #[ignore = "export the Tern job detail recording for comparison"]
 fn tern_background_peek_fixture() {
@@ -1649,6 +1702,9 @@ fn sdk_web_screen_corpus() {
             std::fs::write(dir.join(format!("{name}.jsonl")), log).unwrap();
         }
     };
+    for (name, log, marker) in web_tasks_search_recordings(temp.path()) {
+        save(name, log, marker);
+    }
     save("paper-kite", record_day(&temp.path().join("day")), "fixture-check demo/fixtures/queue.json");
     let mut shell = App::offline(&[]);
     shell.surface.browser = true;

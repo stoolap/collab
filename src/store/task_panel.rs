@@ -150,6 +150,31 @@ impl PanelTask {
 }
 
 impl Session {
+    /// Give the search worker a short, newest-first page of task text.
+    /// Return the oldest id read so the worker can release the session lock.
+    pub(crate) fn task_search_page(&self, through: i64, mut each: impl FnMut(i64, [&str; 6]) -> bool) -> Result<Option<i64>> {
+        let mut rows =
+            self.db.query("SELECT id, title, owner, author, accept, note, handoff FROM tasks WHERE id <= $1 ORDER BY id DESC LIMIT 128", (through,))?;
+        let mut oldest = None;
+        while rows.advance() {
+            let row = rows.current_row();
+            let id = int(row, 0);
+            oldest = Some(id);
+            if !each(id, std::array::from_fn(|i| text(row, i + 1))) {
+                break;
+            }
+        }
+        rows.error().map_or(Ok(oldest), Err)
+    }
+
+    pub(crate) fn panel_task_by_id(&self, id: i64) -> Result<Option<PanelTask>> {
+        let mut rows = self.db.query(&format!("{SUMMARY} WHERE t.id = $1"), (id,))?;
+        if !rows.advance() {
+            return rows.error().map_or(Ok(None), Err);
+        }
+        self.panel_task_summary(PanelTask::of(rows.current_row())).map(Some)
+    }
+
     /// Open tasks and their parts, then a bounded list of closed root tasks.
     /// This reads only the latest timestamp of each milestone type per task.
     pub fn panel_tasks(&self, finished_limit: usize) -> Result<PanelTasks> {
@@ -271,11 +296,7 @@ impl Session {
     /// Indexed reads for one selected task. No other task's history or metrics
     /// are loaded. Parts use the same records as the task review.
     pub(crate) fn panel_task_detail(&self, id: i64, words: receipts::Words) -> Result<Option<PanelTaskDetail>> {
-        let mut rows = self.db.query(&format!("{SUMMARY} WHERE t.id = $1"), (id,))?;
-        if !rows.advance() {
-            return rows.error().map_or(Ok(None), Err);
-        }
-        let task = self.panel_task_summary(PanelTask::of(rows.current_row()))?;
+        let Some(task) = self.panel_task_by_id(id)? else { return Ok(None) };
         // The task tool records `from` in the title, not in a column.
         let source = match task.title.rsplit_once("(from #").and_then(|(_, suffix)| suffix.strip_suffix(')')).and_then(|id| id.parse::<i64>().ok()) {
             Some(source) if self.db.query_one::<bool, _>("SELECT EXISTS (SELECT 1 FROM messages WHERE id = $1)", (source,))? => Some(source),

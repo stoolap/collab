@@ -24,6 +24,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 
+pub(in crate::app) mod search;
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Action {
     List,
@@ -37,6 +39,9 @@ pub(crate) enum Action {
     Copy(i64),
     Tape(i64),
     Change(Change),
+    SearchFocus,
+    SearchEdit(usize, usize, String, usize),
+    SearchClear,
     Ignore,
 }
 
@@ -68,6 +73,7 @@ pub(in crate::app) struct Cache {
     detail: Option<(PanelTaskDetail, Value)>,
     detail_board: String,
     changes: VecDeque<(i64, String, Value)>,
+    search: search::Search,
 }
 
 struct List {
@@ -246,6 +252,7 @@ impl App {
             .on_action_with("export", |a| Msg::WebTask(Action::Export(action_id(a))))
             .on_action_with("copy", |a| Msg::WebTask(Action::Copy(action_id(a))))
             .on_action_with("tape", |a| Msg::WebTask(Action::Tape(action_id(a))))
+            .on_action("search-focus", Msg::WebTask(Action::SearchFocus))
             .on_action_with("change", |a| Msg::WebTask(a.value.as_ref().and_then(|v| Change::deserialize(v).ok()).map_or(Action::Ignore, Action::Change)));
         if let Some(id) = screen.task_detail {
             let pr_mode = self.hub.pr_main_flow;
@@ -280,7 +287,13 @@ impl App {
                     body = body.child(self.task_plan_button(i));
                 }
             }
+        } else if let Some(state) = cache.search.props() {
+            body = body.child(cache.search.field()).prop("searchState", state).prop("searchRows", &cache.search.rows);
+            if cache.search.first {
+                body = body.prop("searchFirst", true);
+            }
         } else {
+            body = body.child(cache.search.field());
             if cache.list.as_ref().is_none_or(|list| list.board != board)
                 && let Some((Ok(list), waits)) = self.hub.try_read_board(|s, waits| (s.panel_tasks(FINISHED), waits.clone()))
             {
@@ -470,6 +483,30 @@ impl App {
         let selected = self.surface.task_detail;
         let open = matches!(self.panel, Some((Panel::Tasks, _)));
         match action {
+            Action::SearchFocus if open && selected.is_none() => {
+                let search = &mut self.surface.web_tasks.get_mut().search;
+                search.keys = true;
+                search.first = false;
+                fx.caret = Some(search::FIELD);
+            }
+            Action::SearchEdit(from, to, text, cursor) if open && selected.is_none() => {
+                let search = &mut self.surface.web_tasks.get_mut().search;
+                search.keys = true;
+                search.first = false;
+                let old = search.edit.text().to_owned();
+                search.edit.edit(from, to, &text.replace(['\n', '\r', '\t'], " "), cursor);
+                if old != search.edit.text() {
+                    self.start_task_search();
+                }
+            }
+            Action::SearchClear if open && selected.is_none() => {
+                let search = &mut self.surface.web_tasks.get_mut().search;
+                search.keys = true;
+                search.first = false;
+                search.edit.clear();
+                self.start_task_search();
+                fx.caret = Some(search::FIELD);
+            }
             Action::List => {
                 self.tape = false;
                 self.surface.task_detail = None;
@@ -477,6 +514,9 @@ impl App {
                 self.panel = Some((Panel::Tasks, 0));
             }
             Action::Detail(id) if id > 0 && self.hub.try_read(|s| s.task(id).is_ok_and(|r| r.is_some())) == Some(true) => {
+                let search = &mut self.surface.web_tasks.get_mut().search;
+                search.keys = false;
+                search.first = false;
                 self.tape = false;
                 self.surface.task_detail = Some(id);
                 self.surface.task_assign = false;

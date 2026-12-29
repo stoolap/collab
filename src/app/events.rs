@@ -188,6 +188,7 @@ impl App {
             Ev::BranchRead(log) => self.branch_read_ready(log),
             Ev::BranchPreview(id, got) => self.branch_preview_ready(id, got),
             Ev::InboxSearch(id, got) => self.inbox_search_ready(id, got),
+            Ev::TaskSearch(id, got) => self.task_search_ready(id, got),
             Ev::TaskWaitChanged(id, result) => self.task_wait_changed(id, result),
             Ev::Sessions(stop, rows) => self.sessions_read(&stop, rows),
             Ev::Refs(read) => {
