@@ -22,14 +22,14 @@ use std::time::Instant;
 use serde::{Deserialize, Serialize};
 
 use crate::platform::ipc::{self, Stream};
-use crate::platform::{paths::Paths, proc};
+use crate::platform::{paths::Paths, proc, run};
 use crate::runtime::hub::Hub;
 
 pub const HELLO: &str = "collab-run ";
 /// The folder in the group's data.
 pub const DIR: &str = "collab-run-bin";
 pub const TOOLS: [&str; 3] = ["cargo", "gh", "go"];
-/// The folder in the group's data that has only `collab`, a link to the
+/// On Unix, the folder in the group's data that has only `collab`, a link to the
 /// group's program: a member's shell must not find an older one. It is apart
 /// from `DIR`, which a member whose runs are not watched does not get.
 const OWN_DIR: &str = "collab-bin";
@@ -388,6 +388,7 @@ fn parse<'a, T: Deserialize<'a>>(line: &'a [u8]) -> Option<T> {
 
 /// Makes the folders for the group at `paths`. The one of the watched tools
 /// has only those that this machine has, so `command -v` finds no other.
+/// Windows needs none: `path` takes the folder of the group's program.
 #[cfg_attr(windows, expect(unused_variables, reason = "the folders have links, on Unix only"))]
 pub(crate) fn install(paths: &Paths, collab: &Path) -> io::Result<()> {
     #[cfg(unix)]
@@ -416,7 +417,7 @@ pub(crate) fn install(paths: &Paths, collab: &Path) -> io::Result<()> {
 
 /// `name` in a member's own environment `vars`, else in collab's.
 fn var(vars: &[(String, String)], name: &str) -> Option<String> {
-    match vars.iter().rfind(|(key, _)| key == name) {
+    match vars.iter().rfind(|(key, _)| run::env_key(key, name)) {
         Some((_, value)) => Some(value.clone()),
         None => std::env::var(name).ok(),
     }
@@ -436,33 +437,33 @@ pub(crate) fn watched(data: &Path, vars: &[(String, String)]) -> Option<String> 
 /// the watched tools when `watched`. None when no folder is there.
 fn path(data: &Path, vars: &[(String, String)], watched: bool) -> Option<String> {
     let tools = watched.then(|| data.join(DIR));
-    let own = Some(data.join(OWN_DIR)).filter(|dir| dir.join(OWN).is_symlink());
-    let dirs: Vec<PathBuf> = tools.into_iter().chain(own).collect();
+    let own = if cfg!(windows) { run::get().windows_path_dir() } else { Some(data.join(OWN_DIR)).filter(|dir| dir.join(OWN).is_symlink()) };
+    let mut dirs: Vec<PathBuf> = tools.into_iter().chain(own).collect();
     if dirs.is_empty() {
         return None;
     }
-    let mut path = String::new();
-    for dir in dirs {
-        path.push_str(dir.to_str()?);
-        path.push(':');
-    }
+    // an empty last one, for the separator before the member's PATH
+    dirs.push(PathBuf::new());
+    let path = std::env::join_paths(dirs).ok()?.into_string().ok()?;
     Some(path + &var(vars, "PATH")?)
 }
 
 /// What a member's shell has beside its own environment `vars`, to stand
-/// after it. The names are always set: a collab that a member starts for a
-/// trial must not pass on the socket and the mark of the group around it.
-/// An empty value is as none.
+/// after it. Where runs are watched, their names are always set: a collab
+/// that a member starts for a trial must not pass on the socket and the mark
+/// of the group around it. An empty value is as none.
 pub(crate) fn vars(data: &Path, vars: &[(String, String)]) -> Vec<(String, String)> {
-    if !WATCHED {
-        return Vec::new();
-    }
     let socket = watched(data, vars);
     let path = path(data, vars, socket.is_some());
-    let mut set = vec![(SOCKET.to_owned(), socket.unwrap_or_default()), (INSIDE.to_owned(), String::new())];
+    let mut set = Vec::with_capacity(3);
+    if WATCHED {
+        set.extend([(SOCKET.to_owned(), socket.unwrap_or_default()), (INSIDE.to_owned(), String::new())]);
+    }
     set.extend(path.map(|path| ("PATH".to_owned(), path)));
     set
 }
 
 #[cfg(all(test, unix))]
 mod tests;
+#[cfg(all(test, windows))]
+mod windows_tests;

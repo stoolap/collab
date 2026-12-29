@@ -123,8 +123,8 @@ OpenAI member, at its next compaction.
 
 `collab-bin/` is also in that PATH, with or without `COLLAB_RUN_WATCH=0`.
 Its `collab` is the program of the running group, so a member does not run
-an older `collab` of your PATH. Your own PATH does not change. On Windows,
-a member runs the `collab` of your PATH.
+an older `collab` of your PATH. On Windows, the folder of the running
+`collab.exe` is first in that PATH instead. Your own PATH does not change.
 
 ## Use another API address for one Claude Code member
 

@@ -139,6 +139,14 @@ impl Run {
     pub fn cli(&self) -> std::io::Result<&Path> {
         self.cli.as_deref().ok_or_else(|| std::io::Error::other("collab cannot find its own program file, so it cannot start a member"))
     }
+
+    /// The folder of `cli` for a PATH on Windows; none when a shell does not
+    /// find the program there as `collab`. Collab Desktop starts it by a
+    /// verbatim path, which Git's bash cannot search.
+    pub(crate) fn windows_path_dir(&self) -> Option<PathBuf> {
+        let cli = super::paths::plain(self.cli.clone()?);
+        cli.file_name()?.eq_ignore_ascii_case("collab.exe").then(|| cli.parent().map(Path::to_owned))?
+    }
 }
 
 /// The stated run, else `unstated`, so no test reads the person's
