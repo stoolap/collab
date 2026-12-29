@@ -52,6 +52,7 @@ pub(crate) mod receipts;
 pub(crate) mod refusals;
 mod report;
 mod schema;
+pub mod task_context;
 mod task_effort;
 mod task_panel;
 mod tasks;
@@ -1335,6 +1336,8 @@ impl Session {
             "UPDATE sessions SET name = $2 WHERE name = $1",
             "UPDATE mcp_offers SET name = $2 WHERE name = $1",
             "UPDATE tasks SET owner = $2 WHERE owner = $1",
+            "UPDATE task_context_starts SET member = $2 WHERE member = $1",
+            "UPDATE tasks SET task_context_member = $2 WHERE task_context_member = $1",
             "UPDATE tasks SET author = $2 WHERE author = $1",
             "UPDATE tasks SET reviewer = $2 WHERE reviewer = $1",
             "UPDATE turns SET name = $2 WHERE name = $1",

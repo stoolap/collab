@@ -1497,7 +1497,7 @@ impl Session {
 
     /// Puts the title of task `id` in `title`; when `ok` is false, also says
     /// why the change was refused.
-    fn describe(&self, id: i64, title: &mut String, ok: bool) -> Result<Option<Refusal>> {
+    pub(super) fn describe(&self, id: i64, title: &mut String, ok: bool) -> Result<Option<Refusal>> {
         let mut rows = self.task_get.query((id,))?;
         if !rows.advance() {
             return Ok(Some(Refusal::NoSuchTask));

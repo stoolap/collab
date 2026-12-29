@@ -125,6 +125,11 @@ pub(super) const SCHEMA: &[&str] = &[
      kind TEXT NOT NULL, what TEXT NOT NULL, result TEXT NOT NULL, reason TEXT, ms INTEGER, runner TEXT NOT NULL, place TEXT, criterion TEXT, \
      at TIMESTAMP DEFAULT NOW())",
     "CREATE INDEX IF NOT EXISTS receipts_task ON receipts (task)",
+    // The first task start for an opted-in member. A pending first message
+    // keeps its own identities and text until its delivery is settled.
+    "CREATE TABLE IF NOT EXISTS task_context_starts (id INTEGER PRIMARY KEY AUTO_INCREMENT, task INTEGER NOT NULL, member TEXT NOT NULL, \
+     mode TEXT NOT NULL, session TEXT, message TEXT, record TEXT, head TEXT, offer BOOLEAN NOT NULL, at TIMESTAMP NOT NULL DEFAULT NOW())",
+    "CREATE UNIQUE INDEX IF NOT EXISTS task_context_start ON task_context_starts (member, task)",
 ];
 
 /// The columns added after their table's first version.
@@ -209,6 +214,8 @@ const LATER: &[&str] = &[
     "ALTER TABLE turns ADD COLUMN subagent_input INTEGER",
     "ALTER TABLE turns ADD COLUMN subagent_cached INTEGER",
     "ALTER TABLE turns ADD COLUMN subagent_output INTEGER",
+    "ALTER TABLE tasks ADD COLUMN task_context_mode TEXT",
+    "ALTER TABLE tasks ADD COLUMN task_context_member TEXT",
 ];
 
 /// Makes a new project's database, `db` in `data`. A synced log write for
