@@ -393,6 +393,7 @@ fn single_task(text: &str) -> Option<i64> {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     const TRIAGE: &str = "A new report must include the source and the date of the event.\nKeep reports made before this change readable.\nShow a missing source without hiding the report.\nTest a missing source and a report from before the change.";
 
     fn app() -> App {

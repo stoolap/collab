@@ -2263,9 +2263,14 @@ mod tests {
             }
             text
         };
-        let args: Vec<_> = cmd.get_args().map(|v| normalize(v.to_string_lossy().into_owned())).collect();
+        // The set depends on the system and its browser; the capture has this one.
+        let (name, flag) = newest_set().unwrap();
+        let captured = TOOL_SETS.into_iter().find(|(_, flag)| *flag == "--site-outside").unwrap();
+        let (flag, captured_flag) = (json!(flag).to_string(), json!(captured.1).to_string());
+        let args: Vec<_> = cmd.get_args().map(|v| normalize(v.to_string_lossy().into_owned()).replace(&flag, &captured_flag)).collect();
         let argv = format!("{:x}", Sha256::digest(serde_json::to_vec(&args).unwrap()));
-        let prompt = format!("{:x}", Sha256::digest(normalize(prompt).as_bytes()));
+        let prompt = normalize(prompt).strip_suffix(name).unwrap().to_owned() + captured.0;
+        let prompt = format!("{:x}", Sha256::digest(prompt.as_bytes()));
         // Captured with this fixture on c01499755, before the search trial.
         assert_eq!(argv, "ffda905b7476901cc707e434eb23c49be446afb9f9cec4497d5e554738ed5456", "{args:#?}");
         assert_eq!(prompt, "5df137f96ba6905f372a4fdf0e3ec69ea7d0648e04274c3e7eafc7a1d0313e6a");
