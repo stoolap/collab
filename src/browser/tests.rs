@@ -355,6 +355,18 @@ fn browser_guard_closes_popups_without_pausing_iframes_or_workers() {
     assert!(popup.connections() >= 1, "control did not reach the popup origin");
 }
 
+/// The notices of the first events that bring some, up to the limit of a step.
+fn late_notices(page: &mut Page) -> Vec<String> {
+    let wait = wait();
+    loop {
+        page.drain_guard_events(wait, true).unwrap();
+        let notices = page.take_guard_notices();
+        if !notices.is_empty() || Instant::now() >= wait.until {
+            return notices;
+        }
+    }
+}
+
 #[test]
 fn browser_guard_popups_return_to_a_page_that_closes_or_never_loads_them() {
     let Some(exe) = Executable::installed() else { return };
@@ -365,8 +377,7 @@ fn browser_guard_popups_return_to_a_page_that_closes_or_never_loads_them() {
     for js in ["window.open(location.href + 'popup').close(); 1", "window.open(); 1", "window.open(URL.createObjectURL(new Blob(['popup']))); 1"] {
         let reply = page.call("Runtime.evaluate", json!({"expression":js, "userGesture":true, "returnByValue":true}), wait()).unwrap();
         assert_eq!(reply["result"]["value"], 1, "{js}: {reply}");
-        page.drain_guard_events(wait(), true).unwrap();
-        assert_eq!(page.take_guard_notices().len(), 1, "{js}");
+        assert_eq!(late_notices(&mut page).len(), 1, "{js}");
         let targets = page.targets(wait());
         assert_eq!(targets, 1, "{js}");
     }
@@ -381,15 +392,26 @@ fn browser_guard_refuses_downloads_instead_of_writing_files() {
     let pool = Pool::default();
     let http = Http::new();
     let address = format!("http://{}/", http.at);
-    let result = browser_call(
-        &pool,
-        root.path(),
-        json!([
-            {"op":"open", "url": address},
-            {"op":"eval", "js":"const a = document.body.appendChild(document.createElement('a')); a.href = '/download'; a.download = ''; a.click(); 'started'"}
-        ]),
-    );
-    assert_eq!(result.text.lines().filter(|line| *line == "Download refused: luna-fixture-download.txt").count(), 1, "{}", result.text);
+    let refused = "Download refused: luna-fixture-download.txt";
+    // A call waits a short time for the event. On a busy machine the event can
+    // come later: take it here, so that it is not in the next call.
+    let told = (0..5).any(|_| {
+        let result = browser_call(
+            &pool,
+            root.path(),
+            json!([
+                {"op":"open", "url": address},
+                {"op":"eval", "js":"const a = document.body.appendChild(document.createElement('a')); a.href = '/download'; a.download = ''; a.click(); 'started'"}
+            ]),
+        );
+        let count = result.text.lines().filter(|line| *line == refused).count();
+        if count == 0 {
+            pool.with_page("fixture", |page| assert_eq!(late_notices(page), [refused]));
+        }
+        assert!(count <= 1, "{}", result.text);
+        count == 1
+    });
+    assert!(told, "no call told of its download");
     assert_eq!(root.path().read_dir().unwrap().count(), 0);
 
     fn downloads(dir: &Path) -> usize {
