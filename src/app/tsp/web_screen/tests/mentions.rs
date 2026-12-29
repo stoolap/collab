@@ -121,13 +121,20 @@ fn a_shown_pane_does_not_read_for_a_person_who_last_used_the_page() {
     play(&mut app, Some(terminal), inbox, move |tx| {
         tern.until(|s| s.starts_with("\x1b]7501;state=idle"));
         web.until(|s| s.starts_with("\x1b]7501;state=idle"));
-        web.event(json!({"ev":"action","sf":"s1","id":"dock.line.bar.extras.spend","act":"click"}));
-        web.event(json!({"ev":"here","here":true}));
-        thread::sleep(Duration::from_millis(100));
+        web.ack(&web.frame_with(EDITOR));
+        // a press that leaves the conversation open
+        web.input.send(Some(b"q".to_vec())).unwrap();
+        // The page's inputs keep their order: the frame with the number says
+        // that the loop has the `here` before it.
+        let here = |here: bool, n: u64| {
+            web.event(json!({"ev":"here","here":here}));
+            web.event(json!({"ev":"typed","n":n}));
+            web.ack(&web.frame_with(&format!(r#""typed":{n}"#)));
+        };
+        here(true, 1);
         tx.send(answer(8, "Read here.")).unwrap();
-        thread::sleep(Duration::from_millis(100));
-        web.event(json!({"ev":"here","here":false}));
-        thread::sleep(Duration::from_millis(100));
+        web.ack(&web.frame_with("Read here."));
+        here(false, 2);
         tx.send(answer(9, "Not seen.")).unwrap();
         // the one read at the page is not in the count
         let record = web.until(status_with("Not seen."));
