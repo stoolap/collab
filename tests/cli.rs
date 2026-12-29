@@ -363,13 +363,21 @@ fn program_resume_token_does_not_reach_a_child_or_change_non_tern_output() {
     use std::os::unix::fs::PermissionsExt;
 
     let fixture = tempfile::tempdir().unwrap();
+    let collab_home = fixture.path().join(".collab");
+    std::fs::create_dir(&collab_home).unwrap();
     let git = fixture.path().join("git");
     let mark = fixture.path().join("child");
     std::fs::write(&git, "#!/bin/sh\nif [ \"${OSC7577_TOKEN+x}\" ]; then echo present; else echo absent; fi > \"$PROBE\"\nexit 1\n").unwrap();
     std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o700)).unwrap();
     let run = |token: bool| {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_collab"));
-        cmd.env_clear().env("PATH", fixture.path()).env("HOME", fixture.path()).env("PROBE", &mark).current_dir(fixture.path()).arg("doctor");
+        cmd.env_clear()
+            .env("PATH", fixture.path())
+            .env("HOME", fixture.path())
+            .env("COLLAB_HOME", &collab_home)
+            .env("PROBE", &mark)
+            .current_dir(fixture.path())
+            .arg("doctor");
         if token {
             cmd.env("OSC7577_TOKEN", "dummy-token-replace-me");
         }
@@ -387,13 +395,15 @@ fn a_container_s_collab_asks_for_no_release_and_names_the_desktop() {
     use std::os::unix::fs::PermissionsExt;
 
     let fixture = tempfile::tempdir().unwrap();
+    let collab_home = fixture.path().join(".collab");
+    std::fs::create_dir(&collab_home).unwrap();
     let asked = fixture.path().join("asked");
     let curl = fixture.path().join("curl");
     std::fs::write(&curl, format!("#!/bin/sh\n: > '{}'\nexit 1\n", asked.display())).unwrap();
     std::fs::set_permissions(&curl, std::fs::Permissions::from_mode(0o700)).unwrap();
     let run = |command: &str, container: &str| {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_collab"));
-        cmd.env_clear().env("PATH", fixture.path()).env("HOME", fixture.path()).env("COLLAB_CONTAINER", container);
+        cmd.env_clear().env("PATH", fixture.path()).env("HOME", fixture.path()).env("COLLAB_HOME", &collab_home).env("COLLAB_CONTAINER", container);
         let out = cmd.current_dir(fixture.path()).arg(command).output().unwrap();
         let requested = std::fs::remove_file(&asked).is_ok();
         (out.status.code(), String::from_utf8(out.stdout).unwrap() + &String::from_utf8(out.stderr).unwrap(), requested)
@@ -416,6 +426,8 @@ fn doctor_names_the_startup_blocker_apart_from_warnings() {
     let home = tempfile::tempdir().unwrap();
     let bin = tempfile::tempdir().unwrap();
     let repo = tempfile::tempdir().unwrap();
+    let collab_home = home.path().join(".collab");
+    std::fs::create_dir(&collab_home).unwrap();
     let script = |name: &str, body: &str| {
         let path = bin.path().join(name);
         std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
@@ -428,6 +440,7 @@ fn doctor_names_the_startup_blocker_apart_from_warnings() {
             .env_clear()
             .env("PATH", bin.path())
             .env("HOME", home.path())
+            .env("COLLAB_HOME", &collab_home)
             .env("COLLAB_NO_UPDATE", "1")
             .args(["doctor", repo.path().to_str().unwrap()])
             .output()
@@ -438,7 +451,7 @@ fn doctor_names_the_startup_blocker_apart_from_warnings() {
     let (code, _, err) = doctor();
     assert_eq!((code, err.as_str()), (1, "collab: no provider is ready, so no member can start. Fix one provider above."));
     // an endpoint saved for Others starts a member: no request goes to it
-    let saved = home.path().join(".collab/others/local.json");
+    let saved = collab_home.join("others/local.json");
     std::fs::create_dir_all(saved.parent().unwrap()).unwrap();
     std::fs::write(&saved, r#"{"v":1,"url":"https://fake-host.example/v1","key":"fake-key","models":[{"id":"m","name":"M"}]}"#).unwrap();
     let (code, out, err) = doctor();
