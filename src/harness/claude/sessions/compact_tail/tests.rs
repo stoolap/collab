@@ -58,6 +58,18 @@ fn claude_compaction_tail_skips_only_the_known_local_command() {
 }
 
 #[test]
+fn claude_compaction_tail_skips_only_records_without_an_id_before_the_summary() {
+    let rows = transcript("Open the report.", &[USER], ANCHOR);
+    let (before, summary) = rows.trim_end().rsplit_once('\n').unwrap();
+    let with = |record: Value| format!("{before}\n{record}\n{summary}\n");
+    let flow = json!({"type": "data-flow-records", "v": 1, "sessionId": SESSION, "records": [], "snapshot": {}});
+    assert_eq!(render(with(flow).as_bytes(), SESSION, BOUNDARY, ANCHOR).as_deref(), Some("User: Open the report."));
+    let message =
+        json!({"uuid": "00000000-0000-4000-8000-000000000007", "sessionId": SESSION, "type": "user", "message": {"role": "user", "content": "Later."}});
+    assert!(render(with(message).as_bytes(), SESSION, BOUNDARY, ANCHOR).is_none());
+}
+
+#[test]
 fn claude_compaction_tail_rejects_an_unknown_boundary_anchor_or_message() {
     for (ids, anchor, boundary) in [(&[USER][..], USER, BOUNDARY), (&[BOUNDARY][..], ANCHOR, BOUNDARY), (&[USER][..], ANCHOR, ASSISTANT)] {
         let rows = transcript("Open the report.", ids, anchor);

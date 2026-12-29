@@ -21,7 +21,8 @@ fn render(bytes: &[u8], session: &str, boundary: &str, anchor: &str) -> Option<S
         return None;
     }
     // The boundary is appended. Its preserved IDs usually point to rows
-    // before it. The anchor is the summary user record right after it.
+    // before it. The anchor is the summary user record, the next one with
+    // an ID: Claude Code can write its own records without one between them.
     let same_session = |row: &Value| row["sessionId"] == session && row["isSidechain"] != true;
     let rows = || {
         bytes.split_inclusive(|&b| b == b'\n').filter_map(|line| {
@@ -34,7 +35,7 @@ fn render(bytes: &[u8], session: &str, boundary: &str, anchor: &str) -> Option<S
     if row["type"] != "system" || row["subtype"] != "compact_boundary" {
         return None;
     }
-    let summary = after.next()?;
+    let summary = after.find(|r| !r["uuid"].is_null())?;
     if summary["uuid"] != anchor || summary["parentUuid"] != boundary || summary["type"] != "user" || summary["isCompactSummary"] != true {
         return None;
     }
