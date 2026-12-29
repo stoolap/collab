@@ -2,8 +2,11 @@
 
 use super::help::DENY_KEY;
 use super::*;
+use crate::runtime::server::evidence;
 use crate::runtime::server::project_check::{self as service, CheckFile};
 use crate::store::{CheckOffer, Session};
+use std::borrow::Cow;
+use std::path::PathBuf;
 
 const NO_CHECK: &str = "No project check ran for this delivery.";
 const BODY: &str = "Collab can run a command, such as your tests, on each delivery before its review.";
@@ -15,6 +18,8 @@ const DECLINED: &str = "Collab will not ask again in this project. Type /check t
 #[derive(Default)]
 pub(crate) struct State {
     offer: Option<CheckOffer>,
+    /// The person's evidence rules: their file and its lines.
+    pub(crate) evidence: Option<(PathBuf, String)>,
     pub(crate) draft: Prompt,
     pub(crate) proposed: Option<&'static str>,
     pub(crate) error: Option<String>,
@@ -51,8 +56,13 @@ pub(crate) enum Reply {
 pub(crate) struct Loaded {
     offer: Option<CheckOffer>,
     file: CheckFile,
+    evidence: Option<(PathBuf, String)>,
     suggestion: Option<&'static str>,
 }
+
+/// The most evidence rules that the card shows: a small terminal needs its
+/// rows for the command.
+pub(crate) const CARD_RULES: usize = 5;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Action {
@@ -105,7 +115,7 @@ impl App {
                     _ => None,
                 };
                 let suggestion = if matches!(file, CheckFile::Configured(_)) { None } else { sha.and_then(|sha| service::suggestion(&paths.root, sha, stop)) };
-                Ok(Some(Loaded { offer, file, suggestion }))
+                Ok(Some(Loaded { offer, file, evidence: evidence::shown(&paths.data), suggestion }))
             };
             let got = load();
             let _ = tx.send(Ev::ProjectCheck(Reply::Load(work, manual, got)));
@@ -140,14 +150,16 @@ impl App {
                 check.work = None;
                 let asked = check.focus_on_open.take();
                 match got {
-                    Ok(Some(Loaded { file: CheckFile::Configured(command), .. })) => {
+                    Ok(Some(Loaded { file: CheckFile::Configured(command), evidence, .. })) => {
                         check.automatic_done = true;
                         self.close_project_check();
                         if manual {
-                            self.command_reply(format!("Project check: {}\n{command}", path.display()));
+                            let rules = evidence.map_or(String::new(), |(path, rules)| format!("\n\nEvidence rules: {}\n{rules}", path.display()));
+                            self.command_reply(format!("Project check: {}\n{command}{rules}", path.display()));
                         }
                     }
-                    Ok(Some(Loaded { offer, suggestion, .. })) => {
+                    Ok(Some(Loaded { offer, suggestion, evidence, .. })) => {
+                        check.evidence = evidence;
                         let was_open = check.visible;
                         let changed = check.offer != offer;
                         if !was_open || changed {
@@ -293,6 +305,18 @@ impl App {
         if matches!(self.project_check.offer, Some(CheckOffer::Pending(_))) { format!("{NO_CHECK} {BODY}") } else { BODY.into() }
     }
 
+    /// The card's part on the evidence rules: a line that names their file,
+    /// then the first `most` of them and how many more there are.
+    pub(crate) fn check_evidence(&self, most: usize) -> Option<(String, String)> {
+        let (path, rules) = self.project_check.evidence.as_ref()?;
+        let mut shown: Vec<Cow<str>> = rules.lines().take(most).map(Cow::from).collect();
+        let more = rules.lines().count() - shown.len();
+        if more > 0 {
+            shown.push(format!("and {more} more").into());
+        }
+        Some((format!("Evidence rules: {}", path.display()), shown.join("\n")))
+    }
+
     pub(crate) fn check_hint(&self) -> Option<&'static str> {
         (self.project_check.visible && !self.project_check.terminal_open && !self.tern)
             .then_some("No project check ran for this delivery. Type /check to set one up.")
@@ -430,6 +454,10 @@ impl App {
         }
         if command == "npm ci && npm test" {
             content.push(ui::text(NPM).key("npm").into());
+        }
+        if let Some((head, rules)) = self.check_evidence(CARD_RULES) {
+            content.push(ui::text(head).key("evidence").into());
+            content.push(ui::code(rules).wrap(true).key("evidence-rules").into());
         }
         let mut secondary = Vec::new();
         if check.proposed.is_some() {
@@ -577,6 +605,38 @@ mod tests {
         let error = card(&app);
         assert_eq!(error["c"][0]["c"][2]["c"][1]["p"]["text"], "Check command is too long");
         assert_ne!(error["c"][0]["c"][5]["c"][0]["p"]["disabled"], true);
+    }
+
+    #[test]
+    fn check_shows_the_evidence_rules_with_and_without_a_command() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("evidence");
+        let head = format!("Evidence rules: {}", file.display());
+        let (mut app, rx) = app(true, dir.path());
+        let check = |app: &mut App| {
+            app.submit("/check");
+            answer_event(app, &rx);
+        };
+        check(&mut app);
+        assert!(!app.project_check_card().unwrap().to_json().to_string().contains("evidence"), "no file, no part");
+
+        std::fs::write(&file, "web/**: shot\n\nweb/**: $ sh web/check.sh\nweb/**: picture\n").unwrap();
+        check(&mut app);
+        let card = app.project_check_card().unwrap().to_json();
+        let texts: Vec<&str> = card["c"][0]["c"].as_array().unwrap().iter().filter_map(|n| n["p"]["text"].as_str()).collect();
+        let rules = "web/**: shot\nweb/**: $ sh web/check.sh\nevidence line 4: write GLOB: shot, GLOB: metric or GLOB: $ COMMAND";
+        assert!(texts.contains(&head.as_str()) && texts.contains(&rules), "{texts:?}");
+        // a long file leaves room for the command
+        std::fs::write(&file, "a/**: shot\n".repeat(8)).unwrap();
+        check(&mut app);
+        assert_eq!(app.check_evidence(CARD_RULES).unwrap().1, format!("{}and 3 more", "a/**: shot\n".repeat(5)));
+
+        std::fs::write(&file, "web/**: shot\n").unwrap();
+        std::fs::write(dir.path().join("check"), "make test\n").unwrap();
+        check(&mut app);
+        assert!(app.project_check_card().is_none());
+        let reply = app.entries.iter().rfind(|e| e.topic == "command-reply").unwrap();
+        assert!(reply.text.ends_with(&format!("\nmake test\n\n{head}\nweb/**: shot")), "{}", reply.text);
     }
 
     #[test]

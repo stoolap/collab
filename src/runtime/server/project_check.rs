@@ -21,23 +21,34 @@ pub(crate) enum CheckFile {
 }
 
 pub(crate) fn inspect(data: &Path) -> io::Result<CheckFile> {
-    let path = data.join("check");
+    Ok(match setting(data, "check")? {
+        None => CheckFile::Missing,
+        Some(line) if line.trim().is_empty() => CheckFile::Empty,
+        Some(line) => CheckFile::Configured(line.trim().to_owned()),
+    })
+}
+
+/// The text of the person's setting file `name` in the project's data; None
+/// with no such file.
+pub(super) fn setting(data: &Path, name: &str) -> io::Result<Option<String>> {
+    let path = data.join(name);
+    let not_a_file = || io::Error::other(format!("{name} is not a regular file"));
     match fs::symlink_metadata(&path) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(CheckFile::Missing),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e),
-        Ok(meta) if !meta.is_file() => return Err(io::Error::other("check is not a regular file")),
+        Ok(meta) if !meta.is_file() => return Err(not_a_file()),
         _ => {}
     }
     let file = crate::platform::files::nonblocking_no_follow(OpenOptions::new().read(true)).open(path)?;
     if !file.metadata()?.is_file() {
-        return Err(io::Error::other("check is not a regular file"));
+        return Err(not_a_file());
     }
-    let mut line = String::new();
-    file.take(LIMIT + 1).read_to_string(&mut line)?;
-    if line.len() as u64 > LIMIT {
-        return Err(io::Error::other("check exceeds 64 KiB"));
+    let mut text = String::new();
+    file.take(LIMIT + 1).read_to_string(&mut text)?;
+    if text.len() as u64 > LIMIT {
+        return Err(io::Error::other(format!("{name} exceeds 64 KiB")));
     }
-    if line.trim().is_empty() { Ok(CheckFile::Empty) } else { Ok(CheckFile::Configured(line.trim().to_owned())) }
+    Ok(Some(text))
 }
 
 pub(crate) fn valid_command(command: &str) -> bool {

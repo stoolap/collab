@@ -1274,6 +1274,8 @@ fn receipt_cards() -> App {
             run("sh checks/fix-labels.sh", ReceiptResult::Changed, Some("tree changed: 2 paths; exit status: 0"), Some(3_800), None),
             run("sh checks/all-reports.sh", ReceiptResult::Unknown, Some("its `collab verify` ended first"), None, None),
             run("sh checks/spaces.sh", ReceiptResult::Pass, None, Some(2_400), Some("1a2b3c4d5e6f")),
+            Receipt::not_needed(ReceiptKind::Metric, String::new(), "only a comment changed", "cedar", "reports/**: metric".into()),
+            Receipt::bad_rule("evidence line 3: write GLOB: shot, GLOB: metric or GLOB: $ COMMAND"),
         ],
     );
     app
@@ -1775,6 +1777,9 @@ fn sdk_web_screen_corpus() {
     check.surface.browser = true;
     let view = check.view_for_web(None, Instant::now(), &[]);
     save("project-check", record_view(&temp.path().join("project-check"), SurfaceOptions::inline(), view), "cargo nextest run");
+    check.project_check.evidence = Some(("/work/paper-kite/data/evidence".into(), "web/**: shot\nweb/**: $ sh web/check.sh".into()));
+    let view = check.view_for_web(None, Instant::now(), &[]);
+    save("project-check-evidence", record_view(&temp.path().join("project-check-evidence"), SurfaceOptions::inline(), view), "Evidence rules: /work");
     let mut suggestions = composer_suggestions_app();
     suggestions.surface.browser = true;
     let view = suggestions.view_for_web(None, Instant::now(), &[]);

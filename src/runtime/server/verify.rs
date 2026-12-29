@@ -259,8 +259,15 @@ impl Run {
         let log = scratch::root(data).and_then(|root| scratch::task_dir(&root, member, task).map_err(|e| e.to_string()))?;
         let accept = hub.read(|s| s.accept(task)).map_err(|e| e.to_string())?;
         let criterion = accept.lines().find(|l| l.strip_prefix("$ ").is_some_and(|line| meets(argv, line)));
-        let what = criterion.map_or_else(|| crate::rules::refusals::mask(&shown(argv)), |line| line["$ ".len()..].to_owned());
-        let receipt = Receipt::started(what, member, criterion.map(str::to_owned));
+        // as the line has it, by which `done` finds it
+        let (criterion, what) = match criterion {
+            Some(line) => (Some(line.to_owned()), line["$ ".len()..].to_owned()),
+            None => match evidence::command_of(data, argv) {
+                Some((rule, cmd)) => (Some(rule), cmd),
+                None => (None, crate::rules::refusals::mask(&shown(argv))),
+            },
+        };
+        let receipt = Receipt::started(what, member, criterion);
         let row = hub.write(|s| s.start_run(task, &sha, tree_of(root, &sha).as_deref(), &receipt)).map_err(|e| e.to_string())?;
         Ok(Self { member: member.clone(), task, tree, sha, row, receipt, log: log.join(format!("verify-{row}.log")) })
     }
@@ -368,7 +375,7 @@ fn counted(paths: usize) -> String {
 
 /// Whether running `argv` is running the accept line `line`: its own words,
 /// or the line as one script of `sh`.
-fn meets(argv: &[String], line: &str) -> bool {
+pub(super) fn meets(argv: &[String], line: &str) -> bool {
     matches!(argv, [sh, c, script] if sh == "sh" && c == "-c" && script == line) || crate::rules::literal_argv(line).is_some_and(|words| words == argv)
 }
 
@@ -381,7 +388,17 @@ fn shown(argv: &[String]) -> String {
         return script.clone();
     }
     let plain = |word: &str| !word.is_empty() && word.bytes().all(|b| b.is_ascii_alphanumeric() || b"/._-:=+,@%".contains(&b));
-    argv.iter().map(|word| if plain(word) { word.clone() } else { format!("'{}'", word.replace('\'', r"'\''")) }).collect::<Vec<_>>().join(" ")
+    argv.iter().map(|word| if plain(word) { word.clone() } else { quoted(word) }).collect::<Vec<_>>().join(" ")
+}
+
+fn quoted(word: &str) -> String {
+    format!("'{}'", word.replace('\'', r"'\''"))
+}
+
+/// What a member writes after `collab verify --` to run the shell line
+/// `line`: a run that `meets` it.
+pub(super) fn call(line: &str) -> String {
+    if crate::rules::literal_argv(line).is_some() { line.to_owned() } else { format!("sh -c {}", quoted(line)) }
 }
 
 #[test]

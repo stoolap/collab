@@ -32,8 +32,19 @@ impl App {
         if check.work.is_some() {
             head.push(Line::raw("Saving…"));
         }
-        let head = Paragraph::new(head).wrap(Wrap { trim: false });
-        let head_height = head.line_count(width).min(usize::from(area.height.saturating_sub(4))) as u16;
+        let most = usize::from(area.height.saturating_sub(4));
+        // fewer rules on a low screen, which then says how many it left out
+        let with_rules = |rules: usize| {
+            let mut head = head.clone();
+            if let Some((path, rules)) = self.check_evidence(rules) {
+                head.push(Line::raw(path));
+                head.extend(rules.lines().map(|rule| Line::styled(rule.to_owned(), Style::default().fg(Color::Cyan))));
+            }
+            Paragraph::new(head).wrap(Wrap { trim: false })
+        };
+        let shown = (1..=CARD_RULES).rev().find(|n| with_rules(*n).line_count(width) <= most).unwrap_or(0);
+        let head = with_rules(shown);
+        let head_height = head.line_count(width).min(most) as u16;
         let mut keys = Vec::new();
         if check.work.is_none() && check.editing {
             keys.push(("Ctrl+S", "Save check"));
@@ -72,4 +83,23 @@ impl App {
             ));
         }
     }
+}
+
+#[test]
+fn a_low_card_says_how_many_evidence_rules_it_leaves_out() {
+    let mut app = App::offline(&["cedar"]);
+    app.show_project_check("make test");
+    app.project_check.evidence = Some(("/work/evidence".into(), "web/**: shot\nsrc/**: metric\ndocs/**: shot".into()));
+    let draw = |height| {
+        let buf = setup_terminal::capture_start(|f| app.draw_project_check(f, ratatui::layout::Rect { height, ..f.area() }));
+        buffer_text(&buf, false)
+    };
+    let text = draw(30);
+    assert!(text.contains("docs/**: shot") && !text.contains("more"), "{text}");
+    let text = draw(11);
+    assert!(text.contains("web/**: shot") && text.contains("and 2 more"), "{text}");
+    for part in ["src/**", "docs/**"] {
+        assert!(!text.contains(part), "{text}");
+    }
+    assert!(text.contains("make test") && text.contains("Save check"), "{text}");
 }

@@ -40,6 +40,7 @@ mod builds;
 mod checks;
 mod deps_archive;
 mod door;
+pub(crate) mod evidence;
 mod foreign;
 mod merge;
 mod news;

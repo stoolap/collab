@@ -109,7 +109,7 @@ time in your conversation. If you did not ask for it, get a new code: it
 cancels one that is not used yet. On Windows, Collab cannot tell which
 process asks, so the socket gives no code there.
 The protected files in the data directory are `check`, `check-timeout`,
-`build-dir`, `rules`, `roles`, `allowed` and `DESIGN.md`. A Claude Code member needs
+`evidence`, `build-dir`, `rules`, `roles`, `allowed` and `DESIGN.md`. A Claude Code member needs
 one-time approval to edit one of these files with Edit or Write. The
 card shows the change. An Antigravity member needs one-time approval
 with `edit_file` or `write_file`. An OpenAI member cannot edit these

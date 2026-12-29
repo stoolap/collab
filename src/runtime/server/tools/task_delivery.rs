@@ -154,6 +154,15 @@ impl Conn {
         Ok(path)
     }
 
+    /// Refuses a done for evidence that is missing: the group sees `why`,
+    /// as its member does.
+    fn refuse_evidence(&self, id: i64, why: &str, b: &mut Bufs) -> stoolap::Result<Option<bool>> {
+        let about = About::of(&self.name, Some(id), Some("done.refused"));
+        self.hub.notice_to("refused", &format!("@{}'s done of task {id} was refused: {why}", self.name), None, about)?;
+        b.text.push_str(why);
+        Ok(Some(false))
+    }
+
     /// What the reply to a claim says of `collab verify`: nothing to a member
     /// that has no worktree of collab's. No one claims a quick task.
     fn verify_hint(&self, id: i64) -> stoolap::Result<String> {
@@ -218,18 +227,10 @@ impl Conn {
         // what its accept asks for is missing: back before a copy, a
         // check or a review spends anything on it
         let accept = if claim { String::new() } else { self.hub.write(|s| s.accept(a.id)).map_err(db)? };
-        let evidence = match done_evidence(&self.hub, a.id, &self.name, shot.is_some(), &accept).map_err(db)? {
+        let mut evidence = match done_evidence(&self.hub, a.id, &self.name, shot.is_some(), &accept).map_err(db)? {
             Ok(evidence) => evidence,
-            Err(why) => {
-                let about = About::of(&self.name, Some(a.id), Some("done.refused"));
-                self.hub.notice_to("refused", &format!("@{}'s done of task {} was refused: {why}", self.name, a.id), None, about).map_err(db)?;
-                b.text.push_str(&why);
-                return Ok(Some(false));
-            }
+            Err(why) => return self.refuse_evidence(a.id, &why, b).map_err(db),
         };
-        let given = shot.as_ref().map(|(label, _)| (*label).to_owned());
-        let stopped = || self.hub.is_stopping() || stop.is_some_and(|s| s.load(Ordering::Acquire));
-        let shot = shot.map(|(label, from)| self.copy_delivery_shot(a.id, label, &from, &stopped)).transpose()?;
         // a task is finished once its subtasks are: refused here
         // before a fetch or a check spends anything on it
         if !claim && let Some(why) = self.hub.write(|s| open_parts(s, a.id)).map_err(db)? {
@@ -403,8 +404,24 @@ impl Conn {
         // Fix the commit before accepting the done. A check on a
         // no-commit delivery runs on the main checkout's commit.
         let head = if claim || none { None } else { git(&self.root, &["rev-parse", "--verify", "--quiet", &branch]) };
-        let (quick, ordinary) = if !claim && self.hub.read(|s| s.quick_kind(a.id)).map_err(db)? == Some(true) {
-            let stopped = || self.hub.is_stopping() || stop.is_some_and(|s| s.load(Ordering::Acquire));
+        let is_quick = !claim && self.hub.read(|s| s.quick_kind(a.id)).map_err(db)? == Some(true);
+        // what the person's rules ask for the changed paths, also before a
+        // copy, a check or a review
+        let stopped = || self.hub.is_stopping() || stop.is_some_and(|s| s.load(Ordering::Acquire));
+        if let Some(c) = &head {
+            let (needs, bad) = super::super::evidence::needs(&self.root, &self.data, &main_at(&self.root), c, is_quick, &stopped);
+            if stopped() {
+                b.text.push_str("Done was stopped before it was accepted. Call done again.");
+                return Ok(Some(false));
+            }
+            let met = evidence.meet(&self.hub, a.id, &self.name, shot.is_some(), c, note.unwrap_or_default(), &accept, needs, bad);
+            if let Err(why) = met.map_err(db)? {
+                return self.refuse_evidence(a.id, &why, b).map_err(db);
+            }
+        }
+        let given = shot.as_ref().map(|(label, _)| (*label).to_owned());
+        let shot = shot.map(|(label, from)| self.copy_delivery_shot(a.id, label, &from, &stopped)).transpose()?;
+        let (quick, ordinary) = if is_quick {
             let diff = match &head {
                 Some(c) => {
                     let range = format!("{}...{c}", main_at(&self.root));
@@ -500,10 +517,11 @@ impl Conn {
                 if !store::task_criteria(&s.accept(a.id)?).eq(store::task_criteria(&accept)) {
                     return Ok(Err("Acceptance criteria changed during `done`. Read the new criteria and call `done` again.".to_owned()));
                 }
-                // the check leaves these out only for what the receipt shows
-                if let Some(c) = head.as_deref().filter(|_| !left_out.is_empty()) {
-                    let now = super::super::verify::left_out(s, a.id, c, &accept)?;
-                    if let Some(line) = left_out.iter().find(|line| !now.contains(line)) {
+                // the check leaves these out, and the person's rules are met,
+                // only for what the receipt shows
+                if let Some(c) = head.as_deref().filter(|_| !left_out.is_empty() || !evidence.runs.is_empty()) {
+                    let now = s.passed_lines(a.id, c)?;
+                    if let Some(line) = left_out.iter().chain(&evidence.runs).find(|line| !now.contains(line)) {
                         return Ok(Err(format!("A new `collab verify` of `{line}` started during `done`. Wait for its result, then call `done` again.")));
                     }
                 }

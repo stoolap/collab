@@ -50,11 +50,13 @@ pub(crate) enum ReceiptResult {
     Unknown,
     /// The commit or the files changed while it ran: its result is of neither.
     Changed,
+    /// The person's rules ask for it, and the owner said why it gave none.
+    NotNeeded,
 }
 
 const KINDS: [(ReceiptKind, &str); 4] =
     [(ReceiptKind::Check, "check"), (ReceiptKind::Command, "command"), (ReceiptKind::Shot, "shot"), (ReceiptKind::Metric, "metric")];
-const RESULTS: [(ReceiptResult, &str); 12] = [
+const RESULTS: [(ReceiptResult, &str); 13] = [
     (ReceiptResult::Waiting, "waiting"),
     (ReceiptResult::Running, "running"),
     (ReceiptResult::Pass, "pass"),
@@ -67,6 +69,7 @@ const RESULTS: [(ReceiptResult, &str); 12] = [
     (ReceiptResult::Given, "given"),
     (ReceiptResult::Unknown, "unknown"),
     (ReceiptResult::Changed, "changed"),
+    (ReceiptResult::NotNeeded, "not needed"),
 ];
 
 /// The table's word for `value`.
@@ -86,6 +89,9 @@ impl ReceiptResult {
 
 /// The check row of a delivery whose project check does not run.
 pub(crate) const NO_PROJECT_CHECK: &str = "no project check";
+/// The check row of a line of the person's evidence rules that collab could
+/// not use.
+const EVIDENCE_RULE: &str = "evidence rule";
 /// Where a check runs: a worktree that collab makes of the commit.
 pub(crate) const AT_COMMIT: &str = "commit";
 /// Where `collab verify` runs: the worktree of the member that called it.
@@ -105,7 +111,8 @@ pub(crate) struct Receipt {
     pub ms: Option<i64>,
     pub runner: String,
     pub place: Option<&'static str>,
-    /// The line of the task's accept that it belongs to.
+    /// The line of the task's accept that it belongs to, or the person's
+    /// evidence rule ("web/**: shot") when no such line asks for it.
     pub criterion: Option<String>,
     /// The commit that it ran at, when it is not the delivery's.
     pub old: Option<String>,
@@ -120,9 +127,22 @@ impl Receipt {
 
     /// The project check that this delivery does not run.
     pub(crate) fn no_check(reason: &str) -> Self {
-        let what = NO_PROJECT_CHECK.to_owned();
-        let (runner, reason) = (SYSTEM.to_owned(), Some(reason.to_owned()));
+        Self::not_run(NO_PROJECT_CHECK, reason)
+    }
+
+    /// An evidence rule that collab could not use.
+    pub(crate) fn bad_rule(reason: &str) -> Self {
+        Self::not_run(EVIDENCE_RULE, reason)
+    }
+
+    fn not_run(what: &str, reason: &str) -> Self {
+        let (what, runner, reason) = (what.to_owned(), SYSTEM.to_owned(), Some(reason.to_owned()));
         Self { kind: ReceiptKind::Check, what, result: ReceiptResult::NotRun, reason, ms: None, runner, place: None, criterion: None, old: None }
+    }
+
+    /// What evidence rule `rule` asks for and `member` says is not needed.
+    pub(crate) fn not_needed(kind: ReceiptKind, what: String, reason: &str, member: &str, rule: String) -> Self {
+        Self { result: ReceiptResult::NotNeeded, ..Self::given(kind, what, Some(reason.to_owned()), member, Some(&rule)) }
     }
 
     /// A shot or a metric that `member` gave.
@@ -146,7 +166,7 @@ impl Receipt {
         // a file of more than one line: its first command, not its comments
         let first = self.what.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#')).unwrap_or(&self.what);
         let mut what = match self.kind {
-            ReceiptKind::Check if self.what == NO_PROJECT_CHECK => String::new(),
+            ReceiptKind::Check if [NO_PROJECT_CHECK, EVIDENCE_RULE].contains(&self.what.as_str()) => String::new(),
             ReceiptKind::Check => "project check: ".to_owned(),
             ReceiptKind::Command => "$ ".to_owned(),
             ReceiptKind::Shot => "shot ".to_owned(),
@@ -158,6 +178,10 @@ impl Receipt {
         }
         let mut more: Vec<Cow<str>> = Vec::new();
         more.extend(self.reason.as_deref().map(|reason| reason.lines().next().unwrap_or_default().into()));
+        if self.result == ReceiptResult::NotNeeded {
+            let globs = self.criterion.as_deref().and_then(|rule| rule.split_once(':'));
+            more.extend(globs.map(|(globs, _)| format!("rule {globs}").into()));
+        }
         more.extend((self.place == Some(IN_WORKTREE)).then_some("member's worktree".into()));
         more.extend(self.old.as_deref().map(|sha| format!("old commit {}", &sha[..sha.len().min(7)]).into()));
         if !more.is_empty() {
@@ -273,7 +297,7 @@ pub(super) fn carry_given(tx: &mut stoolap::ApiTransaction, task: i64, sha: &str
     tx.execute(
         "INSERT INTO receipts (task, delivery, sha, tree, kind, what, result, reason, runner, criterion) \
          SELECT r.task, t.delivery, $2, $3, r.kind, r.what, r.result, COALESCE(r.reason, 'given before the rebase'), r.runner, r.criterion \
-         FROM receipts r JOIN tasks t ON t.id = r.task WHERE r.task = $1 AND r.result = 'given' AND r.delivery = t.delivery - 1 ORDER BY r.id",
+         FROM receipts r JOIN tasks t ON t.id = r.task WHERE r.task = $1 AND r.result IN ('given', 'not needed') AND r.delivery = t.delivery - 1 ORDER BY r.id",
         (task, sha, tree),
     )?;
     Ok(())
@@ -390,9 +414,10 @@ impl Session {
         Ok(id)
     }
 
-    /// The `$` lines of the task's accept that its member ran at commit
-    /// `sha` and that passed each time there. One bad or open run between
-    /// them is a reason to run the line again: a test can pass by chance.
+    /// The commands that the task's member ran at commit `sha` and that
+    /// passed each time there, as `$` lines of an accept. One bad or open
+    /// run between them is a reason to run the line again: a test can pass
+    /// by chance.
     pub(crate) fn passed_lines(&self, task: i64, sha: &str) -> Result<Vec<String>> {
         self.passed_runs(task, sha, NO_DELIVERY)
     }
@@ -401,11 +426,11 @@ impl Session {
     pub(super) fn passed_runs(&self, task: i64, sha: &str, delivery: i64) -> Result<Vec<String>> {
         self.db
             .query(
-                "SELECT criterion FROM receipts WHERE task = $1 AND sha = $2 AND delivery = $3 AND place = $4 AND criterion IS NOT NULL \
-                 AND result <> 'not run' GROUP BY criterion HAVING SUM(CASE WHEN result = 'pass' THEN 0 ELSE 1 END) = 0",
+                "SELECT what FROM receipts WHERE task = $1 AND sha = $2 AND delivery = $3 AND place = $4 \
+                 AND result <> 'not run' GROUP BY what HAVING SUM(CASE WHEN result = 'pass' THEN 0 ELSE 1 END) = 0",
                 (task, sha, delivery, IN_WORKTREE),
             )?
-            .map(|r| r?.get(0))
+            .map(|r| Ok(format!("$ {}", r?.get::<String>(0)?)))
             .collect()
     }
 

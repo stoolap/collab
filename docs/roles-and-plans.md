@@ -65,7 +65,11 @@ from its next start.
    A task done with no commit runs only its own `$ command` lines.
    Without the screenshot or the owner's measurement that a `shot:` or
    `metric:` line asks for, `done` refuses at once and says what is
-   missing.
+   missing. It does the same for the
+   [evidence rules](data-and-maintenance.md#evidence-rules) that you set for
+   the changed paths. For such a rule, the member can write
+   `not needed: shot: reason` on its own line in the note. The receipt shows
+   the reason, and the reviewer decides.
 5. **Review.** After the check passes, Collab wakes another member to
    review. The reviewer approves the task or sends it back with
    findings. Without another member, you review it in My messages

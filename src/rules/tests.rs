@@ -2177,7 +2177,7 @@ fn an_edit_of_a_file_of_the_person_s_is_asked_of_the_person() {
         (o["permissionDecision"].as_str().unwrap().to_owned(), o["permissionDecisionReason"].as_str().unwrap().to_owned())
     };
     // each of them, by each edit tool, in a main turn out of plan mode
-    for f in ["check", "check-timeout", "rules", "roles", "allowed", "DESIGN.md"] {
+    for f in ["check", "check-timeout", "evidence", "rules", "roles", "allowed", "DESIGN.md"] {
         for (tool, key) in [("Edit", "file_path"), ("Write", "file_path"), ("MultiEdit", "file_path"), ("NotebookEdit", "notebook_path")] {
             let event = json!({ "tool_name": tool, "cwd": cwd, "permission_mode": "auto", "tool_input": { key: format!("../../{f}") } });
             let (d, why) = decision(event);

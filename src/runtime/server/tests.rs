@@ -3289,6 +3289,7 @@ mod check_queue {
     use std::cell::RefCell;
     use std::time::Instant;
 
+    mod evidence;
     mod receipts;
     mod verify;
 

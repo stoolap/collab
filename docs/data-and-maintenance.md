@@ -10,6 +10,8 @@ data directory change the group:
 
 - `check`: one shell line that runs on each `done`, for example
   `cargo fmt --check && cargo nextest run`.
+- `evidence`: what a delivery needs by the paths that it changes (see
+  [Evidence rules](#evidence-rules)).
 - `check-timeout`: the total time in seconds for the project's check
   and all `$ command` lines of one `done` (default: 600).
 - `build-dir`: one absolute path, for example `/tmp`, where the Rust
@@ -66,6 +68,42 @@ so. A restart removes a build there that has not changed for a day,
 or one over 10 GB. If `build-dir` cannot be used, builds stay in the
 data directory and `collab doctor` says why; it also lists the old
 builds in the data directory, which Collab does not delete for you.
+
+## Evidence rules
+
+{% include release-note.html after="0.9.2" %}
+
+The file `evidence` in the data directory says what a delivery must have
+when it changes some paths. Write one rule on each line. Collab ignores
+empty lines and lines that start with `#`:
+
+```text
+web/**: shot
+web/**: $ sh web/check.sh
+src/store/**: metric
+```
+
+- **The path pattern is Git's.** `web/**` is each file below `web/`,
+  `**/*.rs` is each Rust file, and `*.rs` is only those in the top directory.
+  A deleted or moved file counts as a change of its old path.
+- **`shot` and `metric`** ask for a screenshot or for a measurement of the
+  task's owner. They do not apply to a [quick
+  task](commands-and-keys.md#quick-tasks).
+- **`$ command`** asks the member to run the command with
+  [`collab verify`](member-tools.md#test-results-of-a-member). Each run at
+  the delivered commit must pass. If the task has the same `$ command` line,
+  Collab's check runs it instead.
+- **`done` refuses at once** if something is missing, and names it. A task
+  done with no commit needs nothing.
+- **A line that Collab cannot use stops no delivery.** The receipt and
+  `/check` show it. The other rules apply.
+
+The rules add to the project's check and do not replace it.
+`collab verify` runs in the member's worktree, not in a separate one, and
+when Collab itself rebases an approved change, it runs the project's check
+again but not the commands of these rules.
+`/check` shows the rules. A member cannot change the file without your
+approval, as for `check`.
 
 ## Show builds, tests, and CI runs
 

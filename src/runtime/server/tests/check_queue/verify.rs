@@ -6,15 +6,15 @@ use super::*;
 use crate::runtime::server::verify::{self, Answer, Said, write_line};
 
 /// ann works on task 1, with this accept, in her own worktree.
-struct Bed {
+pub(super) struct Bed {
     /// Before the fixture: it closes the database when nobody else holds it.
-    ann: Local,
-    f: Fixture,
-    tree: PathBuf,
+    pub ann: Local,
+    pub f: Fixture,
+    pub tree: PathBuf,
 }
 
 impl Bed {
-    fn new(accept: &[&str]) -> Self {
+    pub fn new(accept: &[&str]) -> Self {
         let f = Fixture::new();
         let tree = f.paths.data.join("worktrees/ann");
         git(&f.paths.root, &["worktree", "add", "-qb", "collab/ann", tree.to_str().unwrap()]).unwrap();
@@ -25,7 +25,7 @@ impl Bed {
         bed
     }
 
-    fn commit(&self, file: &str) -> String {
+    pub fn commit(&self, file: &str) -> String {
         std::fs::write(self.tree.join(file), file).unwrap();
         git(&self.tree, &["add", "-A"]).unwrap();
         git(&self.tree, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "--no-gpg-sign", "-qm", file]).unwrap();
@@ -41,7 +41,7 @@ impl Bed {
         self.ask_with(serde_json::json!({"member": "ann", "task": null, "argv": ["sh", "-c", line], "dir": self.tree}))
     }
 
-    fn ask_with(&self, request: serde_json::Value) -> Asked {
+    pub fn ask_with(&self, request: serde_json::Value) -> Asked {
         let (stream, server) = Stream::pair().unwrap();
         let db = Database::open(&self.f.paths.dsn).unwrap();
         let group = door::Group { hub: self.f.hub.clone(), db, root: self.f.paths.root.clone().into(), data: self.f.paths.data.clone().into() };
@@ -53,7 +53,7 @@ impl Bed {
     }
 
     /// Runs `line`, which ends as `exit`. What collab says of it.
-    fn ran(&self, line: &str, exit: i32) -> String {
+    pub fn ran(&self, line: &str, exit: i32) -> String {
         let mut run = self.ask(line);
         run.allowed();
         run.end(exit)
@@ -76,12 +76,12 @@ impl Bed {
     }
 
     /// The step and the reviewer of the notice that ends the next check.
-    fn check(&self) -> Option<String> {
+    pub fn check(&self) -> Option<String> {
         self.f.result().about.step
     }
 }
 
-struct Asked {
+pub(super) struct Asked {
     stream: Stream,
     reader: BufReader<Stream>,
     server: thread::JoinHandle<()>,
@@ -94,7 +94,7 @@ impl Asked {
         serde_json::from_str(&line).unwrap()
     }
 
-    fn allowed(&mut self) -> PathBuf {
+    pub fn allowed(&mut self) -> PathBuf {
         match self.answer() {
             Answer::Run { log } => log,
             Answer::Refused { why } => panic!("{why}"),
@@ -108,7 +108,7 @@ impl Asked {
         why
     }
 
-    fn end(mut self, exit: i32) -> String {
+    pub fn end(mut self, exit: i32) -> String {
         write_line(&mut self.stream, &Said::Ended { exit: Some(exit), signal: None, ms: 12_000 }).unwrap();
         let text = loop {
             match self.answer() {

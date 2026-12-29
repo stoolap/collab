@@ -185,7 +185,7 @@ pub(crate) fn receipt_tone(row: &crate::store::ReceiptLine) -> ui::Token {
         R::Fail => ui::Token::Error,
         R::TimedOut | R::Stopped | R::Killed | R::CollabError | R::Unknown | R::Changed => ui::Token::Warning,
         R::Running => ui::Token::Info,
-        R::Waiting | R::NotRun | R::Given => ui::Token::Dim,
+        R::Waiting | R::NotRun | R::Given | R::NotNeeded => ui::Token::Dim,
     }
 }
 
