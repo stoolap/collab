@@ -1,0 +1,26 @@
+# Production Rust files over 1,200 lines: path, line count, reason.
+# Do not add a file or raise a count. Move code to another module instead.
+# Lower a count when its file gets shorter. Remove the line at 1,200 lines or fewer.
+src/agents.rs 1521 # Member state and its event handling share one type.
+src/app.rs 1463 # Shared session state and entry types are in one place.
+src/app/commands.rs 1274 # All slash commands share one dispatch.
+src/app/delivery.rs 1789 # Post display, wakes, delivery and task cost are together.
+src/app/events.rs 1218 # One dispatch handles all screen and member events.
+src/app/tsp/input.rs 1871 # Event loop, buttons and composer keys are together.
+src/app/tsp/review.rs 1461 # Diff, Plan and Branch panels share one review state.
+src/app/tsp/view.rs 1788 # Layout, first screen and composer are together.
+src/app/tsp/web_tape.rs 1362 # About 500 lines are in-file tests.
+src/cli/doctor.rs 1318 # About 640 lines are in-file tests.
+src/harness/claude.rs 3747 # About 1,770 lines are in-file tests.
+src/harness/openai/member.rs 1269 # Sign-in, instructions, side questions and turns are together.
+src/harness/openai/oauth.rs 1291 # Sign-in, token store and refresh are together.
+src/http.rs 1249 # About 530 lines are in-file tests.
+src/platform/proc.rs 1823 # Process control for each system and in-file tests are together.
+src/rules.rs 2816 # Most rule checks share helpers that read shell words.
+src/runtime/hub.rs 2100 # Posts, wakes and work state share one lock.
+src/runtime/server/checks.rs 1284 # Check queue, runs and evidence are together.
+src/runtime/server/tools.rs 1541 # One dispatch handles all member tools.
+src/store.rs 1948 # Schema, session and message queries are together.
+src/store/tasks.rs 1642 # Task, plan and review queries are together.
+src/tui/panels.rs 1309 # All terminal panels are together.
+src/tui/term.rs 1227 # All terminal cards are together.

@@ -4,6 +4,8 @@ use syn::visit::{self, Visit};
 
 #[path = "static_inventory/layers.rs"]
 mod layers;
+#[path = "static_inventory/sizes.rs"]
+mod sizes;
 
 #[derive(Default)]
 struct Statics(Vec<String>);
@@ -23,21 +25,23 @@ impl<'ast> Visit<'ast> for Statics {
     }
 }
 
-fn collect(root: &Path, dir: &Path, found: &mut Vec<String>, files: &mut BTreeMap<PathBuf, syn::File>) {
+fn collect(root: &Path, dir: &Path, found: &mut Vec<String>, files: &mut BTreeMap<PathBuf, syn::File>, lines: &mut BTreeMap<String, usize>) {
     for entry in std::fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
         if path.is_dir() {
-            collect(root, &path, found, files);
+            collect(root, &path, found, files, lines);
         } else if path.extension().is_some_and(|ext| ext == "rs") {
-            let (relative, file) = collect_file(root, &path, found);
+            let (relative, file, count) = collect_file(root, &path, found);
             if relative.starts_with("src") || relative.starts_with("desktop/src") {
+                lines.insert(relative.to_str().unwrap().replace('\\', "/"), count);
                 files.insert(relative, file);
             }
         }
     }
 }
 
-fn collect_file(root: &Path, path: &Path, found: &mut Vec<String>) -> (PathBuf, syn::File) {
+/// The file's path in the project, its syntax and its line count.
+fn collect_file(root: &Path, path: &Path, found: &mut Vec<String>) -> (PathBuf, syn::File, usize) {
     let source = std::fs::read_to_string(path).unwrap();
     let file = syn::parse_file(&source).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     let mut items = Statics::default();
@@ -45,7 +49,7 @@ fn collect_file(root: &Path, path: &Path, found: &mut Vec<String>) -> (PathBuf, 
     let relative = path.strip_prefix(root).unwrap();
     let label = relative.to_str().unwrap().replace('\\', "/");
     found.extend(items.0.into_iter().map(|name| format!("{label}:{name}")));
-    (relative.to_owned(), file)
+    (relative.to_owned(), file, source.lines().count())
 }
 
 #[test]
@@ -53,8 +57,9 @@ fn project_source_matches_its_inventories() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut found = Vec::new();
     let mut files = BTreeMap::new();
+    let mut lines = BTreeMap::new();
     for dir in ["src", "desktop/src", "examples"] {
-        collect(root, &root.join(dir), &mut found, &mut files);
+        collect(root, &root.join(dir), &mut found, &mut files, &mut lines);
     }
     for script in ["build.rs", "desktop/build.rs"] {
         collect_file(root, &root.join(script), &mut found);
@@ -71,6 +76,7 @@ fn project_source_matches_its_inventories() {
     let removed: Vec<_> = classified.iter().filter(|name| !found.contains(name)).collect();
     assert_eq!(found, classified, "unclassified: {unclassified:?}; removed: {removed:?}");
     layers::check(&files);
+    sizes::check(&lines);
 }
 
 #[test]
