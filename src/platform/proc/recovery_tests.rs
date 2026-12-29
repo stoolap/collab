@@ -1,3 +1,6 @@
+#[cfg(target_os = "linux")]
+use super::info::TICKS;
+use super::recovery::sweep_group;
 use super::*;
 use std::process::Command;
 use std::time::{Duration, Instant};

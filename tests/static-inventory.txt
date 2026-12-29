@@ -15,13 +15,13 @@ app src/browser/proxy/site.rs:RESOLVING
 app src/platform/ipc/project/ends.rs:STARTING
 app src/platform/proc.rs:EXITING
 app src/platform/proc.rs:GROUPS
-app src/platform/proc.rs:INSTALLING
-app src/platform/proc.rs:JOBS
-app src/platform/proc.rs:OWNER_JOB
-app src/platform/proc.rs:UI_LAUNCH
 app src/platform/proc/interrupt.rs:HELD
 app src/platform/proc/interrupt.rs:INTERRUPTED
 app src/platform/proc/interrupt.rs:TERMINATED
+app src/platform/proc/job.rs:INSTALLING
+app src/platform/proc/job.rs:JOBS
+app src/platform/proc/job.rs:OWNER_JOB
+app src/platform/proc/job.rs:UI_LAUNCH
 app src/platform/relay.rs:EARLY
 app src/platform/relay.rs:PROGRAM
 app src/platform/run.rs:RUN
@@ -41,7 +41,7 @@ thread src/platform/log.rs:TARGET
 
 # shared: immutable, clock, or unique counter, with no mutable project state
 shared src/platform/capture.rs:NO_TAIL
-shared src/platform/proc.rs:BOOT
+shared src/platform/proc/info.rs:BOOT
 shared src/runtime/approval_card.rs:NEXT
 shared src/runtime/hub/held_calls.rs:NEXT
 shared src/app/other_endpoints.rs:PAGES
