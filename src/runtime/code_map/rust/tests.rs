@@ -115,6 +115,7 @@ fn the_rust_scanner_matches_syn_on_tracked_sources() {
     let mut errors = Vec::new();
     let mut not_parsed = Vec::new();
     let mut checked = 0;
+    let mut names = std::collections::HashMap::<String, usize>::new();
     for path in rust_sources(root) {
         let source = std::fs::read_to_string(root.join(&path)).unwrap();
         let Ok(tree) = syn::parse_file(&source) else {
@@ -123,6 +124,11 @@ fn the_rust_scanner_matches_syn_on_tracked_sources() {
         };
         checked += 1;
         let (expected, actual) = (syn_items(&tree), ours(&source));
+        for (kind, name, ..) in &actual {
+            if *kind != Kind::Impl {
+                *names.entry(name.clone()).or_default() += 1;
+            }
+        }
         if expected != actual {
             let missing: Vec<_> = expected.iter().filter(|i| !actual.contains(i)).collect();
             let extra: Vec<_> = actual.iter().filter(|i| !expected.contains(i)).collect();
@@ -130,6 +136,11 @@ fn the_rust_scanner_matches_syn_on_tracked_sources() {
         }
     }
     println!("Compared {checked} Rust files with syn. Syn could not parse {}: {}.", not_parsed.len(), not_parsed.join(", "));
+    let mut counts = [0; 5];
+    for &count in names.values() {
+        counts[count.min(5) - 1] += 1;
+    }
+    println!("Distinct names with 1/2/3/4/5+ definitions: {counts:?}. new={}, run={}", names.get("new").unwrap_or(&0), names.get("run").unwrap_or(&0));
     assert!(checked > 100);
     assert!(errors.is_empty(), "{} files differ:\n{}", errors.len(), errors.join("\n"));
 }

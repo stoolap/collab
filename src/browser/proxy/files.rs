@@ -1,7 +1,5 @@
 //! Read regular files through a pinned root, never through a checked path string.
 
-mod root;
-
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs::File;
@@ -11,9 +9,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use ring::rand::{SecureRandom, SystemRandom};
-use root::Root;
 
 use super::{FileRule, Head, Socket, State, pump, send, status};
+use crate::platform::confined::{self as root, Root};
 
 pub(super) struct Files {
     address: SocketAddr,

@@ -12,6 +12,14 @@ mod tests;
 /// `None` means the caller stopped the scan. Incomplete source can still
 /// have complete definitions; keep those and the names seen in it.
 pub fn scan<'a>(source: &'a str, stopped: &dyn Fn() -> bool) -> Option<Source<'a>> {
+    scan_items(source, true, stopped)
+}
+
+pub(super) fn outline<'a>(source: &'a str, stopped: &dyn Fn() -> bool) -> Option<Source<'a>> {
+    scan_items(source, false, stopped)
+}
+
+fn scan_items<'a>(source: &'a str, include_uses: bool, stopped: &dyn Fn() -> bool) -> Option<Source<'a>> {
     let tokens = lex::scan(source, stopped)?;
     let mut file = Source::default();
     let mut imported = Vec::new();
@@ -51,7 +59,9 @@ pub fn scan<'a>(source: &'a str, stopped: &dyn Fn() -> bool) -> Option<Source<'a
         match text(key) {
             "use" => {
                 if let Some(end) = end_of(&tokens, source, key + 1, false, stopped) {
-                    imported.push((key..end.last, if public { UseKind::Reexport } else { UseKind::Import }));
+                    if include_uses {
+                        imported.push((key..end.last, if public { UseKind::Reexport } else { UseKind::Import }));
+                    }
                     at = end.last + 1;
                     continue;
                 }
@@ -65,7 +75,7 @@ pub fn scan<'a>(source: &'a str, stopped: &dyn Fn() -> bool) -> Option<Source<'a
                     let name = name_at.map_or("impl", text);
                     let container = contexts.last().map(|(_, name, _)| *name);
                     let test = test || contexts.last().is_some_and(|(_, _, test)| *test);
-                    if let Some(i) = name_at {
+                    if include_uses && let Some(i) = name_at {
                         names.push(i);
                     }
                     file.definitions.push(Definition {
@@ -97,6 +107,9 @@ pub fn scan<'a>(source: &'a str, stopped: &dyn Fn() -> bool) -> Option<Source<'a
         at = at.max(signature.saturating_sub(1)) + 1;
     }
 
+    if !include_uses {
+        return (!stopped()).then_some(file);
+    }
     let mut imported = imported.into_iter().peekable();
     names.sort_unstable();
     let mut names = names.into_iter().peekable();

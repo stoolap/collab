@@ -349,10 +349,11 @@ pub(super) fn permission(data: &Path, member: &str, cwd: &Path, edits: bool, fix
 
 // Match plain words only. Git can run helpers even for read commands.
 fn routine_read(command: &str) -> bool {
-    command.split("&&").all(|part| {
-        let mut words = part.split([' ', '\t']).filter(|word| !word.is_empty());
-        matches!((words.next(), words.next(), words.next()), (Some("pwd"), None, None) | (Some("ls"), None | Some("-l" | "-a" | "-la" | "-al"), None))
-    })
+    rules::direct_code_question(command)
+        || command.split("&&").all(|part| {
+            let mut words = part.split([' ', '\t']).filter(|word| !word.is_empty());
+            matches!((words.next(), words.next(), words.next()), (Some("pwd"), None, None) | (Some("ls"), None | Some("-l" | "-a" | "-la" | "-al"), None))
+        })
 }
 
 fn same_cwd(event: &Value, expected: &Path) -> bool {

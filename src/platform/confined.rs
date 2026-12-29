@@ -1,4 +1,4 @@
-//! A folder whose files the browser may read. Each system opens a file so
+//! A folder whose files collab may read. Each system opens a file so
 //! that a link added during the check cannot lead out of the folder.
 
 use std::fs::File;
@@ -7,14 +7,14 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::platform::paths::plain;
 
-pub(super) struct Root {
+pub(crate) struct Root {
     supplied: PathBuf,
     path: PathBuf,
     dir: system::Dir,
 }
 
 impl Root {
-    pub(super) fn new(path: &Path) -> io::Result<Self> {
+    pub(crate) fn new(path: &Path) -> io::Result<Self> {
         let supplied = std::path::absolute(path)?;
         let path = supplied.canonicalize()?;
         let dir = system::open_root(&path)?;
@@ -22,12 +22,12 @@ impl Root {
     }
 
     /// The part of an absolute `path` below this folder.
-    pub(super) fn below<'a>(&self, path: &'a Path) -> Option<&'a Path> {
+    pub(crate) fn below<'a>(&self, path: &'a Path) -> Option<&'a Path> {
         path.strip_prefix(&self.supplied).or_else(|_| path.strip_prefix(&self.path)).ok()
     }
 
     /// The regular file at `relative`, with its real path. `readable` gives its content.
-    pub(super) fn regular(&self, relative: &Path) -> io::Result<(PathBuf, File)> {
+    pub(crate) fn regular(&self, relative: &Path) -> io::Result<(PathBuf, File)> {
         if relative.as_os_str().is_empty() || !relative.components().all(|c| matches!(c, Component::Normal(_))) {
             return Err(denied());
         }
@@ -39,7 +39,7 @@ impl Root {
     }
 }
 
-pub(super) use system::{readable, unavailable};
+pub(crate) use system::{readable, unavailable};
 
 fn denied() -> io::Error {
     io::ErrorKind::PermissionDenied.into()
@@ -101,11 +101,11 @@ mod system {
         }
 
         /// Opens the checked regular inode again, not the name that led to it.
-        pub(in super::super::super) fn readable(file: File) -> io::Result<File> {
+        pub(crate) fn readable(file: File) -> io::Result<File> {
             File::open(format!("/proc/self/fd/{}", file.as_raw_fd()))
         }
 
-        pub(in super::super::super) fn unavailable(e: &io::Error) -> bool {
+        pub(crate) fn unavailable(e: &io::Error) -> bool {
             matches!(e.raw_os_error(), Some(libc::ENOSYS | libc::EPERM))
         }
     }
@@ -130,18 +130,18 @@ mod system {
             opened(unsafe { libc::openat(dir, path.as_ptr(), flags | libc::O_RDONLY | libc::O_NOFOLLOW_ANY | libc::O_CLOEXEC) })
         }
 
-        pub(in super::super::super) fn readable(file: File) -> io::Result<File> {
+        pub(crate) fn readable(file: File) -> io::Result<File> {
             Ok(file)
         }
 
-        pub(in super::super::super) fn unavailable(_: &io::Error) -> bool {
+        pub(crate) fn unavailable(_: &io::Error) -> bool {
             false
         }
     }
 
     use kernel::open_file;
     pub(super) use kernel::open_root;
-    pub(in super::super) use kernel::{readable, unavailable};
+    pub(crate) use kernel::{readable, unavailable};
 }
 
 #[cfg(windows)]
@@ -204,11 +204,11 @@ mod system {
         }
     }
 
-    pub(in super::super) fn readable(file: File) -> io::Result<File> {
+    pub(crate) fn readable(file: File) -> io::Result<File> {
         Ok(file)
     }
 
-    pub(in super::super) fn unavailable(_: &io::Error) -> bool {
+    pub(crate) fn unavailable(_: &io::Error) -> bool {
         false
     }
 }

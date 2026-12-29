@@ -299,6 +299,50 @@ pub(crate) fn in_tree(tree: &Path, at: &Path) -> bool {
     under(&lexical(at), &lexical(tree)) && real(at, 0).zip(real(tree, 0)).is_some_and(|(at, tree)| under(&at, &tree))
 }
 
+/// A member can ask only from its own worktree, not a linked directory.
+pub(crate) fn code_worktree(data: &Path, tree: &Path, cwd: &Path) -> Option<PathBuf> {
+    let expected = data.canonicalize().ok()?.join("worktrees").join(tree.file_name()?);
+    let tree = tree.canonicalize().ok()?;
+    let cwd = cwd.canonicalize().ok()?;
+    (under(&tree, &expected) && under(&expected, &tree) && under(&cwd, &tree)).then_some(tree)
+}
+
+/// Snapshot the rules once per scan, but apply them before opening each file.
+pub(crate) struct CodeReads<'a> {
+    data: &'a Path,
+    rules: String,
+    credentials: Vec<PathBuf>,
+}
+
+impl<'a> CodeReads<'a> {
+    pub(crate) fn new(data: &'a Path) -> Option<Self> {
+        Some(Self { data, rules: super::read(data).ok()?, credentials: credentials(data) })
+    }
+
+    pub(crate) fn allows(&self, tree: &Path, relative: &Path) -> bool {
+        if !relative.components().all(|c| matches!(c, Component::Normal(_))) {
+            return false;
+        }
+        let written = tree.join(relative);
+        let Ok(at) = written.canonicalize() else { return false };
+        if !under(&at, &written)
+            || !under(&written, &at)
+            || !under(&at, tree)
+            || private_settings(self.data, &at).is_some()
+            || credential(&self.credentials, &at, false)
+        {
+            return false;
+        }
+        for p in [relative, &at] {
+            let input = serde_json::json!({"file_path":p});
+            if super::broken(&self.rules, "Read", &input).is_some() {
+                return false;
+            }
+        }
+        true
+    }
+}
+
 /// `at` as the file system has it: its deepest part that is there with
 /// its symlinks followed, the rest as written (the file need not exist);
 /// a symlink whose target is not there yet (a write makes it) is followed

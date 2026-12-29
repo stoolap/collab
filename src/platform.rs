@@ -18,6 +18,7 @@
 pub(crate) mod browser;
 pub(crate) mod capture;
 pub mod command_shell;
+pub(crate) mod confined;
 pub(crate) mod files;
 pub(crate) mod git;
 pub mod ipc;

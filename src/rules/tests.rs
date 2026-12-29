@@ -4,6 +4,23 @@
 use super::*;
 
 #[test]
+fn claude_code_map_passes_the_shell_permission() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    let cwd = data.join("worktrees/ann");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let decide = |command| {
+        let event = json!({"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":command},"cwd":cwd,"permission_mode":"default"});
+        hook(data, Some("ann"), &event.to_string())
+            .map(|text| serde_json::from_str::<serde_json::Value>(&text).unwrap()["hookSpecificOutput"]["permissionDecision"].clone())
+    };
+    assert_eq!(decide("collab code 'src/file with spaces.rs:pick'"), Some(json!("allow")));
+    assert_ne!(decide("collab code $(cargo run)"), Some(json!("allow")));
+    std::fs::write(data.join(FILE), "Bash | collab code | Do not run code questions.\n").unwrap();
+    assert_eq!(decide("collab code pick"), Some(json!("deny")));
+}
+
+#[test]
 fn named_locks_keep_the_command_permissions() {
     use super::permit::{Decision, decide};
 

@@ -202,9 +202,10 @@ impl Hub {
     }
 
     /// The person's /stop, not an internal interrupt of a member's turn.
-    /// It also ends a member's own `collab verify`.
+    /// It also ends a member's own `collab verify` or `collab code`.
     pub(crate) fn stop_checks(&self, names: &[String]) {
         self.verifies.stop(names);
+        self.code_questions.stop(names);
         let all = names.iter().any(|n| n == "all");
         for c in &self.lock().checking {
             if all || names.contains(&c.owner) {

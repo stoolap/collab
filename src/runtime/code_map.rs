@@ -1,8 +1,73 @@
 //! Source spans for read-only code navigation.
 
 use std::ops::Range;
+use std::path::Path;
+use std::time::{Duration, Instant};
 
+mod files;
+mod links;
+mod reply;
 pub mod rust;
+mod search;
+#[cfg(test)]
+mod tests;
+
+pub(crate) enum Question<'a> {
+    Name(&'a [String]),
+    Path(&'a str),
+    Body(&'a str, &'a str),
+}
+
+impl<'a> Question<'a> {
+    pub(crate) fn of(words: &'a [String]) -> Self {
+        fn path(w: &str) -> bool {
+            w.contains(['/', '\\']) || Path::new(w).extension().is_some()
+        }
+        if let [one] = words {
+            let drive = usize::from(one.as_bytes().get(1) == Some(&b':')) * 2;
+            if let Some((p, name)) = one[drive..].split_once(':').map(|(p, name)| (&one[..drive + p.len()], name))
+                && path(p)
+                && !name.is_empty()
+                && !name.contains(['/', '\\'])
+            {
+                return Self::Body(p, name);
+            }
+            if path(one) {
+                return Self::Path(one);
+            }
+        }
+        Self::Name(words)
+    }
+
+    pub(crate) fn kind(&self) -> &'static str {
+        match self {
+            Self::Name(_) => "name",
+            Self::Path(_) => "path",
+            Self::Body(..) => "body",
+        }
+    }
+}
+
+pub(crate) struct Answer {
+    pub(crate) text: String,
+    pub(crate) words_only: bool,
+}
+
+pub(crate) fn answer(root: &Path, data: &Path, question: &Question<'_>, time: Duration, stopped: &dyn Fn() -> bool) -> Option<Answer> {
+    let start = Instant::now();
+    let stopped = &|| stopped() || start.elapsed() >= time;
+    let tree = files::Tree::read(root, data, time, stopped)?;
+    let paths = tree.paths();
+    let answer = match question {
+        Question::Name(words) => {
+            let file = if let [one] = words { reply::file(&tree, &paths, one, None, stopped) } else { None };
+            file.or_else(|| search::Index::read(&tree, &paths, words, stopped)?.reply(&tree, &paths, stopped))
+        }
+        Question::Path(path) => reply::file(&tree, &paths, path, None, stopped),
+        Question::Body(path, name) => reply::file(&tree, &paths, path, Some(name), stopped),
+    };
+    if stopped() { None } else { answer }
+}
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Kind {

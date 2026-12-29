@@ -332,6 +332,11 @@ pub(crate) fn git_blob_within(root: &Path, oid: &str, size: u64, limit: Duration
 
 /// Read the whole UTF-8 output or return nothing if it exceeds the limit.
 pub(crate) fn git_text_within(root: &Path, args: &[&str], bytes: u64, limit: Duration, stopped: &dyn Fn() -> bool) -> Option<String> {
+    String::from_utf8(git_bytes_within(root, args, bytes, limit, stopped)?).ok()
+}
+
+/// Keep non-UTF-8 output available for lists of paths separated by NUL.
+pub(crate) fn git_bytes_within(root: &Path, args: &[&str], bytes: u64, limit: Duration, stopped: &dyn Fn() -> bool) -> Option<Vec<u8>> {
     use std::io::{Read, Seek, SeekFrom};
     let mut out = tempfile::tempfile().ok()?;
     git_within(root, args, out.try_clone().ok()?.into(), limit, stopped)?;
@@ -339,9 +344,9 @@ pub(crate) fn git_text_within(root: &Path, args: &[&str], bytes: u64, limit: Dur
         return None;
     }
     out.seek(SeekFrom::Start(0)).ok()?;
-    let mut text = String::new();
-    out.take(bytes + 1).read_to_string(&mut text).ok()?;
-    (text.len() as u64 <= bytes && !stopped()).then_some(text)
+    let mut value = Vec::new();
+    out.take(bytes + 1).read_to_end(&mut value).ok()?;
+    (value.len() as u64 <= bytes && !stopped()).then_some(value)
 }
 
 fn git_within(root: &Path, args: &[&str], stdout: Stdio, limit: Duration, stopped: &dyn Fn() -> bool) -> Option<std::process::Output> {
