@@ -126,6 +126,9 @@ In `env/<name>`, add `COLLAB_CLAUDE_SEARCH=1` for one Claude Code member
 that does not run Haiku. Then run `/clear @name` to start a new conversation.
 The search agent runs Haiku and can only read and search the member's
 worktree. It cannot run a shell, use the network or call Collab tools.
+The main member also gets Read, Grep and Glob if its tool list lacks them.
+The normal permission and Collab rules still apply. If Collab refuses the
+search agent in an older conversation, run `/clear @name` to use it again.
 To turn it off, remove the line and run `/clear @name` again. A resumed
 conversation keeps its initial setting.
 

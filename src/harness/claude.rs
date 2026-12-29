@@ -220,7 +220,9 @@ pub(crate) fn command(l: &Launch, server: &str) -> io::Result<(Command, String, 
     let set = tool_set(l, &kept);
     let questions = set.is_some();
     let begins = l.session.is_none() && l.origin.is_none() && server != "--btw";
-    let search = set.is_some() && if begins { search::wanted(&l.paths.data, l.name) } else { search::enabled_in(&kept) };
+    let search_version =
+        set.and_then(|_| if begins { search::wanted(&l.paths.data, l.name).then_some(search::Version::V2) } else { search::version_in(&kept) });
+    let search = search_version.is_some();
     let mut args = vec![json!("mcp"), json!("--as"), json!(l.name), json!(server)];
     if let Some((_, flag)) = set {
         args.push(json!(flag));
@@ -237,9 +239,10 @@ pub(crate) fn command(l: &Launch, server: &str) -> io::Result<(Command, String, 
     // a side question's fork runs none; a skill's description cut at 500
     // characters, when to use it, in every call's prefix: a person's own
     // skill is whole, a long bundled one is cut
-    let hook = if search && server != "--btw" {
+    let hook = if let Some(version) = search_version.filter(|_| server != "--btw") {
         let tree = crate::platform::paths::canonical(l.dir)?;
-        json!({"type":"command", "command":exe, "args":[json!("hook"),json!(l.paths.data),json!(l.name),json!("--search-worktree"),json!(tree)],
+        let flag = if version == search::Version::V1 { "--search-v1-worktree" } else { "--search-worktree" };
+        json!({"type":"command", "command":exe, "args":[json!("hook"),json!(l.paths.data),json!(l.name),json!(flag),json!(tree)],
             "onFailure":"block"})
     } else {
         let mut hook = hook_command(exe, &l.paths.data, l.name);
@@ -266,8 +269,8 @@ pub(crate) fn command(l: &Launch, server: &str) -> io::Result<(Command, String, 
     let fresh_tools;
     let tools = if questions && let Some(list) = tools {
         let mut chosen = list.split(',').filter(|name| name.trim() != "AskUserQuestion").collect::<Vec<_>>();
-        if search && !chosen.iter().any(|name| matches!(name.trim(), "Agent" | "Task")) {
-            chosen.push("Agent");
+        if let Some(version) = search_version {
+            search::add_tools(&mut chosen, version);
         }
         fresh_tools = chosen.join(",");
         Some(fresh_tools.as_str())
@@ -329,8 +332,8 @@ pub(crate) fn command(l: &Launch, server: &str) -> io::Result<(Command, String, 
             Some(reason)
         }
     };
-    if search {
-        prompt.push_str(search::ATTESTATION);
+    if let Some(version) = search_version {
+        prompt.push_str(version.attestation());
     }
     if let Some((suffix, _)) = set {
         prompt.push_str(suffix);
@@ -530,7 +533,7 @@ fn start_inner(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>, first: O
     let tx = tx.clone();
     let (name, mcp) = (l.name.to_owned(), l.hub.and_then(|h| h.mcp()).map(std::path::Path::to_owned));
     proc.mcp = mcp.clone().map(|dir| McpNotice { dir, ix, tx: tx.clone() });
-    let parse = events_for(moves, forward, name, mcp, env, search::enabled_in(&prompt));
+    let parse = events_for(moves, forward, name, mcp, env, search::version_in(&prompt).is_some());
     match first {
         Some((first, before_write, folder)) => {
             proc.first = Some((first.message_id().to_owned(), before_write));
@@ -2405,6 +2408,17 @@ mod tests {
         let definition: Value = serde_json::from_str(&arg(&on, "--agents").unwrap()).unwrap();
         let child = &definition["collab-search"];
         assert_eq!(child["tools"], json!(["Read", "Grep", "Glob"]));
+        if let Some(list) = arg(&off, "--tools") {
+            let mut expected = list.split(',').collect::<Vec<_>>();
+            for (tool, alias) in [("Agent", "Task"), ("Read", "Read"), ("Grep", "Grep"), ("Glob", "Glob")] {
+                if !expected.iter().any(|name| [tool, alias].contains(&name.trim())) {
+                    expected.push(tool);
+                }
+            }
+            assert_eq!(arg(&on, "--tools"), Some(expected.join(",")));
+        } else {
+            assert!(arg(&on, "--tools").is_none());
+        }
         assert_eq!(child["model"], "haiku");
         assert_eq!(child["background"], false);
         assert_eq!(child["permissionMode"], "dontAsk");
@@ -2416,7 +2430,7 @@ mod tests {
         assert_eq!(guard["args"][3], "--search-worktree");
         assert_eq!(guard["args"][4], json!(crate::platform::paths::canonical(root.path()).unwrap()));
         assert!(arg(&on, "--append-system-prompt").unwrap().contains(search::BRIEF));
-        assert!(search::enabled_in(&new));
+        assert!(search::version_in(&new) == Some(search::Version::V2));
 
         std::fs::write(&saved, &new).unwrap();
         std::fs::remove_file(&setting).unwrap();
@@ -2429,6 +2443,15 @@ mod tests {
         let (side, ..) = command(&l, "--btw").unwrap();
         assert_eq!(arg(&side, "--append-system-prompt"), arg(&resume, "--append-system-prompt"));
         assert!(arg(&side, "--settings").unwrap().contains(" --btw"));
+        let v1 = new.replace(search::Version::V2.attestation(), search::Version::V1.attestation());
+        std::fs::write(&saved, v1).unwrap();
+        let (legacy, prompt, ..) = member(&l).unwrap();
+        assert!(search::version_in(&prompt) == Some(search::Version::V1));
+        assert!(arg(&legacy, "--settings").unwrap().contains("--search-v1-worktree"));
+        assert_eq!(arg(&legacy, "--agents"), arg(&on, "--agents"));
+        let expected = arg(&off, "--tools")
+            .map(|tools| if tools.split(',').any(|tool| matches!(tool.trim(), "Agent" | "Task")) { tools } else { format!("{tools},Agent") });
+        assert_eq!(arg(&legacy, "--tools"), expected);
         l.session = None;
         let (clear, prompt, ..) = member(&l).unwrap();
         assert_eq!(args(&clear), args(&off));

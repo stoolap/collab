@@ -2657,21 +2657,34 @@ fn a_claude_search_hook_allows_only_foreground_search_in_the_worktree() {
     std::fs::write(tree.join("kite.txt"), "fixture").unwrap();
     let escaped = temp.path().join("moss.txt");
     std::fs::write(&escaped, "outside fixture").unwrap();
-    let check = |tool: &str, input: serde_json::Value, agent: bool| {
+    let event = |tool: &str, input: serde_json::Value, agent: Option<&str>| {
         let mut event = serde_json::json!({"hook_event_name":"PreToolUse", "session_id":"trial", "tool_use_id":"call", "cwd":tree,
             "tool_name":tool, "tool_input":input, "permission_mode":"default", "model":"claude-opus-4-6"});
-        if agent {
+        if let Some(kind) = agent {
             event["agent_id"] = "search-1".into();
-            event["agent_type"] = "collab-search".into();
+            event["agent_type"] = kind.into();
         }
-        hook_with_search(&data, None, &event.to_string(), &tree, |_, _| None).map(|out| {
+        event.to_string()
+    };
+    let guarded = |event: &str, retired| {
+        hook_with_search(&data, None, event, &tree, retired, |_, _| None).map(|out| {
             let v: serde_json::Value = serde_json::from_str(&out).unwrap();
             assert_eq!(v["hookSpecificOutput"]["permissionDecision"], "deny");
             v["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap().to_owned()
         })
     };
+    let check = |tool: &str, input, agent: bool| guarded(&event(tool, input, agent.then_some(CLAUDE_SEARCH_AGENT)), false);
     let start = |kind: &str, background: bool| serde_json::json!({"subagent_type":kind,"run_in_background":background});
     assert_eq!(check("Agent", start("collab-search", false), false), None);
+    let start_v1 = event("Agent", start("collab-search", false), None);
+    assert_eq!(guarded(&start_v1, true).as_deref(), Some("collab-search needs a new conversation. Search with Bash."));
+    let report = || serde_json::json!({"message": "kite.txt:1 fixture"});
+    assert_eq!(check("SubagentHandback", report(), true), None);
+    assert!(check("SubagentHandback", report(), false).unwrap().contains("Only the collab-search"));
+    assert!(guarded(&event("SubagentHandback", report(), Some("other")), false).unwrap().contains("cannot verify"));
+    for invalid in [serde_json::json!({"message":false}), serde_json::json!({"message":"fixture","path":"kite.txt"})] {
+        assert!(check("SubagentHandback", invalid, true).unwrap().contains("only the report text"));
+    }
     for (kind, background, reason) in [("general-purpose", false, "only the collab-search"), ("collab-search", true, "run_in_background to false")] {
         assert!(check("Agent", start(kind, background), false).unwrap().contains(reason));
     }
@@ -2685,6 +2698,17 @@ fn a_claude_search_hook_allows_only_foreground_search_in_the_worktree() {
     assert!(check("Read", serde_json::json!({"file_path":"../moss.txt"}), true).unwrap().contains("worktree"));
     assert!(check("Grep", serde_json::json!({"path":"..","pattern":"fixture"}), true).unwrap().contains("worktree"));
     assert!(check("Glob", serde_json::json!({"pattern":"../*.txt"}), true).unwrap().contains("worktree"));
+    std::fs::write(data.join(FILE), "Read | kite.txt | denied by the person\nGrep | kite.txt | denied by the person\nGlob | kite.txt | denied by the person\n")
+        .unwrap();
+    assert!(check("Read", serde_json::json!({"file_path":"kite.txt"}), true).unwrap().contains("denied by the person"));
+    for tool in ["Grep", "Glob"] {
+        for (path, denied) in [(".", false), ("../moss.txt", false), ("kite.txt", true)] {
+            let event = event(tool, serde_json::json!({"path":path,"pattern":"fixture"}), None);
+            let plain = hook(&data, None, &event);
+            assert_eq!(hook_with_search(&data, None, &event, &tree, false, |_, _| None), plain);
+            assert_eq!(plain.is_some(), denied, "{tool} {path}: {plain:?}");
+        }
+    }
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink(escaped.parent().unwrap(), tree.join("link")).unwrap();

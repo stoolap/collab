@@ -2400,19 +2400,33 @@ pub fn hook_with_lock(data: &Path, name: Option<&str>, event: &str, held: impl F
 }
 
 /// Also enforces the search agent's narrower tool rules in an opted-in session.
-pub fn hook_with_search(data: &Path, name: Option<&str>, event: &str, tree: &Path, held: impl FnOnce(&str, &Path) -> Option<String>) -> Option<String> {
-    hook_rules(data, name, event, Some(tree), held)
+pub fn hook_with_search(
+    data: &Path,
+    name: Option<&str>,
+    event: &str,
+    tree: &Path,
+    retired: bool,
+    held: impl FnOnce(&str, &Path) -> Option<String>,
+) -> Option<String> {
+    hook_rules(data, name, event, Some((tree, retired)), held)
 }
 
 pub(crate) const CLAUDE_SEARCH_AGENT: &str = "collab-search";
+const SUBAGENT_HANDBACK: &str = "SubagentHandback";
 
-fn search_refusal(event: &serde_json::Value, tool: &str, input: &serde_json::Value, cwd: &Path, tree: &Path) -> Option<&'static str> {
+fn search_refusal(event: &serde_json::Value, tool: &str, input: &serde_json::Value, cwd: &Path, tree: &Path, retired: bool) -> Option<&'static str> {
     if event["agent_id"].is_null() && event["agent_type"].is_null() {
+        if tool == SUBAGENT_HANDBACK {
+            return Some("Only the collab-search agent can deliver a search report.");
+        }
         if !matches!(tool, "Agent" | "Task") {
             return None;
         }
         if input["subagent_type"] != CLAUDE_SEARCH_AGENT {
             return Some("Use only the collab-search agent.");
+        }
+        if retired {
+            return Some("collab-search needs a new conversation. Search with Bash.");
         }
         if input["run_in_background"] != false {
             return Some("Set run_in_background to false for collab-search.");
@@ -2427,6 +2441,11 @@ fn search_refusal(event: &serde_json::Value, tool: &str, input: &serde_json::Val
     }
     if event["agent_type"] != CLAUDE_SEARCH_AGENT || event["agent_id"].as_str().is_none_or(str::is_empty) {
         return Some("Collab cannot verify the collab-search agent.");
+    }
+    // Claude Code 2.1.358 can give the child this text-only report tool.
+    if tool == SUBAGENT_HANDBACK {
+        return (!input.as_object().is_some_and(|args| args.len() == 1 && args.get("message").is_some_and(serde_json::Value::is_string)))
+            .then_some("Give only the report text as message.");
     }
     let path = match tool {
         "Read" => input["file_path"].as_str(),
@@ -2451,7 +2470,7 @@ fn search_refusal(event: &serde_json::Value, tool: &str, input: &serde_json::Val
     None
 }
 
-fn hook_rules(data: &Path, name: Option<&str>, event: &str, search_tree: Option<&Path>, held: impl FnOnce(&str, &Path) -> Option<String>) -> Option<String> {
+fn hook_rules(data: &Path, name: Option<&str>, event: &str, search: Option<(&Path, bool)>, held: impl FnOnce(&str, &Path) -> Option<String>) -> Option<String> {
     // each refusal of a member's call is kept (`refusals`)
     let keep = |tool: &str, input: &serde_json::Value, rule: &str, reason: &str| {
         if let Some(name) = name {
@@ -2472,7 +2491,7 @@ fn hook_rules(data: &Path, name: Option<&str>, event: &str, search_tree: Option<
     }
     let cwd = Path::new(e["cwd"].as_str().unwrap_or(""));
     let input = &e["tool_input"];
-    if let Some(reason) = search_tree.and_then(|tree| search_refusal(&e, tool, input, cwd, tree)) {
+    if let Some(reason) = search.and_then(|(tree, retired)| search_refusal(&e, tool, input, cwd, tree, retired)) {
         keep(tool, input, "claude-search", reason);
         return Some(decided("deny", reason));
     }

@@ -548,7 +548,9 @@ fn main() -> ExitCode {
         }),
         Some("hook") if args.len() == 7 && args[3] == "--agy" => agy_hook(&args[1], &args[2], &args[4], &args[5], &args[6], false),
         Some("hook") if args.len() == 8 && args[3] == "--agy" && args[7] == "--plan" => agy_hook(&args[1], &args[2], &args[4], &args[5], &args[6], true),
-        Some("hook") if args.len() == 5 && args[3] == "--search-worktree" => hook(&args[1], Some(&args[2]), Some(Path::new(&args[4]))),
+        Some("hook") if args.len() == 5 && matches!(args[3].as_str(), "--search-worktree" | "--search-v1-worktree") => {
+            hook(&args[1], Some(&args[2]), Some((Path::new(&args[4]), args[3] == "--search-v1-worktree")))
+        }
         Some("hook") if (2..=3).contains(&args.len()) => hook(&args[1], args.get(2).map(String::as_str), None),
         Some("update") if args.len() == 1 => update(),
         Some(c @ ("login" | "logout")) if let Some(asked) = account(c, &args[1..]) => {
@@ -617,14 +619,14 @@ fn doctor(dir: &str) -> std::io::Result<()> {
 /// Claude Code's PreToolUse hook of a member: the group's rules in its data
 /// directory `data`, the event on stdin, a refusal on stdout; `name` is the
 /// member's, whose worktree is its own to edit.
-fn hook(data: &str, name: Option<&str>, search: Option<&Path>) -> std::io::Result<()> {
+fn hook(data: &str, name: Option<&str>, search: Option<(&Path, bool)>) -> std::io::Result<()> {
     // a refusal's reason goes to collab's log, not to the member's stderr
     let log = collab::platform::log::Target::open(&Path::new(data).join("collab.log")).ok();
     let _scope = log.as_ref().map(|log| log.enter());
     let mut event = String::new();
     let read = std::io::Read::read_to_string(&mut std::io::stdin(), &mut event).map(|_| event);
     if let Some(out) = hook_answer(read, |event| match search {
-        Some(tree) => collab::rules::hook_with_search(Path::new(data), name, event, tree, collab::cli::locks::held),
+        Some((tree, retired)) => collab::rules::hook_with_search(Path::new(data), name, event, tree, retired, collab::cli::locks::held),
         None => collab::rules::hook_with_lock(Path::new(data), name, event, collab::cli::locks::held),
     }) {
         // stdout gone: exit 2, which Claude Code takes as a refusal

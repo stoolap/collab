@@ -4,14 +4,45 @@ use serde_json::{Value, json};
 
 use crate::rules::CLAUDE_SEARCH_AGENT;
 
-pub(super) const ATTESTATION: &str = "\ncollab search agent: v1";
 pub(super) const BRIEF: &str =
     "Use the read-only collab-search agent in the foreground to search many files when you need only a short summary with file and line references.";
 
+const TOOLS: [&str; 3] = ["Read", "Grep", "Glob"];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Version {
+    V1,
+    V2,
+}
+
+impl Version {
+    pub(super) fn attestation(self) -> &'static str {
+        match self {
+            Self::V1 => "\ncollab search agent: v1",
+            Self::V2 => "\ncollab search agent: v2",
+        }
+    }
+}
+
 /// The marker is between launch settings and the saved MCP tool set, not
 /// part of the model's instructions.
-pub(super) fn enabled_in(kept: &str) -> bool {
-    kept.rsplit_once("\ncollab tool set: ").is_some_and(|(before, _)| before.ends_with(ATTESTATION))
+pub(super) fn version_in(kept: &str) -> Option<Version> {
+    let (before, _) = kept.rsplit_once("\ncollab tool set: ")?;
+    [Version::V1, Version::V2].into_iter().find(|v| before.ends_with(v.attestation()))
+}
+
+pub(super) fn add_tools(chosen: &mut Vec<&str>, version: Version) {
+    if !chosen.iter().any(|name| matches!(name.trim(), "Agent" | "Task")) {
+        chosen.push("Agent");
+    }
+    // Claude Code applies the parent's --tools restrictions to the child.
+    if version == Version::V2 {
+        for tool in TOOLS {
+            if !chosen.iter().any(|name| name.trim() == tool) {
+                chosen.push(tool);
+            }
+        }
+    }
 }
 
 pub(super) fn wanted(data: &Path, name: &str) -> bool {
@@ -22,12 +53,19 @@ pub(super) fn definition() -> Value {
     json!({(CLAUDE_SEARCH_AGENT): {
         "description": "Search many files in the worktree.",
         "prompt": "Use Read, Grep, and Glob in this worktree. Return at most 20 lines with file and line references.",
-        "tools": ["Read", "Grep", "Glob"],
+        "tools": TOOLS,
         "model": "haiku",
         "permissionMode": "dontAsk",
         "background": false,
         "maxTurns": 4,
     }})
+}
+
+#[test]
+fn a_claude_search_adds_only_missing_tools_to_a_custom_list() {
+    let mut tools = vec!["Bash", "Task", " Glob"];
+    add_tools(&mut tools, Version::V2);
+    assert_eq!(tools, ["Bash", "Task", " Glob", "Read", "Grep"]);
 }
 
 #[derive(Default)]
