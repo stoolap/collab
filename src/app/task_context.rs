@@ -18,7 +18,7 @@ use crate::rules::task_gate;
 use crate::runtime::forward;
 use crate::runtime::hub::MemberState;
 use crate::runtime::task_context as trial;
-use crate::store::task_context::{StartIds, StartOutcome, TaskStart};
+use crate::store::task_context::{EarlierTasks, StartIds, StartOutcome, TaskStart};
 
 mod earlier;
 
@@ -217,10 +217,10 @@ impl App {
         let Some(start) = self.delivery.task_context.starts.get_mut(&i) else { return false };
         let tasks = self.hub.read(|s| s.earlier_tasks(start.record.task)).unwrap_or_else(|e| {
             crate::log!("collab: could not read the earlier tasks of task {}: {e}", start.record.task);
-            Vec::new()
+            EarlierTasks::default()
         });
-        let head = start.record.head.clone();
-        if head.is_none() && tasks.is_empty() {
+        let (head, record) = (start.record.head.clone(), start.record.record.len());
+        if head.is_none() && tasks == EarlierTasks::default() {
             return self.begin_task_context(i);
         }
         let Some(tx) = self.tx.clone() else { return false };
@@ -230,7 +230,7 @@ impl App {
         if let Err(e) = self.event_workers.spawn("task context", move |close| {
             let cancelled = || stop.load(Ordering::Acquire) || close.load(Ordering::Acquire);
             let same = head.is_none() || trial::clean_head(&dir, cancelled) == head;
-            let earlier = same.then(|| earlier::render(&root, &tasks, &cancelled));
+            let earlier = same.then(|| earlier::render(&root, record, &tasks, &cancelled));
             if !cancelled() {
                 let _ = tx.send(Ev::TaskContextReady(i, stop, earlier));
             }

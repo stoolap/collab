@@ -181,19 +181,21 @@ impl Session {
     /// The finished tasks that `task` builds on: the one it follows, then
     /// those its title and criteria name, in their order. One with no merge
     /// and no approved pull request is left out.
-    pub fn earlier_tasks(&self, task: i64) -> Result<Vec<EarlierTask>> {
+    pub fn earlier_tasks(&self, task: i64) -> Result<EarlierTasks> {
+        let mut out = EarlierTasks::default();
         let mut rows = self.db.query("SELECT follows, title, accept FROM tasks WHERE id = $1", (task,))?;
         if !rows.advance() {
-            return rows.error().map_or(Ok(Vec::new()), Err);
+            return rows.error().map_or(Ok(out), Err);
         }
         let row = rows.current_row();
         let mut ids: Vec<i64> = row.get(0).and_then(Value::as_int64).into_iter().collect();
         named_tasks(text(row, 1), &mut ids);
         named_tasks(text(row, 2), &mut ids);
         drop(rows);
-        let mut out = Vec::new();
-        for id in ids.into_iter().filter(|id| *id != task).take(NAMED_MOST) {
-            out.extend(self.earlier_task(id)?);
+        ids.retain(|id| *id != task);
+        out.unread = ids.split_off(ids.len().min(NAMED_MOST));
+        for id in ids {
+            out.tasks.extend(self.earlier_task(id)?);
         }
         Ok(out)
     }
@@ -220,6 +222,14 @@ impl Session {
         done.sort_unstable_by_key(|d| d.id);
         Ok(Some(EarlierTask { id, title, landed, done }))
     }
+}
+
+/// What [`Session::earlier_tasks`] finds.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct EarlierTasks {
+    pub tasks: Vec<EarlierTask>,
+    /// The numbers named after the first [`NAMED_MOST`], not looked up.
+    pub unread: Vec<i64>,
 }
 
 /// A finished task that a new one builds on.
@@ -437,7 +447,8 @@ mod tests {
         let accept = "Read Task 3, task 3 and subtask 2 again.\nAlso task 10, task 4, task 5, task 6, task 1a, tasks 1 and task 7.";
         s.add_task_due(7, "After task://3 (from #1)", "bob", None, Some(accept), None, Some(1)).unwrap();
 
-        let found = s.earlier_tasks(7).unwrap();
+        let EarlierTasks { tasks: found, unread } = s.earlier_tasks(7).unwrap();
+        assert!(unread.is_empty());
         assert_eq!(found.iter().map(|t| t.id).collect::<Vec<_>>(), [1, 3, 5]);
         let range = |from: &str, to: &str| Landed::Merged { from: from.into(), to: to.into() };
         assert_eq!(found[0], EarlierTask { id: 1, title: "Part 1".into(), landed: range("aaaaaaa", "bbbbbbb"), done: Vec::new() });
@@ -447,7 +458,15 @@ mod tests {
             [(11, "First", Some("cid")), (13, "Second", Some("cid"))]
         );
         assert_eq!(found[2].landed, Landed::Pr(42));
-        assert!(s.earlier_tasks(1).unwrap().is_empty() && s.earlier_tasks(99).unwrap().is_empty());
+        for none in [1, 99] {
+            assert_eq!(s.earlier_tasks(none).unwrap(), EarlierTasks::default());
+        }
+
+        // after the first 20 numbers a task is only named, also one that landed
+        let many: String = (100..119).chain([8, 3, 5]).map(|id| format!("task {id}\n")).collect();
+        s.add_task_due(8, "After task 1", "bob", None, Some(&many), None, None).unwrap();
+        let found = s.earlier_tasks(8).unwrap();
+        assert_eq!((found.tasks.iter().map(|t| t.id).collect::<Vec<_>>(), found.unread), (vec![1], vec![3, 5]));
     }
 
     #[test]
