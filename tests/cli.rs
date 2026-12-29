@@ -63,7 +63,9 @@ fn read_json_asks_the_group_and_names_an_older_one() {
         (&["read", "--json"][..], "read-json ", "{\"id\":1}\n", (0, "{\"id\":1}\n", "")),
         (&["read", "--json", "-n", "5"], "read-json 5", "{\"id\":1}\n", (0, "{\"id\":1}\n", "")),
         (&["read", "-n", "5", "--json"], "read-json 5", "error: no command \"read-json\"", (1, "", old)),
+        (&["read", "--json"], "read-json ", "", (0, "", "")),
         (&["read", "-n", "5"], "read 5", "#1 ann [say] hi\n", (0, "#1 ann [say] hi\n", "")),
+        (&["read"], "read ", "", (0, "\n", "")),
     ] {
         let run = Command::new(env!("CARGO_BIN_EXE_collab"))
             .env("HOME", home.path())

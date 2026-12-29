@@ -948,7 +948,11 @@ fn group(cmd: &str, args: &[String]) -> std::io::Result<()> {
         }
         _ => e,
     })?;
-    println!("{}", out.trim_end());
+    let out = out.trim_end();
+    // no message is no JSON line, not an empty one
+    if !(json && out.is_empty()) {
+        println!("{out}");
+    }
     Ok(())
 }
 
