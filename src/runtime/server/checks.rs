@@ -182,8 +182,8 @@ impl Evidence {
                 }
                 Item::Command(cmd) => {
                     let line = format!("$ {cmd}");
-                    let in_check = accept.lines().any(|l| l == line);
-                    let ran = !in_check && hub.read(|s| s.passed_lines(id, sha))?.contains(&line);
+                    let in_check = accept.lines().filter_map(|l| l.strip_prefix("$ ")).any(|l| evidence::same_command(l, cmd));
+                    let ran = !in_check && !hub.read(|s| s.passed_lines(id, sha, &line, crate::rules::command_words))?.is_empty();
                     if ran {
                         self.runs.push(line);
                     }

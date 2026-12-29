@@ -21,6 +21,10 @@
 use super::*;
 use std::borrow::Cow;
 
+/// Gives the words that a shell line runs: `rules::command_words`, which is
+/// in a layer above this one.
+pub(crate) type Words = fn(&str) -> Vec<String>;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ReceiptKind {
     Check,
@@ -414,24 +418,33 @@ impl Session {
         Ok(id)
     }
 
-    /// The commands that the task's member ran at commit `sha` and that
-    /// passed each time there, as `$` lines of an accept. One bad or open
-    /// run between them is a reason to run the line again: a test can pass
-    /// by chance.
-    pub(crate) fn passed_lines(&self, task: i64, sha: &str) -> Result<Vec<String>> {
-        self.passed_runs(task, sha, NO_DELIVERY)
+    /// The `$` lines of `lines` whose command the task's member ran at commit
+    /// `sha` and that passed each time there. One bad or open run between
+    /// them is a reason to run the line again: a test can pass by chance. A
+    /// run is of each line with the same `words`, however the line writes them.
+    pub(crate) fn passed_lines(&self, task: i64, sha: &str, lines: &str, words: Words) -> Result<Vec<String>> {
+        self.passed_runs(task, sha, NO_DELIVERY, lines, words)
     }
 
     /// `passed_lines` as delivery `delivery` has them.
-    pub(super) fn passed_runs(&self, task: i64, sha: &str, delivery: i64) -> Result<Vec<String>> {
-        self.db
+    pub(super) fn passed_runs(&self, task: i64, sha: &str, delivery: i64, lines: &str, words: Words) -> Result<Vec<String>> {
+        let runs = self
+            .db
             .query(
-                "SELECT what FROM receipts WHERE task = $1 AND sha = $2 AND delivery = $3 AND place = $4 \
-                 AND result <> 'not run' GROUP BY what HAVING SUM(CASE WHEN result = 'pass' THEN 0 ELSE 1 END) = 0",
+                "SELECT what, result = 'pass' FROM receipts WHERE task = $1 AND sha = $2 AND delivery = $3 AND place = $4 AND result <> 'not run'",
                 (task, sha, delivery, IN_WORKTREE),
             )?
-            .map(|r| Ok(format!("$ {}", r?.get::<String>(0)?)))
-            .collect()
+            .map(|r| {
+                let r = r?;
+                Ok((words(&r.get::<String>(0)?), r.get(1)?))
+            })
+            .collect::<Result<Vec<(Vec<String>, bool)>>>()?;
+        let passed = |line: &str| {
+            let line = words(line);
+            let mut of_line = runs.iter().filter(|(run, _)| *run == line).peekable();
+            of_line.peek().is_some() && of_line.all(|(_, pass)| *pass)
+        };
+        Ok(lines.lines().filter(|l| l.strip_prefix("$ ").is_some_and(passed)).map(str::to_owned).collect())
     }
 
     /// Writes row `id`'s state. A row that has ended keeps its result.

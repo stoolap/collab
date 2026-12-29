@@ -115,6 +115,42 @@ fn a_rule_command_that_is_an_accept_line_runs_in_the_check() {
 }
 
 #[test]
+fn one_run_meets_each_line_that_writes_the_same_command() {
+    // the run is stored as the first line has it, or as the member wrote it
+    let two = "web/**: $ sh  web/check.sh\nweb/*.css: $ sh 'web/check.sh'\n";
+    for (rules, accept) in [("web/**: $ sh  web/check.sh\n", &["$ sh web/check.sh"][..]), (two, &[]), (two, &["$ sh -c 'sh web/check.sh'"])] {
+        let mut bed = bed(rules, accept, &["web/a.css"]);
+        bed.ran("sh web/check.sh", 0);
+        let rows = accepted(&mut bed, "ready");
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert!(rows[0].starts_with("pass: $ ") && rows[0].ends_with("(member's worktree)"), "{rows:?}");
+        assert!(!bed.f.hub.checking(1), "the check has no line left: {accept:?}");
+    }
+}
+
+#[test]
+fn a_failed_run_counts_for_each_way_to_write_its_command() {
+    let mut bed = bed("web/**: $ sh  web/check.sh\n", &[], &["web/a.css"]);
+    // stored as the member wrote it, before the rule was there
+    let rules = bed.f.paths.data.join("evidence");
+    std::fs::remove_file(&rules).unwrap();
+    bed.ran("sh web/check.sh", 1);
+    std::fs::write(&rules, "web/**: $ sh  web/check.sh\nweb/*.css: $ sh 'web/check.sh'\n").unwrap();
+    bed.ran("sh web/check.sh", 0);
+    let text = done(&mut bed, "ready");
+    assert!(text.starts_with(HEAD), "{text}");
+    assert_eq!(
+        text.lines().filter(|l| l.starts_with("- ")).collect::<Vec<_>>(),
+        ["- web/**, web/*.css: $ sh  web/check.sh. Run `collab verify -- sh  web/check.sh` at this commit."]
+    );
+    // with an accept line for it, the check runs it, not the old passes
+    let db = Database::open(&bed.f.paths.dsn).unwrap();
+    db.execute("UPDATE tasks SET accept = '$ sh web/check.sh' WHERE id = 1", ()).unwrap();
+    assert!(done(&mut bed, "ready").starts_with("finished task 1"));
+    assert_eq!(bed.check().as_deref(), Some("review.back"));
+}
+
+#[test]
 fn a_run_that_starts_while_done_reads_the_rules_sends_it_back() {
     let mut bed = bed("web/**: $ true\n", &[], &["web/a.css"]);
     bed.ran("true", 0);

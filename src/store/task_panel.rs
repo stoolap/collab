@@ -270,7 +270,7 @@ impl Session {
 
     /// Indexed reads for one selected task. No other task's history or metrics
     /// are loaded. Parts use the same records as the task review.
-    pub fn panel_task_detail(&self, id: i64) -> Result<Option<PanelTaskDetail>> {
+    pub(crate) fn panel_task_detail(&self, id: i64, words: receipts::Words) -> Result<Option<PanelTaskDetail>> {
         let mut rows = self.db.query(&format!("{SUMMARY} WHERE t.id = $1"), (id,))?;
         if !rows.advance() {
             return rows.error().map_or(Ok(None), Err);
@@ -293,7 +293,7 @@ impl Session {
         };
         // the check leaves out what passed in the member's worktree
         let mut passed_commands = match (row.get(8).and_then(Value::as_int64), row.get(2).and_then(Value::as_str)) {
-            (Some(delivery), Some(sha)) => self.passed_runs(id, sha, delivery)?,
+            (Some(delivery), Some(sha)) => self.passed_runs(id, sha, delivery, text(row, 5), words)?,
             _ => Vec::new(),
         };
         passed_commands.retain(|line| !checked.contains(line));
@@ -424,7 +424,8 @@ mod tests {
         record(&db, 56, 2, "claim", None);
         db.execute("INSERT INTO metrics (task, author, name, value) VALUES (1, 'ann', 'read', 2.5), (2, 'bob', 'read', 9.0)", ()).unwrap();
 
-        let detail = s.panel_task_detail(1).unwrap().unwrap();
+        let detail = |id| s.panel_task_detail(id, |line| vec![line.to_owned()]).unwrap();
+        let (detail, second, none) = (detail(1).unwrap(), detail(2).unwrap(), detail(99));
         assert_eq!(detail.history.len(), 50);
         assert_eq!(detail.history[0].id, 55);
         assert_eq!(detail.earlier, 5);
@@ -436,7 +437,7 @@ mod tests {
         assert_eq!(detail.source, Some(56));
         assert_eq!(detail.measurements.len(), 1);
         assert_eq!(detail.measurements[0].values, [2.5]);
-        assert_eq!(s.panel_task_detail(2).unwrap().unwrap().source, None);
-        assert!(s.panel_task_detail(99).unwrap().is_none());
+        assert_eq!(second.source, None);
+        assert!(none.is_none());
     }
 }

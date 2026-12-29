@@ -51,7 +51,7 @@ use paths::{
     own_tree, patched, person_file, private_settings, resolve, shut, under,
 };
 use shell::{Dollar, command_slice, dollars, read_group, shell_words_with_patches, shell_words_with_stdin, simple_group_source, starts};
-pub(crate) use shell::{Word, direct_lock, literal_argv, shell_words, starts as starts_shell_command, substitutions};
+pub(crate) use shell::{Word, argv_words, command_words, direct_lock, literal_argv, shell_words, starts as starts_shell_command, substitutions};
 
 use crate::platform::git::{branch, branch_member};
 

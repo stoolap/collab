@@ -250,11 +250,14 @@ impl App {
         if let Some(id) = screen.task_detail {
             let pr_mode = self.hub.pr_main_flow;
             if cache.detail.as_ref().is_none_or(|(d, _)| d.task.id != id) || (pr_mode && cache.detail_board != board) {
-                cache.detail = self.hub.try_read_board(|s, waits| (s.panel_task_detail(id).ok().flatten(), waits.clone())).and_then(|(detail, waits)| {
-                    let detail = detail?;
-                    let value = self.web_task_detail(&detail, &waits);
-                    Some((detail, value))
-                });
+                cache.detail = self
+                    .hub
+                    .try_read_board(|s, waits| (s.panel_task_detail(id, crate::rules::command_words).ok().flatten(), waits.clone()))
+                    .and_then(|(detail, waits)| {
+                        let detail = detail?;
+                        let value = self.web_task_detail(&detail, &waits);
+                        Some((detail, value))
+                    });
                 if pr_mode && cache.detail.is_some() {
                     board.clone_into(&mut cache.detail_board);
                 }

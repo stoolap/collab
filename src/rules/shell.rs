@@ -458,6 +458,20 @@ pub(crate) fn literal_argv(command: &str) -> Option<Vec<String>> {
         .collect()
 }
 
+/// The words that the shell line `line` runs. Two lines run the same command
+/// if theirs are equal, whatever their spaces, quotes or `sh -c`.
+pub(crate) fn command_words(line: &str) -> Vec<String> {
+    literal_argv(line).map_or_else(|| ["sh", "-c", line].map(str::to_owned).into(), |argv| argv_words(&argv))
+}
+
+/// `command_words` of a command that already has its arguments apart.
+pub(crate) fn argv_words(argv: &[String]) -> Vec<String> {
+    match argv {
+        [sh, c, script] if sh == "sh" && c == "-c" => command_words(script),
+        _ => argv.to_vec(),
+    }
+}
+
 /// The literal argv of a single lock call.
 pub(crate) fn direct_lock(command: &str) -> Option<Vec<String>> {
     let argv = literal_argv(command)?;

@@ -36,17 +36,30 @@ impl App {
         let head = Paragraph::new(head).wrap(Wrap { trim: false });
         let head_height = head.line_count(width).min(most) as u16;
         // under the command and dim: the rules are not the text to edit here
-        let rules = |most: usize| {
-            let lines = self
-                .check_evidence(most)
-                .map_or(Vec::new(), |(path, rules)| std::iter::once(path.as_str()).chain(rules.lines()).map(|line| Line::raw(line.to_owned())).collect());
-            Paragraph::new(lines).style(Style::default().add_modifier(ratatui::style::Modifier::DIM)).wrap(Wrap { trim: false })
-        };
-        // fewer rules on a low screen, which then says how many it left out
         let room = most - usize::from(head_height);
-        let shown = (1..=CARD_RULES).rev().find(|n| rules(*n).line_count(width) <= room).unwrap_or(0);
-        let rules = rules(shown);
-        let rules_height = rules.line_count(width).min(room) as u16;
+        let mut lines = Vec::new();
+        let mut rules_height = 0;
+        if let Some((path, rules)) = &check.evidence {
+            lines.push(Line::raw(evidence_head(path)));
+            lines.extend(rules.lines().take(CARD_RULES).map(Line::raw));
+            // a line that fits is one row: only the others need the wrap
+            let rows_of = |line: &Line| {
+                if line.width() <= usize::from(width) { 1 } else { Paragraph::new(line.clone()).wrap(Wrap { trim: false }).line_count(width) }
+            };
+            rules_height = lines.iter().map(rows_of).sum();
+            let all = rules.lines().count();
+            // fewer rules on a low screen, which then says how many it left out
+            while lines.len() > 1 && rules_height + usize::from(lines.len() <= all) > room {
+                rules_height -= lines.pop().as_ref().map_or(0, rows_of);
+            }
+            let more = all + 1 - lines.len();
+            if more > 0 {
+                lines.push(Line::raw(format!("and {more} more")));
+                rules_height += 1;
+            }
+        }
+        let rules = Paragraph::new(lines).style(Style::default().add_modifier(ratatui::style::Modifier::DIM)).wrap(Wrap { trim: false });
+        let rules_height = rules_height.min(room) as u16;
         let around = head_height + rules_height;
         let mut keys = Vec::new();
         if check.work.is_none() && check.editing {

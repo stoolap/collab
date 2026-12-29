@@ -144,7 +144,7 @@ fn a_line_that_passed_at_the_commit_does_not_run_again_at_done() {
     assert_eq!(lines(&bed.f.hub), [NO_CHECK, "pass: $ touch ran && false (member's worktree)"]);
     assert!(!bed.f.hub.checking(1));
     assert_eq!(table(&bed.f.hub, "SELECT step, whom FROM messages WHERE kind = 'done'"), "step | whom\ndone.review | person");
-    let detail = bed.f.hub.read(|s| s.panel_task_detail(1)).unwrap().unwrap();
+    let detail = bed.f.hub.read(|s| s.panel_task_detail(1, crate::rules::command_words)).unwrap().unwrap();
     assert_eq!(detail.passed_commands, ["$ touch ran && false"]);
 }
 
@@ -241,7 +241,7 @@ fn a_new_commit_runs_the_line_again_and_shows_the_newest_old_run() {
         "pass: $ echo y (member's worktree)".into(),
     ];
     assert_eq!(lines(&bed.f.hub), want);
-    let detail = bed.f.hub.read(|s| s.panel_task_detail(1)).unwrap().unwrap();
+    let detail = bed.f.hub.read(|s| s.panel_task_detail(1, crate::rules::command_words)).unwrap().unwrap();
     assert_eq!(detail.passed_commands, ["$ echo y", "$ echo x"]);
 }
 

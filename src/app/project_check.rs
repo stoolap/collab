@@ -64,8 +64,16 @@ pub(crate) struct Loaded {
 /// rows for the command.
 pub(crate) const CARD_RULES: usize = 5;
 
-fn evidence_head(path: &std::path::Path) -> String {
+pub(crate) fn evidence_head(path: &std::path::Path) -> String {
     format!("Evidence rules (edit this file to change them): {}", path.display())
+}
+
+impl State {
+    /// The rows that a terminal keeps for the rules: a heading of two and
+    /// the line on how many more there are.
+    pub(crate) fn evidence_rows(&self) -> usize {
+        self.evidence.as_ref().map_or(0, |(_, rules)| rules.lines().take(CARD_RULES + 1).count() + 2)
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -310,10 +318,10 @@ impl App {
     }
 
     /// The card's part on the evidence rules: a line that names their file,
-    /// then the first `most` of them and how many more there are.
-    pub(crate) fn check_evidence(&self, most: usize) -> Option<(String, String)> {
+    /// then the first of them and how many more there are.
+    fn check_evidence(&self) -> Option<(String, String)> {
         let (path, rules) = self.project_check.evidence.as_ref()?;
-        let mut shown: Vec<Cow<str>> = rules.lines().take(most).map(Cow::from).collect();
+        let mut shown: Vec<Cow<str>> = rules.lines().take(CARD_RULES).map(Cow::from).collect();
         let more = rules.lines().count() - shown.len();
         if more > 0 {
             shown.push(format!("and {more} more").into());
@@ -459,7 +467,7 @@ impl App {
         if command == "npm ci && npm test" {
             content.push(ui::text(NPM).key("npm").into());
         }
-        if let Some((head, rules)) = self.check_evidence(CARD_RULES) {
+        if let Some((head, rules)) = self.check_evidence() {
             content.push(ui::text(head).key("evidence").into());
             // plain text: a code block looks like the command field
             content.push(ui::text(ui::span(rules).style(ui::Token::Mono).style(ui::Token::Dim)).key("evidence-rules").into());
@@ -635,7 +643,7 @@ mod tests {
         // a long file leaves room for the command
         std::fs::write(&file, "a/**: shot\n".repeat(8)).unwrap();
         check(&mut app);
-        assert_eq!(app.check_evidence(CARD_RULES).unwrap().1, format!("{}and 3 more", "a/**: shot\n".repeat(5)));
+        assert_eq!(app.check_evidence().unwrap().1, format!("{}and 3 more", "a/**: shot\n".repeat(5)));
 
         std::fs::write(&file, "web/**: shot\n").unwrap();
         std::fs::write(dir.path().join("check"), "make test\n").unwrap();

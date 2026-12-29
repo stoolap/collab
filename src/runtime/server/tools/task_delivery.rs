@@ -519,9 +519,10 @@ impl Conn {
                 }
                 // the check leaves these out, and the person's rules are met,
                 // only for what the receipt shows
-                if let Some(c) = head.as_deref().filter(|_| !left_out.is_empty() || !evidence.runs.is_empty()) {
-                    let now = s.passed_lines(a.id, c)?;
-                    if let Some(line) = left_out.iter().chain(&evidence.runs).find(|line| !now.contains(line)) {
+                let relied: Vec<&str> = left_out.iter().chain(&evidence.runs).map(String::as_str).collect();
+                if let Some(c) = head.as_deref().filter(|_| !relied.is_empty()) {
+                    let now = s.passed_lines(a.id, c, &relied.join("\n"), crate::rules::command_words)?;
+                    if let Some(line) = relied.iter().find(|line| !now.iter().any(|l| l == *line)) {
                         return Ok(Err(format!("A new `collab verify` of `{line}` started during `done`. Wait for its result, then call `done` again.")));
                     }
                 }

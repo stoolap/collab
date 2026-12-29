@@ -42,6 +42,14 @@ impl Item {
         }
     }
 
+    /// Whether what meets one of them meets the other.
+    fn same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Command(a), Self::Command(b)) => same_command(a, b),
+            _ => self == other,
+        }
+    }
+
     /// The item as a rule, a refusal and the owner's `not needed` name it.
     fn text(&self) -> Cow<'_, str> {
         match self {
@@ -50,6 +58,11 @@ impl Item {
             Self::Command(cmd) => format!("$ {cmd}").into(),
         }
     }
+}
+
+/// Whether the shell lines `a` and `b` run the same words.
+pub(super) fn same_command(a: &str, b: &str) -> bool {
+    crate::rules::command_words(a) == crate::rules::command_words(b)
 }
 
 /// The rules that collab can read, and what is wrong with the other lines.
@@ -134,7 +147,7 @@ pub(super) fn needs(root: &Path, data: &Path, base: &str, commit: &str, quick: b
         let args = ["diff", "--name-only", "--no-renames", &range, "--", &format!(":(top,glob){glob}")];
         match hub::git_text_within(root, &args, PATH_BYTES, GIT_TIME, stop) {
             Some(paths) if paths.is_empty() => {}
-            Some(_) => match needs.iter_mut().find(|need| need.item == item) {
+            Some(_) => match needs.iter_mut().find(|need| need.item.same(&item)) {
                 Some(need) if need.globs.split(", ").any(|g| g == glob) => {}
                 Some(need) => _ = write!(need.globs, ", {glob}"),
                 None => needs.push(Need { item, globs: glob }),

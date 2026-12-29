@@ -332,7 +332,7 @@ impl Run {
 /// runs in a worktree of the commit.
 pub(super) fn left_out(s: &Session, task: i64, sha: &str, accept: &str) -> stoolap::Result<Vec<String>> {
     let review = s.review_accept(task, accept)?;
-    let mut lines = s.passed_lines(task, sha)?;
+    let mut lines = s.passed_lines(task, sha, accept, crate::rules::command_words)?;
     lines.retain(|line| !review.lines().any(|l| l == line));
     Ok(lines)
 }
@@ -376,7 +376,7 @@ fn counted(paths: usize) -> String {
 /// Whether running `argv` is running the accept line `line`: its own words,
 /// or the line as one script of `sh`.
 pub(super) fn meets(argv: &[String], line: &str) -> bool {
-    matches!(argv, [sh, c, script] if sh == "sh" && c == "-c" && script == line) || crate::rules::literal_argv(line).is_some_and(|words| words == argv)
+    crate::rules::argv_words(argv) == crate::rules::command_words(line)
 }
 
 /// `argv` as a line for a shell.
@@ -409,6 +409,9 @@ fn a_run_is_of_the_accept_line_with_the_same_words() {
         (&["cargo", "nextest", "run", "-E", "test(lexer)"], "cargo  nextest run -E 'test(lexer)'", true),
         (&["sh", "-c", "cargo fmt --check && cargo test"], "cargo fmt --check && cargo test", true),
         (&["sh", "-c", "cargo nextest run lexer"], "cargo nextest run lexer", true),
+        (&["sh", "-c", "cargo  nextest run 'lexer'"], "cargo nextest run lexer", true),
+        (&["cargo", "test"], "sh -c 'cargo test'", true),
+        (&["sh", "-c", "a  && b"], "a && b", false),
         (&["cargo", "nextest", "run"], "cargo nextest run lexer", false),
         (&["cargo", "nextest", "run", "lexer", "--no-run"], "cargo nextest run lexer", false),
         (&["cargo", "test", "$NAME"], "cargo test $NAME", false),
