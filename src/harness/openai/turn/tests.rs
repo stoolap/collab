@@ -1494,6 +1494,10 @@ fn an_image_goes_as_its_output_and_a_resume_sends_it_as_kept() {
     let sent = out(&got.lock().unwrap()[1]);
     assert_eq!(sent, serde_json::json!({"type": "function_call_output", "call_id": "c1", "output": image}));
     assert!(store.call_of("s1", "c1").unwrap().is_none(), "it changes nothing: no calls row");
+    // its record counts the text the model got: none
+    let mut recorded = String::new();
+    store.query("SELECT class, bytes, failed FROM openai_tool_calls", 1 << 10, &mut recorded).unwrap();
+    assert!(recorded.contains("read | 0 | false"), "{recorded}");
     // the file changes; a resume sends the item kept, byte for byte
     std::fs::write(dir.join("s.png"), b"\x89PNG\r\n\x1a\ntwo").unwrap();
     let mut items = Vec::new();

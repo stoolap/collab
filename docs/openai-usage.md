@@ -62,7 +62,7 @@ A command with more than one part takes one class, the first that fits of
 - `bytes` leaves images out.
 
 `collab retention --apply` removes these rows with the requests that made
-them. The description of `query` does not name this table yet, but
+them. A row with no `request` goes when it is older than the cutoff. The description of `query` does not name this table yet, but
 `query` can read it.
 
 ## Table migration backup

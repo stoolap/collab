@@ -122,6 +122,52 @@ fn declining_confirmation_keeps_detail_and_earlier_backups() {
     assert!(old.is_dir());
 }
 
+/// A call with no request goes at the effective cutoff, past the last
+/// request a fold took and also with no old request at all: shown first,
+/// in the backup, and only after the confirmation.
+#[test]
+fn old_calls_with_no_request_go_by_the_effective_cutoff() {
+    for requests in [0, 1] {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = paths(&dir);
+        let db = Database::open(&paths.dsn).unwrap();
+        // 31 days ago, the time of the old request
+        let at = seed(&db, 1);
+        if requests == 0 {
+            db.execute("DELETE FROM openai_requests", ()).unwrap();
+        }
+        for (bytes, days) in [(1_i64, 1), (2, 0), (3, -2)] {
+            db.execute(
+                "INSERT INTO openai_tool_calls (at, member, session, class, bytes, failed) VALUES ($1, 'ann', 's1', 'read', $2, false)",
+                (at - chrono::Duration::days(days) + chrono::Duration::hours(1), bytes),
+            )
+            .unwrap();
+        }
+        let left =
+            |db: &Database| db.query("SELECT bytes FROM openai_tool_calls ORDER BY id", ()).unwrap().map(|r| r?.get(0)).collect::<Result<Vec<i64>>>().unwrap();
+        let shown = "Cleanup removes 2 tool call records up to the effective cutoff";
+        let mut out = Vec::new();
+        run(&db, &paths, false, &mut out, |_| panic!("preview asked for confirmation")).unwrap();
+        assert!(String::from_utf8(out).unwrap().contains(shown));
+        run(&db, &paths, true, &mut Vec::new(), |_| Ok(false)).unwrap();
+        assert_eq!(left(&db), [1, 2, 3], "declined, {requests}");
+
+        let mut out = Vec::new();
+        run(&db, &paths, true, &mut out, |_| {
+            assert_eq!(left(&db), [1, 2, 3]);
+            Ok(true)
+        })
+        .unwrap();
+        let out = String::from_utf8(out).unwrap();
+        assert!(out.contains(shown) && out.contains("Verified backup:") && out.contains("Removed 2 tool call records"), "{out}");
+        assert_eq!(left(&db), [3], "{requests}");
+        assert_eq!(boundary(&db).unwrap().0, requests);
+        let mut out = Vec::new();
+        run(&db, &paths, true, &mut out, |_| panic!("nothing is left to confirm")).unwrap();
+        assert!(String::from_utf8(out).unwrap().contains("No detail removed. No backup created."));
+    }
+}
+
 #[test]
 fn low_free_space_refuses_before_confirmation_or_any_fold() {
     let dir = tempfile::tempdir().unwrap();

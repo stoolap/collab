@@ -64,8 +64,11 @@ const WATERMARK_AT: &str = "SELECT through_at FROM openai_retention_state WHERE 
 const WATERMARK_SET: &str = "INSERT INTO openai_retention_state (id, through, through_at) VALUES (1, $1, $2) \
     ON CONFLICT (id) DO UPDATE SET through = excluded.through, through_at = excluded.through_at";
 const DROP_FOLDED: &str = "DELETE FROM openai_requests WHERE id > $1 AND id <= $2";
-// The tool calls those requests made. One with no request goes by its time.
-const DROP_CALLS: &str = "DELETE FROM openai_tool_calls WHERE request <= $1 OR (request IS NULL AND at <= $2)";
+// The tool calls those requests made.
+const DROP_CALLS: &str = "DELETE FROM openai_tool_calls WHERE request <= $1";
+// The tool calls whose request row could not be kept go by their own time.
+const LOOSE_CALLS: &str = "SELECT COUNT(*) FROM openai_tool_calls WHERE request IS NULL AND at <= $1";
+const DROP_LOOSE_CALLS: &str = "DELETE FROM openai_tool_calls WHERE request IS NULL AND at <= $1";
 // The next rows a fold may take, in id order: it stops at the first past
 // the cut, so a clock that stepped back folds no row a later span reads.
 const CUT_BATCH: &str = "SELECT id, at FROM openai_requests WHERE id > $1 ORDER BY id LIMIT $2";
@@ -230,7 +233,7 @@ fn fold_batch(db: &Database, after: i64, through: i64, at: At, count: i64, befor
     if tx.execute(DROP_FOLDED, (after, through))? != count {
         return Err(stoolap::Error::internal("retention batch changed since it was selected"));
     }
-    tx.execute(DROP_CALLS, (through, at))?;
+    tx.execute(DROP_CALLS, (through,))?;
     before_commit(&mut tx)?;
     tx.commit()
 }
@@ -265,10 +268,14 @@ fn run_with_space(
             "Cleanup removes the entire individual request rows in this range, including turn, sequence, model, timestamp, per-request tokens, status, error, tries and duration, and the records of the tool calls they made. Summaries do not preserve a request time series."
         )?;
     }
+    let loose = db.query_one::<i64, _>(LOOSE_CALLS, (cut,)).map_err(io::Error::other)?;
+    if loose > 0 {
+        writeln!(out, "Cleanup removes {loose} tool call records up to the effective cutoff whose request was not kept.")?;
+    }
     if let Some((task, from)) = pin {
         writeln!(out, "Task {task}, first span {from}, holds {} rows beyond 30 days.", p.held)?;
     }
-    if p.rows == 0 || !apply {
+    if (p.rows == 0 && loose == 0) || !apply {
         writeln!(out, "No detail removed. No backup created.")?;
         return Ok(());
     }
@@ -296,6 +303,10 @@ fn run_with_space(
     }
     if removed != p.rows || store.api_spend().map_err(io::Error::other)? != spend {
         return Err(io::Error::other(format!("retention check failed after {removed} committed deletions; backup: {}", path.display())));
+    }
+    if loose > 0 {
+        let dropped = db.execute(DROP_LOOSE_CALLS, (cut,)).map_err(io::Error::other)?;
+        writeln!(out, "Removed {dropped} tool call records whose request was not kept.")?;
     }
     writeln!(out, "Removed {removed} detail rows. OpenAI Spend totals match.")
 }
@@ -648,9 +659,8 @@ fn an_interrupted_fold_does_not_advance_totals_or_watermark() {
     assert!(folded_names(&db).unwrap().is_empty());
     assert_eq!(store.api_spend().unwrap()["ann"].api, expected["ann"].api);
     let at = time(&db, "SELECT at FROM openai_requests WHERE id = 1").unwrap();
-    // the fold takes the calls of its requests, and those of no request by
-    // their time
-    for (bytes, request, at) in [(1_i64, Some(1_i64), at), (2, Some(2), at), (3, None, at), (4, None, at + chrono::Duration::seconds(1))] {
+    // the fold takes the calls of its requests only
+    for (bytes, request) in [(1_i64, Some(1_i64)), (2, Some(2)), (3, None)] {
         db.execute(
             "INSERT INTO openai_tool_calls (at, member, session, class, bytes, failed, request) VALUES ($1, 'ann', 's1', 'read', $2, false, $3)",
             (at, bytes, request),
@@ -659,7 +669,7 @@ fn an_interrupted_fold_does_not_advance_totals_or_watermark() {
     }
     fold_batch(&db, 0, 1, at, 1, |_| Ok(())).unwrap();
     let left = db.query("SELECT bytes FROM openai_tool_calls ORDER BY id", ()).unwrap().map(|r| r?.get(0)).collect::<Result<Vec<i64>>>().unwrap();
-    assert_eq!(left, [2, 4]);
+    assert_eq!(left, [2, 3]);
     db.close().unwrap();
 
     let db = Database::open(&dsn).unwrap();

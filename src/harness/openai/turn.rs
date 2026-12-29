@@ -937,10 +937,12 @@ impl Member<'_> {
                     }
                     result
                 };
-                made.push(store::ToolCall::ended(on, class, out.text.len(), out.is_error));
-                // an image goes as codex's view_image gives it: the output's content
+                // an image goes as codex's view_image gives it: the output's
+                // content, and its text only to the screens
+                let sent = (browser || !matches!(image, Some(Images::One(_)))).then_some(out.text.as_str());
+                made.push(store::ToolCall::ended(on, class, sent.map_or(0, str::len), out.is_error));
                 let output = match image {
-                    Some(Images::One(url)) => one_image(url, browser.then_some(out.text.as_str())),
+                    Some(Images::One(url)) => one_image(url, sent),
                     Some(Images::Pair(images)) => {
                         let [before, after] = images.map(|bytes| {
                             let mut url = "data:image/png;base64,".to_owned();
