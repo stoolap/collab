@@ -41,6 +41,11 @@ use crate::harness::{EffortChange, Features, Launch, SideAnswer, SideQuestion, S
 use crate::runtime::member::{AgentEvent, TurnRetry, sign_in::Provider};
 use crate::store::{self, Session};
 
+mod specs;
+
+use specs::{browser_spec, browser_spec_of, has_function, kept_tools, tools, tools_with};
+pub(super) use specs::{has_questions, has_task_edits, is_site_browser, kept_browser};
+
 /// Its models are the ones the signed-in plan lists: with no
 /// sign-in, the pickers show none and `accepts` takes none.
 pub(crate) const FEATURES: Features = Features {
@@ -112,74 +117,6 @@ pub fn window(model: &str, route: auth::Route) -> u64 {
 /// The window and default effort of model `slug` on `route`.
 fn windows(slug: &str, route: auth::Route) -> (Option<u64>, Option<&'static str>) {
     if route == auth::Route::Api { super::models::api_model(slug) } else { (super::models::window(slug), None) }
-}
-
-/// The tools a session keeps sending: `kept`, or those of before view_image
-/// (no view_image) if it kept none or they are not JSON.
-fn kept_tools(kept: Option<String>) -> Box<RawValue> {
-    kept.and_then(|t| RawValue::from_string(t).ok()).unwrap_or_else(|| tools(false, false))
-}
-
-/// `tools_with` no MCP tool: a session's tools before its first turn
-/// offers them.
-fn tools(images: bool, web: bool) -> Box<RawValue> {
-    tools_with(images, web, &[], false, false, false, false)
-}
-
-/// The tools the model is given: its own (view_image if `images`), then
-/// collab's in `mcp::TOOLS`'s order, but `wait` (collab runs the member),
-/// then `mcp`, the MCP tools' specs; then the service's web search if
-/// `web`. Made the same for a turn, a turn in plan mode and a side
-/// question, so the prompt cache serves all.
-fn tools_with(images: bool, web: bool, mcp: &[Value], questions: bool, job_status: bool, task_edits: bool, compare_shots: bool) -> Box<RawValue> {
-    let mut collab: Vec<Value> = prompt::collab_tools(images, questions, task_edits, compare_shots)
-        .iter()
-        .map(|t| serde_json::json!({"type": "function", "name": t["name"], "description": t["description"], "strict": false, "parameters": t["inputSchema"]}))
-        .collect();
-    if job_status && let Ok(spec) = serde_json::from_str(prompt::JOB_STATUS) {
-        collab.push(spec);
-    }
-    if mcp.iter().any(is_site_browser) {
-        crate::runtime::mcp::with_site_asks(&mut collab);
-    }
-    collab.extend_from_slice(mcp);
-    super::turn::specs(&collab, images, web)
-}
-
-fn browser_spec() -> Value {
-    use crate::runtime::mcp::Query;
-    browser_spec_of(if crate::platform::browser::SITE_SUPPORTED { Query::Site } else { Query::Visual })
-}
-
-fn browser_spec_of(set: crate::runtime::mcp::Query) -> Value {
-    let mut spec = crate::runtime::mcp::browser_spec_of(set);
-    let parameters = spec["inputSchema"].take();
-    serde_json::json!({"type":"function", "name":spec["name"], "description":spec["description"], "strict":false, "parameters":parameters})
-}
-
-pub(super) fn has_questions(specs: &RawValue) -> bool {
-    has_function(specs, "ask")
-}
-
-pub(super) fn kept_browser(specs: &RawValue) -> Option<Value> {
-    let mut all: Vec<Value> = serde_json::from_str(specs.get()).ok()?;
-    let Value::Array(tools) = all.first_mut()?.get_mut("tools")?.take() else { return None };
-    tools.into_iter().find(|t| t["name"] == "browser" && t["type"] == "function")
-}
-
-pub(super) fn is_site_browser(spec: &Value) -> bool {
-    spec["name"] == "browser" && spec["description"].as_str().is_some_and(|description| description.contains(crate::runtime::mcp::SITE_DESCRIPTION))
-}
-
-fn has_function(specs: &RawValue, name: &str) -> bool {
-    serde_json::from_str::<Vec<Value>>(specs.get())
-        .is_ok_and(|list| list.iter().any(|t| t["type"] == "namespace" && t["tools"].as_array().is_some_and(|tools| tools.iter().any(|t| t["name"] == name))))
-}
-
-pub(super) fn has_task_edits(specs: &RawValue) -> bool {
-    serde_json::from_str::<Vec<Value>>(specs.get()).is_ok_and(|list| {
-        list.iter().filter_map(|t| t["tools"].as_array()).flatten().any(|t| t["name"] == "post" && t["parameters"]["properties"]["retry"].is_object())
-    })
 }
 
 /// What the thread works with, made before it starts so a failure is the
