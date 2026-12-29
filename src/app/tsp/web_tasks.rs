@@ -681,6 +681,9 @@ mod tests {
             include_str!("../../runtime/server/tools/task_delivery.rs"),
             include_str!("../../store/plan_delegation.rs"),
             include_str!("../../store/tasks.rs"),
+            include_str!("../../store/tasks/delivery.rs"),
+            include_str!("../../store/tasks/plans.rs"),
+            include_str!("../../store/tasks/waits.rs"),
             include_str!("../commands.rs"),
         ];
         let steps: std::collections::BTreeSet<_> = producers
