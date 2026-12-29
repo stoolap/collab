@@ -60,6 +60,7 @@ exec sleep 60
         .unwrap();
         fs::set_permissions(fake, fs::Permissions::from_mode(0o700)).unwrap();
         let display = Display::start();
+        let _all_ended = AllEnded(dir.path());
         let mut command = test_command(stage);
         display.show(&mut command);
         command
@@ -83,7 +84,6 @@ exec sleep 60
             command.env_remove(name);
         }
         Process(command.spawn().unwrap()).success(stage, Duration::from_secs(80));
-        all_ended(dir.path());
     }
 }
 

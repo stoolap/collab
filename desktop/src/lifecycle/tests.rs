@@ -262,6 +262,7 @@ impl Drop for Display {
 
 fn run_window_test(test: &str, case_dir: &Path, home: &Path, tools: &Path, project: Option<(&Path, &Path)>) {
     let display = Display::start();
+    let _all_ended = AllEnded(case_dir);
     let mut command = Command::new(std::env::current_exe().unwrap());
     display.show(&mut command);
     if let Some((cli, root)) = project {
@@ -291,7 +292,8 @@ fn run_window_test(test: &str, case_dir: &Path, home: &Path, tools: &Path, proje
         .spawn()
         .unwrap();
     // Each wait in the test has its own limit. This one is for the whole test: the longest takes 23 s here and twice that on a hosted runner.
-    let deadline = Instant::now() + Duration::from_secs(100);
+    // With the wait of `AllEnded` it stays below the 120 s at which nextest kills the test and its folder stays.
+    let deadline = Instant::now() + Duration::from_secs(90);
     let status = loop {
         if let Some(status) = child.try_wait().unwrap() {
             break Some(status);
@@ -305,22 +307,42 @@ fn run_window_test(test: &str, case_dir: &Path, home: &Path, tools: &Path, proje
     };
     assert!(status.is_some_and(|status| status.success()), "{test}: {status:?}");
     assert!(case_dir.join("returned").is_file(), "the app loop did not return");
-    all_ended(case_dir);
 }
 
-/// Each process of the test in `case_dir` ends. A page's WebKit process ends up to a second after the app:
-/// if the folder is deleted before that, Mesa makes it again for its shader cache, and it stays in `/tmp`.
-fn all_ended(case_dir: &Path) {
-    let left = || {
-        let case_dir = case_dir.as_os_str().as_bytes();
+/// Drop waits until each process of the test in this folder ends, also when the test fails. A page's WebKit process ends
+/// up to a second after the app: if the folder is deleted before that, Mesa makes it again for its shader cache, and it
+/// stays in `/tmp`.
+struct AllEnded<'a>(&'a Path);
+
+impl AllEnded<'_> {
+    fn left(&self) -> Vec<String> {
+        let case_dir = self.0.as_os_str().as_bytes();
         fs::read_dir("/proc")
             .unwrap()
             .filter_map(|entry| Some(entry.ok()?.path()))
             .filter(|process| fs::read(process.join("environ")).is_ok_and(|env| env.windows(case_dir.len()).any(|part| part == case_dir)))
             .filter_map(|process| Some(format!("{} {}", process.display(), fs::read_to_string(process.join("comm")).ok()?.trim())))
-            .collect::<Vec<_>>()
-    };
-    until_or(|| left().is_empty(), || format!("the test left {:?}", left()));
+            .collect()
+    }
+}
+
+impl Drop for AllEnded<'_> {
+    fn drop(&mut self) {
+        let deadline = Instant::now() + LIMIT;
+        loop {
+            let left = self.left();
+            if left.is_empty() {
+                return;
+            }
+            if Instant::now() >= deadline {
+                // The failure that came first is the test's result. A second panic here would abort before the folder is deleted.
+                assert!(thread::panicking(), "the test left {left:?}");
+                eprintln!("the failed test left {left:?}");
+                return;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
 }
 
 fn reopen(app: &tauri::AppHandle, root: &Path) {
