@@ -292,7 +292,7 @@ fn run_window_test(test: &str, case_dir: &Path, home: &Path, tools: &Path, proje
         .spawn()
         .unwrap();
     // Each wait in the test has its own limit. This one is for the whole test: the longest takes 23 s here and twice that on a hosted runner.
-    // With the wait of `AllEnded` it stays below the 120 s at which nextest kills the test and its folder stays.
+    // With the wait and cleanup of `AllEnded` it stays below the 120 s at which nextest kills the test and its folder stays.
     let deadline = Instant::now() + Duration::from_secs(90);
     let status = loop {
         if let Some(status) = child.try_wait().unwrap() {
@@ -315,34 +315,123 @@ fn run_window_test(test: &str, case_dir: &Path, home: &Path, tools: &Path, proje
 struct AllEnded<'a>(&'a Path);
 
 impl AllEnded<'_> {
-    fn left(&self) -> Vec<String> {
+    fn left(&self) -> Vec<PathBuf> {
         let case_dir = self.0.as_os_str().as_bytes();
         fs::read_dir("/proc")
             .unwrap()
             .filter_map(|entry| Some(entry.ok()?.path()))
             .filter(|process| fs::read(process.join("environ")).is_ok_and(|env| env.windows(case_dir.len()).any(|part| part == case_dir)))
-            .filter_map(|process| Some(format!("{} {}", process.display(), fs::read_to_string(process.join("comm")).ok()?.trim())))
             .collect()
+    }
+
+    fn end(&self, process: &Path) -> Option<()> {
+        use rustix::process::{Pid, PidfdFlags, Signal, getpid, pidfd_open, pidfd_send_signal};
+
+        let pid = Pid::from_raw(process.file_name()?.to_str()?.parse().ok()?)?;
+        if pid == getpid() {
+            return None;
+        }
+        // Open first, then check ownership. A reused PID cannot redirect the signal.
+        let fd = pidfd_open(pid, PidfdFlags::empty()).ok()?;
+        let env = fs::read(process.join("environ")).ok()?;
+        let case_dir = self.0.as_os_str().as_bytes();
+        let owned = env
+            .split(|byte| *byte == 0)
+            .filter_map(|item| item.strip_prefix(b"COLLAB_DESKTOP_TEST_DIR=").or_else(|| item.strip_prefix(b"COLLAB_ROUND_TRIP_DIR=")))
+            .any(|value| value == case_dir);
+        owned.then_some(())?;
+        pidfd_send_signal(fd, Signal::KILL).ok()
+    }
+
+    fn wait(&self, limit: Duration) -> Vec<String> {
+        let deadline = Instant::now() + limit;
+        loop {
+            let left = self.left();
+            if left.is_empty() {
+                return Vec::new();
+            }
+            if Instant::now() >= deadline {
+                let report = left.iter().map(|process| process_record(process)).collect();
+                let cleanup_deadline = Instant::now() + Duration::from_secs(2);
+                let mut left = left;
+                while !left.is_empty() && Instant::now() < cleanup_deadline {
+                    for process in &left {
+                        let _ = self.end(process);
+                    }
+                    thread::sleep(Duration::from_millis(20));
+                    left = self.left();
+                }
+                if !left.is_empty() {
+                    eprintln!("test processes still present after cleanup: {left:?}");
+                }
+                return report;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
     }
 }
 
 impl Drop for AllEnded<'_> {
     fn drop(&mut self) {
-        let deadline = Instant::now() + LIMIT;
-        loop {
-            let left = self.left();
-            if left.is_empty() {
-                return;
-            }
-            if Instant::now() >= deadline {
-                // The failure that came first is the test's result. A second panic here would abort before the folder is deleted.
-                assert!(thread::panicking(), "the test left {left:?}");
-                eprintln!("the failed test left {left:?}");
-                return;
-            }
-            thread::sleep(Duration::from_millis(20));
+        let left = self.wait(LIMIT);
+        if !left.is_empty() {
+            // Keep the original failure if this test is already unwinding.
+            assert!(thread::panicking(), "the test left {left:?}");
+            eprintln!("the failed test left {left:?}");
         }
     }
+}
+
+fn process_record(process: &Path) -> String {
+    fn read(path: PathBuf) -> String {
+        fs::read_to_string(path).map_or_else(|_| "unreadable".into(), |text| text.trim().into())
+    }
+    let stat = read(process.join("stat"));
+    let mut fields = stat.rsplit_once(')').map_or("", |(_, fields)| fields).split_whitespace();
+    let state = fields.next().unwrap_or("unreadable");
+    let parent = fields.next().and_then(|pid| pid.parse::<u32>().ok());
+    let parent = parent.map_or_else(|| "unreadable".into(), |pid| format!("{pid} {}", read(PathBuf::from(format!("/proc/{pid}/comm")))));
+    let mut wait: Vec<_> = process
+        .join("task")
+        .read_dir()
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .map(|task| format!("{}:{}", task.file_name().to_string_lossy(), read(task.path().join("wchan"))))
+        .collect();
+    wait.sort_unstable();
+    let wait = if wait.is_empty() { "unreadable".into() } else { wait.join(", ") };
+    format!("{} {} state={state} parent={parent} wchan={wait}", process.display(), read(process.join("comm")))
+}
+
+#[test]
+fn a_process_left_by_a_window_test_is_recorded_and_ended() {
+    use std::os::unix::process::ExitStatusExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut child = Command::new("sleep").arg("5").env("COLLAB_DESKTOP_TEST_DIR", dir.path()).spawn().unwrap();
+    let left = AllEnded(dir.path()).wait(Duration::ZERO);
+    assert_eq!(child.wait().unwrap().signal(), Some(rustix::process::Signal::KILL.as_raw()));
+    let [line] = left.as_slice() else { panic!("expected one process: {left:?}") };
+    let state = line.strip_prefix(&format!("/proc/{} sleep state=", child.id())).and_then(|details| details.split_whitespace().next());
+    assert!(matches!(state, Some("R" | "S" | "D")), "{line}");
+    let parent_name = fs::read_to_string("/proc/self/comm").unwrap();
+    assert!(line.contains(&format!(" parent={} {} ", std::process::id(), parent_name.trim())), "{line}");
+    assert!(line.split_once(&format!(" wchan={}:", child.id())).is_some_and(|(_, channel)| !channel.is_empty()), "{line}");
+    assert!(!line.contains(dir.path().to_str().unwrap()), "{line}");
+}
+
+#[test]
+fn a_process_without_the_exact_test_marker_is_not_ended() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut child = Command::new("sleep").arg("5").env("COLLAB_DESKTOP_TEST_DIR", dir.path().join("other")).spawn().unwrap();
+    let process = PathBuf::from(format!("/proc/{}", child.id()));
+    // The old scan finds a substring. The cleanup must require the exact marker.
+    let guard = AllEnded(dir.path());
+    let ended = guard.end(&process);
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(ended.is_none());
 }
 
 fn reopen(app: &tauri::AppHandle, root: &Path) {

@@ -60,3 +60,6 @@ tauri = { version = "=2.12.7", features = ["test"] }
 tauri-plugin-updater = "=2.14.1"
 tempfile = "3.27.0"
 toml = "1.2.3"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+rustix = { version = "1.1.6", features = ["process"] }
