@@ -26,6 +26,9 @@ const EDGE_MAX: u32 = 8192;
 const PREVIEW_EDGE: u32 = 512;
 const WIDE_PREVIEW_EDGE: u32 = 384;
 const REVIEW_EDGE: u32 = 1568;
+// A tall review montage may exceed the comparison limit. Decode it to
+// 8-bit samples to cap the decoded buffer at 64 MiB, even for RGBA.
+const REVIEW_PIXELS: u64 = 16 << 20;
 
 pub(crate) fn delivery_preview_path(path: &Path) -> std::path::PathBuf {
     path.with_extension("preview.png")
@@ -57,7 +60,7 @@ pub(crate) fn delivery_preview(path: &Path, stopped: &dyn Fn() -> bool) -> Resul
     if bytes.len() as u64 > FILE_MAX {
         return Err("PNG exceeds 8 MiB.".into());
     }
-    let image = decode(&bytes, stopped)?;
+    let image = decode_with(&bytes, REVIEW_PIXELS, png::Transformations::EXPAND | png::Transformations::STRIP_16, stopped)?;
     let rect = image.rect;
     let (preview, _) = preview_with(&image, rect, REVIEW_EDGE, stopped, |image, source, x, y, w, h| {
         // Average the input area covered by this output pixel. Use integer
@@ -183,18 +186,22 @@ impl Image {
 }
 
 fn decode(bytes: &[u8], stopped: &dyn Fn() -> bool) -> Result<Image, String> {
+    decode_with(bytes, PIXEL_MAX, png::Transformations::EXPAND, stopped)
+}
+
+fn decode_with(bytes: &[u8], pixels: u64, transforms: png::Transformations, stopped: &dyn Fn() -> bool) -> Result<Image, String> {
     if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         return Err("Only PNG images are supported.".into());
     }
     let bad = |e: png::DecodingError| format!("Cannot decode PNG: {e}.");
     let mut decoder = png::Decoder::new(Cursor::new(bytes));
-    decoder.set_transformations(png::Transformations::EXPAND);
+    decoder.set_transformations(transforms);
     decoder.set_ignore_text_chunk(true);
     decoder.set_ignore_iccp_chunk(true);
     let info = decoder.read_header_info().map_err(bad)?;
     let (w, h) = (info.width, info.height);
-    if w > EDGE_MAX || h > EDGE_MAX || u64::from(w) * u64::from(h) > PIXEL_MAX {
-        return Err(format!("PNG is {w}x{h}. The limit is {EDGE_MAX} per edge and {PIXEL_MAX} pixels."));
+    if w > EDGE_MAX || h > EDGE_MAX || u64::from(w) * u64::from(h) > pixels {
+        return Err(format!("PNG is {w}x{h}. The limit is {EDGE_MAX} per edge and {pixels} pixels."));
     }
     let mut reader = decoder.read_info().map_err(bad)?;
     if reader.info().animation_control.is_some() {
@@ -321,6 +328,27 @@ fn a_delivery_preview_averages_pixels_keeps_the_original_and_can_stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tall_delivery_has_a_preview_but_still_exceeds_the_comparison_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = dir.path().join("montage.png");
+        let mut encoder = png::Encoder::new(std::fs::File::create(&original).unwrap(), 2400, 5344).write_header().unwrap();
+        let mut stream = encoder.stream_writer().unwrap();
+        let row = [180; 2400];
+        for _ in 0..5344 {
+            std::io::Write::write_all(&mut stream, &row).unwrap();
+        }
+        stream.finish().unwrap();
+        encoder.finish().unwrap();
+        let bytes = std::fs::read(&original).unwrap();
+        assert!(decode(&bytes, &|| false).err().unwrap().contains("8388608 pixels"));
+        delivery_preview(&original, &|| false).unwrap();
+        let scaled = decode(&std::fs::read(delivery_preview_path(&original)).unwrap(), &|| false).unwrap();
+        assert_eq!((scaled.rect.w, scaled.rect.h), (704, 1568));
+        assert_eq!(scaled.rgba(0, 1567), [180 * 257, 180 * 257, 180 * 257, u16::MAX]);
+        assert_eq!(std::fs::read(&original).unwrap(), bytes);
+    }
 
     fn rgba(w: u32, h: u32, pixels: &[(u32, u32)]) -> Image {
         let mut bytes = vec![0; (w * h * 4) as usize];

@@ -111,10 +111,17 @@ pub(super) fn keep_review_delta(hub: &Hub, root: &Path, id: i64, reviewer: &str,
     let save = || -> stoolap::Result<()> {
         let Some(base) = hub.read(|s| s.review_base(id, reviewer))? else { return Ok(()) };
         let Some(before) = base.sha.filter(|c| c != sha) else { return Ok(()) };
+        let limit = Duration::from_secs(2);
+        // A tree diff across a rebase can list main's unrelated paths. Keep the
+        // range-diff command, and list paths only for a confirmed linear update.
+        if command.starts_with("git range-diff ") || hub::git_out_within(root, &["merge-base", "--is-ancestor", &before, sha], limit, stop).is_none() {
+            let command = if command.starts_with("git range-diff ") { command.to_owned() } else { format!("git range-diff {before}...{sha}") };
+            return hub.write(|s| s.keep_review_delta(id, base.delivery, sha, &command, ""));
+        }
         let range = format!("{before}..{sha}");
         let command = if command.is_empty() || command.starts_with("git diff ") {
             let args = ["log", "--format=%h", "--no-walk=unsorted", &before, sha, "--"];
-            let abbreviations = hub::git_out_within(root, &args, Duration::from_secs(2), stop);
+            let abbreviations = hub::git_out_within(root, &args, limit, stop);
             let mut names = abbreviations.as_deref().unwrap_or_default().lines();
             match (names.next(), names.next()) {
                 (Some(a), Some(b)) => format!("git diff {a}..{b}"),
@@ -124,7 +131,7 @@ pub(super) fn keep_review_delta(hub: &Hub, root: &Path, id: i64, reviewer: &str,
             command.to_owned()
         };
         let args = ["diff", "--name-only", "--no-ext-diff", &range, "--"];
-        let text = match hub::git_text_within(root, &args, 256 * 1024, Duration::from_secs(2), stop) {
+        let text = match hub::git_text_within(root, &args, 256 * 1024, limit, stop) {
             Some(paths) => {
                 let mut text = String::new();
                 for file in paths.lines().take(20) {

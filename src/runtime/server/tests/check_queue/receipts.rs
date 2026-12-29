@@ -301,6 +301,39 @@ fn a_second_review_wake_has_only_changes_and_a_new_reviewer_gets_all_criteria() 
     assert!(moss_read.contains("Show an empty report") && moss_read.contains("- $ true\n  pass"), "{moss_read}");
 }
 
+#[test]
+fn a_rebased_review_points_to_range_diff_without_listing_mains_paths() {
+    let f = Fixture::new();
+    let root = &f.paths.root;
+    let base = git(root, &["rev-parse", "HEAD"]).unwrap();
+    std::fs::write(root.join("report.txt"), "draft\n").unwrap();
+    git(root, &["add", "report.txt"]).unwrap();
+    let (mut ann, first) = ann(&f, &["$ true"]);
+    let mut bob = Local::join(f.hub.clone(), &f.paths, "bob").unwrap();
+    done(&mut ann);
+    assert_eq!(f.result().about.step.as_deref(), Some("check.pass"));
+    call(&mut bob, "read", serde_json::json!({}));
+    bob.kept(true);
+    call(&mut bob, "review", serde_json::json!({"id": 1, "approve": false, "note": "Fix the report.", "findings": ["report.txt:1: replace the draft"]}));
+    assert_eq!(f.result().about.step.as_deref(), Some("review.back"));
+
+    git(root, &["reset", "--hard", &base]).unwrap();
+    std::fs::write(root.join("aaa-unrelated.txt"), "main only\n").unwrap();
+    git(root, &["add", "aaa-unrelated.txt"]).unwrap();
+    let main = f.commit();
+    git(root, &["switch", "--detach", &main]).unwrap();
+    std::fs::write(root.join("report.txt"), "final\n").unwrap();
+    git(root, &["add", "report.txt"]).unwrap();
+    let second = f.commit();
+    git(root, &["switch", "main"]).unwrap();
+    git(root, &["branch", "-f", "collab/ann", &second]).unwrap();
+    assert!(git(root, &["diff", "--name-only", &first, &second]).unwrap().contains("aaa-unrelated.txt"));
+    done(&mut ann);
+    assert_eq!(f.result().about.step.as_deref(), Some("check.pass"));
+    let wake = call(&mut bob, "read", serde_json::json!({}));
+    assert!(wake.contains("- Run `git range-diff ") && !wake.contains("aaa-unrelated.txt") && !wake.contains("```diff"), "{wake}");
+}
+
 /// The effect and the rows are written, the notice is not: collab was cut
 /// there. The check runs again at the next start, on the same rows.
 #[test]
