@@ -990,10 +990,12 @@ fn browser_settle_ends_at_stop() {
         check_file: Arc::new(|_| None),
         site: None,
     });
-    // Windows tries for up to 3 s to remove the profile.
+    // The 500 ms above show that a stop ends the wait. This limit shows only
+    // that the cleanup after it does not hang: on a loaded Windows machine
+    // the browser's processes took up to 5.8 s to end.
     let took = stopped.get().unwrap().elapsed();
     assert!(output.is_error && output.text.contains("The person stopped the call."), "{}", output.text);
-    assert!(took < Duration::from_secs(5), "{took:?}");
+    assert!(took < Duration::from_secs(20), "{took:?}");
 }
 
 #[test]

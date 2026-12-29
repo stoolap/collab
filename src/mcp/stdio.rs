@@ -414,6 +414,13 @@ pub(super) fn live(limits: &Limits) -> Result<(), Why> {
 /// Ends `child`, what it started, and what is left in its group.
 fn end(child: &mut Child) {
     let pid = child.id();
+    // On Windows all of them are in its job, which one system call ends.
+    // `taskkill` is a program that must start first.
+    #[cfg(windows)]
+    if matches!(proc::signal_group(pid), Ok(true)) {
+        let _ = child.wait();
+        return proc::ended(pid);
+    }
     proc::kill_tree(child);
     let _ = proc::kill_group(pid);
     proc::ended(pid);
@@ -441,3 +448,5 @@ fn read_lines(mut out: impl BufRead, line: &SyncSender<Result<Vec<u8>, Why>>) {
 
 #[cfg(all(test, unix))]
 mod tests;
+#[cfg(all(test, windows))]
+mod windows_tests;
