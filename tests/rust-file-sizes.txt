@@ -4,5 +4,4 @@
 src/app/commands.rs 1274 # All slash commands share one dispatch.
 src/app/events.rs 1218 # One dispatch handles all screen and member events.
 src/harness/openai/member.rs 1269 # Sign-in, instructions, side questions and turns are together.
-src/harness/openai/oauth.rs 1291 # Sign-in, token store and refresh are together.
 src/tui/term.rs 1227 # All terminal cards are together.

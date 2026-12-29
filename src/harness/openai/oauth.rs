@@ -19,15 +19,13 @@
 //! self-hosted-vms). collab registers as its own client; the tokens stay
 //! in collab's home, its owner's alone, and collab refreshes them.
 
-use std::fs::File;
 use std::io::{self, BufRead, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -35,10 +33,11 @@ use crate::harness::notice::{Action, Detail, ErrorText, Notice, UNKNOWN_CODE};
 use crate::harness::sign_in::{AUTHORIZE, BadAddress, CALLBACK, PastedAddress, SignInEvent};
 use crate::platform::browser::opener;
 
+pub use self::refresh::Signed;
 use self::returns::Waiting;
-use super::auth::{Failure, Login, NOT_SIGNED_IN, local};
+use self::store::{Granted, Record, Store, kept, stamp};
+use super::{QuotaId, models};
 use crate::http;
-use crate::platform::paths::make_dir;
 pub(super) use crate::platform::paths::write_secret;
 use crate::settings_paths::OPENAI_LOGIN as FILE;
 use crate::text::decode_base64 as base64url;
@@ -58,8 +57,6 @@ const DYNAMIC: &str = "dynamic_agent_client";
 const PORT: u16 = 1455;
 /// How long a sign-in waits for the browser.
 const LISTEN: Duration = Duration::from_secs(10 * 60);
-/// An access token this close to its end is refreshed first.
-const WINDOW: i64 = 5 * 60;
 /// The longest a request to the authorization server waits with nothing
 /// heard.
 const IDLE: Duration = Duration::from_secs(20);
@@ -67,173 +64,6 @@ const IDLE: Duration = Duration::from_secs(20);
 const TICK: Duration = Duration::from_millis(100);
 /// The most of an answer read.
 const BODY_MAX: usize = 64 << 10;
-/// The lock its refreshes take, one at a time across processes.
-const LOCK: &str = "codex-login.lock";
-
-/// The sign-in as it is kept: the record OpenAI's sign-in page describes.
-/// Signed out, only the host, the client and who it was are kept.
-#[derive(Serialize, Deserialize, Default, Clone, PartialEq)]
-#[serde(default)]
-struct Record {
-    /// This machine, to the authorization server: opaque, stable.
-    host_id: String,
-    /// The client the first sign-in registered.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    client_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    issuer: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    subject: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    email: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    access_token: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    refresh_token: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    token_type: Option<String>,
-    scopes: Vec<String>,
-    /// When the access token ends, in unix seconds.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    expires_at: Option<i64>,
-    /// No refresh before this, in unix seconds.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    earliest_refresh_at: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    saved_at: Option<String>,
-    /// The sign-in generation, compared only for equality. A refresh keeps it.
-    /// Fractional seconds reduce collisions between sign-ins.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    signed_in_at: Option<String>,
-    /// When the person signed out (`collab logout openai --chatgpt` or `/logout openai --chatgpt`): a
-    /// refresh the server refused signs out too, but does not write it.
-    /// A new sign-in takes it away.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    signed_out_at: Option<String>,
-}
-
-/// Who it is, with no token: a debug print shows no secret.
-impl std::fmt::Debug for Record {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Record").field("client_id", &self.client_id).field("subject", &self.subject).field("signed_in", &self.access_token.is_some()).finish()
-    }
-}
-
-impl Record {
-    /// Signed out: the tokens and their scopes gone.
-    fn sign_out(&mut self) {
-        self.access_token = None;
-        self.refresh_token = None;
-        self.token_type = None;
-        self.scopes.clear();
-        self.expires_at = None;
-        self.earliest_refresh_at = None;
-        self.saved_at = None;
-    }
-
-    /// Whether its access token is to be refreshed at `now`.
-    fn due(&self, now: i64) -> bool {
-        self.expires_at.is_none_or(|end| end - now <= WINDOW) && self.earliest_refresh_at.is_none_or(|t| now >= t)
-    }
-
-    /// A token answer's tokens, taken together. A refresh's answer with no
-    /// scope keeps the grant's scopes; a new sign-in starts signed out.
-    fn take(&mut self, g: Granted, now: i64) {
-        self.access_token = Some(g.access_token);
-        if let Some(r) = g.refresh_token {
-            self.refresh_token = Some(r);
-        }
-        if let Some(t) = g.token_type {
-            self.token_type = Some(t);
-        }
-        if let Some(s) = g.scope {
-            self.scopes = s.split_ascii_whitespace().map(str::to_owned).collect();
-        }
-        self.expires_at = g.expires_in.map(|s| now + s);
-        self.earliest_refresh_at = g.earliest_refresh_at;
-        self.saved_at = Some(stamp());
-    }
-}
-
-/// A token endpoint's answer.
-#[derive(Deserialize)]
-struct Granted {
-    access_token: String,
-    refresh_token: Option<String>,
-    id_token: Option<String>,
-    token_type: Option<String>,
-    expires_in: Option<i64>,
-    scope: Option<String>,
-    earliest_refresh_at: Option<i64>,
-}
-
-/// Where the sign-in is kept, and the authorization server it is with.
-struct Store {
-    dir: PathBuf,
-    issuer: String,
-}
-
-impl Store {
-    /// collab's home, with OpenAI's server; or, for a test's fake one,
-    /// COLLAB_AUTH_URL, which is on this machine only.
-    fn here() -> Result<Store, String> {
-        let dir = crate::platform::paths::collab_home().map_err(|e| e.to_string())?;
-        let issuer = match std::env::var("COLLAB_AUTH_URL") {
-            Ok(url) => local("COLLAB_AUTH_URL", &url)?,
-            Err(_) => ISSUER.to_owned(),
-        };
-        Ok(Store { dir, issuer })
-    }
-
-    fn url(&self, path: &str) -> String {
-        format!("{}{path}", self.issuer)
-    }
-
-    /// The kept record, when it is this server's: one kept for another is
-    /// refused, so that no token goes to a server it is not for.
-    fn read(&self) -> Result<Option<Record>, String> {
-        let rec: Record = match std::fs::read_to_string(self.dir.join(FILE)) {
-            Ok(text) => serde_json::from_str(&text).map_err(|_| format!("{FILE} is not as collab writes it"))?,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(format!("{FILE}: {e}")),
-        };
-        if rec.issuer.as_deref() != Some(&self.issuer) {
-            return Err(format!("{FILE} is kept for another authorization server than {}: collab uses none of it", self.issuer));
-        }
-        Ok(Some(rec))
-    }
-
-    /// The record written whole or not at all, readable by its owner only,
-    /// with this server's name. Signed out, without the plan's scope, or
-    /// another person's, the models listed for the record before go.
-    fn write(&self, rec: &Record) -> Result<(), String> {
-        let before = self.read().ok().flatten().and_then(|r| r.subject);
-        if rec.access_token.is_none() || !rec.scopes.iter().any(|s| s == DIRECT) || before != rec.subject {
-            let _ = std::fs::remove_file(self.dir.join(super::models::FILE));
-        }
-        let rec = &Record { issuer: Some(self.issuer.clone()), ..rec.clone() };
-        write_secret(&self.dir, FILE, rec).map_err(|e| format!("{FILE}: {e}"))
-    }
-
-    /// The refresh lock, held until the file is dropped; another process
-    /// holding it is waited for, until /stop. The system lets it go when a
-    /// process dies, so no lock is ever left behind.
-    fn lock(&self, stop: &AtomicBool) -> Result<File, String> {
-        let open = || -> io::Result<File> {
-            make_dir(&self.dir)?;
-            File::options().read(true).write(true).create(true).truncate(false).open(self.dir.join(LOCK))
-        };
-        let lock = open().map_err(|e| format!("{LOCK}: {e}"))?;
-        loop {
-            match lock.try_lock() {
-                Ok(()) => return Ok(lock),
-                Err(std::fs::TryLockError::WouldBlock) if stop.load(Ordering::Relaxed) => return Err(http::Error::Stopped.to_string()),
-                Err(std::fs::TryLockError::WouldBlock) => std::thread::sleep(TICK),
-                Err(std::fs::TryLockError::Error(e)) => return Err(format!("{LOCK}: {e}")),
-            }
-        }
-    }
-}
 
 /// One sign-in attempt: what its answer is checked against.
 struct Attempt {
@@ -409,20 +239,6 @@ fn plan_not_granted() -> ErrorText {
         Some("plan_scope_missing"),
         Action::SignInAgain,
     )
-}
-
-fn renew_failed(status: Option<u16>, code: Option<&'static str>) -> ErrorText {
-    rejection("OpenAI could not renew your sign-in", "Your sign-in is still saved. Try again in a moment.", status, code, Action::TryAgain)
-}
-
-fn ended(status: Option<u16>, code: Option<&'static str>) -> Failure {
-    Failure::SignIn(rejection(
-        "Your saved sign-in no longer works",
-        "Sign in with ChatGPT again, or sign out of ChatGPT in Collab to use an API key.",
-        status,
-        code,
-        Action::SignInAgain,
-    ))
 }
 
 fn sign_in_transport(error: http::Error) -> ErrorText {
@@ -694,15 +510,6 @@ pub fn sign_in(out: &mut dyn Write, browser: bool, stop: &AtomicBool) -> Result<
 
 fn listener(port: u16) -> Result<TcpListener, String> {
     TcpListener::bind(("127.0.0.1", port)).or_else(|_| returns::free_listener()).map_err(|e| e.to_string())
-}
-
-/// Where the sign-in is kept: a test's own collab home, as models::kept:
-/// the user's sign-in, or its absence, never reaches a test.
-fn kept() -> Result<Store, String> {
-    #[cfg(test)]
-    return Ok(Store { dir: super::models::HOME.with_borrow(Clone::clone).ok_or("a test sets no collab home")?, issuer: ISSUER.to_owned() });
-    #[cfg(not(test))]
-    Store::here()
 }
 
 pub(in crate::harness) fn plan_allowed() -> Result<bool, String> {
@@ -1023,10 +830,6 @@ fn sign_out_at(store: &Store, stop: &AtomicBool, pause: Duration) -> Result<&'st
     Ok(if revoked { "Signed out." } else { "Signed out here, but OpenAI did not confirm it: disconnect collab in ChatGPT's settings (Connected apps)." })
 }
 
-fn stamp() -> String {
-    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
-}
-
 /// Waits `d`; false on /stop.
 fn pause_for(d: Duration, stop: &AtomicBool) -> bool {
     let until = Instant::now() + d;
@@ -1037,151 +840,6 @@ fn pause_for(d: Duration, stop: &AtomicBool) -> bool {
         std::thread::sleep(TICK.min(until - Instant::now()));
     }
     true
-}
-
-/// The kept sign-in, as a member's requests use it: its access token,
-/// refreshed before it ends.
-pub struct Signed {
-    store: Store,
-    rec: Record,
-}
-
-impl Signed {
-    /// The sign-in `collab login openai` kept.
-    pub fn load() -> Result<Signed, Failure> {
-        Signed::at(Store::here()?)
-    }
-
-    /// None only when there was no plan sign-in or the person signed out.
-    /// A plan that ended on its own still blocks a switch to billed use.
-    pub(super) fn before_api() -> Result<Option<Self>, Failure> {
-        Self::before_api_at(kept()?)
-    }
-
-    pub(crate) fn allows_plan(&self) -> bool {
-        self.rec.scopes.iter().any(|scope| scope == DIRECT)
-    }
-
-    pub(super) fn still_current(&self) -> Result<bool, Failure> {
-        Ok(self.store.read()?.is_some_and(|r| r.access_token.is_some() && r.subject == self.rec.subject && r.signed_in_at == self.rec.signed_in_at))
-    }
-
-    fn before_api_at(store: Store) -> Result<Option<Self>, Failure> {
-        match store.read()? {
-            Some(rec) if rec.access_token.is_some() => Ok(Some(Self { store, rec })),
-            Some(rec) if rec.signed_out_at.is_none() => Err(ended(None, None)),
-            _ => Ok(None),
-        }
-    }
-
-    fn at(store: Store) -> Result<Signed, Failure> {
-        let rec = store.read()?.filter(|r| r.access_token.is_some()).ok_or_else(missing)?;
-        Ok(Signed { store, rec })
-    }
-
-    /// Refreshes the access token under the lock: one another process
-    /// refreshed while this waited is taken as it is, unless it is due too
-    /// or is the `refused` one.
-    fn refresh(&mut self, refused: Option<&str>, stop: &AtomicBool) -> Result<(), Failure> {
-        let _lock = self.store.lock(stop)?;
-        let kept = self.store.read()?.filter(|r| r.access_token.is_some()).ok_or_else(missing)?;
-        let now = chrono::Utc::now().timestamp();
-        self.rec = kept;
-        // a token another process refreshed is taken: due, or the refused
-        // one, it is refreshed, once the server allows it
-        let wanted = match refused {
-            Some(t) => self.rec.access_token.as_deref() == Some(t) && self.rec.earliest_refresh_at.is_none_or(|e| now >= e),
-            None => self.rec.due(now),
-        };
-        if !wanted {
-            return Ok(());
-        }
-        let client = self.rec.client_id.clone().unwrap_or_default();
-        let token = self.rec.refresh_token.clone().unwrap_or_default();
-        let body = form(&[("grant_type", "refresh_token"), ("client_id", &client), ("refresh_token", &token), ("resource", RESOURCE)]);
-        let (status, text) = call(http::post_form(&self.store.url("/api/accounts/oauth/token"), body.as_bytes(), stop, IDLE)).map_err(|error| {
-            Failure::Other(match error {
-                http::Error::Stopped => error.to_string().into(),
-                http::Error::Status(status, _) => renew_failed(Some(status), None),
-                _ => renew_failed(None, None),
-            })
-        })?;
-        if status != 200 {
-            const UNUSABLE: [&str; 7] = [
-                "invalid_grant",
-                "invalid_refresh_token",
-                "token_expired",
-                "refresh_token_expired",
-                "refresh_token_invalidated",
-                "refresh_token_reused",
-                "unauthorized",
-            ];
-            let code = error_code(&text, UNUSABLE.into_iter().chain(["invalid_client", "temporarily_unavailable"]));
-            if (400..500).contains(&status) && code.is_some_and(|c| UNUSABLE.contains(&c)) {
-                self.rec.sign_out();
-                self.store.write(&self.rec)?;
-                return Err(ended(Some(status), code));
-            }
-            if code == Some("invalid_client") {
-                return Err(Failure::Other(client_refused(status, "Your sign-in is still saved. Update Collab, then try again.", Action::TryAgain)));
-            }
-            return Err(Failure::Other(renew_failed(Some(status), code)));
-        }
-        let g: Granted = serde_json::from_str(&text).map_err(|_| Failure::Other(renew_failed(Some(status), Some("token_response_format"))))?;
-        self.rec.take(g, now);
-        Ok(self.store.write(&self.rec)?)
-    }
-}
-
-fn missing() -> Failure {
-    Failure::SignIn(NOT_SIGNED_IN.into())
-}
-
-impl Login for Signed {
-    /// The access token, refreshed first when it is due; none without the
-    /// plan's scope, checked on the token it returns.
-    fn access(&mut self, stop: &AtomicBool) -> Result<String, Failure> {
-        if self.rec.due(chrono::Utc::now().timestamp()) {
-            self.refresh(None, stop)?;
-        }
-        if !self.rec.scopes.iter().any(|s| s == DIRECT) {
-            return Err(Failure::SignIn(plan_not_granted()));
-        }
-        self.rec.access_token.clone().ok_or_else(missing)
-    }
-
-    /// A newer token when another process has one, else one refreshed,
-    /// once the server allows it.
-    fn refused(&mut self, token: &str, stop: &AtomicBool) -> Result<bool, Failure> {
-        self.refresh(Some(token), stop)?;
-        Ok(self.rec.access_token.as_deref().is_some_and(|t| t != token))
-    }
-
-    /// Under the lock sign-out takes: the same person, still signed in
-    /// with the plan's scope, else nothing is written.
-    fn keep(&mut self, stop: &AtomicBool, write: &mut dyn FnMut() -> Result<(), String>) -> Result<(), String> {
-        let _lock = self.store.lock(stop)?;
-        let same = self.store.read()?.is_some_and(|r| r.access_token.is_some() && r.subject == self.rec.subject && r.scopes.iter().any(|s| s == DIRECT));
-        if !same {
-            return Err("OpenAI: the sign-in ended or changed while the models were listed; they are not kept".into());
-        }
-        write()
-    }
-
-    /// The time the sign-in was made: a new `collab login openai` is a new
-    /// one. An older sign-in has none, and is "".
-    fn sign_in(&self) -> Option<String> {
-        Some(self.rec.signed_in_at.clone().unwrap_or_default())
-    }
-
-    fn quota_id(&self) -> Option<super::QuotaId> {
-        if let (Some(account), Some(generation)) = (&self.rec.subject, &self.rec.signed_in_at) {
-            return Some(super::QuotaId::Signed { account: account.clone(), generation: generation.clone() });
-        }
-        // A legacy record with no stable identity does not share quota
-        // observations across different tokens.
-        super::QuotaId::of_token(self.rec.access_token.as_deref()?)
-    }
 }
 
 /// A new host's ID: a random UUID, as OpenAI's page has it.
@@ -1286,6 +944,8 @@ fn b64(b: &[u8]) -> String {
     s
 }
 
+mod refresh;
 pub(in crate::harness) mod returns;
+mod store;
 #[cfg(test)]
 pub(crate) mod tests;

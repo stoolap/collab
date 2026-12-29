@@ -18,10 +18,14 @@
 use super::*;
 use std::collections::VecDeque;
 use std::io::{BufReader, Read};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use ring::signature::{RSA_PKCS1_SHA256, RsaKeyPair, RsaPublicKeyComponents};
 use serde_json::json;
+
+use super::super::auth::{Failure, Login};
+use super::refresh::missing;
 
 const KEY: &[u8] = include_bytes!("../../../../tests/fixtures/fake-login-rsa.pk8");
 const CLIENT: &str = "oaiapp_test1";
