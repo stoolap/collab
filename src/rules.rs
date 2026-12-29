@@ -46,11 +46,11 @@ mod shell_compare;
 use loop_guard::looped;
 pub use loop_guard::{LOOP, call_key, keep_loop};
 pub use paths::asked;
+pub(crate) use paths::in_tree;
 use paths::{
     ASK_HINT, CREDENTIAL_NAMES, CREDENTIALS, HOLDS_CREDENTIALS, closed, collab_name, credential, credential_glob, credentials, lexical, mcp_settings_message,
     own_tree, patched, person_file, private_settings, resolve, shut, under,
 };
-pub(crate) use paths::{CodeReads, code_worktree, in_tree};
 use shell::{Dollar, command_slice, dollars, read_group, shell_words_with_patches, shell_words_with_stdin, simple_group_source, starts};
 pub(crate) use shell::{Word, argv_words, command_words, direct_lock, literal_argv, shell_words, starts as starts_shell_command, substitutions};
 
@@ -135,11 +135,6 @@ fn script_runner(word: &str) -> bool {
 fn program(word: &str) -> &str {
     let name = word.rsplit(['/', '\\']).next().unwrap_or(word);
     name.strip_suffix(".exe").unwrap_or(name)
-}
-
-/// One local code question, with no shell expansion or second command.
-pub(crate) fn direct_code_question(command: &str) -> bool {
-    literal_argv(command).is_some_and(|argv| matches!(&argv[..], [exe, code, _, ..] if exe == "collab" && code == "code"))
 }
 
 /// Whether a shell command may run without a prompt in default mode.
@@ -1877,7 +1872,7 @@ fn reads(name: &str, rest: &[&str]) -> bool {
         "tern" => rest == ["--version"] || matches!(rest, ["docs", words @ ..] if !words.iter().any(|a| a.starts_with("--pane"))),
         "omp" | "rustc" | "rustup" | "cargo-nextest" => rest == ["--version"],
         // the board, read from the running group or its database
-        "collab" => matches!(rest, ["status"] | ["tasks"] | ["locks"] | ["code", _, ..]) || matches!(rest, ["status", dir] if !dir.starts_with('-')),
+        "collab" => matches!(rest, ["status"] | ["tasks"] | ["locks"]) || matches!(rest, ["status", dir] if !dir.starts_with('-')),
         "cat" | "ls" | "grep" | "rg" | "egrep" | "fgrep" | "head" | "tail" | "wc" | "diff" | "cmp" | "file" | "stat" | "du" | "tree" | "realpath"
         | "readlink" | "basename" | "dirname" | "pwd" | "echo" | "printf" | "test" | "[" | "true" | "cut" | "jq" | "less" | "nl" | "sha256sum" | "md5sum"
         | "xxd" | "od" | "strings" | "tac" | "column" | "bat" | "batcat" | "tr" => true,
@@ -2532,9 +2527,6 @@ fn hook_rules(data: &Path, name: Option<&str>, event: &str, search: Option<(&Pat
         }
         None if moving => ("ask", format!("{MOVE_ASK}{mode}")),
         None if forwarded => ("ask", format!("{MCP_ASK}{mode}")),
-        None if name.is_some() && tool == "Bash" && input["command"].as_str().is_some_and(direct_code_question) => {
-            ("allow", "Collab checks the read rules for each source file.".into())
-        }
         None => {
             if name.is_none() || tool != "Bash" || e["hook_event_name"] != "PreToolUse" || input["run_in_background"] != true || input.get("timeout").is_some()
             {

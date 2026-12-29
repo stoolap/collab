@@ -16,7 +16,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use collab::agents::Options;
-use collab::cli::{code, locks, mcp_server, shim, verify};
+use collab::cli::{locks, mcp_server, shim, verify};
 use collab::platform::paths::{Paths, person};
 use collab::runtime::hub::valid_name;
 use collab::runtime::mcp::Query;
@@ -301,7 +301,6 @@ example:
          done does not run a $ line of the task again when each run of it at that commit passed.\n\
          Example: collab verify -- cargo nextest run lexer",
     ),
-    ("Tools", "code", "find code in your worktree", code::HELP),
     (
         "Tools",
         "main-flow",
@@ -487,9 +486,6 @@ fn main() -> ExitCode {
         }
         if cmd == "verify" {
             return verify::run(rest).map_or_else(|e| exit(Err(e)), ExitCode::from);
-        }
-        if cmd == "code" {
-            return exit(code::run(rest));
         }
     }
     let args: Vec<String> = args.into_iter().map(|arg| arg.into_string().expect("command arguments must be UTF-8")).collect();

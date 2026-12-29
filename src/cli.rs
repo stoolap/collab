@@ -15,7 +15,6 @@
 //! The `collab` commands that look after collab itself: `doctor`, the MCP
 //! shim a member starts, and `update`.
 
-pub mod code;
 pub mod doctor;
 pub mod locks;
 pub mod mcp_server;

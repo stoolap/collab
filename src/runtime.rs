@@ -18,7 +18,6 @@
 pub(crate) mod approval_card;
 pub mod askpass;
 pub(crate) mod browser_approval;
-pub mod code_map;
 pub(crate) mod forward;
 pub(crate) mod grant;
 pub mod hub;

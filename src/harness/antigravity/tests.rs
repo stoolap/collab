@@ -350,17 +350,6 @@ fn antigravity_auto_reads_only_plain_commands_in_the_member_root() {
     assert!(matches!(permit("ls && pwd"), acp::Permission::Deny));
 }
 
-#[test]
-fn acp_code_map_passes_the_shell_permission() {
-    let dir = tempfile::tempdir().unwrap();
-    let data = dir.path();
-    let cwd = data.join("worktrees/alice");
-    std::fs::create_dir_all(&cwd).unwrap();
-    let permit = |command| hooks::permission(data, "alice", &cwd, false, false, &json!({"name":"run_command", "rawInput":{"CommandLine":command}}));
-    assert!(matches!(permit("collab code 'src/file with spaces.rs:pick'"), acp::Permission::AllowOnce));
-    assert!(!matches!(permit("collab code pick && cargo build"), acp::Permission::AllowOnce));
-}
-
 /// A member started with `--permission-mode plan` has no plan file: the
 /// mode alone holds it in plan, in both layers, with the group's commands
 /// approved too.

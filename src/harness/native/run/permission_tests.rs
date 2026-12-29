@@ -5,18 +5,6 @@ use serde_json::json;
 const ANN: (&str, &str) = ("ann", "openai");
 
 #[test]
-fn openai_code_map_passes_the_shell_permission() {
-    let dir = tempfile::tempdir().unwrap();
-    let data = dir.path();
-    let cwd = data.join("worktrees/ann");
-    std::fs::create_dir_all(&cwd).unwrap();
-    let env = shell::Env { member: Some(ANN.0), ..Default::default() };
-    let decide = |command| decide_with(data, ANN, &cwd, "default", "shell", &json!({"command":command}), Some(&|key| env.var(key)));
-    assert_eq!(decide("collab code pick"), Decision::Allow);
-    assert_ne!(decide("collab code pick && touch out"), Decision::Allow);
-}
-
-#[test]
 #[ignore = "measure alone on a pinned core"]
 fn native_shell_verdict_cost() {
     use std::sync::atomic::Ordering::Relaxed;

@@ -120,13 +120,7 @@ impl Scan {
                 edit(delete, Class::Search).max(ran.unwrap_or(Class::Search))
             }
             "git" => self.git(rest),
-            "collab" => {
-                if rest.first() == Some(&"code") {
-                    Class::Map
-                } else {
-                    Class::Collab
-                }
-            }
+            "collab" => Class::Collab,
             "cargo" => edit(matches!(cargo_sub(rest), Some("add" | "remove" | "rm" | "fix")) || rest.contains(&"--fix"), Class::BuildTest),
             "cargo-nextest" | "rustc" | "rustfmt" | "npm" | "npx" | "pnpm" | "yarn" | "bun" | "go" | "gofmt" | "make" | "cmake" | "ctest" | "ninja"
             | "pytest" | "tox" | "gradle" | "gradlew" | "mvn" | "dotnet" | "tsc" | "vitest" | "jest" | "eslint" | "prettier" | "ruff" | "black" => {
@@ -236,7 +230,6 @@ fn a_shell_command_takes_the_class_of_its_strongest_part() {
                 "cargo fmt",
             ],
         ),
-        (Class::Map, &["collab code quick_ahead", "collab code pick; rg pick src | head"]),
         (
             Class::Search,
             &[

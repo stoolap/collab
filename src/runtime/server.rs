@@ -38,7 +38,6 @@ use crate::store::{self, Msg, NO_COMMIT_END, Refusal, SYSTEM, Session};
 
 mod builds;
 mod checks;
-pub(crate) mod code;
 mod deps_archive;
 mod door;
 pub(crate) mod evidence;
@@ -503,9 +502,6 @@ fn serve(shared: &door::Shared, mut stream: Stream) -> io::Result<()> {
     };
     if let Some(request) = line.strip_prefix(verify::HELLO.as_bytes()) {
         return verify::serve(&group, request, reader, &stream);
-    }
-    if let Some(request) = line.strip_prefix(code::HELLO.as_bytes()) {
-        return code::serve(&group, request, &mut stream);
     }
     let door::Group { hub, db, root, data } = group;
     if let Some(request) = line.strip_prefix(super::askpass::HELLO) {

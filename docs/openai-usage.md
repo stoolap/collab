@@ -48,11 +48,11 @@ had claimed last, the call's class, the bytes of text the call gave the
 model, whether the call failed, and the `id` of its `openai_requests`
 row (`request`). It holds no command, path, search pattern or result.
 
-The classes are `read`, `search`, `map` (`collab code`), `edit`,
-`build_test`, `collab` (Collab's own tools) and `other`. Collab derives
-the class of a shell command from its text and does not keep the text.
-A command with more than one part takes one class, the first that fits of
-`edit`, `build_test`, `map`, `search`, `read`, `collab` and `other`.
+The classes are `read`, `search`, `edit`, `build_test`, `collab`
+(Collab's own tools) and `other`. Collab derives the class of a shell
+command from its text and does not keep the text. A command with more
+than one part takes one class, the first that fits of `edit`,
+`build_test`, `search`, `read`, `collab` and `other`.
 
 - `edit` counts files in the worktree, not files in a temporary
   directory. A script file that writes from inside is not seen: its call

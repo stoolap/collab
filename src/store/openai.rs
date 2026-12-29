@@ -37,8 +37,6 @@ pub(crate) enum CallClass {
     Collab,
     Read,
     Search,
-    /// `collab code`, the code map.
-    Map,
     BuildTest,
     Edit,
 }
@@ -50,7 +48,6 @@ impl CallClass {
             Self::Collab => "collab",
             Self::Read => "read",
             Self::Search => "search",
-            Self::Map => "map",
             Self::BuildTest => "build_test",
             Self::Edit => "edit",
         }
