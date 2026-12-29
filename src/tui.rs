@@ -30,7 +30,7 @@ use unicode_width::UnicodeWidthChar;
 use crate::agents::{Agent, Status};
 use crate::app::context::{COMPACT_AT, compacted, context_share, context_wait, contexts_summary, of_window};
 use crate::app::help::help_commands;
-use crate::app::spend::{MemberUsage, REPORTED_USD_SCOPE, SpendLine, limit_reset, requests, spend_context, spend_detail_available, spend_tokens};
+use crate::app::spend::{MemberUsage, SpendLine, limit_reset, requests, spend_context, spend_detail_available, spend_tokens};
 use crate::app::startup::StatusMsg;
 use crate::app::*;
 use crate::harness;

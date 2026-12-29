@@ -732,7 +732,7 @@ impl App {
             "detail",
             serde_json::json!({
                 "name": agent.name, "from": span.from, "to": span.to, "knownStart": span.known_start,
-                "meta": self.member_usage(agent).map(|usage| usage.compact()),
+                "meta": self.usage_words(agent, super::super::MemberUsage::compact),
             }),
         );
         if !steps.is_empty() {

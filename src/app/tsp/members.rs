@@ -511,7 +511,7 @@ impl App {
         if a.window > 0 {
             facts.push(super::super::context_words(a));
         }
-        facts.extend(self.member_usage(a).map(super::super::MemberUsage::detail));
+        facts.extend(self.usage_words(a, super::super::MemberUsage::detail));
         facts.extend(super::super::requests(a));
         facts.extend(self.openai_limits(a).map(|text| self.surface.web_clock_suffix(text)));
         if count > 0 {
@@ -556,10 +556,14 @@ impl App {
             .branches
             .get(&a.name)
             .map(|&(ahead, behind)| serde_json::json!({"name": worktree::branch(&a.name).to_string(), "ahead": ahead, "behind": behind}));
-        serde_json::json!({
+        let mut detail = serde_json::json!({
             "task": task, "context": (a.context > 0).then(|| serde_json::json!({"used": a.context, "limit": a.window})),
             "cache": cache, "cost": cost, "branch": branch,
-        })
+        });
+        if a.price_unknown() {
+            detail["usage"] = self.usage_words(a, super::super::MemberUsage::compact).into();
+        }
+        detail
     }
 
     fn member_tool_tail(&self, a: &Agent) -> (usize, Option<Node<Msg>>) {
@@ -655,7 +659,7 @@ impl App {
         } else if a.context > 0 {
             stats.insert("tokens".into(), a.context.into());
         }
-        if let Some(usd) = a.reported_usd {
+        if let Some(usd) = a.known_usd() {
             stats.insert("cost".into(), usd.into());
         }
         if let Some(t) = a.doing_for() {
@@ -684,8 +688,8 @@ impl App {
         if a.window > 0 {
             facts.push(super::super::context_words(a));
         }
-        if let Some(tokens @ super::super::MemberUsage::Tokens(_)) = self.member_usage(a) {
-            facts.push(tokens.detail());
+        if a.known_usd().is_none() {
+            facts.extend(self.usage_words(a, super::super::MemberUsage::detail));
         }
         facts.extend(super::super::requests(a));
         facts.extend(self.openai_limits(a).map(|text| self.surface.web_clock_suffix(text)));

@@ -36,9 +36,11 @@ function member(value: unknown) {
   const name = text(entry.name) ?? "";
   const total = typeof usage.input === "number" && typeof usage.output === "number" ? usage.input + usage.output : undefined;
   const merged = number(work.merged) || undefined;
-  return { name, mark: records(entry.mark), role: text(entry.role), left: entry.left === true, work, usage, total,
+  // Known dollars over all its tasks would be too low a mean.
+  const unpriced = usage.priceUnknown === true;
+  return { name, mark: records(entry.mark), role: text(entry.role), left: entry.left === true, work, usage, total, unpriced,
     values: [undefined, merged, ratio(work.firstPass, merged), number(work.sentBack), number(work.medianMs),
-      ratio(total, work.finished), ratio(usage.reportedUsd, work.finished), number(work.reviews)] };
+      ratio(total, work.finished), unpriced ? undefined : ratio(usage.reportedUsd, work.finished), number(work.reviews)] };
 }
 
 function Stats({ items }: { items: readonly [string, ReactNode, ReactNode?][] }) {
@@ -48,7 +50,7 @@ function Stats({ items }: { items: readonly [string, ReactNode, ReactNode?][] })
 }
 
 function Details({ row }: { row: ReturnType<typeof member> }) {
-  const { work, usage, total, values } = row;
+  const { work, usage, total, unpriced, values } = row;
   return <>
     <h3>Work</h3><Stats items={[
       ["Merged tasks", count(values[1])], ["First pass", values[2] === undefined ? "—" : `${count(work.firstPass)} of ${count(values[1])}`, "Approved at first review"],
@@ -59,7 +61,7 @@ function Details({ row }: { row: ReturnType<typeof member> }) {
       ["Tokens", `${tokens(usage.input)} in · ${tokens(usage.output)} out`, <>Cached {percent(ratio(usage.cached, usage.input))}</>],
       ["Requests", count(usage.requests), <>{count(usage.turns)} turns · {duration(usage.meanRequestMs)} per request</>],
       ["Tokens / turn", tokens(ratio(total, usage.turns)), "Mean"],
-      ["Reported USD", dollars(usage.reportedUsd), <>{dollars(values[6])} per finished task</>],
+      ["Reported USD", dollars(usage.reportedUsd), unpriced ? "Turns at another API address: price not known" : <>{dollars(values[6])} per finished task</>],
     ]} />
     {usage.retained === true && <p className="cb-perf-note">Some request records were removed by retention.</p>}
   </>;
@@ -115,6 +117,7 @@ export function Performance({ id, period, setPeriod, useNodeValue, button }: {
   }, [snapshot.members, column, ascending]);
   // Older frames provide team ratios too, but divide them by merges.
   const hasFinishedCounts = sorted.some(row => number(row.work.finished) !== undefined);
+  const leftOut = sorted.filter(row => row.unpriced).map(row => `@${row.name}`).join(", ");
   const date = dayFormat.formatRange(range.from, range.until - 1);
   const perDay = ratio(team.merged, period);
   return <section className="cb-perf" aria-label="Performance" aria-busy={ready && state === "loading" || undefined}>
@@ -138,7 +141,8 @@ export function Performance({ id, period, setPeriod, useNodeValue, button }: {
         ["Claim → merge", duration(team.medianMs), "Median"],
         ["Tokens per task", tokens(hasFinishedCounts ? team.tokensPerTask : undefined),
           team.cachedShare == null ? "Finished tasks" : `Finished tasks · ${percent(team.cachedShare)} cached`],
-        ["USD per task", dollars(hasFinishedCounts ? team.usdPerTask : undefined), "Finished tasks · reporting members"],
+        ["USD per task", dollars(hasFinishedCounts ? team.usdPerTask : undefined),
+          leftOut ? `Finished tasks · leaves out ${leftOut}: price not known` : "Finished tasks · reporting members"],
       ]} />
       {(winner || yesterday) && <div className="cb-perf-winner" data-empty={!winner || undefined}>
         {winner ? <><AwardStar /><MemberName name={winner} mark={sorted.find(row => row.name === winner)?.mark ?? {}} />
@@ -170,7 +174,7 @@ export function Performance({ id, period, setPeriod, useNodeValue, button }: {
             const metrics = [<><DayBars values={work.days} />{count(values[1])}</>, <>
               {values[2] !== undefined && <span className="cb-perf-pass" data-low={values[2] < 0.5 || undefined} style={{ "--pass": Math.min(values[2], 1) } as CSSProperties} />}{percent(values[2])}
             </>, <>{count(values[3])}{number(work.checkBack) ? <small> · {count(work.checkBack)} check</small> : null}</>, duration(values[4]),
-              tokens(values[5]), dollars(values[6]), <>{count(values[7])}{reviewsBack !== undefined && <small> · {percent(reviewsBack)} back</small>}</>];
+              tokens(values[5]), row.unpriced ? <small>price not known</small> : dollars(values[6]), <>{count(values[7])}{reviewsBack !== undefined && <small> · {percent(reviewsBack)} back</small>}</>];
             return <Fragment key={name}>
               <tr className="cb-perf-member" data-expanded={expanded || undefined} onClick={toggle}>
                 <th scope="row"><button type="button" aria-expanded={expanded} {...button(toggle)}><Icon name={expanded ? "chevron-down" : "chevron-right"} />

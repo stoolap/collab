@@ -48,12 +48,13 @@ pub(super) fn recap(l: &Launch, records: &str, api: Option<bool>) -> io::Result<
 /// `cmd`, the recap's request, run: its usage kept in the database `dsn`,
 /// an empty answer's too.
 pub(super) fn recap_run(mut cmd: Command, dsn: String, api: Option<bool>) -> SideRun {
+    let provider = if super::address::command_other(&cmd) { Some(crate::store::CLAUDE_OTHER) } else { Kind::Claude.provider() };
     SideRun::Exchange(Box::new(move |cancelled| {
         let (out, _) = crate::platform::proc::run_command(cmd.stderr(std::process::Stdio::null()), cancelled)?
             .ok_or_else(|| io::Error::new(io::ErrorKind::Interrupted, "the recap was stopped"))?;
         let (answer, spent) = recap_answer(&out);
         if let Some((cost, used)) = spent {
-            let kept = stoolap::Database::open(&dsn).and_then(crate::store::Session::new).and_then(|s| s.add_recap(cost, used, api, Kind::Claude.provider()));
+            let kept = stoolap::Database::open(&dsn).and_then(crate::store::Session::new).and_then(|s| s.add_recap(cost, used, api, provider));
             if let Err(e) = kept {
                 crate::log!("collab: the recap's usage was not kept: {e}");
             }

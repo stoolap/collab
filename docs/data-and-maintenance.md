@@ -126,6 +126,28 @@ Its `collab` is the program of the running group, so a member does not run
 an older `collab` of your PATH. Your own PATH does not change. On Windows,
 a member runs the `collab` of your PATH.
 
+## Use another API address for one Claude Code member
+
+{% include release-note.html after="0.9.2" %}
+
+Add `ANTHROPIC_BASE_URL=<address>` to `env/<name>`. The member uses that
+address from its next start. Claude Code reports dollars at Claude's prices
+for each address, so Collab does not use those dollars if the host is not
+`anthropic.com` or a name that ends with `.anthropic.com`:
+
+- Usage, the member's card and each turn receipt show the tokens and
+  `price not known`. Group totals name the members that they leave out.
+- A task with a turn at another address keeps its tokens and has no cost.
+  The task budget does not apply to the member.
+- In the `turns` table, `provider` is `claude-other`. `cost` and
+  `reported_usd` keep the last known totals.
+
+An `ANTHROPIC_BASE_URL` in the environment that starts Collab counts in the
+same way. A proxy that sends requests to Anthropic also has another address,
+so its price is not known. Collab does not read an address in Claude Code's
+own `settings.json`. Dollars recorded by version 0.9.2 or earlier stay in the
+charts by day.
+
 ## Try the Claude Code search agent
 
 {% include release-note.html after="0.9.2" %}

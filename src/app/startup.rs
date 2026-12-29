@@ -107,6 +107,12 @@ pub(super) fn kept_agent(paths: &Paths, hub: &Hub, opts: &Options, route: harnes
         a.dir = worktree::workdir_for(paths, n, Some(hub));
     }
     // its spend and contexts before a restart
+    a.other_address = harness::claude::address::member_other(paths, n);
+    if a.price_unknown()
+        && let Ok(used) = hub.read(|s| s.turns_used(n, crate::store::CLAUDE_OTHER))
+    {
+        a.tokens = used;
+    }
     match hub.write(|s| stoolap::Result::Ok((s.turns(n, agents::CONTEXTS)?, s.turn_cost(n, a.harness.provider())?, s.turn_api(n)?))) {
         Ok((turns, (base, reported_usd), api)) => {
             a.carry(&turns, base);

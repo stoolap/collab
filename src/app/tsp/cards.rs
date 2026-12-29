@@ -273,8 +273,7 @@ pub(super) fn handover_note(text: &str, reviewer: Option<&str>) -> String {
         let body = &text[head.len() + 2..];
         let mut notice = text;
         while let Some((before, fact)) = notice.rsplit_once('\n')
-            && fact.starts_with("· ")
-            && fact.contains(" · $")
+            && super::super::spend::receipt_line(fact)
         {
             notice = before;
         }
@@ -329,8 +328,7 @@ pub(super) fn notice_card(
     // a done's receipt ("· 14m · $1.20") is a fact, dim on its own line,
     // not the note's text; only the line collab put at its end
     let mut note: Vec<&str> = note.lines().collect();
-    let fact = |l: &str| l.starts_with("· ") && l.contains(" · $");
-    let keep = note.iter().rposition(|l| !fact(l)).map_or(0, |i| i + 1);
+    let keep = note.iter().rposition(|l| !super::super::spend::receipt_line(l)).map_or(0, |i| i + 1);
     let facts = note.split_off(keep);
     let note = note.join("\n");
     if !note.trim().is_empty() {

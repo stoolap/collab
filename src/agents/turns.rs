@@ -337,14 +337,22 @@ impl Agent {
         let mut reported = 0.0;
         if let Some(cost) = cost {
             let change = cost - self.cost_now;
-            self.reported_usd = Some(self.reported_usd.map_or(cost, |total| (total + change).max(0.0)));
-            // Its session's spend before, counted again: this one turn's
-            // historical delta is unknown.
-            if std::mem::take(&mut self.base_unknown) {
-                self.cost_before -= cost;
-                self.turn_from.0 = f64::INFINITY;
+            if self.price_unknown() {
+                // the session's count goes on and the totals stay, so a
+                // turn back at Anthropic's address adds its own dollars alone
+                self.cost_before -= change;
+                self.reported_usd.get_or_insert(0.0);
+                self.base_unknown = false;
             } else {
-                reported = change;
+                self.reported_usd = Some(self.reported_usd.map_or(cost, |total| (total + change).max(0.0)));
+                // Its session's spend before, counted again: this one turn's
+                // historical delta is unknown.
+                if std::mem::take(&mut self.base_unknown) {
+                    self.cost_before -= cost;
+                    self.turn_from.0 = f64::INFINITY;
+                } else {
+                    reported = change;
+                }
             }
             self.cost_now = cost;
         }

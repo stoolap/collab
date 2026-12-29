@@ -301,7 +301,7 @@ impl App {
                 spans.push(TapeSpan { key: n, t0, t1, state, label, tool: Some(tool), file });
             }
             // its spend beside its name, as omp's lanes have it
-            let meta = self.member_usage(a).map_or_else(String::new, super::super::MemberUsage::compact);
+            let meta = self.usage_words(a, super::super::MemberUsage::compact).unwrap_or_default();
             lanes.push(TapeLane { key: a.name.clone(), name: format!("@{}", a.name), member: true, status: tray_status(a, failure.is_some()).0, meta, spans });
         }
         // a lane per task the group moved since the stream began: where its

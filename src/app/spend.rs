@@ -217,7 +217,27 @@ impl GroupUsage {
     }
 }
 
-pub(crate) const REPORTED_USD_SCOPE: &str = "USD covers reporting members only · API-equivalent estimate";
+const REPORTED_USD_SCOPE: &str = "USD covers reporting members only · API-equivalent estimate";
+/// Said in place of dollars for a Claude Code member at an API address that
+/// is not Anthropic's.
+pub(crate) const PRICE_UNKNOWN: &str = "price not known";
+
+/// Whether `line` of a done's note is its receipt, "· 14m · $1.20": it
+/// ends with what the task cost, or that its price is not known.
+pub(crate) fn receipt_line(line: &str) -> bool {
+    line.starts_with("· ") && (line.contains(" · $") || line.contains(" · price not known"))
+}
+
+/// The members of `members` whose price is not known: "@kite, @moss"; none
+/// with no such member.
+pub(super) fn unpriced(members: &[&Agent]) -> Option<String> {
+    let mut names = String::new();
+    for a in members.iter().filter(|a| a.price_unknown()) {
+        names.push_str(if names.is_empty() { "@" } else { ", @" });
+        names.push_str(&a.name);
+    }
+    (!names.is_empty()).then_some(names)
+}
 
 /// An API key's limits as a response's head said them: "tokens 963k of
 /// 1M left · resets in 2s · requests 4,999 of 5,000 left". A reset under
@@ -320,7 +340,7 @@ pub(crate) fn requests(a: &Agent) -> Option<String> {
 /// Antigravity member has no request count, only the tokens of its turns.
 pub(crate) fn spend_detail_available(a: &Agent) -> bool {
     let f = a.harness.features();
-    if f.turn_tokens || f.turns_usage { a.tokens[1..].iter().any(|&n| n > 0) } else { a.tokens[0] > 0 }
+    if f.turn_tokens || a.sums_turns() { a.tokens[1..].iter().any(|&n| n > 0) } else { a.tokens[0] > 0 }
 }
 
 /// A member's token line under its opened Spend row. An Antigravity
@@ -331,7 +351,7 @@ pub(crate) fn spend_tokens(a: &Agent, expanded: bool) -> Option<String> {
         return None;
     }
     let f = a.harness.features();
-    if f.turn_tokens || f.turns_usage {
+    if f.turn_tokens || a.sums_turns() {
         let [_, input, cached, output] = a.tokens;
         Some(format!("{} in, {} cached, {} out in all recorded turns", count(input), count(cached), count(output)))
     } else {
@@ -563,7 +583,7 @@ pub(super) const SPEND_ROUTE_UNKNOWN: &str = "login not known";
 /// Spend's line of the dollars the Claude members spent on the API, from
 /// their turns kept since `turns.api` was added.
 pub(super) fn claude_api_line(members: &[&Agent]) -> String {
-    let mut members = members.iter().filter(|a| a.harness.features().billing == harness::Billing::Login && a.reported_usd.is_some()).peekable();
+    let mut members = members.iter().filter(|a| a.harness.features().billing == harness::Billing::Login && a.known_usd().is_some()).peekable();
     if members.peek().is_none() {
         "Claude API · usage not reported".into()
     } else {
@@ -574,9 +594,9 @@ pub(super) fn claude_api_line(members: &[&Agent]) -> String {
 
 /// How the Claude members pay, as Spend's Claude section says it: none
 /// with no Claude member; Unknown until a started one said it, and when
-/// the started ones differ.
+/// the started ones differ. One at another address (`unpriced`) says none.
 pub(super) fn claude_route(members: &[&Agent]) -> Option<Paid> {
-    let mut claude = members.iter().filter(|a| a.harness.features().billing == harness::Billing::Login).peekable();
+    let mut claude = members.iter().filter(|a| a.harness.features().billing == harness::Billing::Login && !a.price_unknown()).peekable();
     claude.peek()?;
     let mut paid = claude.filter(|a| a.init.is_some()).map(|a| claude_paid(a));
     let first = paid.next().unwrap_or(Paid::Unknown);
@@ -595,13 +615,13 @@ impl App {
     /// Read the in-memory ledger seeded at startup and updated after each
     /// committed request. Do not query usage rows when drawing a frame.
     pub(crate) fn member_usage(&self, a: &Agent) -> Option<MemberUsage> {
-        if let Some(usd) = a.reported_usd {
+        if let Some(usd) = a.known_usd() {
             return Some(MemberUsage::Usd(usd));
         }
         let f = a.harness.features();
         let tokens = if f.records_requests {
             self.hub.api_spend.member(&a.name).tokens
-        } else if f.turn_tokens || f.turns_usage {
+        } else if f.turn_tokens || a.sums_turns() {
             let [_, input, cached, output] = a.tokens;
             [input, cached, output]
         } else {
@@ -627,6 +647,25 @@ impl App {
 
     pub(crate) fn usage_detail(&self, a: &Agent) -> String {
         self.member_usage(a).map_or_else(|| "Usage not recorded".into(), MemberUsage::detail)
+    }
+
+    /// Member `a`'s usage where no route stands beside it, as `words` says
+    /// it: with a price that is not known said after it.
+    pub(crate) fn usage_words(&self, a: &Agent, words: fn(MemberUsage) -> String) -> Option<String> {
+        let usage = self.member_usage(a).map(words);
+        if !a.price_unknown() {
+            return usage;
+        }
+        Some(usage.map_or_else(|| PRICE_UNKNOWN.into(), |usage| format!("{usage} · {PRICE_UNKNOWN}")))
+    }
+
+    /// The line under Spend's dollars that says whose they are; none with
+    /// no dollars (`shown`) and no member left out of them.
+    pub(crate) fn usd_scope(members: &[&Agent], shown: bool) -> Option<Cow<'static, str>> {
+        match unpriced(members) {
+            Some(names) => Some(format!("{REPORTED_USD_SCOPE} · leaves out {names}: {PRICE_UNKNOWN}").into()),
+            None => shown.then_some(REPORTED_USD_SCOPE.into()),
+        }
     }
 
     pub(super) fn open_spend(&mut self) {
@@ -927,6 +966,9 @@ impl App {
             Some(_) => claude.push(text("claude-route", CLAUDE_ROUTE_UNKNOWN.into(), true)),
             None => {}
         }
+        if let Some(names) = unpriced(members) {
+            claude.push(text("claude-other", format!("Another API address · {names} · {PRICE_UNKNOWN}"), true));
+        }
         let antigravity = if members.iter().any(|a| a.harness.features().billing == harness::Billing::Quota) {
             let status = |words: &str| vec![text("quota-status", words.into(), true)];
             match &self.spend.quota {
@@ -950,6 +992,9 @@ impl App {
     /// "at least $1.20 API · 1 unpriced"; a route not known says neither.
     /// An earlier route's dollars stay kept and come back with it.
     pub(crate) fn spend_member_value(&self, a: &Agent) -> String {
+        if a.price_unknown() {
+            return PRICE_UNKNOWN.into();
+        }
         match a.harness.features().billing {
             harness::Billing::Login => {
                 return match claude_paid(a) {
@@ -1009,7 +1054,7 @@ impl App {
                 .plan_price
                 .is_some()
                 .cmp(&b.harness.features().plan_price.is_some())
-                .then_with(|| b.reported_usd.unwrap_or(-1.0).total_cmp(&a.reported_usd.unwrap_or(-1.0)))
+                .then_with(|| b.known_usd().unwrap_or(-1.0).total_cmp(&a.known_usd().unwrap_or(-1.0)))
                 .then_with(|| a.name.cmp(&b.name))
         });
         members

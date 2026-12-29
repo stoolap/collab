@@ -93,8 +93,9 @@ impl App {
         if !stats.is_empty() {
             rows.push(ui::stats(stats).key("stats").into());
         }
-        if usage.usd.is_some() || !merges.is_empty() || !tasks.is_empty() || self.days.iter().any(|&(_, n)| n > 0.0) {
-            rows.push(ui::text(ui::span(super::super::REPORTED_USD_SCOPE).style(ui::Token::Dim)).key("usage-scope").into());
+        let shown = usage.usd.is_some() || !merges.is_empty() || !tasks.is_empty() || self.days.iter().any(|&(_, n)| n > 0.0);
+        if let Some(scope) = App::usd_scope(&members, shown) {
+            rows.push(ui::text(ui::span(scope).style(ui::Token::Dim)).key("usage-scope").into());
         }
         // a section per provider under its heading, of the login used now;
         // one with nothing to show has none

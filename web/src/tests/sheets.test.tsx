@@ -300,6 +300,13 @@ test("Performance requests only the selected period and keeps one member detail 
   await user.click(expand(3));
   expect(view.shadow().querySelectorAll(".cb-perf-details")).toHaveLength(1);
   expect(view.$('.cb-perf-details').textContent).toContain("$3.00");
+  expect(card().textContent).toContain("Finished tasks · reporting members");
+  // Dollars from before its address changed show, and no mean is made of them.
+  const partly = members.map(row => row.name === "cedar" ? { ...row, work: { ...row.work, finished: 3 }, usage: { ...row.usage, priceUnknown: true } } : row);
+  draw(3.5, [["set", data, { performance: { ...today, state: "ready", team: { merged: 5, firstPass: 4 }, members: partly } }]]);
+  expect(card().textContent).toContain("Finished tasks · leaves out @cedar: price not known");
+  expect(view.$('.cb-perf-details').textContent).toContain("$3.00Turns at another API address: price not known");
+  reply(3.6, today);
   const focused = view.shadow().activeElement;
   draw(4, [["set", data, { performance: { ...today, state: "loading", dataFrom: today.from, dataUntil: today.until, members } }]]);
   expect(card().getAttribute("aria-busy")).toBe("true");

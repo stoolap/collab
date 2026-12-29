@@ -293,8 +293,7 @@ impl App {
                 // line, not the note
                 let note = notice_note(&e.text);
                 let mut note: Vec<&str> = note.lines().collect();
-                let fact = |l: &str| l.starts_with("· ") && l.contains(" · $");
-                let keep = note.iter().rposition(|l| !fact(l)).map_or(0, |n| n + 1);
+                let keep = note.iter().rposition(|l| !crate::app::spend::receipt_line(l)).map_or(0, |n| n + 1);
                 let facts = note.split_off(keep);
                 let note = note.join("\n");
                 let mut body = md(note.trim(), Style::default());

@@ -30,7 +30,7 @@ const TURNS: &str = "WITH spend AS (
 )
 SELECT name, CASE WHEN provider IS NULL AND reported_usd IS NOT NULL THEN 'claude' ELSE provider END,
        COUNT(*), SUM(requests), SUM(input), SUM(CASE WHEN cached > input THEN input ELSE cached END), SUM(output),
-       SUM(CASE WHEN reported_usd IS NULL THEN NULL WHEN prior IS NULL THEN reported_usd
+       SUM(CASE WHEN reported_usd IS NULL OR provider = 'claude-other' THEN NULL WHEN prior IS NULL THEN reported_usd
                 WHEN reported_usd < prior THEN 0 ELSE reported_usd - prior END)
   FROM spend WHERE at >= $1 AND name <> '(recap)' GROUP BY 1, 2";
 
@@ -208,6 +208,9 @@ pub(crate) struct Usage {
     pub output: Option<u64>,
     pub mean_request_ms: Option<f64>,
     pub reported_usd: Option<f64>,
+    /// Some of its turns have no known price (CLAUDE_OTHER).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub price_unknown: bool,
     pub retained: bool,
 }
 
@@ -264,6 +267,7 @@ pub(crate) fn usage(db: &Database, from: At, until: At, stop: impl Fn() -> bool)
         if provider != "openai" && !m.retained && !(provider.is_empty() && legacy_overlaps.contains(name)) {
             m.add_tokens(r, 3);
         }
+        m.price_unknown |= provider == super::CLAUDE_OTHER;
         Usage::add_count(&mut m.turns, u64::try_from(int(r, 2)).ok());
         if let Some(usd) = r.get(7).and_then(Value::as_float64) {
             *m.reported_usd.get_or_insert(0.0) += usd;

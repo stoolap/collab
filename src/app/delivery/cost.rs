@@ -91,8 +91,12 @@ impl App {
             // dollars: an OpenAI member's requests and the turns of Claude
             // Code and Codex, as one sum when one moved between them; none
             // when a retention cut took requests a span reads
+            let mut unpriced = false;
             let sum = self.hub.read(|s| {
                 let mut sum = [0; 4];
+                for (who, from, to) in c.spans.iter().chain(&spans) {
+                    unpriced |= s.unpriced_between(who, *from, *to)?;
+                }
                 for (who, from, to) in c.spans.iter().chain(&spans) {
                     if !s.request_span_known(who, *from) {
                         return Ok(None);
@@ -107,6 +111,16 @@ impl App {
             let Ok(sum) = sum else { continue };
             if let Some(sum) = sum {
                 let _ = used(&self.hub, id, sum);
+            }
+            // a turn at another API address: the dollars known are not the task's cost
+            if unpriced {
+                if let Some(e) = self.entries.get_mut(ix).filter(|e| e.post == post) {
+                    let _ = write!(e.text, " · {}", spend::PRICE_UNKNOWN);
+                    if sum.is_none() {
+                        e.text.push_str(" · tokens unknown");
+                    }
+                }
+                continue;
             }
             let Some((own, paid)) = own else { continue };
             let (cost, paid) = (c.earlier + own, c.paid.map_or(paid, |p| p.and(paid)));
@@ -190,7 +204,7 @@ impl App {
         let (spent, base, context, used) = (a.cost(), a.base(), a.context, std::mem::take(&mut a.used));
         let subagent = a.subagent_used.take();
         // an others member's endpoint as its turn started
-        let provider = a.turn_provider.as_deref().or(a.harness.provider());
+        let provider = a.provider();
         let (name, keep_tokens) = (&a.name, a.harness.features().turn_tokens);
         let paid_api = api == Some(true);
         match self.hub.write(|s| s.add_turn_with_subagent(name, spent, base, context, used, api, provider, a.reported_usd, keep_tokens, subagent)) {
@@ -205,7 +219,7 @@ impl App {
                     self.agents[i].api_spent = api;
                 }
                 // its kept turns' sum, as its session's start read it
-                if self.agents[i].harness.features().turns_usage {
+                if self.agents[i].sums_turns() {
                     for (sum, n) in self.agents[i].tokens.iter_mut().zip(used) {
                         *sum += n;
                     }
@@ -284,6 +298,11 @@ impl App {
         // a key's dollars are not one scale; a mixed task, one from before
         // collab kept how it was paid and a member's own `cost` metric are
         // in no median
+        if self.agents[i].price_unknown() {
+            // dollars from before its address changed weigh it no more
+            self.agents[i].over.clear();
+            return;
+        }
         let name = self.agents[i].name.clone();
         let paid = match self.paid_now(&name).0 {
             paid @ (Paid::Api | Paid::Plan) => paid,

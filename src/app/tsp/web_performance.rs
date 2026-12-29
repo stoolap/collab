@@ -90,7 +90,8 @@ fn team_totals(work: &WorkRows, usage: &UsageRows) -> Value {
     let (mut tokens, mut input, mut cached, mut billed, mut measured_tasks, mut billed_tasks) = (0u64, 0u64, 0u64, 0.0, 0u64, 0u64);
     for (name, u) in usage {
         let finished = work.get(name).map_or(0, |w| u64::from(w.finished));
-        if let Some(usd) = u.reported_usd {
+        // known dollars over all its tasks would be too low a mean
+        if let Some(usd) = u.reported_usd.filter(|_| !u.price_unknown) {
             billed += usd;
             billed_tasks += finished;
         }
@@ -327,6 +328,13 @@ mod tests {
         assert_eq!(team["firstPass"], 1);
         assert_eq!(team["tokensPerTask"], 15.0);
         assert_eq!(team["usdPerTask"], 3.0);
+        // finch's known $5.00 is not all it spent: its dollars and task leave the mean
+        let mut partly = usage;
+        partly.get_mut("finch").unwrap().price_unknown = true;
+        assert_eq!(team_totals(&work, &partly)["usdPerTask"], 2.0);
+        assert_eq!(serde_json::to_value(&partly["finch"]).unwrap()["priceUnknown"], true);
+        assert!(serde_json::to_value(&partly["cedar"]).unwrap().get("priceUnknown").is_none());
+        let usage = partly;
         let empty = team_totals(&WorkRows::new(), &usage);
         assert!(empty["tokensPerTask"].is_null());
         assert!(empty["usdPerTask"].is_null());

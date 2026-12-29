@@ -140,7 +140,9 @@ it resets, if reported. The stream warns when a quota group goes above
 its input, cached, and output tokens across recorded Antigravity turns.
 The total excludes older turns with no provider and turns on another
 provider. Usage does not estimate dollars for Antigravity. For Others
-members, Usage shows tokens, not a cost. The context
+members, Usage shows tokens, not a cost. The same applies to a Claude Code
+member at [another API address](data-and-maintenance.md#use-another-api-address-for-one-claude-code-member).
+The context
 chart shows members from all providers on one axis.
 [OpenAI usage data](openai-usage.md) explains the OpenAI request data.
 

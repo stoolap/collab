@@ -53,6 +53,11 @@ pub struct Measured {
     pub paid: Option<(Paid, f64)>,
 }
 
+/// The `turns.provider` of a Claude Code turn at an API address that is not
+/// Anthropic's: its price is not known. Its `cost` and `reported_usd` stay
+/// at the totals known before it.
+pub const CLAUDE_OTHER: &str = "claude-other";
+
 /// How a member pays for what a task cost, kept in the note
 /// of collab's `cost` and COST_PART rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -196,6 +201,8 @@ impl Session {
     /// the turn paid the API, which adds its spend to the member's API
     /// spend in all, returned with it; none keeps none. `keep_tokens`: its
     /// tokens are also added to the member's totals (`kept_tokens`).
+    /// A CLAUDE_OTHER turn spends nothing known: its `cost` is the one
+    /// before it.
     #[allow(clippy::too_many_arguments)]
     pub fn add_turn(
         &self,
@@ -227,6 +234,7 @@ impl Session {
         subagent: Option<[u64; 3]>,
     ) -> Result<(f64, Option<f64>, At)> {
         let before = self.turns(name, 1)?.first().map_or(cost, |t| t.0);
+        let cost = if provider == Some(CLAUDE_OTHER) { before } else { cost };
         let turn = if cost < before { 0.0 } else { cost - before };
         let api = match api {
             Some(paid) => Some(self.turn_api(name)? + if paid { turn } else { 0.0 }),
@@ -358,6 +366,14 @@ impl Session {
         sums(self.turns_between.query((name, from, to))?)
     }
 
+    /// Whether a turn of member `name` that ended after `from` to `to` has no
+    /// known price (CLAUDE_OTHER).
+    pub fn unpriced_between(&self, name: &str, from: At, to: At) -> Result<bool> {
+        let mut rows = self.turns_unpriced.query((name, from, to))?;
+        let some = rows.advance();
+        rows.error().map_or(Ok(some), Err)
+    }
+
     /// What member `name`'s turns under `provider` used, all of them, as
     /// each turn kept it.
     pub fn turns_used(&self, name: &str, provider: &str) -> Result<[u64; 4]> {
@@ -380,7 +396,8 @@ impl Session {
     }
 
     /// Restore the base for historical accounting and reported USD for the
-    /// active harness. A different harness's latest turn has no report here.
+    /// active harness. A different harness's latest turn has no report here;
+    /// Claude Code at another address is the same harness.
     pub fn turn_cost(&self, name: &str, provider: Option<&str>) -> Result<(Option<f64>, Option<f64>)> {
         let mut rows = self.turn_base_of.query((name,))?;
         if !rows.advance() {
@@ -388,7 +405,9 @@ impl Session {
         }
         let row = rows.current_row();
         let base = row.get(0).and_then(Value::as_float64);
-        let usd = if provider.is_some() && row.get(1).and_then(Value::as_str) == provider { row.get(2).and_then(Value::as_float64) } else { None };
+        let claude = |p: Option<&str>| matches!(p, Some("claude" | CLAUDE_OTHER));
+        let kept = row.get(1).and_then(Value::as_str);
+        let usd = if provider.is_some() && (kept == provider || claude(kept) && claude(provider)) { row.get(2).and_then(Value::as_float64) } else { None };
         rows.error().map_or(Ok((base, usd)), Err)
     }
 

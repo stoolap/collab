@@ -242,7 +242,8 @@ impl App {
             let after = a.turn_from.1;
             a.session.as_deref().and_then(|session| self.hub.read(|s| s.turn_requests(session, after)).ok()).unwrap_or_default()
         });
-        let (tokens, spent) = a.turn_used(features.plan_price.is_none() && features.billing != harness::Billing::Quota, requests);
+        let price_unknown = a.price_unknown();
+        let (tokens, spent) = a.turn_used(features.plan_price.is_none() && features.billing != harness::Billing::Quota && !price_unknown, requests);
         use std::fmt::Write as _;
         let mut numbers = elapsed(since.elapsed());
         if let Some(n) = tokens {
@@ -250,6 +251,8 @@ impl App {
         }
         if let Some(s) = spent {
             let _ = write!(numbers, " · ${s:.2}");
+        } else if price_unknown {
+            let _ = write!(numbers, " · {}", spend::PRICE_UNKNOWN);
         }
         if calls > 0 {
             let _ = write!(numbers, " · {calls} tool call{}", if calls == 1 { "" } else { "s" });

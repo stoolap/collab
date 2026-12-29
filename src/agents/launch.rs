@@ -118,6 +118,12 @@ impl Agent {
         } {
             return Err(test_start(self.harness, &self.launch(paths, opts, "", self.rewind_at.as_deref())));
         }
+        // the process takes its address from its environment as it starts
+        let other = self.harness == Kind::Claude && harness::claude::address::member_other(paths, &self.name);
+        if std::mem::replace(&mut self.other_address, other) != other {
+            // the sum of the other provider's turns
+            self.tokens = [0; 4];
+        }
         // a new session counts from nothing: its spend so far is left behind
         if self.session.is_none() {
             self.cost_before += self.cost_now;

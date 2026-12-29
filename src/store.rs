@@ -72,7 +72,7 @@ use schema::SCHEMA;
 pub use schema::{MESSAGES_WARN, create, init_schema, table_rows};
 #[cfg(test)]
 use spend::HELD_EVENTS;
-pub use spend::{COST_PART, CostParts, HeldClaim, HeldKind, Measured, Paid, TurnEnd, measured_of, paid_of};
+pub use spend::{CLAUDE_OTHER, COST_PART, CostParts, HeldClaim, HeldKind, Measured, Paid, TurnEnd, measured_of, paid_of};
 use spend::{HELD, sums};
 pub(crate) use task_effort::{TaskEffort, changed_effort, effort_change, effort_refused, effort_value, take_effort, task_criteria, task_effort, with_effort};
 pub use task_panel::{PanelTask, PanelTaskDetail, PanelTaskEvent, PanelTaskStage, PanelTasks};
@@ -286,6 +286,7 @@ pub struct Session {
     antigravity_tokens_of: Statement,
     turns_of: Statement,
     turns_between: Statement,
+    turns_unpriced: Statement,
     turns_used: Statement,
     turns_from: Statement,
     turn_base_of: Statement,
@@ -599,6 +600,8 @@ impl Session {
                 "SELECT antigravity_input, antigravity_cached, antigravity_output FROM agents WHERE name = $1",
             )?,
             turns_between: db.prepare("SELECT SUM(requests), SUM(input), SUM(cached), SUM(output) FROM turns WHERE name = $1 AND at > $2 AND at <= $3")?,
+            turns_unpriced: db
+                .prepare(&format!("SELECT id FROM turns WHERE name = $1 AND at > $2 AND at <= $3 AND provider = '{}' LIMIT 1", spend::CLAUDE_OTHER))?,
             turns_used: db.prepare("SELECT SUM(requests), SUM(input), SUM(cached), SUM(output) FROM turns WHERE name = $1 AND provider = $2")?,
             // a member's turn ends from the last at or before a time on
             turns_from: db.prepare(

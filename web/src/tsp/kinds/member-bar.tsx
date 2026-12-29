@@ -126,6 +126,8 @@ function MemberDetails({ card, detailId, popup, session, child, useNodeValue, ac
   const usage = object(detail?.context) ? detail.context : undefined;
   const cache = object(detail?.cache) ? detail.cache : undefined;
   const used = number(usage?.used), limit = number(usage?.limit);
+  // A member whose price is not known has its tokens and those words here, not a cost.
+  const unpriced = text(detail?.usage);
   const cost = number(detail?.cost), overBudget = number(task?.overBudget), calls = number(detail?.calls);
   const title = text(task?.title);
   // The plan reads "2/3 · Compare the headers": the step goes to the Task heading, its words under the task.
@@ -181,9 +183,10 @@ function MemberDetails({ card, detailId, popup, session, child, useNodeValue, ac
         </div>}
       </div>}
     </div>
-    {(cost !== undefined || branch) && <div className="cb-member-detail-foot">
+    {(cost !== undefined || unpriced || branch) && <div className="cb-member-detail-foot">
       {branch && <span className="cb-member-branch"><span aria-hidden="true"><Icon name="git-branch" /></span>{text(branch.name)}{ahead || behind ? ` · ${ahead} ahead, ${behind} behind` : " · up to date"}</span>}
       {cost !== undefined && <span>${cost.toFixed(2)}</span>}
+      {unpriced && <span>{unpriced}</span>}
     </div>}
   </>;
 }

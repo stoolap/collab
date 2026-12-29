@@ -211,7 +211,11 @@ pub struct Agent {
     /// included.
     cost_now: f64,
     /// The active harness's reported USD, separate from historical task accounting.
+    /// `known_usd` is what a screen shows of it.
     pub(crate) reported_usd: Option<f64>,
+    /// Its Claude Code uses an API address that is not Anthropic's, as its
+    /// process started or, before that, as its next one will.
+    pub(crate) other_address: bool,
     /// Carried on from a turn kept with no base: what its session spent
     /// before is in `cost_before` already, so its first report adds nothing.
     base_unknown: bool,
@@ -465,6 +469,7 @@ impl Agent {
             cost_before: 0.0,
             cost_now: 0.0,
             reported_usd: None,
+            other_address: false,
             base_unknown: false,
             api_spent: 0.0,
             paid_from: None,
@@ -475,6 +480,27 @@ impl Agent {
 
     pub fn cost(&self) -> f64 {
         self.cost_before + self.cost_now
+    }
+
+    /// Whether the price of its tokens is not known: Claude Code counts
+    /// another address's at Claude's prices.
+    pub(crate) fn price_unknown(&self) -> bool {
+        self.other_address && self.harness == Kind::Claude
+    }
+
+    /// Its reported USD, none when they are not its price.
+    pub(crate) fn known_usd(&self) -> Option<f64> {
+        self.reported_usd.filter(|_| !self.price_unknown())
+    }
+
+    /// What its turns are kept under in `turns.provider`.
+    pub(crate) fn provider(&self) -> Option<&str> {
+        if self.price_unknown() { Some(crate::store::CLAUDE_OTHER) } else { self.turn_provider.as_deref().or(self.harness.provider()) }
+    }
+
+    /// Whether `tokens` is the sum of its kept turns.
+    pub(crate) fn sums_turns(&self) -> bool {
+        self.harness.features().turns_usage || self.price_unknown()
     }
 
     /// What it spent in the sessions it left, kept with each turn.
@@ -679,9 +705,9 @@ impl Agent {
     }
 
     /// How a Claude Code member pays, as its process's init and its `claude
-    /// auth status` said; Unknown before its start.
+    /// auth status` said; Unknown before its start and at another address.
     pub fn paid(&self) -> crate::store::Paid {
-        self.init.as_ref().map_or(crate::store::Paid::Unknown, |i| i.paid(self.login))
+        self.init.as_ref().filter(|_| !self.price_unknown()).map_or(crate::store::Paid::Unknown, |i| i.paid(self.login))
     }
 
     /// Its init or login changed: a turn running that started paying

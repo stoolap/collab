@@ -255,8 +255,9 @@ impl TerminalApp {
         let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
         let usage = self.group_usage(members.iter().copied());
         let unmeasured = usage.unmeasured;
-        if usage.usd.is_some() || !merges.is_empty() || !tasks.is_empty() || self.days.iter().any(|&(_, n)| n > 0.0) {
-            lines.extend(wrap(REPORTED_USD_SCOPE, w.max(1)).into_iter().map(|s| Line::styled(s, dim)));
+        let shown = usage.usd.is_some() || !merges.is_empty() || !tasks.is_empty() || self.days.iter().any(|&(_, n)| n > 0.0);
+        if let Some(scope) = super::super::App::usd_scope(members, shown) {
+            lines.extend(wrap(&scope, w.max(1)).into_iter().map(|s| Line::styled(s, dim)));
         }
         let usage = usage.compact();
         if !usage.is_empty() {

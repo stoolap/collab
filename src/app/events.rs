@@ -925,7 +925,7 @@ impl App {
                 a.first = None;
                 // its turns' kept use, all sessions': each turn's end adds
                 // on; a Provider before this one read its endpoint's already
-                if let (true, None, Some(provider)) = (a.harness.features().turns_usage, &a.turn_provider, a.harness.provider())
+                if let (true, None, Some(provider)) = (a.sums_turns(), &a.turn_provider, a.provider())
                     && let Ok(used) = self.hub.read(|s| s.turns_used(&name, provider))
                 {
                     self.agents[i].tokens = used;

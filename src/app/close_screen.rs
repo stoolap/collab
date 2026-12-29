@@ -329,13 +329,19 @@ impl App {
             };
             push_usage(&mut usage, "OpenAI", &words);
         }
+        let left_out = unpriced(&members);
         if let Some(route) = claude_route(&members) {
             let words = match route {
-                Paid::Api => format!("API · ${:.2} this run", self.close_screen.claude_api),
+                Paid::Api => {
+                    let left = left_out.as_ref().map(|names| format!(" · leaves out {names}: {PRICE_UNKNOWN}")).unwrap_or_default();
+                    format!("API · ${:.2} this run{left}", self.close_screen.claude_api)
+                }
                 Paid::Plan => plan("Claude"),
                 _ => "login not known".into(),
             };
             push_usage(&mut usage, "Claude", &words);
+        } else if left_out.is_some() {
+            push_usage(&mut usage, "Claude", PRICE_UNKNOWN);
         }
         if members.iter().any(|a| a.harness.features().billing == harness::Billing::Quota) {
             push_usage(&mut usage, "Antigravity", &plan("Antigravity"));

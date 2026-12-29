@@ -45,7 +45,7 @@ impl TerminalApp {
             facts.push(vec![Span::styled("context compacted", dim)]);
         }
         facts.extend(self.other_model_facts(a).map(|note| vec![Span::styled(note, dim)]));
-        facts.push(vec![Span::styled(self.usage_detail(a), dim)]);
+        facts.push(vec![Span::styled(self.usage_words(a, MemberUsage::detail).unwrap_or_else(|| self.usage_detail(a)), dim)]);
         if let Some(calls) = requests(a) {
             facts.push(vec![Span::styled(calls, dim)]);
         }
@@ -153,7 +153,7 @@ impl TerminalApp {
             if a.window > 0 {
                 facts.push(format!("{} tokens", of_window(a)));
             }
-            facts.extend(self.member_usage(a).map(MemberUsage::detail));
+            facts.extend(self.usage_words(a, MemberUsage::detail));
             facts.extend(requests(a));
             facts.extend(self.openai_limits(a));
             if !calls.is_empty() {

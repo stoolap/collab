@@ -34,6 +34,8 @@ mod key_lines;
 mod member_command;
 #[path = "tests/openai.rs"]
 mod openai;
+#[path = "tests/other_address.rs"]
+mod other_address;
 #[path = "tests/panels.rs"]
 mod panels;
 #[path = "tests/plan.rs"]

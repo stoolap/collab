@@ -31,6 +31,7 @@ use crate::runtime::forward;
 use crate::runtime::member::AgentEvent;
 use crate::runtime::move_lines;
 
+pub(crate) mod address;
 mod auth;
 mod events;
 mod first_turn;
