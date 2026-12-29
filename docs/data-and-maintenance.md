@@ -121,6 +121,11 @@ Collab keeps its progress data in memory only. `COLLAB_RUN_WATCH=0` in
 member's instructions follow in its next new conversation, or, for an
 OpenAI member, at its next compaction.
 
+`collab-bin/` is also in that PATH, with or without `COLLAB_RUN_WATCH=0`.
+Its `collab` is the program of the running group, so a member does not run
+an older `collab` of your PATH. Your own PATH does not change. On Windows,
+a member runs the `collab` of your PATH.
+
 ## Try the Claude Code search agent
 
 {% include release-note.html after="0.9.2" %}

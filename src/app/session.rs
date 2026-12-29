@@ -190,12 +190,12 @@ fn begin(
     let Some((hub, starting)) = run? else { return exit(tsp) };
     let project_control = matches!(&screen, Screen::Plain(_)).then(|| control.clone());
     let _log = starting.0.as_ref().map(|server| server.log.enter());
-    // a test's own binary is not collab. Without the folder the members run
-    // their tools as they are.
+    // a test's own binary is not collab. Without the folders the members
+    // run their tools, and the `collab` on their PATH, as they are.
     if !cfg!(test)
         && let Err(e) = crate::platform::run::get().cli().and_then(|collab| crate::runtime::runs::install(&paths, collab))
     {
-        crate::log!("collab: the members' long runs are not watched: {e}");
+        crate::log!("collab: the folders for the members' PATH are not complete: {e}");
     }
     // the kept credential's route, so a restored card has its model's
     // window on that route before its first turn

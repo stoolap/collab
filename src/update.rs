@@ -104,7 +104,8 @@ fn output_capped(cmd: &mut Command, timeout: Duration, stopped: &dyn Fn() -> boo
 /// the running file (a rename, so the running collab is not touched).
 fn install(v: Version, keys: &[minisign_verify::PublicKey], stopped: &dyn Fn() -> bool) -> Result<(), String> {
     check_active(stopped)?;
-    let exe = crate::platform::paths::exe().map_err(|e| format!("this collab's file: {e}"))?;
+    // macOS names it by the link in a member's PATH: replace the file, not the link
+    let exe = crate::platform::paths::exe().and_then(|exe| crate::platform::paths::canonical(&exe)).map_err(|e| format!("this collab's file: {e}"))?;
     let floor = INSTALLED.get().copied().unwrap_or_else(current).max(current());
     install_release(&exe, v, floor, keys, stopped, |cmd, timeout| output_capped(cmd, timeout, stopped, METADATA_LIMIT))
 }

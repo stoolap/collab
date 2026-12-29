@@ -274,11 +274,13 @@ fn a_member_s_shell_gets_its_own_group_s_folder_and_socket() {
         let there = crate::platform::search_path::program(tool, &path, DIR).is_some();
         assert_eq!(std::fs::read_link(dir.join(tool)).ok(), there.then(|| collab.clone()), "{tool}");
     }
+    let own_dir = data.join(OWN_DIR);
+    let both = format!("{}:{}", dir.display(), own_dir.display());
     let set = vars(data, &own);
-    assert_eq!(value(&set, "PATH"), Some(format!("{}:/last", dir.display()).as_str()));
+    assert_eq!(value(&set, "PATH"), Some(format!("{both}:/last").as_str()));
     assert_eq!((value(&set, SOCKET), value(&set, INSIDE)), (group.paths.sock.to_str(), Some("")));
     let inherited = vars(data, &[]);
-    assert_eq!(value(&inherited, "PATH"), Some(format!("{}:{}", dir.display(), path.to_str().unwrap()).as_str()));
+    assert_eq!(value(&inherited, "PATH"), Some(format!("{both}:{}", path.to_str().unwrap()).as_str()));
 
     // A member's program, as Claude Code starts, has the same.
     std::fs::create_dir_all(data.join("env")).unwrap();
@@ -290,9 +292,37 @@ fn a_member_s_shell_gets_its_own_group_s_folder_and_socket() {
         [got("PATH"), got(SOCKET), got(INSIDE)].map(Option::unwrap)
     };
     let sock = group.paths.sock.to_str().unwrap();
-    assert_eq!(started("PATH=/own\nCOLLAB_RUN_SOCKET=/other\n"), [&format!("{}:/own", dir.display()), sock, ""]);
+    assert_eq!(started("PATH=/own\nCOLLAB_RUN_SOCKET=/other\n"), [&format!("{both}:/own"), sock, ""]);
     assert!(crate::harness::runs_watched(data, "ann"));
-    // One whose runs are not watched has its own PATH and no socket.
-    assert_eq!(started("PATH=/own\nCOLLAB_RUN_WATCH=0\nCOLLAB_RUN_SOCKET=/other\n"), ["/own", "", ""]);
+    // One whose runs are not watched has only the group's collab, no socket.
+    assert_eq!(started("PATH=/own\nCOLLAB_RUN_WATCH=0\nCOLLAB_RUN_SOCKET=/other\n"), [&format!("{}:/own", own_dir.display()), "", ""]);
     assert!(!crate::harness::runs_watched(data, "ann"));
+}
+
+#[test]
+fn a_member_s_shell_runs_the_group_s_collab_not_an_older_one_on_path() {
+    use std::os::unix::fs::PermissionsExt;
+    let group = Group::new();
+    let program = |folder: &str, says: &str| {
+        let file = group.dir.path().join(folder).join("collab");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, format!("#!/bin/sh\necho {says}\n")).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        file
+    };
+    let old = program("old", "old");
+    let running = program("running", "running");
+    std::fs::create_dir_all(group.paths.data.join("env")).unwrap();
+    let says = |watch: &str| {
+        let env = format!("PATH={}:/usr/bin:/bin\n{watch}", old.parent().unwrap().display());
+        std::fs::write(group.paths.data.join("env/ann"), env).unwrap();
+        let mut cmd = std::process::Command::new("/bin/sh");
+        crate::harness::own_env(cmd.args(["-c", "collab"]), &group.paths, "ann");
+        String::from_utf8(cmd.output().unwrap().stdout).unwrap()
+    };
+    assert_eq!(says(""), "old\n", "no folder yet");
+    install(&group.paths, &running).unwrap();
+    // A group that its own link started leaves the link as it is.
+    install(&group.paths, &group.paths.data.join(OWN_DIR).join(OWN)).unwrap();
+    assert_eq!([says(""), says("COLLAB_RUN_WATCH=0\n")], ["running\n", "running\n"]);
 }

@@ -29,6 +29,11 @@ pub const HELLO: &str = "collab-run ";
 /// The folder in the group's data.
 pub const DIR: &str = "collab-run-bin";
 pub const TOOLS: [&str; 3] = ["cargo", "gh", "go"];
+/// The folder in the group's data that has only `collab`, a link to the
+/// group's program: a member's shell must not find an older one. It is apart
+/// from `DIR`, which a member whose runs are not watched does not get.
+const OWN_DIR: &str = "collab-bin";
+const OWN: &str = "collab";
 /// The group's socket.
 pub const SOCKET: &str = "COLLAB_RUN_SOCKET";
 /// Set for what a watched run starts, and for collab's own `gh` queries.
@@ -381,13 +386,19 @@ fn parse<'a, T: Deserialize<'a>>(line: &'a [u8]) -> Option<T> {
     serde_json::from_slice(line.strip_suffix(b"\n")?).ok()
 }
 
-/// Makes the folder for the group at `paths`. It has only the tools that
-/// this machine has, so `command -v` finds no other.
-#[cfg_attr(windows, expect(unused_variables, reason = "runs are watched on Unix only"))]
+/// Makes the folders for the group at `paths`. The one of the watched tools
+/// has only those that this machine has, so `command -v` finds no other.
+#[cfg_attr(windows, expect(unused_variables, reason = "the folders have links, on Unix only"))]
 pub(crate) fn install(paths: &Paths, collab: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
         use crate::platform::{command_shell::link, search_path};
+        let own = paths.data.join(OWN_DIR);
+        std::fs::create_dir_all(&own)?;
+        // macOS names a program by the link that started it: no link to itself
+        if collab != own.join(OWN) {
+            link(&own.join(OWN), collab)?;
+        }
         let dir = paths.data.join(DIR);
         std::fs::create_dir_all(&dir)?;
         let path = std::env::var_os("PATH").unwrap_or_default();
@@ -403,20 +414,39 @@ pub(crate) fn install(paths: &Paths, collab: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// The socket and the PATH of a member whose runs are watched, from its own
-/// environment `vars`. None for a member whose runs are not: its shell
-/// and its brief both follow this.
-pub(crate) fn watched(data: &Path, vars: &[(String, String)]) -> Option<(String, String)> {
-    let var = |name: &str| match vars.iter().rfind(|(key, _)| key == name) {
+/// `name` in a member's own environment `vars`, else in collab's.
+fn var(vars: &[(String, String)], name: &str) -> Option<String> {
+    match vars.iter().rfind(|(key, _)| key == name) {
         Some((_, value)) => Some(value.clone()),
         None => std::env::var(name).ok(),
-    };
-    if !WATCHED || var(WATCH).is_some_and(|watch| watch == "0") {
+    }
+}
+
+/// The socket for a member whose runs are watched, from its own environment
+/// `vars`. None for a member whose runs are not: its shell and its brief
+/// both follow this.
+pub(crate) fn watched(data: &Path, vars: &[(String, String)]) -> Option<String> {
+    if !WATCHED || var(vars, WATCH).is_some_and(|watch| watch == "0") {
         return None;
     }
-    let dir = data.join(DIR);
-    let socket = std::fs::read_link(dir.join(SOCKET_LINK)).ok()?.into_os_string().into_string().ok()?;
-    Some((socket, format!("{}:{}", dir.to_str()?, var("PATH")?)))
+    std::fs::read_link(data.join(DIR).join(SOCKET_LINK)).ok()?.into_os_string().into_string().ok()
+}
+
+/// The member's PATH after collab's folders: the group's own `collab`, and
+/// the watched tools when `watched`. None when no folder is there.
+fn path(data: &Path, vars: &[(String, String)], watched: bool) -> Option<String> {
+    let tools = watched.then(|| data.join(DIR));
+    let own = Some(data.join(OWN_DIR)).filter(|dir| dir.join(OWN).is_symlink());
+    let dirs: Vec<PathBuf> = tools.into_iter().chain(own).collect();
+    if dirs.is_empty() {
+        return None;
+    }
+    let mut path = String::new();
+    for dir in dirs {
+        path.push_str(dir.to_str()?);
+        path.push(':');
+    }
+    Some(path + &var(vars, "PATH")?)
 }
 
 /// What a member's shell has beside its own environment `vars`, to stand
@@ -427,7 +457,8 @@ pub(crate) fn vars(data: &Path, vars: &[(String, String)]) -> Vec<(String, Strin
     if !WATCHED {
         return Vec::new();
     }
-    let (socket, path) = watched(data, vars).unzip();
+    let socket = watched(data, vars);
+    let path = path(data, vars, socket.is_some());
     let mut set = vec![(SOCKET.to_owned(), socket.unwrap_or_default()), (INSIDE.to_owned(), String::new())];
     set.extend(path.map(|path| ("PATH".to_owned(), path)));
     set
