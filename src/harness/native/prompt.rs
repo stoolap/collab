@@ -218,6 +218,7 @@ pub fn collab_tools(images: bool, questions: bool, task_edits: bool, compare_sho
         if crate::platform::proc::RECORDS_SERVERS {
             crate::runtime::mcp::with_outside_posts(list);
         }
+        crate::runtime::mcp::with_follows(list);
     }
     std::mem::take(list)
 }
@@ -252,12 +253,12 @@ pub(crate) fn added_tools(before: &serde_json::value::RawValue, after: &serde_js
             let tool = entry.get("function").unwrap_or(entry);
             if let Some(name) = tool["name"].as_str() {
                 names.push(name.to_owned());
-                for key in ["retry", "rename", "add", "hold_after_reply", "quick", "to"] {
+                for key in ["retry", "rename", "add", "hold_after_reply", "quick", "follows", "to"] {
                     if matches!(
                         (name, key),
                         ("post" | "task", "retry")
                             | ("post", "to")
-                            | ("task", "rename" | "quick")
+                            | ("task", "rename" | "quick" | "follows")
                             | ("task_accept", "add")
                             | ("task" | "task_wait", "hold_after_reply")
                     ) && tool["parameters"]["properties"][key].is_object()

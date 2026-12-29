@@ -187,12 +187,15 @@ fn record_mode(tx: &mut stoolap::ApiTransaction, task: i64, member: &str) -> Res
 }
 
 fn stage(tx: &mut stoolap::ApiTransaction, task: i64, member: &str, ids: StartIds<'_>, head: Option<&str>, offer: bool) -> Result<bool> {
+    let mut rows = tx.query(tasks::FOLLOWED, (task,))?;
+    let follows = if rows.advance() { tasks::follows_line(rows.current_row()) } else { rows.error().map_or(Ok(String::new()), Err)? };
+    drop(rows);
     let mut rows = tx.query("SELECT title, accept, handoff FROM tasks WHERE id = $1", (task,))?;
     if !rows.advance() {
         return rows.error().map_or(Ok(false), Err);
     }
     let row = rows.current_row();
-    let record = render(task, text(row, 0), &[("Criteria", text(row, 1)), ("Handoff", text(row, 2))], offer);
+    let record = render(task, text(row, 0), &[("Earlier task", &follows), ("Criteria", text(row, 1)), ("Handoff", text(row, 2))], offer);
     drop(rows);
     tx.execute(INSERT_START, (task, member, "pending", ids.session, ids.message, record, head, offer)).map(|n| n == 1)
 }
@@ -286,6 +289,17 @@ mod tests {
         let mut out = String::new();
         s.query("SELECT id, task_context_member, task_context_mode FROM tasks ORDER BY id", 4096, &mut out).unwrap();
         assert_eq!(out.lines().skip(1).collect::<Vec<_>>(), ["1 | ann | NULL", "2 | ann | old", "3 | NULL | NULL"]);
+    }
+
+    #[test]
+    fn a_task_context_record_names_the_task_it_follows() {
+        let s = Session::new(store()).unwrap();
+        s.add_task(1, "Parser", "bob", None, None).unwrap();
+        s.add_task_due(2, "Lexer", "bob", None, Some("Run it."), None, Some(1)).unwrap();
+        assert!(s.claim_with_task_context(2, "ann", &mut String::new(), Some((ids(), Some("head")))).unwrap().1);
+        let record = s.pending_task_context("ann").unwrap().unwrap().record;
+        let line = "This task follows task 1: Parser. `query` shows the note and the messages of task 1.";
+        assert_eq!(record, format!("[collab] Task 2: Lexer\n\nEarlier task:\n{line}\n\nCriteria:\nRun it."));
     }
 
     #[test]

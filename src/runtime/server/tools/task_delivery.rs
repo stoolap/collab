@@ -713,6 +713,10 @@ impl Conn {
                 if claim {
                     super::super::builds::after_claim(&self.hub, &self.data, &self.name);
                     b.text.push_str(&self.verify_hint(a.id).map_err(db)?);
+                    let follows = self.hub.read(|s| s.follows_line(a.id)).map_err(db)?;
+                    if !follows.is_empty() {
+                        let _ = write!(b.text, "\n{follows}");
+                    }
                 }
                 // what the one who held it before left
                 let handoff = if claim { self.hub.write(|s| s.handoff(a.id)).map_err(db)? } else { String::new() };

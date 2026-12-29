@@ -2696,6 +2696,44 @@ fn task_names_the_writer_woken_by_its_notice() {
 }
 
 #[test]
+fn a_claim_of_a_task_that_follows_one_names_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = Paths::new(tmp.path().to_owned(), tmp.path().join("sock"));
+    let (hub, _server) = start(&paths).unwrap();
+    std::fs::create_dir_all(paths.data.join("worktrees/ann")).unwrap();
+    let mut ann = Local::join(hub.clone(), &paths, "ann").unwrap();
+    let mut call = |name: &str, json: String| ann.call(name, Some(&RawValue::from_string(json).unwrap()), "1", &AtomicBool::new(false));
+    for title in ["Parser", "Lexer"] {
+        hub.add_task(title, "ann", None, &[], i64::MAX, &mut String::new()).unwrap().unwrap();
+    }
+    hub.write(|s| {
+        s.claim(1, "ann", &mut String::new()).unwrap();
+        s.done_as(1, "ann", Some("done"), None, true, None, &mut String::new()).unwrap();
+    });
+    // the reply with its own task's number out, so that two compare
+    let mut claim = |id: i64| {
+        let (text, error) = call("claim", format!(r#"{{"id":{id}}}"#));
+        assert!(!error, "{text}");
+        let (_, error) = call("drop", format!(r#"{{"id":{id},"note":"n"}}"#));
+        assert!(!error);
+        text.replace(&format!("claimed task {id}"), "claimed task N").replace(&format!("{0}ann{0}{id}\n", std::path::MAIN_SEPARATOR), "/ann/N\n")
+    };
+    let plain = claim(2);
+    assert!(!plain.contains("follows"), "{plain}");
+    hub.add_task_wait("Docs", "ann", None, Some(1), &[], i64::MAX, None, None, &mut String::new(), None, || false).unwrap().unwrap();
+    let line = "\nThis task follows task 1: Parser. `query` shows the note and the messages of task 1.";
+    assert_eq!(claim(3), format!("{plain}{line}"));
+
+    // through the tool: a done task, one that is not there and a rename
+    let (text, error) = call("task", r#"{"title":"Tests","follows":1,"claim":true}"#.into());
+    assert!(!error && text.starts_with("added task 4; claimed task 4") && text.contains(line), "{text}");
+    let (text, error) = call("task", r#"{"title":"Tests","follows":9}"#.into());
+    assert_eq!((text.as_str(), error), ("There is no task 9.", true));
+    let (text, error) = call("task", r#"{"title":"Checks","rename":4,"follows":1}"#.into());
+    assert!(error && text.contains("Do not use follows with rename"), "{text}");
+}
+
+#[test]
 fn task_accept_edits_only_the_authors_open_claimed_or_scheduled_task() {
     let tmp = tempfile::tempdir().unwrap();
     let paths = Paths::new(tmp.path().to_owned(), tmp.path().join("sock"));

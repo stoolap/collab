@@ -43,7 +43,10 @@ from its next start.
    the `task` tool). A task can have accept criteria. An accept line
    `$ command` is a command that must pass, `shot: …` asks for a
    screenshot and `metric: …` for a measurement. A task with a time
-   (`/task at 18:00 @bob title`) waits off the board until that time.
+   (`/task at 18:00 @bob title`) waits off the board until that time. A
+   task can follow an earlier one, also a finished one (`/task follows 7
+   title`). The earlier task does not change. The member that claims the
+   new task sees which task it follows.
 2. **Claim.** One member claims the task. When a non-writer adds a task,
    Collab wakes the writer with the fewest tasks. On a tie, a member on a
    plan goes first, then one with a warm cache, then by name. `/assign 4 @bob`

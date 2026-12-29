@@ -209,11 +209,15 @@ impl App {
                 self.copy_pick.clear();
                 self.panel = Some((Panel::Copy, 0));
             }
-            "/task" if rest.is_empty() => self.command_reply(format!("/task title adds a task now. {TASK_AT_USAGE}")),
+            "/task" if rest.is_empty() => self.command_reply(format!("/task title adds a task now. {TASK_FOLLOWS_USAGE} {TASK_AT_USAGE}")),
             "/quick" if rest.is_empty() => self.command_reply("Use /quick TEXT to give a small task to a writer.".into()),
             "/quick" => self.submit_quick(rest, human),
             // the user sees everything, so is never behind
             "/task" => {
+                let (follows, rest) = match followed(rest) {
+                    Ok(read) => read,
+                    Err(usage) => return self.command_reply(usage.into()),
+                };
                 let (due, title) = match scheduled(rest, chrono::Local::now()) {
                     Ok(Some((at, who, title))) => {
                         if let Some(w) = who
@@ -226,8 +230,10 @@ impl App {
                     Ok(None) => (None, rest),
                     Err(e) => return self.command_reply(e),
                 };
-                if let Err(e) = self.hub.add_task_due(title, &human, None, &[], i64::MAX, due, None, &mut String::new()) {
-                    self.error(format!("database error: {e}"));
+                match self.hub.add_task_wait(title, &human, None, follows, &[], i64::MAX, due, None, &mut String::new(), None, || false) {
+                    Ok(Ok(_)) => {}
+                    Ok(Err(why)) => self.command_reply(why),
+                    Err(e) => self.error(format!("database error: {e}")),
                 }
             }
             "/poll" => self.poll(rest),

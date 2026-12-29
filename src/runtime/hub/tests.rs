@@ -14,7 +14,7 @@ fn person_task_change_survives_restart_and_is_read_once() {
         s.join("ann")?;
         s.add_task(1, "Old", "ann", None, None)?;
         s.claim(1, "ann", &mut String::new())?;
-        s.add_waiting_task(2, "After", "robin", None, None, TaskWait::Task(1))?;
+        s.add_waiting_task(2, "After", "robin", None, None, TaskWait::Task(1), None)?;
         s.add_task(3, "Review", "ann", None, None)?;
         s.claim(3, "ann", &mut String::new())?;
         s.done_as(3, "ann", Some("done"), Some("bob"), true, None, &mut String::new())?;
@@ -192,8 +192,81 @@ fn task_accept_stops_while_waiting_for_the_writer() {
 fn what_a_message_answers_and_the_tasks_it_names() {
     assert_eq!(refs("@robin re #12 (\"x\"): see task 4 and Task 5"), (Some(12), vec![4, 5]));
     assert_eq!(refs("@alice added task 9 (part of 3): y (from #40)"), (Some(40), vec![9, 3]));
+    assert_eq!(refs("@alice added task 9 (part of 3) (follows 7): y (from #40)"), (Some(40), vec![9, 3, 7]));
     // as a word of its own
     assert_eq!(refs("more #5, subtask 6"), (None, vec![]));
+}
+
+#[test]
+fn a_task_follows_one_in_any_state_and_leaves_it_as_it_is() {
+    let db = stoolap::Database::open_in_memory().unwrap();
+    crate::store::init_schema(&db).unwrap();
+    let hub = Hub::new(Session::new(db.clone()).unwrap()).unwrap();
+    let mut text = String::new();
+    for (id, title) in [(1, "Open"), (2, "Claimed"), (3, "Done"), (4, "Dropped")] {
+        assert_eq!(hub.add_task(title, "ann", None, &[], i64::MAX, &mut text).unwrap(), Some(id));
+        if id > 1 {
+            hub.write(|s| s.claim(id, "ann", &mut text)).unwrap();
+        }
+    }
+    hub.write(|s| {
+        s.done_as(3, "ann", Some("done"), None, true, None, &mut text).unwrap();
+        s.drop_task(4, "ann", "not now", &mut text).unwrap();
+    });
+    let rows = || (1..=4).map(|id| hub.read(|s| s.task(id)).unwrap().unwrap()).collect::<Vec<_>>();
+    let before = rows();
+    let mut body = String::new();
+    let mut add = |title, parent, follows, seen, wait| {
+        let id = hub.add_task_wait(title, "bob", parent, Some(follows), &[], seen, None, None, &mut body, wait, || false).unwrap();
+        (id, body.clone())
+    };
+    for follows in 1..=4 {
+        let (id, body) = add("More", None, follows, i64::MAX, None);
+        assert_eq!((id, body), (Ok(Some(follows + 4)), format!("@bob added task {} (follows {follows}): More", follows + 4)));
+    }
+    // with a parent and the message it comes from, and with a wait
+    let (id, body) = add("Rest (from #1)", Some(1), 3, i64::MAX, Some(TaskWait::Task(2)));
+    assert_eq!((id, body.as_str()), (Ok(Some(9)), "@bob added task 9 (part of 1) (follows 3): Rest (from #1)"));
+    // no such task, and the new one itself
+    for missing in [0, 10, 99] {
+        assert_eq!(add("None", None, missing, i64::MAX, None).0, Err(format!("There is no task {missing}.")));
+    }
+    // someone else followed the same task meanwhile
+    hub.post("ann", "say", "hello").unwrap();
+    hub.add_task_wait("Mine", "ann", None, Some(4), &[], i64::MAX, None, None, &mut String::new(), None, || false).unwrap().unwrap();
+    assert_eq!(add("Same", None, 4, 0, None).0, Ok(None));
+
+    assert_eq!(rows(), before);
+    let mut parts = Vec::new();
+    hub.read(|s| s.all_parts(3, &mut parts)).unwrap();
+    assert!(parts.is_empty());
+    let mut board = String::new();
+    hub.board(&mut board).unwrap();
+    assert!(board.contains("task 7 (open) [follows 3] More\n"), "{board}");
+    assert!(board.contains("task 9 (open) [part of 1] [follows 3] Rest (from #1) · "), "{board}");
+    let mut stored = String::new();
+    hub.read(|s| s.query("SELECT id, follows FROM tasks WHERE id IN (1, 9) ORDER BY id", 100, &mut stored)).unwrap();
+    assert_eq!(stored, "id | follows\n1 | NULL\n9 | 3");
+}
+
+#[test]
+fn a_stopped_group_shows_follows_and_a_board_from_before_it() {
+    let db = stoolap::Database::open_in_memory().unwrap();
+    crate::store::init_schema(&db).unwrap();
+    let s = Session::new(db.clone()).unwrap();
+    s.add_task(1, "Parser", "ann", None, None).unwrap();
+    s.add_waiting_task(2, "Lexer", "ann", None, None, TaskWait::HeldReply { question: 17, reply: None }, Some(1)).unwrap();
+    db.execute("UPDATE task_waits SET reply = 18 WHERE task = 2", ()).unwrap();
+    drop(s);
+    let board = || {
+        let mut out = String::new();
+        Session::offline_board(&db, &mut out).unwrap();
+        out
+    };
+    let now = board();
+    assert!(now.starts_with("task 1 (open) Parser\ntask 2 (open) [follows 1] Lexer · Reply #18 received"), "{now}");
+    db.execute("ALTER TABLE tasks DROP COLUMN follows", ()).unwrap();
+    assert_eq!(board(), now.replace("[follows 1] ", ""));
 }
 
 fn mentions(body: &str) -> Vec<String> {

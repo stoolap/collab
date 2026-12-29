@@ -410,8 +410,8 @@ struct Said {
 const SAID: usize = 500;
 
 /// The message `text` answers ("re #N", re://N) or a task comes from
-/// ("(from #N)"), and the tasks it names ("task N", "part of N"), each
-/// as a word of its own.
+/// ("(from #N)"), and the tasks it names ("task N", "part of N",
+/// "(follows N)"), each as a word of its own.
 fn refs(text: &str) -> (Option<i64>, Vec<i64>) {
     let numbers = |mark: &'static str| {
         text.match_indices(mark).filter_map(move |(at, _)| {
@@ -422,7 +422,7 @@ fn refs(text: &str) -> (Option<i64>, Vec<i64>) {
         })
     };
     let re = ["re #", "re://", "(from #"].into_iter().flat_map(numbers).min_by_key(|&(at, _)| at).map(|(_, n)| n);
-    let tasks = ["task ", "Task ", "part of "].into_iter().flat_map(numbers).map(|(_, n)| n).collect();
+    let tasks = ["task ", "Task ", "part of ", "(follows "].into_iter().flat_map(numbers).map(|(_, n)| n).collect();
     (re, tasks)
 }
 
@@ -442,6 +442,14 @@ fn behind(st: &State, author: &str, seen: i64, re: Option<i64>, asker: Option<&s
             && (m.names.iter().any(|n| n == author || n == "all")
                 || re.is_some() && m.re == re && asker.is_none_or(|a| m.by == a)
                 || m.tasks.iter().any(|t| tasks.contains(t)))
+    })
+}
+
+/// Why a new task cannot follow task `follows`: there is none.
+fn no_followed(st: &State, follows: Option<i64>) -> stoolap::Result<Option<String>> {
+    Ok(match follows {
+        Some(id) if st.session.task(id)?.is_none() => Some(format!("There is no task {id}.")),
+        _ => None,
     })
 }
 
@@ -736,15 +744,18 @@ impl Hub {
         wake: Option<&str>,
         body: &mut String,
     ) -> stoolap::Result<Option<i64>> {
-        self.add_task_wait(title, author, parent, accept, seen, due, wake, body, None, || false).map(|result| result.ok().flatten())
+        self.add_task_wait(title, author, parent, None, accept, seen, due, wake, body, None, || false).map(|result| result.ok().flatten())
     }
 
+    /// [`add_task_due`](Self::add_task_due) with a wait, and with the task
+    /// it `follows`: an earlier one in any state, which does not change.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn add_task_wait(
         &self,
         title: &str,
         author: &str,
         parent: Option<i64>,
+        follows: Option<i64>,
         accept: &[&str],
         seen: i64,
         due: Option<(i64, Option<&str>)>,
@@ -754,11 +765,16 @@ impl Hub {
         stop: impl Fn() -> bool,
     ) -> stoolap::Result<Result<Option<i64>, String>> {
         let Some(mut st) = self.lock_until(&self.state, &stop) else { return Ok(Err("Stopped before adding the task.".into())) };
-        // the same work: what it comes from, or a part of the same task
+        // the same work: what it comes from, a part of the same task or one
+        // that follows the same task
         let (re, mut tasks) = refs(title);
         tasks.extend(parent);
+        tasks.extend(follows);
         if behind(&st, author, seen, re, None, &tasks) {
             return Ok(Ok(None));
+        }
+        if let Some(why) = no_followed(&st, follows)? {
+            return Ok(Err(why));
         }
         let id = st.next_task;
         let criteria = (!accept.is_empty()).then(|| accept.join("\n"));
@@ -772,15 +788,18 @@ impl Hub {
         }
         st.board_ok = false;
         if let Some(wait) = wait {
-            st.session.add_waiting_task(id, title, author, parent, criteria.as_deref(), wait)?;
+            st.session.add_waiting_task(id, title, author, parent, criteria.as_deref(), wait, follows)?;
         } else {
-            st.session.add_task_due(id, title, author, parent, criteria.as_deref(), due)?;
+            st.session.add_task_due(id, title, author, parent, criteria.as_deref(), due, follows)?;
         }
         st.next_task += 1;
         body.clear();
         let _ = write!(body, "@{author} added task {id}");
         if let Some(p) = parent {
             let _ = write!(body, " (part of {p})");
+        }
+        if let Some(f) = follows {
+            let _ = write!(body, " (follows {f})");
         }
         if let Some((at, owner)) = due {
             let _ = write!(body, ", scheduled for {}", local_time(at));

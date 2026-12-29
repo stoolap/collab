@@ -816,7 +816,7 @@ fn clear_starts_the_members_on_new_conversations() {
         .write(|s| {
             for id in 1..=5 {
                 let due = (id == 4).then_some((i64::MAX, Some("bob")));
-                s.add_task_due(id, &format!("t{id}"), "robin", None, None, due)?;
+                s.add_task_due(id, &format!("t{id}"), "robin", None, None, due, None)?;
             }
             s.claim(2, "alice", &mut String::new())?;
             s.claim(3, "alice", &mut String::new())?;

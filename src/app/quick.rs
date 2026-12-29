@@ -35,7 +35,8 @@ impl App {
         let first = text.lines().next().unwrap_or_default();
         let end = first.floor_char_boundary(128);
         let title = if end < first.len() { format!("{}…", &first[..end]) } else { first.to_owned() };
-        let task = QuickTask { title, author, accept: String::new(), parent: None, seen: i64::MAX, source: Some(QuickSource::Direct(text.to_owned())) };
+        let source = Some(QuickSource::Direct(text.to_owned()));
+        let task = QuickTask { title, author, accept: String::new(), parent: None, follows: None, seen: i64::MAX, source };
         self.probe_quick(Some(task));
     }
 

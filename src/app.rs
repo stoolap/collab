@@ -269,6 +269,20 @@ pub(crate) enum PointerPhase {
     Scroll(isize),
 }
 
+const TASK_FOLLOWS_USAGE: &str = "/task follows 7 title adds a task that continues task 7, open or closed.";
+
+/// /task's `rest` read as `follows N title`: the task it follows and what
+/// comes after it. No number after the word: `rest` is a title as any.
+fn followed(rest: &str) -> Result<(Option<i64>, &str), &'static str> {
+    let Some(after) = rest.strip_prefix("follows ").map(str::trim_start) else { return Ok((None, rest)) };
+    let (number, title) = after.split_once(' ').unwrap_or((after, ""));
+    match number.parse() {
+        Ok(_) if title.trim_start().is_empty() => Err(TASK_FOLLOWS_USAGE),
+        Ok(id) => Ok((Some(id), title.trim_start())),
+        Err(_) => Ok((None, rest)),
+    }
+}
+
 /// A scheduled /task: its time (unix seconds), whom it is held for, its title.
 type Scheduled<'a> = (i64, Option<&'a str>, &'a str);
 const TASK_AT_USAGE: &str = "/task at 18:00 @bob title: use a future time (18:00, 2026-12-08 18:00, +30m, +2h or +1d). \

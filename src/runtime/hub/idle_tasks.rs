@@ -284,7 +284,7 @@ mod tests {
         add(&hub, 3, "Other", None);
         add(&hub, 4, "Waiting", None);
         hub.write(|s| s.set_task_wait(4, TaskWait::Reply(1))).unwrap();
-        hub.write(|s| s.add_task_due(5, "Future", "bob", None, None, Some((i64::MAX, None)))).unwrap();
+        hub.write(|s| s.add_task_due(5, "Future", "bob", None, None, Some((i64::MAX, None)), None)).unwrap();
         agents[1].jobs.push(Job::new("job".into(), String::new()));
         assert!(hub.prepare_idle_tasks(&agents).unwrap().is_none());
         agents[1].jobs.clear();

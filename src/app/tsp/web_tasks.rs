@@ -633,6 +633,35 @@ mod tests {
         assert_eq!(added_part_of(&post, 9), Some(3));
     }
 
+    /// `(part of N)`, `(follows N)` and `(from #N)` in one task: each reader
+    /// of the notice and the board finds the parent and the title.
+    #[test]
+    fn the_readers_know_a_part_that_follows_a_task() {
+        use crate::app::screen_data::part_of;
+        use crate::app::tsp::text::task_named;
+        let app = tests::app();
+        let (tx, posts) = std::sync::mpsc::channel();
+        app.hub.set_listener(tx);
+        let add = |title: &str, parent, follows| {
+            let id = app.hub.add_task_wait(title, "alice", parent, follows, &[], i64::MAX, None, None, &mut String::new(), None, || false);
+            (id.unwrap().unwrap().unwrap(), posts.try_recv().unwrap())
+        };
+        let (parent, _) = add("Parser", None, None);
+        let (both, post) = add("Lexer (from #40)", Some(parent), Some(parent));
+        let (only, alone) = add("Docs (from #41)", None, Some(both));
+        assert_eq!((task_named(&post.body), added_part_of(&post, both)), (Some((both, "Lexer (from #40)")), Some(parent)));
+        assert_eq!((task_named(&alone.body), added_part_of(&alone, only)), (Some((only, "Docs (from #41)")), None));
+
+        let mut board = String::new();
+        app.hub.board(&mut board).unwrap();
+        let p = parent.to_string();
+        let rows: Vec<_> = crate::app::refs::board_task_rows(&board).map(|(id, _, parent, title)| (id, parent, title)).collect();
+        let (part, alone) = (format!("[follows {parent}] Lexer (from #40)"), format!("[follows {both}] Docs (from #41)"));
+        assert_eq!(rows, [(parent, None, "Parser"), (both, Some(&*p), &*part), (only, None, &*alone)]);
+        let titles: Vec<_> = board.lines().filter_map(crate::app::screen_data::board_item).map(|(_, _, title)| part_of(title)).collect();
+        assert_eq!(titles, [(None, "Parser"), (Some(&*p), &*part), (None, &*alone)]);
+    }
+
     #[test]
     fn task_notice_steps_have_a_history_sentence() {
         // Read the step names where notices are made, not from a second list of steps.

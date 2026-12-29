@@ -1511,9 +1511,9 @@ impl App {
     }
 
     fn make_quick_wake(&mut self, id: i64, task: i64, member: &str) -> Option<String> {
-        match self.hub.read(|s| s.quick_request(task, member)) {
-            Ok(Some(request)) => Some(wake::quick(id, task, &request.title, request.accept.as_deref(), request.source.as_deref())),
-            Ok(None) => None,
+        match self.hub.read(|s| Ok::<_, stoolap::Error>((s.quick_request(task, member)?, s.follows_line(task)?))) {
+            Ok((Some(r), follows)) => Some(wake::quick(id, task, &r.title, r.accept.as_deref(), r.source.as_deref(), &follows)),
+            Ok((None, _)) => None,
             Err(e) => {
                 self.error(format!("could not read quick task {task}: {e}"));
                 None

@@ -288,14 +288,18 @@ pub fn tools(managed: bool, plan_mode: bool, moves: bool, questions: bool, query
         if query.posts_outside() {
             with_outside_posts(tools);
         }
+        if query.follows() {
+            with_follows(tools);
+        }
     }
     list.to_string()
 }
 
 /// Successive tool sets, oldest first: additions to query's table list, then
 /// task edits. Each one keeps what the set before it has. `…Outside`: that
-/// set with `to` in `post`. `QuickOutside`, the newest where no browser is
-/// installed, stands before the sets with the browser tool.
+/// set with `to` in `post`. `…Follows`: that set with `follows` in `task`.
+/// `Quick…`, the newest where no browser is installed, stands before the
+/// sets with the browser tool.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Query {
     BeforeAsks,
@@ -306,6 +310,8 @@ pub enum Query {
     HoldReply,
     Quick,
     QuickOutside,
+    QuickFollows,
+    QuickOutsideFollows,
     Browser,
     Interact,
     Visual,
@@ -313,6 +319,10 @@ pub enum Query {
     Site,
     InteractSiteOutside,
     SiteOutside,
+    InteractFollows,
+    VisualFollows,
+    InteractSiteOutsideFollows,
+    SiteOutsideFollows,
 }
 
 pub(crate) const SITE_DESCRIPTION: &str = "Open a loopback URL, a site by approval, or a file in your worktree or scratch.";
@@ -343,7 +353,8 @@ pub(crate) fn with_outside_posts(tools: &mut [serde_json::Value]) {
 }
 
 impl Query {
-    const NAMED: [(&str, Self); 15] = [
+    /// In the enum's order: [`name`](Self::name) reads by place.
+    const NAMED: [(&str, Self); 21] = [
         ("ask", Self::BeforeAsks),
         ("asks", Self::Asks),
         ("refusals", Self::Refusals),
@@ -352,6 +363,8 @@ impl Query {
         ("hold-reply", Self::HoldReply),
         ("quick", Self::Quick),
         ("quick-outside", Self::QuickOutside),
+        ("quick-follows", Self::QuickFollows),
+        ("quick-outside-follows", Self::QuickOutsideFollows),
         ("browser", Self::Browser),
         ("interact", Self::Interact),
         ("visual", Self::Visual),
@@ -359,6 +372,10 @@ impl Query {
         ("site", Self::Site),
         ("interact-site-outside", Self::InteractSiteOutside),
         ("site-outside", Self::SiteOutside),
+        ("interact-follows", Self::InteractFollows),
+        ("visual-follows", Self::VisualFollows),
+        ("interact-site-outside-follows", Self::InteractSiteOutsideFollows),
+        ("site-outside-follows", Self::SiteOutsideFollows),
     ];
 
     /// The set of `name`: `collab mcp`'s flag without its `--`, and the word
@@ -380,7 +397,8 @@ impl Query {
         } else {
             Self::Visual
         };
-        if crate::platform::proc::RECORDS_SERVERS { set.outside() } else { set }
+        let set = if crate::platform::proc::RECORDS_SERVERS { set.outside() } else { set };
+        set.following()
     }
 
     /// This set with `to` in `post`. The systems that offer it are those
@@ -394,16 +412,53 @@ impl Query {
         }
     }
 
+    /// This set with `follows` in `task`: only the sets that a new
+    /// conversation could begin with have one.
+    fn following(self) -> Self {
+        match self {
+            Self::Quick => Self::QuickFollows,
+            Self::QuickOutside => Self::QuickOutsideFollows,
+            Self::Interact => Self::InteractFollows,
+            Self::Visual => Self::VisualFollows,
+            Self::InteractSiteOutside => Self::InteractSiteOutsideFollows,
+            Self::SiteOutside => Self::SiteOutsideFollows,
+            set => set,
+        }
+    }
+
     pub(crate) fn browser_images(self) -> bool {
-        matches!(self, Self::Visual | Self::Site | Self::SiteOutside)
+        matches!(self, Self::Visual | Self::Site | Self::SiteOutside | Self::VisualFollows | Self::SiteOutsideFollows)
     }
 
     pub(crate) fn browser_sites(self) -> bool {
-        matches!(self, Self::InteractSite | Self::Site | Self::InteractSiteOutside | Self::SiteOutside)
+        matches!(
+            self,
+            Self::InteractSite | Self::Site | Self::InteractSiteOutside | Self::SiteOutside | Self::InteractSiteOutsideFollows | Self::SiteOutsideFollows
+        )
     }
 
     pub(crate) fn posts_outside(self) -> bool {
-        matches!(self, Self::QuickOutside | Self::InteractSiteOutside | Self::SiteOutside)
+        matches!(
+            self,
+            Self::QuickOutside
+                | Self::InteractSiteOutside
+                | Self::SiteOutside
+                | Self::QuickOutsideFollows
+                | Self::InteractSiteOutsideFollows
+                | Self::SiteOutsideFollows
+        )
+    }
+
+    fn follows(self) -> bool {
+        matches!(
+            self,
+            Self::QuickFollows
+                | Self::QuickOutsideFollows
+                | Self::InteractFollows
+                | Self::VisualFollows
+                | Self::InteractSiteOutsideFollows
+                | Self::SiteOutsideFollows
+        )
     }
 }
 
@@ -464,6 +519,32 @@ pub(crate) fn with_quick(tools: &mut [serde_json::Value]) {
             Some("query") => {
                 tool["description"] =
                     tool["description"].as_str().unwrap_or_default().replace("due, no_commit); polls", "due, no_commit, quick); polls").into();
+            }
+            _ => {}
+        }
+    }
+}
+
+/// `follows` in `task`, and in `query` its column and the two tables that
+/// were open before the description named them.
+pub(crate) fn with_follows(tools: &mut [serde_json::Value]) {
+    for tool in tools {
+        match tool["name"].as_str() {
+            Some("task") => {
+                tool["inputSchema"]["properties"]["follows"] =
+                    serde_json::json!({"type":"integer", "description":"An earlier task that this task continues. It can be closed. It does not change."})
+            }
+            Some("query") => {
+                tool["description"] = tool["description"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .replace("reviewer, parent, done_at", "reviewer, parent, follows, done_at")
+                    .replace(
+                        "rule, reason, sample). ",
+                        "rule, reason, sample); receipts (id, task, delivery, sha, tree, kind, what, result, reason, ms, runner, place, criterion, at); \
+                         openai_tool_calls (id, at, member, session, task, class, bytes, failed, request). ",
+                    )
+                    .into();
             }
             _ => {}
         }
@@ -671,9 +752,46 @@ pub(crate) mod tests {
     #[test]
     fn the_newest_tool_list_stays_as_released() {
         use sha2::Digest;
-        let list = tools(true, true, true, true, Query::SiteOutside);
-        assert!(!list.contains("collab verify"));
-        assert_eq!(format!("{:x}", sha2::Sha256::digest(&list)), "e0e33712dfe0c1edb3c3935dc4839855ffef1248714564238ff914e824380dab");
+        for (set, digest) in [
+            (Query::SiteOutside, "e0e33712dfe0c1edb3c3935dc4839855ffef1248714564238ff914e824380dab"),
+            (Query::SiteOutsideFollows, "475765002a08eeba72f0fe3f1dd541c1db9bc16a096393fd2fbb91d72e045ea4"),
+        ] {
+            let list = tools(true, true, true, true, set);
+            assert!(!list.contains("collab verify"));
+            assert_eq!(format!("{:x}", sha2::Sha256::digest(&list)), digest, "{set:?}");
+        }
+    }
+
+    #[test]
+    fn the_follows_sets_only_add_follows_and_name_two_tables() {
+        let list = |set| serde_json::from_str::<serde_json::Value>(&tools(true, false, true, true, set)).unwrap();
+        for old in [Query::Quick, Query::QuickOutside, Query::Interact, Query::Visual, Query::InteractSiteOutside, Query::SiteOutside] {
+            assert!(old.following() > old && old.following().follows());
+            let (before, mut after) = (list(old), list(old.following()));
+            for tool in after["tools"].as_array_mut().unwrap() {
+                match tool["name"].as_str().unwrap() {
+                    "task" => assert_eq!(tool["inputSchema"]["properties"].as_object_mut().unwrap().remove("follows").unwrap()["type"], "integer"),
+                    "query" => {
+                        let description = tool["description"].as_str().unwrap();
+                        let (head, rest) = description.split_once("; receipts (").unwrap();
+                        let (tables, tail) = rest.split_once(", request). ").unwrap();
+                        assert!(tables.contains("); openai_tool_calls (") && head.contains(", parent, follows, done_at"));
+                        tool["description"] = format!("{}. {tail}", head.replace(" follows,", "")).into();
+                    }
+                    _ => {}
+                }
+            }
+            assert_eq!(before, after, "{old:?}");
+        }
+        // a native harness says at compaction that task gained it
+        let native = |follows| {
+            let mut tools = [serde_json::json!({"name":"task", "inputSchema":{"properties":{}}})];
+            if follows {
+                with_follows(&mut tools);
+            }
+            serde_json::value::to_raw_value(&serde_json::json!([{"name":"task", "parameters":tools[0]["inputSchema"]}])).unwrap()
+        };
+        assert_eq!(crate::harness::native::prompt::added_tools(&native(false), &native(true)), ["task.follows"]);
     }
 
     #[test]
@@ -845,7 +963,7 @@ pub(crate) mod tests {
             assert_eq!((Query::named(name), set.name()), (Some(set), name));
         }
         assert_eq!(Query::named(""), None);
-        assert!([Query::Quick, Query::Visual, Query::QuickOutside, Query::SiteOutside].contains(&Query::newest()));
+        assert!([Query::QuickFollows, Query::VisualFollows, Query::QuickOutsideFollows, Query::SiteOutsideFollows].contains(&Query::newest()));
     }
 
     #[test]

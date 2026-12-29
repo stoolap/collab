@@ -95,7 +95,7 @@ fn task_groups_show_open_parts_before_closed_parts() {
         let mut text = String::new();
         s.add_task(1, "Parser", "robin", None, None).unwrap();
         s.add_task(2, "Check input", "robin", Some(1), None).unwrap();
-        s.add_task_due(3, "Check corner cases", "robin", Some(1), None, Some((2_000_000_000, Some("bob")))).unwrap();
+        s.add_task_due(3, "Check corner cases", "robin", Some(1), None, Some((2_000_000_000, Some("bob"))), None).unwrap();
         s.add_task(4, "Validate the grammar", "robin", Some(1), None).unwrap();
         s.add_task(5, "Try the old grammar", "robin", Some(1), None).unwrap();
         s.add_task(6, "Review the error messages", "robin", Some(1), None).unwrap();

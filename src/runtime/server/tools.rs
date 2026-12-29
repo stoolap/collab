@@ -798,13 +798,14 @@ impl Conn {
                             author: self.name.clone(),
                             accept: accept.join("\n"),
                             parent: a.parent,
+                            follows: a.follows,
                             seen,
                             source: a.from.map(hub::QuickSource::Message),
                         };
                         self.hub.call_quick(spec, &self.root, cancelled)
                     } else {
                         self.hub
-                            .add_task_wait(&title, &self.name, a.parent, &accept, seen, due, wake.as_deref(), &mut b.scratch, wait, cancelled)
+                            .add_task_wait(&title, &self.name, a.parent, a.follows, &accept, seen, due, wake.as_deref(), &mut b.scratch, wait, cancelled)
                             .map_err(db)?
                     }
                 })?
@@ -1440,6 +1441,7 @@ struct TaskArgs<'a> {
     title: Cow<'a, str>,
     rename: Option<i64>,
     parent: Option<i64>,
+    follows: Option<i64>,
     #[serde(borrow, default)]
     accept: Vec<Cow<'a, str>>,
     from: Option<i64>,

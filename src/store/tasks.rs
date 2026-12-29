@@ -231,6 +231,24 @@ pub(crate) struct DeliveryCheck {
     pub passed: bool,
 }
 
+/// A quick task to save ([`Session::save_quick`]).
+pub(crate) struct NewQuick<'a> {
+    pub title: &'a str,
+    pub parent: Option<i64>,
+    pub follows: Option<i64>,
+    pub accept: &'a str,
+    pub source: Option<&'a str>,
+}
+
+/// The task that a task follows: [`follows_line`] reads its row.
+pub(super) const FOLLOWED: &str = "SELECT f.id, f.title FROM tasks t JOIN tasks f ON f.id = t.follows WHERE t.id = $1";
+
+/// What the member that takes a task reads about the task it follows.
+pub(super) fn follows_line(row: &Row) -> String {
+    let (id, title) = (int(row, 0), text(row, 1));
+    format!("This task follows task {id}: {title}. `query` shows the note and the messages of task {id}.")
+}
+
 pub(crate) struct QuickRequest {
     pub title: String,
     pub accept: Option<String>,
@@ -791,14 +809,18 @@ impl Session {
         }
         let mut board = String::new();
         let pr_waits = PrWaits::new();
-        match db.query(BOARD, ()).and_then(|rows| Self::write_board(rows, &mut board, "the user", |_| false, &pr_waits)) {
-            Err(stoolap::Error::ColumnNotFound(_)) => {
-                board.clear();
-                Self::write_board(db.query(BOARD_LEGACY, ())?, &mut board, "the user", |_| false, &pr_waits)?;
+        // a store from before a column takes the next older query
+        let mut older = [BOARD_BEFORE_FOLLOWS, BOARD_LEGACY].into_iter();
+        let mut sql = BOARD;
+        loop {
+            match db.query(sql, ()).and_then(|rows| Self::write_board(rows, &mut board, "the user", |_| false, &pr_waits)) {
+                Err(e @ stoolap::Error::ColumnNotFound(_)) => sql = older.next().ok_or(e)?,
+                result => {
+                    result?;
+                    break;
+                }
             }
-            result => {
-                result?;
-            }
+            board.clear();
         }
         let mut polls = db.query("SELECT id, question FROM polls WHERE status = 'open' ORDER BY id", ())?;
         while polls.advance() {
@@ -847,6 +869,9 @@ impl Session {
             if let Some(p) = r.get(5).and_then(Value::as_int64) {
                 let _ = write!(out, " [part of {p}]");
             }
+            if let Some(f) = r.get(12).and_then(Value::as_int64) {
+                let _ = write!(out, " [follows {f}]");
+            }
             if status == "scheduled" {
                 let _ = writeln!(out, " {}", text(r, 3));
                 continue;
@@ -876,7 +901,7 @@ impl Session {
     }
 
     pub fn add_task(&self, id: i64, title: &str, author: &str, parent: Option<i64>, accept: Option<&str>) -> Result<()> {
-        self.add_task_due(id, title, author, parent, accept, None)
+        self.add_task_due(id, title, author, parent, accept, None, None)
     }
 
     pub(crate) fn next_quick(&self) -> Result<Option<(i64, String, String)>> {
@@ -900,16 +925,16 @@ impl Session {
     }
 
     /// Save a new task or claim a queued one in the same transaction as its notice and wake.
-    pub(crate) fn save_quick(&self, msg: i64, about: &About, body: &str, task: Option<(&str, Option<i64>, &str, Option<&str>)>) -> Result<()> {
+    pub(crate) fn save_quick(&self, msg: i64, about: &About, body: &str, task: Option<NewQuick<'_>>) -> Result<()> {
         let owner = about.whom.as_deref();
         let kind = if task.is_none() && owner.is_some() { "claim" } else { "task" };
         let status = if owner.is_some() { "claimed" } else { "open" };
         let mut tx = self.db.begin()?;
-        if let Some((title, parent, accept, source)) = task {
+        if let Some(NewQuick { title, parent, follows, accept, source }) = task {
             tx.execute(
-                "INSERT INTO tasks (id, title, author, parent, accept, review_accept, quick, status, owner, quick_source) \
-                 VALUES ($1, $2, $3, $4, $5, '', TRUE, $6, $7, $8)",
-                (about.task, title, about.actor.as_deref(), parent, accept, status, owner, source),
+                "INSERT INTO tasks (id, title, author, parent, accept, review_accept, quick, status, owner, quick_source, follows) \
+                 VALUES ($1, $2, $3, $4, $5, '', TRUE, $6, $7, $8, $9)",
+                (about.task, title, about.actor.as_deref(), parent, accept, status, owner, source, follows),
             )?;
         } else {
             tx.execute("UPDATE tasks SET status = $1, owner = $2, quick = $3 WHERE id = $4", (status, owner, owner.map(|_| true), about.task))?;
@@ -948,6 +973,7 @@ impl Session {
     }
 
     /// A scheduled task starts off the board, held for its owner if given.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn add_task_due(
         &self,
         id: i64,
@@ -956,21 +982,41 @@ impl Session {
         parent: Option<i64>,
         accept: Option<&str>,
         due: Option<(i64, Option<&str>)>,
+        follows: Option<i64>,
     ) -> Result<()> {
         let (status, at, owner) = due.map_or(("open", None, None), |(at, owner)| ("scheduled", Some(at), owner));
-        self.task_add.execute((id, title, author, parent, accept, status, at, owner))?;
+        self.task_add.execute((id, title, author, parent, accept, status, at, owner, follows))?;
         Ok(())
     }
 
-    pub(crate) fn add_waiting_task(&self, id: i64, title: &str, author: &str, parent: Option<i64>, accept: Option<&str>, wait: TaskWait) -> Result<()> {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn add_waiting_task(
+        &self,
+        id: i64,
+        title: &str,
+        author: &str,
+        parent: Option<i64>,
+        accept: Option<&str>,
+        wait: TaskWait,
+        follows: Option<i64>,
+    ) -> Result<()> {
         let mut tx = self.db.begin()?;
         tx.execute(
-            "INSERT INTO tasks (id, title, author, parent, accept, review_accept) VALUES ($1, $2, $3, $4, $5, '')",
-            (id, title, author, parent, accept),
+            "INSERT INTO tasks (id, title, author, parent, accept, review_accept, follows) VALUES ($1, $2, $3, $4, $5, '', $6)",
+            (id, title, author, parent, accept, follows),
         )?;
         let (target, question, hold) = wait.fields();
         tx.execute(SET_WAIT, (id, target, question, hold))?;
         tx.commit()
+    }
+
+    /// The line that names the task that task `id` follows; empty without one.
+    pub(crate) fn follows_line(&self, id: i64) -> Result<String> {
+        let mut rows = self.db.query(FOLLOWED, (id,))?;
+        if !rows.advance() {
+            return rows.error().map_or(Ok(String::new()), Err);
+        }
+        Ok(follows_line(rows.current_row()))
     }
 
     /// Task `id`'s acceptance criteria, one per line; empty without any.

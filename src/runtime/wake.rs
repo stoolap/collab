@@ -72,13 +72,17 @@ fn saved_wake_header(head: &str) -> bool {
     [QUESTION_REPLY, TASK_WAIT_ENDED, TASK_WAIT_ANSWERED, PR_WAIT_UPDATED, OPEN_TASKS, QUICK_TASK, QUICK_RETURN].iter().any(|suffix| head.ends_with(suffix))
 }
 
-pub(crate) fn quick(id: i64, task: i64, title: &str, accept: Option<&str>, source: Option<&str>) -> String {
+/// `follows`: the line on the task that this one follows; empty without one.
+pub(crate) fn quick(id: i64, task: i64, title: &str, accept: Option<&str>, source: Option<&str>, follows: &str) -> String {
     let mut out = format!(
         "[collab] #{id} @{SYSTEM}{QUICK_TASK}:\nQuick task {task}.\nDo only this task.\nFollow the repository rules.\n\
          Before editing, call `drop` with `reopen: true` if the work is not small or needs a design note, plan, approval or named commit.\n\
          Rebase your branch onto the main branch before editing.\nRun the related check.\nCommit the change.\nCall `done` with one line.",
         SYSTEM = crate::names::SYSTEM,
     );
+    if !follows.is_empty() {
+        let _ = write!(out, "\n{follows}");
+    }
     quick_request(&mut out, title, accept, source);
     out
 }

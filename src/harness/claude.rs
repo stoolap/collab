@@ -148,7 +148,7 @@ pub(crate) const TOOLS: &str = "Bash,Read,Edit,Write,EnterPlanMode,ExitPlanMode,
 // `ask` added the ask tool, `ask asks` the asks table in query's description,
 // `ask asks refusals` the refusals table there, and `task edits` the task
 // edits and retries.
-const TOOL_SETS: [(&str, &str); 13] = [
+const TOOL_SETS: [(&str, &str); 17] = [
     ("\ncollab tool set: ask", "--ask"),
     ("\ncollab tool set: ask asks", "--asks"),
     ("\ncollab tool set: ask asks refusals", "--refusals"),
@@ -162,6 +162,10 @@ const TOOL_SETS: [(&str, &str); 13] = [
     ("\ncollab tool set: ask asks refusals task edits compare shots hold reply quick browser interact visual site", "--site"),
     ("\ncollab tool set: ask asks refusals task edits compare shots hold reply quick outside", "--quick-outside"),
     ("\ncollab tool set: ask asks refusals task edits compare shots hold reply quick browser interact visual site outside", "--site-outside"),
+    ("\ncollab tool set: ask asks refusals task edits compare shots hold reply quick follows", "--quick-follows"),
+    ("\ncollab tool set: ask asks refusals task edits compare shots hold reply quick outside follows", "--quick-outside-follows"),
+    ("\ncollab tool set: ask asks refusals task edits compare shots hold reply quick browser interact visual follows", "--visual-follows"),
+    ("\ncollab tool set: ask asks refusals task edits compare shots hold reply quick browser interact visual site outside follows", "--site-outside-follows"),
 ];
 
 /// A new conversation's tool set.

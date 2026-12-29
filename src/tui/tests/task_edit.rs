@@ -66,7 +66,7 @@ fn task_wait_dependency_stops_before_and_during_git() {
     app.hub.set_person(&person);
     let old = TaskWait::HeldReply { question: 17, reply: None };
     app.hub.write(|s| {
-        s.add_waiting_task(1, "Follow-up", "ann", None, None, old).unwrap();
+        s.add_waiting_task(1, "Follow-up", "ann", None, None, old, None).unwrap();
         s.add_task(2, "Dependency", "ann", None, None).unwrap();
         let mut title = String::new();
         assert!(s.claim(2, "ann", &mut title).unwrap().is_none());

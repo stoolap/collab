@@ -3,8 +3,7 @@
 use stoolap::parser::ast::{Expression as E, FunctionCall, GroupByModifier, SelectStatement};
 use stoolap::parser::{Statement, parse_sql};
 
-/// The last two are not in the tool's description yet: a change there starts
-/// each member's prompt cache again, so they go with the next one.
+/// The newest tool set's description of `query` names each of them.
 const TABLES: &[&str] = &[
     "messages",
     "tasks",
@@ -206,11 +205,12 @@ mod tests {
     #[test]
     fn the_tool_lists_and_reads_the_same_tables() {
         let (db, s) = session();
-        let list: serde_json::Value = serde_json::from_str(crate::runtime::mcp::TOOLS).unwrap();
+        use crate::runtime::mcp;
+        let list: serde_json::Value = serde_json::from_str(&mcp::tools(true, false, true, true, mcp::Query::newest())).unwrap();
         let desc = list["tools"].as_array().unwrap().iter().find(|t| t["name"] == "query").unwrap()["description"].as_str().unwrap();
         let documented = desc.split_once("Open tables: ").unwrap().1.split_once("). ").unwrap().0;
         let names: Vec<_> = documented.split("; ").map(|entry| entry.split_once(" (").unwrap().0).collect();
-        assert_eq!([&names[..], &["receipts", "openai_tool_calls"]].concat(), TABLES);
+        assert_eq!(names, TABLES);
         for table in TABLES {
             s.query(&format!("SELECT COUNT(*) FROM \"{table}\""), 100, &mut String::new()).unwrap();
         }

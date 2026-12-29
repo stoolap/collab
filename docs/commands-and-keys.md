@@ -17,7 +17,7 @@ compact between turns to limit context growth.
 
 | Command | What it does |
 | --- | --- |
-| `/task title` | add a task; `/task at 18:00 @bob title` schedules it |
+| `/task title` | add a task; `/task at 18:00 @bob title` schedules it, and `/task follows 7 title` links it to task 7, open or closed. A title cannot start with `follows` and a number |
 | `/quick request` | send a small, clear request to a writer for a short review; see [Quick tasks](#quick-tasks) |
 | `/assign 4 @bob` | give task 4 to bob and wake him |
 | `/task-edit 4 [title]` | change the title or acceptance criteria |

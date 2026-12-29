@@ -472,10 +472,10 @@ fn a_conversation_keeps_the_tool_set_it_began_with() {
 fn expected_new_tool_set() -> Query {
     // site approval and messages to another project have the same systems
     match (crate::browser::available(), crate::platform::browser::SITE_SUPPORTED) {
-        (false, true) => Query::QuickOutside,
-        (true, true) => Query::InteractSiteOutside,
-        (false, false) => Query::Quick,
-        (true, false) => Query::Interact,
+        (false, true) => Query::QuickOutsideFollows,
+        (true, true) => Query::InteractSiteOutsideFollows,
+        (false, false) => Query::QuickFollows,
+        (true, false) => Query::InteractFollows,
     }
 }
 

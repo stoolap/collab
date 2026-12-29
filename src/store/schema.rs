@@ -224,6 +224,8 @@ const LATER: &[&str] = &[
     "ALTER TABLE turns ADD COLUMN subagent_output INTEGER",
     "ALTER TABLE tasks ADD COLUMN task_context_mode TEXT",
     "ALTER TABLE tasks ADD COLUMN task_context_member TEXT",
+    // the earlier task that this one continues, open or closed
+    "ALTER TABLE tasks ADD COLUMN follows INTEGER",
 ];
 
 /// Makes a new project's database, `db` in `data`. A synced log write for

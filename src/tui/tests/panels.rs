@@ -848,6 +848,31 @@ fn up_walks_what_was_sent_and_shift_up_picks_an_entry() {
 }
 
 #[test]
+fn a_task_follows_another_from_the_command() {
+    assert_eq!(followed("follows 7 Lexer"), Ok((Some(7), "Lexer")));
+    assert_eq!(followed("follows  7  at 18:00 @bob Lexer"), Ok((Some(7), "at 18:00 @bob Lexer")));
+    for title in ["follows the spec", "follows 7th", "follows", "Lexer follows 7"] {
+        assert_eq!(followed(title), Ok((None, title)));
+    }
+    assert!(followed("follows 7").is_err() && followed("follows 7 ").is_err());
+
+    let mut app = app();
+    app.submit("/task Parser");
+    app.submit("/task follows 1 Lexer");
+    app.submit("/task follows 1 at +1h @alice Docs");
+    let mut board = String::new();
+    app.hub.board(&mut board).unwrap();
+    assert!(board.contains("task 2 (open) [follows 1] Lexer\n"), "{board}");
+    let docs = board.lines().find(|line| line.starts_with("task 3 (scheduled for ")).unwrap();
+    assert!(docs.ends_with(", @alice) [follows 1] Docs"), "{board}");
+    for (command, said) in [("/task follows 9 x", "There is no task 9."), ("/task follows 1", TASK_FOLLOWS_USAGE)] {
+        app.submit(command);
+        assert_eq!(app.entries.last().unwrap().text, said);
+    }
+    assert!(app.hub.read(|s| s.task(4)).unwrap().is_none());
+}
+
+#[test]
 fn task_at_a_time_is_scheduled_for_a_member() {
     use chrono::TimeZone;
     let now = chrono::Local.with_ymd_and_hms(2026, 12, 7, 20, 0, 0).unwrap();

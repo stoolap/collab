@@ -22,6 +22,7 @@ pub(crate) struct QuickTask {
     pub author: String,
     pub accept: String,
     pub parent: Option<i64>,
+    pub follows: Option<i64>,
     pub seen: i64,
     pub source: Option<QuickSource>,
 }
@@ -109,8 +110,12 @@ impl Hub {
         let Some(mut st) = self.lock_until(&self.state, &stop) else { return Err(STOPPED.into()) };
         let (re, mut tasks) = refs(&task.title);
         tasks.extend(task.parent);
+        tasks.extend(task.follows);
         if behind(&st, &task.author, task.seen, re, None, &tasks) {
             return Ok(None);
+        }
+        if let Some(why) = no_followed(&st, task.follows).map_err(database)? {
+            return Err(why);
         }
         let source = match &task.source {
             Some(QuickSource::Direct(text)) => Some(format!("#{} {}\n{text}", st.next_msg, task.author)),
@@ -131,7 +136,7 @@ impl Hub {
             let wake = taker(self, &task.author, false);
             let accept: Vec<_> = task.accept.lines().collect();
             return self
-                .add_task_wait(title, &task.author, task.parent, &accept, task.seen, None, wake.as_deref(), &mut String::new(), None, stop)
+                .add_task_wait(title, &task.author, task.parent, task.follows, &accept, task.seen, None, wake.as_deref(), &mut String::new(), None, stop)
                 .map_err(database)?;
         }
         let owner = if !self.quick_due() || st.session.next_quick().map_err(database)?.is_none() {
@@ -152,6 +157,9 @@ impl Hub {
         if let Some(parent) = task.parent {
             let _ = write!(body, " (part of {parent})");
         }
+        if let Some(follows) = task.follows {
+            let _ = write!(body, " (follows {follows})");
+        }
         let _ = write!(body, ": {}", task.title);
         criteria(&mut body, &task.accept);
         if about.whom.is_none() {
@@ -163,7 +171,8 @@ impl Hub {
         {
             let _ = write!(body, "\n\n{text}");
         }
-        st.session.save_quick(st.next_msg, &about, &body, Some((&task.title, task.parent, &task.accept, source.as_deref()))).map_err(database)?;
+        let new = crate::store::NewQuick { title: &task.title, parent: task.parent, follows: task.follows, accept: &task.accept, source: source.as_deref() };
+        st.session.save_quick(st.next_msg, &about, &body, Some(new)).map_err(database)?;
         if about.whom.is_none() {
             self.quick_due.store(true, Ordering::Release);
         }

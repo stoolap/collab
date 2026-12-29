@@ -578,6 +578,28 @@ fn quick_tool_commits_with_an_owner_and_uses_the_explicit_effort() {
 }
 
 #[test]
+fn a_quick_task_that_follows_one_names_it_in_its_notice_and_wake() {
+    let mut g = Group::new(&["advisor", "writer"]);
+    g.app.hub.write(|s| s.add_task(1, "Parser", "robin", None, None)).unwrap();
+    g.reopen();
+    let head = hub::quick_ahead(g.dir.path(), &|| false);
+    let quick = |follows| {
+        let writer = ["writer".to_owned()];
+        let task =
+            hub::QuickTask { title: "Fix the typo".into(), author: "robin".into(), accept: String::new(), parent: None, follows, seen: i64::MAX, source: None };
+        g.app.hub.add_quick(task, &writer, &writer, head.as_deref(), || false)
+    };
+    assert_eq!(quick(Some(9)), Err("There is no task 9.".into()));
+    assert_eq!(quick(Some(1)), Ok(Some(2)));
+    let post = g.posts.try_recv().unwrap();
+    assert_eq!(post.body, "@writer got quick task 2 (follows 1): Fix the typo");
+    g.app.handle(Ev::Post(post));
+    let turn = &g.app.agents[1].turns[0].text;
+    let line = "\nThis task follows task 1: Parser. `query` shows the note and the messages of task 1.\n\nRequest:\nFix the typo";
+    assert!(turn.contains(&format!("Call `done` with one line.{line}")), "{turn}");
+}
+
+#[test]
 fn an_advisor_wake_offers_quick_only_with_the_current_tool_field() {
     use crate::runtime::wake::ADVISOR_ACTION;
     for (queued, quick_field) in [(false, false), (false, true), (true, false), (true, true)] {

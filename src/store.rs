@@ -69,7 +69,7 @@ pub(crate) use task_effort::{TaskEffort, changed_effort, effort_change, effort_r
 pub use task_panel::{PanelTask, PanelTaskDetail, PanelTaskEvent, PanelTaskStage, PanelTasks};
 pub(crate) use tasks::DeliveryCommands;
 pub(crate) use tasks::{
-    DROP_QUICK, IDLE_TASK_ADVISOR, IDLE_TASK_WAKE, PR_WAIT_CHANGE, PrObservation, QUICK_TAKEN, TaskWait, WAIT_RELEASE, WAIT_REPLY, WaitTarget,
+    DROP_QUICK, IDLE_TASK_ADVISOR, IDLE_TASK_WAKE, NewQuick, PR_WAIT_CHANGE, PrObservation, QUICK_TAKEN, TaskWait, WAIT_RELEASE, WAIT_REPLY, WaitTarget,
 };
 pub(crate) use tasks::{NO_COMMIT_CHECK_END, NO_COMMIT_END, PR_APPROVAL_END, PR_APPROVAL_START, finished_without_commit};
 pub(crate) use tasks::{PlanState, PlanStep, PrWaits, TapeNotice};
@@ -85,7 +85,8 @@ macro_rules! board_sql {
         )
     };
 }
-const BOARD: &str = board_sql!(", w.reply, CASE WHEN w.reply IS NOT NULL THEN tasks.author END");
+const BOARD: &str = board_sql!(", w.reply, CASE WHEN w.reply IS NOT NULL THEN tasks.author END, tasks.follows");
+const BOARD_BEFORE_FOLLOWS: &str = board_sql!(", w.reply, CASE WHEN w.reply IS NOT NULL THEN tasks.author END");
 const BOARD_LEGACY: &str = board_sql!("");
 
 pub use crate::names::SYSTEM;
@@ -629,7 +630,8 @@ impl Session {
             set_seen: db.prepare("UPDATE agents SET seen = $1 WHERE name = $2")?,
             keep_seen: db.prepare("UPDATE agents SET seen = $1 WHERE name = $2 AND seen < $1")?,
             task_add: db.prepare(
-                "INSERT INTO tasks (id, title, author, parent, accept, review_accept, status, due, owner) VALUES ($1, $2, $3, $4, $5, '', $6, $7, $8)",
+                "INSERT INTO tasks (id, title, author, parent, accept, review_accept, status, due, owner, follows) \
+                 VALUES ($1, $2, $3, $4, $5, '', $6, $7, $8, $9)",
             )?,
             task_accept: db.prepare("SELECT accept FROM tasks WHERE id = $1")?,
             set_accept: db.prepare(SET_TASK_ACCEPT)?,
