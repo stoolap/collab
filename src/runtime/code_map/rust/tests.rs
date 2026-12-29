@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use syn::spanned::Spanned;
@@ -83,19 +83,42 @@ fn ours(source: &str) -> Vec<Item> {
     all
 }
 
+fn rust_sources(root: &Path) -> Vec<PathBuf> {
+    if root.join(".git").exists() {
+        let output = Command::new("git").current_dir(root).args(["ls-files", "-z", "--", "*.rs"]).output().unwrap();
+        assert!(output.status.success());
+        return output.stdout.split(|b| *b == 0).filter(|p| !p.is_empty()).map(|p| PathBuf::from(std::str::from_utf8(p).unwrap())).collect();
+    }
+
+    // Remote checks unpack a Git archive, without the index or worktree metadata.
+    let mut dirs = vec![PathBuf::new()];
+    let mut paths = Vec::new();
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(root.join(&dir)).unwrap() {
+            let entry = entry.unwrap();
+            let name = entry.file_name();
+            let kind = entry.file_type().unwrap();
+            if kind.is_dir() && name != "target" {
+                dirs.push(dir.join(name));
+            } else if kind.is_file() && Path::new(&name).extension().is_some_and(|ext| ext == "rs") {
+                paths.push(dir.join(name));
+            }
+        }
+    }
+    paths.sort_unstable();
+    paths
+}
+
 #[test]
 fn the_rust_scanner_matches_syn_on_tracked_sources() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let output = Command::new("git").current_dir(root).args(["ls-files", "-z", "--", "*.rs"]).output().unwrap();
-    assert!(output.status.success());
     let mut errors = Vec::new();
     let mut not_parsed = Vec::new();
     let mut checked = 0;
-    for path in output.stdout.split(|b| *b == 0).filter(|p| !p.is_empty()) {
-        let path = std::str::from_utf8(path).unwrap();
-        let source = std::fs::read_to_string(root.join(path)).unwrap();
+    for path in rust_sources(root) {
+        let source = std::fs::read_to_string(root.join(&path)).unwrap();
         let Ok(tree) = syn::parse_file(&source) else {
-            not_parsed.push(path);
+            not_parsed.push(path.display().to_string());
             continue;
         };
         checked += 1;
@@ -103,7 +126,7 @@ fn the_rust_scanner_matches_syn_on_tracked_sources() {
         if expected != actual {
             let missing: Vec<_> = expected.iter().filter(|i| !actual.contains(i)).collect();
             let extra: Vec<_> = actual.iter().filter(|i| !expected.contains(i)).collect();
-            errors.push(format!("{path}: missing {missing:?}, extra {extra:?}"));
+            errors.push(format!("{}: missing {missing:?}, extra {extra:?}", path.display()));
         }
     }
     println!("Compared {checked} Rust files with syn. Syn could not parse {}: {}.", not_parsed.len(), not_parsed.join(", "));
