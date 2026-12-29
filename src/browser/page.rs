@@ -414,10 +414,9 @@ impl Page {
         Ok(nav)
     }
 
-    /// Waits for the page to load and stop changing. Returns the reason if it
-    /// does not.
-    pub(super) fn settle(&mut self, nav: &Value, wait: Wait<'_>) -> Result<Option<String>, Error> {
-        let limit = Wait { until: wait.until.min(Instant::now() + SETTLE), ..wait };
+    /// Waits until `limit` for the page to load and stop changing. Returns the
+    /// reason if it does not.
+    pub(super) fn settle(&mut self, nav: &Value, limit: Wait<'_>) -> Result<Option<String>, Error> {
         let loader = nav["loaderId"].as_str();
         loop {
             while loader.is_some_and(|id| !self.events.loaded.iter().any(|loaded| loaded == id)) || !self.events.pending.is_empty() {

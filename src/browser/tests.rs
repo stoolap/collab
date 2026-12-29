@@ -954,12 +954,18 @@ fn browser_settle_ends_early_on_a_page_that_keeps_changing() {
         return;
     }
     let (root, http, pool) = (tempfile::tempdir().unwrap(), restless_site(), Pool::default());
-    let opened = interact(&pool, root.path(), json!([{"op":"open","url":format!("http://{}/moving", http.at)}]));
-    assert!(!opened.is_error && opened.text.ends_with("\nThe page keeps changing."), "{}", opened.text);
-    let settle = pool.take_settle_time("alice");
-    assert!(settle < Duration::from_millis(1200), "{settle:?}");
+    let url = format!("http://{}/moving", http.at);
+    let opened = interact(&pool, root.path(), json!([{"op":"open","url":url}]));
+    assert!(!opened.is_error, "{}", opened.text);
     let clicked = interact(&pool, root.path(), json!([{"op":"click","target":"button"}]));
-    assert!(clicked.text.contains("~ [2] p ") && clicked.text.contains("+ ") && clicked.text.ends_with("\nThe page keeps changing."), "{}", clicked.text);
+    assert!(clicked.text.contains("~ [2] p ") && clicked.text.contains("+ "), "{}", clicked.text);
+    // Only the early end gives this reason: at its limit the wait gives another one. The limit
+    // here is longer than a step's, so a machine that stands still for a second does not reach it.
+    pool.with_page("alice", |page| {
+        let nav = page.navigate(&url, wait()).unwrap();
+        let reason = page.settle(&nav, wait()).unwrap();
+        assert_eq!(reason.as_deref(), Some("The page keeps changing."));
+    });
 }
 
 #[test]

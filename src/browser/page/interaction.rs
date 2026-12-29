@@ -1,10 +1,12 @@
 // Copyright 2026 Stoolap Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+use std::time::Instant;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{Page, evaluate_reply};
+use super::{Page, SETTLE, evaluate_reply};
 use crate::browser::cdp::{Error, Wait};
 
 pub(super) const WORLD: &str = "collab-interaction";
@@ -182,8 +184,9 @@ impl Page {
 
     pub(super) fn after_effect(&mut self, nav: &Value, wait: Wait<'_>) -> Result<String, Error> {
         #[cfg(test)]
-        let before = std::time::Instant::now();
-        let unsettled = self.settle(nav, wait).map_err(after_send)?;
+        let before = Instant::now();
+        let limit = Wait { until: wait.until.min(Instant::now() + SETTLE), ..wait };
+        let unsettled = self.settle(nav, limit).map_err(after_send)?;
         #[cfg(test)]
         {
             self.settle_time += before.elapsed();
