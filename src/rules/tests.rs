@@ -716,6 +716,9 @@ fn a_task_gate_is_collabs_alone() {
     task_gate::close(data.path(), "alice", 42).unwrap();
     assert!(ask("alice", "Bash", harmless()).unwrap().contains("Task 42 starts in a new conversation. End your turn."));
     assert_eq!(ask("bob", "Bash", harmless()), None);
+    // a claim beside it does not take the gate over
+    assert!(task_gate::close(data.path(), "alice", 43).is_err());
+    assert!(ask("alice", "Bash", harmless()).unwrap().contains("Task 42 "));
     task_gate::open(data.path(), "alice");
     assert_eq!(ask("alice", "Bash", harmless()), None);
     task_gate::close(data.path(), "alice", 42).unwrap();

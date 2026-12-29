@@ -16,15 +16,22 @@
 //! file in collab's data. While it is there, the hook, a process of its
 //! own, refuses each tool call of the turn that collab ends.
 
-use std::io;
+use std::fs::File;
+use std::io::{self, Write};
 use std::path::Path;
 
 const DIR: &str = "task-starts";
 
+/// On an error, this call closed nothing; a gate that another claim closed
+/// stays.
 pub(crate) fn close(data: &Path, member: &str, task: i64) -> io::Result<()> {
     let dir = data.join(DIR);
     std::fs::create_dir_all(&dir)?;
-    std::fs::write(dir.join(member), task.to_string())
+    let written = File::create_new(dir.join(member))?.write_all(task.to_string().as_bytes());
+    if written.is_err() {
+        open(data, member);
+    }
+    written
 }
 
 /// What the member reads for a call it makes after the claim; none: its

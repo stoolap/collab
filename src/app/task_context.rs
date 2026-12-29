@@ -687,13 +687,28 @@ done
     #[cfg(unix)]
     #[test]
     fn task_context_managed_claim_starts_once_after_the_turn() {
-        managed_claim(true);
+        managed_claim(Trial::On);
     }
 
     #[cfg(unix)]
     #[test]
     fn task_context_managed_claim_is_unchanged_when_off() {
-        managed_claim(false);
+        managed_claim(Trial::Off);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn task_context_claim_goes_on_as_old_when_its_gate_does_not_close() {
+        managed_claim(Trial::NoGate);
+    }
+
+    #[cfg(unix)]
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Trial {
+        On,
+        Off,
+        /// On, but collab cannot write the gate that refuses later calls.
+        NoGate,
     }
 
     /// A claim made through the member's own connection, in a turn that the
@@ -714,12 +729,17 @@ done
     }
 
     #[cfg(unix)]
-    fn claim_in_turn(enabled: bool, tool: &str) -> InTurn {
+    fn claim_in_turn(trial: Trial, tool: &str) -> InTurn {
         use std::io::{BufRead, BufReader};
 
         use crate::platform::ipc;
 
+        let enabled = trial == Trial::On;
         let mut app = app();
+        if trial == Trial::NoGate {
+            // a file where the gates' folder goes
+            std::fs::write(app.paths.data.join("task-starts"), "").unwrap();
+        }
         let (hub, server) = server::start(&app.paths).unwrap();
         app.hub = hub;
         let dir = app.paths.data.join("worktrees/ann");
@@ -727,7 +747,7 @@ done
         git(&dir, &["init", "-q"]);
         git(&dir, &["commit", "--allow-empty", "-qm", "Base"]);
         app.agents[0].dir = dir.clone();
-        let [input, release, old_path] = fake_claude(&mut app, enabled);
+        let [input, release, old_path] = fake_claude(&mut app, trial != Trial::Off);
         let old = app.agents[0].session.clone();
         let (tx, events) = mpsc::channel();
         app.tx = Some(tx);
@@ -758,18 +778,18 @@ done
         let mut socket = ipc::connect(&app.paths.sock).unwrap();
         ipc::read_timeout(&socket, Some(Duration::from_secs(5))).unwrap();
         writeln!(socket, "collab-hello ann managed").unwrap();
-        writeln!(
-            socket,
-            "{}",
-            serde_json::json!({"jsonrpc":"2.0", "id":1, "method":"tools/call", "params":{
-                "name":tool, "arguments":arguments, "_meta":{"claudecode/toolUseId":"toolu_claim"}
-            }})
-        )
-        .unwrap();
         let mut reader = BufReader::new(socket);
-        let mut line = String::new();
-        reader.read_line(&mut line).unwrap();
-        let reply: Value = serde_json::from_str(&line).unwrap();
+        let mut call = |name: &str, arguments: Value| -> Value {
+            let params = serde_json::json!({"name":name, "arguments":arguments, "_meta":{"claudecode/toolUseId":"toolu_claim"}});
+            writeln!(reader.get_mut(), "{}", serde_json::json!({"jsonrpc":"2.0", "id":1, "method":"tools/call", "params":params})).unwrap();
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            serde_json::from_str(&line).unwrap()
+        };
+        // a claim that takes no task leaves the turn its tools
+        assert_eq!(call("claim", serde_json::json!({"id":7}))["result"]["isError"], true);
+        assert!(!hook_refuses(&app, "Bash"));
+        let reply = call(tool, arguments);
         let text = reply["result"]["content"][0]["text"].as_str().unwrap();
         let begins = if tool == "task" { "added task 1; claimed task 1" } else { "claimed task 1" };
         assert!(text.starts_with(begins) && reply["result"]["isError"] != true, "{reply}");
@@ -799,8 +819,11 @@ done
     }
 
     #[cfg(unix)]
-    fn managed_claim(enabled: bool) {
-        let InTurn { mut app, server, reader, start, old, input, release, old_path, events, agent, .. } = claim_in_turn(enabled, "claim");
+    fn managed_claim(trial: Trial) {
+        let enabled = trial == Trial::On;
+        let InTurn { mut app, server, reader, start, old, input, release, old_path, events, agent, .. } = claim_in_turn(trial, "claim");
+        let (status, owner, ..) = app.hub.read(|s| s.task(1)).unwrap().unwrap();
+        assert_eq!((status.as_str(), owner.as_deref()), ("claimed", Some("ann")));
         std::fs::write(&release, format!("{}\n", start.as_ref().map_or("no task context", |start| start.message.as_str()))).unwrap();
         let until_end = |app: &mut App| loop {
             let (i, event) = agent.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -826,7 +849,7 @@ done
             assert_eq!(mode(&app), "new");
         } else {
             assert_eq!(app.agents[0].session, old);
-            assert_eq!(mode(&app), "NULL");
+            assert_eq!(mode(&app), if trial == Trial::Off { "NULL" } else { "old" });
         }
         app.tell(0, 0, "The next wake.".into());
         until_end(&mut app);
@@ -868,11 +891,15 @@ done
     /// interrupt ends it. Gives the messages it was sent.
     #[cfg(unix)]
     fn goes_on(after: After) {
-        let InTurn { mut app, server, reader, reply, start, old, input, release, old_path, events, agent } =
-            claim_in_turn(true, if after == After::EndsByTask { "task" } else { "claim" });
+        let (tool, arguments) = if after == After::EndsByTask {
+            ("task", serde_json::json!({"title":"Keep the source for each report", "claim":true}))
+        } else {
+            ("claim", serde_json::json!({"id":1}))
+        };
+        let InTurn { mut app, server, reader, reply, start, old, input, release, old_path, events, agent } = claim_in_turn(Trial::On, tool);
         let start = start.unwrap();
         let line = |role: &str, content: Value| format!("{}\n", serde_json::json!({"type":role, "message":{"id":"msg_1", "role":role, "content":[content]}}));
-        let call = line("assistant", serde_json::json!({"type":"tool_use", "id":"toolu_claim", "name":"mcp__collab__claim", "input":{"id":1}}));
+        let call = line("assistant", serde_json::json!({"type":"tool_use", "id":"toolu_claim", "name":format!("mcp__collab__{tool}"), "input":arguments}));
         // as collab's server adds the group's news to a reply
         let text = format!("{reply}\n\nNew in the group since your last read:\n#9 bob [finding] News.");
         let result = line("user", serde_json::json!({"type":"tool_result", "tool_use_id":"toolu_claim", "content":[{"type":"text", "text":text}]}));
