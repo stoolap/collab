@@ -210,10 +210,15 @@ fn database(e: stoolap::Error) -> String {
     format!("database error: {e}")
 }
 
-/// Read the member branches before the app takes the task lock.
+/// The most the branch query takes. Without its answer the task gets no
+/// writer, and a git start alone can pass 200 ms on a busy Windows machine.
+const BRANCH_GIT_TIME: Duration = Duration::from_secs(5);
+
+/// Read the member branches before the app takes the task lock. It waits for
+/// Git, so do not call it on the app's thread.
 pub(crate) fn quick_ahead(root: &Path, stop: &dyn Fn() -> bool) -> Option<String> {
     let prefix = format!("refs/heads/{}", crate::platform::git::branches());
-    git_out_within(root, &["for-each-ref", "--no-merged=HEAD", "--format=%(refname:strip=2)", &prefix], Duration::from_millis(200), stop)
+    git_out_within(root, &["for-each-ref", "--no-merged=HEAD", "--format=%(refname:strip=2)", &prefix], BRANCH_GIT_TIME, stop)
 }
 
 fn pick(st: &State, managed: &[String], available: &[String], ahead: Option<&str>, openai_plan: bool) -> stoolap::Result<Option<String>> {

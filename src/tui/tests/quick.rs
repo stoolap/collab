@@ -756,6 +756,35 @@ fn stop_cancels_the_quick_branch_probe_and_a_tool_waiting_for_the_app() {
     assert!(g.app.hub.read(|s| s.task(1)).unwrap().is_none());
 }
 
+/// A pipe in Git's configuration holds the branch query until it is opened.
+#[cfg(unix)]
+#[test]
+fn the_quick_branch_query_waits_for_a_slow_git_and_ends_at_stop() {
+    let g = Group::new(&["writer"]);
+    let root = g.dir.path();
+    git(root, &["branch", "collab/writer"]);
+    let (config, pipe) = (root.join(".git/config"), root.join("held"));
+    assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+    let free = std::fs::read_to_string(&config).unwrap();
+    let held = format!("{free}[include]\n\tpath = {}\n", pipe.display());
+
+    std::fs::write(&config, &held).unwrap();
+    let started = Instant::now();
+    let stopped = crate::runtime::hub::quick_ahead(root, &|| started.elapsed() > Duration::from_millis(300));
+    assert_eq!(stopped, None);
+    let took = started.elapsed();
+    assert!(took > Duration::from_millis(300) && took < Duration::from_secs(2), "{took:?}");
+
+    std::thread::scope(|s| {
+        let query = s.spawn(|| crate::runtime::hub::quick_ahead(root, &|| false));
+        std::thread::sleep(Duration::from_millis(600));
+        assert!(!query.is_finished(), "the pipe did not hold Git");
+        std::fs::write(&config, &free).unwrap();
+        drop(std::fs::OpenOptions::new().write(true).open(&pipe).unwrap());
+        assert_eq!(query.join().unwrap().as_deref(), Some(""));
+    });
+}
+
 #[test]
 fn quick_skips_saved_native_prompts_without_the_quick_rule() {
     let mut g = Group::new(&["writer", "other"]);
