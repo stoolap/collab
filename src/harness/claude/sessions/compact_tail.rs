@@ -79,14 +79,24 @@ fn render(bytes: &[u8], session: &str, boundary: &str, anchor: &str) -> Option<S
 }
 
 fn text_of(row: &Value) -> Option<String> {
-    if row["isMeta"] == true || row["isCompactSummary"] == true {
+    let kind = row["type"].as_str();
+    let subtype = row["subtype"].as_str();
+    if row["isMeta"] == true || row["isCompactSummary"] == true || (kind, subtype) == (Some("system"), Some("local_command")) {
         return Some(String::new());
     }
-    let (author, content) = match (row["type"].as_str()?, row["message"]["role"].as_str()?) {
-        ("user", "user") => ("User", &row["message"]["content"]),
-        ("assistant", "assistant") => ("Assistant", &row["message"]["content"]),
-        _ => return None,
+    let (role, author) = match kind {
+        Some("user") => ("user", "User"),
+        Some("assistant") => ("assistant", "Assistant"),
+        _ => {
+            crate::log!("claude: unknown retained record type {kind:?}, subtype {subtype:?}");
+            return None;
+        }
     };
+    let message = &row["message"];
+    if message["role"] != role {
+        return None;
+    }
+    let content = &message["content"];
     if let Some(text) = content.as_str() {
         return Some(if text.is_empty() { String::new() } else { format!("{author}: {text}") });
     }

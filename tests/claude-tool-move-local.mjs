@@ -1,5 +1,6 @@
 // Local contract probe. Run: node tests/claude-tool-move-local.mjs /path/to/collab /path/to/claude
 // Both programs run with a temporary home and fake credentials. The model endpoint is loopback.
+// Set TERN=/path/to/tern to resume in Tern and require a retained local command.
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import { once } from "node:events";
@@ -10,6 +11,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 assert.equal(process.argv.length, 4, "Pass paths to the Collab and Claude Code binaries.");
 const collab = realpathSync(process.argv[2]), claude = resolve(process.argv[3]);
+const tern = process.env.TERN;
 const dir = mkdtempSync("/tmp/cb-move-");
 const repo = join(dir, "repo"), home = join(dir, "home"), config = join(home, ".claude");
 const summary = "Fixture summary: the report needs a totals check.";
@@ -74,6 +76,9 @@ try {
   };
   const run = (exe, ...args) => execFileSync(exe, args, { cwd: repo, env, encoding: "utf8", timeout: 10_000 });
   const say = text => run(collab, "say", `@ann ${text}`);
+  const status = () => {
+    try { return run(collab, "status"); } catch { return ""; }
+  };
   const until = async (what, check) => {
     const deadline = Date.now() + 25_000;
     while (Date.now() < deadline) {
@@ -84,15 +89,25 @@ try {
     }
     throw new Error(`Did not see ${what}. ${requests.length} model requests.\n${out.slice(-2000)}`);
   };
-  const start = async () => {
+  const start = async (inTern = false) => {
     out = "";
-    group = spawn("script", ["-qefc", 'stty rows 30 cols 100; exec "$FIXTURE_COLLAB" up --members ann', "/dev/null"], {
-      cwd: repo, env, stdio: ["pipe", "pipe", "pipe"],
-    });
+    if (inTern) {
+      const scene = join(dir, "move.txt");
+      const quote = value => `'${value.replaceAll("'", "'\\''")}'`;
+      const vars = Object.entries(env).filter(([key]) => key !== "COLLAB_TSP").map(([key, value]) => `${key}=${quote(value)}`);
+      const command = `cd ${quote(repo)} && exec env -i ${vars.join(" ")} ${quote(collab)} up --members ann`;
+      writeFileSync(scene, ["ready", `run ${JSON.stringify(command)}`, "move 100 100", "split down", 'run "sleep 10" done', "shot tool-move", ""].join("\n"));
+      group = spawn(tern, ["shot", scene, "--out", dir, "--size", "1300x850", "--scale", "1", "--theme", "dark"], {
+        cwd: repo, env: { ...env, TERN_CONFIG_DIR: join(dir, "tern"), TERN_DAEMON_SOCKET: join(dir, "tern.sock"), XDG_STATE_HOME: join(dir, "state"), XDG_CACHE_HOME: join(dir, "cache") },
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+    } else {
+      group = spawn("script", ["-qefc", 'stty rows 30 cols 100; exec "$FIXTURE_COLLAB" up --members ann', "/dev/null"], {
+        cwd: repo, env, stdio: ["pipe", "pipe", "pipe"],
+      });
+    }
     for (const stream of [group.stdout, group.stderr]) stream.on("data", bytes => { out += bytes; });
-    await until("the running group", () => {
-      try { return !run(collab, "status").startsWith("collab is not running"); } catch { return false; }
-    });
+    await until("the running group", () => status().startsWith("collab runs for "));
   };
   run("git", "init", "-qb", "main");
   run("git", "config", "--global", "user.name", "Fixture");
@@ -106,7 +121,7 @@ try {
   writeFileSync(join(data, "members"), "ann");
   await start();
   say("Start the report.");
-  await until("the end of the first turn", () => requests.length > 0 && run(collab, "status").includes("ann (idle)"));
+  await until("the end of the first turn", () => requests.length > 0 && status().includes("ann (idle)"));
   const projects = join(config, "projects");
   const oldPath = await until("Claude Code's original thinking in its transcript", () => {
     for (const folder of readdirSync(projects)) {
@@ -126,19 +141,25 @@ try {
   assert.match(originalPrompt, /\ncollab tool set: [^\n]+$/);
   writeFileSync(prompt, originalPrompt.replace(/\ncollab tool set: [^\n]+$/, "\ncollab tool set: ask"));
 
-  await start();
+  await start(Boolean(tern));
   say("Finish the report.");
-  await until("the completed compaction", () => readFileSync(oldPath, "utf8").includes('"isCompactSummary":true') && run(collab, "status").includes("ann (idle)"));
+  await until("the completed compaction", () => readFileSync(oldPath, "utf8").includes('"isCompactSummary":true') && status().includes("ann (idle)"));
   const probe = readFileSync(oldPath, "utf8").trimEnd().split("\n").map(JSON.parse);
   const boundary = probe.find(r => r.subtype === "compact_boundary");
   const kept = boundary.compactMetadata.preservedMessages.uuids;
-  const retained = kept.flatMap(id => {
+  const commands = kept.filter(id => {
     const row = probe.find(r => r.uuid === id);
+    return row.type === "system" && row.subtype === "local_command";
+  });
+  if (tern) assert.ok(commands.length, "Tern kept a system/local_command record in this fixture.");
+  const retained = kept.filter(id => !commands.includes(id)).flatMap(id => {
+    const row = probe.find(r => r.uuid === id);
+    if (row.isMeta || row.isCompactSummary) return [];
     const content = row.message.content;
     const author = row.type === "assistant" ? "Assistant" : "User";
     return typeof content === "string" ? [`${author}: ${content}`] : content.flatMap(c => c.type === "text" ? [`${author}: ${c.text}`] : []);
   });
-  assert.ok(retained.length, "Claude Code kept a non-empty tail in this fixture.");
+  assert.ok(retained.length || commands.length, "Claude Code kept a non-empty tail in this fixture.");
   const beforeWake = requests.length;
   say("Handoff wake: check the totals.");
   const first = await until("the first main request after the wake", () => requests.slice(beforeWake).find(r => tools(r).length));
@@ -146,12 +167,14 @@ try {
   assert.deepEqual(tools(first), tools(requests[0]));
   const user = first.messages.find(m => m.role === "user");
   const text = typeof user.content === "string" ? user.content : user.content.filter(b => b.type === "text").map(b => b.text).join("\n");
-  const record = `${summary}\n\nMessages after the summary, kept whole:\n${retained.join("\n")}`;
-  assert.ok(text.includes(`Previous transcript: ${oldPath}\n\n${record}\n\n`));
+  assert.ok(text.includes("[collab] You are in a new conversation with the current tools."));
+  const record = retained.length ? `${summary}\n\nMessages after the summary, kept whole:\n${retained.join("\n")}` : summary;
+  const expected = `Previous transcript: ${oldPath}\n\n${record}\n\n`;
+  assert.ok(text.includes(expected), "The handoff includes the transcript path, summary and only the allowed tail text.");
   assert.equal(text.match(/Handoff wake: check the totals\./g)?.length, 1);
   assert.ok(!JSON.stringify(first.messages).includes(oldThinking));
   assert.ok(!first.messages.some(m => Array.isArray(m.content) && m.content.some(c => c.type === "thinking" || c.type === "redacted_thinking")));
-  console.log(`${run(claude, "--version").trim()}: ${tools(first).length} current MCP tools. The first new request carries the summary, old transcript path, ${kept.length} retained message(s) (${Buffer.byteLength(retained.join("\n"))} bytes with labels) and one wake, not the old thinking.`);
+  console.log(`${run(claude, "--version").trim()}: ${tools(first).length} current MCP tools. The first new request carries the summary, old transcript path, ${retained.length} retained text item(s) and one wake. It omits old thinking and ${commands.length} system/local_command record(s).`);
 } finally {
   if (group?.exitCode === null && group.signalCode === null) {
     const stopped = once(group, "exit");
