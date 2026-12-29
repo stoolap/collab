@@ -28,7 +28,7 @@ use serde_json::json;
 
 use super::auth::ask_login;
 use super::events::events_for;
-use super::{BeforeFirstWrite, Claude, FirstDelivery, FirstTurn, McpNotice, SKILL_INVENTORY, search, session_env, sessions};
+use super::{BeforeFirstWrite, Claude, FirstDelivery, FirstTurn, McpNotice, SKILL_INVENTORY, session_env, sessions};
 use crate::harness::{Harness as _, Launch, Speed, Started, hook_command, own_env, runs_watched, spawn};
 use crate::runtime::member::{AgentEvent, permissions::allowed};
 use crate::runtime::worktree::{prompt_file, workdir_for};
@@ -101,18 +101,12 @@ pub(crate) fn tools(set: Option<&str>) -> Option<&str> {
 }
 
 pub(crate) fn brief(name: &str, personal_command: bool, watched: bool) -> String {
-    member_brief(name, personal_command, watched, false)
-}
-
-fn member_brief(name: &str, personal_command: bool, watched: bool, search: bool) -> String {
     use crate::runtime::mcp::{Brief, Idle, JOINED, long_runs};
-    let tools = if search {
-        search::BRIEF
-    } else {
+    let claude_code = format!(
         "Asked for what a Claude Code tool you lack does (a subagent, a monitor): say collab \
-starts members with a short list, and `COLLAB_TOOLS=default collab` gives the full set."
-    };
-    let claude_code = format!("{tools} {}", long_runs(watched, false));
+starts members with a short list, and `COLLAB_TOOLS=default collab` gives the full set. {}",
+        long_runs(watched, false)
+    );
     Brief { moves: true, idle: Idle::EndTurn(&claude_code), ..JOINED }.render(name, personal_command)
 }
 
@@ -128,9 +122,6 @@ pub(crate) fn command(l: &Launch, server: &str) -> io::Result<(Command, String, 
     let set = tool_set(l, &kept);
     let questions = set.is_some();
     let begins = l.session.is_none() && l.origin.is_none() && server != "--btw";
-    let search_version =
-        set.and_then(|_| if begins { search::wanted(&l.paths.data, l.name).then_some(search::Version::V2) } else { search::version_in(&kept) });
-    let search = search_version.is_some();
     let mut args = vec![json!("mcp"), json!("--as"), json!(l.name), json!(server)];
     if let Some((_, flag)) = set {
         args.push(json!(flag));
@@ -147,20 +138,12 @@ pub(crate) fn command(l: &Launch, server: &str) -> io::Result<(Command, String, 
     // a side question's fork runs none; a skill's description cut at 500
     // characters, when to use it, in every call's prefix: a person's own
     // skill is whole, a long bundled one is cut
-    let hook = if let Some(version) = search_version.filter(|_| server != "--btw") {
-        let tree = crate::platform::paths::canonical(l.dir)?;
-        let flag = if version == search::Version::V1 { "--search-v1-worktree" } else { "--search-worktree" };
-        json!({"type":"command", "command":exe, "args":[json!("hook"),json!(l.paths.data),json!(l.name),json!(flag),json!(tree)],
-            "onFailure":"block"})
-    } else {
-        let mut hook = hook_command(exe, &l.paths.data, l.name);
-        if server == "--btw" {
-            hook.push_str(" --btw");
-        }
-        json!({"type": "command", "command": hook})
-    };
+    let mut hook = hook_command(exe, &l.paths.data, l.name);
+    if server == "--btw" {
+        hook.push_str(" --btw");
+    }
     let hooks = json!({
-        "hooks": {"PreToolUse": [{"matcher": "*", "hooks": [hook]}]},
+        "hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": hook}]}]},
         "skillListingMaxDescChars": 500,
     });
     // the brief in the system prompt, where nothing cuts it, and not in
@@ -170,17 +153,12 @@ pub(crate) fn command(l: &Launch, server: &str) -> io::Result<(Command, String, 
     // a session that continues keeps its text, also when the watch is
     // turned off after it began
     let watched = if begins { runs_watched(&l.paths.data, l.name) } else { kept.contains(crate::runtime::mcp::WATCH_CI) };
-    let brief = if search { member_brief(l.name, personal_command, watched, true) } else { brief(l.name, personal_command, watched) };
-    let system = format!("{brief}\n\n{}", l.place);
+    let system = format!("{}\n\n{}", brief(l.name, personal_command, watched), l.place);
     let asked = std::env::var("COLLAB_TOOLS").ok();
     let tools = tools(asked.as_deref());
     let fresh_tools;
     let tools = if questions && let Some(list) = tools {
-        let mut chosen = list.split(',').filter(|name| name.trim() != "AskUserQuestion").collect::<Vec<_>>();
-        if let Some(version) = search_version {
-            search::add_tools(&mut chosen, version);
-        }
-        fresh_tools = chosen.join(",");
+        fresh_tools = list.split(',').filter(|name| name.trim() != "AskUserQuestion").collect::<Vec<_>>().join(",");
         Some(fresh_tools.as_str())
     } else {
         tools
@@ -194,9 +172,6 @@ pub(crate) fn command(l: &Launch, server: &str) -> io::Result<(Command, String, 
     // requests stay the same (cache read whole), so not in the prompt
     let mut settings = hooks;
     settings["showThinkingSummaries"] = json!(true);
-    if search && server != "--btw" {
-        settings["disableAllHooks"] = json!(false);
-    }
     // nor is the speed, which the person switches: only the request's
     // `speed` field changes with it
     if l.speed == Some(Speed::Fast) {
@@ -211,9 +186,6 @@ pub(crate) fn command(l: &Launch, server: &str) -> io::Result<(Command, String, 
     }
     if questions {
         cmd.args(["--disallowedTools", "AskUserQuestion"]);
-    }
-    if search {
-        cmd.arg("--agents").arg(search::definition().to_string());
     }
     if let Some(m) = l.model {
         cmd.args(["--model", m]);
@@ -238,16 +210,10 @@ pub(crate) fn command(l: &Launch, server: &str) -> io::Result<(Command, String, 
             Some(reason)
         }
     };
-    if let Some(version) = search_version {
-        prompt.push_str(version.attestation());
-    }
     if let Some((suffix, _)) = set {
         prompt.push_str(suffix);
     }
     place(&mut cmd, l);
-    if search {
-        cmd.env("CLAUDE_CODE_SUBAGENT_MODEL", "haiku");
-    }
     Ok((cmd, prompt, blocked, first_note_brief))
 }
 
@@ -409,7 +375,7 @@ fn start_inner(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>, first: O
     let tx = tx.clone();
     let (name, mcp) = (l.name.to_owned(), l.hub.and_then(|h| h.mcp()).map(std::path::Path::to_owned));
     proc.mcp = mcp.clone().map(|dir| McpNotice { dir, ix, tx: tx.clone() });
-    let parse = events_for(moves, forward, name, mcp, env, search::version_in(&prompt).is_some());
+    let parse = events_for(moves, forward, name, mcp, env);
     match first {
         Some((first, before_write, folder)) => {
             proc.first = Some((first.message_id().to_owned(), before_write));

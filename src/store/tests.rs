@@ -105,17 +105,14 @@ fn a_new_database_equals_a_migrated_one() {
 }
 
 #[test]
-fn a_turn_from_before_the_claude_search_trial_has_no_measurement() {
+fn the_tokens_of_the_removed_search_trial_stay_in_its_turns() {
     let db = Database::open_in_memory().unwrap();
-    for sql in SCHEMA {
-        db.execute(sql, ()).unwrap();
-    }
-    db.execute("INSERT INTO turns (name, cost, context) VALUES ('kite', 0.0, 100)", ()).unwrap();
     init_schema(&db).unwrap();
-    let untouched: i64 = db
-        .query_one("SELECT COUNT(*) FROM turns WHERE name = 'kite' AND subagent_input IS NULL AND subagent_cached IS NULL AND subagent_output IS NULL", ())
-        .unwrap();
-    assert_eq!(untouched, 1);
+    db.execute("INSERT INTO turns (name, cost, context, subagent_input, subagent_cached, subagent_output) VALUES ('kite', 0.0, 100, 30, 20, 10)", ()).unwrap();
+    init_schema(&db).unwrap();
+    let kept: i64 =
+        db.query_one("SELECT COUNT(*) FROM turns WHERE name = 'kite' AND subagent_input = 30 AND subagent_cached = 20 AND subagent_output = 10", ()).unwrap();
+    assert_eq!(kept, 1);
 }
 
 /// What a stopped `create` left is no database and is made again; one that

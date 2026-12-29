@@ -118,10 +118,6 @@ fn members(paths: &Paths, starts: &Starts) -> Vec<Line> {
     for n in paths.members() {
         let model = paths.picks(&n).0;
         out.push(member(&n, model.as_deref(), starts));
-        use crate::runtime::task_context::{Setting, setting};
-        if crate::harness::Kind::of(model.as_deref()) == crate::harness::Kind::Claude && setting(&paths.data, &n) == Setting::Conflict {
-            out.push(line(Mark::Warn, format!("@{n}: task context trial is off"), "use a different member for the Claude search trial"));
-        }
     }
     out
 }

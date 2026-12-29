@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use super::{SKILL_INVENTORY, search, session_env, tasks};
+use super::{SKILL_INVENTORY, session_env, tasks};
 use crate::harness::{McpAsk, native};
 use crate::runtime::forward;
 use crate::runtime::hub::Hub;
@@ -33,12 +33,7 @@ use crate::runtime::move_lines;
 /// hears it once a process, with `env`, its session's env files.
 #[cfg(test)]
 pub(crate) fn process_events(name: String, mcp: Option<std::path::PathBuf>, env: Option<std::path::PathBuf>) -> impl FnMut(Value) -> Vec<AgentEvent> {
-    events_for(Arc::default(), Arc::default(), name, mcp, env, false)
-}
-
-#[cfg(test)]
-pub(crate) fn process_search_events(name: String) -> impl FnMut(Value) -> Vec<AgentEvent> {
-    events_for(Arc::default(), Arc::default(), name, None, None, true)
+    events_for(Arc::default(), Arc::default(), name, mcp, env)
 }
 
 pub(super) fn events_for(
@@ -47,7 +42,6 @@ pub(super) fn events_for(
     name: String,
     mcp: Option<std::path::PathBuf>,
     env: Option<std::path::PathBuf>,
-    search_enabled: bool,
 ) -> impl FnMut(Value) -> Vec<AgentEvent> {
     let mut told = false;
     // the Bash calls with no result yet
@@ -59,7 +53,6 @@ pub(super) fn events_for(
     // copying them. Keep the set's capacity between turns.
     let mut requests = HashSet::new();
     let mut tasks = tasks::Tasks::default();
-    let mut search = search_enabled.then(search::Usage::default);
     move |m| {
         with_summary(&mut held, m, |mut m| {
             // a lookup costs: the line's type is read once for both
@@ -95,33 +88,12 @@ pub(super) fn events_for(
             };
             let mut out = match kind {
                 Some("result") if m["parent_tool_use_id"].is_null() => {
-                    let measurement = if let Some(search) = &mut search {
-                        if search.repeated(&m) {
-                            return Vec::new();
-                        }
-                        Some((search.window(&m), search.take(&m)))
-                    } else {
-                        None
-                    };
                     let count = requests.len() as u64;
                     requests.clear();
-                    let mut out = events_with_requests(m, count);
-                    if let Some((window, used)) = measurement
-                        && let Some(AgentEvent::TurnEnd { window: w, .. }) = out.last_mut()
-                    {
-                        *w = window;
-                        if let Some(used) = used {
-                            out.insert(out.len() - 1, AgentEvent::SubAgentUsed(used));
-                        }
-                    }
-                    out
+                    events_with_requests(m, count)
                 }
                 Some("system") => {
                     let lost = tasks.read(&mut m);
-                    if let Some(search) = &mut search {
-                        search.system(&m);
-                        search.lost |= !lost.is_empty();
-                    }
                     let mut out = member_events(&moves, &forward, &name, mcp.as_deref(), m);
                     out.extend(lost);
                     out
@@ -131,16 +103,10 @@ pub(super) fn events_for(
                         && m["parent_tool_use_id"].is_null()
                         && m["isReplay"] != true
                         && m["message"]["model"] != "<synthetic>"
-                        && let Some(id) = m.get_mut("message").and_then(|message| message.get_mut("id"))
+                        && let Some(Value::String(id)) = m.get_mut("message").and_then(|message| message.get_mut("id"))
+                        && !id.is_empty()
                     {
-                        if let Value::String(id) = id
-                            && !id.is_empty()
-                        {
-                            requests.insert(std::mem::take(id));
-                        }
-                        if let Some(search) = &mut search {
-                            search.main_model(&m);
-                        }
+                        requests.insert(std::mem::take(id));
                     }
                     member_events(&moves, &forward, &name, mcp.as_deref(), m)
                 }

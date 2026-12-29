@@ -587,8 +587,8 @@ impl Session {
                  ORDER BY task, name, id",
             )?,
             turn_add: db.prepare(
-                "INSERT INTO turns (name, cost, base, context, requests, input, cached, output, api, provider, reported_usd, at, \
-                 subagent_input, subagent_cached, subagent_output) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
+                "INSERT INTO turns (name, cost, base, context, requests, input, cached, output, api, provider, reported_usd, at) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
             )?,
             antigravity_tokens_add: db.prepare(
                 "INSERT INTO agents (name, antigravity_input, antigravity_cached, antigravity_output) VALUES ($1, $2, $3, $4) \

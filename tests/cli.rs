@@ -499,7 +499,6 @@ fn doctor_says_which_members_can_start() {
     assert_eq!((code, err.as_str()), (1, "collab: No member can start. Fix a line marked ✗ above."), "{out}");
     assert!(out.contains("! claude: not signed in → claude auth login\n✓ ChatGPT: signed in\n"), "{out}");
     assert!(out.contains("✗ @ann (Claude Code): cannot start → claude auth login\n✗ @ben (Claude Code): cannot start → claude auth login\n"), "{out}");
-    assert!(!out.contains("task context trial"), "{out}");
     // ben on an endpoint saved for Others: one member starts
     paths.keep_picks([("ben", Some("others/local/m"), None)].into_iter()).unwrap();
     let saved = collab_home.join("others/local.json");
@@ -511,14 +510,6 @@ fn doctor_says_which_members_can_start() {
     let last = out.lines().last().unwrap();
     assert!(last.starts_with("1 of 2 members cannot start: @ann.") && !out.contains("✗ claude"), "{out}");
     assert!(!out.contains("fake-") && !out.contains("127.0.0.1"), "{out}");
-
-    std::fs::create_dir_all(paths.data.join("env")).unwrap();
-    for name in ["ann", "ben"] {
-        std::fs::write(paths.data.join("env").join(name), "COLLAB_TASK_CONTEXT=1\nCOLLAB_CLAUDE_SEARCH=1\n").unwrap();
-    }
-    let (_, out, _) = doctor();
-    assert!(out.contains("! @ann: task context trial is off → use a different member for the Claude search trial"), "{out}");
-    assert!(!out.contains("@ben: task context trial"), "{out}");
 }
 
 #[test]
@@ -623,6 +614,17 @@ fn a_side_questions_hook_refuses_a_tool_the_group_allows() {
         let said: Value = serde_json::from_str(&run(true, e)).unwrap();
         assert_eq!(said["hookSpecificOutput"]["permissionDecision"], "deny", "{e}");
         assert_eq!(said["hookSpecificOutput"]["permissionDecisionReason"], "a side question runs no tool");
+    }
+}
+
+/// Claude Code takes exit 2 as a refusal of the call.
+#[test]
+fn the_hook_refuses_the_arguments_of_the_removed_search_trial() {
+    let data = tempfile::tempdir().unwrap();
+    for flag in [concat!("--search", "-worktree"), "--unknown"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_collab")).arg("hook").arg(data.path()).args(["bob", flag]).arg(data.path()).output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert!(out.stdout.is_empty() && out.stderr.starts_with(b"usage: collab hook DATA [NAME]"), "{out:?}");
     }
 }
 

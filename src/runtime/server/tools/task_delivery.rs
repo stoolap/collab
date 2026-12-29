@@ -16,7 +16,7 @@
 
 use super::*;
 use crate::rules::task_gate;
-use crate::runtime::task_context::{self, Setting};
+use crate::runtime::task_context;
 #[cfg(test)]
 thread_local! {
     /// Runs in done just before the write that finishes the task: a test's
@@ -485,8 +485,7 @@ impl Conn {
         let mut delivery = None;
         #[cfg(test)]
         AFTER_CHECK_CHOICE.with(|f| f.borrow().as_ref().map(|f| f()));
-        let context_trial =
-            claim && self.managed && !self.acp && !self.codex && self.program.is_some() && task_context::setting(&self.data, &self.name) == Setting::On;
+        let context_trial = claim && self.managed && !self.acp && !self.codex && self.program.is_some() && task_context::enabled(&self.data, &self.name);
         let context_start = if context_trial && self.hub.read(|s| s.latest_claim(&self.name)).map_err(db)?.is_none() {
             let worktree = self.data.join("worktrees").join(&self.name);
             let cancelled = || self.hub.is_stopping() || stop.is_some_and(|s| s.load(Ordering::Acquire));

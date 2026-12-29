@@ -155,25 +155,10 @@ A proxy that sends requests to Anthropic also has another address, so its price
 is not known. Dollars recorded by version 0.9.2 or earlier stay in the charts by
 day.
 
-## Try the Claude Code search agent
-
-{% include release-note.html after="0.9.2" %}
-
-In `env/<name>`, add `COLLAB_CLAUDE_SEARCH=1` for one Claude Code member
-that does not run Haiku. Then run `/clear @name` to start a new conversation.
-The search agent runs Haiku and can only read and search the member's
-worktree. It cannot run a shell, use the network or call Collab tools.
-The main member also gets Read, Grep and Glob if its tool list lacks them.
-The normal permission and Collab rules still apply. If Collab refuses the
-search agent in an older conversation, run `/clear @name` to use it again.
-To turn it off, remove the line and run `/clear @name` again. A resumed
-conversation keeps its initial setting.
-
-### Claude Code task context trial (after 0.9.2)
+## Claude Code task context trial (after 0.9.2)
 
 Add `COLLAB_TASK_CONTEXT=1` to `env/<name>` for one managed Claude Code
-member. Do not use the member in the Claude search trial. If both switches
-are on, the task context trial stays off. `collab doctor` shows the conflict.
+member.
 
 A new task can start in a new conversation with its task record. A member
 does not change conversations in the middle of a turn: Collab ends the turn

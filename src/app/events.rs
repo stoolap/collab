@@ -777,11 +777,6 @@ impl App {
             // a resume that failed ends its turn before it starts: the
             // process's exit starts a new session
             AgentEvent::TurnEnd { .. } if self.agents[i].resuming => {}
-            AgentEvent::SubAgentUsed(used) => {
-                if !self.agents[i].resuming {
-                    self.agents[i].subagent_used = Some(used);
-                }
-            }
             AgentEvent::Used(used) => {
                 let a = &mut self.agents[i];
                 if a.compacting {

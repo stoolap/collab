@@ -17,7 +17,7 @@ use crate::harness::claude::{FirstDelivery, FirstTurn};
 use crate::rules::task_gate;
 use crate::runtime::forward;
 use crate::runtime::hub::MemberState;
-use crate::runtime::task_context::{self as trial, Setting};
+use crate::runtime::task_context as trial;
 use crate::store::task_context::{StartIds, StartOutcome, TaskStart};
 
 #[derive(Default)]
@@ -42,7 +42,7 @@ enum Phase {
 impl App {
     pub(super) fn task_context_enabled(&self, i: usize) -> bool {
         let a = &self.agents[i];
-        a.harness == harness::Kind::Claude && trial::setting(&self.paths.data, &a.name) == Setting::On
+        a.harness == harness::Kind::Claude && trial::enabled(&self.paths.data, &a.name)
     }
 
     pub(super) fn recover_task_contexts(&mut self) {

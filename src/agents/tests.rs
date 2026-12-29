@@ -496,6 +496,37 @@ fn a_resumed_session_that_began_with_another_prompt_is_stale_until_compacted() {
 }
 
 #[test]
+fn a_session_of_the_removed_search_trial_gets_the_normal_launch_and_is_stale() {
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = Paths::new(tmp.path().to_owned(), tmp.path().join("sock"));
+    let opts = Options { model: Some("opus".into()), permission_mode: None, human: "robin".into(), resume: Vec::new(), name: None, hub: None };
+    let mut a = Agent::new("ann", tmp.path().to_owned(), None, None);
+    let args = |cmd: &Command| cmd.get_args().map(|s| s.to_string_lossy().into_owned()).collect::<Vec<_>>();
+    let (_, normal) = a.claude(&paths, &opts, "--managed").unwrap();
+    let file = prompt_file(&paths, "ann");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, &normal).unwrap();
+    a.session = Some("s1".into());
+    let want = args(&a.claude(&paths, &opts, "--managed").unwrap().0);
+    let hook = crate::harness::hook_command(crate::platform::run::get().cli().unwrap(), &paths.data, "ann");
+    let settings: serde_json::Value = serde_json::from_str(&want[want.iter().position(|a| a == "--settings").unwrap() + 1]).unwrap();
+    assert_eq!(settings["hooks"]["PreToolUse"][0]["hooks"], json!([{"type": "command", "command": hook}]));
+    assert!(!want.iter().any(|a| a == "--agents"));
+    let (before, set) = normal.rsplit_once("\ncollab tool set: ").unwrap();
+    for version in ["v1", "v2"] {
+        std::fs::write(&file, format!("{before}\ncollab search agent: {version}\ncollab tool set: {set}")).unwrap();
+        let (cmd, prompt) = a.claude(&paths, &opts, "--managed").unwrap();
+        assert_eq!((args(&cmd), &prompt), (want.clone(), &normal), "{version}");
+        a.prompt = prompt;
+        a.prompt_check(&paths);
+        assert!(a.prompt_stale, "{version}");
+        // the compaction at a turn's end takes the normal prompt
+        a.prompt_taken(&paths);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), normal);
+    }
+}
+
+#[test]
 fn a_side_answer_is_the_result_alone_or_last_of_the_events() {
     let r = json!({"type": "result", "result": "PONG"});
     assert_eq!(btw_result(r.to_string().as_bytes()), Some(r.clone()));

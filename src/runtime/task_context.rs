@@ -18,23 +18,9 @@ use std::time::Duration;
 pub(crate) const CLAIM_START: &str = "claim.task_context";
 pub(crate) const END_TURN: &str = "\nEnd your turn. Your next turn starts in a new conversation with this task record.";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Setting {
-    Off,
-    On,
-    Conflict,
-}
-
-pub(crate) fn setting(data: &Path, member: &str) -> Setting {
-    let vars = super::worktree::vars_in(data, member);
-    let on = |name| vars.iter().rfind(|(k, _)| k == name).is_some_and(|(_, v)| v == "1");
-    if !on("COLLAB_TASK_CONTEXT") {
-        Setting::Off
-    } else if on("COLLAB_CLAUDE_SEARCH") {
-        Setting::Conflict
-    } else {
-        Setting::On
-    }
+/// Whether `member`'s own environment turns the trial on.
+pub(crate) fn enabled(data: &Path, member: &str) -> bool {
+    super::worktree::vars_in(data, member).iter().rfind(|(k, _)| k == "COLLAB_TASK_CONTEXT").is_some_and(|(_, v)| v == "1")
 }
 
 /// A dirty or unavailable worktree cannot prove that it is safe to leave

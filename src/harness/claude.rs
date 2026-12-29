@@ -36,7 +36,6 @@ mod auth;
 mod events;
 mod first_turn;
 mod launch;
-mod search;
 pub(crate) mod session_env;
 pub(crate) mod sessions;
 mod side;
@@ -52,7 +51,7 @@ pub(crate) use auth::{claude_auth, signed};
 pub(crate) use events::mcp_ask;
 use events::nothing_ran;
 #[cfg(test)]
-pub(crate) use events::{events, member_events, process_events, process_search_events};
+pub(crate) use events::{events, member_events, process_events};
 pub use first_turn::{FirstDelivery, FirstTurn};
 #[cfg(test)]
 pub(crate) use launch::{FAKE_EXECUTABLE, NO_CONNECTORS, TOOLS, brief, command, member, resume_args, tools};

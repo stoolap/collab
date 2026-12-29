@@ -218,7 +218,8 @@ const LATER: &[&str] = &[
     "ALTER TABLE sessions ADD COLUMN cwd TEXT",
     // an older writer can change session without clearing cwd
     "ALTER TABLE sessions ADD COLUMN cwd_session TEXT",
-    // The opted-in Claude search model's tokens. NULL without a measurement.
+    // the tokens of the Claude Code search agent, a trial that was removed:
+    // nothing writes them now, and a store from the trial keeps its values
     "ALTER TABLE turns ADD COLUMN subagent_input INTEGER",
     "ALTER TABLE turns ADD COLUMN subagent_cached INTEGER",
     "ALTER TABLE turns ADD COLUMN subagent_output INTEGER",

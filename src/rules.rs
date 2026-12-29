@@ -53,8 +53,8 @@ mod waits;
 mod writes;
 
 use command::{command_at, lock_command_at, program, script_runner, texts};
-pub(crate) use hook::{CLAUDE_SEARCH_AGENT, MOVE_ASK, RULE_ASK};
-pub use hook::{hook, hook_with_lock, hook_with_search, unread};
+pub(crate) use hook::{MOVE_ASK, RULE_ASK};
+pub use hook::{hook, hook_with_lock, unread};
 use loop_guard::looped;
 pub use loop_guard::{LOOP, call_key, keep_loop};
 pub use paths::asked;

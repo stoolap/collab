@@ -278,7 +278,7 @@ fn fast_mode_is_offered_by_the_resolved_model_s_name() {
 }
 
 #[test]
-fn the_default_claude_search_setting_keeps_the_previous_launch() {
+fn a_default_launch_is_byte_for_byte_the_captured_one() {
     use sha2::{Digest, Sha256};
 
     // This is the default invocation, not a person's COLLAB_TOOLS override.
@@ -324,6 +324,51 @@ fn the_default_claude_search_setting_keeps_the_previous_launch() {
     // Captured with this fixture on c01499755, before the search trial.
     assert_eq!(argv, "ffda905b7476901cc707e434eb23c49be446afb9f9cec4497d5e554738ed5456", "{args:#?}");
     assert_eq!(prompt, "5df137f96ba6905f372a4fdf0e3ec69ea7d0648e04274c3e7eafc7a1d0313e6a");
+}
+
+#[test]
+fn the_switch_of_the_removed_search_trial_changes_no_launch() {
+    const SWITCH: &str = concat!("COLLAB_CLAUDE", "_SEARCH");
+    let root = tempfile::tempdir().unwrap();
+    let paths = crate::platform::paths::Paths::new(root.path().to_owned(), root.path().join("sock"));
+    let mut l = Launch {
+        name: "kite",
+        dir: root.path(),
+        paths: &paths,
+        model: Some("opus"),
+        effort: None,
+        speed: None,
+        session: None,
+        origin: None,
+        rewind_at: None,
+        place: "place",
+        mode: "default",
+        edits: false,
+        group: None,
+        hub: None,
+    };
+    let saved = prompt_file(&paths, "kite");
+    std::fs::create_dir_all(saved.parent().unwrap()).unwrap();
+    std::fs::write(&saved, member(&l).unwrap().1).unwrap();
+    let setting = paths.data.join("env/kite");
+    std::fs::create_dir_all(setting.parent().unwrap()).unwrap();
+    for session in [None, Some("kept")] {
+        l.session = session;
+        for server in ["--managed", "--btw"] {
+            // the whole launch; the line itself still reaches the member's
+            // environment, as each line of its file does
+            let launched = || {
+                let (cmd, prompt, ..) = command(&l, server).unwrap();
+                let args = cmd.get_args().map(ToOwned::to_owned).collect::<Vec<_>>();
+                let envs = cmd.get_envs().filter(|(k, _)| *k != SWITCH).map(|(k, v)| (k.to_owned(), v.map(ToOwned::to_owned))).collect::<Vec<_>>();
+                (args, envs, prompt)
+            };
+            let without = launched();
+            std::fs::write(&setting, format!("{SWITCH}=1\n")).unwrap();
+            assert_eq!(launched(), without, "{session:?} {server}");
+            std::fs::remove_file(&setting).unwrap();
+        }
+    }
 }
 
 #[test]
@@ -412,105 +457,6 @@ fn new_and_resumed_claude_sessions_keep_their_question_tools() {
     assert_eq!(same, before);
     assert_eq!(system(&resumed), system(&old));
     assert_eq!(mcp_args(&resumed), mcp_args(&fresh));
-}
-
-#[test]
-fn a_claude_search_opt_in_belongs_to_one_new_conversation() {
-    let root = tempfile::tempdir().unwrap();
-    let paths = crate::platform::paths::Paths::new(root.path().to_owned(), root.path().join("sock"));
-    let mut l = Launch {
-        name: "kite",
-        dir: root.path(),
-        paths: &paths,
-        model: Some("opus"),
-        effort: None,
-        speed: None,
-        session: None,
-        origin: None,
-        rewind_at: None,
-        place: "place",
-        mode: "default",
-        edits: false,
-        group: None,
-        hub: None,
-    };
-    let setting = paths.data.join("env/kite");
-    let saved = prompt_file(&paths, "kite");
-    std::fs::create_dir_all(setting.parent().unwrap()).unwrap();
-    std::fs::create_dir_all(saved.parent().unwrap()).unwrap();
-    let arg = |cmd: &Command, flag: &str| cmd.get_args().skip_while(|a| *a != flag).nth(1).map(|a| a.to_string_lossy().into_owned());
-    let args = |cmd: &Command| cmd.get_args().map(std::ffi::OsStr::to_os_string).collect::<Vec<_>>();
-    let (off, old, ..) = member(&l).unwrap();
-    std::fs::write(&setting, "COLLAB_CLAUDE_SEARCH=0\n").unwrap();
-    let (explicit_off, same, ..) = member(&l).unwrap();
-    assert_eq!(args(&explicit_off), args(&off));
-    assert_eq!(same, old);
-    assert!(arg(&off, "--agents").is_none());
-
-    std::fs::write(&saved, &old).unwrap();
-    l.session = Some("already-open");
-    let (old_cmd, ..) = member(&l).unwrap();
-    std::fs::write(&setting, "COLLAB_CLAUDE_SEARCH=1\n").unwrap();
-    assert_eq!(args(&member(&l).unwrap().0), args(&old_cmd));
-    l.session = None;
-    l.name = "moss";
-    assert!(arg(&member(&l).unwrap().0, "--agents").is_none());
-    l.name = "kite";
-    l.origin = Some("outside-session");
-    assert!(arg(&member(&l).unwrap().0, "--agents").is_none());
-    l.origin = None;
-    let (on, new, ..) = member(&l).unwrap();
-    let definition: Value = serde_json::from_str(&arg(&on, "--agents").unwrap()).unwrap();
-    let child = &definition["collab-search"];
-    assert_eq!(child["tools"], json!(["Read", "Grep", "Glob"]));
-    if let Some(list) = arg(&off, "--tools") {
-        let mut expected = list.split(',').collect::<Vec<_>>();
-        for (tool, alias) in [("Agent", "Task"), ("Read", "Read"), ("Grep", "Grep"), ("Glob", "Glob")] {
-            if !expected.iter().any(|name| [tool, alias].contains(&name.trim())) {
-                expected.push(tool);
-            }
-        }
-        assert_eq!(arg(&on, "--tools"), Some(expected.join(",")));
-    } else {
-        assert!(arg(&on, "--tools").is_none());
-    }
-    assert_eq!(child["model"], "haiku");
-    assert_eq!(child["background"], false);
-    assert_eq!(child["permissionMode"], "dontAsk");
-    let settings: Value = serde_json::from_str(&arg(&on, "--settings").unwrap()).unwrap();
-    let guard = &settings["hooks"]["PreToolUse"][0]["hooks"][0];
-    assert_eq!(settings["disableAllHooks"], false);
-    assert!(on.get_envs().any(|(key, value)| key == "CLAUDE_CODE_SUBAGENT_MODEL" && value.is_some_and(|v| v == "haiku")));
-    assert_eq!(guard["onFailure"], "block");
-    assert_eq!(guard["args"][3], "--search-worktree");
-    assert_eq!(guard["args"][4], json!(crate::platform::paths::canonical(root.path()).unwrap()));
-    assert!(arg(&on, "--append-system-prompt").unwrap().contains(search::BRIEF));
-    assert!(search::version_in(&new) == Some(search::Version::V2));
-
-    std::fs::write(&saved, &new).unwrap();
-    std::fs::remove_file(&setting).unwrap();
-    l.session = Some("trial-session");
-    let (resume, same, ..) = member(&l).unwrap();
-    assert_eq!(new, same);
-    for flag in ["--tools", "--agents", "--append-system-prompt", "--settings"] {
-        assert_eq!(arg(&resume, flag), arg(&on, flag), "{flag}");
-    }
-    let (side, ..) = command(&l, "--btw").unwrap();
-    assert_eq!(arg(&side, "--append-system-prompt"), arg(&resume, "--append-system-prompt"));
-    assert!(arg(&side, "--settings").unwrap().contains(" --btw"));
-    let v1 = new.replace(search::Version::V2.attestation(), search::Version::V1.attestation());
-    std::fs::write(&saved, v1).unwrap();
-    let (legacy, prompt, ..) = member(&l).unwrap();
-    assert!(search::version_in(&prompt) == Some(search::Version::V1));
-    assert!(arg(&legacy, "--settings").unwrap().contains("--search-v1-worktree"));
-    assert_eq!(arg(&legacy, "--agents"), arg(&on, "--agents"));
-    let expected =
-        arg(&off, "--tools").map(|tools| if tools.split(',').any(|tool| matches!(tool.trim(), "Agent" | "Task")) { tools } else { format!("{tools},Agent") });
-    assert_eq!(arg(&legacy, "--tools"), expected);
-    l.session = None;
-    let (clear, prompt, ..) = member(&l).unwrap();
-    assert_eq!(args(&clear), args(&off));
-    assert_eq!(prompt, old);
 }
 
 /// The keys of a tree's sources, one hex string each.
@@ -987,24 +933,6 @@ fn event_cost() {
 }
 
 #[test]
-fn a_claude_search_resume_does_not_count_the_main_haiku_model_or_earlier_turns() {
-    let fixture = include_str!("../../../tests/fixtures/claude_search_usage.jsonl");
-    let mut result: Value = serde_json::from_str(fixture.lines().last().unwrap()).unwrap();
-    let main = |model| json!({"type":"assistant","message":{"id":"msg_main","model":model,"content":[]}});
-    let measured = |events: Vec<AgentEvent>| events.into_iter().find_map(|e| if let AgentEvent::SubAgentUsed(tokens) = e { Some(tokens) } else { None });
-    let mut off = process_events("kite".into(), None, None);
-    off(main("claude-opus-4-6"));
-    assert_eq!(measured(off(result.clone())), None);
-    let mut haiku = process_search_events("kite".into());
-    haiku(main("claude-haiku-5-5"));
-    assert_eq!(measured(haiku(result.clone())), None);
-    let mut resumed = process_search_events("kite".into());
-    resumed(main("claude-opus-4-6"));
-    result["model_usage_since_last_result"].as_object_mut().unwrap().remove("claude-haiku-5-5");
-    assert_eq!(measured(resumed(result)), Some([0; 3]));
-}
-
-#[test]
 fn count_only_distinct_main_requests_in_each_claude_result() {
     // Trimmed from the 2.1.355 local Messages server recording. The 529
     // before msg_fixture_9 has no assistant line or usage in the result.
@@ -1272,54 +1200,6 @@ fn broken(claude: &mut Claude) {
     while claude.write(&user("x")).is_ok() {
         assert!(std::time::Instant::now() < deadline, "the write did not fail");
         std::thread::sleep(Duration::from_millis(5));
-    }
-}
-
-#[cfg(unix)]
-#[test]
-fn a_claude_search_stops_before_launch_or_while_in_the_child() {
-    let script = r#"
-            IFS= read -r first
-            printf '%s\n' '{"type":"system","subtype":"init","session_id":"trial"}'
-            if [ "$1" = during ]; then
-                printf '%s\n' '{"type":"system","subtype":"task_progress","task_id":"a1","tool_use_id":"s1","subagent_type":"collab-search","last_tool_name":"Read"}'
-            fi
-            IFS= read -r stop
-            case "$stop" in *'"subtype":"interrupt"'*) ;; *) exit 1;; esac
-            printf '%s\n' '{"type":"result","is_error":true}'
-            IFS= read -r next
-            case "$next" in *'"content":"next"'*) ;; *) exit 2;; esac
-            printf '%s\n' '{"type":"result","result":"next","is_error":false}'
-        "#;
-    for phase in ["before", "during"] {
-        let mut child = Command::new("sh").args(["-c", script, "fixture", phase]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
-        let stdin = child.stdin.take().unwrap();
-        let stdout = child.stdout.take().unwrap();
-        let (tx, rx) = std::sync::mpsc::channel();
-        let mut claude = Claude::new(child, stdin, "kite").unwrap();
-        claude.listen(stdout, 0, tx, events).unwrap();
-        claude.send_user("search", None).unwrap();
-        let receive = || rx.recv_timeout(Duration::from_secs(3)).unwrap().1;
-        loop {
-            match receive() {
-                AgentEvent::Session(_) if phase == "before" => break,
-                AgentEvent::SubAgent { id, .. } if phase == "during" && id == "s1" => break,
-                AgentEvent::Exited => panic!("The fixture exited before stop ({phase})."),
-                _ => {}
-            }
-        }
-        let end = || loop {
-            match receive() {
-                AgentEvent::TurnEnd { is_error, .. } => break is_error,
-                AgentEvent::Exited => panic!("The fixture exited before its result ({phase})."),
-                _ => {}
-            }
-        };
-        claude.interrupt().unwrap();
-        assert!(end());
-        claude.send_user("next", None).unwrap();
-        assert!(!end());
-        assert!(matches!(receive(), AgentEvent::Exited));
     }
 }
 
