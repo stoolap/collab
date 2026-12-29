@@ -666,11 +666,12 @@ mod tests {
     fn task_notice_steps_have_a_history_sentence() {
         // Read the step names where notices are made, not from a second list of steps.
         let producers = [
-            include_str!("../../runtime/hub.rs"),
             include_str!("../../runtime/hub/idle_tasks.rs"),
             include_str!("../../runtime/hub/plan_delegation.rs"),
+            include_str!("../../runtime/hub/posts.rs"),
             include_str!("../../runtime/hub/task_edit.rs"),
             include_str!("../../runtime/hub/task_waits.rs"),
+            include_str!("../../runtime/hub/tasks.rs"),
             include_str!("../../runtime/server/checks.rs"),
             include_str!("../../runtime/server/merge.rs"),
             include_str!("../../runtime/server/review.rs"),
