@@ -33,18 +33,21 @@ impl App {
             head.push(Line::raw("Saving…"));
         }
         let most = usize::from(area.height.saturating_sub(4));
-        // fewer rules on a low screen, which then says how many it left out
-        let with_rules = |rules: usize| {
-            let mut head = head.clone();
-            if let Some((path, rules)) = self.check_evidence(rules) {
-                head.push(Line::raw(path));
-                head.extend(rules.lines().map(|rule| Line::styled(rule.to_owned(), Style::default().fg(Color::Cyan))));
-            }
-            Paragraph::new(head).wrap(Wrap { trim: false })
-        };
-        let shown = (1..=CARD_RULES).rev().find(|n| with_rules(*n).line_count(width) <= most).unwrap_or(0);
-        let head = with_rules(shown);
+        let head = Paragraph::new(head).wrap(Wrap { trim: false });
         let head_height = head.line_count(width).min(most) as u16;
+        // under the command and dim: the rules are not the text to edit here
+        let rules = |most: usize| {
+            let lines = self
+                .check_evidence(most)
+                .map_or(Vec::new(), |(path, rules)| std::iter::once(path.as_str()).chain(rules.lines()).map(|line| Line::raw(line.to_owned())).collect());
+            Paragraph::new(lines).style(Style::default().add_modifier(ratatui::style::Modifier::DIM)).wrap(Wrap { trim: false })
+        };
+        // fewer rules on a low screen, which then says how many it left out
+        let room = most - usize::from(head_height);
+        let shown = (1..=CARD_RULES).rev().find(|n| rules(*n).line_count(width) <= room).unwrap_or(0);
+        let rules = rules(shown);
+        let rules_height = rules.line_count(width).min(room) as u16;
+        let around = head_height + rules_height;
         let mut keys = Vec::new();
         if check.work.is_none() && check.editing {
             keys.push(("Ctrl+S", "Save check"));
@@ -57,9 +60,9 @@ impl App {
         }
         keys.push(("Esc", "Cancel"));
         let foot = Paragraph::new(key_lines::key_hints(&keys)).wrap(Wrap { trim: false });
-        let foot_height = foot.line_count(width).min(usize::from(area.height.saturating_sub(head_height + 3))) as u16;
-        let command_height = rows.len().min(usize::from(area.height.saturating_sub(head_height + foot_height + 2))) as u16;
-        let height = head_height + command_height + foot_height + 2;
+        let foot_height = foot.line_count(width).min(usize::from(area.height.saturating_sub(around + 3))) as u16;
+        let command_height = rows.len().min(usize::from(area.height.saturating_sub(around + foot_height + 2))) as u16;
+        let height = around + command_height + foot_height + 2;
         let area = Rect { y: area.bottom() - height, height, ..area };
         f.render_widget(Clear, area);
         f.render_widget(Block::default().borders(Borders::ALL).title(" Project check "), area);
@@ -75,7 +78,9 @@ impl App {
             .map(|s| Line::raw(s.chars().filter(|c| !c.is_control()).collect::<String>()))
             .collect();
         f.render_widget(Paragraph::new(rows).style(Style::default().fg(Color::Cyan)), body);
-        f.render_widget(foot, Rect { y: body.bottom(), height: foot_height, ..inner });
+        let under = Rect { y: body.bottom(), height: rules_height, ..inner };
+        f.render_widget(rules, under);
+        f.render_widget(foot, Rect { y: under.bottom(), height: foot_height, ..inner });
         if check.editing && command_height > 0 {
             f.set_cursor_position((
                 body.x + x.min(usize::from(width - 1)) as u16,
@@ -96,6 +101,8 @@ fn a_low_card_says_how_many_evidence_rules_it_leaves_out() {
     };
     let text = draw(30);
     assert!(text.contains("docs/**: shot") && !text.contains("more"), "{text}");
+    let at = |part| text.find(part).unwrap_or_else(|| panic!("{part}: {text}"));
+    assert!(at("make test") < at("Evidence rules") && at("docs/**") < at("Save check"), "{text}");
     let text = draw(11);
     assert!(text.contains("web/**: shot") && text.contains("and 2 more"), "{text}");
     for part in ["src/**", "docs/**"] {

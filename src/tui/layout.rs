@@ -140,7 +140,7 @@ impl TerminalApp {
         let (work_h, board_h, queue_h) = (room(work.len()), room(usize::from(!board.spans.is_empty())), room(queue.len()));
         let check_hint = self.check_hint();
         let check_open = self.check_terminal_open();
-        let rules = || self.check_evidence(crate::app::project_check::CARD_RULES).map_or(0, |(_, rules)| rules.lines().count() + 1);
+        let rules = || self.check_evidence(crate::app::project_check::CARD_RULES).map_or(0, |(_, rules)| rules.lines().count() + 2);
         let check_h = room(if check_open { 10 + rules() } else { usize::from(check_hint.is_some()) });
         let shell = self.terminal_shell(now, card);
         let shell_h = room(self.layout.shell.height(shell.as_ref(), f.area().width, h / 3));

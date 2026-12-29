@@ -64,6 +64,10 @@ pub(crate) struct Loaded {
 /// rows for the command.
 pub(crate) const CARD_RULES: usize = 5;
 
+fn evidence_head(path: &std::path::Path) -> String {
+    format!("Evidence rules (edit this file to change them): {}", path.display())
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Action {
     Close,
@@ -154,7 +158,7 @@ impl App {
                         check.automatic_done = true;
                         self.close_project_check();
                         if manual {
-                            let rules = evidence.map_or(String::new(), |(path, rules)| format!("\n\nEvidence rules: {}\n{rules}", path.display()));
+                            let rules = evidence.map_or(String::new(), |(path, rules)| format!("\n\n{}\n{rules}", evidence_head(&path)));
                             self.command_reply(format!("Project check: {}\n{command}{rules}", path.display()));
                         }
                     }
@@ -314,7 +318,7 @@ impl App {
         if more > 0 {
             shown.push(format!("and {more} more").into());
         }
-        Some((format!("Evidence rules: {}", path.display()), shown.join("\n")))
+        Some((evidence_head(path), shown.join("\n")))
     }
 
     pub(crate) fn check_hint(&self) -> Option<&'static str> {
@@ -457,7 +461,8 @@ impl App {
         }
         if let Some((head, rules)) = self.check_evidence(CARD_RULES) {
             content.push(ui::text(head).key("evidence").into());
-            content.push(ui::code(rules).wrap(true).key("evidence-rules").into());
+            // plain text: a code block looks like the command field
+            content.push(ui::text(ui::span(rules).style(ui::Token::Mono).style(ui::Token::Dim)).key("evidence-rules").into());
         }
         let mut secondary = Vec::new();
         if check.proposed.is_some() {
@@ -611,7 +616,7 @@ mod tests {
     fn check_shows_the_evidence_rules_with_and_without_a_command() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("evidence");
-        let head = format!("Evidence rules: {}", file.display());
+        let head = format!("Evidence rules (edit this file to change them): {}", file.display());
         let (mut app, rx) = app(true, dir.path());
         let check = |app: &mut App| {
             app.submit("/check");
@@ -623,7 +628,8 @@ mod tests {
         std::fs::write(&file, "web/**: shot\n\nweb/**: $ sh web/check.sh\nweb/**: picture\n").unwrap();
         check(&mut app);
         let card = app.project_check_card().unwrap().to_json();
-        let texts: Vec<&str> = card["c"][0]["c"].as_array().unwrap().iter().filter_map(|n| n["p"]["text"].as_str()).collect();
+        let texts: Vec<&str> =
+            card["c"][0]["c"].as_array().unwrap().iter().filter_map(|n| n["p"]["text"].as_str().or(n["p"]["spans"][0]["t"].as_str())).collect();
         let rules = "web/**: shot\nweb/**: $ sh web/check.sh\nevidence line 4: write GLOB: shot, GLOB: metric or GLOB: $ COMMAND";
         assert!(texts.contains(&head.as_str()) && texts.contains(&rules), "{texts:?}");
         // a long file leaves room for the command

@@ -1779,7 +1779,7 @@ fn sdk_web_screen_corpus() {
     save("project-check", record_view(&temp.path().join("project-check"), SurfaceOptions::inline(), view), "cargo nextest run");
     check.project_check.evidence = Some(("/work/paper-kite/data/evidence".into(), "web/**: shot\nweb/**: $ sh web/check.sh".into()));
     let view = check.view_for_web(None, Instant::now(), &[]);
-    save("project-check-evidence", record_view(&temp.path().join("project-check-evidence"), SurfaceOptions::inline(), view), "Evidence rules: /work");
+    save("project-check-evidence", record_view(&temp.path().join("project-check-evidence"), SurfaceOptions::inline(), view), "to change them): /work");
     let mut suggestions = composer_suggestions_app();
     suggestions.surface.browser = true;
     let view = suggestions.view_for_web(None, Instant::now(), &[]);
