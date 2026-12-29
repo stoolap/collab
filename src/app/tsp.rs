@@ -42,6 +42,8 @@ mod board;
 mod branch_preview;
 mod cards;
 mod close;
+mod composer;
+mod event_loop;
 mod frames;
 pub(super) use frames::Frames;
 mod front;
@@ -50,6 +52,7 @@ pub(crate) use inbox::picked;
 pub(crate) mod input;
 pub(super) mod member_day;
 mod members;
+mod messages;
 mod reads;
 mod reply_pace;
 mod review;
@@ -163,7 +166,7 @@ pub(crate) struct ScreenState {
     /// each send for an empty composer until this number changes.
     kept_sends: u32,
     /// The draft the last of them left, until the page edits it as it stands.
-    kept_draft: Option<input::KeptDraft>,
+    kept_draft: Option<composer::KeptDraft>,
     /// The serial of the conversation opened on an unread message. While it
     /// stays open, Tern is told collab still waits, so the window Tern
     /// brought to the middle stays. None once the person replies

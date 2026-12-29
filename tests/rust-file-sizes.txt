@@ -5,7 +5,6 @@ src/agents.rs 1521 # Member state and its event handling share one type.
 src/app.rs 1463 # Shared session state and entry types are in one place.
 src/app/commands.rs 1274 # All slash commands share one dispatch.
 src/app/events.rs 1218 # One dispatch handles all screen and member events.
-src/app/tsp/input.rs 1871 # Event loop, buttons and composer keys are together.
 src/app/tsp/review.rs 1461 # Diff, Plan and Branch panels share one review state.
 src/app/tsp/view.rs 1788 # Layout, first screen and composer are together.
 src/app/tsp/web_tape.rs 1362 # About 500 lines are in-file tests.
