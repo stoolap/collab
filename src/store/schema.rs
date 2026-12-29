@@ -125,6 +125,8 @@ pub(super) const SCHEMA: &[&str] = &[
      kind TEXT NOT NULL, what TEXT NOT NULL, result TEXT NOT NULL, reason TEXT, ms INTEGER, runner TEXT NOT NULL, place TEXT, criterion TEXT, \
      at TIMESTAMP DEFAULT NOW())",
     "CREATE INDEX IF NOT EXISTS receipts_task ON receipts (task)",
+    "CREATE TABLE IF NOT EXISTS review_bases (task INTEGER PRIMARY KEY, delivery INTEGER NOT NULL, reviewer TEXT NOT NULL, sha TEXT, criteria TEXT NOT NULL, \
+     next_sha TEXT, next_command TEXT, next_paths TEXT)",
     // The first task start for an opted-in member. A pending first message
     // keeps its own identities and text until its delivery is settled.
     "CREATE TABLE IF NOT EXISTS task_context_starts (id INTEGER PRIMARY KEY AUTO_INCREMENT, task INTEGER NOT NULL, member TEXT NOT NULL, \

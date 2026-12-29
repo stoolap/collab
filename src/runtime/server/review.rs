@@ -106,6 +106,45 @@ pub(super) fn reviews(hub: &Hub, reviewer: &str, id: i64) -> String {
     }
 }
 
+/// Collect the path list during `done`, not while the app sends a wake.
+pub(super) fn keep_review_delta(hub: &Hub, root: &Path, id: i64, reviewer: &str, sha: &str, command: &str, stop: &dyn Fn() -> bool) {
+    let save = || -> stoolap::Result<()> {
+        let Some(base) = hub.read(|s| s.review_base(id, reviewer))? else { return Ok(()) };
+        let Some(before) = base.sha.filter(|c| c != sha) else { return Ok(()) };
+        let range = format!("{before}..{sha}");
+        let command = if command.is_empty() || command.starts_with("git diff ") {
+            let args = ["log", "--format=%h", "--no-walk=unsorted", &before, sha, "--"];
+            let abbreviations = hub::git_out_within(root, &args, Duration::from_secs(2), stop);
+            let mut names = abbreviations.as_deref().unwrap_or_default().lines();
+            match (names.next(), names.next()) {
+                (Some(a), Some(b)) => format!("git diff {a}..{b}"),
+                _ => format!("git diff {range}"),
+            }
+        } else {
+            command.to_owned()
+        };
+        let args = ["diff", "--name-only", "--no-ext-diff", &range, "--"];
+        let text = match hub::git_text_within(root, &args, 256 * 1024, Duration::from_secs(2), stop) {
+            Some(paths) => {
+                let mut text = String::new();
+                for file in paths.lines().take(20) {
+                    let _ = writeln!(text, "- File: {file}");
+                }
+                let rest = paths.lines().count().saturating_sub(20);
+                if rest > 0 {
+                    let _ = writeln!(text, "- {rest} more paths.");
+                }
+                text
+            }
+            None => "- Paths unavailable. Run the git command above.\n".to_owned(),
+        };
+        hub.write(|s| s.keep_review_delta(id, base.delivery, sha, &command, &text))
+    };
+    if let Err(e) = save() {
+        crate::log!("collab: could not keep the path list of task {id}: {e}");
+    }
+}
+
 /// The member woken to take an open task that `from` put on the board: a
 /// writer first, as `pick_reviewer` chooses. With `writer`, only a member
 /// with the writer role. None when there is no one.
@@ -161,6 +200,10 @@ pub fn hand_over_reviews(hub: &Hub, gone: &str) -> stoolap::Result<Vec<i64>> {
     })?;
     let ids = moved.iter().map(|(id, ..)| *id).collect();
     for (id, owner, to, since) in moved {
+        if let Some(r) = to.as_deref().filter(|_| !hub.checking(id)) {
+            hub.forget_change(id);
+            hub.change_due(id, r);
+        }
         let body = match &to {
             // at the end, as on a done: read takes " by @owner (…)" for a title
             Some(r) => format!("@{gone} cannot review task {id} by @{owner}; {}{since}", reviews(hub, r, id)),
@@ -288,7 +331,8 @@ fn review_delivery(
         // a finding written "$ cmd" is its repro: the task's check runs it
         // from the owner's next done on, so a fix that does not fix it
         // comes back with its output
-        if !approve && reviewer != SYSTEM {
+        let review_base = (!approve && reviewer != SYSTEM).then(|| s.accept(id)).transpose()?;
+        if review_base.is_some() {
             for f in findings.iter().filter(|f| f.starts_with("$ ")) {
                 s.add_accept(id, f)?;
             }
@@ -302,7 +346,11 @@ fn review_delivery(
         if approve && !check_allows_review(s, data, id, delivered.as_deref(), none)? {
             return Ok(Err(format!("Task {id}'s check has not passed for this delivery. Call done again to run it.")));
         }
-        s.review(id, approve, note)?;
+        if let Some(criteria) = review_base {
+            s.send_back(id, note, reviewer, delivered.as_deref(), &criteria)?;
+        } else {
+            s.review(id, approve, note)?;
+        }
         Ok(Ok((owner, title, pr, none)))
     })?;
     // what was done is what may be merged: read under check_result, which a

@@ -102,6 +102,7 @@ pub struct Hub {
     /// The person's MCP server settings, whose tools members are offered:
     /// set by collab's own start only, so a test never reads the person's.
     mcp: std::sync::OnceLock<std::path::PathBuf>,
+    pub(crate) review_data: std::sync::OnceLock<std::path::PathBuf>,
     /// collab is shutting down: members that leave keep what they hold.
     stopping: AtomicBool,
     /// A lifecycle event made the advisor report worth checking.
@@ -534,6 +535,7 @@ impl Hub {
             quick_calls: std::sync::OnceLock::new(),
             quick_due: AtomicBool::new(quick_due),
             mcp: std::sync::OnceLock::new(),
+            review_data: std::sync::OnceLock::new(),
             stopping: AtomicBool::new(false),
             report_due: AtomicBool::new(true),
             idle_tasks_due: AtomicBool::new(true),

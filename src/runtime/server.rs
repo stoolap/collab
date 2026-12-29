@@ -245,6 +245,7 @@ pub(crate) fn start_behind(paths: &Paths, mut door: Door, stop: Option<&AtomicBo
         crate::log!("collab: OpenAI members' commands left from before: {e}");
     }
     let hub = Arc::new(Hub::with_main_flow(session, paths.pr_main_flow()?).map_err(other)?);
+    let _ = hub.review_data.set(paths.data.clone());
     door.bind(paths, stopped)?;
     let root: Arc<Path> = paths.root.clone().into();
     let data: Arc<Path> = paths.data.clone().into();

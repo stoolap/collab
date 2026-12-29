@@ -25,6 +25,69 @@ const PIXEL_MAX: u64 = 8 << 20;
 const EDGE_MAX: u32 = 8192;
 const PREVIEW_EDGE: u32 = 512;
 const WIDE_PREVIEW_EDGE: u32 = 384;
+const REVIEW_EDGE: u32 = 1568;
+
+pub(crate) fn delivery_preview_path(path: &Path) -> std::path::PathBuf {
+    path.with_extension("preview.png")
+}
+
+pub(crate) fn needs_delivery_preview(path: &Path) -> std::io::Result<bool> {
+    let mut head = [0; 24];
+    std::io::Read::read_exact(&mut std::fs::File::open(path)?, &mut head)?;
+    if &head[..8] != b"\x89PNG\r\n\x1a\n" || &head[12..16] != b"IHDR" {
+        return Err(std::io::Error::other("The shot is not a PNG."));
+    }
+    let mut w = [0; 4];
+    let mut h = [0; 4];
+    w.copy_from_slice(&head[16..20]);
+    h.copy_from_slice(&head[20..24]);
+    Ok(u32::from_be_bytes(w).max(u32::from_be_bytes(h)) > REVIEW_EDGE)
+}
+
+/// Make the preview next to the saved shot. Small shots need no copy.
+pub(crate) fn delivery_preview(path: &Path, stopped: &dyn Fn() -> bool) -> Result<(), String> {
+    use std::io::{Read, Write};
+    check_stop(stopped)?;
+    if !needs_delivery_preview(path).map_err(|e| e.to_string())? {
+        return Ok(());
+    }
+    let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut bytes = Vec::new();
+    Read::by_ref(&mut file).take(FILE_MAX + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > FILE_MAX {
+        return Err("PNG exceeds 8 MiB.".into());
+    }
+    let image = decode(&bytes, stopped)?;
+    let rect = image.rect;
+    let (preview, _) = preview_with(&image, rect, REVIEW_EDGE, stopped, |image, source, x, y, w, h| {
+        // Average the input area covered by this output pixel. Use integer
+        // overlap weights, and premultiply to keep transparent pixels clear.
+        let (x0, x1, y0, y1) = (x * source.w, (x + 1) * source.w, y * source.h, (y + 1) * source.h);
+        let mut total = [0_u64; 4];
+        for iy in y0 / h..y1.div_ceil(h) {
+            let dy = y1.min((iy + 1) * h) - y0.max(iy * h);
+            for ix in x0 / w..x1.div_ceil(w) {
+                let dx = x1.min((ix + 1) * w) - x0.max(ix * w);
+                let [r, g, b, a] = image.rgba(source.x + ix, source.y + iy).map(u64::from);
+                let alpha = u64::from(dx * dy) * a;
+                for (sum, sample) in total.iter_mut().zip([r, g, b, 1]) {
+                    *sum += sample * alpha;
+                }
+            }
+        }
+        let alpha = total[3];
+        let rgb = |v: u64| v.checked_div(alpha).unwrap_or(0) as u16;
+        [rgb(total[0]), rgb(total[1]), rgb(total[2]), (alpha / u64::from(source.w * source.h)) as u16]
+    })?;
+    let save = || -> std::io::Result<()> {
+        let mut temp = tempfile::NamedTempFile::new_in(path.parent().unwrap_or_else(|| Path::new(".")))?;
+        temp.write_all(&preview)?;
+        check_stop(stopped).map_err(std::io::Error::other)?;
+        temp.persist(delivery_preview_path(path))?;
+        Ok(())
+    };
+    save().map_err(|e| format!("Cannot save preview: {e}"))
+}
 
 #[derive(Debug)]
 pub struct Comparison {
@@ -188,6 +251,19 @@ fn compare_pixels(a: &Image, b: &Image, stopped: &dyn Fn() -> bool) -> Result<Co
 }
 
 fn preview(image: &Image, source: Rect, limit: u32, stopped: &dyn Fn() -> bool) -> Result<(Vec<u8>, String), String> {
+    let sample_at = |i, input: u32, output: u32| i * (input - 1) / (output - 1).max(1);
+    preview_with(image, source, limit, stopped, |image, source, x, y, w, h| {
+        image.rgba(source.x + sample_at(x, source.w, w), source.y + sample_at(y, source.h, h))
+    })
+}
+
+fn preview_with(
+    image: &Image,
+    source: Rect,
+    limit: u32,
+    stopped: &dyn Fn() -> bool,
+    sample: impl Fn(&Image, Rect, u32, u32, u32, u32) -> [u16; 4],
+) -> Result<(Vec<u8>, String), String> {
     let edge = source.w.max(source.h).max(limit);
     let w = (source.w * limit / edge).max(1);
     let h = (source.h * limit / edge).max(1);
@@ -198,14 +274,11 @@ fn preview(image: &Image, source: Rect, limit: u32, stopped: &dyn Fn() -> bool) 
     let mut writer = encoder.write_header().map_err(bad)?;
     let mut stream = writer.stream_writer().map_err(bad)?;
     let mut row = Vec::with_capacity(4 * w as usize);
-    let sample_at = |i, input: u32, output: u32| i * (input - 1) / (output - 1).max(1);
     for y in 0..h {
         check_stop(stopped)?;
         row.clear();
         for x in 0..w {
-            let px = source.x + sample_at(x, source.w, w);
-            let py = source.y + sample_at(y, source.h, h);
-            row.extend(image.rgba(px, py).map(|sample| (sample >> 8) as u8));
+            row.extend(sample(image, source, x, y, w, h).map(|sample| (sample >> 8) as u8));
         }
         std::io::Write::write_all(&mut stream, &row).map_err(|e| bad(e.into()))?;
     }
@@ -213,6 +286,36 @@ fn preview(image: &Image, source: Rect, limit: u32, stopped: &dyn Fn() -> bool) 
     writer.finish().map_err(bad)?;
     check_stop(stopped)?;
     Ok((bytes, format!("{w}x{h}")))
+}
+
+#[test]
+fn a_delivery_preview_averages_pixels_keeps_the_original_and_can_stop() {
+    let dir = tempfile::tempdir().unwrap();
+    let original = dir.path().join("card.png");
+    let mut encoder = png::Encoder::new(std::fs::File::create(&original).unwrap(), 3136, 2).write_header().unwrap();
+    let pixels: Vec<_> = [0_u8, 255].into_iter().cycle().take(6272).collect();
+    encoder.write_image_data(&pixels).unwrap();
+    encoder.finish().unwrap();
+    let before = std::fs::read(&original).unwrap();
+    let preview = delivery_preview_path(&original);
+    assert!(delivery_preview(&original, &|| true).is_err());
+    assert!(!preview.exists());
+    let checks = std::cell::Cell::new(0);
+    assert!(
+        delivery_preview(&original, &|| {
+            checks.set(checks.get() + 1);
+            checks.get() >= 4
+        })
+        .is_err()
+    );
+    assert!(!preview.exists());
+    delivery_preview(&original, &|| false).unwrap();
+    let scaled = decode(&std::fs::read(&preview).unwrap(), &|| false).unwrap();
+    assert_eq!((scaled.rect.w, scaled.rect.h), (1568, 1));
+    assert_eq!(scaled.rgba(0, 0), [127 * 257, 127 * 257, 127 * 257, u16::MAX]);
+    assert_eq!(std::fs::read(&original).unwrap(), before);
+    delivery_preview(&preview, &|| false).unwrap();
+    assert!(!delivery_preview_path(&preview).exists());
 }
 
 #[cfg(test)]

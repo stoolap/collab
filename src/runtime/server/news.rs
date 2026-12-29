@@ -18,6 +18,7 @@ use super::*;
 use crate::runtime::hub::{Change, ReadMark};
 use std::collections::HashSet;
 
+mod review_evidence;
 #[cfg(test)]
 mod tests;
 
@@ -104,6 +105,7 @@ pub(super) fn digest(hub: &Hub, name: &str, slot: usize, codex: bool, news: &str
     if news.is_empty() {
         out.push_str("(none)\n");
     }
+    let news_start = out.len();
     out.push_str(news);
     hub.member_open_questions(name, out)?;
     // the change collab asked this member to review, so it need not dig
@@ -111,17 +113,12 @@ pub(super) fn digest(hub: &Hub, name: &str, slot: usize, codex: bool, news: &str
     // its compaction keeps a wake's text whole but drops a tool's output
     let changes = hub.take_changes(slot);
     for (id, _, diff, cmd, _) in &changes {
-        // what ran at this delivery, before the diff that can be long
-        let receipt = hub.receipt(*id)?;
-        if !receipt.is_empty() {
-            let _ = write!(out, "\nReceipt of task {id}");
-            if let Some(c) = hub.done_at(*id) {
-                let _ = write!(out, " at {}", &c[..c.len().min(7)]);
-            }
-            out.push_str(":\n");
-        }
-        for row in receipt.iter() {
-            let _ = writeln!(out, "- {}: {}", row.head, row.what);
+        let second = review_evidence::write(hub, name, *id, cmd, news_start, out).unwrap_or_else(|e| {
+            let _ = writeln!(out, "\nCannot read the receipt of task {id}: {e}");
+            false
+        });
+        if second {
+            continue;
         }
         if cmd.is_empty() {
             continue;

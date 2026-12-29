@@ -197,8 +197,8 @@ fn a_reviewers_first_read_after_a_restart_has_the_receipt_once() {
     for hub in [hub, again] {
         let mut bob = Local::join(hub, &f.paths, "bob").unwrap();
         let rows = receipt(&call(&mut bob, "read", serde_json::json!({}))).expect("no receipt");
-        assert!(rows.starts_with("- not run: no project check (none is set)\n- pass "), "{rows}");
-        assert!(rows.lines().nth(1).unwrap().ends_with(": $ test -e go || { touch started; sleep 60; }"), "{rows}");
+        assert!(rows.starts_with("- $ test -e go || { touch started; sleep 60; }\n  pass "), "{rows}");
+        assert!(rows.contains("Other evidence:\n- not run: no project check (none is set)"), "{rows}");
         assert_eq!(rows.matches("test -e go").count(), 1, "{rows}");
         assert_eq!(receipt(&call(&mut bob, "read", serde_json::json!({}))), None);
     }
@@ -210,6 +210,95 @@ fn a_reviewers_first_read_after_a_restart_has_the_receipt_once() {
     let (last, _posts) = restart_checks(&f);
     let mut bob = Local::join(last, &f.paths, "bob").unwrap();
     assert_eq!(receipt(&read(&mut bob)), None);
+}
+
+#[test]
+fn a_second_review_wake_has_only_changes_and_a_new_reviewer_gets_all_criteria() {
+    let f = Fixture::new();
+    assert!(f.hub.review_data.set(f.paths.data.clone()).is_ok());
+    let (mut ann, first) = ann(
+        &f,
+        &[
+            "Keep the item order shown in the source report and do not replace any of the item names.",
+            "Show an empty report without removing its heading or changing the height of its preview.",
+            "$ true",
+            "shot: Preview",
+        ],
+    );
+    let mut bob = Local::join(f.hub.clone(), &f.paths, "bob").unwrap();
+    call(&mut bob, "read", serde_json::json!({}));
+    bob.kept(true);
+    let dir = f.paths.data.join("worktrees/ann");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut png = png::Encoder::new(std::fs::File::create(dir.join("card.png")).unwrap(), 1600, 2).write_header().unwrap();
+    png.write_image_data(&vec![0; 3200]).unwrap();
+    png.finish().unwrap();
+    call(&mut ann, "done", serde_json::json!({"id": 1, "note": "Fix the preview.", "shot": "card.png"}));
+    assert_eq!(f.result().about.step.as_deref(), Some("check.pass"));
+    let baseline = |sha: &str| {
+        f.hub
+            .read(|s| {
+                let mut text = s.done_notice(1)?.unwrap().0;
+                let _ = write!(text, "\nReceipt of task 1 at {}:\n", &sha[..7]);
+                for row in s.receipt(1)? {
+                    let row = row.line();
+                    let _ = writeln!(text, "- {}: {}", row.head, row.what);
+                }
+                stoolap::Result::Ok(text)
+            })
+            .unwrap()
+    };
+    let first_base = baseline(&first);
+    let first_read = call(&mut bob, "read", serde_json::json!({}));
+    bob.kept(true);
+    assert!(first_read.contains("- $ true\n  pass"), "{first_read}");
+    assert!(first_read.contains("Keep the item order") && first_read.contains("Show an empty report"), "{first_read}");
+    let preview = first_read.lines().find_map(|l| l.strip_prefix("  Preview: ")).expect("no preview");
+    assert!(Path::new(preview).is_file(), "{first_read}");
+    assert!(Path::new(&preview.replace(".preview.png", ".png")).is_file());
+    call(&mut bob, "review", serde_json::json!({"id": 1, "approve": false, "note": "Keep the heading.", "findings": ["report.txt:1: keep the heading"]}));
+    assert_eq!(f.result().about.step.as_deref(), Some("review.back"));
+    // Keep the same four criteria, then replace one of them on the board.
+    let revised = f
+        .hub
+        .read(|s| s.accept(1))
+        .unwrap()
+        .replace("Keep the item order shown in the source report and do not replace any of the item names.", "Keep the report order.");
+    call(&mut ann, "task_accept", serde_json::json!({"id": 1, "accept": revised.lines().collect::<Vec<_>>()}));
+    let root = &f.paths.root;
+    std::fs::write(root.join("report.txt"), "heading\n").unwrap();
+    git(root, &["add", "report.txt"]).unwrap();
+    let second = f.commit();
+    git(root, &["branch", "-f", "collab/ann", &second]).unwrap();
+    call(&mut ann, "done", serde_json::json!({"id": 1, "note": "Fix the preview."}));
+    assert_eq!(f.result().about.step.as_deref(), Some("check.pass"));
+    let second_base = baseline(&second);
+    let second_read = call(&mut bob, "read", serde_json::json!({}));
+    bob.kept(true);
+    assert!(
+        second_read.contains("File: report.txt") && second_read.contains("- Keep the report order.") && second_read.contains("- Removed: Keep the item order"),
+        "{second_read}"
+    );
+    assert!(!second_read.contains("Show an empty report") && !second_read.contains("- $ true\n  pass") && !second_read.contains("```diff"), "{second_read}");
+    assert!(second_read.contains("Unchanged evidence: 2"), "{second_read}");
+    let review_text = |text: &str| {
+        let notice = text.lines().find_map(|l| l.split_once(" collab [done] ").map(|(_, body)| body)).unwrap();
+        let original = text.lines().find(|l| l.starts_with("shot: ")).map_or(String::new(), |line| format!("\n{line}"));
+        let (_, evidence) = text.split_once("\nReceipt of task 1").unwrap();
+        format!("{notice}{original}\nReceipt of task 1{}", evidence.split_once("\nTasks:").unwrap().0)
+    };
+    let first_read = review_text(&first_read);
+    let second_read = review_text(&second_read);
+    assert!(second_read.len() < first_read.len(), "{first_read}\n{second_read}");
+    for (scene, text) in [("first-before", first_base), ("first-after", first_read), ("second-before", second_base), ("second-after", second_read)] {
+        println!("WAKE {scene} {text:?}");
+    }
+
+    let mut moss = Local::join(f.hub.clone(), &f.paths, "moss").unwrap();
+    super::super::super::review::hand_over_reviews(&f.hub, "bob").unwrap();
+    assert_eq!(f.hub.read(Session::unread_reviews).unwrap(), [(1, "moss".to_owned())]);
+    let moss_read = call(&mut moss, "read", serde_json::json!({}));
+    assert!(moss_read.contains("Show an empty report") && moss_read.contains("- $ true\n  pass"), "{moss_read}");
 }
 
 /// The effect and the rows are written, the notice is not: collab was cut

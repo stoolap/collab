@@ -137,13 +137,20 @@ impl Conn {
         Ok(held.into_iter().filter_map(|id| self.hub.done_at(id).map(|sha| SentBack { id, sha })).collect())
     }
 
-    fn copy_delivery_shot(&self, id: i64, label: &str, from: &Path) -> Result<PathBuf, String> {
+    fn copy_delivery_shot(&self, id: i64, label: &str, from: &Path, stopped: &dyn Fn() -> bool) -> Result<PathBuf, String> {
         // a copy, as the branch's file may change before the review
         let dir = self.data.join("shots");
-        let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-        let to = dir.join(format!("task-{id}-{secs}.png"));
-        std::fs::create_dir_all(&dir).and_then(|()| std::fs::copy(from, &to)).map_err(|e| format!("shot {label}: {e}"))?;
-        Ok(to)
+        let copy = || -> std::io::Result<PathBuf> {
+            std::fs::create_dir_all(&dir)?;
+            let mut to = tempfile::Builder::new().prefix(&format!("task-{id}-")).suffix(".png").tempfile_in(&dir)?;
+            std::io::copy(&mut File::open(from)?, &mut to)?;
+            Ok(to.keep()?.1)
+        };
+        let path = copy().map_err(|e| format!("shot {label}: {e}"))?;
+        if let Err(why) = crate::runtime::media::shots::delivery_preview(&path, stopped) {
+            crate::log!("collab: cannot make preview of shot {}: {why}", path.display());
+        }
+        Ok(path)
     }
 
     /// What the reply to a claim says of `collab verify`: nothing to a member
@@ -220,7 +227,8 @@ impl Conn {
             }
         };
         let given = shot.as_ref().map(|(label, _)| (*label).to_owned());
-        let shot = shot.map(|(label, from)| self.copy_delivery_shot(a.id, label, &from)).transpose()?;
+        let stopped = || self.hub.is_stopping() || stop.is_some_and(|s| s.load(Ordering::Acquire));
+        let shot = shot.map(|(label, from)| self.copy_delivery_shot(a.id, label, &from, &stopped)).transpose()?;
         // a task is finished once its subtasks are: refused here
         // before a fetch or a check spends anything on it
         if !claim && let Some(why) = self.hub.write(|s| open_parts(s, a.id)).map_err(db)? {
@@ -575,6 +583,9 @@ impl Conn {
                             })
                             // no diff to show: its wake still carries the receipt
                             .unwrap_or_default();
+                        if let Some(sha) = &head {
+                            super::super::review::keep_review_delta(&self.hub, &self.root, a.id, r, sha, &cmd, &stopped);
+                        }
                         self.hub.set_change(a.id, r, diff, cmd, !checked);
                     }
                     if let Some(r) = &reviewer {

@@ -3587,7 +3587,8 @@ mod check_queue {
         assert_eq!(std::fs::read_to_string(target.join("new")).unwrap(), "new\n");
         assert_eq!(std::fs::read_to_string(target.join("repro")).unwrap(), "repro\n");
         let (text, err) = call(&mut ann, "read", serde_json::json!({}));
-        assert!(!err && text.contains(&format!("\n- accept: {check}\n- accept: {repro}")) && !text.contains("\n- accept: $ exit 17"), "{text}");
+        assert!(!err && text.contains(&format!("\n- {check}\n  pass ")) && text.contains(&format!("\n- {repro}\n  pass ")), "{text}");
+        assert!(text.contains("\n- Removed: $ exit 17\n") && !text.contains("\n- $ exit 17\n"), "{text}");
     }
 
     #[test]

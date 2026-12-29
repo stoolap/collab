@@ -190,6 +190,15 @@ pub(crate) struct ReceiptRows<'a> {
     pub rows: &'a [Receipt],
 }
 
+pub(crate) struct ReviewBase {
+    pub delivery: i64,
+    pub sha: Option<String>,
+    pub criteria: String,
+    pub next_sha: Option<String>,
+    pub next_command: Option<String>,
+    pub next_paths: Option<String>,
+}
+
 /// Ends the open rows of a task's checks: one that runs as $1, one that
 /// waits as $2, both with the reason $3. A member's own run goes on.
 const CLOSE: &str = "UPDATE receipts SET result = CASE WHEN result = 'running' THEN $1 ELSE $2 END, reason = $3 \
@@ -274,10 +283,14 @@ impl Session {
     /// The receipt of the task's newest delivery, in the order its rows were
     /// written. Empty for a task that was done before collab kept receipts.
     pub(crate) fn receipt(&self, task: i64) -> Result<Vec<Receipt>> {
+        self.receipt_at(task, None)
+    }
+
+    pub(crate) fn receipt_at(&self, task: i64, delivery: Option<i64>) -> Result<Vec<Receipt>> {
         let mut rows = self.db.query(
             "SELECT kind, what, result, reason, ms, runner, place, criterion, sha FROM receipts \
-             WHERE task = $1 AND delivery > 0 AND delivery = (SELECT MAX(delivery) FROM receipts WHERE task = $1) ORDER BY id",
-            (task,),
+             WHERE task = $1 AND delivery > 0 AND delivery = COALESCE($2, (SELECT MAX(delivery) FROM receipts WHERE task = $1)) ORDER BY id",
+            (task, delivery),
         )?;
         let mut out = Vec::new();
         // the first row is of the delivery's own check, at its commit
@@ -300,6 +313,40 @@ impl Session {
             });
         }
         rows.error().map_or(Ok(out), Err)
+    }
+
+    pub(crate) fn review_base(&self, task: i64, reviewer: &str) -> Result<Option<ReviewBase>> {
+        let mut rows = self.db.query(
+            "SELECT delivery, sha, criteria, next_sha, next_command, next_paths FROM review_bases WHERE task = $1 AND reviewer = $2",
+            (task, reviewer),
+        )?;
+        rows.next()
+            .transpose()?
+            .map(|r| {
+                Ok(ReviewBase { delivery: r.get(0)?, sha: r.get(1)?, criteria: r.get(2)?, next_sha: r.get(3)?, next_command: r.get(4)?, next_paths: r.get(5)? })
+            })
+            .transpose()
+    }
+
+    pub(crate) fn keep_review_delta(&self, task: i64, delivery: i64, sha: &str, command: &str, paths: &str) -> Result<()> {
+        self.db.execute(
+            "UPDATE review_bases SET next_sha = $3, next_command = $4, next_paths = $5 WHERE task = $1 AND delivery = $2",
+            (task, delivery, sha, command, paths),
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn review_shot(&self, task: i64) -> Result<Option<String>> {
+        let mut rows = self.db.query(
+            "SELECT body FROM messages WHERE task = $1 AND kind = 'done' AND author = $2 AND body LIKE $3 ORDER BY id DESC",
+            (task, SYSTEM, "%\nshot: %"),
+        )?;
+        while rows.advance() {
+            if let Some(path) = text(rows.current_row(), 0).lines().rev().find_map(|line| line.strip_prefix("shot: ")) {
+                return Ok(Some(path.to_owned()));
+            }
+        }
+        rows.error().map_or(Ok(None), Err)
     }
 
     /// Writes a receipt for a scene that has no delivery.
@@ -395,7 +442,7 @@ impl Session {
         self.db
             .query(
                 "SELECT DISTINCT t.id, t.reviewer FROM tasks t JOIN messages m ON m.task = t.id AND m.whom = t.reviewer \
-                 LEFT JOIN agents a ON a.name = t.reviewer WHERE t.status = 'review' AND m.step IN ('check.pass', 'done.review') \
+                 LEFT JOIN agents a ON a.name = t.reviewer WHERE t.status = 'review' AND m.step IN ('check.pass', 'done.review', 'review.hand') \
                  AND m.id > COALESCE(a.seen, 0) AND (t.check_sha IS NULL OR t.check_passed = true)",
                 (),
             )?

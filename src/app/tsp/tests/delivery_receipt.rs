@@ -15,7 +15,7 @@ fn said(node: &Value) -> String {
 
 /// `text` with each time of a few seconds as "0s": a slow machine takes more.
 fn untimed(text: &str) -> String {
-    (1..10).fold(text.to_owned(), |text, s| text.replace(&format!(" {s}s:"), " 0s:"))
+    (1..10).fold(text.to_owned(), |text, s| text.replace(&format!(" {s}s:"), " 0s:").replace(&format!(" {s}s\n"), " 0s\n"))
 }
 
 #[test]
@@ -96,7 +96,7 @@ fn the_card_the_reviewers_wake_and_the_table_say_the_same() {
     // the reviewer, once; the member that does not review reads no line of it
     let (reviewer, other) = if whom == "bob" { (1, 2) } else { (2, 1) };
     let wake = untimed(&call(reviewer, "read", json!({})));
-    let receipt = format!("\nReceipt of task 1 at {sha}:\n- {}\n", want.join("\n- "));
+    let receipt = format!("\nReceipt of task 1 at {sha}:\n- $ true\n  pass 0s\n- $ echo numbers\n  pass 0s\nOther evidence:\n- {}\n", want[0]);
     assert!(wake.contains(&receipt), "{wake}");
     assert!(!call(reviewer, "read", json!({})).contains("Receipt"));
     let news = call(other, "read", json!({}));

@@ -1495,6 +1495,20 @@ impl Session {
         Ok(self.review.execute((status, note, id))? == 1)
     }
 
+    /// Keep the reviewed delivery, not the last attempted delivery. A failed
+    /// check may return the task again without a member looking at it.
+    pub(crate) fn send_back(&self, id: i64, note: &str, reviewer: &str, sha: Option<&str>, criteria: &str) -> Result<()> {
+        let delivery = self.delivery(id)?.map_or(0, |(n, _)| n);
+        let mut tx = self.db.begin()?;
+        tx.execute("UPDATE tasks SET status = 'claimed', note = $2 WHERE id = $1 AND status = 'review'", (id, note))?;
+        tx.execute(
+            "INSERT INTO review_bases (task, delivery, reviewer, sha, criteria) VALUES ($1, $2, $3, $4, $5) \
+             ON CONFLICT (task) DO UPDATE SET delivery = $2, reviewer = $3, sha = $4, criteria = $5, next_sha = NULL, next_command = NULL, next_paths = NULL",
+            (id, delivery, reviewer, sha, criteria),
+        )?;
+        tx.commit()
+    }
+
     /// Puts the title of task `id` in `title`; when `ok` is false, also says
     /// why the change was refused.
     pub(super) fn describe(&self, id: i64, title: &mut String, ok: bool) -> Result<Option<Refusal>> {

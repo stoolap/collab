@@ -899,7 +899,7 @@ fn a_review_wakes_the_owner_and_approves_or_sends_back() {
     assert!(a.call("done", json!({"id": 2, "note": "parser.rs"})).0.contains("@bob reviews it"));
     let (t, _) = b.call("read", json!({}));
     assert!(t.contains("added task 2: parser\n- accept: parses a, b\n"), "{t}");
-    assert!(t.matches("- accept: parses a, b").count() == 2 && !t.contains("- accept:  "), "{t}");
+    assert!(t.contains("\nReceipt of task 2:\n- parses a, b\n") && t.matches("- accept: parses a, b").count() == 1 && !t.contains("- accept:  "), "{t}");
     let (t, err) = a.call("review", json!({"id": 2, "approve": true, "note": "fine"}));
     assert!(err && t == "task 2 is yours: another member reviews it", "{t}");
     let (t, err) = b.call("review", json!({"id": 1, "approve": true, "note": "fine"}));
@@ -1766,8 +1766,8 @@ fn a_fix_after_a_send_back_shows_its_reviewer_only_what_changed() {
     let (t, err) = a.call("done", json!({"id": 1, "note": "the fix"}));
     assert!(!err && t.contains("@bob reviews it"), "{t}");
     let (t, _) = b.call("read", json!({}));
-    assert!(t.contains(&format!("(it was sent back at {first}; what changed since: git diff {first}..{second})")), "{t}");
-    assert!(t.contains("+fix line") && !t.contains("+parser line"), "{t}");
+    assert!(t.contains(&format!("- Run `git diff {first}..{second}`.\n- File: fix\n")), "{t}");
+    assert!(!t.contains("File: parser") && !t.contains("```diff"), "{t}");
     // bob gone: whoever reviews it now reads it whole
     b.call("review", json!({"id": 1, "approve": false, "note": "another", "findings": ["fix:1 typo"]}));
     drop(b);
@@ -1878,7 +1878,7 @@ fn a_fix_after_a_failed_check_goes_to_the_member_who_sent_it_back() {
     let (t, err) = a.call("done", json!({"id": 1, "note": "the check's fix"}));
     assert!(!err && t.contains("@bob reviews it"), "{t}");
     let (t, _) = b.call("wait", json!({"timeout_seconds": 30}));
-    assert!(t.contains(&format!("(it was sent back at {first}; what changed since: git diff {first}..{fixed})")), "{t}");
+    assert!(t.contains(&format!("- Run `git diff {first}..{fixed}`.")) && t.contains("- File: fix\n"), "{t}");
     // another member sends it back after bob: the fix goes to the last one
     let mut c = Client::join(&g, "dave");
     c.call("review", json!({"id": 1, "approve": false, "note": "a leak", "findings": ["fix:1 leak"]}));
@@ -1887,7 +1887,7 @@ fn a_fix_after_a_failed_check_goes_to_the_member_who_sent_it_back() {
     let (t, err) = a.call("done", json!({"id": 1, "note": "no leak"}));
     assert!(!err && t.contains("@dave reviews it"), "{t}");
     let (t, _) = c.call("wait", json!({"timeout_seconds": 30}));
-    assert!(t.contains(&format!("(it was sent back at {fixed}; what changed since: git diff {fixed}..{last})")), "{t}");
+    assert!(t.contains(&format!("- Run `git diff {fixed}..{last}`.")) && t.contains("- File: leak\n"), "{t}");
 }
 
 /// A repo with an empty base commit on main and the branch collab/alice;
