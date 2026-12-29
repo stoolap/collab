@@ -28,7 +28,7 @@ mod resume;
 mod run;
 
 pub(super) use given::*;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(super) use rebase::MOVING;
 pub use rebase::finish_rebases;
 pub(super) use rebase::{overlap, own_lines, rebase_approved};

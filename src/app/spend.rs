@@ -222,6 +222,14 @@ const REPORTED_USD_SCOPE: &str = "USD covers reporting members only · API-equiv
 /// is not Anthropic's.
 pub(crate) const PRICE_UNKNOWN: &str = "price not known";
 
+/// A side answer's cost before the rest of its line.
+pub(super) fn side_cost(cost: harness::SideCost) -> String {
+    match cost {
+        harness::SideCost::Usd(usd) => format!("${usd:.2}, "),
+        harness::SideCost::Unknown => format!("{PRICE_UNKNOWN}, "),
+    }
+}
+
 /// Whether `line` of a done's note is its receipt, "· 14m · $1.20": it
 /// ends with what the task cost, or that its price is not known.
 pub(crate) fn receipt_line(line: &str) -> bool {

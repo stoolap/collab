@@ -680,11 +680,7 @@ impl App {
             self.agents[i].side_answer(question, text.to_owned());
         }
         self.entry(name, i, Kind::Text, format!("**btw** {text}"), String::new());
-        let cost = match cost {
-            Some(harness::SideCost::Usd(usd)) => format!("${usd:.2}, "),
-            Some(harness::SideCost::Unknown) => format!("{}, ", spend::PRICE_UNKNOWN),
-            None => String::new(),
-        };
+        let cost = cost.map(spend::side_cost).unwrap_or_default();
         self.command_reply(format!("@{name}'s side answer: {cost}{}k tokens read from its cache; not in its conversation", cached / 1000));
     }
 
