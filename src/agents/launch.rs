@@ -4,6 +4,7 @@ use std::process::Command;
 use std::sync::mpsc::Sender;
 
 use super::{Agent, Options, Status, base_mode};
+use crate::harness::claude::{BeforeFirstWrite, FirstDelivery, FirstTurn};
 use crate::harness::{self, Kind};
 use crate::platform::paths::Paths;
 use crate::runtime::hub::Hub;
@@ -59,6 +60,49 @@ impl Agent {
     }
 
     pub(super) fn start(&mut self, paths: &Paths, opts: &Options, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Result<()> {
+        self.start_inner(paths, opts, ix, tx, None)
+    }
+
+    /// Starts the saved Claude session after the app clears the old process.
+    /// The app starts the join wait. Its normal flush supplies the first wake.
+    pub fn start_task_conversation(
+        &mut self,
+        paths: &Paths,
+        opts: &Options,
+        ix: usize,
+        tx: &Sender<(usize, AgentEvent)>,
+        first: &FirstTurn,
+        before_write: BeforeFirstWrite,
+    ) -> io::Result<()> {
+        if self.proc.is_some() || self.ending || self.session.is_some() || self.origin.is_some() || self.rewind_at.is_some() {
+            return Err(io::Error::other("clear the old conversation before starting a task conversation"));
+        }
+        if Kind::of(self.model.as_deref().or(opts.model.as_deref())) != Kind::Claude {
+            return Err(io::Error::other("only Claude Code can start a task conversation"));
+        }
+        match self.task_conversation_delivery(paths, first)? {
+            FirstDelivery::Missing => (),
+            FirstDelivery::Present => return Err(io::Error::other("Claude Code already received the task conversation's first message")),
+            FirstDelivery::Uncertain => return Err(io::Error::other("could not determine whether Claude Code received the first task message")),
+        }
+        self.start_inner(paths, opts, ix, tx, Some((first, before_write)))?;
+        self.joining = Some(std::time::Instant::now());
+        Ok(())
+    }
+
+    /// An I/O error means delivery is uncertain, never safe to repeat.
+    pub fn task_conversation_delivery(&self, paths: &Paths, first: &FirstTurn) -> io::Result<FirstDelivery> {
+        first.delivery(paths, &self.name, &self.dir)
+    }
+
+    fn start_inner(
+        &mut self,
+        paths: &Paths,
+        opts: &Options,
+        ix: usize,
+        tx: &Sender<(usize, AgentEvent)>,
+        first: Option<(&FirstTurn, BeforeFirstWrite)>,
+    ) -> io::Result<()> {
         self.harness = Kind::of(self.model.as_deref().or(opts.model.as_deref()));
         if self.project_blocked.is_some_and(|(provider, _)| provider != self.harness) {
             self.project_blocked = None;
@@ -85,8 +129,16 @@ impl Agent {
             }
         }
         let place = self.place_for(paths, &opts.human, opts.hub.as_deref());
-        let started = self.harness.start(&self.launch(paths, opts, &place, self.rewind_at.as_deref()), ix, tx)?;
-        if let Some(note) = self.first_note(started.first_note_brief.as_deref()) {
+        let l = self.launch(paths, opts, &place, self.rewind_at.as_deref());
+        let task_start = first.is_some();
+        let started = match first {
+            Some((first, before_write)) => harness::claude::start_task(&l, ix, tx, first, before_write)?,
+            None => self.harness.start(&l, ix, tx)?,
+        };
+        if task_start {
+            // The task record, not the generic new member note, starts this wake.
+            self.brief_due = false;
+        } else if let Some(note) = self.first_note(started.first_note_brief.as_deref()) {
             self.brief_note = note;
             self.brief_due = true;
         }

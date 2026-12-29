@@ -980,9 +980,11 @@ impl Agent {
 
     pub fn interrupt(&mut self) -> io::Result<()> {
         self.compact_due = false;
-        if self.harness.features().stop_ends_start && self.joining.take().is_some() {
+        let task_start = self.proc.as_ref().is_some_and(|p| p.task_first_pending());
+        if task_start || self.harness.features().stop_ends_start && self.joining.take().is_some() {
             // The first wake still waits for the MCP server. Do not let a
             // late join send it after /stop closed this startup.
+            // Keep a task's join until exit, so it cannot restart as an ordinary wake.
             running(&mut self.proc)?.kill();
             self.stopped = true;
         } else if matches!(self.status, Status::Working | Status::Asking) {

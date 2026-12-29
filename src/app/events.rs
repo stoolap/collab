@@ -911,6 +911,7 @@ impl App {
                 }
             }
             AgentEvent::SubAgentLost(id) => self.interrupt_subagent(i, &id),
+            AgentEvent::TaskFirstMessage { .. } => (),
             event @ (AgentEvent::Session(_) | AgentEvent::SessionAt(_, _)) => {
                 let (id, cwd) = match event {
                     AgentEvent::Session(id) => (id, None),

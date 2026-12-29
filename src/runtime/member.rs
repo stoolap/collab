@@ -318,6 +318,11 @@ pub enum AgentEvent {
     Session(String),
     /// The session id and its directory, as the Antigravity probe proved.
     SessionAt(String, PathBuf),
+    /// Claude acknowledged the saved first user message of a task conversation.
+    TaskFirstMessage {
+        session_id: String,
+        message_id: String,
+    },
     /// The member needs a sign-in, and why. Reply on success; drop on cancel.
     LoginNeeded(sign_in::Provider, sign_in::Need, std::sync::mpsc::Sender<()>),
     /// The session it was to continue is gone, and its program went on in

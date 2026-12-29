@@ -643,6 +643,11 @@ pub trait Harness: Send {
         false
     }
 
+    /// A newly started Claude task conversation waits for its saved wake.
+    fn task_first_pending(&self) -> bool {
+        false
+    }
+
     /// A message of the group's or the person's, as a turn.
     fn send(&mut self, text: &str, turn: &Turn) -> io::Result<()>;
     /// A turn that carries saved answers. Queued transports must implement

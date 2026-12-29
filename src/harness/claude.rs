@@ -40,11 +40,14 @@ use crate::runtime::worktree::{prompt_file, workdir_for};
 use crate::store::Paid;
 use crate::trust::{self, Blocked, Snapshot};
 
+mod first_turn;
 mod search;
 pub(crate) mod session_env;
 pub(crate) mod sessions;
 mod steer;
 mod tasks;
+
+pub use first_turn::{FirstDelivery, FirstTurn};
 
 const SKILL_INVENTORY: &str = "collab-skill-inventory";
 
@@ -448,6 +451,10 @@ fn ask_login(cmd: Command, name: &str, ix: usize, tx: &Sender<(usize, AgentEvent
 
 /// The member's process as it starts, and what of it its session keeps.
 pub(crate) fn member(l: &Launch) -> io::Result<(Command, String, Option<Blocked>, Option<String>)> {
+    member_with_first(l, None)
+}
+
+fn member_with_first(l: &Launch, first: Option<&FirstTurn>) -> io::Result<(Command, String, Option<Blocked>, Option<String>)> {
     // a new session begins with this system prompt and tool list; one
     // it continues began with those kept in the data
     let (mut cmd, prompt, blocked, first_note_brief) = command(l, "--managed")?;
@@ -466,6 +473,8 @@ pub(crate) fn member(l: &Launch) -> io::Result<(Command, String, Option<Blocked>
         cmd.args(resume_args(s, l.rewind_at));
     } else if let Some(s) = l.origin {
         cmd.args(["--resume", s, "--fork-session"]);
+    } else if let Some(first) = first {
+        cmd.args(["--session-id", first.session_id()]);
     }
     if let Some(n) = l.group {
         cmd.arg("--name").arg(format!("{n} · {}", l.name));
@@ -477,6 +486,15 @@ pub(crate) fn member(l: &Launch) -> io::Result<(Command, String, Option<Blocked>
 /// Starts Claude Code for member `l`, stream-json both ways, its
 /// permission requests asked of collab.
 pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Result<Started> {
+    start_inner(l, ix, tx, None)
+}
+
+pub(crate) fn start_task(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>, first: &FirstTurn, before_write: BeforeFirstWrite) -> io::Result<Started> {
+    let folder = FirstTurn::folder(l.paths, l.name, l.dir)?;
+    start_inner(l, ix, tx, Some((first, before_write, folder)))
+}
+
+fn start_inner(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>, first: Option<(&FirstTurn, BeforeFirstWrite, PathBuf)>) -> io::Result<Started> {
     // its session's env files, shortened while no process of it runs
     let env = l.session.and_then(|s| session_env::dir(l.paths, l.name, l.dir, s));
     if let Some(dir) = &env
@@ -484,7 +502,10 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
     {
         let _ = tx.send((ix, AgentEvent::Notice(session_env::large(l.name, dir, n))));
     }
-    let (cmd, prompt, blocked, first_note_brief) = member(l)?;
+    let (cmd, prompt, blocked, first_note_brief) = match &first {
+        Some((first, ..)) => member_with_first(l, Some(first))?,
+        None => member(l)?,
+    };
     let gone = Arc::<AtomicBool>::default();
     // before it can connect
     if let Some(hub) = l.hub {
@@ -509,7 +530,15 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
     let tx = tx.clone();
     let (name, mcp) = (l.name.to_owned(), l.hub.and_then(|h| h.mcp()).map(std::path::Path::to_owned));
     proc.mcp = mcp.clone().map(|dir| McpNotice { dir, ix, tx: tx.clone() });
-    proc.listen(stdout, ix, tx, events_for(moves, forward, name, mcp, env, search::enabled_in(&prompt)))?;
+    let parse = events_for(moves, forward, name, mcp, env, search::enabled_in(&prompt));
+    match first {
+        Some((first, before_write, folder)) => {
+            proc.first = Some((first.message_id().to_owned(), before_write));
+            let saved = move |first: &FirstTurn| matches!(sessions::first_delivery(&folder, first), Ok(FirstDelivery::Present));
+            proc.listen(stdout, ix, tx, first.clone().observe(parse, saved))?;
+        }
+        None => proc.listen(stdout, ix, tx, parse)?,
+    }
     proc.write(&json!({"type":"control_request", "request_id":SKILL_INVENTORY, "request":{"subtype":"initialize"}})).inspect_err(|_| proc.kill())?;
     Ok(Started { proc: Box::new(proc), prompt: Some(prompt), first_note_brief, resuming: l.session.is_some() })
 }
@@ -1034,6 +1063,7 @@ pub struct Claude {
     /// The member's name: its Move Lines answers are kept as its own.
     name: String,
     quick_tasks: bool,
+    first: Option<(String, BeforeFirstWrite)>,
     moves: Arc<move_lines::State>,
     forward: Arc<forward::State>,
     /// Set as the process is stopped, killed or dropped: its login check
@@ -1093,6 +1123,8 @@ fn force_stop(child: &Mutex<Child>, gone: &AtomicBool, stop: &Mutex<StopTurn>, g
 
 /// What follows a line's write, told whether it was written.
 type After = Box<dyn FnOnce(bool) + Send>;
+/// Store the write attempt and prefix the ordinary wake with the task record.
+pub type BeforeFirstWrite = Box<dyn FnOnce(&str) -> io::Result<String> + Send>;
 type Line = (Vec<u8>, Option<After>, Option<crate::runtime::hub::QuestionWake>);
 
 /// Claude Code's stdin, written on a thread of its own and in order: a
@@ -1181,6 +1213,7 @@ impl Claude {
             stop: Arc::default(),
             grace: STOP_GRACE,
             mcp: None,
+            first: None,
         })
     }
 
@@ -1293,15 +1326,30 @@ impl Claude {
     }
 
     fn send_user(&mut self, text: &str, wake: Option<crate::runtime::hub::QuestionWake>) -> io::Result<()> {
-        let mut stop = self.stop.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if stop.forced.is_some() || self.gone.load(Ordering::Relaxed) {
-            return Err(io::Error::other("not running"));
+        let send = |this: &Self, line| {
+            let mut stop = this.stop.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if stop.forced.is_some() || this.gone.load(Ordering::Relaxed) {
+                return Err(io::Error::other("not running"));
+            }
+            this.queue_line(&line, None, wake)?;
+            stop.end();
+            stop.generation += 1;
+            stop.active = true;
+            Ok(())
+        };
+        if let Some((uuid, before_write)) = self.first.take() {
+            // Once the app enters `writing`, even a failed queue cannot
+            // make the record safe to send again as an ordinary wake.
+            let text = if self.gone.load(Ordering::Relaxed) { Err(io::Error::other("not running")) } else { before_write(text) };
+            return text
+                .and_then(|text| {
+                    let mut line = user(&text);
+                    line["uuid"] = json!(uuid);
+                    send(self, line)
+                })
+                .inspect_err(|_| self.kill());
         }
-        self.queue_line(&user(text), None, wake)?;
-        stop.end();
-        stop.generation += 1;
-        stop.active = true;
-        Ok(())
+        send(self, user(text))
     }
 
     /// Queues `msg`; `after` runs once its write ends. Err when the process
@@ -1738,6 +1786,10 @@ impl Harness for Claude {
         self.quick_tasks
     }
 
+    fn task_first_pending(&self) -> bool {
+        self.first.is_some()
+    }
+
     /// Its model and effort are its process's, set apart from turns.
     fn send(&mut self, text: &str, _: &Turn) -> io::Result<()> {
         self.send_user(text, None)
@@ -1749,6 +1801,9 @@ impl Harness for Claude {
 
     /// Claude Code's command, alone in its message: the brief waits.
     fn compact(&mut self) -> io::Result<()> {
+        if self.task_first_pending() {
+            return Err(io::Error::other("a task conversation waits for its first wake"));
+        }
         self.send_user(COMPACT, None)
     }
 
@@ -1863,6 +1918,9 @@ impl Harness for Claude {
 
     /// A local command: no model call, its table is the reply.
     fn ask_context(&mut self) -> io::Result<()> {
+        if self.task_first_pending() {
+            return Err(io::Error::other("a task conversation waits for its first wake"));
+        }
         self.send_user("/context", None)
     }
 
@@ -1879,6 +1937,7 @@ impl Harness for Claude {
     }
 
     fn kill(&mut self) {
+        self.first = None;
         self.ended.store(true, Ordering::Relaxed);
         crate::runtime::grant::revoke(&self.moves, &self.forward, &self.name);
         self.stop.lock().unwrap_or_else(std::sync::PoisonError::into_inner).end();

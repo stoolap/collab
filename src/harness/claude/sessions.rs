@@ -26,6 +26,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 
+use super::{FirstDelivery, FirstTurn};
 use crate::platform::files;
 
 /// The most of a session's file that is read, at its start and at its end.
@@ -109,8 +110,37 @@ fn open(path: &Path) -> io::Result<File> {
 }
 
 /// A session's id is a UUID.
-fn is_id(id: &str) -> bool {
+pub(super) fn is_id(id: &str) -> bool {
     id.len() == 36 && id.bytes().enumerate().all(|(i, b)| if matches!(i, 8 | 13 | 18 | 23) { b == b'-' } else { b.is_ascii_hexdigit() })
+}
+
+/// The first user row belongs near the start. Never scan an unbounded file
+/// on app startup. A partial or unreadable record is not absence.
+pub(super) fn first_delivery(folder: &Path, first: &FirstTurn) -> io::Result<FirstDelivery> {
+    const LIMIT: u64 = 4 << 20;
+    let file = match open(&folder.join(format!("{}.jsonl", first.session_id()))) {
+        Ok(file) => file,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(FirstDelivery::Missing),
+        Err(e) => return Err(e),
+    };
+    let mut bytes = Vec::new();
+    file.take(LIMIT + 1).read_to_end(&mut bytes)?;
+    let mut incomplete = bytes.len() as u64 > LIMIT;
+    for line in bytes.split_inclusive(|&b| b == b'\n') {
+        let Some(row) = line.strip_suffix(b"\n").and_then(|line| serde_json::from_slice::<Value>(line).ok()) else {
+            incomplete = true;
+            continue;
+        };
+        if row["type"] == "user"
+            && row["message"]["role"] == "user"
+            && row["isSidechain"] != true
+            && row["uuid"] == first.message_id()
+            && row["sessionId"] == first.session_id()
+        {
+            return Ok(FirstDelivery::Present);
+        }
+    }
+    Ok(if incomplete { FirstDelivery::Uncertain } else { FirstDelivery::Missing })
 }
 
 /// The sessions of `folder` a person had in `root`, newest first, but not
