@@ -673,6 +673,8 @@ mod tests {
             include_str!("../../runtime/hub/task_waits.rs"),
             include_str!("../../runtime/hub/tasks.rs"),
             include_str!("../../runtime/server/checks.rs"),
+            include_str!("../../runtime/server/checks/rebase.rs"),
+            include_str!("../../runtime/server/checks/run.rs"),
             include_str!("../../runtime/server/merge.rs"),
             include_str!("../../runtime/server/review.rs"),
             include_str!("../../runtime/server/tools.rs"),
