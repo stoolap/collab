@@ -417,6 +417,16 @@ mod tests {
         out.lines().nth(1).unwrap().to_owned()
     }
 
+    fn git(dir: &Path, args: &[&str]) {
+        let run = std::process::Command::new("git")
+            .current_dir(dir)
+            .args(["-c", "user.name=Fake User", "-c", "user.email=fake@example.invalid", "-c", "commit.gpgsign=false"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(run.status.success(), "{:?}", run.stderr);
+    }
+
     #[test]
     fn task_context_claim_waits_until_the_turn_boundary() {
         for dirty in [true, false] {
@@ -424,17 +434,8 @@ mod tests {
             let dir = app.agents[0].dir.join("worktree");
             std::fs::create_dir(&dir).unwrap();
             app.agents[0].dir = dir.clone();
-            let git = |args: &[&str]| {
-                let run = std::process::Command::new("git")
-                    .current_dir(&dir)
-                    .args(["-c", "user.name=Fake User", "-c", "user.email=fake@example.invalid", "-c", "commit.gpgsign=false"])
-                    .args(args)
-                    .output()
-                    .unwrap();
-                assert!(run.status.success(), "{:?}", run.stderr);
-            };
-            git(&["init", "-q"]);
-            git(&["commit", "--allow-empty", "-qm", "Base"]);
+            git(&dir, &["init", "-q"]);
+            git(&dir, &["commit", "--allow-empty", "-qm", "Base"]);
             let head = trial::clean_head(&dir, || false).unwrap();
             app.agents[0].session = Some("old".into());
             app.agents[0].status = Status::Working;
@@ -444,7 +445,7 @@ mod tests {
             if dirty {
                 std::fs::write(dir.join("unfinished"), "work in progress").unwrap();
             } else {
-                git(&["commit", "--allow-empty", "-qm", "Changed HEAD"]);
+                git(&dir, &["commit", "--allow-empty", "-qm", "Changed HEAD"]);
             }
             let (tx, rx) = mpsc::channel();
             app.tx = Some(tx);
@@ -541,22 +542,21 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[test]
-    fn task_context_uses_the_same_first_message_after_a_restart_before_the_write() {
+    fn fake_claude(app: &mut App, enabled: bool) -> [std::path::PathBuf; 3] {
         use std::os::unix::fs::PermissionsExt;
 
-        let mut app = app();
         let cwd = crate::platform::paths::canonical(&app.agents[0].dir).unwrap();
-        let config = cwd.join("config");
+        let config = app.paths.root.join("config");
         let folder = harness::claude::sessions::folder(&config, &cwd);
         std::fs::create_dir_all(&folder).unwrap();
-        let executable = cwd.join("fake-claude");
-        let input = cwd.join("input.jsonl");
-        let id_file = cwd.join("message-id");
+        let executable = app.paths.root.join("fake-claude");
+        let input = app.paths.root.join("input.jsonl");
+        let id_file = app.paths.root.join("message-id");
+        let setting = if enabled { "COLLAB_TASK_CONTEXT=1\n" } else { "" };
         std::fs::write(
             app.paths.data.join("env/ann"),
             format!(
-                "COLLAB_TASK_CONTEXT=1\nCLAUDE_CONFIG_DIR={}\nFAKE_TRANSCRIPTS={}\nFAKE_INPUT={}\nFAKE_ID={}\n",
+                "{setting}CLAUDE_CONFIG_DIR={}\nFAKE_TRANSCRIPTS={}\nFAKE_INPUT={}\nFAKE_ID={}\n",
                 config.display(),
                 folder.display(),
                 input.display(),
@@ -569,14 +569,24 @@ mod tests {
             r#"#!/bin/sh
 if [ "$1" = auth ]; then printf '%s\n' '{"loggedIn":false}'; exit; fi
 while [ "$#" -gt 0 ]; do
-    if [ "$1" = --session-id ]; then session=$2; shift; fi
+    case "$1" in
+        --session-id) session=$2; shift ;;
+        --resume) resumed=$2; shift ;;
+    esac
     shift
 done
 while IFS= read -r line; do
     case "$line" in *'"type":"user"'*) ;; *) continue ;; esac
+    printf '%s\n' "$line" >> "$FAKE_INPUT"
+    if [ -n "$resumed" ]; then
+        printf '{"type":"system","subtype":"init","session_id":"%s"}\n' "$resumed"
+        for attempt in $(seq 1 500); do [ -s "$FAKE_ID" ] && break; sleep 0.02; done
+        [ -s "$FAKE_ID" ] || exit 1
+        printf '{"type":"result","session_id":"%s","is_error":false}\n' "$resumed"
+        continue
+    fi
     [ -n "$session" ] || exit 1
     IFS= read -r id < "$FAKE_ID"
-    printf '%s\n' "$line" >> "$FAKE_INPUT"
     transcript="$FAKE_TRANSCRIPTS/$session.jsonl"
     if [ ! -f "$transcript" ]; then
         printf '{"type":"user","message":{"role":"user","content":"offline task"},"sessionId":"%s","uuid":"%s"}\n' "$session" "$id" > "$transcript"
@@ -594,6 +604,132 @@ done
         std::fs::write(&old_path, "the earlier conversation\n").unwrap();
         app.hub.write(|s| s.save_session("ann", &old, None)).unwrap();
         app.agents[0].session = Some(old);
+        [input, id_file, old_path]
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn task_context_managed_claim_starts_once_after_the_turn() {
+        managed_claim(true);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn task_context_managed_claim_is_unchanged_when_off() {
+        managed_claim(false);
+    }
+
+    #[cfg(unix)]
+    fn managed_claim(enabled: bool) {
+        use std::io::{BufRead, BufReader};
+
+        use crate::platform::ipc;
+
+        let mut app = app();
+        let (hub, server) = server::start(&app.paths).unwrap();
+        app.hub = hub;
+        let dir = app.paths.data.join("worktrees/ann");
+        std::fs::create_dir_all(&dir).unwrap();
+        git(&dir, &["init", "-q"]);
+        git(&dir, &["commit", "--allow-empty", "-qm", "Base"]);
+        app.agents[0].dir = dir.clone();
+        let [input, release, old_path] = fake_claude(&mut app, enabled);
+        let old = app.agents[0].session.clone();
+        let (tx, events) = mpsc::channel();
+        app.tx = Some(tx);
+        let (tx, agent) = mpsc::channel();
+        app.delivery.agent_tx = tx;
+        app.hub.set_program("ann", Arc::default());
+        app.tell(0, 0, "Take the report task.".into());
+        assert!(app.agents[0].status == Status::Working);
+        // The fake has read the wake and is waiting to send its result.
+        loop {
+            let (i, event) = agent.recv_timeout(Duration::from_secs(5)).unwrap();
+            let started = matches!(&event, AgentEvent::Session(id) if Some(id) == old.as_ref());
+            app.agent_event(i, event);
+            if started {
+                break;
+            }
+        }
+
+        app.hub.write(|s| s.add_task(1, "Keep the source for each report", "bob", None, Some(TRIAGE))).unwrap();
+        let (tx, posts) = mpsc::channel();
+        app.hub.set_listener(tx);
+        let mut socket = ipc::connect(&app.paths.sock).unwrap();
+        ipc::read_timeout(&socket, Some(Duration::from_secs(5))).unwrap();
+        writeln!(socket, "collab-hello ann managed").unwrap();
+        writeln!(
+            socket,
+            "{}",
+            serde_json::json!({"jsonrpc":"2.0", "id":1, "method":"tools/call", "params":{
+                "name":"claim", "arguments":{"id":1}, "_meta":{"claudecode/toolUseId":"toolu_claim"}
+            }})
+        )
+        .unwrap();
+        let mut reader = BufReader::new(socket);
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        let reply: Value = serde_json::from_str(&line).unwrap();
+        let text = reply["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(text.starts_with("claimed task 1") && reply["result"]["isError"] != true, "{reply}");
+        assert_eq!(text.ends_with(trial::END_TURN), enabled, "{text}");
+        let notice = posts.try_iter().find(|post| post.kind == "claim").unwrap();
+        assert_eq!(notice.about.step.as_deref(), enabled.then_some(trial::CLAIM_START));
+        app.posted(notice);
+        let start = app.hub.read(|s| s.pending_task_context("ann")).unwrap();
+        assert_eq!(start.is_some() && app.hold_for_task_context(0), enabled);
+        assert!(app.agents[0].status == Status::Working);
+        assert_eq!(app.agents[0].session, old);
+        assert!(events.try_recv().is_err(), "The claim started a worktree check inside the turn.");
+        std::fs::write(&release, format!("{}\n", start.as_ref().map_or("no task context", |start| start.message.as_str()))).unwrap();
+        let until_end = |app: &mut App| loop {
+            let (i, event) = agent.recv_timeout(Duration::from_secs(5)).unwrap();
+            let end = matches!(event, AgentEvent::TurnEnd { .. });
+            app.agent_event(i, event);
+            if end {
+                break;
+            }
+        };
+        until_end(&mut app);
+        if let Some(start) = &start {
+            let event = events.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert!(matches!(event, Ev::TaskContextHead(0, _, true)));
+            app.handle(event);
+            let (i, event) = agent.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert!(matches!(event, AgentEvent::Exited));
+            app.agent_event(i, event);
+            let event = events.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert!(matches!(event, Ev::Joined(0, _)));
+            app.handle(event);
+            until_end(&mut app);
+            assert_eq!(app.agents[0].session.as_deref(), Some(start.session.as_str()));
+            assert_eq!(mode(&app), "new");
+        } else {
+            assert_eq!(app.agents[0].session, old);
+            assert_eq!(mode(&app), "NULL");
+        }
+        app.tell(0, 0, "The next wake.".into());
+        until_end(&mut app);
+        app.agents[0].kill();
+        let messages = std::fs::read_to_string(input).unwrap();
+        let rows: Vec<Value> = messages.lines().map(|row| serde_json::from_str(row).unwrap()).collect();
+        assert_eq!(rows.len(), if enabled { 3 } else { 2 });
+        assert!(rows.last().unwrap()["message"]["content"].as_str().unwrap().contains("The next wake."));
+        if let Some(start) = start {
+            assert_eq!(rows[1]["uuid"], start.message);
+            assert!(rows[1]["message"]["content"].as_str().unwrap().starts_with(&start.record));
+        }
+        assert_eq!(messages.matches("[collab] Task 1: Keep the source for each report").count(), usize::from(enabled));
+        assert_eq!(std::fs::read_to_string(old_path).unwrap(), "the earlier conversation\n");
+        drop(reader);
+        server.close().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn task_context_uses_the_same_first_message_after_a_restart_before_the_write() {
+        let mut app = app();
+        let [input, id_file, old_path] = fake_claude(&mut app, true);
         let (tx, rx) = mpsc::channel();
         app.agents[0].tell(99, "Old wake already read.".into(), &app.paths, &app.opts, 0, &tx).unwrap();
         app.agents[0].queue.clear();
