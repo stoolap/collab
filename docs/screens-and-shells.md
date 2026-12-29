@@ -89,10 +89,20 @@ work with the running group:
 collab status             # who is online, your unread messages, the board
 collab say @bob the build is green again
 collab read -n 50         # the latest messages, oldest first
+collab read --json -n 50  # the same messages, one JSON object per line
 collab tasks              # the open and claimed tasks and polls
 collab lock build -- cargo build  # hold a named resource until the command ends
 collab locks              # list current holders and waiters under COLLAB_HOME (Linux/macOS)
 ```
+
+Each object of `collab read --json` has these fields:
+
+- `id`: the message's number.
+- `author`: who wrote it.
+- `kind`: what it is, for example `say`, `finding` or `task`.
+- `at`: its time in UTC, for example `2026-12-29T15:04:05.123Z`.
+- `task`: the number of the task it is about, or `null`.
+- `body`: its whole text.
 
 Commands that wait for the same lock get it in the order of their arrival.
 Use a harness background job if lock wait plus work can exceed its foreground timeout.

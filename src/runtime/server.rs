@@ -91,6 +91,9 @@ const PAGE: i64 = 50;
 const HELLO: &[u8] = b"collab-hello ";
 /// The first line of a command from the shell: "collab-cli NAME CMD [ARG]".
 pub const CLI: &[u8] = b"collab-cli ";
+/// The command of `collab read --json`. A group from before it refuses it
+/// as a command it does not know.
+pub const READ_JSON: &str = "read-json";
 /// The messages `collab read` shows unless told how many.
 const READ_DEFAULT: i64 = 20;
 /// The most bytes in an incoming IPC line, including its newline.
@@ -966,13 +969,17 @@ fn cli(shared: &door::Shared, cmd: &str, mut reader: BufReader<Stream>, mut stre
                 })
                 .map_err(|e| e.to_string()),
         },
-        "read" => match arg {
+        "read" | READ_JSON => match arg {
             "" => Ok(READ_DEFAULT),
             n => n.parse::<i64>().ok().filter(|n| *n > 0).ok_or_else(|| format!("{n:?} is not a count")),
         }
         .and_then(|n| {
+            let session = Session::new(db).map_err(|e| e.to_string())?;
+            if cmd == READ_JSON {
+                return session.messages_json(n, &mut out).map_err(|e| e.to_string());
+            }
             let mut msgs = Vec::new();
-            Session::new(db).and_then(|s| s.messages_before(i64::MAX, n, &mut msgs)).map_err(|e| e.to_string())?;
+            session.messages_before(i64::MAX, n, &mut msgs).map_err(|e| e.to_string())?;
             for m in &msgs {
                 line(&mut out, m, usize::MAX);
             }

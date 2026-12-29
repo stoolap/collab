@@ -45,6 +45,51 @@ fn the_packaged_cli_refuses_to_update_even_outside_the_package() {
     }
 }
 
+/// The flag goes before or after the count, and a group from before it says
+/// what to do.
+#[cfg(unix)]
+#[test]
+fn read_json_asks_the_group_and_names_an_older_one() {
+    use std::io::{BufRead, Write};
+    // a short path: a socket's is limited
+    let home = tempfile::Builder::new().prefix("rj").tempdir_in("/tmp").unwrap();
+    let root = collab::platform::paths::canonical(home.path()).unwrap().join("p");
+    let id = collab::platform::paths::project_id(&root) >> 32;
+    let data = home.path().join("p").join(format!("{id:08x}"));
+    std::fs::create_dir_all(&data).unwrap();
+    let listener = std::os::unix::net::UnixListener::bind(data.join("sock")).unwrap();
+    let old = "The running Collab is too old for --json. Restart the group, then try again.";
+    for (args, request, reply, want) in [
+        (&["read", "--json"][..], "read-json ", "{\"id\":1}\n", (0, "{\"id\":1}\n", "")),
+        (&["read", "--json", "-n", "5"], "read-json 5", "{\"id\":1}\n", (0, "{\"id\":1}\n", "")),
+        (&["read", "-n", "5", "--json"], "read-json 5", "error: no command \"read-json\"", (1, "", old)),
+        (&["read", "-n", "5"], "read 5", "#1 ann [say] hi\n", (0, "#1 ann [say] hi\n", "")),
+    ] {
+        let run = Command::new(env!("CARGO_BIN_EXE_collab"))
+            .env("HOME", home.path())
+            .env("COLLAB_HOME", home.path())
+            .env_remove("COLLAB_MEMBER")
+            .current_dir(&root)
+            .args(args)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut line = String::new();
+        std::io::BufReader::new(stream.try_clone().unwrap()).read_line(&mut line).unwrap();
+        assert!(line.starts_with("collab-cli ") && line.ends_with(&format!(" {request}\n")), "{line:?}");
+        stream.write_all(reply.as_bytes()).unwrap();
+        drop(stream);
+        let out = run.wait_with_output().unwrap();
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert_eq!((out.status.code().unwrap(), std::str::from_utf8(&out.stdout).unwrap()), (want.0, want.1), "{err}");
+        assert!(err.contains(want.2), "{err}");
+    }
+    let (code, out, _) = collab(&["read", "--help"]);
+    assert!(code == 0 && out.contains("--json") && out.contains("task (the task's number, or null)"), "{out}");
+}
+
 /// sudo starts the binary by the helper's name, with the prompt only.
 #[cfg(unix)]
 #[test]

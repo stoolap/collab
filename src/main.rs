@@ -197,14 +197,18 @@ examples:
         "read",
         "print the group's latest messages",
         "\
-usage: collab read [-n N]
+usage: collab read [--json] [-n N]
 
 Prints the latest N messages (default 20) of the group running for this
 directory, or for the nearest one above it, oldest first. It marks nothing
 read.
 
-example:
-  collab read -n 50",
+--json prints the same messages as one JSON object per line: id, author,
+kind, at (the time in UTC), task (the task's number, or null) and body.
+
+examples:
+  collab read -n 50
+  collab read --json -n 50",
     ),
     (
         "Work with the group",
@@ -917,12 +921,18 @@ fn screen(args: &[String]) -> std::io::Result<()> {
 /// `collab say`, `read`, `tasks`: one command to the group running for this
 /// directory, as the person; prints its answer.
 fn group(cmd: &str, args: &[String]) -> std::io::Result<()> {
+    // before or after `-n N`
+    let (json, args) = match args {
+        [flag, rest @ ..] | [rest @ .., flag] if cmd == "read" && flag == "--json" => (true, rest),
+        _ => (false, args),
+    };
     let (arg, body) = match (cmd, args) {
         ("say", [_, ..]) => (String::new(), args.join(" ")),
         ("read", []) | ("tasks", []) => (String::new(), String::new()),
         ("read", [n, count]) if n == "-n" => (count.clone(), String::new()),
         _ => return Err(usage(cmd)),
     };
+    let cmd = if json { server::READ_JSON } else { cmd };
     // a say speaks as the person: a member posts with its own tool
     if cmd == "say" && std::env::var_os("COLLAB_MEMBER").is_some() {
         return Err(std::io::Error::other(server::MEMBER_SAY));
@@ -932,7 +942,12 @@ fn group(cmd: &str, args: &[String]) -> std::io::Result<()> {
     if paths.root != collab::platform::paths::canonical(Path::new("."))? {
         eprintln!("collab: the group of {}", paths.root.display());
     }
-    let out = shim::ask(&paths, &person(), cmd, &arg, &body)?;
+    let out = shim::ask(&paths, &person(), cmd, &arg, &body).map_err(|e| match e.to_string() {
+        why if json && why == format!("no command {cmd:?}") => {
+            std::io::Error::other("The running Collab is too old for --json. Restart the group, then try again.")
+        }
+        _ => e,
+    })?;
     println!("{}", out.trim_end());
     Ok(())
 }

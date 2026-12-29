@@ -1446,6 +1446,34 @@ impl Session {
         Ok(())
     }
 
+    /// Writes the last `limit` messages, the same as `messages_before` gives,
+    /// oldest first, each as a line of JSON with its time and its task.
+    pub fn messages_json(&self, limit: i64, out: &mut String) -> Result<()> {
+        #[derive(serde::Serialize)]
+        struct Line<'a> {
+            id: i64,
+            author: &'a str,
+            kind: &'a str,
+            at: Option<String>,
+            task: Option<i64>,
+            body: &'a str,
+        }
+        let mut rows = self.db.query("SELECT id, author, kind, body, at, task FROM messages ORDER BY id DESC LIMIT $1", (limit,))?;
+        let mut lines = Vec::new();
+        while rows.advance() {
+            let r = rows.current_row();
+            let at = r.get(4).and_then(Value::as_timestamp).map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+            let line = Line { id: int(r, 0), author: text(r, 1), kind: text(r, 2), at, task: r.get(5).and_then(Value::as_int64), body: text(r, 3) };
+            lines.push(serde_json::to_string(&line).expect("strings and numbers are always JSON"));
+        }
+        rows.error().map_or(Ok(()), Err)?;
+        for line in lines.iter().rev() {
+            out.push_str(line);
+            out.push('\n');
+        }
+        Ok(())
+    }
+
     /// Records a measurement on task `task` and returns the first value
     /// measured by that name on it and how many there are, this one too.
     #[allow(clippy::too_many_arguments)]

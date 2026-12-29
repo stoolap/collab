@@ -685,6 +685,49 @@ fn cli_say_bounds_the_body_with_or_without_a_byte_count() {
     }
 }
 
+/// `collab read --json` gives the messages that `collab read` gives, with
+/// their text as it is there and in a member's `read`, and marks none read.
+#[test]
+fn read_json_has_the_messages_of_read_with_their_task() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::new(dir.path().to_owned(), dir.path().join("s.sock"));
+    let (hub, server) = start(&paths).unwrap();
+    hub.set_person("robin");
+    hub.post("ann", "join", "joined").unwrap();
+    hub.post("ann", "finding", "a \"quoted\" line\nand a second: token=ghp_0123456789abcdefghij0123456789abcdef").unwrap();
+    hub.add_task("Split the parser", "ann", None, &[], i64::MAX, &mut String::new()).unwrap();
+    let ask = |cmd: &str| {
+        let mut stream = ipc::connect(&paths.sock).unwrap();
+        ipc::read_timeout(&stream, Some(Duration::from_secs(5))).unwrap();
+        writeln!(stream, "collab-cli robin {cmd}").unwrap();
+        pairing_answer(stream)
+    };
+    let unread = hub.unread();
+    let plain = ask("read ");
+    assert!(plain.starts_with("#1 ann [join] joined\n#2 ann [finding] a \"quoted\" line\nand a second: token="), "{plain}");
+    let json = ask("read-json ");
+    let rows: Vec<serde_json::Value> = json.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    let mut same = String::new();
+    for r in &rows {
+        writeln!(same, "#{} {} [{}] {}", r["id"], r["author"].as_str().unwrap(), r["kind"].as_str().unwrap(), r["body"].as_str().unwrap()).unwrap();
+        let at = r["at"].as_str().unwrap();
+        assert!(at.ends_with('Z') && chrono::DateTime::parse_from_rfc3339(at).is_ok(), "{at}");
+    }
+    assert_eq!(same, plain);
+    assert!(json.starts_with(r#"{"id":1,"author":"ann","kind":"join","at":""#), "{json}");
+    assert_eq!(rows.iter().map(|r| r["task"].as_i64()).collect::<Vec<_>>(), [None, None, Some(1)]);
+    assert!(rows[0].as_object().unwrap().contains_key("task"));
+    let args = RawValue::from_string(r#"{"before":3}"#.into()).unwrap();
+    let (page, failed) = Local::join(hub.clone(), &paths, "bob").unwrap().call("read", Some(&args), "c", &AtomicBool::new(false));
+    assert!(!failed && page.contains(rows[1]["body"].as_str().unwrap()), "{page}");
+    assert_eq!(hub.unread(), unread);
+    // the count is as in read
+    let last = ask("read-json 1");
+    assert!(last.lines().count() == 1 && !last.contains(r#""id":2,"#), "{last}");
+    assert_eq!(ask("read-json 0"), ask("read 0"));
+    server.close().unwrap();
+}
+
 fn pairing_send(sock: &Path, cmd: &str) -> Stream {
     let mut stream = ipc::connect(sock).unwrap();
     ipc::read_timeout(&stream, Some(Duration::from_secs(5))).unwrap();
