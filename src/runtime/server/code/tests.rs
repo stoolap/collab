@@ -30,6 +30,32 @@ fn call(local: &mut Local, name: &str, id: &str, args: serde_json::Value) -> Str
 }
 
 #[test]
+fn code_map_accepts_long_word_questions_but_keeps_the_byte_bound() {
+    assert!(valid_question(&vec!["word".into(); 25]));
+    assert!(!valid_question(&vec!["word".into(); 257]));
+    assert!(!valid_question(&["one\ntwo".into()]));
+}
+
+#[test]
+fn code_map_socket_records_a_partial_result_without_its_words() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = Paths::new(temp.path().to_owned(), temp.path().join("sock"));
+    let (hub, server) = start(&paths).unwrap();
+    let worktree = paths.data.join("worktrees/ann");
+    std::fs::create_dir_all(&worktree).unwrap();
+    assert!(Command::new("git").current_dir(&worktree).args(["init", "-q"]).status().unwrap().success());
+    std::fs::write(worktree.join("kite.rs"), "fn moss() {}\n").unwrap();
+    let mut ann = Local::join(hub, &paths, "ann").unwrap();
+    let text = read(&mut request(&paths, &worktree, &["moss", "fern"]));
+    assert!(text.starts_with("Partial matches:"), "{text}");
+    let table = call(&mut ann, "query", "rows", json!({"sql":"SELECT result, reply_bytes FROM code_calls"}));
+    assert!(table.contains(&format!("partial | {}", text.len())), "{table}");
+    assert!(!table.contains("moss") && !table.contains("fern"));
+    drop(ann);
+    server.close().unwrap();
+}
+
+#[test]
 fn code_map_socket_stays_open_for_other_members_and_counts_only_question_metadata() {
     let temp = tempfile::tempdir().unwrap();
     let paths = Paths::new(temp.path().to_owned(), temp.path().join("sock"));

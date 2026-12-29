@@ -201,6 +201,59 @@ fn code_map_orders_path_name_doc_and_body_matches_and_uses_rare_words() {
 }
 
 #[test]
+fn code_map_shows_only_bounded_partial_candidates_and_lists_missing_words() {
+    let repo = Repo::new();
+    let source = (0..12).map(|i| format!("fn moss_{i}() {{ caller(); }}\n")).collect::<String>();
+    repo.write("a.rs", &source);
+    repo.write("peer.txt", "fern and moss\n");
+    repo.write("other.txt", "moss\n");
+    repo.write("fern.txt", "plain text\n");
+    let reply = repo.ask(&["moss", "fern", "atlas"]).unwrap();
+    assert_eq!(reply.result, "partial");
+    assert!(reply.text.starts_with("Partial matches:\nNo match for: atlas.\n"), "{}", reply.text);
+    assert_eq!(reply.text.lines().filter(|l| l.starts_with("a.rs:")).count(), 9);
+    assert!(reply.text.contains("Path match: fern.txt"));
+    assert!(reply.text.ends_with("3 more: add a word or a path."));
+    assert!(!reply.text.contains("caller"));
+    assert!(reply.text.len() <= super::reply::BUDGET);
+    assert!(repo.ask(&["beacon", "atlas"]).is_none());
+}
+
+#[test]
+fn code_map_ranks_partial_matches_by_coverage_then_rarity_then_tier() {
+    let repo = Repo::new();
+    repo.write("a.rs", "fn moss() {}\n");
+    repo.write("b.rs", "fn quartz() {}\n");
+    repo.write("c.rs", "fn moss_fern() {}\n");
+    repo.write("moss.txt", "plain text\n");
+    let reply = repo.ask(&["moss", "fern", "quartz", "atlas"]).unwrap();
+    assert_eq!(reply.result, "partial");
+    assert_eq!(
+        reply.text.lines().skip(2).collect::<Vec<_>>(),
+        ["c.rs:1-1  moss_fern", "b.rs:1-1  quartz", "Path match: moss.txt", "a.rs:1-1  moss"],
+        "{}",
+        reply.text
+    );
+}
+
+#[test]
+fn code_map_keeps_rare_words_past_the_input_word_limit() {
+    let repo = Repo::new();
+    let mut question = (0..24).map(|i| format!("common{i}")).collect::<Vec<_>>();
+    let common = question.join(" ");
+    repo.write("a.rs", &format!("// {common}\nfn other() {{}}\n"));
+    repo.write("b.rs", &format!("// {common}\nfn other() {{}}\n"));
+    repo.write("c.rs", "fn moss() {}\n");
+    question.extend(["moss".to_owned(), "absent".to_owned()]);
+    let question: Vec<_> = question.iter().map(String::as_str).collect();
+    let reply = repo.ask(&question).unwrap();
+    assert_eq!(reply.result, "partial");
+    assert!(reply.text.contains("Words left out: 2."), "{}", reply.text);
+    assert!(reply.text.contains("c.rs:1-1  moss"), "{}", reply.text);
+    assert!(!reply.text.contains("absent") && !reply.text.contains("common23"));
+}
+
+#[test]
 fn code_map_does_not_follow_a_link_outside_the_tree() {
     let repo = Repo::new();
     let outside = repo.rules.join("outside.rs");

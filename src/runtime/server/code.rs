@@ -30,10 +30,7 @@ pub(crate) struct Reply {
 }
 
 pub(crate) fn valid_question(words: &[String]) -> bool {
-    !words.is_empty()
-        && words.len() <= 24
-        && words.iter().all(|w| !w.trim().is_empty() && !w.chars().any(char::is_control))
-        && words.iter().map(String::len).sum::<usize>() <= 1024
+    !words.is_empty() && words.iter().all(|w| !w.trim().is_empty() && !w.chars().any(char::is_control)) && words.iter().map(String::len).sum::<usize>() <= 1024
 }
 
 #[derive(Default)]
@@ -117,8 +114,8 @@ pub(super) fn serve(group: &door::Group, frame: &[u8], stream: &mut Stream) -> i
         (unit.kind(), "timed_out", "The code question took too long. Ask for a path.".into())
     } else {
         match answer {
-            Some(answer) => (if answer.words_only { "words" } else { unit.kind() }, "ok", answer.text),
-            None => (unit.kind(), "no_match", "No strong match. Add a name or a path.".into()),
+            Some(answer) => (if answer.words_only { "words" } else { unit.kind() }, answer.result, answer.text),
+            None => (unit.kind(), "no_match", code_map::NO_MATCH.into()),
         }
     };
     let bytes = text.len() as i64;

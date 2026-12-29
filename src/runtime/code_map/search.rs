@@ -1,9 +1,12 @@
 //! Rank definitions after filtering the files by question text.
 
+use std::collections::HashMap;
+
 use super::{Definition, Kind, files::Tree, rust};
 
 pub(super) type Bits = u32;
 pub(super) const MAX_WORDS: usize = Bits::BITS as usize;
+const INPUT_WORDS: usize = 24;
 
 /// Each tier has a separate bit set, so a lower tier cannot outscore it.
 #[derive(Clone, Copy, Default)]
@@ -19,6 +22,7 @@ pub(super) struct Words<'a> {
     pub exact: &'a str,
     pub terms: Vec<String>,
     pub files: [usize; MAX_WORDS],
+    pub dropped: usize,
 }
 
 impl<'a> Words<'a> {
@@ -29,7 +33,50 @@ impl<'a> Words<'a> {
                 terms.push(word);
             }
         }
-        Self { exact: words.first().map_or("", |s| plain_name(s)), terms, files: [0; MAX_WORDS] }
+        Self { exact: words.first().map_or("", |s| plain_name(s)), terms, files: [0; MAX_WORDS], dropped: 0 }
+    }
+
+    fn select(&mut self, input: &[String], tree: &Tree<'_>, paths: &[&str], stopped: &dyn Fn() -> bool) -> Option<()> {
+        let limit = if input.len() > INPUT_WORDS { INPUT_WORDS } else { MAX_WORDS };
+        if self.terms.len() < limit {
+            return Some(());
+        }
+        let mut terms = HashMap::new();
+        for (position, term) in input.iter().flat_map(|s| parts(s)).map(str::to_lowercase).enumerate() {
+            terms.entry(term).or_insert((position, 0, 0));
+        }
+        if terms.len() <= limit {
+            return Some(());
+        }
+        for (file, path) in paths.iter().enumerate() {
+            if stopped() {
+                return None;
+            }
+            let Some(text) = tree.text(path, stopped) else { continue };
+            for (i, part) in parts(path).chain(parts(&text)).enumerate() {
+                if i % 256 == 0 && stopped() {
+                    return None;
+                }
+                let part = if part.bytes().any(|b| b.is_ascii_uppercase()) {
+                    std::borrow::Cow::Owned(part.to_ascii_lowercase())
+                } else {
+                    std::borrow::Cow::Borrowed(part)
+                };
+                if let Some((_, count, last)) = terms.get_mut(part.as_ref())
+                    && *last != file + 1
+                {
+                    *count += 1;
+                    *last = file + 1;
+                }
+            }
+        }
+        let mut ranked: Vec<_> = terms.into_iter().collect();
+        ranked.sort_unstable_by_key(|(_, (position, count, _))| (*count == 0, *count, *position));
+        self.dropped = ranked.len() - limit;
+        ranked.truncate(limit);
+        ranked.sort_unstable_by_key(|(_, (position, _, _))| *position);
+        self.terms = ranked.into_iter().map(|(term, _)| term).collect();
+        Some(())
     }
 
     pub(super) fn hits(&self, text: &str) -> Bits {
@@ -128,11 +175,13 @@ pub(super) struct Index<'a> {
     pub words: Words<'a>,
     pub places: Vec<Place>,
     pub fallback: Vec<WordFile>,
+    pub partial: bool,
+    pub path_matches: Vec<(usize, Bits)>,
 }
 
 impl<'a> Index<'a> {
     pub(super) fn read(tree: &Tree<'_>, paths: &[&str], input: &'a [String], stopped: &dyn Fn() -> bool) -> Option<Self> {
-        let mut index = Self { words: Words::new(input), places: Vec::new(), fallback: Vec::new() };
+        let mut index = Self { words: Words::new(input), places: Vec::new(), fallback: Vec::new(), partial: false, path_matches: Vec::new() };
         if index.words.terms.is_empty() {
             return Some(index);
         }
@@ -142,6 +191,10 @@ impl<'a> Index<'a> {
                 return Some(index);
             }
         }
+        if input.len() > INPUT_WORDS || index.words.terms.len() == MAX_WORDS {
+            index.words.select(input, tree, paths, stopped)?;
+        }
+        let mut possible = Vec::new();
         for (i, path) in paths.iter().enumerate() {
             if stopped() {
                 return None;
@@ -150,13 +203,33 @@ impl<'a> Index<'a> {
             let path_bits = index.words.within(path);
             let present = index.words.present(&text, path_bits);
             index.words.remember(present);
+            let rust = path.ends_with(".rs");
+            if rust && present != 0 {
+                possible.push((i, path_bits));
+            } else if path_bits != 0 {
+                index.path_matches.push((i, path_bits));
+            }
             if present != index.words.full() {
                 continue;
             }
-            if path.ends_with(".rs") {
+            if rust {
                 index.rust_file(i, path, path_bits, &text, stopped)?;
             } else if let Some(file) = word_file(i, &text, &index.words, stopped) {
                 index.fallback.push(file);
+            }
+        }
+        if index.places.is_empty() && index.fallback.is_empty() {
+            index.partial = true;
+            for (i, path_bits) in possible {
+                if stopped() {
+                    return None;
+                }
+                let Some(text) = tree.text(paths[i], stopped) else { continue };
+                let before = index.places.len();
+                index.rust_file(i, paths[i], path_bits, &text, stopped)?;
+                if path_bits != 0 && index.places.len() == before {
+                    index.path_matches.push((i, path_bits));
+                }
             }
         }
         Some(index)
@@ -200,7 +273,7 @@ impl<'a> Index<'a> {
             let names = self.words.within(name) | d.container.map_or(0, |p| self.words.within(p));
             let docs = d.docs.as_ref().map_or(0, |r| self.words.within(&text[r.clone()]));
             let matched = Match([path_bits, names, docs, body]);
-            if matched.covers() == self.words.full() {
+            if if self.partial { path_bits | names != 0 } else { matched.covers() == self.words.full() } {
                 self.places.push(place(file, path, d, matched));
             }
         }

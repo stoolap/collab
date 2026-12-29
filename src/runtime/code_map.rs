@@ -12,6 +12,8 @@ mod search;
 #[cfg(test)]
 mod tests;
 
+pub(crate) const NO_MATCH: &str = "No strong match. Add a name or a path.";
+
 pub(crate) enum Question<'a> {
     Name(&'a [String]),
     Path(&'a str),
@@ -51,6 +53,7 @@ impl<'a> Question<'a> {
 pub(crate) struct Answer {
     pub(crate) text: String,
     pub(crate) words_only: bool,
+    pub(crate) result: &'static str,
 }
 
 pub(crate) fn answer(root: &Path, data: &Path, question: &Question<'_>, time: Duration, stopped: &dyn Fn() -> bool) -> Option<Answer> {

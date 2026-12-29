@@ -3,8 +3,8 @@
 use std::cmp::Reverse;
 
 use super::files::Tree;
-use super::search::{Index, Words, parts, plain_name, word_file};
-use super::{Answer, Definition, Kind, links, rust};
+use super::search::{Index, Match, Words, parts, plain_name, test_path, word_file};
+use super::{Answer, Definition, Kind, NO_MATCH, links, rust};
 
 pub(super) const BUDGET: usize = 3_200;
 const SNIPPET_BYTES: usize = 720;
@@ -37,7 +37,7 @@ impl Rows {
         while self.text.ends_with('\n') {
             self.text.pop();
         }
-        Answer { text: self.text, words_only }
+        Answer { text: self.text, words_only, result: "ok" }
     }
 }
 
@@ -127,6 +127,9 @@ fn definition(out: &mut Rows, path: &str, d: &Definition<'_>, source: &str, matc
 
 impl Index<'_> {
     pub(super) fn reply(&self, tree: &Tree<'_>, paths: &[&str], stopped: &dyn Fn() -> bool) -> Option<Answer> {
+        if self.partial {
+            return self.partial_reply(paths, stopped);
+        }
         let mut ranked = Vec::new();
         for (i, p) in self.places.iter().enumerate() {
             if i % 256 == 0 && stopped() {
@@ -145,6 +148,7 @@ impl Index<'_> {
         let exact = !not_exact;
         let p = &self.places[id];
         let mut out = Rows::default();
+        self.dropped(&mut out);
         let same_name: Vec<_> = ranked.iter().map(|r| &self.places[r.6]).filter(|d| d.name == p.name && d.kind != Kind::Impl).collect();
         if same_name.len() > 1 {
             out.add("More than one definition. Add a path or use PATH:NAME.");
@@ -168,6 +172,55 @@ impl Index<'_> {
         Some(out.finish(&tail, false))
     }
 
+    fn dropped(&self, out: &mut Rows) {
+        if self.words.dropped != 0 {
+            out.add(&format!("Words left out: {}.", self.words.dropped));
+        }
+    }
+
+    fn partial_reply(&self, paths: &[&str], stopped: &dyn Fn() -> bool) -> Option<Answer> {
+        let mut out = Rows::default();
+        if self.places.is_empty() && self.path_matches.is_empty() {
+            if self.words.dropped == 0 {
+                return None;
+            }
+            out.add(NO_MATCH);
+            self.dropped(&mut out);
+            return Some(Answer { result: "no_match", ..out.finish("", false) });
+        }
+        let mut covered = 0;
+        let mut ranked = Vec::new();
+        let candidates = self.places.iter().enumerate().map(|(id, p)| (p.file, p.first, p.test, p.matched, Some(id)));
+        let files = self.path_matches.iter().map(|&(file, bits)| (file, 0, test_path(paths[file]), Match([bits, 0, 0, 0]), None));
+        for (i, (file, first, test, matched, id)) in candidates.chain(files).enumerate() {
+            if i % 256 == 0 && stopped() {
+                return None;
+            }
+            covered |= matched.0[0] | matched.0[1];
+            let bits = matched.covers();
+            let tiers = matched.0.map(|tier| self.words.weight(tier));
+            ranked.push((Reverse((bits.count_ones(), self.words.weight(bits))), Reverse(tiers), test, file, first, id));
+        }
+        ranked.sort_unstable();
+        out.add("Partial matches:");
+        self.dropped(&mut out);
+        let missing: Vec<_> = self.words.terms.iter().enumerate().filter(|(i, _)| covered & (1 << i) == 0).map(|(_, term)| term.as_str()).collect();
+        if !missing.is_empty() {
+            out.add(&format!("No match for: {}.", missing.join(", ")));
+        }
+        const CANDIDATES: usize = 10;
+        out.omitted = ranked.len().saturating_sub(CANDIDATES);
+        for (_, _, _, file, first, id) in ranked.into_iter().take(CANDIDATES) {
+            if let Some(id) = id {
+                let p = &self.places[id];
+                out.add(&format!("{}:{first}-{}  {}", paths[file], p.last, p.scope()));
+            } else {
+                out.add(&format!("Path match: {}", paths[file]));
+            }
+        }
+        Some(Answer { result: "partial", ..out.finish("", false) })
+    }
+
     fn word_reply(&self, paths: &[&str]) -> Option<Answer> {
         if self.fallback.is_empty() {
             return None;
@@ -175,6 +228,7 @@ impl Index<'_> {
         let mut hits: Vec<_> = self.fallback.iter().collect();
         hits.sort_by_key(|f| (Reverse(self.words.weight(self.words.within(paths[f.file]))), Reverse(f.lines.len() + f.more), f.file));
         let mut out = Rows::default();
+        self.dropped(&mut out);
         out.add("No outline for this language. Word matches:");
         for f in hits {
             out.add(paths[f.file]);
