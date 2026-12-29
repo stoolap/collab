@@ -10,7 +10,8 @@ fn git_rejects_an_invalid_name_before_any_write_and_the_form_allows_a_correction
         .chain([Action::Key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL)), Action::Paste("Corrected Name".into()), Action::Save]);
     let state = std::cell::Cell::new(0);
     let stop = AtomicBool::new(false);
-    let until = std::time::Instant::now() + Duration::from_secs(10);
+    // Git starts many times here: up to 9 s in all on a busy Windows machine.
+    let until = std::time::Instant::now() + Duration::from_secs(60);
     assert!(
         choose(
             &paths.root,
