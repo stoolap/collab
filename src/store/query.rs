@@ -3,8 +3,8 @@
 use stoolap::parser::ast::{Expression as E, FunctionCall, GroupByModifier, SelectStatement};
 use stoolap::parser::{Statement, parse_sql};
 
-/// The last is not in the tool's description yet: a change there starts
-/// each member's prompt cache again, so it goes with the next one.
+/// The last two are not in the tool's description yet: a change there starts
+/// each member's prompt cache again, so they go with the next one.
 const TABLES: &[&str] = &[
     "messages",
     "tasks",
@@ -18,6 +18,7 @@ const TABLES: &[&str] = &[
     "asks",
     "refusals",
     "receipts",
+    "openai_tool_calls",
 ];
 
 type Checked = Result<(), String>;
@@ -209,7 +210,7 @@ mod tests {
         let desc = list["tools"].as_array().unwrap().iter().find(|t| t["name"] == "query").unwrap()["description"].as_str().unwrap();
         let documented = desc.split_once("Open tables: ").unwrap().1.split_once("). ").unwrap().0;
         let names: Vec<_> = documented.split("; ").map(|entry| entry.split_once(" (").unwrap().0).collect();
-        assert_eq!([&names[..], &["receipts"]].concat(), TABLES);
+        assert_eq!([&names[..], &["receipts", "openai_tool_calls"]].concat(), TABLES);
         for table in TABLES {
             s.query(&format!("SELECT COUNT(*) FROM \"{table}\""), 100, &mut String::new()).unwrap();
         }

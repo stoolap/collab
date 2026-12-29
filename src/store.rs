@@ -38,7 +38,7 @@ pub(crate) mod open_questions;
 pub(crate) use mcp_offers::{ACP_CALL, acp_scope};
 pub use mcp_offers::{Offered, mcp_calls, move_calls};
 mod openai;
-pub(crate) use openai::{effort_item, effort_of};
+pub(crate) use openai::{ToolCall, ToolCalls, effort_item, effort_of};
 pub(crate) mod openai_migration;
 #[cfg(test)]
 mod openai_plans;
@@ -115,8 +115,8 @@ pub(crate) const SHELL: &str = "shell";
 pub(crate) const SHELL_ADVISOR: &str = "shell.advisor";
 /// The step of a `SHELL` message for every member.
 pub(crate) const SHELL_ALL: &str = "shell.all";
-const MOVED_OPENAI_TABLES: [&str; 7] =
-    ["openai_items", "openai_prompts", "openai_requests", "openai_web", "calls", "openai_session_summary", "openai_rejected_images"];
+const MOVED_OPENAI_TABLES: [&str; 8] =
+    ["openai_items", "openai_prompts", "openai_requests", "openai_web", "calls", "openai_session_summary", "openai_rejected_images", "openai_tool_calls"];
 const WEB_OFFER: &str = "INSERT INTO openai_web (sign_in, state, session) VALUES ($1, 'trying', $2)";
 const WEB_STATE: &str = "SELECT state, session FROM openai_web WHERE sign_in = $1";
 const WEB_TOOK: &str = "UPDATE openai_web SET state = 'ok' WHERE sign_in = $1 AND state = 'trying'";
@@ -407,6 +407,7 @@ pub struct Session {
     prompt_route: Statement,
     prompt_drop: Statement,
     request_add: Statement,
+    tool_call_add: Statement,
     request_route: Statement,
     request_move_summary: Statement,
     request_kept: Statement,
@@ -734,6 +735,9 @@ impl Session {
             request_add: db.prepare(
                 "INSERT INTO openai_requests (name, session, turn, seq, kind, model, effort, input, cached, output, reasoning, status, error, tries, ms, api, tier) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING id",
+            )?,
+            tool_call_add: db.prepare(
+                "INSERT INTO openai_tool_calls (at, member, session, task, class, bytes, failed, request) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
             )?,
             request_route: db.prepare(
                 "SELECT api FROM openai_prompts WHERE session = $1",
@@ -1342,6 +1346,7 @@ impl Session {
             "UPDATE tasks SET reviewer = $2 WHERE reviewer = $1",
             "UPDATE turns SET name = $2 WHERE name = $1",
             "UPDATE openai_requests SET name = $2 WHERE name = $1",
+            "UPDATE openai_tool_calls SET member = $2 WHERE member = $1",
             "UPDATE metrics SET author = $2 WHERE author = $1",
             "UPDATE votes SET voter = $2 WHERE voter = $1",
             "UPDATE polls SET author = $2 WHERE author = $1",

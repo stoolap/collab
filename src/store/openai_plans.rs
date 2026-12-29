@@ -94,6 +94,7 @@ fn openai_store_plans_keep_their_indexes_on_disk() {
     indexed!(requests_in, ("s1", 0_i64), "Index __pk_openai_requests_id (id range)");
     indexed!(turn_requests, ("s1", 0_i64), "Index __pk_openai_requests_id (id range)");
     indexed!(last_in, ("s1",), "Index openai_requests_session");
+    check(&db, "last_turn_request", openai::LAST_TURN_REQUEST, ("s1",), "Index openai_requests_session", false);
 
     check(&db, "web_offer insert", WEB_OFFER, ("key", "s1"), "Values: 1 row(s)", false);
     check(&db, "web_offer lookup", WEB_STATE, ("key",), "Index openai_web_sign_in", false);
@@ -108,6 +109,8 @@ fn openai_store_plans_keep_their_indexes_on_disk() {
         ("SeqScan openai_web", true), // Only when an old conversation moves; web is keyed by sign-in.
         ("CompositeIndex calls_key (session =)", false),
         ("Index openai_session_summary_session", false),
+        ("Index openai_rejected_images_session", false),
+        ("SeqScan openai_tool_calls", true), // Only when an old conversation moves.
     ]) {
         check(&db, table, &move_openai_rows(table), ("s2", "s1"), expected, scan);
     }

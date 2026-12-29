@@ -64,6 +64,8 @@ const WATERMARK_AT: &str = "SELECT through_at FROM openai_retention_state WHERE 
 const WATERMARK_SET: &str = "INSERT INTO openai_retention_state (id, through, through_at) VALUES (1, $1, $2) \
     ON CONFLICT (id) DO UPDATE SET through = excluded.through, through_at = excluded.through_at";
 const DROP_FOLDED: &str = "DELETE FROM openai_requests WHERE id > $1 AND id <= $2";
+// The tool calls those requests made. One with no request goes by its time.
+const DROP_CALLS: &str = "DELETE FROM openai_tool_calls WHERE request <= $1 OR (request IS NULL AND at <= $2)";
 // The next rows a fold may take, in id order: it stops at the first past
 // the cut, so a clock that stepped back folds no row a later span reads.
 const CUT_BATCH: &str = "SELECT id, at FROM openai_requests WHERE id > $1 ORDER BY id LIMIT $2";
@@ -228,6 +230,7 @@ fn fold_batch(db: &Database, after: i64, through: i64, at: At, count: i64, befor
     if tx.execute(DROP_FOLDED, (after, through))? != count {
         return Err(stoolap::Error::internal("retention batch changed since it was selected"));
     }
+    tx.execute(DROP_CALLS, (through, at))?;
     before_commit(&mut tx)?;
     tx.commit()
 }
@@ -259,7 +262,7 @@ fn run_with_space(
         writeln!(out, "Candidate ID range: {after} < id <= {}.", p.through)?;
         writeln!(
             out,
-            "Cleanup removes the entire individual request rows in this range, including turn, sequence, model, timestamp, per-request tokens, status, error, tries and duration. Summaries do not preserve a request time series."
+            "Cleanup removes the entire individual request rows in this range, including turn, sequence, model, timestamp, per-request tokens, status, error, tries and duration, and the records of the tool calls they made. Summaries do not preserve a request time series."
         )?;
     }
     if let Some((task, from)) = pin {
@@ -645,7 +648,18 @@ fn an_interrupted_fold_does_not_advance_totals_or_watermark() {
     assert!(folded_names(&db).unwrap().is_empty());
     assert_eq!(store.api_spend().unwrap()["ann"].api, expected["ann"].api);
     let at = time(&db, "SELECT at FROM openai_requests WHERE id = 1").unwrap();
+    // the fold takes the calls of its requests, and those of no request by
+    // their time
+    for (bytes, request, at) in [(1_i64, Some(1_i64), at), (2, Some(2), at), (3, None, at), (4, None, at + chrono::Duration::seconds(1))] {
+        db.execute(
+            "INSERT INTO openai_tool_calls (at, member, session, class, bytes, failed, request) VALUES ($1, 'ann', 's1', 'read', $2, false, $3)",
+            (at, bytes, request),
+        )
+        .unwrap();
+    }
     fold_batch(&db, 0, 1, at, 1, |_| Ok(())).unwrap();
+    let left = db.query("SELECT bytes FROM openai_tool_calls ORDER BY id", ()).unwrap().map(|r| r?.get(0)).collect::<Result<Vec<i64>>>().unwrap();
+    assert_eq!(left, [2, 4]);
     db.close().unwrap();
 
     let db = Database::open(&dsn).unwrap();

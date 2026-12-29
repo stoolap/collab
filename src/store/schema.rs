@@ -104,6 +104,12 @@ pub(super) const SCHEMA: &[&str] = &[
      tries INTEGER NOT NULL, ms INTEGER NOT NULL)",
     "CREATE INDEX IF NOT EXISTS openai_requests_name ON openai_requests (name)",
     "CREATE INDEX IF NOT EXISTS openai_requests_session ON openai_requests (session)",
+    // each tool call of an OpenAI member, never its content: the task the
+    // member had, the call's class (rules::class), the bytes of text it gave
+    // the model and the openai_requests row it came from. No index: only an
+    // insert writes it while the group runs
+    "CREATE TABLE IF NOT EXISTS openai_tool_calls (id INTEGER PRIMARY KEY AUTO_INCREMENT, at TIMESTAMP NOT NULL, member TEXT NOT NULL, \
+     session TEXT NOT NULL, task INTEGER, class TEXT NOT NULL, bytes INTEGER NOT NULL, failed BOOLEAN NOT NULL, request INTEGER)",
     // each approval card the person saw: the member, the tool, the card's
     // masked line or canonical browser origin, the source (rule, mcp, move, files, commands, browser,
     // provider), the reason given and the answer (NULL: none came). No

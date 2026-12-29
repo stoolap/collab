@@ -35,6 +35,7 @@
 
 use std::path::{Path, PathBuf};
 
+pub(crate) mod class;
 mod loop_guard;
 mod paths;
 pub(crate) mod permit;

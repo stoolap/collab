@@ -14,6 +14,7 @@ use crate::harness::native::Call;
 mod explain;
 mod images;
 mod mcp;
+mod tool_calls;
 
 /// A Responses server that answers each request with the next of
 /// `answers`, an SSE body, or holds the stream open 10 s for `None`; the

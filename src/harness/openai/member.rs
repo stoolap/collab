@@ -793,16 +793,29 @@ struct Seen<'a> {
 /// kept before its calls run (turn.rs), so collab may have ended while one
 /// ran. A call done has its kept result; else it may have run, unknown.
 /// The API refuses a list with a call and no output.
+/// The turn that ended early kept no record of these calls: they get theirs
+/// with their outputs, by the session's last request, which made them.
 pub(super) fn answer_open(store: &Session, session: &str, items: &mut Vec<Box<RawValue>>) -> io::Result<()> {
     let from = items.len();
-    give_outputs(store, session, items, true)?;
-    store.items_add(session, &items[from..]).map_err(io::Error::other)
+    let mut calls = give_outputs(store, session, items, true)?;
+    if calls.is_empty() {
+        return Ok(());
+    }
+    let made = store.last_turn_request(session).map_err(io::Error::other)?;
+    if let Some((_, member)) = &made {
+        let task = store.last_claimed(member).map_err(io::Error::other)?;
+        calls.iter_mut().for_each(|call| call.task = task);
+    }
+    let made = made.as_ref().map(|(request, member)| store::ToolCalls { member, request: Some(*request), calls: &calls });
+    store.items_add_called(session, &items[from..], &[], made.as_ref()).map_err(io::Error::other)
 }
 
-/// Gives each call in `items` with no output one, as `answer_open` says;
-/// with `keep`, an MCP call started and not done is kept as unknown too.
+/// Gives each call in `items` with no output one, as `answer_open` says,
+/// and what to record of each, but its task.
+/// With `keep`, an MCP call started and not done is kept as unknown too.
 /// Without, nothing is written: a side question's copy.
-fn give_outputs(store: &Session, session: &str, items: &mut Vec<Box<RawValue>>, keep: bool) -> io::Result<()> {
+fn give_outputs(store: &Session, session: &str, items: &mut Vec<Box<RawValue>>, keep: bool) -> io::Result<Vec<store::ToolCall>> {
+    let mut calls = Vec::new();
     let mut open: Vec<(String, String, usize)> = Vec::new();
     for (i, raw) in items.iter().enumerate() {
         let Ok(seen) = serde_json::from_str::<Seen>(raw.get()) else { continue };
@@ -814,8 +827,12 @@ fn give_outputs(store: &Session, session: &str, items: &mut Vec<Box<RawValue>>, 
         }
     }
     for (id, name, i) in open {
+        let mut failed = true;
         let text = match store.call_of(session, &id).map_err(io::Error::other)? {
-            Some(store::Call::Done { text, .. }) => text,
+            Some(store::Call::Done { text, is_error }) => {
+                failed = is_error;
+                text
+            }
             Some(store::Call::Started(_)) if keep && name.starts_with(crate::mcp_tools::OPENAI) => {
                 let text = super::turn::unknown(&name);
                 store.mcp_unknown(session, &id, &name, &text, true).map_err(io::Error::other)?;
@@ -824,27 +841,39 @@ fn give_outputs(store: &Session, session: &str, items: &mut Vec<Box<RawValue>>, 
             None if super::turn::unkept(&name, read_before(&name, &items[i])) => format!("{name} not run: collab stopped first. Call it again."),
             _ => super::turn::unknown(&name),
         };
-        let output = if name == "browser" {
+        let (text, image) = if name == "browser" {
             use crate::harness::native::run::{Images, browser_result};
             let (result, image) = browser_result(crate::browser::Output::from_record(text, false));
-            match image {
-                Some(Images::One(url)) => super::turn::one_image(url, Some(&result.text)),
-                _ => result.text.into(),
-            }
+            let image = match image {
+                Some(Images::One(url)) => Some(super::turn::one_image(url, Some(&result.text))),
+                _ => None,
+            };
+            (result.text, image)
         } else {
-            text.into()
+            (text, None)
         };
+        calls.push(store::ToolCall::ended(None, crate::rules::class::class(&name, &arguments(&items[i])), text.len(), failed));
+        let output = image.unwrap_or_else(|| text.into());
         items.push(item(&serde_json::json!({"type": "function_call_output", "call_id": id, "output": output})));
     }
-    Ok(())
+    Ok(calls)
+}
+
+/// The arguments of the call `raw`, their JSON text.
+fn arguments(raw: &RawValue) -> String {
+    #[derive(serde::Deserialize)]
+    struct Call {
+        #[serde(default)]
+        arguments: String,
+    }
+    serde_json::from_str::<Call>(raw.get()).map_or_else(|_| String::new(), |call| call.arguments)
 }
 
 fn read_before(name: &str, raw: &RawValue) -> Option<i64> {
     if name != "read" {
         return None;
     }
-    let call: Value = serde_json::from_str(raw.get()).ok()?;
-    let args: Value = serde_json::from_str(call["arguments"].as_str()?).ok()?;
+    let args: Value = serde_json::from_str(&arguments(raw)).ok()?;
     args["before"].as_i64()
 }
 

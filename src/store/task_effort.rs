@@ -78,6 +78,13 @@ pub(crate) fn effort_refused(effort: TaskEffort) -> String {
     format!("Only an advisor or the user can set a task's effort. Remove the line `effort: {}`.", effort_name(effort))
 }
 
+/// The claimed task that came to a member last, by a claim, a due time or a
+/// return. The owner is the task's row, not a name in the notice: a failed
+/// check's return names no `whom`.
+const LAST_CLAIMED: &str = "SELECT t.id, t.accept, t.quick FROM tasks t LEFT JOIN messages m ON m.task = t.id \
+    AND (m.kind IN ('claim', 'assign') OR m.step IN ('review.back', 'check.back', 'task.due')) \
+    WHERE t.owner = $1 AND t.status = 'claimed' ORDER BY COALESCE(m.id, 0) DESC, t.id DESC LIMIT 1";
+
 /// Always a notice's second line, so no title or criterion is taken for it.
 pub(crate) fn effort_change(before: TaskEffort, after: TaskEffort) -> String {
     format!("Effort: {} → {}", effort_name(before), effort_name(after))
@@ -108,19 +115,19 @@ impl Session {
     /// claimed tasks, the one that came to it last, by a claim, a due time or
     /// a return. `None`: it holds none, or that task has no effort.
     pub(crate) fn member_effort(&self, name: &str) -> stoolap::Result<Option<(i64, &'static str)>> {
-        // the owner is the task's row, not a name in the notice: a failed
-        // check's return names no `whom`
-        let mut rows = self.db.query(
-            "SELECT t.id, t.accept, t.quick FROM tasks t LEFT JOIN messages m ON m.task = t.id \
-             AND (m.kind IN ('claim', 'assign') OR m.step IN ('review.back', 'check.back', 'task.due')) \
-             WHERE t.owner = $1 AND t.status = 'claimed' ORDER BY COALESCE(m.id, 0) DESC, t.id DESC LIMIT 1",
-            (name,),
-        )?;
+        let mut rows = self.db.query(LAST_CLAIMED, (name,))?;
         if !rows.advance() {
             return rows.error().map_or(Ok(None), Err);
         }
         let row = rows.current_row();
         Ok(effective_effort(text(row, 1), quick(row, 2)).map(|effort| (int(row, 0), effort)))
+    }
+
+    /// Of the claimed tasks of member `name`, the one that came to it last.
+    pub(crate) fn last_claimed(&self, name: &str) -> stoolap::Result<Option<i64>> {
+        let mut rows = self.db.query(LAST_CLAIMED, (name,))?;
+        let task = rows.advance().then(|| int(rows.current_row(), 0));
+        rows.error().map_or(Ok(task), Err)
     }
 
     /// The effort of each task on the board that has one.

@@ -26,6 +26,9 @@ launch settings from the session environment files it manages. If a
 shell launch still fails with `E2BIG`, Collab shows a notice.
 `collab retention` shows old OpenAI data that it can remove from a
 stopped group; only `--apply` removes it ([OpenAI usage data](openai-usage.md)).
+The `openai_tool_calls` table keeps the class and size of each tool call
+of an OpenAI member, without its content. A script that writes files from
+inside counts there as `other`, not as `edit` ([Tool calls](openai-usage.md#tool-calls)).
 
 Each member gets a scratch directory for each task it claims, for files
 it can make again (builds, logs):

@@ -27,6 +27,36 @@ pub(super) const EFFORT_ADD: &str = "UPDATE openai_items SET effort = $2 WHERE i
 pub(super) const EFFORT_PIN: &str = "SELECT effort_pin FROM openai_prompts WHERE session = $1";
 pub(super) const EFFORT_PIN_SET: &str = "UPDATE openai_prompts SET effort_pin = $2 WHERE session = $1";
 
+pub(super) const LAST_TURN_REQUEST: &str = "SELECT id, name FROM openai_requests WHERE session = $1 AND kind = 'turn' ORDER BY id DESC LIMIT 1";
+
+/// What is kept of a tool call of an OpenAI member: a row of
+/// openai_tool_calls, with nothing the call said or gave.
+pub(crate) struct ToolCall {
+    /// When it ended.
+    at: At,
+    /// The task its member had as it began.
+    pub task: Option<i64>,
+    class: crate::rules::class::Class,
+    /// The text it gave the model, an image left out.
+    bytes: usize,
+    failed: bool,
+}
+
+impl ToolCall {
+    /// A call that ends now.
+    pub fn ended(task: Option<i64>, class: crate::rules::class::Class, bytes: usize, failed: bool) -> Self {
+        Self { at: chrono::Utc::now(), task, class, bytes, failed }
+    }
+}
+
+/// The calls of `member` that one `request` made, none when its row could
+/// not be kept.
+pub(crate) struct ToolCalls<'a> {
+    pub member: &'a str,
+    pub request: Option<i64>,
+    pub calls: &'a [ToolCall],
+}
+
 /// The effort update to `level`, one of the known levels: a plain word.
 pub(crate) fn effort_item(level: &str) -> Box<RawValue> {
     // a word between the two is JSON
@@ -207,6 +237,19 @@ impl Session {
     /// jobs `told` as taken by it, all or none: a job's end goes in once.
     /// A job not kept in `session` is an error: nothing is added.
     pub fn items_add_told(&self, session: &str, items: &[Box<RawValue>], told: &[&str]) -> Result<()> {
+        self.items_add_called(session, items, told, None)
+    }
+
+    /// The last request of `session`'s own turns, and its member.
+    pub(crate) fn last_turn_request(&self, session: &str) -> Result<Option<(i64, String)>> {
+        let mut rows = self.db.query(LAST_TURN_REQUEST, (session,))?;
+        let last = rows.advance().then(|| (int(rows.current_row(), 0), text(rows.current_row(), 1).to_owned()));
+        rows.error().map_or(Ok(last), Err)
+    }
+
+    /// `items_add_told`, and the record of the `calls` whose outputs are
+    /// among `items`: an output goes in once, and so does its call's row.
+    pub(crate) fn items_add_called(&self, session: &str, items: &[Box<RawValue>], told: &[&str], calls: Option<&ToolCalls>) -> Result<()> {
         if items.is_empty() {
             return Ok(());
         }
@@ -217,7 +260,8 @@ impl Session {
                 Some(level) => self.effort_add(session, level),
                 None => self.item_add.execute((session, i.get())).map(drop),
             })
-            .and_then(|()| told.iter().try_for_each(|&call| super::job_told(self.job_told.execute((session, call))?, session, call)));
+            .and_then(|()| told.iter().try_for_each(|&call| super::job_told(self.job_told.execute((session, call))?, session, call)))
+            .and_then(|()| calls.map_or(Ok(()), |c| c.calls.iter().try_for_each(|call| self.tool_call_add(session, c, call))));
         match added {
             Ok(()) => self.db.execute("COMMIT", ()).map(drop),
             Err(e) => {
@@ -225,6 +269,21 @@ impl Session {
                 Err(e)
             }
         }
+    }
+
+    fn tool_call_add(&self, session: &str, made: &ToolCalls, call: &ToolCall) -> Result<()> {
+        let id = |id: Option<i64>| id.map_or_else(Value::null_unknown, Value::Integer);
+        let row = [
+            call.at.into(),
+            Value::text(made.member),
+            Value::text(session),
+            id(call.task),
+            Value::text(call.class.as_str()),
+            Value::Integer(i64::try_from(call.bytes).unwrap_or(i64::MAX)),
+            Value::Boolean(call.failed),
+            id(made.request),
+        ];
+        self.tool_call_add.execute(row).map(drop)
     }
 
     /// `session`'s conversation, in its order, added to `out`; an item

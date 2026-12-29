@@ -35,6 +35,7 @@ use super::{Output, Tools};
 use crate::harness::Speed;
 use crate::http::{self, Error};
 use crate::openai_accounting::Tier;
+use crate::rules::class::{Class, class};
 use crate::runtime::member::{AgentEvent, ApiAttempt, Limit, PartialCall, Preview, RequestState, TurnRetry};
 use crate::store::{self, Session};
 
@@ -673,7 +674,7 @@ impl Member<'_> {
             // the answer shows as kept once the store keeps it, not before
             let mut answered = false;
             let mut effort = None;
-            let (mut got, _, limits) = self.request("turn", &Settings { effort: sent.now, ..*set }, &body, |e| match e {
+            let (mut got, request, limits) = self.request("turn", &Settings { effort: sent.now, ..*set }, &body, |e| match e {
                 Event::Effort(level) => effort = Some(level),
                 Event::ApiAttempt(ApiAttempt::Commit) => answered = true,
                 Event::ApiAttempt(attempt) => {
@@ -909,8 +910,17 @@ impl Member<'_> {
             // the next request is refused for a call with none. Run calls
             // one at a time, including calls that wait for approval.
             let mut failed_call = None;
+            // what is recorded of each, and the task the member has, read
+            // again after a call that can change it
+            let mut made = Vec::with_capacity(pending.len());
+            let mut task = None;
             for p in pending.drain(..) {
                 let browser = p.name == "browser";
+                let class = class(&p.name, &p.args);
+                let on = *task.get_or_insert_with(|| self.store.last_claimed(self.name).ok().flatten());
+                if class == Class::Collab {
+                    task = None;
+                }
                 let (out, image) = if failed.is_some() || self.stop.load(Ordering::Relaxed) {
                     (error(format!("{} not run: the turn stopped before the call.", p.name)), None)
                 } else if self.live.steered() {
@@ -927,6 +937,7 @@ impl Member<'_> {
                     }
                     result
                 };
+                made.push(store::ToolCall::ended(on, class, out.text.len(), out.is_error));
                 // an image goes as codex's view_image gives it: the output's content
                 let output = match image {
                     Some(Images::One(url)) => one_image(url, browser.then_some(out.text.as_str())),
@@ -942,6 +953,7 @@ impl Member<'_> {
                 };
                 items.push(item(&serde_json::json!({"type": "function_call_output", "call_id": p.id, "output": output})));
             }
+            let made = store::ToolCalls { member: self.name, request, calls: &made };
             // the plan, as Codex's plan mode gives it: an Ask nothing waits
             // for, so the turn ends while the plan waits for its approval
             if failed.is_none()
@@ -961,7 +973,7 @@ impl Member<'_> {
             // a move a Steer message asked for failed: the turn ends, and
             // the message goes as any other
             if let Some(error) = failed.or_else(|| (!called || self.stop.load(Ordering::Relaxed) || self.live.steer_broke()).then(String::new)) {
-                return self.end(error, &items[kept..], emit);
+                return self.end_called(error, &items[kept..], Some(&made), emit);
             }
             // the ends of background jobs since, before the next request,
             // and then the person's Steer messages
@@ -976,7 +988,7 @@ impl Member<'_> {
                 items.push(item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]})));
             }
             // the calls ran: their kept results answer them on a read again
-            let added = self.store.items_add_told(&self.session, &items[kept..], &crate::harness::native::jobs::ids(&ended));
+            let added = self.store.items_add_called(&self.session, &items[kept..], &crate::harness::native::jobs::ids(&ended), Some(&made));
             crate::harness::native::jobs::settle(self.live, ended);
             match &added {
                 Ok(()) => steered.iter().for_each(|(post, _)| emit(AgentEvent::SteerTaken(*post))),
@@ -1006,8 +1018,13 @@ impl Member<'_> {
     /// Ends the turn with `error` (none: it went well or was stopped), the
     /// items it has not kept yet written first; false if they are not.
     /// The request loop owns automatic retries for OpenAI.
-    fn end(&self, mut error: String, new: &[Box<RawValue>], emit: &mut dyn FnMut(AgentEvent)) -> bool {
-        let kept = self.store.items_add(&self.session, new);
+    fn end(&self, error: String, new: &[Box<RawValue>], emit: &mut dyn FnMut(AgentEvent)) -> bool {
+        self.end_called(error, new, None, emit)
+    }
+
+    /// `end`, with the record of the calls whose outputs are in `new`.
+    fn end_called(&self, mut error: String, new: &[Box<RawValue>], calls: Option<&store::ToolCalls>, emit: &mut dyn FnMut(AgentEvent)) -> bool {
+        let kept = self.store.items_add_called(&self.session, new, &[], calls);
         if let Err(e) = &kept {
             if !error.is_empty() {
                 error.push('\n');

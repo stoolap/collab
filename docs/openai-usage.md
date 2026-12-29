@@ -40,6 +40,31 @@ A compaction row with HTTP `200` and `error = 'unkept'` received a
 response whose summary did not replace the conversation. It is not a
 server error or a retry. Its tokens still count.
 
+## Tool calls
+
+The `openai_tool_calls` table has one row for each tool call of an
+OpenAI member. A row has the time, the member, its session, the task it
+had claimed last, the call's class, the bytes of text the call gave the
+model, whether the call failed, and the `id` of its `openai_requests`
+row (`request`). It holds no command, path, search pattern or result.
+
+The classes are `read`, `search`, `map` (`collab code`), `edit`,
+`build_test`, `collab` (Collab's own tools) and `other`. Collab derives
+the class of a shell command from its text and does not keep the text.
+A command with more than one part takes one class, the first that fits of
+`edit`, `build_test`, `map`, `search`, `read`, `collab` and `other`.
+
+- `edit` counts files in the worktree, not files in a temporary
+  directory. A script file that writes from inside is not seen: its call
+  is `other`.
+- `failed` is also true for a command with an exit code other than 0,
+  such as a search with no match, and for a call that did not run.
+- `bytes` leaves images out.
+
+`collab retention --apply` removes these rows with the requests that made
+them. The description of `query` does not name this table yet, but
+`query` can read it.
+
 ## Table migration backup
 
 When Collab starts with an older database, it saves a dated
