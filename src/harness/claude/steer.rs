@@ -15,8 +15,8 @@
 //! Links a Steer message to Claude Code's queue and turn receipts.
 
 use std::collections::BTreeSet;
-use std::io;
 
+use crate::platform::uuid;
 use serde_json::{Value, json};
 
 const MOVE: &str = "collab-steer:";
@@ -24,16 +24,6 @@ pub(super) const STOP: &str = "collab-steer-stop:";
 /// The post of collab's own line to a running turn: no one's, so no queue
 /// has it, and no command moves to the background for it.
 const NOTE: i64 = i64::MIN;
-
-pub(super) fn uuid() -> io::Result<String> {
-    use ring::rand::SecureRandom as _;
-    let mut bytes = [0; 16];
-    ring::rand::SystemRandom::new().fill(&mut bytes).map_err(|_| io::Error::other("no system randomness"))?;
-    bytes[6] = bytes[6] & 0x0f | 0x40;
-    bytes[8] = bytes[8] & 0x3f | 0x80;
-    let [a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p] = bytes;
-    Ok(format!("{a:02x}{b:02x}{c:02x}{d:02x}-{e:02x}{f:02x}-{g:02x}{h:02x}-{i:02x}{j:02x}-{k:02x}{l:02x}{m:02x}{n:02x}{o:02x}{p:02x}"))
-}
 
 #[derive(Default)]
 pub(super) struct State {

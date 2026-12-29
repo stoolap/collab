@@ -59,6 +59,7 @@ test desktop/src/lifecycle/docker_cases.rs:CASE
 test desktop/src/lifecycle/ssh_cases.rs:CASE
 test desktop/src/lifecycle/ssh_cases.rs:MARKERS
 test desktop/src/macos_help.rs:OPENED
+test src/harness/claude.rs:FAKE_EXECUTABLE
 test src/harness/claude.rs:FAIL_IO_SPAWN
 test src/http.rs:LIVE
 test src/http.rs:POOL

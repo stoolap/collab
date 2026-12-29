@@ -138,6 +138,7 @@ impl App {
 
     /// Starts member `i` on a new conversation, or once its turn ends.
     pub(super) fn clear_member(&mut self, i: usize) {
+        self.stop_task_context(i);
         let name = self.agents[i].name.clone();
         self.hub.stop_question_calls(std::slice::from_ref(&name));
         self.agents[i].queue.retain(|(id, text)| !wake::is_question_reply(*id, text));
@@ -192,6 +193,9 @@ impl App {
         if self.agents[i].clear_due && self.agents[i].status == Status::Idle {
             return self.clear_member(i);
         }
+        if self.task_context_boundary(i) {
+            return;
+        }
         let a = &mut self.agents[i];
         let name = a.name.clone();
         let by_command = a.harness.features().diff_by_command;
@@ -226,7 +230,10 @@ impl App {
                 }));
             }
             Ok(()) => {}
-            Err(e) => self.error(format!("could not reach @{name}: {e}")),
+            Err(e) => {
+                self.task_context_send_failed(i);
+                self.error(format!("could not reach @{name}: {e}"));
+            }
         }
     }
 

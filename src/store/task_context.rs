@@ -20,6 +20,10 @@ const LIMIT: usize = 19_000;
 const INSERT_START: &str = "INSERT INTO task_context_starts (task, member, mode, session, message, record, head, offer) \
                             VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (member, task) DO NOTHING";
 const HAVE_WORK: &str = "SELECT id FROM tasks WHERE owner = $1 AND status = 'claimed' LIMIT 1";
+const CAN_START: &str = "SELECT c.task FROM task_context_starts c JOIN tasks t ON t.id = c.task \
+    WHERE c.member = $1 AND c.message = $2 AND c.mode = 'pending' \
+    AND ((t.status = 'claimed' AND t.owner = $1) OR (t.status = 'open' AND c.offer = TRUE AND t.id NOT IN (SELECT task FROM task_waits))) \
+    AND NOT EXISTS (SELECT 1 FROM tasks other WHERE other.id <> t.id AND other.owner = $1 AND other.status = 'claimed')";
 
 /// Identities for a fresh conversation and its first message.
 pub struct StartIds<'a> {
@@ -51,14 +55,20 @@ pub enum StartOutcome {
 impl Session {
     /// Claims the task and stages a fresh start in one transaction. Without
     /// a clean baseline, or with earlier work under way, it starts as old.
-    pub fn claim_with_task_context(&self, task: i64, member: &str, title: &mut String, fresh: Option<(StartIds<'_>, &str)>) -> Result<(Option<Refusal>, bool)> {
+    pub fn claim_with_task_context(
+        &self,
+        task: i64,
+        member: &str,
+        title: &mut String,
+        fresh: Option<(StartIds<'_>, Option<&str>)>,
+    ) -> Result<(Option<Refusal>, bool)> {
         let mut tx = self.db.begin()?;
         let fresh = if tx.query_opt::<i64, _>(HAVE_WORK, (member,))?.is_none() { fresh } else { None };
         let changed = self.claim.execute_in(&mut tx, (member, task))? == 1;
         let staged = if !changed {
             false
         } else if let Some((ids, head)) = fresh {
-            stage(&mut tx, task, member, ids, Some(head), false)?
+            stage(&mut tx, task, member, ids, head, false)?
         } else {
             tx.execute(INSERT_START, (task, member, "old", None::<&str>, None::<&str>, None::<&str>, None::<&str>, false))?;
             false
@@ -109,12 +119,25 @@ impl Session {
         }))
     }
 
-    /// Before the first write reaches Claude Code. An interrupted write
-    /// needs transcript evidence before it can be replayed.
+    /// Check again before clearing the old conversation. A claim or wait
+    /// may have changed while the member finished its turn.
+    pub fn can_start_task_context(&self, member: &str, message: &str) -> Result<bool> {
+        Ok(self.db.query_opt::<i64, _>(CAN_START, (member, message))?.is_some())
+    }
+
+    pub fn other_claim_for_task_context(&self, member: &str, task: i64) -> Result<Option<i64>> {
+        self.db.query_opt("SELECT id FROM tasks WHERE owner = $1 AND status = 'claimed' AND id <> $2 ORDER BY id LIMIT 1", (member, task))
+    }
+
+    /// Mark the write before the first input reaches Claude Code. Once
+    /// attempted, check the transcript instead of writing again.
     pub fn writing_task_context(&self, member: &str, message: &str) -> Result<bool> {
-        self.db
-            .execute("UPDATE task_context_starts SET mode = 'writing' WHERE member = $1 AND message = $2 AND mode = 'pending'", (member, message))
-            .map(|n| n == 1)
+        let mut tx = self.db.begin()?;
+        let task = tx.query_opt::<i64, _>(CAN_START, (member, message))?;
+        let Some(task) = task else { return Ok(false) };
+        tx.execute("UPDATE task_context_starts SET mode = 'writing' WHERE member = $1 AND task = $2", (member, task))?;
+        tx.commit()?;
+        Ok(true)
     }
 
     /// Settles this message once, without retaining a duplicate of its text.
@@ -145,7 +168,7 @@ impl Session {
         let mut receipt = String::new();
         for row in self.receipt(task)? {
             let row = row.line();
-            let _ = writeln!(receipt, "- {} {}", row.head, row.what);
+            let _ = writeln!(receipt, "- {}: {}", row.head, row.what);
             if receipt.len() >= LIMIT {
                 break;
             }
@@ -220,7 +243,7 @@ mod tests {
             init_schema(&db).unwrap();
             let s = Session::new(db).unwrap();
             s.add_task(1, "Title", "bob", None, Some("Write a test.")).unwrap();
-            let (_, staged) = s.claim_with_task_context(1, "ann", &mut String::new(), Some((ids(), "head"))).unwrap();
+            let (_, staged) = s.claim_with_task_context(1, "ann", &mut String::new(), Some((ids(), Some("head")))).unwrap();
             assert!(staged);
             let start = s.pending_task_context("ann").unwrap().unwrap();
             assert!(start.record.starts_with("[collab] Task 1: Title\n\nCriteria:\nWrite a test."));
@@ -254,7 +277,7 @@ mod tests {
         assert!(start.offer && start.record.ends_with("Claim task 1 before starting work."));
         let next_ids = || StartIds { session: "another-session", message: "another-message" };
         for task in [1, 2] {
-            let (refused, staged) = s.claim_with_task_context(task, "ann", &mut String::new(), Some((next_ids(), "head"))).unwrap();
+            let (refused, staged) = s.claim_with_task_context(task, "ann", &mut String::new(), Some((next_ids(), Some("head")))).unwrap();
             assert!(refused.is_none());
             assert!(!staged);
         }
@@ -270,8 +293,42 @@ mod tests {
         let s = Session::new(store()).unwrap();
         s.add_task(1, "Title", "bob", None, None).unwrap();
         s.db.execute("DROP TABLE task_context_starts", ()).unwrap();
-        assert!(s.claim_with_task_context(1, "ann", &mut String::new(), Some((ids(), "head"))).is_err());
+        assert!(s.claim_with_task_context(1, "ann", &mut String::new(), Some((ids(), Some("head")))).is_err());
         assert_eq!(s.task(1).unwrap().unwrap().0, "open");
+    }
+
+    #[test]
+    fn a_task_context_offer_that_became_blocked_cannot_write() {
+        for blocked in ["wait", "other owner", "other task"] {
+            let s = Session::new(store()).unwrap();
+            for task in [1, 2] {
+                s.add_task(task, "Title", "bob", None, None).unwrap();
+            }
+            assert!(s.offer_task_context(1, "ann", ids()).unwrap());
+            match blocked {
+                "wait" => s.set_task_wait(1, crate::store::TaskWait::Task(2)).unwrap(),
+                "other owner" => assert!(s.claim(1, "zed", &mut String::new()).unwrap().is_none()),
+                _ => assert!(s.claim(2, "ann", &mut String::new()).unwrap().is_none()),
+            }
+            assert!(!s.can_start_task_context("ann", ids().message).unwrap(), "{blocked}");
+            assert!(!s.writing_task_context("ann", ids().message).unwrap(), "{blocked}");
+        }
+    }
+
+    #[test]
+    fn a_returned_task_context_has_the_delivery_and_findings_without_a_reset() {
+        use crate::store::receipts::{Receipt, ReceiptRows};
+
+        let s = Session::new(store()).unwrap();
+        s.add_task(1, "Title", "bob", None, Some("Run the related test.")).unwrap();
+        s.post(2, SYSTEM, "done", "Fixed the reader.", &About::of("ann", Some(1), Some("done.review"))).unwrap();
+        s.scene_receipt(1, &ReceiptRows { sha: None, tree: None, rows: &[Receipt::no_check("no check file")] }).unwrap();
+        let record = s.returned_task_context(1, "Preserve the old reader.").unwrap().unwrap();
+        for text in ["Criteria:\nRun the related test.", "Findings:\nPreserve the old reader.", "Last done:\nFixed the reader.", "Receipt:", "no project check"]
+        {
+            assert!(record.contains(text), "{record}");
+        }
+        assert!(s.pending_task_context("ann").unwrap().is_none());
     }
 
     #[test]

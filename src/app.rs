@@ -85,6 +85,7 @@ mod skill_commands;
 pub(crate) mod spend;
 pub(crate) mod startup;
 mod stopped_jobs;
+mod task_context;
 pub(crate) mod testrun;
 pub(crate) mod trust;
 pub(crate) mod tsp;
@@ -241,6 +242,7 @@ pub(crate) enum Ev {
     /// A member started for a wake: its collab server joined, or waiting
     /// for it gave up.
     Joined(usize, Instant),
+    TaskContextHead(usize, Arc<AtomicBool>, bool),
     /// What the 15 s git read found: `stale`, the members' branches, the
     /// tasks in review.
     Git(Option<&'static str>, HashMap<String, (u32, u32)>, Vec<tsp::TaskReview>),

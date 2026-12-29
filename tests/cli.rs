@@ -452,6 +452,7 @@ fn doctor_says_which_members_can_start() {
     assert_eq!((code, err.as_str()), (1, "collab: No member can start. Fix a line marked ✗ above."), "{out}");
     assert!(out.contains("! claude: not signed in → claude auth login\n✓ ChatGPT: signed in\n"), "{out}");
     assert!(out.contains("✗ @ann (Claude Code): cannot start → claude auth login\n✗ @ben (Claude Code): cannot start → claude auth login\n"), "{out}");
+    assert!(!out.contains("task context trial"), "{out}");
     // ben on an endpoint saved for Others: one member starts
     paths.keep_picks([("ben", Some("others/local/m"), None)].into_iter()).unwrap();
     let saved = collab_home.join("others/local.json");
@@ -463,6 +464,14 @@ fn doctor_says_which_members_can_start() {
     let last = out.lines().last().unwrap();
     assert!(last.starts_with("1 of 2 members cannot start: @ann.") && !out.contains("✗ claude"), "{out}");
     assert!(!out.contains("fake-") && !out.contains("127.0.0.1"), "{out}");
+
+    std::fs::create_dir_all(paths.data.join("env")).unwrap();
+    for name in ["ann", "ben"] {
+        std::fs::write(paths.data.join("env").join(name), "COLLAB_TASK_CONTEXT=1\nCOLLAB_CLAUDE_SEARCH=1\n").unwrap();
+    }
+    let (_, out, _) = doctor();
+    assert!(out.contains("! @ann: task context trial is off → use a different member for the Claude search trial"), "{out}");
+    assert!(!out.contains("@ben: task context trial"), "{out}");
 }
 
 #[test]

@@ -806,6 +806,7 @@ impl App {
         }
         for i in 0..self.agents.len() {
             if all || named.contains(&self.agents[i].name) {
+                self.stop_task_context(i);
                 if !all {
                     self.cancel_model_choice(Some(i));
                 }
@@ -913,6 +914,7 @@ impl App {
                 self.error(format!("could not reach @{name}: {e}"));
             }
         }
+        self.flush_task_contexts();
     }
 
     /// /pause: members end the turns under way, and nothing new is sent to
@@ -1156,8 +1158,23 @@ impl App {
         // in a turn: that turn stays with the task it had
         let busy = matches!(self.agents[a].status, Status::Working | Status::Asking).then_some("assign.busy");
         let mut title = String::new();
-        match self.hub.write(|s| s.claim(id, who, &mut title)) {
-            Ok(None) => {
+        let trial = self.task_context_enabled(a);
+        // An idle assignment already starts at a boundary. For an assignment
+        // made in a turn, there is no proof the member will stop that work.
+        let first = (trial && busy.is_none()).then(harness::claude::FirstTurn::generate).and_then(Result::ok);
+        let claimed = self.hub.write(|s| {
+            if trial {
+                let fresh = first.as_ref().map(|f| (store::task_context::StartIds { session: f.session_id(), message: f.message_id() }, None));
+                s.claim_with_task_context(id, who, &mut title, fresh)
+            } else {
+                s.claim(id, who, &mut title).map(|refused| (refused, false))
+            }
+        });
+        match claimed {
+            Ok((None, staged)) => {
+                if staged {
+                    self.arm_task_context(a);
+                }
                 let human = self.opts.human.clone();
                 // its actor and task: the assigned member's part opens as
                 // with a claim, live and at a start
@@ -1167,8 +1184,8 @@ impl App {
                 }
                 let _ = self.hub.post_about(&human, "assign", &format!("@{who} task {id} is yours: {title}"), &about);
             }
-            Ok(Some(Refusal::NoSuchTask)) => self.command_reply(format!("there is no task {id}")),
-            Ok(Some(Refusal::Held { status, owner, .. })) => {
+            Ok((Some(Refusal::NoSuchTask), _)) => self.command_reply(format!("there is no task {id}")),
+            Ok((Some(Refusal::Held { status, owner, .. }), _)) => {
                 self.command_reply(format!("task {id} is {status}{}", owner.map(|o| format!(" by @{o}")).unwrap_or_default()))
             }
             Err(e) => self.error(format!("database error: {e}")),

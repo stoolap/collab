@@ -298,6 +298,7 @@ impl App {
                 }
             }
             Ev::Joined(i, started) => self.joined(i, started),
+            Ev::TaskContextHead(i, check, same) => self.task_context_head_checked(i, &check, same),
             Ev::Git(stale, branches, reviews) => {
                 self.git_read();
                 (self.review.stale, self.branches, self.reviews) = (stale, branches, reviews);
@@ -405,7 +406,7 @@ impl App {
     }
 
     /// Keep a member's notice separate from its work in the Tern stream.
-    fn member_notice(&mut self, i: usize, text: String, topic: &str) {
+    pub(super) fn member_notice(&mut self, i: usize, text: String, topic: &str) {
         let ix = self.entry("collab", Some(i), Kind::Info, text, String::new());
         self.entries[ix].topic = topic.into();
     }
@@ -830,6 +831,7 @@ impl App {
                     self.error(format!("Could not interrupt @{name}: {e}"));
                 }
             }
+            AgentEvent::TaskFirstMessage { session_id, message_id } => self.task_context_delivered(i, &session_id, &message_id),
             AgentEvent::TurnEnd { is_error, cost, window, error, retry } => self.member_turn_end(i, name, is_error, cost, window, (error, retry)),
             // silent in Claude Code's output otherwise: the person sees why
             // a member may have forgotten something
@@ -911,7 +913,6 @@ impl App {
                 }
             }
             AgentEvent::SubAgentLost(id) => self.interrupt_subagent(i, &id),
-            AgentEvent::TaskFirstMessage { .. } => (),
             event @ (AgentEvent::Session(_) | AgentEvent::SessionAt(_, _)) => {
                 let (id, cwd) = match event {
                     AgentEvent::Session(id) => (id, None),

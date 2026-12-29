@@ -91,6 +91,23 @@ worktree. It cannot run a shell, use the network or call Collab tools.
 To turn it off, remove the line and run `/clear @name` again. A resumed
 conversation keeps its initial setting.
 
+### Claude Code task context trial (after 0.9.2)
+
+Add `COLLAB_TASK_CONTEXT=1` to `env/<name>` for one managed Claude Code
+member. Do not use the member in the Claude search trial. If both switches
+are on, the task context trial stays off. `collab doctor` shows the conflict.
+
+A new task can start in a new conversation with its task record. A member
+does not change conversations in the middle of a turn. Existing work,
+reviews, questions and quick tasks keep their current conversation. If a
+member changes files or commits after claiming a task in a turn, that task
+also keeps its conversation. Earlier conversations are not deleted or reopened.
+
+Remove the line to stop resets for future tasks. That does not reopen the
+conversation before the last reset. Query `tasks.task_context_mode` and
+`tasks.task_context_member` to compare starts in `new` and `old` context.
+An interrupted delivery that cannot be confirmed is `uncertain`.
+
 ## Standalone CLI updates and diagnostics
 
 An installed standalone CLI checks for updates every hour and offers a restart.

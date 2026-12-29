@@ -114,7 +114,16 @@ fn members(paths: &Paths, starts: &Starts) -> Vec<Line> {
     if !paths.has_group() {
         return Vec::new();
     }
-    paths.members().iter().map(|n| member(n, paths.picks(n).0.as_deref(), starts)).collect()
+    let mut out = Vec::new();
+    for n in paths.members() {
+        let model = paths.picks(&n).0;
+        out.push(member(&n, model.as_deref(), starts));
+        use crate::runtime::task_context::{Setting, setting};
+        if crate::harness::Kind::of(model.as_deref()) == crate::harness::Kind::Claude && setting(&paths.data, &n) == Setting::Conflict {
+            out.push(line(Mark::Warn, format!("@{n}: task context trial is off"), "use a different member for the Claude search trial"));
+        }
+    }
+    out
 }
 
 /// The provider lines, then the members' lines under them. In a group the

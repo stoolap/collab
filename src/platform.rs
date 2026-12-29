@@ -40,3 +40,15 @@ pub mod terminal_command;
 #[cfg(any(windows, test))]
 mod user_path;
 pub(crate) mod version;
+
+/// A version 4 UUID for a provider session or message.
+pub(crate) fn uuid() -> std::io::Result<String> {
+    use ring::rand::SecureRandom as _;
+    use std::io;
+    let mut bytes = [0; 16];
+    ring::rand::SystemRandom::new().fill(&mut bytes).map_err(|_| io::Error::other("no system randomness"))?;
+    bytes[6] = bytes[6] & 0x0f | 0x40;
+    bytes[8] = bytes[8] & 0x3f | 0x80;
+    let [a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p] = bytes;
+    Ok(format!("{a:02x}{b:02x}{c:02x}{d:02x}-{e:02x}{f:02x}-{g:02x}{h:02x}-{i:02x}{j:02x}-{k:02x}{l:02x}{m:02x}{n:02x}{o:02x}{p:02x}"))
+}

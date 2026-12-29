@@ -111,7 +111,11 @@ impl Agent {
         // a unit test starts no real member: each was a paid Opus session
         // in /tmp, thousands a day
         #[cfg(test)]
-        if self.harness != Kind::OpenAi || FAKE_OPENAI.get().is_none() {
+        if !match self.harness {
+            Kind::Claude => harness::claude::FAKE_EXECUTABLE.with(|cell| cell.get().is_some()),
+            Kind::OpenAi => FAKE_OPENAI.get().is_some(),
+            _ => false,
+        } {
             return Err(test_start(self.harness, &self.launch(paths, opts, "", self.rewind_at.as_deref())));
         }
         // a new session counts from nothing: its spend so far is left behind

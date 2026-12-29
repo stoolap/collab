@@ -486,6 +486,7 @@ fn begin(
     app.hub.set_person(&app.opts.human);
     app.sync_roster();
     app.refresh_questions();
+    app.recover_task_contexts();
     if let Err(e) = server::recover_task_waits(&app.hub, &app.paths.root) {
         app.error(format!("could not recover task waits: {e}"));
     }
@@ -514,6 +515,7 @@ fn begin(
             app.tell(i, about, msg);
         }
     }
+    app.flush_task_contexts();
     app.dispatch_quick();
     Ok(Some(Started { app, rx, tsp, wire, web, starting, update, headless, terminal }))
 }

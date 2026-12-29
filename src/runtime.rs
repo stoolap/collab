@@ -29,5 +29,6 @@ pub(crate) mod pairing;
 pub mod runs;
 pub mod server;
 pub(crate) mod shell_recovery;
+pub(crate) mod task_context;
 pub mod wake;
 pub mod worktree;

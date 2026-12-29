@@ -15,6 +15,7 @@
 //! The group's posts: what each one shows, wakes and delivers, a task's cost, and the plan's approval.
 
 use super::*;
+use crate::runtime::hub::MemberState;
 
 pub(super) fn waiting_plan_post(body: &str) -> Option<i64> {
     body.split_once("plan #")?.1.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
@@ -26,7 +27,8 @@ const PLAN_CANCEL_HINT: &str = "To cancel, open the plan in the stream.";
 /// What delivery keeps between posts: each task's claims and spend, and
 /// what each member works on.
 pub(crate) struct State {
-    agent_tx: Sender<(usize, AgentEvent)>,
+    pub(super) agent_tx: Sender<(usize, AgentEvent)>,
+    pub(super) task_context: super::task_context::State,
     /// Skill requests approved by the composer, until their posts reach delivery.
     pub(super) skill_wakes: HashMap<i64, String>,
     pub(super) steer_wakes: HashMap<i64, Vec<String>>,
@@ -67,6 +69,7 @@ impl State {
     pub(super) fn new(agent_tx: Sender<(usize, AgentEvent)>) -> Self {
         Self {
             agent_tx,
+            task_context: super::task_context::State::default(),
             skill_wakes: HashMap::new(),
             steer_wakes: HashMap::new(),
             reached: HashSet::new(),
@@ -263,6 +266,14 @@ impl App {
             // the user's /assign: its member's part opens as with a claim
             self.receipt(ix, &p);
         }
+        if p.about.step.as_deref() == Some(crate::runtime::task_context::CLAIM_START)
+            && let Some(i) = p.about.actor.as_deref().and_then(|name| agents::find(&self.agents, name))
+        {
+            self.arm_task_context(i);
+            if self.hold_for_task_context(i) && !self.agents[i].is_busy() {
+                self.flush_member(i);
+            }
+        }
         if kind == (Kind::Post { to_me: true }) {
             self.unread.push(ix);
             // a local desktop project lists its questions and polls itself
@@ -451,20 +462,28 @@ impl App {
                 // The read can replace the body of a wake, but keeps its header.
                 let _ = write!(text, "{}{skill}{}", wake::SKILL_HINT_START, wake::SKILL_HINT_END);
             }
-            if let Some(marker) = match p.about.step.as_deref() {
+            let step = p.about.step.as_deref();
+            let returned = if step == Some("review.back") && self.task_context_enabled(i) {
+                p.about.task.and_then(|task| self.hub.read(|s| s.returned_task_context(task, &p.body)).ok().flatten())
+            } else {
+                None
+            };
+            if let Some(marker) = match step {
                 Some(crate::store::questions::ANSWER) => Some(wake::QUESTION_REPLY),
                 Some(crate::store::WAIT_RELEASE) => Some(wake::TASK_WAIT_ENDED),
                 Some(crate::store::WAIT_REPLY) => Some(wake::TASK_WAIT_ANSWERED),
                 Some(crate::store::PR_WAIT_CHANGE) => Some(wake::PR_WAIT_UPDATED),
                 Some(crate::store::DROP_QUICK) => Some(wake::QUICK_RETURN),
                 Some(crate::store::IDLE_TASK_WAKE | crate::store::IDLE_TASK_ADVISOR) => Some(wake::OPEN_TASKS),
+                _ if returned.is_some() => Some(wake::TASK_CONTEXT_RETURNED),
+                Some("review.back" | "done.review" | "check.pass" | "plan.review") if self.task_context_enabled(i) => Some(wake::TASK_CONTEXT_REVIEW),
                 _ => None,
             } {
                 let _ = writeln!(text, "{marker}:");
             } else {
                 let _ = writeln!(text, " wrote to {whom}{}:", if foreign { wake::FOREIGN } else { "" });
             }
-            text.push_str(&p.body);
+            text.push_str(returned.as_deref().unwrap_or(&p.body));
             if member_plan {
                 let _ = write!(text, "\n\n{PLAN_LEFT}");
             }
@@ -1177,6 +1196,7 @@ impl App {
             let mut lines = String::new();
             // a review whose check runs again wakes its reviewer by its pass, once
             let mut checked = false;
+            let mut review_due = false;
             let mut waiting_owner = false;
             for h in &held {
                 if !h.review && h.owner == name {
@@ -1189,13 +1209,15 @@ impl App {
                     if self.hub.checking(h.id) {
                         checked = true;
                     } else {
+                        review_due = true;
                         lines.push_str(&format!("\n- you review task {} by @{}: {}", h.id, h.owner, h.title));
                     }
                 }
             }
             let jobs = self.stopped_jobs_text(&name);
             if !lines.is_empty() && !task_wakes.contains(&name) {
-                let mut text = format!("[collab] collab started again; what you held is still yours:{lines}\n\nGo on where you left off.");
+                let review = if review_due && self.hold_for_task_context(i) { wake::TASK_CONTEXT_REVIEW } else { "" };
+                let mut text = format!("[collab] collab started again; what you held is still yours{review}:{lines}\n\nGo on where you left off.");
                 if let Some(jobs) = jobs {
                     text.push_str("\n\n");
                     text.push_str(&jobs);
@@ -1519,8 +1541,8 @@ impl App {
         if provider.is_some() {
             self.sign_state();
         }
-        if about > 0 && text.starts_with("[collab] #") && text.split_once(":\n").is_some_and(|(head, _)| head.ends_with(wake::OPEN_TASKS)) {
-            use crate::runtime::hub::MemberState;
+        let open_tasks = about > 0 && text.starts_with("[collab] #") && text.split_once(":\n").is_some_and(|(head, _)| head.ends_with(wake::OPEN_TASKS));
+        if open_tasks {
             match self.hub.accept_idle_task_post(about, Some(self.agents[i].activity())) {
                 Ok(true) => {}
                 Ok(false) => return,
@@ -1542,14 +1564,26 @@ impl App {
             self.held.push((self.agents[i].name.clone(), about, text));
             return;
         }
-        let a = &mut self.agents[i];
         // a waiting restart or a pause starts no new turn: it is told after
-        if (self.waiting || self.paused) && !matches!(a.status, Status::Working | Status::Asking) {
+        if (self.waiting || self.paused) && !matches!(self.agents[i].status, Status::Working | Status::Asking) {
             if !report {
-                self.held.push((a.name.clone(), about, text));
+                self.held.push((self.agents[i].name.clone(), about, text));
             }
             return;
         }
+        if open_tasks {
+            self.offer_task_context(i, &text);
+        }
+        if self.hold_for_task_context(i) {
+            if wake::task_context_priority(&text) {
+                self.defer_task_context(i);
+            } else {
+                self.agents[i].queue.push((about, text));
+                self.flush_member(i);
+                return;
+            }
+        }
+        let a = &mut self.agents[i];
         if matches!(a.status, Status::NotStarted | Status::Exited) && a.session.is_none() {
             // a new conversation has read none of the group
             self.hub.rewind(&a.name, REREAD);

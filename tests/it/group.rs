@@ -479,6 +479,8 @@ fn a_decision_the_person_keeps_is_in_every_brief_after() {
     // first: Claude Code cuts the instructions at INSTRUCTIONS_MAX chars
     let kept = format!("Standing decisions the user keeps; they hold until the user says otherwise:\n#{old} robin [say] no sed on files, ever\n\nYou are @bob");
     assert!(b.brief.starts_with(&kept), "{}", b.brief);
+    let managed = Client::managed(&g, "eve");
+    assert_eq!(managed.brief, kept.strip_suffix("You are @bob").unwrap());
     assert!(b.brief.chars().count() <= collab::runtime::mcp::INSTRUCTIONS_MAX, "{}", b.brief.chars().count());
     // with the board empty, the next step goes toward them, nothing invented (poll 18)
     // a goal among them, not a rule

@@ -291,7 +291,7 @@ pub(crate) fn command(l: &Launch, server: &str) -> io::Result<(Command, String, 
     if l.speed == Some(super::Speed::Fast) {
         settings["fastMode"] = json!(true);
     }
-    let mut cmd = Command::new(crate::platform::paths::claude());
+    let mut cmd = Command::new(executable());
     cmd.arg("--mcp-config").arg(mcp.to_string()).arg("--settings").arg(settings.to_string()).arg("--append-system-prompt").arg(&system);
     // Claude Code keeps the outside session's system prompt until compaction.
     let first_note_brief = (server == "--managed" && l.session.is_none() && l.origin.is_some()).then_some(system);
@@ -518,7 +518,7 @@ fn start_inner(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>, first: O
     let mut proc = Claude::with_state(child, stdin, l.name, moves.clone(), forward.clone())?;
     proc.gone = gone;
     proc.quick_tasks = TOOL_SETS[6..].iter().any(|(suffix, _)| prompt.ends_with(suffix));
-    let mut status = Command::new(crate::platform::paths::claude());
+    let mut status = Command::new(executable());
     if blocked.is_some() {
         // Do not report an auth source from project settings the member is
         // not using. Even without running a helper, `auth status` reads it.
@@ -541,6 +541,19 @@ fn start_inner(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>, first: O
     }
     proc.write(&json!({"type":"control_request", "request_id":SKILL_INVENTORY, "request":{"subtype":"initialize"}})).inspect_err(|_| proc.kill())?;
     Ok(Started { proc: Box::new(proc), prompt: Some(prompt), first_note_brief, resuming: l.session.is_some() })
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static FAKE_EXECUTABLE: std::cell::OnceCell<PathBuf> = const { std::cell::OnceCell::new() };
+}
+
+fn executable() -> PathBuf {
+    #[cfg(test)]
+    if let Some(path) = FAKE_EXECUTABLE.with(|cell| cell.get().cloned()) {
+        return path;
+    }
+    crate::platform::paths::claude()
 }
 
 // A child can close stdout immediately before its normal exit. Do not wait
@@ -1822,7 +1835,7 @@ impl Harness for Claude {
         if !stop.active || stop.waiter.is_some() || !stop.steer.can_send() {
             return Ok(false);
         }
-        let uuid = steer::uuid()?;
+        let uuid = crate::platform::uuid()?;
         let mut line = user(text);
         line["uuid"] = json!(uuid);
         self.write(&line)?;
@@ -1838,7 +1851,7 @@ impl Harness for Claude {
         if !stop.active || stop.waiter.is_some() || !stop.steer.can_note() {
             return Ok(false);
         }
-        let uuid = steer::uuid()?;
+        let uuid = crate::platform::uuid()?;
         let mut line = user(text);
         line["uuid"] = json!(uuid);
         self.write(&line)?;

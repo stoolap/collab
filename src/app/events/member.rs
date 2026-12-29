@@ -863,6 +863,9 @@ impl App {
         self.end_parts(&name, None, false);
         self.costed(&name);
         self.agents[i].on_exit();
+        if self.task_context_exited(i) {
+            return;
+        }
         // told mid-turn and that turn never ended: no point to go back to
         self.agents[i].turns.retain(|t| !t.uuid.is_empty());
         // a rewind waited for it to end: the fork starts on its note

@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use super::{session_env, sessions, steer};
+use super::{session_env, sessions};
 use crate::platform::paths::{Paths, canonical};
 use crate::runtime::member::AgentEvent;
 
@@ -25,7 +25,7 @@ pub enum FirstDelivery {
 
 impl FirstTurn {
     pub fn generate() -> io::Result<Self> {
-        Self::new(steer::uuid()?, steer::uuid()?)
+        Self::new(crate::platform::uuid()?, crate::platform::uuid()?)
     }
 
     pub fn new(session_id: String, message_id: String) -> io::Result<Self> {

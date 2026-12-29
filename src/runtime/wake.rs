@@ -57,6 +57,8 @@ pub(crate) const TASK_WAIT_ENDED: &str = " ended a task wait";
 pub(crate) const TASK_WAIT_ANSWERED: &str = " recorded a reply to a held task";
 pub(crate) const PR_WAIT_UPDATED: &str = " updated a PR wait";
 pub(crate) const OPEN_TASKS: &str = " has open tasks";
+pub(crate) const TASK_CONTEXT_RETURNED: &str = " returned a task with its record";
+pub(crate) const TASK_CONTEXT_REVIEW: &str = " has a review notice";
 const QUICK_TASK: &str = " has a quick task";
 pub(crate) const QUICK_RETURN: &str = " returned a quick request";
 pub(crate) const QUICK_REVIEW: &str = "The request and the whole diff are below. Check that the change does what the request asks and nothing else. \
@@ -119,6 +121,11 @@ pub(crate) fn is_question_reply(id: i64, text: &str) -> bool {
     id > 0 && text.starts_with("[collab] #") && text.split_once(":\n").is_some_and(|(head, _)| saved_wake_header(head))
 }
 
+pub(crate) fn task_context_priority(text: &str) -> bool {
+    matches!(saved_task_step(text), Some(crate::store::QUICK_TAKEN | crate::store::DROP_QUICK))
+        || text.split_once(":\n").is_some_and(|(head, _)| [QUESTION_REPLY, TASK_CONTEXT_RETURNED, TASK_CONTEXT_REVIEW].iter().any(|tag| head.ends_with(tag)))
+}
+
 /// Remove when we no longer load wakes saved by 0.7.2 or older.
 pub(crate) fn refresh_saved_advisor_wake(text: &mut String) {
     const OLD_DESTINATION: &str = "everyone, for you to plan";
@@ -155,6 +162,7 @@ pub fn woken(items: &[(i64, String)], read: &str) -> String {
     let mut out = String::new();
     for (about, t) in items {
         match t.split_once(":\n").filter(|_| *about > 0) {
+            Some((head, _)) if head.ends_with(TASK_CONTEXT_RETURNED) => out.push_str(t.strip_suffix(READ_FIRST).unwrap_or(t)),
             Some((head, body)) if saved_wake_header(head) && (head.ends_with(QUICK_TASK) || !read.contains(body.strip_suffix(READ_FIRST).unwrap_or(body))) => {
                 // A catch-up can omit or cut a saved delivery. Keep it if
                 // the read did not carry its exact text.

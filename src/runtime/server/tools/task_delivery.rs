@@ -15,6 +15,7 @@
 //! Task claims and delivery for review.
 
 use super::*;
+use crate::runtime::task_context::{self, Setting};
 #[cfg(test)]
 thread_local! {
     /// Runs in done just before the write that finishes the task: a test's
@@ -466,11 +467,35 @@ impl Conn {
         let mut delivery = None;
         #[cfg(test)]
         AFTER_CHECK_CHOICE.with(|f| f.borrow().as_ref().map(|f| f()));
+        let context_trial =
+            claim && self.managed && !self.acp && !self.codex && self.program.is_some() && task_context::setting(&self.data, &self.name) == Setting::On;
+        let context_start = if context_trial && self.hub.read(|s| s.latest_claim(&self.name)).map_err(db)?.is_none() {
+            let worktree = self.data.join("worktrees").join(&self.name);
+            let cancelled = || self.hub.is_stopping() || stop.is_some_and(|s| s.load(Ordering::Acquire));
+            let head = task_context::clean_head(&worktree, cancelled);
+            if cancelled() {
+                b.text.push_str("Claim stopped before the task was taken. Call claim again.");
+                return Ok(Some(false));
+            }
+            let identities = |head| -> std::io::Result<_> { Ok((crate::platform::uuid()?, crate::platform::uuid()?, head)) };
+            head.map(identities).transpose().map_err(|e| e.to_string())?
+        } else {
+            None
+        };
+        let mut staged = false;
         let refused = self
             .hub
             .write(|s| -> stoolap::Result<_> {
                 if claim {
-                    return s.claim(a.id, &self.name, title).map(Ok);
+                    return if context_trial {
+                        let fresh =
+                            context_start.as_ref().map(|(session, message, head)| (store::task_context::StartIds { session, message }, Some(head.as_str())));
+                        let (refused, start) = s.claim_with_task_context(a.id, &self.name, title, fresh)?;
+                        staged = start;
+                        Ok(Ok(refused))
+                    } else {
+                        s.claim(a.id, &self.name, title).map(Ok)
+                    };
                 }
                 if !store::task_criteria(&s.accept(a.id)?).eq(store::task_criteria(&accept)) {
                     return Ok(Err("Acceptance criteria changed during `done`. Read the new criteria and call `done` again.".to_owned()));
@@ -561,6 +586,7 @@ impl Conn {
                 // with a check, its pass wakes the reviewer, once
                 let checked = pending.is_some() && !carry;
                 let step = match (claim, checked || carry, &reviewer) {
+                    (true, ..) if staged => Some(task_context::CLAIM_START),
                     (true, ..) => None,
                     (false, true, _) => Some("done.check"),
                     (false, false, Some(_)) => Some("done.review"),
@@ -680,6 +706,9 @@ impl Conn {
                 let mut held = Vec::new();
                 self.hub.write(|s| s.held(&mut held)).map_err(db)?;
                 overlap(&self.root, &self.name, &self.hub.members(), &held, &mut b.text);
+                if staged {
+                    b.text.push_str(task_context::END_TURN);
+                }
                 Ok(Some(true))
             }
             Some(Refusal::NoSuchTask) => {
