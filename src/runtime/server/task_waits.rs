@@ -447,7 +447,10 @@ mod tests {
             let sha = git(&["rev-parse", "HEAD"]);
             git(&["switch", "-q", "main"]);
             let paths = Paths::new(root.to_owned(), root.join("socket"));
-            let (hub, _server) = start(&paths).unwrap();
+            paths.make_data().unwrap();
+            let db = Database::open(&paths.dsn).unwrap();
+            store::init_schema(&db).unwrap();
+            let hub = Arc::new(Hub::new(Session::new(db).unwrap()).unwrap());
             let mut ann = Local::join(hub.clone(), &paths, "ann").unwrap();
             assert!(!call(&mut ann, "task", json!({"title":"target","claim":true})).1);
             hub.write(|s| s.done_as(1, "ann", None, None, false, Some(&sha), &mut String::new())).unwrap();

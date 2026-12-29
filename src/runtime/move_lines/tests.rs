@@ -435,9 +435,9 @@ fn projects_with_the_same_move_ids_do_not_share_approvals_or_edit_locks() {
     let (other_a, _) = twice(a.path(), "bob");
     let (_, store_a) = store(a.path());
     let (db_b, store_b) = store(b.path());
-    let a = (a, Hub::new(store_a).unwrap());
-    let b = (b, Hub::new(Session::new(db_b).unwrap()).unwrap());
-    let (left, right) = (&a.1.moves, &b.1.moves);
+    let hub_a = Hub::new(store_a).unwrap();
+    let hub_b = Hub::new(Session::new(db_b).unwrap()).unwrap();
+    let (left, right) = (&hub_a.moves, &hub_b.moves);
 
     left.asked("ann", "rq", "same", Some("plan"));
     right.asked("ann", "rq", "same", Some("auto"));
@@ -455,7 +455,7 @@ fn projects_with_the_same_move_ids_do_not_share_approvals_or_edit_locks() {
     assert!(left.edit_lock(&other_a).unwrap().try_lock().is_ok());
     assert!(right.edit_lock(&tree_b).unwrap().try_lock().is_ok());
     assert!(left.edit(&tree_a, &AtomicBool::new(true), || panic!("a stopped edit ran")).is_err());
-    assert!(right.call_allowed(&store_b, b.0.path(), "ann", "same", &args, &args.to_string()).is_ok());
+    assert!(right.call_allowed(&store_b, b.path(), "ann", "same", &args, &args.to_string()).is_ok());
     assert_eq!(files(&tree_b), (MOVED.0.into(), MOVED.1.into()));
     assert_eq!(files(&tree_a), (UNMOVED.0.into(), UNMOVED.1.into()));
     drop(held);

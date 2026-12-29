@@ -27,9 +27,10 @@ use crate::store::{self, Session};
 const LOCK: &str = "[[package]]\nname = \"dep\"\nsource = \"registry+x\"\n\n[[package]]\nname = \"app\"\n";
 
 struct Bed {
-    tmp: tempfile::TempDir,
     paths: Paths,
     hub: Arc<Hub>,
+    // Drop the database before removing its directory.
+    tmp: tempfile::TempDir,
 }
 
 impl Bed {
@@ -45,7 +46,7 @@ impl Bed {
         let hub = Arc::new(Hub::new(Session::new(db).unwrap()).unwrap());
         fs::create_dir_all(paths.data.join("worktrees/ann")).unwrap();
         fs::write(paths.data.join("worktrees/ann/Cargo.lock"), LOCK).unwrap();
-        Self { tmp, paths, hub }
+        Self { paths, hub, tmp }
     }
 
     /// Sets build-dir: the build root.

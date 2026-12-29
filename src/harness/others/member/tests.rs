@@ -54,7 +54,9 @@ fn reasoning_chunks_preview_a_thought_but_stay_out_of_the_next_request() {
 #[test]
 fn a_resumed_session_only_sends_its_items_to_the_same_endpoint() {
     let root = tempfile::tempdir().unwrap();
-    let paths = crate::platform::paths::Paths::new(root.path().to_owned(), root.path().join("unused"));
+    let mut paths = crate::platform::paths::Paths::new(root.path().to_owned(), root.path().join("unused"));
+    // The member threads share the live engine. This test does not reopen it from disk.
+    paths.dsn = format!("memory://{}", root.path().display());
     paths.make_data().unwrap();
     let home = tempfile::tempdir().unwrap();
     let db = stoolap::Database::open(&paths.dsn).unwrap();

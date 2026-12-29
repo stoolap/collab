@@ -2932,7 +2932,10 @@ fn task_rename_preserves_source_parent_and_owner_and_notifies_once() {
 
     let tmp = tempfile::tempdir().unwrap();
     let paths = Paths::new(tmp.path().to_owned(), tmp.path().join("sock"));
-    let (hub, _server) = start(&paths).unwrap();
+    paths.make_data().unwrap();
+    let db = Database::open(&paths.dsn).unwrap();
+    store::init_schema(&db).unwrap();
+    let hub = Arc::new(Hub::new(Session::new(db).unwrap()).unwrap());
     let mut ann = Local::join(hub.clone(), &paths, "ann").unwrap().with_task_edits(true);
     let mut bob = Local::join(hub.clone(), &paths, "bob").unwrap().with_task_edits(true);
     let (tx, posts) = mpsc::channel();
