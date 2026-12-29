@@ -534,12 +534,20 @@ pub enum SideAnswer {
     /// `limits`: the plan's usage its answer said (an OpenAI member's)
     Text {
         text: String,
-        cost: Option<f64>,
+        cost: Option<SideCost>,
         cached: u64,
         limits: Vec<Limit>,
     },
     Empty(String),
     PlanLimit(String),
+}
+
+/// What a side answer's program says it cost.
+#[derive(Debug, PartialEq)]
+pub enum SideCost {
+    Usd(f64),
+    /// The request went to another API address: its price is not known.
+    Unknown,
 }
 
 impl Features {

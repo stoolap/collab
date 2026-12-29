@@ -11,10 +11,15 @@ const OWN: &str = "https://api.anthropic.com";
 
 /// A turn's answer from the fake: its session's dollars, $0.50 more each
 /// turn also after a new start, 1,000 input tokens (900 cached) and 40
-/// output tokens. It keeps the address it was given.
+/// output tokens. A side question costs $0.50. It keeps the address it was
+/// given.
 const FAKE: &str = r#"#!/bin/sh
 if [ "$1" = auth ]; then printf '%s\n' '{"loggedIn":false}'; exit; fi
 printf '%s\n' "$ANTHROPIC_BASE_URL" > "$FAKE_SEEN"
+case " $* " in *' --max-turns '*)
+    printf '{"type":"result","is_error":false,"result":"Yes.","total_cost_usd":0.5,"usage":{"cache_read_input_tokens":9000}}\n'
+    exit ;;
+esac
 while IFS= read -r line; do
     case "$line" in *'"type":"user"'*) ;; *) continue ;; esac
     n=0
@@ -71,6 +76,14 @@ impl Bed {
                 return;
             }
         }
+    }
+
+    /// What collab says of a side question's cost, asked of kite now.
+    fn aside(&mut self) -> String {
+        let run = self.app.agents[0].side_question(&self.app.paths, &self.app.opts, "Why?").unwrap().unwrap();
+        let go = std::sync::atomic::AtomicBool::new(false);
+        self.app.btw_answer("kite", "Why?".into(), Ok(run.run(&go, &go).unwrap()));
+        self.app.entries.last().unwrap().text.clone()
     }
 
     /// collab starts again: kite's process ends and kite is read back.
@@ -135,14 +148,31 @@ fn a_member_on_another_address_has_no_known_price() {
     let receipt = bed.app.entries.iter().rfind(|e| e.topic == "receipt").unwrap().text.clone();
     assert!(receipt.contains("140 tok · price not known") && !receipt.contains('$'), "{receipt}");
     assert_eq!(bed.app.close_summary().usage, ["Claude: price not known"]);
-    // a side answer's price too
-    let answer = harness::SideAnswer::Text { text: "Yes.".into(), cost: Some(0.5), cached: 9_000, limits: Vec::new() };
-    bed.app.btw_answer("kite", "Why?".into(), Ok(answer));
-    assert!(bed.app.entries.last().unwrap().text.contains("side answer: price not known, 9k tokens"));
     // the same before its first turn of a later run
     bed.restart();
     let text = bed.spend();
     assert!(!text.contains('$') && text.contains("3k in (90% cached) · 120 out") && text.contains("leaves out @kite"), "{text}");
+}
+
+/// A side question's process reads the address as it starts: its price is
+/// that address's, not that of the member's process, which runs on.
+#[test]
+fn a_side_answers_price_is_that_of_its_own_address() {
+    let mut bed = Bed::new(&["kite"], OWN);
+    bed.turn();
+    assert!(bed.aside().contains("side answer: $0.50, 9k tokens"));
+    bed.address(OTHER);
+    let said = bed.aside();
+    assert_eq!(std::fs::read_to_string(bed.app.paths.root.join("seen")).unwrap(), format!("{OTHER}\n"));
+    assert!(!bed.app.agents[0].price_unknown());
+    assert!(said.contains("side answer: price not known, 9k tokens") && !said.contains('$'), "{said}");
+    // the other way: the member's process is at the other address
+    bed.app.agents[0].kill();
+    bed.until(|event| matches!(event, AgentEvent::Exited));
+    bed.turn();
+    assert!(bed.app.agents[0].price_unknown());
+    bed.address(OWN);
+    assert!(bed.aside().contains("side answer: $0.50, 9k tokens"));
 }
 
 #[test]

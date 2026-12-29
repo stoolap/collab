@@ -1203,7 +1203,8 @@ fn a_recap_run_keeps_its_usage_and_stops_before_and_while_it_runs() {
     let (go, stop) = (AtomicBool::new(false), AtomicBool::new(true));
     // on the plan: its cost is kept, none of it on the API
     let answer = recap_run(sh(ok), dsn.clone(), Some(false)).run(&go, &go).unwrap();
-    assert!(matches!(answer, crate::harness::SideAnswer::Text { ref text, cost: Some(0.25), cached: 100, .. } if text == "Task #5 merged."));
+    let usd = crate::harness::SideCost::Usd(0.25);
+    assert!(matches!(answer, crate::harness::SideAnswer::Text { ref text, cost: Some(cost), cached: 100, .. } if text == "Task #5 merged." && cost == usd));
     assert_eq!(s.turns(crate::store::RECAP, 9).unwrap(), [(0.0, 0), (0.25, 0)]);
     assert_eq!(s.turn_api(crate::store::RECAP).unwrap(), 0.0);
     // then on the API: an empty answer gives the records line, its cost is kept

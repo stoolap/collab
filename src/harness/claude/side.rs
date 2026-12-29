@@ -21,7 +21,7 @@ use std::process::Command;
 use serde_json::Value;
 
 use super::launch::command;
-use crate::harness::{Kind, Launch, RECAP_PROMPT, SideAnswer, SideQuestion, SideRun, own_env, side_prompt};
+use crate::harness::{Kind, Launch, RECAP_PROMPT, SideAnswer, SideCost, SideQuestion, SideRun, own_env, side_prompt};
 
 /// A side question's process (/btw) on `l.session`: a fork of it that is
 /// not kept, one turn, no tool (dontAsk with nothing allowed).
@@ -34,7 +34,9 @@ pub(super) fn btw(l: &Launch, side: SideQuestion) -> io::Result<SideRun> {
     cmd.args(["-p", "--output-format", "json", "--resume", session, "--fork-session", "--no-session-persistence", "--max-turns", "1"])
         .args(["--permission-mode", "dontAsk"])
         .arg(prompt);
-    Ok(SideRun::Command(cmd, side_answer))
+    // by its own address: the member's process can still have an older one
+    let parse = if super::address::command_other(&cmd) { side_answer_other } else { side_answer };
+    Ok(SideRun::Command(cmd, parse))
 }
 
 /// The person's recap as member `l`: one `claude -p` request, its usage
@@ -48,7 +50,8 @@ pub(super) fn recap(l: &Launch, records: &str, api: Option<bool>) -> io::Result<
 /// `cmd`, the recap's request, run: its usage kept in the database `dsn`,
 /// an empty answer's too.
 pub(super) fn recap_run(mut cmd: Command, dsn: String, api: Option<bool>) -> SideRun {
-    let provider = if super::address::command_other(&cmd) { Some(crate::store::CLAUDE_OTHER) } else { Kind::Claude.provider() };
+    let other = super::address::command_other(&cmd);
+    let provider = if other { Some(crate::store::CLAUDE_OTHER) } else { Kind::Claude.provider() };
     SideRun::Exchange(Box::new(move |cancelled| {
         let (out, _) = crate::platform::proc::run_command(cmd.stderr(std::process::Stdio::null()), cancelled)?
             .ok_or_else(|| io::Error::new(io::ErrorKind::Interrupted, "the recap was stopped"))?;
@@ -60,7 +63,10 @@ pub(super) fn recap_run(mut cmd: Command, dsn: String, api: Option<bool>) -> Sid
             }
         }
         match answer {
-            Ok(text) => Ok(SideAnswer::Text { text, cost: spent.map(|s| s.0), cached: spent.map_or(0, |s| s.1[2]), limits: Vec::new() }),
+            Ok(text) => {
+                let cost = spent.map(|s| if other { SideCost::Unknown } else { SideCost::Usd(s.0) });
+                Ok(SideAnswer::Text { text, cost, cached: spent.map_or(0, |s| s.1[2]), limits: Vec::new() })
+            }
             Err(true) => Err(io::Error::new(io::ErrorKind::PermissionDenied, "Claude Code refused the login")),
             Err(false) => Err(io::Error::other("Claude Code gave no recap")),
         }
@@ -125,10 +131,19 @@ pub(crate) fn side_answer(out: &[u8]) -> Option<SideAnswer> {
     Some(match r.get_mut("result").map(Value::take).unwrap_or_default() {
         Value::String(text) if r["is_error"] != true && !text.trim().is_empty() => SideAnswer::Text {
             text,
-            cost: Some(r["total_cost_usd"].as_f64().unwrap_or_default()),
+            cost: Some(SideCost::Usd(r["total_cost_usd"].as_f64().unwrap_or_default())),
             cached: r["usage"]["cache_read_input_tokens"].as_u64().unwrap_or_default(),
             limits: Vec::new(),
         },
         _ => SideAnswer::Empty(r["subtype"].as_str().unwrap_or("no answer").into()),
     })
+}
+
+/// The same from another API address, where Claude Code's dollars mean nothing.
+fn side_answer_other(out: &[u8]) -> Option<SideAnswer> {
+    let mut answer = side_answer(out)?;
+    if let SideAnswer::Text { cost, .. } = &mut answer {
+        *cost = Some(SideCost::Unknown);
+    }
+    Some(answer)
 }

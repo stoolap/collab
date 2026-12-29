@@ -39,7 +39,11 @@ fn other_os(address: &OsStr) -> bool {
 fn other(address: &str) -> bool {
     let address = address.trim().to_ascii_lowercase();
     let own = |host: &str| host == "anthropic.com" || host.ends_with(".anthropic.com");
-    !address.is_empty() && !crate::http::split(&address).is_ok_and(|(_, _, host, ..)| own(host))
+    // The host ends at a query, a fragment or a `\` too, as in a browser;
+    // `http::split` ends it only at a `/`.
+    let host = address.find("://").map_or(0, |i| i + 3);
+    let end = address[host..].find(['/', '?', '#', '\\']).map_or(address.len(), |i| host + i);
+    !address.is_empty() && !crate::http::split(&address[..end]).is_ok_and(|(_, _, host, ..)| own(host))
 }
 
 #[cfg(test)]
@@ -48,10 +52,25 @@ mod tests {
 
     #[test]
     fn only_anthropics_own_host_has_a_known_price() {
-        for own in ["", "  ", "https://api.anthropic.com", "https://api.anthropic.com:443/", "https://anthropic.com/v1", "HTTPS://API.Anthropic.COM"] {
+        for own in [
+            "",
+            "  ",
+            "https://api.anthropic.com",
+            "https://api.anthropic.com:443/",
+            "https://anthropic.com/v1",
+            "HTTPS://API.Anthropic.COM",
+            "https://api.anthropic.com?next=api.site.test",
+            "https://api.anthropic.com:443#api.site.test",
+            "https://api.anthropic.com/v1?next=https://api.site.test",
+        ] {
             assert!(!other(own), "{own}");
         }
         for not in [
+            "https://api.site.test?next=.anthropic.com",
+            "https://api.site.test#x.anthropic.com",
+            "https://api.site.test\\.anthropic.com",
+            "https://api.site.test/x.anthropic.com",
+            "https:///api.anthropic.com",
             "https://api.site.test",
             "https://anthropicxcom.site.test",
             "https://anthropic.com.site.test",
