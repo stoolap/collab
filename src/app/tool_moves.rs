@@ -375,8 +375,10 @@ impl App {
                 self.usages.remove(name);
                 let _ = std::fs::remove_file(context_file(&self.paths, name));
                 self.mcp_cut.remove(name);
+                let notice = format!("@{name} moved to a new conversation for new tools and kept its summary.");
                 self.agents[i].session = Some(m.session.clone());
                 self.agents[i].origin = None;
+                self.member_notice(i, notice, "member notice");
             }
             Ok(false) => {}
             Err(e) => self.error(format!("Could not settle @{name}'s move to the current tools: {e}")),

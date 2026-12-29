@@ -95,6 +95,10 @@ fn tool_move_uses_the_current_tools_and_the_queued_wake_once() {
     assert!(!body.contains("fake-pointer") && !body.contains("old private data"));
     assert_eq!(next["resume"], "");
     assert!(pending(&app).is_none() && !app.wants_tool_summary(0));
+    assert_eq!(
+        app.entries.iter().filter(|e| e.topic == "member notice" && e.text == "@ann moved to a new conversation for new tools and kept its summary.").count(),
+        1
+    );
     assert_eq!(std::fs::read_to_string(old_path).unwrap(), "{\"type\":\"thinking\",\"text\":\"old private data\"}\n");
 }
 

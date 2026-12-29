@@ -27,10 +27,13 @@ pixel and returns a bounded preview when the images differ. The `refusals`
 table records rule denials with sensitive values masked.
 
 An `ask` call returns as soon as the card is saved. You can answer later,
-even after a restart. A reply wakes only the member who asked. Existing
-Claude Code and OpenAI conversations keep their tool lists. Use
-`/clear @name` to start a new conversation with `ask`. A new Claude Code
-conversation uses `ask` in place of Claude Code's `AskUserQuestion`.
+even after a restart. A reply wakes only the member who asked. At a work
+boundary, Collab prepares a summary for a Claude Code member with an older
+tool list. On its next wake, Collab starts a new conversation with the
+current tools and carries the summary over. Claude Code uses `ask` in
+place of `AskUserQuestion` when the conversation has the Collab tool.
+For an existing OpenAI or Antigravity conversation without `ask`, use
+`/clear @name` to start a new conversation with it.
 
 In Tern, the question opens in the same popup as a poll. In the terminal,
 ↑ ↓ move between the choices, Enter selects one or opens the free-text
@@ -187,8 +190,10 @@ later, on the same machine and under the same user account.
 If the other group does not confirm the message, Collab tells the member
 that the result is uncertain and does not send it again. Message numbers
 belong to one group, so `to` does not work with `reply_to`. On Windows,
-Collab refuses `to`. An existing conversation keeps its tool list. Use
-`/clear @name` to start one that has `to`.
+Collab refuses `to`. Claude Code members with older tools move to a new
+conversation at a work boundary as described above. For an existing
+OpenAI or Antigravity conversation without `to`, use `/clear @name` to
+start one that has it.
 
 On Linux and macOS, Collab also refuses `collab say` and a pairing code to
 a process that belongs to another group. This is not full isolation:
