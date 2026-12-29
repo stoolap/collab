@@ -8,5 +8,4 @@ src/harness/openai/member.rs 1269 # Sign-in, instructions, side questions and tu
 src/harness/openai/oauth.rs 1291 # Sign-in, token store and refresh are together.
 src/http.rs 1249 # About 530 lines are in-file tests.
 src/platform/proc.rs 1823 # Process control for each system and in-file tests are together.
-src/tui/panels.rs 1309 # All terminal panels are together.
 src/tui/term.rs 1227 # All terminal cards are together.
