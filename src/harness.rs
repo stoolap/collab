@@ -120,6 +120,8 @@ pub struct Started {
     pub first_note_brief: Option<String>,
     /// It goes on with its session.
     pub resuming: bool,
+    /// It is Claude Code at an API address that is not Anthropic's.
+    pub other_address: bool,
 }
 
 /// Which program runs a member, by its model's company.

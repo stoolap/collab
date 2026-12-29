@@ -38,7 +38,7 @@ use crate::trust::{self, Blocked, Snapshot};
 /// off in a member unless the person set it: the MCP servers of the project
 /// and the user's own config still load.
 pub(crate) const NO_CONNECTORS: (&str, &str) = ("ENABLE_CLAUDEAI_MCP_SERVERS", "false");
-const USER_SETTINGS: [&str; 2] = ["--setting-sources", "user"];
+pub(super) const USER_SETTINGS: [&str; 2] = ["--setting-sources", "user"];
 
 /// The built-in tools a member starts with: what its work uses. Each tool's
 /// definition is in every call's prefix; Claude Code's full set made it 30k
@@ -221,13 +221,11 @@ pub(crate) fn command(l: &Launch, server: &str) -> io::Result<(Command, String, 
     if let Some(e) = l.effort {
         cmd.args(["--effort", e]);
     }
-    // one that continues an outside session runs in the root, where its
-    // session is; its worktree is its own to change, unasked
-    let extra = l.origin.map(|_| workdir_for(l.paths, l.name, l.hub.map(Arc::as_ref))).filter(|w| w != &l.paths.root);
+    let extra = added_dir(l);
     if let Some(extra) = &extra {
         cmd.arg("--add-dir").arg(extra);
     }
-    let blocked = match trust::decide(l.paths, trust_sources(&l.paths.root, l.dir, extra.as_deref())) {
+    let blocked = match project_settings(l, extra.as_deref()) {
         Ok(keys) => {
             for key in keys {
                 let _ = write!(prompt, "\nproject settings: {key}");
@@ -251,6 +249,18 @@ pub(crate) fn command(l: &Launch, server: &str) -> io::Result<(Command, String, 
         cmd.env("CLAUDE_CODE_SUBAGENT_MODEL", "haiku");
     }
     Ok((cmd, prompt, blocked, first_note_brief))
+}
+
+/// The worktree of a member that continues an outside session: it runs in
+/// the root, where its session is, and its worktree is its own to change,
+/// unasked.
+pub(super) fn added_dir(l: &Launch) -> Option<PathBuf> {
+    l.origin.map(|_| workdir_for(l.paths, l.name, l.hub.map(Arc::as_ref))).filter(|w| w != &l.paths.root)
+}
+
+/// The approved project settings of member `l`, or why it runs without them.
+pub(super) fn project_settings(l: &Launch, extra: Option<&Path>) -> Result<Vec<trust::Key>, Blocked> {
+    trust::decide(l.paths, trust_sources(&l.paths.root, l.dir, extra))
 }
 
 /// The same source selection for a member, the startup screen, and doctor.
@@ -307,7 +317,7 @@ pub(crate) fn trust_sources_stoppable(root: &Path, cwd: &Path, extra: Option<&Pa
 
 /// Where and with what environment Claude Code runs as member `l`: its
 /// own process and the `claude auth status` beside it alike.
-fn place(cmd: &mut Command, l: &Launch) {
+pub(super) fn place(cmd: &mut Command, l: &Launch) {
     cmd.current_dir(l.dir).env("COLLAB_MEMBER", l.name);
     // no claude.ai connectors: they reconnect on most wakes, each time a
     // notice in its context (GitHub #2); the person's own setting wins
@@ -379,6 +389,7 @@ fn start_inner(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>, first: O
     if let Some(hub) = l.hub {
         hub.set_program(l.name, gone.clone());
     }
+    let other_address = super::address::command_other(&cmd);
     let (child, stdin, stdout) = spawn(cmd, l, "claude")?;
     let _ = tx.send((ix, AgentEvent::ProjectSettings(blocked)));
     let moves = l.hub.map(|hub| hub.moves.clone()).unwrap_or_default();
@@ -408,7 +419,7 @@ fn start_inner(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>, first: O
         None => proc.listen(stdout, ix, tx, parse)?,
     }
     proc.write(&json!({"type":"control_request", "request_id":SKILL_INVENTORY, "request":{"subtype":"initialize"}})).inspect_err(|_| proc.kill())?;
-    Ok(Started { proc: Box::new(proc), prompt: Some(prompt), first_note_brief, resuming: l.session.is_some() })
+    Ok(Started { proc: Box::new(proc), prompt: Some(prompt), first_note_brief, resuming: l.session.is_some(), other_address })
 }
 
 #[cfg(test)]

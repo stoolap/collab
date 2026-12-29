@@ -154,6 +154,55 @@ fn a_member_on_another_address_has_no_known_price() {
     assert!(!text.contains('$') && text.contains("3k in (90% cached) · 120 out") && text.contains("leaves out @kite"), "{text}");
 }
 
+/// Claude Code's own settings file gives the address: from the next start
+/// of the process, a side question or collab, and no longer than that.
+#[test]
+fn an_address_in_claude_codes_settings_has_no_known_price() {
+    let mut bed = Bed::new(&["kite"], OWN);
+    let file = bed.app.paths.root.join("config/settings.json");
+    bed.turn();
+    assert!(!bed.app.agents[0].price_unknown());
+    std::fs::write(&file, format!(r#"{{"env":{{"ANTHROPIC_BASE_URL":"{OTHER}"}}}}"#)).unwrap();
+    assert!(bed.aside().contains("side answer: price not known, 9k tokens"));
+    bed.restart();
+    assert!(bed.app.agents[0].price_unknown());
+    bed.turn();
+    assert!(bed.app.agents[0].price_unknown());
+    assert_eq!(bed.row(), format!("0.5 | 0.5 | {CLAUDE_OTHER} | 1000 | 40"));
+    let text = bed.spend();
+    assert!(text.contains("leaves out @kite: price not known") && !text.contains("site.test"), "{text}");
+    // a broken file is no address, and nothing is said of it
+    let said = bed.app.entries.len();
+    std::fs::write(&file, "{").unwrap();
+    bed.restart();
+    assert!(!bed.app.agents[0].price_unknown());
+    assert_eq!(bed.app.entries.len(), said);
+}
+
+/// Settings of a project that is not approved do not reach the process.
+#[test]
+fn a_projects_address_counts_once_the_project_is_approved() {
+    let mut bed = Bed::new(&["kite"], OWN);
+    let root = bed.app.paths.root.clone();
+    // approvals are not kept in the project
+    let data = tempfile::tempdir().unwrap();
+    bed.app.paths.data = data.path().to_owned();
+    std::fs::create_dir(data.path().join("env")).unwrap();
+    bed.address(OWN);
+    std::fs::create_dir_all(root.join(".claude")).unwrap();
+    std::fs::write(root.join(".claude/settings.json"), format!(r#"{{"env":{{"ANTHROPIC_BASE_URL":"{OTHER}"}}}}"#)).unwrap();
+    bed.restart();
+    assert!(!bed.app.agents[0].price_unknown());
+    bed.turn();
+    assert!(!bed.app.agents[0].price_unknown());
+    let sources = harness::claude::trust_sources(&root, &root, None).unwrap();
+    crate::trust::Records::approve(&bed.app.paths, sources.iter().map(|source| source.key)).unwrap();
+    bed.restart();
+    assert!(bed.app.agents[0].price_unknown());
+    bed.turn();
+    assert!(bed.app.agents[0].price_unknown());
+}
+
 /// A side question's process reads the address as it starts: its price is
 /// that address's, not that of the member's process, which runs on.
 #[test]

@@ -227,7 +227,7 @@ fn start_with(mut cmd: Command, l: &Launch, exe: &Path, old_dir: Option<PathBuf>
         client.quick_tasks = set >= Query::Quick;
         prompt.push_str(suffix);
     }
-    Ok(Started { proc: Box::new(client), prompt: Some(prompt), first_note_brief: None, resuming: previous.is_some() })
+    Ok(Started { proc: Box::new(client), prompt: Some(prompt), first_note_brief: None, resuming: previous.is_some(), other_address: false })
 }
 
 /// Antigravity loaded launchers from its current and additional directories.

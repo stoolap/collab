@@ -107,7 +107,7 @@ pub(super) fn kept_agent(paths: &Paths, hub: &Hub, opts: &Options, route: harnes
         a.dir = worktree::workdir_for(paths, n, Some(hub));
     }
     // its spend and contexts before a restart
-    a.other_address = harness::claude::address::member_other(paths, n);
+    a.other_address = harness::claude::address::member_other(&a.launch(paths, opts, "", None));
     if a.price_unknown()
         && let Ok(used) = hub.read(|s| s.turns_used(n, crate::store::CLAUDE_OTHER))
     {

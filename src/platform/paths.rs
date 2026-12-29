@@ -597,8 +597,20 @@ pub fn account_home() -> Option<PathBuf> {
     if cfg!(windows) { home_of(|v| std::env::var_os(v), std::env::home_dir) } else { std::env::home_dir() }
 }
 
-fn home_of(var: impl Fn(&str) -> Option<std::ffi::OsString>, account: impl FnOnce() -> Option<PathBuf>) -> Option<PathBuf> {
+pub(crate) fn home_of(var: impl Fn(&str) -> Option<std::ffi::OsString>, account: impl FnOnce() -> Option<PathBuf>) -> Option<PathBuf> {
     var("HOME").or_else(|| var("USERPROFILE")).map(PathBuf::from).or_else(account)
+}
+
+/// The folder of Claude Code's managed settings files.
+#[cfg(not(test))]
+pub(crate) fn claude_policy() -> &'static Path {
+    Path::new(if cfg!(windows) {
+        r"C:\Program Files\ClaudeCode"
+    } else if cfg!(target_os = "macos") {
+        "/Library/Application Support/ClaudeCode"
+    } else {
+        "/etc/claude-code"
+    })
 }
 
 /// Claude Code's program: claude when it is on PATH, as before; else

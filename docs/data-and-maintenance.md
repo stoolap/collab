@@ -143,10 +143,17 @@ for each address, so Collab does not use those dollars if the host is not
   `reported_usd` keep the last known totals.
 
 An `ANTHROPIC_BASE_URL` in the environment that starts Collab counts in the
-same way. A proxy that sends requests to Anthropic also has another address,
-so its price is not known. Collab does not read an address in Claude Code's
-own `settings.json`. Dollars recorded by version 0.9.2 or earlier stay in the
-charts by day.
+same way. So does one in the `env` block of a Claude Code settings file that
+the member uses: user, project, local or managed. Such a file has priority
+over the environment, as in Claude Code. Collab reads the files when a member's
+process starts and when Collab starts. A change that a running member applies
+counts from its next start. Collab does not see an address in server-managed
+settings, a macOS configuration profile, the Windows registry, a policy helper
+or, on WSL, the Windows policy files.
+
+A proxy that sends requests to Anthropic also has another address, so its price
+is not known. Dollars recorded by version 0.9.2 or earlier stay in the charts by
+day.
 
 ## Try the Claude Code search agent
 
