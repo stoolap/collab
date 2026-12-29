@@ -49,9 +49,11 @@ pub(crate) mod claude_sessions;
 pub(crate) mod close_screen;
 pub(crate) mod commands;
 pub(crate) mod context;
+mod context_usage;
 pub(crate) mod decision;
 mod delivery;
 pub(crate) mod diags;
+mod entry;
 pub(crate) mod events;
 pub(crate) mod gitdiff;
 pub(crate) mod help;
@@ -65,6 +67,7 @@ pub(crate) mod matches;
 pub(crate) mod member_command;
 mod members;
 pub(crate) mod model_picker;
+mod models;
 mod news;
 pub mod nocommit;
 pub(crate) mod other_endpoints;
@@ -85,7 +88,9 @@ mod skill_commands;
 pub(crate) mod spend;
 pub(crate) mod startup;
 mod stopped_jobs;
+mod suggestions;
 mod task_context;
+mod task_parts;
 pub(crate) mod testrun;
 pub(crate) mod trust;
 pub(crate) mod tsp;
@@ -96,7 +101,11 @@ mod web_package;
 pub(crate) use crate::platform::paths::{NAME_FILE, TITLE_FILE};
 pub(crate) use crate::text::base64;
 use context::*;
+pub(crate) use context_usage::*;
+pub use context_usage::{Usage, usage};
+pub(crate) use entry::*;
 pub(crate) use members::PersonalShellResult;
+pub(crate) use models::*;
 pub(crate) use preview::staged;
 pub use program_resume::ResumeToken;
 pub(crate) use screen_data::*;
@@ -106,6 +115,8 @@ pub use session::{
 };
 use spend::*;
 use startup::*;
+pub(crate) use suggestions::*;
+use task_parts::*;
 pub use tsp::WebScreenInbox;
 
 #[cfg(test)]
@@ -317,280 +328,12 @@ fn scheduled(rest: &str, now: chrono::DateTime<chrono::Local>) -> Result<Option<
     Ok(Some((at, who, title)))
 }
 
-/// A member's plan post, which the Plan panel reviews row by row.
-fn is_plan(e: &Entry) -> bool {
-    matches!(e.kind, Kind::Post { .. }) && e.post > 0 && e.text.starts_with("[plan] ")
-}
-
 impl App {
     /// The newest plan in entry `i`'s conversation, to review from My
     /// messages.
     pub(crate) fn plan_in(&self, i: usize) -> Option<usize> {
         self.thread(i).into_iter().rev().find(|&j| is_plan(&self.entries[j]))
     }
-}
-
-/// collab's notice of a release's notes or an installed update.
-pub(crate) fn is_update(e: &Entry) -> bool {
-    e.who == SYSTEM && e.kind == Kind::Info && matches!(e.topic.as_str(), "news" | "update" | "cleared")
-}
-
-#[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
-pub(crate) enum Kind {
-    /// The user's own message.
-    Mine,
-    /// A member's post to the group.
-    Post {
-        to_me: bool,
-    },
-    /// collab's notice: tasks, joins, leaves.
-    Notice,
-    /// What a member says in its own conversation.
-    Text,
-    /// What a member thought before it acted.
-    Thinking,
-    Tool(ToolState),
-    Ask(AskState),
-    Info,
-    Error,
-}
-
-// Keep the same closing note inline when the pane is resized.
-pub(crate) const CLOSING_NOTE_WIDTH: usize = 64;
-
-#[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
-pub(crate) enum ToolState {
-    Running,
-    Ok,
-    Failed,
-    #[serde(skip)]
-    Interrupted,
-}
-
-#[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
-pub(crate) enum AskState {
-    Pending,
-    Allowed,
-    Denied,
-    Withdrawn,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum AttemptLine {
-    Kept,
-    Pending,
-    Discarded,
-}
-
-pub(crate) struct Entry {
-    /// Session-local stream identity. Trimming keeps entries in this order.
-    pub(crate) serial: u64,
-    pub(crate) at: String,
-    pub(crate) who: String,
-    /// The member whose conversation this is from, if any.
-    pub(crate) agent: Option<usize>,
-    pub(crate) kind: Kind,
-    pub(crate) text: String,
-    /// Whether Tern should give the completed message its full line width.
-    wide_table: std::cell::OnceCell<bool>,
-    /// The full content, for the detail view.
-    pub(crate) detail: String,
-    /// Tool presentation from the live event. Older entries derive it from their heading.
-    tool_style: Option<agents::ToolStyle>,
-    /// Tern-only compaction detail. Do not keep it in the saved stream.
-    compaction: Option<Box<CompactionSummary>>,
-    pub(crate) ask: Option<AskReq>,
-    /// Shown on one line: a member's closing words in a turn it posted in,
-    /// which mostly repeat the post.
-    pub(crate) fold: bool,
-    /// A tool call a later one of the same member's run stands for: shown
-    /// only when one member's stream is.
-    hidden: bool,
-    /// A stored post restored for My messages, not for the stream.
-    pub(crate) inbox_only: bool,
-    attempt: AttemptLine,
-    /// How many tool calls before this one its run hides.
-    pub(crate) run: usize,
-    /// An edit's diff: where, the lines it removes and adds, and the
-    /// unchanged lines around them.
-    pub(crate) diff: Vec<(Mark, String)>,
-    patch: Option<RecordedPatch>,
-    /// When the entry came, to tell how long a tool call took.
-    pub(crate) since: Instant,
-    /// What a notice of collab's is about: "review", "merge", "join"…
-    pub(crate) topic: String,
-    /// Whom, which task and which commit a notice of collab's is about;
-    /// empty for the rest, and for a notice from before collab kept it.
-    about: About,
-    /// How long a tool call took, once it ended.
-    pub(crate) took: Option<std::time::Duration>,
-    /// Start observed on the provider stream, separate from entry order.
-    pub(crate) remote_start: Option<Instant>,
-    /// A message's id in the group, 0 for the rest: a reply names it.
-    pub(crate) post: i64,
-    /// A shell call's test run, read from its output once it ended.
-    pub(crate) tests: Option<testrun::TestRun>,
-    /// The files a shell call's diff (git diff, git show) changes.
-    pub(crate) diffs: Vec<gitdiff::FileDiff>,
-    /// A gh call's CI jobs, read from its output once it ended.
-    pub(crate) ci: Option<Vec<ci::Job>>,
-    /// A cargo call's errors and warnings, read from its output once it ended.
-    pub(crate) diags: Option<Vec<diags::Diag>>,
-    /// A grep's or rg's matches, read from its output once it ended.
-    pub(crate) matches: Option<matches::Matches>,
-    /// An Agent call's subagent: its type, and what it does now while it
-    /// runs in the background.
-    pub(crate) sub: Option<(String, String)>,
-    /// An Agent call sent to the background, by its task id (the agentId
-    /// its launch names, what stop_task takes): a card in the tray until
-    /// its report comes.
-    bg: Option<String>,
-    /// An Agent call's id: its subagent's steps are `under` it.
-    pub(crate) call: String,
-    /// A subagent's step: the id of the Agent call that runs it. Its sheet
-    /// shows it, never the stream.
-    pub(crate) under: String,
-    /// The members a message of the person's went to, read once from its
-    /// mentions: one member's stream shows it.
-    to: Vec<usize>,
-    /// The HTTP status a failed turn's provider gave, for its badge.
-    code: Option<u16>,
-    /// A tool call the model still writes: the lines its text has so far.
-    /// The call's input comes with its `ToolUse`.
-    pub(crate) preparing: Option<usize>,
-    /// Display only. The pending mask and its masked text leave together.
-    pub(crate) live_code: Option<Box<LiveCode>>,
-}
-
-#[derive(Default)]
-pub(crate) struct LiveCode {
-    pub(crate) text: String,
-    mask: secrets::Stream,
-    pub(crate) newlines: usize,
-    /// An edit's: its text is whole lines, each after its sign (`-`, `+`).
-    pub(crate) diff: Option<Box<DiffMask>>,
-}
-
-/// An edit's lines as they come, masked a whole line at a time without
-/// its sign. One mask sees every line in order, those around the change
-/// too, as `secrets::mask_lines` reads the finished diff: once a PEM key's
-/// BEGIN line is seen, on either side, its lines stay hidden on both.
-#[derive(Default)]
-pub(crate) struct DiffMask {
-    line: String,
-    mask: secrets::LineMask,
-}
-
-pub(crate) const CODE_TAIL: usize = 8;
-
-pub(crate) const TURN_ENDED: &str = "· turn ended";
-
-struct CompactionSummary {
-    text: Box<str>,
-    open: bool,
-    truncated: bool,
-    plain: bool,
-}
-
-impl Entry {
-    /// A member post's kind and body: "[finding] …" gives ("finding", "…").
-    /// Only a post carries a kind; any other entry, the person's
-    /// "[image: …] …" too, is body whole.
-    fn post_kind(&self) -> (&str, &str) {
-        match self.kind {
-            Kind::Post { .. } => self.text.strip_prefix('[').and_then(|t| t.split_once("] ")).unwrap_or(("", &self.text)),
-            _ => ("", &self.text),
-        }
-    }
-
-    /// A message's first non-blank line, after its kind: what the `#` list
-    /// and a `re://` card show of it.
-    fn first_line(&self) -> &str {
-        self.post_kind().1.lines().find(|l| !l.trim().is_empty()).unwrap_or_default()
-    }
-
-    /// Tern expands summarized tool runs, but not superseded member plans.
-    fn is_tool_step(&self) -> bool {
-        matches!(self.kind, Kind::Tool(_)) && (!self.hidden || !self.text.starts_with("TodoWrite"))
-    }
-
-    fn can_retry(&self) -> bool {
-        self.kind == Kind::Info && matches!(self.topic.as_str(), "failed" | "btw failed" | "report failed")
-    }
-
-    fn is_retry_notice(&self) -> bool {
-        self.can_retry() || (self.kind == Kind::Info && matches!(self.topic.as_str(), "retried" | "btw retried"))
-    }
-
-    /// A failure row's head: whose turn, or side answer, failed.
-    pub(crate) fn failure_head(&self) -> String {
-        // a side question's Retry asks it again aside
-        let said = if self.topic.starts_with("btw") { "side answer" } else { "turn" };
-        format!("@{}'s {said} failed", self.who)
-    }
-
-    /// What a failure row's Copy error copies: its head, its status and
-    /// why, as the row shows them.
-    fn failure_text(&self) -> String {
-        match self.code {
-            Some(code) => format!("{} [{code}]: {}", self.failure_head(), self.detail),
-            None => format!("{}: {}", self.failure_head(), self.detail),
-        }
-    }
-}
-
-pub(crate) struct AskReq {
-    request_id: String,
-    input: Value,
-    suggestions: Value,
-    pub(crate) group_commands: bool,
-    /// A rule's ask (`AgentEvent::RuleAsk`): its refusal, sent on a no; a
-    /// yes allows this one call, never always.
-    pub(crate) rule: Option<String>,
-    /// An MCP call's ask (`AgentEvent::McpAsk`): its own approval scope.
-    mcp: bool,
-    /// A browser origin approval, with its own scope and literal target.
-    browser: bool,
-    /// A message to another project: the card has its whole text, literal,
-    /// and allows this one send.
-    pub(crate) outside: bool,
-    /// The Claude warning this card showed, if any: tool and prior call.
-    mcp_warning: Option<(String, String)>,
-    /// An Antigravity card belongs to the pending server request.
-    server_answer: Option<mpsc::Sender<crate::mcp_tools::Approval>>,
-    /// Its key in the asks table's writer.
-    row: u64,
-    /// The person allowed it always: the row's outcome is "always".
-    always: bool,
-}
-
-/// An entry as collab keeps it over a restart: its member by
-/// name, no live ask, no clock.
-#[derive(serde::Serialize, serde::Deserialize)]
-struct Kept {
-    at: String,
-    who: String,
-    agent: Option<String>,
-    kind: Kind,
-    text: String,
-    detail: String,
-    fold: bool,
-    hidden: bool,
-    run: usize,
-    diff: Vec<(Mark, String)>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    patch: Option<RecordedPatch>,
-    topic: String,
-    took: Option<Duration>,
-    post: i64,
-    #[serde(default)]
-    about: About,
-    /// Unread in My messages: a restart keeps it so.
-    #[serde(default)]
-    unread: bool,
-    /// A failed turn's HTTP status. The rest keep their bytes without it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    code: Option<u16>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -614,164 +357,6 @@ pub(crate) struct DiffNote {
     pub(crate) row: usize,
     at: String,
     pub(crate) text: String,
-}
-/// What fills a member's context, as Claude Code's /context tells it: its
-/// model, the tokens used of its window, and each category's tokens and
-/// share of the window in percent.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Usage {
-    pub model: String,
-    pub used: u64,
-    pub window: u64,
-    pub rows: Vec<(String, u64, f64)>,
-    request_cache: Option<(u64, u64)>,
-}
-
-impl Usage {
-    /// The count and model share a line. An OpenAI request's cache counts do not.
-    pub(crate) fn heading(&self) -> (String, &str, Option<String>) {
-        let size = format!("{} of {}", k(self.used), k(self.window));
-        let cache = self.request_cache.map(|(cached, new)| format!("last request · cached {} · new {}", count(cached), count(new)));
-        (size, &self.model, cache)
-    }
-}
-
-/// An OpenAI member's context as its last answered request filled it, in
-/// the /context table's form: none before its first, after a compaction
-/// (its request held the context before it) or with no window known. Its
-/// rows are as Claude Code's /context's: its kept prompt's parts, estimated
-/// from their size ("~"), then its conversation, the service's input less
-/// them, its answer, and the room left, the buffer as `route`
-/// compacts.
-pub(crate) fn requested(a: &Agent, route: harness::provider::Route) -> Option<Usage> {
-    let [input, cached, output, reasoning] = a.last;
-    if !a.harness.features().records_requests || a.window == 0 || a.context == 0 || input == 0 || a.last_compact {
-        return None;
-    }
-    let provider = Provider::for_kind(a.harness)?;
-    let share = |n: u64| (n as f64 * 1000.0 / a.window as f64).round() / 10.0;
-    let mut kept = a.prompt_tokens.as_ref().filter(|p| a.session.as_deref() == Some(p.0.as_str())).map_or([0; 4], |p| p.1);
-    // a short conversation's input under the estimate: the parts shrink
-    // with it, and the total stays the service's
-    let sum: u64 = kept.iter().sum();
-    if sum > input {
-        kept = kept.map(|n| n * input / sum);
-    }
-    // past the compaction point the buffer holds part of the request: that
-    // part is counted once, in its rows
-    let buffer = (a.window - provider.compact_at(Some(a.window), route)).min(a.window.saturating_sub(input + output));
-    let parts = ["System prompt ~", "AGENTS.md ~", "Skills ~", "Tools ~"].into_iter().zip(kept).filter(|p| p.1 > 0);
-    let rows = parts.chain([
-        ("Messages", input - kept.iter().sum::<u64>()),
-        ("Reasoning", reasoning),
-        ("Answer", output.saturating_sub(reasoning)),
-        ("Free space", a.window.saturating_sub(input + output + buffer)),
-        ("Autocompact buffer", buffer),
-    ]);
-    let model = a.model.as_deref().or_else(|| a.init.as_ref().map(|i| i.model.as_str())).unwrap_or_default();
-    Some(Usage {
-        model: model.strip_prefix(a.harness.features().prefix).unwrap_or(model).to_owned(),
-        used: input + output,
-        window: a.window,
-        rows: rows.map(|(c, n)| (c.to_owned(), n, share(n))).collect(),
-        request_cache: Some((cached, input.saturating_sub(cached))),
-    })
-}
-
-/// Why an OpenAI member's Context shows no tokens: it compacted, or it sent
-/// no request in this conversation.
-fn unmeasured(a: &Agent) -> String {
-    if a.last_compact {
-        format!("@{}'s context was compacted: its size comes with its next request", a.name)
-    } else {
-        format!("@{} has sent no request in this conversation", a.name)
-    }
-}
-
-/// A member's last /context table brought to its context now (`tokens`,
-/// as each call tells it): what else fills it hardly moves in a session,
-/// so the difference is its messages', and less free space.
-pub(crate) fn live(u: &Usage, tokens: u64) -> Usage {
-    let mut u = u.clone();
-    if tokens == 0 || u.window == 0 {
-        return u;
-    }
-    let more = tokens as i64 - u.used as i64;
-    for (c, n, share) in &mut u.rows {
-        *n = match c.as_str() {
-            "Messages" => (*n as i64 + more).max(0) as u64,
-            "Free space" => (*n as i64 - more).max(0) as u64,
-            _ => continue,
-        };
-        *share = (*n as f64 * 1000.0 / u.window as f64).round() / 10.0;
-    }
-    u.used = tokens;
-    u
-}
-
-/// Reads /context's reply ("## Context Usage", a "**Tokens:** 14.6k / 1m
-/// (1%)" line, then a "| Category | Tokens | Percentage |" table); None
-/// for any other text. Public for the real smoke test, which reads a real
-/// reply with it.
-pub fn usage(text: &str) -> Option<Usage> {
-    let rest = text.strip_prefix(member_types::CONTEXT_HEADING)?;
-    // "14.6k", "1m", "~140", "823"
-    let tokens = |s: &str| -> Option<u64> {
-        let s = s.trim().trim_start_matches('~');
-        let (n, times) = match s.chars().last()? {
-            'k' => (&s[..s.len() - 1], 1e3),
-            'm' => (&s[..s.len() - 1], 1e6),
-            _ => (s, 1.0),
-        };
-        Some((n.parse::<f64>().ok()? * times).round() as u64)
-    };
-    let mut u = Usage { model: String::new(), used: 0, window: 0, rows: Vec::new(), request_cache: None };
-    let mut table = false;
-    for line in rest.lines().map(str::trim) {
-        if let Some(m) = line.strip_prefix("**Model:**") {
-            u.model = m.trim().to_owned();
-        } else if let Some((used, window)) = line.strip_prefix("**Tokens:**").and_then(|t| t.split_once('/')) {
-            u.used = tokens(used)?;
-            u.window = tokens(window.split('(').next()?)?;
-        } else if line.starts_with("| Category") {
-            table = true;
-        } else if table && line.starts_with('|') {
-            let cells: Vec<&str> = line.trim_matches('|').split('|').map(str::trim).collect();
-            if let [name, n, share] = cells[..]
-                && let (Some(n), Ok(share)) = (tokens(n), share.trim_end_matches('%').parse())
-            {
-                u.rows.push((name.to_owned(), n, share));
-            }
-        } else if table {
-            // the table ends; the ones after it are a category's parts
-            break;
-        }
-    }
-    (u.window > 0 && !u.rows.is_empty()).then_some(u)
-}
-
-/// Whether a /context table is of the model member `a` runs ("claude-opus-5-5"
-/// both, a "[1m]" tail aside); a member not started yet, or whose program
-/// says no model, is not known to run another.
-fn of_its_model(a: &Agent, u: &Usage) -> bool {
-    let base = |m: &str| m.split('[').next().unwrap_or_default().trim().to_owned();
-    a.init.as_ref().is_none_or(|i| i.model.is_empty() || base(&i.model) == base(&u.model))
-}
-
-/// Where a member's last /context reply is kept, so a restart, which goes
-/// on with its session, has its table at once.
-fn context_file(paths: &Paths, name: &str) -> std::path::PathBuf {
-    paths.data.join("context").join(format!("{name}.md"))
-}
-
-/// A renamed member's kept table goes with it: its conversation is the same.
-fn rename_context(paths: &Paths, old: &str, new: &str) {
-    let _ = std::fs::rename(context_file(paths, old), context_file(paths, new));
-}
-
-/// The members' tables kept before a restart.
-fn kept_usages(paths: &Paths, names: &[String]) -> HashMap<String, Usage> {
-    names.iter().filter_map(|n| Some((n.clone(), usage(&std::fs::read_to_string(context_file(paths, n)).ok()?)?))).collect()
 }
 
 /// A recent commit. The author is "@x" when a merge names the member.
@@ -1080,177 +665,6 @@ pub(crate) struct AskText {
 }
 
 const MAX_ENTRIES: usize = 20_000;
-pub(crate) const VISIBLE_SUGGESTIONS: usize = 3;
-const SUGGESTION_TTL: Duration = Duration::from_secs(10 * 60);
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Suggestion {
-    pub(crate) text: String,
-    expires: Instant,
-}
-
-impl Suggestion {
-    pub(crate) fn for_member(&self, name: &str) -> Option<&str> {
-        self.text.strip_prefix('@')?.strip_prefix(name)?.strip_prefix(' ')
-    }
-}
-
-fn forget_suggestion(suggestions: &mut Vec<Suggestion>, name: &str) {
-    suggestions.retain(|s| s.for_member(name).is_none());
-}
-
-impl App {
-    fn remember_suggestion(&mut self, name: &str, body: &str, now: Instant) {
-        forget_suggestion(&mut self.ghosts, name);
-        self.ghosts.push(Suggestion { text: format!("@{name} {body}"), expires: now + SUGGESTION_TTL });
-    }
-
-    /// Receipt order is also deadline order. When nothing is due, read
-    /// only the first deadline; otherwise remove the expired prefix.
-    pub(crate) fn suggestion_tick(&mut self, now: Instant) -> (bool, Option<Instant>) {
-        let expired = self.ghosts.iter().take_while(|s| s.expires <= now).count();
-        if expired > 0 {
-            self.ghosts.drain(..expired);
-        }
-        (expired > 0, self.ghosts.first().map(|s| s.expires))
-    }
-}
-
-pub(crate) fn suggestion_placeholder(text: &str, width: usize) -> String {
-    use unicode_width::UnicodeWidthStr;
-    const HINT: &str = "⇥ Tab  ";
-    if width <= HINT.width() {
-        return suggestion_label(HINT, width);
-    }
-    format!("{HINT}{}", suggestion_label(text, width - HINT.width()))
-}
-
-pub(crate) fn suggestion_label(text: &str, width: usize) -> String {
-    use unicode_width::UnicodeWidthStr;
-    if text.width() <= width {
-        text.to_owned()
-    } else if width == 0 {
-        String::new()
-    } else {
-        cut(text, width - 1)
-    }
-}
-
-/// A held task past this many times the median cost of a finished one is
-/// over its budget, once BUDGET_KNOWN tasks have a cost.
-const BUDGET: f64 = 3.0;
-const BUDGET_KNOWN: usize = 5;
-
-/// A task's clock and its spend: each owner's from its own claim, so a
-/// task given back and taken by another costs the two parts, not the
-/// difference of two members' totals.
-#[derive(Default)]
-struct Claim {
-    /// Its first claim; none when that is not known.
-    at: Option<Instant>,
-    /// Who holds it now, from its claim; none once given back.
-    owner: Option<Part>,
-    /// What the owners before spent on it, in the parts ended (App::given
-    /// has those not yet).
-    earlier: f64,
-    /// How those parts were paid; none before the first ends.
-    paid: Option<Paid>,
-    /// The turn ends between which the owners before worked on it, in
-    /// those parts: their tokens, as `earlier` is their dollars.
-    spans: Vec<Worked>,
-    /// A part of an owner before has no price: the task's cost is not
-    /// known.
-    unknown: bool,
-}
-
-/// A member and two of its turn ends: what it used between them went to
-/// a task.
-type Worked = (String, store::At, store::At);
-
-/// A done waiting on a part given back (App::due).
-type Due = (i64, usize, i64, Option<Priced>, Vec<Worked>);
-
-/// A part's dollars and how they were paid.
-type Priced = (f64, Paid);
-
-/// An owner's hold of a task, from its claim. A member's turn goes to one
-/// task: the one it works on, which it claimed or had sent back last of
-/// those it holds not in review; the others wait.
-struct Part {
-    who: String,
-    /// What it had spent in all at its claim, less what it spent while the
-    /// part waited.
-    since: f64,
-    /// How it paid then, and how many times its way to pay had changed
-    /// (App::paid_now): a change since makes the part Mixed.
-    paid: (Paid, u32),
-    /// What its member had spent in all when the part began to wait; none
-    /// while its member works on it.
-    waits: Option<f64>,
-    /// Done and in review: it waits until sent back.
-    done: bool,
-    /// When it last became its member's work, of App::works: the last one
-    /// held not in review is.
-    order: u64,
-    /// The turn ends between which its member worked on it, the last open
-    /// while it does: its tokens.
-    spans: Vec<(store::At, Option<store::At>)>,
-}
-
-impl Part {
-    /// A part from a claim at `spent`, waiting until App::work_on.
-    fn new(who: &str, spent: f64, paid: (Paid, u32), order: u64) -> Self {
-        Part { who: who.to_owned(), since: spent, paid, waits: Some(spent), done: false, order, spans: Vec::new() }
-    }
-
-    /// How it was paid, with its member paying as `now` (App::paid_now).
-    fn paid(&self, now: (Paid, u32)) -> Paid {
-        paid_as(self.paid, now)
-    }
-
-    /// What its member spent on it, with its member's spend in all at
-    /// `spent`.
-    fn spent(&self, spent: f64) -> f64 {
-        self.waits.unwrap_or(spent) - self.since
-    }
-
-    /// It waits from the turn end at `spent`, `at`.
-    fn wait(&mut self, (spent, at): store::TurnEnd) {
-        if self.waits.is_none() {
-            self.waits = Some(spent);
-            if let Some(span) = self.spans.last_mut() {
-                span.1 = Some(at);
-            }
-        }
-    }
-
-    /// Its member works on it from the turn end at `spent`, `at`.
-    fn go_on(&mut self, (spent, at): store::TurnEnd) {
-        if let Some(waited) = self.waits.take() {
-            self.since += spent - waited;
-            self.spans.push((at, None));
-        }
-    }
-
-    /// Its spans, the one open to `to`.
-    fn spans_to(&self, to: store::At) -> impl Iterator<Item = Worked> + '_ {
-        self.spans.iter().map(move |&(from, upto)| (self.who.clone(), from, upto.unwrap_or(to)))
-    }
-}
-
-/// How a part was paid that began paying as `was`, its member paying as
-/// `now` (App::paid_now): a change between makes it Mixed.
-fn paid_as(was: (Paid, u32), now: (Paid, u32)) -> Paid {
-    if was.1 == now.1 { was.0 } else { was.0.and(now.0).and(Paid::Mixed) }
-}
-
-/// What a member spent on a part, its spend in all at `spent`: none on a
-/// plan with no dollars for it, as a $0 would pull the budget's median
-/// down.
-fn part(p: &Part, spent: f64, on_plan: bool) -> Option<f64> {
-    let part = p.spent(spent).max(0.0);
-    (!on_plan || part >= 0.005).then_some(part)
-}
 
 /// How many of the person's messages ↑ walks back through.
 const SENT: usize = 100;
@@ -1296,80 +710,6 @@ const PASTE_BYTES: usize = 800;
 const RUN_EVERY: Duration = Duration::from_secs(15);
 /// How long a member's restart waits for the turns under way to end.
 const RESTART_WAIT: Duration = Duration::from_secs(10 * 60);
-
-/// Each program's suggested models in picker order, each followed by the
-/// ones its service lists, then the group's default; beside each, the
-/// name its service gives it ("GPT-6.2 Sol"), else "".
-fn model_rows(include_others: bool) -> impl Iterator<Item = (String, String)> {
-    harness::Kind::ALL
-        .into_iter()
-        // the codex wrapper is no choice: its models run on OpenAI
-        .filter(|&k| k != harness::Kind::Wrapper)
-        .filter(move |&k| include_others || k != harness::Kind::Others)
-        .flat_map(|k| {
-            let f = k.features();
-            let listed = f.listed.map(|l| l()).unwrap_or_default();
-            f.models.iter().map(|m| ((*m).to_owned(), String::new())).chain(listed.into_iter().map(move |(m, name)| (format!("{}{m}", f.prefix), name)))
-        })
-        .chain([("default".to_owned(), String::new())])
-}
-
-/// `model_rows`' models alone.
-fn model_ids() -> impl Iterator<Item = String> {
-    model_rows(true).map(|(m, _)| m)
-}
-
-pub(crate) fn sign_in_choice(id: &str) -> Option<Provider> {
-    Provider::named(id.strip_prefix("login:")?)
-}
-
-/// Why no OpenAI model is listed, when none is: the plan's list comes
-/// with a sign-in.
-fn unlisted() -> Option<&'static str> {
-    Provider::group_account().models().is_empty().then_some("sign in to see the plan's models")
-}
-
-/// Whether /model and /spawn accept this choice.
-fn known_model(m: &str) -> bool {
-    let m = crate::model_names::openai_of(m);
-    m == "default" || harness::Kind::of(Some(&m)).features().accepts(&m)
-}
-
-/// A model as the screen names it, company/model:
-/// Claude Code's aliases are kept bare, as it takes them.
-pub(crate) fn shown(m: &str) -> String {
-    if m == "default" || m.contains('/') { m.to_owned() } else { format!("{}{m}", harness::Kind::of(Some(m)).features().prefix) }
-}
-
-/// A typed model as it is kept: anthropic/opus is Claude Code's opus, and
-/// the old OpenAI alias and the wrapper's codex/X are openai/X.
-fn typed(m: &str) -> String {
-    let m = crate::model_names::openai_of(m);
-    harness::Kind::of(Some(&m)).features().typed(&m).to_owned()
-}
-
-/// The models by their shown names, for a usage line.
-fn models_shown(default: bool) -> String {
-    let choices = model_ids().filter(|m| default || m != "default").map(|m| shown(&m));
-    let custom = harness::Kind::ALL
-        .into_iter()
-        .filter(|&k| k != harness::Kind::Wrapper)
-        .map(|k| k.features())
-        .filter(|f| !f.bare_aliases && f.listed.is_none() && !f.catalog_ids)
-        .map(|f| format!("{}…", f.prefix));
-    choices.chain(custom).chain(unlisted().map(str::to_owned)).collect::<Vec<_>>().join(", ")
-}
-
-/// The effort levels a member can think at (/effort), least first.
-const EFFORTS: [&str; 6] = ["low", "medium", "high", "xhigh", "max", "default"];
-
-pub(crate) fn efforts_for(kind: harness::Kind) -> &'static [&'static str] {
-    kind.features().efforts.unwrap_or(&EFFORTS)
-}
-
-pub(crate) fn members_effort_label<'a>(kind: harness::Kind, effort: &'a str, claude_default: &'a str) -> &'a str {
-    if effort != "default" { effort } else { kind.features().default_effort.unwrap_or(claude_default) }
-}
 
 /// The roles a member can be given in the Members window, none first.
 pub(crate) const ROLES: [Option<Role>; 4] = [None, Some(Role::Writer), Some(Role::Reviewer), Some(Role::Advisor)];

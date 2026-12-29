@@ -1,7 +1,6 @@
 # Production Rust files over 1,200 lines: path, line count, reason.
 # Do not add a file or raise a count. Move code to another module instead.
 # Lower a count when its file gets shorter. Remove the line at 1,200 lines or fewer.
-src/app.rs 1463 # Shared session state and entry types are in one place.
 src/app/commands.rs 1274 # All slash commands share one dispatch.
 src/app/events.rs 1218 # One dispatch handles all screen and member events.
 src/app/tsp/review.rs 1461 # Diff, Plan and Branch panels share one review state.
