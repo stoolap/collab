@@ -61,8 +61,8 @@ test desktop/src/lifecycle/ssh_cases.rs:MARKERS
 test desktop/src/macos_help.rs:OPENED
 test src/harness/claude.rs:FAIL_IO_SPAWN
 test src/harness/claude/launch.rs:FAKE_EXECUTABLE
-test src/http.rs:LIVE
-test src/http.rs:POOL
+test src/http/tests.rs:LIVE
+test src/http/tests.rs:POOL
 test src/harness/openai/api_key.rs:TEST_ENV
 test src/harness/openai/models.rs:HOME
 test src/harness/openai/turn/request.rs:IDLE_FOR
