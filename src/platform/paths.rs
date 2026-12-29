@@ -601,15 +601,13 @@ pub(crate) fn home_of(var: impl Fn(&str) -> Option<std::ffi::OsString>, account:
     var("HOME").or_else(|| var("USERPROFILE")).map(PathBuf::from).or_else(account)
 }
 
-/// The folder of Claude Code's managed settings files.
-#[cfg(not(test))]
-pub(crate) fn claude_policy() -> &'static Path {
-    Path::new(if cfg!(windows) {
-        r"C:\Program Files\ClaudeCode"
-    } else if cfg!(target_os = "macos") {
-        "/Library/Application Support/ClaudeCode"
-    } else {
-        "/etc/claude-code"
+/// The folder of Claude Code's managed settings files on `os`, a name as
+/// in `std::env::consts::OS`.
+pub(crate) fn claude_policy(os: &str) -> &'static Path {
+    Path::new(match os {
+        "windows" => r"C:\Program Files\ClaudeCode",
+        "macos" => "/Library/Application Support/ClaudeCode",
+        _ => "/etc/claude-code",
     })
 }
 
@@ -671,6 +669,13 @@ pub fn exe() -> std::io::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_system_has_its_folder_of_managed_settings() {
+        assert_eq!(claude_policy("windows"), Path::new(r"C:\Program Files\ClaudeCode"));
+        assert_eq!(claude_policy("macos"), Path::new("/Library/Application Support/ClaudeCode"));
+        assert_eq!(claude_policy("linux"), Path::new("/etc/claude-code"));
+    }
 
     #[test]
     fn claude_is_found_on_path_then_as_npm_s_program_then_at_home() {

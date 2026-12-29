@@ -2,7 +2,6 @@
 //! answer as Claude's, so at another address its dollars mean nothing.
 
 use std::ffi::{OsStr, OsString};
-use std::fs::File;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -17,6 +16,8 @@ use crate::platform::{files, paths};
 const VAR: &str = "ANTHROPIC_BASE_URL";
 /// With it, Claude Code takes no address from a settings file.
 const HOST: &str = "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST";
+/// The bytes of the largest settings file that is read.
+const FILE_MAX: u64 = 1024 * 1024;
 /// The folder of the managed settings in a unit test, which reads neither
 /// the machine's nor what the test process inherits.
 #[cfg(test)]
@@ -83,7 +84,7 @@ fn config(cmd: &Command) -> Option<PathBuf> {
 
 #[cfg(not(test))]
 fn policy(_: &Command) -> PathBuf {
-    paths::claude_policy().to_owned()
+    paths::claude_policy(std::env::consts::OS).to_owned()
 }
 
 #[cfg(test)]
@@ -103,11 +104,14 @@ fn managed(dir: &Path) -> Option<String> {
 }
 
 /// The address in the `env` of a settings file, which can be a link. None
-/// without one, and for a file that cannot be read or is not JSON.
+/// without one, and for a file that cannot be read, is not JSON or is
+/// larger than `FILE_MAX`.
 fn address_in(file: &Path) -> Option<String> {
-    let mut file = files::nonblocking(File::options().read(true)).open(file).ok().filter(|f| f.metadata().is_ok_and(|m| m.is_file()))?;
     let mut text = Vec::new();
-    file.read_to_end(&mut text).ok()?;
+    files::open_file(file).ok()?.take(FILE_MAX + 1).read_to_end(&mut text).ok()?;
+    if text.len() as u64 > FILE_MAX {
+        return None;
+    }
     let settings: Value = serde_json::from_slice(&text).ok()?;
     settings["env"].as_object()?.iter().rfind(|(k, _)| env_key(k, VAR))?.1.as_str().map(str::to_owned)
 }
@@ -342,9 +346,26 @@ mod tests {
             files.write(file, text);
             assert!(!command_other(&files.command(OWN)) && command_other(&files.command(OTHER)), "{text}");
         }
+        // the largest file that is read, then one byte more
+        files.address(file, OTHER);
+        let text = std::fs::read_to_string(files.at(file)).unwrap();
+        for (size, want) in [(FILE_MAX as usize, true), (FILE_MAX as usize + 1, false)] {
+            files.write(file, &(text.clone() + &" ".repeat(size - text.len())));
+            assert_eq!(command_other(&files.command(OWN)), want, "{size}");
+        }
         std::fs::remove_file(files.at(file)).unwrap();
         std::fs::create_dir(files.at(file)).unwrap();
         assert!(!command_other(&files.command(OWN)));
+    }
+
+    /// A test that names no folder reads none of the machine's: not the
+    /// inherited home or address, and not the managed settings.
+    #[test]
+    fn a_test_reads_no_real_settings() {
+        assert!(std::env::var_os("PATH").is_some());
+        let cmd = Command::new("true");
+        assert_eq!((var(&cmd, "PATH"), config(&cmd)), (None, None));
+        assert_eq!(policy(&cmd), Path::new(""));
     }
 
     /// A pipe has no writer to wait for; a link is followed.
