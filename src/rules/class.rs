@@ -16,34 +16,7 @@
 //! (`openai_tool_calls`). It gives no permission and refuses nothing.
 
 use super::*;
-
-/// A call's class. A shell command with more than one takes the last of
-/// them in this order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Class {
-    Other,
-    Collab,
-    Read,
-    Search,
-    /// `collab code`, the code map.
-    Map,
-    BuildTest,
-    Edit,
-}
-
-impl Class {
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Class::Other => "other",
-            Class::Collab => "collab",
-            Class::Read => "read",
-            Class::Search => "search",
-            Class::Map => "map",
-            Class::BuildTest => "build_test",
-            Class::Edit => "edit",
-        }
-    }
-}
+pub(crate) use crate::store::CallClass as Class;
 
 /// The class of a native member's call of `tool` with `args`, its JSON text.
 pub(crate) fn class(tool: &str, args: &str) -> Class {

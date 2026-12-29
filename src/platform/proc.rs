@@ -974,6 +974,21 @@ pub fn kill_tree(child: &mut Child) {
     let _ = child.wait();
 }
 
+/// Ends `child`, what it started, and what is left in its group.
+pub(crate) fn end_child(child: &mut Child) {
+    let pid = child.id();
+    // On Windows all of them are in its job, which one system call ends.
+    // `taskkill` is a program that must start first.
+    #[cfg(windows)]
+    if matches!(signal_group(pid), Ok(true)) {
+        let _ = child.wait();
+        return ended(pid);
+    }
+    kill_tree(child);
+    let _ = kill_group(pid);
+    ended(pid);
+}
+
 /// `kill_tree` of a process whose `Child` another thread holds, to wait
 /// for it: the processes under `pid`, then `pid`.
 pub fn kill_tree_of(pid: u32) {

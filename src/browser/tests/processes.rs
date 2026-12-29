@@ -39,15 +39,20 @@ fn using(profile: &str) -> Vec<(u32, String)> {
     processes().into_iter().filter(|(_, command)| command.contains(profile)).collect()
 }
 
+/// Whether they end within 5 s. One look can take seconds on Windows, so
+/// the last one starts after that time.
 fn gone(profile: &str) -> bool {
     let until = Instant::now() + Duration::from_secs(5);
-    while !using(profile).is_empty() {
-        if Instant::now() >= until {
+    loop {
+        let last = Instant::now() >= until;
+        if using(profile).is_empty() {
+            return true;
+        }
+        if last {
             return false;
         }
         thread::park_timeout(Duration::from_millis(20));
     }
-    true
 }
 
 #[test]

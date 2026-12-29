@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! What `end` leaves on Windows: nothing the child started.
+//! What `proc::end_child` leaves on Windows: nothing the child started.
 
 use super::*;
 use crate::browser::tests::processes::running;
@@ -44,15 +44,19 @@ fn started(file: &Path) -> u32 {
     }
 }
 
+/// One look can take seconds, so the last one starts after the limit.
 fn gone(pid: u32) -> bool {
     let until = Instant::now() + Duration::from_secs(10);
-    while running(pid) {
-        if Instant::now() >= until {
+    loop {
+        let last = Instant::now() >= until;
+        if !running(pid) {
+            return true;
+        }
+        if last {
             return false;
         }
         thread::sleep(POLL);
     }
-    true
 }
 
 /// Through its job, and through `taskkill` for a child that has none.
@@ -66,7 +70,7 @@ fn the_end_of_a_child_ends_what_it_started() {
         let mut child = if job { proc::spawn_hidden(&mut cmd) } else { cmd.spawn() }.unwrap();
         let ping = started(&file);
         assert_eq!(proc::group_left(child.id()), job);
-        end(&mut child);
+        proc::end_child(&mut child);
         assert!(child.try_wait().unwrap().is_some(), "job {job}: the child still runs");
         assert!(gone(ping), "job {job}: ping {ping} outlived the end");
     }

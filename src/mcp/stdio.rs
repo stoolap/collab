@@ -167,7 +167,7 @@ impl Killer {
     pub(crate) fn kill(&self) {
         let child = self.0.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(mut child) = child {
-            end(&mut child);
+            proc::end_child(&mut child);
         }
     }
 
@@ -210,7 +210,7 @@ impl Process {
         cmd.envs(launch.env.iter().map(|(k, v)| (k, v)));
         let mut child = proc::spawn_group(&mut cmd).map_err(|e| Why::Start(e.kind()))?;
         let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
-            end(&mut child);
+            proc::end_child(&mut child);
             return Err(Why::Start(io::ErrorKind::BrokenPipe));
         };
         #[cfg(unix)]
@@ -219,7 +219,7 @@ impl Process {
         let (stdin, stdout) = match Pipe::new(stdin, &stop_pipes).and_then(|stdin| Pipe::new(stdout, &stop_pipes).map(|stdout| (stdin, stdout))) {
             Ok(pipes) => pipes,
             Err(e) => {
-                end(&mut child);
+                proc::end_child(&mut child);
                 return Err(Why::Start(e.kind()));
             }
         };
@@ -238,7 +238,7 @@ impl Process {
         let writer = match writer {
             Ok(writer) => writer,
             Err(e) => {
-                end(&mut child);
+                proc::end_child(&mut child);
                 return Err(Why::Start(e.kind()));
             }
         };
@@ -247,7 +247,7 @@ impl Process {
             Ok(reader) => reader,
             Err(e) => {
                 drop(jobs);
-                end(&mut child);
+                proc::end_child(&mut child);
                 let _ = writer.join();
                 return Err(Why::Start(e.kind()));
             }
@@ -409,21 +409,6 @@ pub(super) fn live(limits: &Limits) -> Result<(), Why> {
         return Err(Why::TooLong);
     }
     Ok(())
-}
-
-/// Ends `child`, what it started, and what is left in its group.
-fn end(child: &mut Child) {
-    let pid = child.id();
-    // On Windows all of them are in its job, which one system call ends.
-    // `taskkill` is a program that must start first.
-    #[cfg(windows)]
-    if matches!(proc::signal_group(pid), Ok(true)) {
-        let _ = child.wait();
-        return proc::ended(pid);
-    }
-    proc::kill_tree(child);
-    let _ = proc::kill_group(pid);
-    proc::ended(pid);
 }
 
 /// Each line of `out`, `BODY_MAX` bytes at most, read as it comes: a

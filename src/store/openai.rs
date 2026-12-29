@@ -29,6 +29,34 @@ pub(super) const EFFORT_PIN_SET: &str = "UPDATE openai_prompts SET effort_pin = 
 
 pub(super) const LAST_TURN_REQUEST: &str = "SELECT id, name FROM openai_requests WHERE session = $1 AND kind = 'turn' ORDER BY id DESC LIMIT 1";
 
+/// A tool call's class, as `rules::class` finds it. A shell command with
+/// more than one takes the last of them in this order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum CallClass {
+    Other,
+    Collab,
+    Read,
+    Search,
+    /// `collab code`, the code map.
+    Map,
+    BuildTest,
+    Edit,
+}
+
+impl CallClass {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Other => "other",
+            Self::Collab => "collab",
+            Self::Read => "read",
+            Self::Search => "search",
+            Self::Map => "map",
+            Self::BuildTest => "build_test",
+            Self::Edit => "edit",
+        }
+    }
+}
+
 /// What is kept of a tool call of an OpenAI member: a row of
 /// openai_tool_calls, with nothing the call said or gave.
 pub(crate) struct ToolCall {
@@ -36,7 +64,7 @@ pub(crate) struct ToolCall {
     at: At,
     /// The task its member had as it began.
     pub task: Option<i64>,
-    class: crate::rules::class::Class,
+    class: CallClass,
     /// The text it gave the model, an image left out.
     bytes: usize,
     failed: bool,
@@ -44,7 +72,7 @@ pub(crate) struct ToolCall {
 
 impl ToolCall {
     /// A call that ends now.
-    pub fn ended(task: Option<i64>, class: crate::rules::class::Class, bytes: usize, failed: bool) -> Self {
+    pub fn ended(task: Option<i64>, class: CallClass, bytes: usize, failed: bool) -> Self {
         Self { at: chrono::Utc::now(), task, class, bytes, failed }
     }
 }

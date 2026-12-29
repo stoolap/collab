@@ -38,7 +38,7 @@ pub(crate) mod open_questions;
 pub(crate) use mcp_offers::{ACP_CALL, acp_scope};
 pub use mcp_offers::{Offered, mcp_calls, move_calls};
 mod openai;
-pub(crate) use openai::{ToolCall, ToolCalls, effort_item, effort_of};
+pub(crate) use openai::{CallClass, ToolCall, ToolCalls, effort_item, effort_of};
 pub(crate) mod openai_migration;
 #[cfg(test)]
 mod openai_plans;
