@@ -188,6 +188,7 @@ dependencies = [
  "libc",
  "minisign-verify",
  "png",
+ "proc-macro2",
  "ratatui",
  "ring",
  "rustls",

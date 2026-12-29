@@ -40,6 +40,7 @@ webpki-roots = "1.0.12"
 ring = "0.17.14"
 
 [dev-dependencies]
+proc-macro2 = { version = "1", features = ["span-locations"] }
 stoolap = { version = "0.5.2", default-features = false, features = ["test-failpoints"] }
 syn = { version = "2", features = ["full", "visit"] }
 
