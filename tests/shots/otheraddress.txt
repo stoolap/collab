@@ -1,0 +1,39 @@
+# ann's Claude Code uses another API address (otheraddress.sh), bob's uses
+# Anthropic's with an API key. Run with SHOTS_DELAY=1 SIZE=1200x1300. Claude Code reports dollars for both: ann
+# shows tokens and "price not known" on its done card, in Usage and on its
+# card; bob shows dollars, and the group total leaves ann out.
+settle 1
+type "@ann hi"
+key Return
+type "@bob go"
+key Return
+settle 1
+# real time for the plays and for ann's claim and done
+split down
+run "sleep 15" done
+close
+split down
+run "sleep 15" done
+close
+split down
+run "sleep 15" done
+close
+settle 2
+shot otheraddress-card
+# ann's card: its name in the terminal's top line, else its tray card (SIZE=1200x1300)
+click 38 57
+click 700 1130
+settle 1
+shot otheraddress-member
+key Escape
+click 700 1130
+settle 1
+type "/spend"
+settle 1
+key Return
+# real time for the terminal to draw Usage: settle's waits are app time
+split down
+run "sleep 2" done
+close
+settle 2
+shot otheraddress-usage

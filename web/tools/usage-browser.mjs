@@ -485,7 +485,7 @@ async function verifyUsagePerformance(base, browser, initial, shots) {
       days: [3, 4, 6, 5, 10, 4, 6], medianMs: 840000, longestMs: 11520000, dropped: 2, givenBack: 1, reviews: 4 },
     usage: { input: 251000000, cached: 231000000, output: 4680000, requests: 1862, turns: 192, reportedUsd: 38.5, meanRequestMs: 2700 } },
     { name: "maple", role: "writer", mark: mark("maple"), work: { merged: 25, finished: 25, firstPass: 12, sentBack: 3,
-      days: [0, 2, 5, 4, 4, 4, 6], medianMs: 1190000 }, usage: { input: 231000000, output: 3770000, reportedUsd: null } },
+      days: [0, 2, 5, 4, 4, 4, 6], medianMs: 1190000 }, usage: { input: 231000000, output: 3770000, reportedUsd: null, priceUnknown: true } },
     { name: "birch", role: "writer", mark: mark("birch"), left: true, work: { merged: 12, finished: 12, firstPass: 6, sentBack: 4,
       days: [3, 3, 1, 0, 0, 5, 0], medianMs: 2460000 }, usage: { retained: true, reportedUsd: 26 } },
     { name: "ash", role: "reviewer", mark: mark("ash"), work: { merged: 0, firstPass: 0, reviews: 74, reviewsBack: 0 }, usage: null },
@@ -510,6 +510,7 @@ async function verifyUsagePerformance(base, browser, initial, shots) {
         };
         await first.waitFor();
         assert.match(await first.innerText(), /cedar/);
+        assert.match(await section.innerText(), /leaves out @maple: price not known/);
         const bandStar = section.locator(".cb-perf-winner .cb-award-star .ico");
         const rowStar = first.getByRole("img", { name: "Member of the day" }).locator(".ico");
         assert.deepEqual(await awardPaint(rowStar), await awardPaint(bandStar));
@@ -547,7 +548,7 @@ async function verifyUsagePerformance(base, browser, initial, shots) {
         const teamStats = section.locator(".cb-perf-stats").first();
         const teamValue = label => teamStats.locator("div").filter({ has: page.getByText(label, { exact: true }) }).locator("dd").innerText();
         assert.match(await teamValue("Tokens per task"), /^12\.6M\s*Finished tasks · 92% cached$/);
-        assert.match(await teamValue("USD per task"), /^\$1\.57\s*Finished tasks · reporting members$/);
+        assert.match(await teamValue("USD per task"), /^\$1\.57\s*Finished tasks · leaves out @maple: price not known$/);
         for (const [width, tilesInRow] of [[1440, 5], [390, 2]]) {
           await page.setViewportSize({ width, height: 940 });
           const tiles = await teamStats.locator("div").evaluateAll(all => all.map(tile => {

@@ -1,0 +1,45 @@
+{"type":"system","subtype":"init","session_id":"shot-ann","apiKeySource":"ANTHROPIC_API_KEY"}
+{"type":"assistant","message":{"usage":{"input_tokens":4000,"cache_read_input_tokens":56000},"content":[{"type":"tool_use","id":"r1","name":"Bash","input":{"command":"cargo check"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"r1","content":"ok"}]}}
+{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.5,"result":"Ready.","usage":{"input_tokens":4000,"cache_read_input_tokens":96000,"output_tokens":2100}}
+{}
+{}
+{}
+{}
+{}
+{}
+{}
+{}
+{}
+{}
+{}
+{}
+{}
+{}
+{}
+{}
+{"type":"system","subtype":"init","session_id":"shot-ann","apiKeySource":"ANTHROPIC_API_KEY"}
+{"type":"result","subtype":"success","is_error":false,"total_cost_usd":3.0,"result":"Read it.","usage":{"input_tokens":4000,"cache_read_input_tokens":96000,"output_tokens":2100}}
+{}
+{}
+{}
+{}
+{}
+{}
+{}
+{}
+{}
+{}
+{}
+{}
+{}
+{}
+{}
+{}
+{}
+{}
+{}
+{}
+{}
+{}
+{"type":"result","subtype":"success","is_error":false,"total_cost_usd":3.4,"result":"Task 1 is done.","usage":{"input_tokens":4000,"cache_read_input_tokens":96000,"output_tokens":2100}}
