@@ -1431,6 +1431,52 @@ fn a_wake_reads_for_the_member_idle_now_busy_at_its_turn_end() {
 }
 
 #[test]
+fn a_foreign_advisor_wake_waits_through_a_pause_restart_or_turn() {
+    for state in ["paused", "restart", "busy"] {
+        let mut app = App::offline(&["alice", "bob"]);
+        app.hub.join("bob");
+        app.hub.set_role("bob", Some(Role::Advisor));
+        let sent = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        app.agents[1].run_on(Box::new(Suggests(sent.clone())));
+        app.agents[1].status = if state == "busy" { Status::Working } else { Status::Idle };
+        if state == "paused" {
+            app.pause(true);
+        }
+        app.waiting = state == "restart";
+        let (tx, rx) = mpsc::channel();
+        app.hub.set_listener(tx);
+        let id = app.hub.post("kite (Paper Kite)", crate::store::FOREIGN, "The lexer is ready.").unwrap();
+        app.posted(rx.try_recv().unwrap());
+        assert!(sent.lock().unwrap().is_empty(), "{state}");
+        assert!(app.hub.seen("bob") < id && app.agents[0].queue.is_empty(), "{state}");
+        match state {
+            "paused" => {
+                assert_eq!(app.held.len(), 1);
+                app.pause(false);
+            }
+            "restart" => {
+                assert_eq!(app.held.len(), 1);
+                let saved = serde_json::to_string(&app.held).unwrap();
+                let mut wakes = serde_json::from_str(&saved).unwrap();
+                app.unread_wakes(&mut wakes);
+                app.recover_question_answers(&mut wakes);
+                assert_eq!(wakes, app.held);
+                app.held = wakes;
+                app.waiting = false;
+                app.deliver_held();
+            }
+            _ => {
+                assert_eq!(app.agents[1].queue.len(), 1);
+                app.agent_event(1, AgentEvent::TurnEnd { is_error: false, cost: None, window: 0, error: String::new(), retry: Never });
+            }
+        }
+        assert_eq!(sent.lock().unwrap().len(), 1, "{state}");
+        assert_eq!(app.hub.seen("bob"), id, "{state}");
+        assert!(app.held.is_empty() && app.agents[1].queue.is_empty(), "{state}");
+    }
+}
+
+#[test]
 fn a_waiting_restart_holds_new_turns_and_says_what_it_waits_for() {
     let mut app = App::offline(&["alice", "bob"]);
     app.agents[0].status = Status::Working;

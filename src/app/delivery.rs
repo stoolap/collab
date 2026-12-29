@@ -342,7 +342,14 @@ impl App {
         // as it names one that says @all: only the latter's body addresses
         // someone; one with no @ is read no further
         let to_all = |p: &Posted| p.mentions.iter().any(|m| m == "all") && (!p.body.contains('@') || !self.hub.addresses(&p.body));
-        let all = p.author == human && p.kind != "ask" && (p.mentions.is_empty() || to_all(&p));
+        let foreign = p.kind == crate::store::FOREIGN;
+        let all = if foreign {
+            // An outside message with no local recipient goes to the advisors.
+            // @all does not override a named recipient.
+            !p.mentions.iter().any(|m| *m == human || self.agents.iter().any(|a| !a.removed && a.name == *m))
+        } else {
+            p.author == human && p.kind != "ask" && (p.mentions.is_empty() || to_all(&p))
+        };
         // a member's design that mentions no one is for the advisors
         // alone: it wakes no one when none runs, nor when its author is
         // one, whose design is for the others to read
@@ -358,7 +365,7 @@ impl App {
         if for_advisor || design {
             targets = advisors;
         }
-        for m in p.mentions.iter().filter(|_| !all) {
+        for m in p.mentions.iter().filter(|m| !all && (!foreign || *m != "all")) {
             for (i, a) in self.agents.iter().enumerate() {
                 if !a.removed && a.name != p.author && (m == "all" || *m == a.name) && !targets.contains(&i) {
                     targets.push(i);
@@ -377,14 +384,21 @@ impl App {
         if p.author == human && (got || p.kind == "ask") {
             self.delivery.reached.insert(p.id);
         }
-        let whom = if for_advisor {
+        let whom = if for_advisor && !foreign {
             wake::FOR_ADVISOR
-        } else if all || p.mentions.iter().any(|m| m == "all") {
+        } else if all || (!foreign && p.mentions.iter().any(|m| m == "all")) {
             "everyone"
         } else {
             "you"
         };
-        let instruction = if for_advisor { wake::ADVISOR_ACTION } else { "" };
+        let origin = if foreign { wake::FOREIGN } else { "" };
+        let handling = if foreign && for_advisor { wake::FOREIGN_ADVISOR } else { "" };
+        let authority = if foreign { wake::FOREIGN_AUTHORITY } else { "" };
+        let instruction = match (for_advisor, foreign) {
+            (true, true) => wake::FOREIGN_ADVISOR_ACTION,
+            (true, false) => wake::ADVISOR_ACTION,
+            _ => "",
+        };
         // a member's design waits for an answer from each advisor it wakes;
         // a newer one of the same author's takes its place
         if p.kind == "design" && p.author != human && self.hub.role(&p.author) != Some(Role::Advisor) {
@@ -399,8 +413,9 @@ impl App {
         for i in targets {
             // sized once: the text is built in one allocation
             use std::fmt::Write as _;
-            let mut text = String::with_capacity(64 + p.author.len() + p.body.len() + instruction.len() + wake::READ_FIRST.len());
-            let foreign = p.kind == crate::store::FOREIGN;
+            let mut text = String::with_capacity(
+                64 + p.author.len() + p.body.len() + origin.len() + handling.len() + authority.len() + instruction.len() + wake::READ_FIRST.len(),
+            );
             // no @ before a name of another project: here it is another member's
             let _ = write!(text, "[collab] #{} {}{}", p.id, if foreign { "" } else { "@" }, p.author);
             if let Some(skill) = skill.as_deref().filter(|_| p.author == human && p.kind == "say") {
@@ -426,7 +441,7 @@ impl App {
             } {
                 let _ = writeln!(text, "{marker}:");
             } else {
-                let _ = writeln!(text, " wrote to {whom}{}:", if foreign { wake::FOREIGN } else { "" });
+                let _ = writeln!(text, " wrote to {whom}{origin}{handling}{authority}:");
             }
             text.push_str(returned.as_deref().unwrap_or(&p.body));
             if member_plan {

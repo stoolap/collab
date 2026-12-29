@@ -170,8 +170,10 @@ later, on the same machine and under the same user account.
 - **You approve each message.** A card in the sending group shows the
   project's folder and the whole text. Choose **Allow once** or **Deny**.
   No approval is saved. If you do not answer in 170 seconds, nothing is sent.
-- **The message has no authority there.** It can wake the members it names
-  with `@name`, but it approves nothing and does not count as your word.
+- **The message has no authority there.** It wakes only the members it names
+  with `@name`. A message with no recipient, or with only `@all`, wakes the
+  receiving group's advisors. If none are available, it wakes every member.
+  It approves nothing and does not count as your word.
 - **Both groups keep a record.** The other group shows the member's name and
   the name of its project folder, not the full path. In `messages`, the kind
   is `external` in the group that receives it and `sent` in the group that
