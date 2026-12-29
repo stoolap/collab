@@ -59,17 +59,18 @@ fn gone(profile: &str) -> bool {
 fn browser_ends_when_collab_dies() {
     const OWNER: &str = "COLLAB_TEST_BROWSER_OWNER";
     let Some(exe) = Executable::installed() else { return };
-    if std::env::var_os(OWNER).is_some() {
-        let root = tempfile::tempdir().unwrap();
-        let page = page(exe, root.path());
+    if let Some(root) = std::env::var_os(OWNER) {
+        let page = page(exe, Path::new(&root));
         println!("\nprofile={}", page.profile().display());
         loop {
             thread::park();
         }
     }
+    // The killed owner cannot delete a folder of its own.
+    let root = tempfile::tempdir().unwrap();
     let mut owner = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "browser::tests::processes::browser_ends_when_collab_dies", "--nocapture"])
-        .env(OWNER, "1")
+        .env(OWNER, root.path())
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
@@ -91,9 +92,18 @@ fn browser_leaves_no_process_or_profile_after_its_page_closes() {
     let profile = page.profile().to_owned();
     let name = profile.to_str().unwrap();
     assert!(!using(name).is_empty());
+    // Headless Shell makes no socket.
+    #[cfg(unix)]
+    let socket = std::fs::read_link(profile.join("SingletonSocket")).ok();
+    #[cfg(unix)]
+    assert!(socket.is_some() || command_line(page.pid()).contains("chrome-headless-shell"));
     drop(page);
     assert!(gone(name), "{:?}", using(name));
     assert!(!profile.exists());
+    #[cfg(unix)]
+    if let Some(dir) = socket.as_deref().and_then(Path::parent) {
+        assert!(!dir.exists(), "{}", dir.display());
+    }
 }
 
 /// By default the report goes to a folder of the person's own browser. The

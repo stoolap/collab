@@ -460,6 +460,7 @@ impl Process {
 impl Drop for Process {
     fn drop(&mut self) {
         self.end();
+        browser::remove_socket_folder(self._profile.path(), &env::temp_dir());
         // Windows keeps a file until the last ended process lets it go.
         #[cfg(windows)]
         {

@@ -1633,7 +1633,10 @@ fn compaction_keeps_current_tools_and_answers_them_without_rejoining() {
     }
     assert!(member.quick_tasks());
     member.send("Use the new tools.", &NO_MODEL).unwrap();
-    assert_eq!(turn_and_next(&events, Duration::ZERO).0.last().map(String::as_str), Some("end: false "));
+    let last = turn_and_next(&events, Duration::ZERO).0;
+    // The server's threads hold the hub, so its browser would stay open until the test process ends.
+    hub.personal_mcp.browser.end_member("ann");
+    assert_eq!(last.last().map(String::as_str), Some("end: false "));
     let got = got.lock().unwrap();
     assert_eq!(added.iter().any(|tool| tool == "browser"), browser.is_some());
     let new = tools_with(true, false, browser.as_slice(), true, true, true, true);

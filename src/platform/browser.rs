@@ -29,6 +29,67 @@ pub(crate) fn keep_closed(cmd: &mut std::process::Command) {
     cmd.env("BROWSER", "true").env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY");
 }
 
+/// Deletes the folder in `temp` that the ended Chromium of `profile` made for
+/// its socket. A killed one leaves it there. The profile links to the socket,
+/// and both folders hold a cookie link with the same random number. Without
+/// that proof the folder stays. Chromium makes none on Windows.
+pub(crate) fn remove_socket_folder(profile: &std::path::Path, temp: &std::path::Path) {
+    const SOCKET: &str = "SingletonSocket";
+    const COOKIE: &str = "SingletonCookie";
+    if cfg!(windows) {
+        return;
+    }
+    let Ok(socket) = std::fs::read_link(profile.join(SOCKET)) else { return };
+    let Some(dir) = socket.parent() else { return };
+    let cookie = |dir: &std::path::Path| std::fs::read_link(dir.join(COOKIE)).ok();
+    if temp.is_absolute() && socket.ends_with(SOCKET) && dir.parent() == Some(temp) && cookie(profile).is_some_and(|ours| cookie(dir) == Some(ours)) {
+        for name in [SOCKET, COOKIE] {
+            let _ = std::fs::remove_file(dir.join(name));
+        }
+        let _ = std::fs::remove_dir(dir);
+    }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn browser_socket_folder_goes_only_with_proof_that_it_is_the_profiles() {
+    use std::os::unix::fs::symlink;
+    use std::path::Path;
+
+    // Whether the folder `at` in the root stays, when the profile links to `link`.
+    let stays = |at: &str, link: &dyn Fn(&Path) -> std::path::PathBuf, cookie: Option<&str>| {
+        let root = tempfile::tempdir().unwrap();
+        let (profile, temp, dir) = (root.path().join("profile"), root.path().join("temp"), root.path().join(at));
+        for dir in [&profile, &temp, &dir] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(dir.join("SingletonSocket"), "").unwrap();
+        if let Some(cookie) = cookie {
+            symlink(cookie, dir.join("SingletonCookie")).unwrap();
+        }
+        symlink("123", profile.join("SingletonCookie")).unwrap();
+        symlink(link(&dir), profile.join("SingletonSocket")).unwrap();
+        remove_socket_folder(&profile, &temp);
+        let all = dir.join("SingletonSocket").exists() && std::fs::read_link(dir.join("SingletonCookie")).ok().as_deref() == cookie.map(Path::new);
+        assert!(all || !dir.exists(), "only a part of {at} went");
+        all
+    };
+    let socket = |dir: &Path| dir.join("SingletonSocket");
+    assert!(!stays("temp/chrome", &socket, Some("123")));
+    assert!(stays("temp/chrome", &socket, Some("456")), "another browser's cookie");
+    assert!(stays("temp/chrome", &socket, None), "no cookie");
+    assert!(stays("other/chrome", &socket, Some("123")), "not in the temp folder");
+    assert!(stays("temp/chrome", &|dir| dir.join("other"), Some("123")), "not a socket link");
+    // From the working directory, this path leads to the folder.
+    let relative = |dir: &Path| {
+        let up: std::path::PathBuf = std::env::current_dir().unwrap().components().skip(1).map(|_| "..").collect();
+        let path = up.join(dir.strip_prefix("/").unwrap()).join("SingletonSocket");
+        assert!(path.is_relative() && path.exists());
+        path
+    };
+    assert!(stays("temp/chrome", &relative, Some("123")), "a relative link");
+}
+
 /// Site browsing requires proof from the running Chromium process.
 pub(crate) const SITE_SUPPORTED: bool = cfg!(any(target_os = "linux", target_os = "macos"));
 
