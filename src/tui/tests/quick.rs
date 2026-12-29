@@ -777,10 +777,21 @@ fn the_quick_branch_query_waits_for_a_slow_git_and_ends_at_stop() {
 
     std::thread::scope(|s| {
         let query = s.spawn(|| crate::runtime::hub::quick_ahead(root, &|| false));
-        std::thread::sleep(Duration::from_millis(600));
+        let started = Instant::now();
+        // This open never waits. It fails until Git has the pipe open.
+        let mut open = std::fs::OpenOptions::new();
+        std::os::unix::fs::OpenOptionsExt::custom_flags(open.write(true), libc::O_NONBLOCK);
+        let writer = loop {
+            match open.open(&pipe) {
+                Ok(writer) => break writer,
+                Err(e) => assert!(e.raw_os_error() == Some(libc::ENXIO) && started.elapsed() < Duration::from_secs(4), "Git did not open the pipe: {e}"),
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        std::thread::sleep(Duration::from_millis(600).saturating_sub(started.elapsed()));
         assert!(!query.is_finished(), "the pipe did not hold Git");
         std::fs::write(&config, &free).unwrap();
-        drop(std::fs::OpenOptions::new().write(true).open(&pipe).unwrap());
+        drop(writer);
         assert_eq!(query.join().unwrap().as_deref(), Some(""));
     });
 }
