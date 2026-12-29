@@ -167,6 +167,11 @@ reviews, questions and quick tasks keep their current conversation. If a
 member changes files or commits after claiming a task in a turn, that task
 also keeps its conversation. Earlier conversations are not deleted or reopened.
 
+The first message also describes up to three finished tasks that the new task
+follows or names (`task 12`, `task://12`): the merged commit, its changed lines
+and its last done note, within 18,000 bytes. A task delivered as a pull request
+gives its number and note only.
+
 Remove the line to stop resets for future tasks. That does not reopen the
 conversation before the last reset. Query `tasks.task_context_mode` and
 `tasks.task_context_member` to compare starts in `new` and `old` context.

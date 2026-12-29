@@ -299,7 +299,7 @@ impl App {
                 }
             }
             Ev::Joined(i, started) => self.joined(i, started),
-            Ev::TaskContextHead(i, check, same) => self.task_context_head_checked(i, &check, same),
+            Ev::TaskContextReady(i, check, earlier) => self.task_context_prepared(i, &check, earlier),
             Ev::Git(stale, branches, reviews) => {
                 self.git_read();
                 (self.review.stale, self.branches, self.reviews) = (stale, branches, reviews);

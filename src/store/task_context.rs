@@ -17,6 +17,8 @@
 use super::*;
 
 const LIMIT: usize = 19_000;
+/// The most tasks looked up of those a task names.
+const NAMED_MOST: usize = 20;
 const INSERT_START: &str = "INSERT INTO task_context_starts (task, member, mode, session, message, record, head, offer) \
                             VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (member, task) DO NOTHING";
 const HAVE_WORK: &str = "SELECT id FROM tasks WHERE owner = $1 AND status = 'claimed' LIMIT 1";
@@ -173,8 +175,102 @@ impl Session {
                 break;
             }
         }
-        Ok(Some(render(task, &title, &[("Criteria", &accept), ("Findings", findings), ("Last done", &done), ("Receipt", &receipt)], false)))
+        Ok(Some(render(task, &title, &[("Criteria", &accept), ("Findings", findings), ("Last done", &done), ("Receipt", &receipt)], Holds::NotSaid)))
     }
+
+    /// The finished tasks that `task` builds on: the one it follows, then
+    /// those its title and criteria name, in their order. One with no merge
+    /// and no approved pull request is left out.
+    pub fn earlier_tasks(&self, task: i64) -> Result<Vec<EarlierTask>> {
+        let mut rows = self.db.query("SELECT follows, title, accept FROM tasks WHERE id = $1", (task,))?;
+        if !rows.advance() {
+            return rows.error().map_or(Ok(Vec::new()), Err);
+        }
+        let row = rows.current_row();
+        let mut ids: Vec<i64> = row.get(0).and_then(Value::as_int64).into_iter().collect();
+        named_tasks(text(row, 1), &mut ids);
+        named_tasks(text(row, 2), &mut ids);
+        drop(rows);
+        let mut out = Vec::new();
+        for id in ids.into_iter().filter(|id| *id != task).take(NAMED_MOST) {
+            out.extend(self.earlier_task(id)?);
+        }
+        Ok(out)
+    }
+
+    fn earlier_task(&self, id: i64) -> Result<Option<EarlierTask>> {
+        let Some((status, _, title, _)) = self.task(id)? else { return Ok(None) };
+        let mut newest = None;
+        for row in self.db.query("SELECT id, body FROM messages WHERE task = $1 AND step = 'merge.ok'", (id,))? {
+            let row = row?;
+            newest = newest.max(Some((row.get::<i64>(0)?, row.get::<String>(1)?)));
+        }
+        let landed = match newest.as_ref().and_then(|(_, body)| merged_range(body)) {
+            Some((from, to)) => Landed::Merged { from: from.to_owned(), to: to.to_owned() },
+            None => match self.wait_target(id)?.and_then(|t| t.pr) {
+                Some(pr) if status == "done" => Landed::Pr(pr),
+                _ => return Ok(None),
+            },
+        };
+        let mut done = Vec::new();
+        for row in self.db.query("SELECT id, body, whom FROM messages WHERE task = $1 AND kind = 'done'", (id,))? {
+            let row = row?;
+            done.push(DoneNotice { id: row.get(0)?, body: row.get(1)?, whom: row.get(2)? });
+        }
+        done.sort_unstable_by_key(|d| d.id);
+        Ok(Some(EarlierTask { id, title, landed, done }))
+    }
+}
+
+/// A finished task that a new one builds on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EarlierTask {
+    pub id: i64,
+    pub title: String,
+    pub landed: Landed,
+    /// Oldest first.
+    pub done: Vec<DoneNotice>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Landed {
+    /// The main branch before and after its newest merge, as short commits.
+    Merged { from: String, to: String },
+    /// Approved as a pull request: collab does not see here that it merged.
+    Pr(i64),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DoneNotice {
+    pub id: i64,
+    pub body: String,
+    pub whom: Option<String>,
+}
+
+/// Adds the tasks that `text` names as "task 12" or `task://12`, each once.
+fn named_tasks(text: &str, ids: &mut Vec<i64>) {
+    let lower = text.to_lowercase();
+    for (at, _) in lower.match_indices("task") {
+        let rest = &lower[at + "task".len()..];
+        let Some(rest) = rest.strip_prefix("://").or_else(|| rest.strip_prefix(' ')) else { continue };
+        let (number, after) = rest.split_at(rest.bytes().take_while(u8::is_ascii_digit).count());
+        if lower[..at].ends_with(char::is_alphanumeric) || after.starts_with(char::is_alphanumeric) {
+            continue;
+        }
+        if let Ok(id) = number.parse()
+            && !ids.contains(&id)
+        {
+            ids.push(id);
+        }
+    }
+}
+
+/// The two commits of "merged collab/ann into main (1a2b3c4..5d6e7f8): …".
+fn merged_range(body: &str) -> Option<(&str, &str)> {
+    let (head, _) = body.split_once("): ")?;
+    let (from, to) = head.rsplit_once('(')?.1.split_once("..")?;
+    let commit = |c: &str| !c.is_empty() && c.bytes().all(|b| b.is_ascii_hexdigit());
+    (commit(from) && commit(to)).then_some((from, to))
 }
 
 fn record_mode(tx: &mut stoolap::ApiTransaction, task: i64, member: &str) -> Result<()> {
@@ -195,17 +291,34 @@ fn stage(tx: &mut stoolap::ApiTransaction, task: i64, member: &str, ids: StartId
         return rows.error().map_or(Ok(false), Err);
     }
     let row = rows.current_row();
-    let record = render(task, text(row, 0), &[("Earlier task", &follows), ("Criteria", text(row, 1)), ("Handoff", text(row, 2))], offer);
+    let record = render(
+        task,
+        text(row, 0),
+        &[("Earlier task", &follows), ("Criteria", text(row, 1)), ("Handoff", text(row, 2))],
+        if offer { Holds::No } else { Holds::Yes },
+    );
     drop(rows);
     tx.execute(INSERT_START, (task, member, "pending", ids.session, ids.message, record, head, offer)).map(|n| n == 1)
 }
 
-fn render(task: i64, title: &str, sections: &[(&str, &str)], offer: bool) -> String {
-    let tail = if offer { format!("\n\nClaim task {task} before starting work.") } else { String::new() };
+/// Whether the member holds the task that a record is of, as the record says.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Holds {
+    Yes,
+    No,
+    /// Its conversation knows it: the record of a sent-back task.
+    NotSaid,
+}
+
+fn render(task: i64, title: &str, sections: &[(&str, &str)], holds: Holds) -> String {
+    let held = if holds == Holds::Yes { format!("\n\nYou hold task {task}. Do not claim it again.") } else { String::new() };
+    let tail = if holds == Holds::No { format!("\n\nClaim task {task} before starting work.") } else { String::new() };
     let omitted = format!("\n\nThe task record is cut. Read task {task} for the full record.");
     let mut out = format!("[collab] Task {task}: ");
     let budget = LIMIT - tail.len() - omitted.len();
-    if !push(&mut out, title, budget)
+    let titled = push(&mut out, title, budget - held.len());
+    out.push_str(&held);
+    if !titled
         || sections.iter().filter(|(_, body)| !body.is_empty()).any(|(label, body)| {
             let header = format!("\n\n{label}:\n");
             out.len() + header.len() >= budget || !push(&mut out, &header, budget) || !push(&mut out, body, budget)
@@ -249,7 +362,7 @@ mod tests {
             let (_, staged) = s.claim_with_task_context(1, "ann", &mut String::new(), Some((ids(), Some("head")))).unwrap();
             assert!(staged);
             let start = s.pending_task_context("ann").unwrap().unwrap();
-            assert!(start.record.starts_with("[collab] Task 1: Title\n\nCriteria:\nWrite a test."));
+            assert!(start.record.starts_with("[collab] Task 1: Title\n\nYou hold task 1. Do not claim it again.\n\nCriteria:\nWrite a test."));
             assert!(!start.writing);
             start
         };
@@ -299,7 +412,42 @@ mod tests {
         assert!(s.claim_with_task_context(2, "ann", &mut String::new(), Some((ids(), Some("head")))).unwrap().1);
         let record = s.pending_task_context("ann").unwrap().unwrap().record;
         let line = "This task follows task 1: Parser. `query` shows the note and the messages of task 1.";
-        assert_eq!(record, format!("[collab] Task 2: Lexer\n\nEarlier task:\n{line}\n\nCriteria:\nRun it."));
+        assert_eq!(record, format!("[collab] Task 2: Lexer\n\nYou hold task 2. Do not claim it again.\n\nEarlier task:\n{line}\n\nCriteria:\nRun it."));
+    }
+
+    #[test]
+    fn a_task_context_start_finds_the_landed_tasks_it_follows_or_names() {
+        let s = Session::new(store()).unwrap();
+        for id in 1..=6 {
+            s.add_task(id, &format!("Part {id}"), "bob", None, None).unwrap();
+        }
+        let merged = |msg, task, range: &str| {
+            let body = format!("merged collab/ann into main ({range}): 1 file changed; main is 2 commits (all) ahead");
+            s.post(msg, SYSTEM, "merge", &body, &About::of("ann", Some(task), Some("merge.ok"))).unwrap();
+        };
+        merged(10, 1, "aaaaaaa..bbbbbbb");
+        merged(12, 3, "ccccccc..ddddddd");
+        merged(14, 3, "ddddddd..eeeeeee");
+        for (msg, note) in [(11, "First"), (13, "Second")] {
+            s.post(msg, SYSTEM, "done", note, &About { whom: Some("cid".into()), ..About::of("ann", Some(3), Some("done.review")) }).unwrap();
+        }
+        // 4 has no merge; 5 and 6 are pull requests, 6 not approved yet
+        s.db.execute("UPDATE tasks SET pr = 42, status = 'done' WHERE id = 5", ()).unwrap();
+        s.db.execute("UPDATE tasks SET pr = 43, status = 'review' WHERE id = 6", ()).unwrap();
+        let accept = "Read Task 3, task 3 and subtask 2 again.\nAlso task 10, task 4, task 5, task 6, task 1a, tasks 1 and task 7.";
+        s.add_task_due(7, "After task://3 (from #1)", "bob", None, Some(accept), None, Some(1)).unwrap();
+
+        let found = s.earlier_tasks(7).unwrap();
+        assert_eq!(found.iter().map(|t| t.id).collect::<Vec<_>>(), [1, 3, 5]);
+        let range = |from: &str, to: &str| Landed::Merged { from: from.into(), to: to.into() };
+        assert_eq!(found[0], EarlierTask { id: 1, title: "Part 1".into(), landed: range("aaaaaaa", "bbbbbbb"), done: Vec::new() });
+        assert_eq!(found[1].landed, range("ddddddd", "eeeeeee"));
+        assert_eq!(
+            found[1].done.iter().map(|d| (d.id, d.body.as_str(), d.whom.as_deref())).collect::<Vec<_>>(),
+            [(11, "First", Some("cid")), (13, "Second", Some("cid"))]
+        );
+        assert_eq!(found[2].landed, Landed::Pr(42));
+        assert!(s.earlier_tasks(1).unwrap().is_empty() && s.earlier_tasks(99).unwrap().is_empty());
     }
 
     #[test]
@@ -348,11 +496,11 @@ mod tests {
     #[test]
     fn a_task_context_record_keeps_the_criteria_before_the_handoff() {
         let long = "çalışma 🦀".repeat(LIMIT);
-        let record = render(1, "Title", &[("Criteria", "Keep this."), ("Handoff", &long)], false);
-        assert!(record.starts_with("[collab] Task 1: Title\n\nCriteria:\nKeep this.\n\nHandoff:\n"));
+        let record = render(1, "Title", &[("Criteria", "Keep this."), ("Handoff", &long)], Holds::Yes);
+        assert!(record.starts_with("[collab] Task 1: Title\n\nYou hold task 1. Do not claim it again.\n\nCriteria:\nKeep this.\n\nHandoff:\n"));
         assert!(record.ends_with("The task record is cut. Read task 1 for the full record."));
         assert!(record.len() <= LIMIT && record.len() >= LIMIT - 4);
-        let record = render(2, "Title", &[("Criteria", &long), ("Handoff", "Drop this.")], true);
+        let record = render(2, "Title", &[("Criteria", &long), ("Handoff", "Drop this.")], Holds::No);
         assert!(!record.contains("Handoff"));
         assert!(record.contains("The task record is cut. Read task 2 for the full record."));
         assert!(record.ends_with("Claim task 2 before starting work."));

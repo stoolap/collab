@@ -254,7 +254,9 @@ pub(crate) enum Ev {
     /// A member started for a wake: its collab server joined, or waiting
     /// for it gave up.
     Joined(usize, Instant),
-    TaskContextHead(usize, Arc<AtomicBool>, bool),
+    /// The Git reads before a task's new conversation ended: the text of its
+    /// earlier tasks, or None when the worktree changed after the claim.
+    TaskContextReady(usize, Arc<AtomicBool>, Option<String>),
     /// What the 15 s git read found: `stale`, the members' branches, the
     /// tasks in review.
     Git(Option<&'static str>, HashMap<String, (u32, u32)>, Vec<tsp::TaskReview>),
