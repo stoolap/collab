@@ -158,7 +158,10 @@ command in a separate worktree of the commit.
 ## Browser tool
 
 The [browser tool](browser-tool.md) lets members inspect local pages and
-open approved sites.
+open approved sites. An OpenAI conversation that has a local-only browser
+keeps it after `/compact`. On a platform that supports site browsing, use
+`/clear @name` to start a new conversation with site steps. Site opens
+still require approval.
 
 ## Messages to another project
 
