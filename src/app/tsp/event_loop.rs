@@ -75,7 +75,7 @@ impl App {
         let resume = if let Some((s, sf)) = &mut tern {
             s.stylesheet(*sf, "collab", Some(SHEET)).map_err(io::Error::other)?;
             if self.commands.web.as_ref().is_some_and(|link| !link.recording) {
-                s.stylesheet(*sf, "browser-invite", Some(super::view::INVITE_SHEET)).map_err(io::Error::other)?;
+                s.stylesheet(*sf, "browser-invite", Some(super::overlays::INVITE_SHEET)).map_err(io::Error::other)?;
             }
             let resume = resume
                 .filter(|_| s.caps().term == "tern")

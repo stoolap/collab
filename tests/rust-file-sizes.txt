@@ -6,7 +6,6 @@ src/app.rs 1463 # Shared session state and entry types are in one place.
 src/app/commands.rs 1274 # All slash commands share one dispatch.
 src/app/events.rs 1218 # One dispatch handles all screen and member events.
 src/app/tsp/review.rs 1461 # Diff, Plan and Branch panels share one review state.
-src/app/tsp/view.rs 1788 # Layout, first screen and composer are together.
 src/app/tsp/web_tape.rs 1362 # About 500 lines are in-file tests.
 src/cli/doctor.rs 1318 # About 640 lines are in-file tests.
 src/harness/openai/member.rs 1269 # Sign-in, instructions, side questions and turns are together.

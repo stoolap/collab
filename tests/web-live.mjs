@@ -527,7 +527,7 @@ ${build}`);
   await until("Tern sees the cleared draft", () => nodes('[data-id="dock.line.ed"]').every(node => !node.text.includes(draft)));
 
   if (compatibility) {
-    const rust = "src/app/tsp/view.rs", web = "web/src/tsp/parts.ts";
+    const rust = "src/app/tsp/composer_bar.rs", web = "web/src/tsp/parts.ts";
     const replace = (path, from, to) => {
       const text = readFileSync(join(source, path), "utf8");
       assert(text.includes(from), `The coupling fixture must change ${path}`);
