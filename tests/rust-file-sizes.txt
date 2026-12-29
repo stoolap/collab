@@ -16,7 +16,6 @@ src/harness/openai/member.rs 1269 # Sign-in, instructions, side questions and tu
 src/harness/openai/oauth.rs 1291 # Sign-in, token store and refresh are together.
 src/http.rs 1249 # About 530 lines are in-file tests.
 src/platform/proc.rs 1823 # Process control for each system and in-file tests are together.
-src/rules.rs 2816 # Most rule checks share helpers that read shell words.
 src/runtime/hub.rs 2100 # Posts, wakes and work state share one lock.
 src/runtime/server/checks.rs 1284 # Check queue, runs and evidence are together.
 src/runtime/server/tools.rs 1541 # One dispatch handles all member tools.

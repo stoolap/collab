@@ -257,7 +257,7 @@ pub(crate) mod tests {
             (format!("Grep reads {HOLDS_CREDENTIALS}"), CREDENTIAL),
             (super::super::paths::mcp_settings_message(), CREDENTIAL),
             ("/x/check is collab's, not yours to change: post what should change in it".into(), "protected-edit"),
-            (super::super::in_place_refusal("sed"), "in-place"),
+            (super::super::runs::in_place_refusal("sed"), "in-place"),
             ("this writes a.txt with a shell redirect or tee. Change files".into(), "redirect"),
             ("Collab cannot check command 2 (awk) as a read.".into(), "read-unchecked"),
             ("Command 1 (mkdir) writes to $S. Collab cannot resolve that path, and it can reach collab's files.".into(), "unresolved-write"),

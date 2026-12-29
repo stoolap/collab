@@ -1,6 +1,12 @@
 // The fixture home is /homes/u, not /home/u: macOS mounts /home on demand,
 // and there each look at a path under it takes about 25 ms.
 
+use super::hook::MCP_ASK;
+use super::paths::{credential, lexical, under};
+use super::reads::{awk_pipes, reads_only};
+use super::runs::runs;
+use super::sed::sed_written;
+use super::writes::redirected;
 use super::*;
 
 #[test]

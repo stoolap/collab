@@ -1,7 +1,7 @@
 //! Plain commands for checking a small set of comparison commands. Collab
 //! checks these strings, but runs the original command, not the plain form.
 
-use super::built;
+use super::writes::built;
 
 fn word(s: &str) -> bool {
     !s.is_empty() && !s.starts_with('-') && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"_./-".contains(&b))

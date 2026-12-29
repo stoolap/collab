@@ -19,7 +19,7 @@
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::ShellVar;
+use super::writes::ShellVar;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Decision {

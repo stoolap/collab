@@ -15,7 +15,12 @@
 //! What kind of work a native member's tool call is, for the usage record
 //! (`openai_tool_calls`). It gives no permission and refuses nothing.
 
-use super::*;
+use std::path::Path;
+
+use super::command::{cargo_sub, command_at, found_runs, inner, lock_command_at, past_keywords, program, split_env, texts};
+use super::runs::edited;
+use super::shell::{Word, shell_words, starts, substitutions};
+use super::writes::{copied_to, expand, ps_writer, ps_written};
 pub(crate) use crate::store::CallClass as Class;
 
 /// The class of a native member's call of `tool` with `args`, its JSON text.

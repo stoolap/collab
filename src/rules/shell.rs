@@ -1,4 +1,4 @@
-use super::{command_at, lock_command_at, program, texts};
+use super::command::{command_at, lock_command_at, program, texts};
 
 /// A shell command's words and operators, as far as a redirect's target
 /// needs: quotes keep a word whole, a heredoc's body is left out, a
