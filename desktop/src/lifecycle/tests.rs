@@ -234,6 +234,7 @@ struct Display {
 
 impl Display {
     fn start() -> Self {
+        no_core_dump();
         let mut server = Command::new("Xvfb")
             .args(["-displayfd", "1", "-screen", "0", "1280x1024x24", "-nolisten", "tcp"])
             .stdout(Stdio::piped())
@@ -258,6 +259,30 @@ impl Drop for Display {
         let _ = Command::new("kill").arg(self.server.id().to_string()).status();
         let _ = self.server.wait();
     }
+}
+
+/// The processes that this test starts from now on write no core file. A WebKit page process can crash while it exits: its
+/// compositor still compiles a shader with Mesa's software renderer when the exit handlers run. Its core is some GB, and a
+/// hosted runner reads that through a pipe for longer than `AllEnded` waits.
+fn no_core_dump() {
+    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+
+    // The kernel ignores a limit of 0 when `core_pattern` is a pipe. A limit of 1 stops the dump to a pipe and to a file.
+    setrlimit(Resource::Core, Rlimit { current: Some(1), ..getrlimit(Resource::Core) }).unwrap();
+}
+
+#[test]
+fn a_process_of_a_window_test_that_crashes_writes_no_core() {
+    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+    use std::os::unix::process::ExitStatusExt;
+
+    let limit = getrlimit(Resource::Core);
+    setrlimit(Resource::Core, Rlimit { current: limit.maximum, ..limit }).unwrap();
+    no_core_dump();
+    let dir = tempfile::tempdir().unwrap();
+    let status = Command::new("sh").args(["-c", "kill -SEGV $$"]).current_dir(dir.path()).status().unwrap();
+    assert_eq!(status.signal(), Some(rustix::process::Signal::SEGV.as_raw()));
+    assert!(!status.core_dumped());
 }
 
 fn run_window_test(test: &str, case_dir: &Path, home: &Path, tools: &Path, project: Option<(&Path, &Path)>) {
