@@ -268,7 +268,10 @@ fn no_core_dump() {
     use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
 
     // The kernel ignores a limit of 0 when `core_pattern` is a pipe. A limit of 1 stops the dump to a pipe and to a file.
-    setrlimit(Resource::Core, Rlimit { current: Some(1), ..getrlimit(Resource::Core) }).unwrap();
+    // A process cannot go above its hard limit: with a hard limit of 0, only the dump to a file stops.
+    let limit = getrlimit(Resource::Core);
+    let current = limit.maximum.map_or(1, |maximum| maximum.min(1));
+    setrlimit(Resource::Core, Rlimit { current: Some(current), ..limit }).unwrap();
 }
 
 #[test]
@@ -282,7 +285,11 @@ fn a_process_of_a_window_test_that_crashes_writes_no_core() {
     let dir = tempfile::tempdir().unwrap();
     let status = Command::new("sh").args(["-c", "kill -SEGV $$"]).current_dir(dir.path()).status().unwrap();
     assert_eq!(status.signal(), Some(rustix::process::Signal::SEGV.as_raw()));
-    assert!(!status.core_dumped());
+    // See `no_core_dump`: this dump cannot be stopped.
+    let piped = fs::read_to_string("/proc/sys/kernel/core_pattern").unwrap().starts_with('|');
+    if !(piped && limit.maximum == Some(0)) {
+        assert!(!status.core_dumped());
+    }
 }
 
 fn run_window_test(test: &str, case_dir: &Path, home: &Path, tools: &Path, project: Option<(&Path, &Path)>) {
