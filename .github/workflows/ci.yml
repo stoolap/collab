@@ -83,6 +83,18 @@ jobs:
         with:
           tool: nextest
       - run: cargo fmt --check
+      # The first Chromium start on a new runner takes 10 to 30 s, probably
+      # because it reads the browser from a slow disk. In a test it can exceed
+      # the start limit, so do it here, after the build. The second start shows
+      # the time without the disk. A failure here is left to the tests.
+      - if: runner.os == 'Linux'
+        run: |
+          cargo nextest run --no-run
+          for start in first second; do
+            command time -f "$start Chromium start: %e s, %F major faults, %I blocks read" \
+              timeout 120 chromium --headless=new --no-first-run --no-sandbox --disable-background-networking \
+              --disable-component-update --user-data-dir="$(mktemp -d)" --dump-dom about:blank || true
+          done
       # One process per test, as in the project check: collab keeps its
       # MCP processes and call grants per process. All failures in one run.
       - run: cargo nextest run --no-fail-fast
