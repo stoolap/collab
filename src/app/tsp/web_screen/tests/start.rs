@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::app::{Control, Instance, InstanceScreen, Options, Paths, TrustReview, nocommit, setup, trust};
-use std::{fs, process::Command};
+use std::{cell::RefCell, fs, process::Command};
 
 const CREATE: &str = "main.setup.step.actions.create";
 const TRUST: &str = "main.setup.step.actions.trust";
@@ -12,6 +12,9 @@ const DETAILS: &str = "main.setup.step.actions.tail.details";
 struct Page {
     input: mpsc::Sender<Option<Vec<u8>>>,
     output: Receiver<Vec<u8>>,
+    started: Instant,
+    steps: RefCell<Vec<String>>,
+    last: RefCell<String>,
 }
 
 impl Page {
@@ -20,7 +23,7 @@ impl Page {
         let Tab { input, output } = tab;
         // `Tab` greets first; this page only answers.
         assert!(terminal.input.try_recv().is_ok());
-        (Self { input, output }, terminal, wake)
+        (Self { input, output, started: Instant::now(), steps: RefCell::default(), last: RefCell::new("no packet".into()) }, terminal, wake)
     }
 
     fn open(inbox: &WebScreenInbox) -> Self {
@@ -48,19 +51,43 @@ impl Page {
         self.event(json!({"ev":"action","sf":frame["sf"],"id":id,"act":"click"}));
     }
 
+    fn mark(&self, step: &str) {
+        self.steps.borrow_mut().push(format!("{step} at {:.3}s", self.started.elapsed().as_secs_f64()));
+    }
+
     /// The next frame that shows `text`.
     #[track_caller]
     fn frame_with(&self, text: &str) -> Value {
-        let until = Instant::now() + 5 * WAIT;
+        self.frame_within(text, 5 * WAIT).unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    fn frame_within(&self, text: &str, wait: Duration) -> Result<Value, String> {
+        let until = Instant::now() + wait;
         loop {
-            let bytes = self.output.recv_timeout(until.saturating_duration_since(Instant::now())).unwrap_or_else(|e| panic!("{e}: no frame with {text}"));
+            let bytes = self
+                .output
+                .recv_timeout(until.saturating_duration_since(Instant::now()))
+                .map_err(|e| format!("{e}: no frame with {text}; startup: {}; last: {}", self.steps.borrow().join(", "), self.last.borrow()))?;
             let packet = String::from_utf8_lossy(&bytes);
+            let at = self.started.elapsed().as_secs_f64();
             if packet.starts_with("\x1b_tsp;q;") {
+                self.mark("hello query");
                 let hello = json!({"r":"hello","v":1,"term":"collab-web","apc":65536,"credits":8,"cols":100,"features":["send","edit"]});
                 self.input.send(Some(format!("\x1b_tsp;r;{hello}\x1b\\").into_bytes())).unwrap();
             }
-            if let Some(frame) = packet.strip_prefix("\x1b_tsp;f;").filter(|frame| frame.contains(text)) {
-                return serde_json::from_str(frame.strip_suffix("\x1b\\").unwrap()).unwrap();
+            if let Some(frame) = packet.strip_prefix("\x1b_tsp;f;") {
+                let value = frame.strip_suffix("\x1b\\").and_then(|json| serde_json::from_str::<Value>(json).ok());
+                let surface = value.as_ref().and_then(|frame| frame["sf"].as_str()).unwrap_or("unknown surface");
+                self.last.replace(format!("frame for {surface} at {at:.3}s"));
+                if frame.contains(text) {
+                    return Ok(value.expect("valid frame"));
+                }
+            } else {
+                let kind = match packet.as_bytes() {
+                    [b'\x1b', b'_', b't', b's', b'p', b';', kind @ b'a'..=b'z', b';', ..] => char::from(*kind).to_string(),
+                    _ => String::from("non-TSP"),
+                };
+                self.last.replace(format!("packet {kind} at {at:.3}s"));
             }
         }
     }
@@ -113,30 +140,98 @@ fn prepared(paths: &Paths) -> crate::app::Prepared {
     Instance::prepare(paths.clone(), vec!["ann".into()], opts, false)
 }
 
+struct Running {
+    control: Control,
+    worker: Option<thread::JoinHandle<io::Result<bool>>>,
+}
+
+impl Running {
+    fn start(prepared: crate::app::Prepared) -> Self {
+        let control = prepared.control();
+        let worker = thread::Builder::new()
+            .stack_size(8 << 20)
+            .spawn(move || prepared.start(InstanceScreen::Page).and_then(Instance::wait).map(|outcome| outcome.restart))
+            .unwrap();
+        Self { control, worker: Some(worker) }
+    }
+
+    fn finish(&mut self) -> Result<io::Result<bool>, &'static str> {
+        self.control.stop();
+        let worker = self.worker.take().unwrap();
+        let until = Instant::now() + 5 * WAIT;
+        while !worker.is_finished() {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err("the group did not stop");
+            }
+            thread::sleep(left.min(Duration::from_millis(10)));
+        }
+        worker.join().map_err(|_| "the group thread panicked")
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        if self.worker.is_some() {
+            match self.finish() {
+                Ok(Ok(_)) => {}
+                Ok(Err(error)) if error.kind() == io::ErrorKind::Interrupted => {}
+                Ok(Err(error)) => eprintln!("group cleanup: {error}"),
+                Err(error) => eprintln!("group cleanup: {error}"),
+            }
+        }
+    }
+}
+
 #[test]
 fn one_page_answers_each_step_and_goes_on_to_the_group() {
     let (_tmp, paths) = paths();
     let prepared = prepared(&paths);
-    let control = prepared.control();
-    let running = thread::Builder::new()
-        .stack_size(8 << 20)
-        .spawn(move || prepared.start(InstanceScreen::Page).and_then(Instance::wait).map(|outcome| outcome.restart))
-        .unwrap();
-    let page = Page::attach(&control);
+    let started = Instant::now();
+    let mut running = Running::start(prepared);
+    let mut page = Page::attach(&running.control);
+    page.started = started;
+    page.mark("spawned and attached page");
     let commit = page.frame_with(CREATE);
+    page.mark("first commit frame");
     assert_eq!(commit["sf"], "start.first-commit");
     page.ack(&commit);
     page.click(&commit, CREATE);
+    page.mark("clicked create commit");
     let trust = page.frame_with(TRUST);
+    page.mark("trust frame");
     assert_eq!(trust["sf"], "start.trust");
     assert!(has_commit(&paths));
     assert!(trust["ops"].to_string().contains(&json!(paths.root).to_string()), "the page names the project");
     page.ack(&trust);
     page.click(&trust, TRUST);
+    page.mark("clicked trust");
     page.frame_with("dock.line");
     assert!(TrustReview::needed(&paths).is_none());
-    control.stop();
-    assert!(!running.join().unwrap().unwrap());
+    assert!(!running.finish().unwrap().unwrap());
+}
+
+#[test]
+fn a_startup_timeout_reports_progress_and_the_group_stops() {
+    let (_tmp, paths) = paths();
+    let mut running = Running::start(prepared(&paths));
+    let page = Page::attach(&running.control);
+    page.mark("attached page");
+    assert_eq!(page.frame_with(CREATE)["sf"], "start.first-commit");
+    page.mark("first commit frame");
+    let error = page.frame_within("dock.line", Duration::ZERO).unwrap_err();
+    assert!(error.contains("no frame with dock.line; startup: attached page at "), "{error}");
+    assert!(error.contains("hello query at ") && error.contains("first commit frame at ") && error.contains("; last: "), "{error}");
+    assert_eq!(running.finish().unwrap().unwrap_err().kind(), io::ErrorKind::Interrupted);
+}
+
+#[test]
+fn a_startup_timeout_names_the_last_surface_without_its_contents() {
+    let (page, mut terminal, _) = Page::new();
+    terminal.write(b"\x1b_tsp;f;{\"sf\":\"start.trust\",\"ops\":[\"fixture text\"]}\x1b\\").unwrap();
+    let error = page.frame_within("dock.line", Duration::ZERO).unwrap_err();
+    assert!(error.contains("last: frame for start.trust at "), "{error}");
+    assert!(!error.contains("fixture text"), "{error}");
 }
 
 #[test]
