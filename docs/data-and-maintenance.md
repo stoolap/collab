@@ -74,8 +74,6 @@ builds in the data directory, which Collab does not delete for you.
 
 ## Evidence rules
 
-{% include release-note.html after="0.9.2" %}
-
 The file `evidence` in the data directory says what a delivery must have
 when it changes some paths. Write one rule on each line. Collab ignores
 empty lines and lines that start with `#`:
@@ -121,16 +119,12 @@ Collab keeps its progress data in memory only. `COLLAB_RUN_WATCH=0` in
 member's instructions follow in its next new conversation, or, for an
 OpenAI member, at its next compaction.
 
-{% include release-note.html after="0.9.2" %}
-
 `collab-bin/` is also in that PATH, with or without `COLLAB_RUN_WATCH=0`.
 Its `collab` is the program of the running group, so a member does not run
 an older `collab` of your PATH. On Windows, the folder of the running
 `collab.exe` is first in that PATH instead. Your own PATH does not change.
 
 ## Use another API address for one Claude Code member
-
-{% include release-note.html after="0.9.2" %}
 
 Add `ANTHROPIC_BASE_URL=<address>` to `env/<name>`. The member uses that
 address from its next start. Claude Code reports dollars at Claude's prices
@@ -158,8 +152,6 @@ is not known. Dollars recorded by version 0.9.2 or earlier stay in the charts by
 day.
 
 ## Claude Code task context trial
-
-{% include release-note.html after="0.9.2" %}
 
 Add `COLLAB_TASK_CONTEXT=1` to `env/<name>` for one managed Claude Code
 member.

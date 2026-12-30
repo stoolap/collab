@@ -56,8 +56,6 @@ can show the same messages again.
 `turns`, `openai_requests`, `openai_spend_summary`,
 `openai_session_summary`, `renames`, `asks` and `refusals`.
 
-{% include release-note.html after="0.9.2" %}
-
 It can also read `receipts` (see
 [Delivery receipts](roles-and-plans.md#delivery-receipts)) and
 `openai_tool_calls` (see [Tool calls](openai-usage.md#tool-calls)).
@@ -123,8 +121,6 @@ files.
 
 ## New tools in existing conversations
 
-{% include release-note.html after="0.9.2" %}
-
 A new version of Collab can add tools or options. A conversation that began
 before the update gets them in a way that depends on the provider:
 
@@ -146,8 +142,6 @@ member's tasks. MCP servers that you add follow
 [their own rule](mcp-servers.md).
 
 ## Test results of a member
-
-{% include release-note.html after="0.9.2" %}
 
 A member can run the final tests of its change with `collab verify`. Collab
 keeps the result for the task, so the same test need not run twice:

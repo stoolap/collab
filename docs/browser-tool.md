@@ -95,8 +95,6 @@ Chromium cannot pass the sandbox check, the tool returns:
 
 > Chromium's sandbox does not work on this system. Sites stay closed; local pages work.
 
-{% include release-note.html after="0.9.2" %}
-
 The refusal also names the browser that Collab tried and says what can
 help: install Google Chrome or Chromium and open the site again, or
 restart Collab with `COLLAB_BROWSER` set to a browser whose sandbox works.
@@ -153,8 +151,6 @@ The tool does not open or reuse your personal Chrome profile or its logins.
 It does not upload or download files, or let a member control several
 tabs. For sign-in or file transfer in your own browser, use that browser
 directly.
-
-{% include release-note.html after="0.9.2" %}
 
 When a page opens in a new process, it keeps the viewport and theme that
 the member last gave with `set`.

@@ -126,8 +126,6 @@ times their median, Collab tells its owner to start nothing new on it.
 
 ## Delivery receipts
 
-{% include release-note.html after="0.9.2" %}
-
 Collab keeps a receipt for each `done`. It has one row for the project
 check, each `$ command` line, each screenshot and each measurement. A row
 shows the result and, for a command, its time. The done card shows the

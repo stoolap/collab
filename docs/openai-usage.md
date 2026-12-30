@@ -42,8 +42,6 @@ server error or a retry. Its tokens still count.
 
 ## Tool calls
 
-{% include release-note.html after="0.9.2" %}
-
 The `openai_tool_calls` table has one row for each tool call of an
 OpenAI member. A row has the time, the member, its session, the task it
 had claimed last, the call's class, the bytes of text the call gave the

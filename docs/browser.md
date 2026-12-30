@@ -61,8 +61,6 @@ When the page reconnects, it can return to the previous view and reading positio
 
 ### Search tasks
 
-{% include release-note.html after="0.9.2" %}
-
 Type in **Search tasks** at the top of the **Tasks** panel to find open and
 old tasks by number, title, owner, author, criteria, note or handoff. Each
 result shows the text that matched. The list has at most 50 tasks. When you
