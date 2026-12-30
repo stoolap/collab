@@ -316,7 +316,7 @@ fn browser_site_stop_during_dns_closes_the_process_before_the_resolver_returns()
         let addr = listener.at;
         Proxy::start_test_site(
             move |_, port| {
-                let _ = started.send(());
+                let _ = started.send(None);
                 let _ = lock(&released).recv_timeout(Duration::from_secs(5));
                 Ok(vec![SocketAddr::new(PUBLIC.into(), port)])
             },
@@ -332,9 +332,14 @@ fn browser_site_stop_during_dns_closes_the_process_before_the_resolver_returns()
             let stopped = || stop.load(Ordering::Acquire);
             call.stop = &stopped;
             call.site = Some(Site { saved: &|_| Ok(vec![]), approve: &|_, _| Ok(true), proxy: Some(&make) });
-            pool.run_with(call, exe)
+            let output = pool.run_with(call, exe);
+            let _ = started.send(Some(output.text.clone()));
+            output
         });
-        seen.recv_timeout(Duration::from_secs(6)).unwrap();
+        // The lookup comes after the whole browser start, so it can take as
+        // long as the tool lets a start and a step take.
+        let first = seen.recv_timeout(START_LIMIT + STEP_LIMIT).expect("no name lookup and no result");
+        assert_eq!(first, None, "the call ended before its name lookup");
         let start = Instant::now();
         stop.store(true, Ordering::Release);
         let output = work.join().unwrap();
