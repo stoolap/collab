@@ -582,7 +582,13 @@ fn browser_quic_control_sends_udp_but_local_mode_does_not() {
         let flags = FLAGS.iter().copied().filter(|flag| *flag != "--disable-quic").chain(["--enable-quic", force.as_str()]);
         let mut control = exe.start_with(None, start_wait(), flags).unwrap();
         control.cdp.call(None, "Target.createTarget", json!({"url":format!("https://{}/", observer.at)}), wait(), |_| {}).unwrap();
-        assert!(eventually(|| udp.recv_from(&mut packet).is_ok()), "Chromium did not send a QUIC packet to the control listener");
+        // A Windows CI run saw no packet in 2 seconds; the cause is not known.
+        // So the control gets 8 seconds, as a step does, and a failure says
+        // what Chromium did.
+        if !(0..4).any(|_| eventually(|| udp.recv_from(&mut packet).is_ok())) {
+            let targets = control.cdp.call(None, "Target.getTargets", json!({}), wait(), |_| {});
+            panic!("Chromium did not send a QUIC packet to the control listener. TCP connections: {}. Targets: {targets:?}", observer.connections());
+        }
     }
     while udp.recv_from(&mut packet).is_ok() {}
 
