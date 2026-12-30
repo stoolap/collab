@@ -60,8 +60,8 @@ from its next start.
    does not run again. If a
    check fails, the task goes back to the owner with the output. A new
    project has no check: put the project's check command in the `check`
-   file. If that file is missing or empty and the task has no
-   `$ command` line, the task goes to review at once.
+   file. If that file is missing, is empty or holds only shell comments, and
+   the task has no `$ command` line, the task goes to review at once.
    On the first commit delivery without a project check, Collab offers to
    set one up without delaying the current delivery. `/check` shows the
    configured command or opens its setup card. Saving does not run it now.
@@ -71,8 +71,8 @@ from its next start.
    missing. It does the same for the
    [evidence rules](data-and-maintenance.md#evidence-rules) that you set for
    the changed paths. For such a rule, the member can write
-   `not needed: shot: reason` on its own line in the note. The receipt shows
-   the reason, and the reviewer decides.
+   `not needed: shot: reason` on its own line in the note. The
+   [receipt](#delivery-receipts) shows the reason, and the reviewer decides.
 5. **Review.** After the check passes, Collab wakes another member to
    review. The reviewer approves the task or sends it back with
    findings. Without another member, you review it in My messages
@@ -123,3 +123,25 @@ When a task finishes, its card shows what it cost. Collab compares a
 held task only with finished tasks paid the same way (plan or API). When
 at least five such tasks have a cost and the task costs more than three
 times their median, Collab tells its owner to start nothing new on it.
+
+## Delivery receipts
+
+{% include release-note.html after="0.9.2" %}
+
+Collab keeps a receipt for each `done`. It has one row for the project
+check, each `$ command` line, each screenshot and each measurement. A row
+shows the result and, for a command, its time. The done card shows the
+receipt in Web, Tern and the terminal.
+
+- **The result tells a failure from an interruption.** A command that failed
+  is `fail`. One that did not finish or did not start is `timed out`,
+  `stopped`, `killed`, `not run`, `collab error` or `unknown`.
+- **`given` is not a pass.** Collab received the screenshot or measurement
+  and did not judge it.
+- **`member's worktree`** marks a run that the member made with
+  [`collab verify`](member-tools.md#test-results-of-a-member).
+
+The reviewer gets the receipt with the review request, under the task's
+criteria. A reviewer who sent the task back sees what changed since that
+review: new or changed results, the changed paths and a command that shows
+the diff.

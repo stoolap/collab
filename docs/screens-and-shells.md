@@ -95,6 +95,8 @@ collab lock build -- cargo build  # hold a named resource until the command ends
 collab locks              # list current holders and waiters under COLLAB_HOME (Linux/macOS)
 ```
 
+{% include release-note.html after="0.9.2" %}
+
 Each object of `collab read --json` has these fields:
 
 - `id`: the message's number.

@@ -59,6 +59,15 @@ over SSH. Such a group prints no code.
 
 When the page reconnects, it can return to the previous view and reading position. Text typed while the page is disconnected is not sent.
 
+### Search tasks
+
+{% include release-note.html after="0.9.2" %}
+
+Type in **Search tasks** at the top of the **Tasks** panel to find open and
+old tasks by number, title, owner, author, criteria, note or handoff. Each
+result shows the text that matched. The list has at most 50 tasks. When you
+return from a task, the search and the scroll position are kept.
+
 ### Connection, composer, and reading position
 
 - The rail shows **Slow connection** or **Very slow connection** with

@@ -121,6 +121,8 @@ Collab keeps its progress data in memory only. `COLLAB_RUN_WATCH=0` in
 member's instructions follow in its next new conversation, or, for an
 OpenAI member, at its next compaction.
 
+{% include release-note.html after="0.9.2" %}
+
 `collab-bin/` is also in that PATH, with or without `COLLAB_RUN_WATCH=0`.
 Its `collab` is the program of the running group, so a member does not run
 an older `collab` of your PATH. On Windows, the folder of the running
@@ -155,7 +157,9 @@ A proxy that sends requests to Anthropic also has another address, so its price
 is not known. Dollars recorded by version 0.9.2 or earlier stay in the charts by
 day.
 
-## Claude Code task context trial (after 0.9.2)
+## Claude Code task context trial
+
+{% include release-note.html after="0.9.2" %}
 
 Add `COLLAB_TASK_CONTEXT=1` to `env/<name>` for one managed Claude Code
 member.
@@ -166,6 +170,9 @@ that claimed the task and refuses its later tool calls. Existing work,
 reviews, questions and quick tasks keep their current conversation. If a
 member changes files or commits after claiming a task in a turn, that task
 also keeps its conversation. Earlier conversations are not deleted or reopened.
+A member in this trial gets [new
+tools](member-tools.md#new-tools-in-existing-conversations) with the new
+conversation of its next task, not by the move with a summary.
 
 The first message also describes up to three finished tasks that the new task
 follows or names (`task 12`, `task://12`): the merged commit, its changed lines

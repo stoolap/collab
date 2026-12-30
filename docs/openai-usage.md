@@ -42,6 +42,8 @@ server error or a retry. Its tokens still count.
 
 ## Tool calls
 
+{% include release-note.html after="0.9.2" %}
+
 The `openai_tool_calls` table has one row for each tool call of an
 OpenAI member. A row has the time, the member, its session, the task it
 had claimed last, the call's class, the bytes of text the call gave the
@@ -62,8 +64,8 @@ than one part takes one class, the first that fits of `edit`,
 - `bytes` leaves images out.
 
 `collab retention --apply` removes these rows with the requests that made
-them. A row with no `request` goes when it is older than the cutoff. The description of `query` does not name this table yet, but
-`query` can read it.
+them. A row with no `request` goes when it is older than the cutoff.
+Members can read the table with `query`.
 
 ## Table migration backup
 

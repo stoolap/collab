@@ -27,13 +27,10 @@ pixel and returns a bounded preview when the images differ. The `refusals`
 table records rule denials with sensitive values masked.
 
 An `ask` call returns as soon as the card is saved. You can answer later,
-even after a restart. A reply wakes only the member who asked. At a work
-boundary, Collab prepares a summary for a Claude Code member with an older
-tool list. On its next wake, Collab starts a new conversation with the
-current tools and carries the summary over. Claude Code uses `ask` in
-place of `AskUserQuestion` when the conversation has the Collab tool.
-For an existing OpenAI or Antigravity conversation without `ask`, use
-`/clear @name` to start a new conversation with it.
+even after a restart. A reply wakes only the member who asked. Claude Code
+uses `ask` in place of `AskUserQuestion` when the conversation has the
+Collab tool. An older conversation may not have it; see
+[New tools in existing conversations](#new-tools-in-existing-conversations).
 
 In Tern, the question opens in the same popup as a poll. In the terminal,
 ↑ ↓ move between the choices, Enter selects one or opens the free-text
@@ -57,16 +54,22 @@ can show the same messages again.
 
 `query` can read these tables: `messages`, `tasks`, `polls`, `metrics`,
 `turns`, `openai_requests`, `openai_spend_summary`,
-`openai_session_summary`, `renames` and `asks`.
+`openai_session_summary`, `renames`, `asks` and `refusals`.
+
+{% include release-note.html after="0.9.2" %}
+
+It can also read `receipts` (see
+[Delivery receipts](roles-and-plans.md#delivery-receipts)) and
+`openai_tool_calls` (see [Tool calls](openai-usage.md#tool-calls)).
 
 `asks` has one row for each approval card shown to you: the member, the
 tool, the card's line with credentials masked and URL queries removed,
-the source (`rule`, `provider`, `mcp`, `move`, `files`, `commands` or `browser`),
+the source (`rule`, `provider`, `mcp`, `move`, `post`, `files`, `commands` or `browser`),
 the reason when one was given, and your answer (`allowed`, `always`,
 `denied`, `withdrawn`, or empty when no answer came). Use it to see why
-a card came. A conversation that began before 0.6.1 keeps the old
-description of `query`, which does not name `asks`; it can still read
-the table.
+a card came. A conversation with an older tool list keeps the old
+description of `query`, which may not name each table; it can still read
+them.
 
 New `openai_requests` rows record one HTTP attempt each. Retries share the
 same `session`, `turn` and `seq`. Their `tries` value is `1`. Older rows
@@ -118,7 +121,33 @@ card shows the change. An Antigravity member needs one-time approval
 with `edit_file` or `write_file`. An OpenAI member cannot edit these
 files.
 
+## New tools in existing conversations
+
+{% include release-note.html after="0.9.2" %}
+
+A new version of Collab can add tools or options. A conversation that began
+before the update gets them in a way that depends on the provider:
+
+- **Claude Code** moves to a new conversation. When a turn ends and the
+  member holds no task, has no question waiting for you, is not in plan mode
+  and has no background job, Collab asks it for a summary. At its next wake,
+  the member starts a new conversation with the current tools, the summary
+  and the path of the old transcript. A notice tells you when it moved. The
+  old conversation is not deleted. If the move fails twice, a notice asks you
+  to use `/clear @name`.
+- **OpenAI and compatible endpoints** take most new tools and options at the
+  next compaction. A conversation that began without `ask` does not get it,
+  and one with a local-only browser does not get
+  [site browsing](browser-tool.md). Use `/clear @name` for these.
+- **Antigravity** keeps its tool list. Use `/clear @name`.
+
+`/clear @name` starts the new conversation without a summary and keeps the
+member's tasks. MCP servers that you add follow
+[their own rule](mcp-servers.md).
+
 ## Test results of a member
+
+{% include release-note.html after="0.9.2" %}
 
 A member can run the final tests of its change with `collab verify`. Collab
 keeps the result for the task, so the same test need not run twice:
@@ -190,10 +219,8 @@ later, on the same machine and under the same user account.
 If the other group does not confirm the message, Collab tells the member
 that the result is uncertain and does not send it again. Message numbers
 belong to one group, so `to` does not work with `reply_to`. On Windows,
-Collab refuses `to`. Claude Code members with older tools move to a new
-conversation at a work boundary as described above. For an existing
-OpenAI or Antigravity conversation without `to`, use `/clear @name` to
-start one that has it.
+Collab refuses `to`. An older conversation may not have `to`; see
+[New tools in existing conversations](#new-tools-in-existing-conversations).
 
 On Linux and macOS, Collab also refuses `collab say` and a pairing code to
 a process that belongs to another group. This is not full isolation:

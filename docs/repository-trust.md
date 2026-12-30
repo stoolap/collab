@@ -19,7 +19,9 @@ so Collab checks those too. It finds them with `git ls-files`, so it does
 not check a skill in a directory Git ignores, in a Git submodule, or
 reached through a link; `collab doctor` warns when the repository has
 submodules. A skill added while members run is checked at their next
-start. If the scan times out or fails, Collab does not offer trust.
+start. If the scan times out or fails, Collab does not offer trust. You can
+then start without saving trust: each member uses project settings only if
+its own trust check passes.
 The screen counts the hooks, MCP servers and settings for each platform.
 Details (D) lists each source with its full commands. Review the commands
 and the scripts they call before you trust them. The list does not show
