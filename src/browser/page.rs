@@ -143,20 +143,9 @@ impl Page {
         Self::attach_mode(process, proxy, wait, None)
     }
 
-    fn attach_mode(mut process: Process, proxy: Proxy, wait: Wait<'_>, site_sandbox: Option<bool>) -> Result<Self, String> {
-        let call = |process: &mut Process, method, params| process.cdp.call(None, method, params, wait, |_| {}).map_err(|e| e.to_string());
-        call(&mut process, "Browser.setDownloadBehavior", json!({"behavior":"deny", "eventsEnabled":true}))?;
-        let mut targets = call(&mut process, "Target.getTargets", json!({}))?;
-        let target = targets["targetInfos"].as_array_mut().and_then(|targets| targets.iter_mut().find(|t| t["type"] == "page"));
-        let target = if let Some(target) = target {
-            target["targetId"].take()
-        } else {
-            call(&mut process, "Target.createTarget", json!({"url": "about:blank"}))?["targetId"].take()
-        };
-        let attached = call(&mut process, "Target.attachToTarget", json!({"targetId": target, "flatten": true}))?;
-        let session = attached["sessionId"].as_str().ok_or("Chromium did not attach to the page.")?.into();
+    pub(super) fn new(process: Process, proxy: Proxy, session: String, target: Value) -> Self {
         let guards = Guards::new(target, &process.product);
-        let mut page = Self {
+        Self {
             process,
             proxy,
             session,
@@ -169,7 +158,22 @@ impl Page {
             settle_time: Duration::ZERO,
             #[cfg(test)]
             webrtc_time: Duration::ZERO,
+        }
+    }
+
+    fn attach_mode(mut process: Process, proxy: Proxy, wait: Wait<'_>, site_sandbox: Option<bool>) -> Result<Self, String> {
+        let call = |process: &mut Process, method, params| process.cdp.call(None, method, params, wait, |_| {}).map_err(|e| e.to_string());
+        call(&mut process, "Browser.setDownloadBehavior", json!({"behavior":"deny", "eventsEnabled":true}))?;
+        let mut targets = call(&mut process, "Target.getTargets", json!({}))?;
+        let target = targets["targetInfos"].as_array_mut().and_then(|targets| targets.iter_mut().find(|t| t["type"] == "page"));
+        let target = if let Some(target) = target {
+            target["targetId"].take()
+        } else {
+            call(&mut process, "Target.createTarget", json!({"url": "about:blank"}))?["targetId"].take()
         };
+        let attached = call(&mut process, "Target.attachToTarget", json!({"targetId": target, "flatten": true}))?;
+        let session = attached["sessionId"].as_str().ok_or("Chromium did not attach to the page.")?.into();
+        let mut page = Self::new(process, proxy, session, target);
         page.check_proxy(wait)?;
         page.call_in(
             false,

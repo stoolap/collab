@@ -490,9 +490,96 @@ fn udp_control() -> bool {
     run
 }
 
+/// The processes that this test starts from now on write no core. A page that
+/// crashes lives until its core is written, and only then Chromium reports the
+/// crash. A hosted runner can read the core through a pipe for many seconds.
+#[cfg(target_os = "linux")]
+fn no_core_dump() {
+    let mut limit = core_limit();
+    // The kernel ignores a limit of 0 when `core_pattern` is a pipe. A limit
+    // of 1 stops the dump to a pipe and to a file. A process cannot go above
+    // its hard limit: with a hard limit of 0, only the dump to a file stops.
+    limit.rlim_cur = limit.rlim_max.min(1);
+    // SAFETY: `limit` is a valid rlimit for the call.
+    assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_CORE, &limit) }, 0, "{}", std::io::Error::last_os_error());
+}
+
+#[cfg(target_os = "linux")]
+fn core_limit() -> libc::rlimit {
+    let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: `limit` is a valid place for the result.
+    assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_CORE, &mut limit) }, 0, "{}", std::io::Error::last_os_error());
+    limit
+}
+
+/// For a failure text: whether a core dump can delay the end of a page.
+fn core_dump_state() -> String {
+    #[cfg(target_os = "linux")]
+    {
+        let piped = std::fs::read_to_string("/proc/sys/kernel/core_pattern").map(|pattern| pattern.starts_with('|'));
+        let limit = core_limit();
+        format!("core_pattern is a pipe: {piped:?}; core limit: {} soft, {} hard", limit.rlim_cur, limit.rlim_max)
+    }
+    #[cfg(not(target_os = "linux"))]
+    String::new()
+}
+
+/// A page whose browser end is a script. The script answers the WebRTC check
+/// and ends the page as `crash` says.
+#[cfg(unix)]
+fn page_that_crashes(root: &Path, crash: &str) -> Page {
+    use std::os::unix::fs::PermissionsExt;
+    let script = r#"#!/usr/bin/env bash
+crash='CRASH' opened=0
+say() { printf '%s\0' "$1" >&4; }
+crashed() { say '{"method":"Inspector.targetCrashed","params":{},"sessionId":"PAGE"}'; }
+while IFS= read -r -d '' request <&3; do
+    id=${request#*\"id\":} id=${id%%,*} now=
+    [[ $request == *'"Page.navigate"'* ]] && opened=$((opened + 1))
+    [[ $opened == 1 || $crash == always* ]] && now=${crash#always }
+    case $request in
+    *'"Browser.getVersion"'*) say "{\"id\":$id,\"result\":{\"product\":\"Chrome/161.0.0.0\"}}" ;;
+    *'"Page.navigate"'*)
+        if [[ $now == navigate ]]; then crashed; continue; fi
+        say "{\"id\":$id,\"result\":{\"loaderId\":\"L$opened\"},\"sessionId\":\"PAGE\"}"
+        if [[ $now == load ]]; then crashed; continue; fi
+        say "{\"method\":\"Page.lifecycleEvent\",\"params\":{\"name\":\"load\",\"loaderId\":\"L$opened\"},\"sessionId\":\"PAGE\"}" ;;
+    *'"Runtime.evaluate"'*)
+        if [[ $now == packet ]]; then
+            port=${request#*stun:127.0.0.1:} port=${port%%[!0-9]*}
+            printf x >"/dev/udp/127.0.0.1/$port"
+        fi
+        if [[ $now == evaluate || $now == packet ]]; then crashed; continue; fi
+        say "{\"id\":$id,\"result\":{\"result\":{\"type\":\"boolean\",\"value\":true}},\"sessionId\":\"PAGE\"}" ;;
+    esac
+done
+"#;
+    let path = root.join("browser");
+    std::fs::write(&path, script.replace("CRASH", crash)).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let proxy = Proxy::start(root, root, Box::new(|_| None)).unwrap();
+    let process = Executable::new(path).start(Some(proxy.address()), wait()).unwrap();
+    Page::new(process, proxy, "PAGE".into(), json!("TARGET"))
+}
+
+#[cfg(unix)]
+#[test]
+fn browser_webrtc_check_runs_once_more_after_a_crash_at_each_step() {
+    let probe = |crash: &str| page_that_crashes(tempfile::tempdir().unwrap().path(), crash).probe_webrtc(wait());
+    for crash in ["navigate", "load", "evaluate"] {
+        assert_eq!(probe(crash), Ok(true), "crash at {crash}");
+        let why = "Cannot verify Chromium's WebRTC policy after a page crash: The page crashed.. No page opened.";
+        assert_eq!(probe(&format!("always {crash}")), Err(why.into()), "crash at each {crash}");
+    }
+    assert_eq!(probe("packet"), Ok(false), "UDP before the crash");
+}
+
 #[test]
 fn browser_webrtc_sends_no_udp_with_the_policy_on() {
     let Some(exe) = Executable::installed() else { return };
+    #[cfg(target_os = "linux")]
+    no_core_dump();
+    let probe = |page: &mut Page| page.probe_webrtc(wait()).unwrap_or_else(|why| panic!("{why} {}", core_dump_state()));
     let root = tempfile::tempdir().unwrap();
     let http = Http::new();
     let run = |control| {
@@ -509,9 +596,9 @@ fn browser_webrtc_sends_no_udp_with_the_policy_on() {
             assert!(args.split_ascii_whitespace().any(|arg| arg == "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"), "{args:?}");
             page
         };
-        assert_eq!(page.probe_webrtc(wait()).unwrap(), !control, "WebRTC startup probe on the empty page");
+        assert_eq!(probe(&mut page), !control, "WebRTC startup probe on the empty page");
         page.crash(wait());
-        assert_eq!(page.probe_webrtc(wait()).unwrap(), !control, "WebRTC startup probe on a page that crashes");
+        assert_eq!(probe(&mut page), !control, "WebRTC startup probe on a page that crashes");
         page.step(Step::Open { url: Some(format!("http://{}/", http.at)), file: None }, wait()).unwrap();
         let js = format!(
             "(async () => {{
