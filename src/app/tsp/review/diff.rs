@@ -21,10 +21,10 @@ impl App {
     /// Task `id`'s change for the Diff panel, a file at a time: read from
     /// git once, as it opens.
     pub(in crate::app) fn open_diff(&mut self, id: i64) {
-        let Some(TaskReview { commit, .. }) = self.reviews.iter().find(|review| review.id == id) else { return };
-        let out = crate::runtime::server::git(&self.paths.root, &["diff", &format!("HEAD...{commit}")]).unwrap_or_default();
+        let Some(review) = self.reviews.iter().find(|review| review.id == id) else { return };
+        let out = crate::runtime::server::git(&self.paths.root, &["diff", &review.range()]).unwrap_or_default();
         // notes on an earlier done of it: its lines are others now
-        self.notes.retain(|x| x.task != id || x.commit == *commit);
+        self.notes.retain(|x| x.task != id || x.commit == review.commit);
         if !matches!(self.panel, Some((Panel::Diff, _))) || self.diff.as_ref().is_none_or(|d| d.0 != Some(id)) {
             self.abandon_review_return();
         }

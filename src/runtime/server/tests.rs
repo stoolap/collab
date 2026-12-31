@@ -1290,11 +1290,11 @@ fn a_start_names_the_retention_run_that_holds_the_database() {
 #[test]
 fn a_git_call_past_its_limit_is_stopped() {
     let dir = tempfile::tempdir().unwrap();
-    assert_eq!(git_within(dir.path(), &["--version"], Duration::from_secs(10), None), Ran::Ok);
-    assert_eq!(git_within(dir.path(), &["no-such-command"], Duration::from_secs(10), None), Ran::Failed);
+    assert_eq!(git_within(dir.path(), &["--version"], Duration::from_secs(10), &|| false), Ran::Ok);
+    assert_eq!(git_within(dir.path(), &["no-such-command"], Duration::from_secs(10), &|| false), Ran::Failed);
     // a command that hangs, as a fetch on a network that never answers
     let start = std::time::Instant::now();
-    assert_eq!(git_within(dir.path(), &["-c", "alias.hang=!sleep 30", "hang"], Duration::from_millis(300), None), Ran::Late);
+    assert_eq!(git_within(dir.path(), &["-c", "alias.hang=!sleep 30", "hang"], Duration::from_millis(300), &|| false), Ran::Late);
     assert!(start.elapsed() < Duration::from_secs(3), "{:?}", start.elapsed());
 }
 
@@ -1375,6 +1375,7 @@ fn pr_main_flow_keeps_the_local_base_for_each_delivery_path() {
     }
     git(root, &["remote", "add", "origin", root.to_str().unwrap()]).unwrap();
     git(root, &["update-ref", "refs/pull/7/head", &head]).unwrap();
+    pr_flow::fake_delivery_pr("main", &base, &head);
     assert!(!call("done", r#"{"id":1,"pr":7,"note":"code"}"#).1);
     assert!(!call("task", r#"{"title":"analysis","claim":true}"#).1);
     assert!(!call("done", r#"{"id":2,"no_commit":true,"note":"analysis"}"#).1);
@@ -1733,7 +1734,7 @@ fn a_git_whose_group_cannot_be_ended_is_left_with_its_group_named() {
     // and its shell and sleeps, as a fetch's remote helper, still run
     let fail = |_| Err(io::Error::other("no kill"));
     let start = std::time::Instant::now();
-    let ran = git_killed_by(dir.path(), &["-c", "alias.hang=!sleep 30 & sleep 30", "hang"], Duration::from_millis(300), None, fail);
+    let ran = git_killed_by(dir.path(), &["-c", "alias.hang=!sleep 30 & sleep 30", "hang"], Duration::from_millis(300), &|| false, fail);
     let Ran::Left(pgid) = ran else { panic!("{ran:?}") };
     assert!(start.elapsed() < Duration::from_secs(10), "{:?}", start.elapsed());
     // on Unix the group still runs, until a group kill ends it; on
@@ -1866,6 +1867,10 @@ fn a_local_member_s_stop_ends_the_fetch_its_done_waits_on_and_the_task_stays() {
     assert!(!err, "{text}");
     let stop = AtomicBool::new(false);
     let done = RawValue::from_string(r#"{"id":1,"note":"n","pr":7}"#.into()).unwrap();
+    let sha = "a".repeat(40);
+    pr_flow::fake_delivery_pr("main", &sha, &sha);
+    let (text, err) = ann.call("done", Some(&done), "before", &AtomicBool::new(true));
+    assert!(err && text == "Done was stopped before it was accepted. Call done again.", "{text}");
     let start = std::time::Instant::now();
     let (text, err) = thread::scope(|s| {
         s.spawn(|| {
@@ -1874,7 +1879,7 @@ fn a_local_member_s_stop_ends_the_fetch_its_done_waits_on_and_the_task_stays() {
         });
         ann.call("done", Some(&done), "c2", &stop)
     });
-    assert!(err && text == "PR #7: git fetch origin pull/7/head was stopped by /stop. Call done again.", "{text}");
+    assert!(err && text == "PR #7: could not fetch its head: git fetch was stopped by /stop. Call done again.", "{text}");
     assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
     let sql = RawValue::from_string(r#"{"sql":"SELECT status FROM tasks WHERE id = 1"}"#.into()).unwrap();
     let (text, err) = ann.call("query", Some(&sql), "c3", &go);
@@ -2605,7 +2610,7 @@ fn a_done_with_uncommitted_files_or_another_task_s_commit_is_refused() {
     assert_eq!(done(&mut ann, r#"{"id":2,"note":"n"}"#), refused);
     // with no commit or as a PR: neither is read
     std::fs::write(tree.join("f"), "changed").unwrap();
-    assert!(done(&mut ann, r#"{"id":5,"note":"n","pr":7}"#).starts_with("PR #7: git fetch"));
+    assert!(done(&mut ann, r#"{"id":5,"note":"n","pr":7}"#).starts_with("Cannot verify the target of PR #7:"));
     assert!(done(&mut ann, r#"{"id":5,"note":"n","no_commit":true}"#).starts_with("finished task 5"));
     git_in(&tree, &["checkout", "-q", "f"]);
     // rebased on main, 1 under 2: each commit new, the same patches
@@ -4580,6 +4585,7 @@ mod check_queue {
             assert_ne!(head, branch);
             assert!(git(root, &["remote", "add", "origin", root.to_str().unwrap()]).is_some());
             assert!(git(root, &["update-ref", "refs/pull/7/head", &head]).is_some());
+            pr_flow::fake_delivery_pr("main", &branch, &head);
 
             let mut ann = Local::join(f.hub.clone(), &f.paths, "ann").unwrap();
             let go = AtomicBool::new(false);
@@ -4619,6 +4625,7 @@ mod check_queue {
             assert_ne!(head, prior);
             assert!(git(root, &["remote", "add", "origin", root.to_str().unwrap()]).is_some());
             assert!(git(root, &["update-ref", "refs/pull/7/head", &head]).is_some());
+            pr_flow::fake_delivery_pr("main", &prior, &head);
             std::fs::write(f.paths.data.join("check"), format!(r#"test "$(git rev-parse HEAD)" = {head}"#)).unwrap();
             let mut ann = Local::join(f.hub.clone(), &f.paths, "ann").unwrap();
             let go = AtomicBool::new(false);

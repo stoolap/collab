@@ -409,12 +409,15 @@ pub(super) enum Ran {
 /// Runs git in `dir` with `args` for at most `limit`, or until `stop` is
 /// set; one stopped is stopped with what it started (a fetch's remote
 /// helper).
-pub(super) fn git_within(dir: &Path, args: &[&str], limit: Duration, stop: Option<&AtomicBool>) -> Ran {
+pub(super) fn git_within(dir: &Path, args: &[&str], limit: Duration, stop: &dyn Fn() -> bool) -> Ran {
     git_killed_by(dir, args, limit, stop, crate::platform::proc::kill_group)
 }
 
 /// git_within, its group ended with `kill`: a test's fails.
-pub(super) fn git_killed_by(dir: &Path, args: &[&str], limit: Duration, stop: Option<&AtomicBool>, kill: fn(u32) -> io::Result<()>) -> Ran {
+pub(super) fn git_killed_by(dir: &Path, args: &[&str], limit: Duration, stop: &dyn Fn() -> bool, kill: fn(u32) -> io::Result<()>) -> Ran {
+    if stop() {
+        return Ran::Stopped;
+    }
     let mut cmd = std::process::Command::new("git");
     cmd.arg("-C").arg(dir).args(args).env("GIT_TERMINAL_PROMPT", "0");
     cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
@@ -427,7 +430,7 @@ pub(super) fn git_killed_by(dir: &Path, args: &[&str], limit: Duration, stop: Op
                 crate::platform::proc::ended(child.id());
                 return if status.success() { Ran::Ok } else { Ran::Failed };
             }
-            Ok(None) if stop.is_some_and(|s| s.load(Ordering::Relaxed)) => break Ran::Stopped,
+            Ok(None) if stop() => break Ran::Stopped,
             Ok(None) if std::time::Instant::now() < end => thread::sleep(Duration::from_millis(20)),
             _ => break Ran::Late,
         }

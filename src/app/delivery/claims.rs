@@ -139,7 +139,15 @@ impl App {
         // the change from where it parts from the checkout
         let at = || rest?.trim_start_matches(|c: char| c.is_ascii_digit()).strip_prefix(" at ")?.split([' ', ';']).next().filter(|s| !s.is_empty());
         if let Some(sha) = p.about.sha.as_deref().or_else(at)
-            && let Some(size) = crate::runtime::server::git(&self.paths.root, &["diff", "--shortstat", &format!("HEAD...{sha}")]).and_then(|s| shortstat(&s))
+            && let Some(size) = self
+                .hub
+                .read(|s| s.pr_delivery(id))
+                .ok()
+                .flatten()
+                .filter(|t| t.head == sha)
+                .map(|t| t.stat)
+                .or_else(|| crate::runtime::server::git(&self.paths.root, &["diff", "--shortstat", &format!("HEAD...{sha}")]))
+                .and_then(|s| shortstat(&s))
         {
             let _ = write!(line, " · {size}");
         }

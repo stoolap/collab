@@ -33,6 +33,64 @@ pub(super) fn scene() -> App {
     app
 }
 
+fn pr_scene() -> App {
+    let mut app = App::offline(&["cedar", "finch"]);
+    let root = &app.paths.root;
+    let git = |args: &[&str]| crate::runtime::server::git(root, args).unwrap_or_else(|| panic!("git {args:?}"));
+    git(&["init", "-q", "-b", "main"]);
+    git(&["config", "user.name", "Fixture"]);
+    git(&["config", "user.email", "fixture@example.invalid"]);
+    git(&["commit", "--no-gpg-sign", "-qm", "initial", "--allow-empty"]);
+    git(&["switch", "-qc", "target"]);
+    let commit = |file: &str, line: &str| {
+        std::fs::write(root.join(file), line).unwrap();
+        git(&["add", file]);
+        git(&["commit", "--no-gpg-sign", "-qm", file]);
+        git(&["rev-parse", "HEAD"])
+    };
+    let base = commit("previous.txt", "Already on the target.\n");
+    let head = commit("preview.txt", "Show the preview heading.\n");
+    git(&["switch", "-q", "main"]);
+    commit("local.txt", "Only on local main.\n");
+    let target = crate::store::PrDelivery { branch: "target".into(), base, head, stat: "1 file changed, 1 insertion(+)".into() };
+    app.hub
+        .write(|s| {
+            let mut title = String::new();
+            s.add_task(1, TITLE, "cedar", None, None)?;
+            s.claim(1, "cedar", &mut title)?;
+            let receipt = crate::store::ReceiptRows { sha: Some(&target.head), tree: None, rows: &[] };
+            s.done_delivery(
+                1,
+                "cedar",
+                None,
+                Some("finch"),
+                false,
+                Some(&target.head),
+                Some((None, &receipt)),
+                Some(7),
+                Some(&target),
+                false,
+                false,
+                &mut title,
+            )
+        })
+        .unwrap();
+    app.reviews = in_review(&app.hub, root);
+    app.open_diff(1);
+    app
+}
+
+#[test]
+fn a_pr_review_panel_reads_only_the_prs_files() {
+    let mut app = pr_scene();
+    assert_eq!(app.reviews[0].summary, "1 file +1 −0");
+    for browser in [false, true] {
+        app.surface.browser = browser;
+        let panel = app.diff_panel().unwrap().to_json().to_string();
+        assert!(panel.contains("preview.txt") && !panel.contains("previous.txt") && !panel.contains("local.txt"), "{panel}");
+    }
+}
+
 #[test]
 fn web_task_diff_uses_the_open_review_and_marks_its_noted_file() {
     let mut app = scene();
@@ -128,6 +186,7 @@ fn task_diff_recordings() {
     app.reviews[0].summary.clear();
     app.diff.as_mut().unwrap().2.clear();
     save(&mut app, "task-empty");
+    save(&mut pr_scene(), "pr-target");
     save(&mut branch_scene(), "branch");
 }
 

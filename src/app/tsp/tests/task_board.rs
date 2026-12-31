@@ -193,7 +193,7 @@ fn pr_wait_scene(pr_mode: bool) -> App {
         let base = app.hub.write(|s| {
             s.add_task(base, "Deliver the PR", "alice", None, None).unwrap();
             s.claim(base, "alice", &mut String::new()).unwrap();
-            s.done_delivery(base, "alice", None, None, false, Some(&approved), None, Some(pr), false, false, &mut String::new()).unwrap();
+            s.done_delivery(base, "alice", None, None, false, Some(&approved), None, Some(pr), None, false, false, &mut String::new()).unwrap();
             s.add_task(task, title, "bob", None, None).unwrap();
             s.set_task_wait(task, TaskWait::Task(base)).unwrap();
             s.wait_target(base).unwrap().unwrap()

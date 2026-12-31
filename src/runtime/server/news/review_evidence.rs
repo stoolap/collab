@@ -5,11 +5,12 @@ use crate::store::{Receipt, ReceiptKind, ReceiptResult};
 /// keep the full delivery. Return true when we supplied a delta, not a diff.
 pub(super) fn write(hub: &Hub, name: &str, id: i64, cmd: &str, news_start: usize, out: &mut String) -> stoolap::Result<bool> {
     let sha = hub.done_at(id);
-    let (accept, repro, rows, base, notice) = hub.read(|s| {
+    let (accept, repro, rows, base, notice, pr) = hub.read(|s| {
         let accept = s.accept(id)?;
         let repro = s.review_accept(id, &accept)?;
         let rows = s.receipt(id)?;
-        let base = if s.sent_back_by(id)?.is_some_and(|back| back.by == name) {
+        let pr = s.pr(id)?.map(|n| Ok::<_, stoolap::Error>((n, s.pr_delivery(id)?))).transpose()?;
+        let base = if pr.as_ref().is_none_or(|(_, target)| target.is_none()) && s.sent_back_by(id)?.is_some_and(|back| back.by == name) {
             s.review_base(id, name)?
                 // A review of a result without a commit did not review any code.
                 .filter(|base| base.sha.is_some() || sha.is_none())
@@ -18,9 +19,19 @@ pub(super) fn write(hub: &Hub, name: &str, id: i64, cmd: &str, news_start: usize
         } else {
             None
         };
-        stoolap::Result::Ok((accept, repro, rows, base, s.done_notice(id)?))
+        stoolap::Result::Ok((accept, repro, rows, base, s.done_notice(id)?, pr))
     })?;
+    let show_pr = |out: &mut String| {
+        if let Some((n, target)) = pr {
+            if let Some(t) = target {
+                let _ = writeln!(out, "\nPR #{n} targets {:?}: {}. Run `git diff {}`.", t.branch, t.stat, t.range());
+            } else {
+                let _ = writeln!(out, "\nPR #{n} has no recorded target. This delivery uses the previous review basis.");
+            }
+        }
+    };
     if rows.is_empty() && accept.is_empty() {
+        show_pr(out);
         return Ok(false);
     }
     let second = base.is_some();
@@ -77,6 +88,7 @@ pub(super) fn write(hub: &Hub, name: &str, id: i64, cmd: &str, news_start: usize
             shot_preview(out, hub, data, id, shot);
         }
     });
+    show_pr(out);
     Ok(second)
 }
 
@@ -193,6 +205,32 @@ fn shot_preview(out: &mut String, hub: &Hub, data: &Path, task: i64, row: &Recei
         let _ = writeln!(out, "  Preview: {}", preview.display());
     } else if !matches!(needs_delivery_preview(path), Ok(false)) {
         let _ = writeln!(out, "  Preview unavailable. Open the original: {}", path.display());
+    }
+}
+
+#[test]
+fn a_review_wake_names_its_saved_pr_target_and_warns_for_an_old_delivery() {
+    let db = stoolap::Database::open_in_memory().unwrap();
+    store::init_schema(&db).unwrap();
+    let hub = Hub::new(Session::new(db).unwrap()).unwrap();
+    let pr = store::PrDelivery { branch: "next".into(), base: "a".repeat(40), head: "b".repeat(40), stat: "1 file changed".into() };
+    for (id, target) in [(1, Some(&pr)), (2, None)] {
+        hub.write(|s| {
+            let mut title = String::new();
+            s.add_task(id, "work", "ann", None, None)?;
+            s.claim(id, "ann", &mut title)?;
+            let receipt = store::ReceiptRows { sha: Some(&pr.head), tree: None, rows: &[] };
+            s.done_delivery(id, "ann", None, Some("ben"), false, Some(&pr.head), Some((None, &receipt)), Some(7), target, false, false, &mut title)
+        })
+        .unwrap();
+        let mut text = String::new();
+        write(&hub, "ben", id, "", 0, &mut text).unwrap();
+        let want = if target.is_some() {
+            format!("PR #7 targets \"next\": 1 file changed. Run `git diff {}`.", pr.range())
+        } else {
+            "PR #7 has no recorded target.".into()
+        };
+        assert!(text.contains(&want), "{text}");
     }
 }
 

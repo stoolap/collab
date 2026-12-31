@@ -103,12 +103,17 @@ pub(crate) struct TaskReview {
     pub(crate) owner: String,
     pub(crate) title: String,
     pub(crate) commit: String,
+    pub(crate) base: Option<String>,
     pub(crate) stat: String,
     pub(crate) summary: String,
     pub(crate) reviewer: Option<String>,
 }
 
 impl TaskReview {
+    fn range(&self) -> String {
+        format!("{}...{}", self.base.as_deref().unwrap_or("HEAD"), self.commit)
+    }
+
     pub(super) fn web_state(&self, human: &str) -> &'static str {
         if self.reviewer.as_deref() == Some(human) { "yours" } else { "review" }
     }
@@ -131,9 +136,14 @@ pub(super) fn in_review(hub: &crate::runtime::hub::Hub, root: &std::path::Path) 
             out.push(TaskReview { id, owner: owner.into(), title, commit: "HEAD".into(), reviewer, ..TaskReview::default() });
             continue;
         }
-        let commit = hub.done_at(id).unwrap_or_else(|| worktree::branch(owner).to_string());
-        let (stat, summary) = crate::runtime::server::git(root, &["diff", "--numstat", &format!("HEAD...{commit}")]).map(|o| numstat(&o)).unwrap_or_default();
-        out.push(TaskReview { id, owner: owner.into(), title, commit, stat, summary, reviewer });
+        let target = hub.read(|s| s.pr_delivery(id)).ok().flatten();
+        let (base, commit) = match target {
+            Some(t) => (Some(t.base), t.head),
+            None => (None, hub.done_at(id).unwrap_or_else(|| worktree::branch(owner).to_string())),
+        };
+        let mut review = TaskReview { id, owner: owner.into(), title, base, commit, reviewer, ..TaskReview::default() };
+        (review.stat, review.summary) = crate::runtime::server::git(root, &["diff", "--numstat", &review.range()]).map(|o| numstat(&o)).unwrap_or_default();
+        out.push(review);
     }
     out
 }

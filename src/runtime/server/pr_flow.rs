@@ -217,15 +217,18 @@ fn follow_main(paths: &Paths, stop: &dyn Fn() -> bool) -> Result<String, String>
 }
 
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(Clone))]
 #[serde(rename_all = "camelCase")]
 struct Pr {
     state: String,
     base_ref_name: String,
+    base_ref_oid: Option<String>,
     head_ref_oid: String,
     merge_commit: Option<PrCommit>,
 }
 
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(Clone))]
 struct PrCommit {
     oid: String,
 }
@@ -251,16 +254,111 @@ fn github_repo(remote: &str) -> Option<(&str, &str)> {
 }
 
 fn read_prs(root: &Path, numbers: &BTreeSet<i64>, stop: &dyn Fn() -> bool) -> Result<BTreeMap<String, Option<Pr>>, String> {
-    let unsupported = "PR waits need a GitHub origin.";
+    let unsupported = "Pull requests need a GitHub origin.";
     let remote = git_pr(root, &["remote", "get-url", "origin"], stop).map_err(|_| unsupported)?;
     let (owner, repo) = github_repo(remote.trim()).ok_or(unsupported)?;
     request_prs(Command::new("gh").current_dir(root), owner, repo, numbers, stop)
 }
 
+pub(super) fn delivery_target(root: &Path, n: i64, stop: &dyn Fn() -> bool) -> Result<store::PrDelivery, String> {
+    let target_error = |why: &str| format!("Cannot verify the target of PR #{n}: {why}. Check access to its target commit, then call done again.");
+    let stopped = "Done was stopped before it was accepted. Call done again.";
+    let read = || -> Result<Pr, String> {
+        #[cfg(test)]
+        if let Some(pr) = DELIVERY_PR.with(|fake| fake.borrow().clone()) {
+            return Ok(pr);
+        }
+        read_prs(root, &[n].into_iter().collect(), stop)?.remove(&format!("p{n}")).flatten().ok_or_else(|| "GitHub did not return the requested PR".into())
+    };
+    let target = || {
+        let pr = read().map_err(|why| target_error(why.trim_end_matches('.')))?;
+        let branch = pr.base_ref_name;
+        let target_ref = format!("refs/heads/{branch}");
+        let base = pr.base_ref_oid.filter(|sha| oid(sha)).ok_or_else(|| target_error("GitHub did not return a valid target commit"))?;
+        let head = pr.head_ref_oid;
+        if !oid(&head) {
+            return Err(target_error("GitHub did not return a valid head commit"));
+        }
+        let git = |args: &[&str]| git_pr(root, args, stop);
+        git(&["check-ref-format", &target_ref]).map_err(|_| target_error("GitHub did not return a valid target branch"))?;
+        let head_ref = format!("refs/collab/pr/{n}");
+        match fetch_delivery_ref(root, &format!("+refs/pull/{n}/head:{head_ref}"), stop) {
+            Ran::Ok => (),
+            ran => return Err(format!("PR #{n}: could not fetch its head: {}. Call done again.", fetch_problem(ran))),
+        }
+        let fetched = git(&["rev-parse", "--verify", &head_ref])?;
+        if head != fetched.trim() {
+            return Err(format!(
+                "PR #{n} head changed while collab read it (expected {head}, fetched {}). Check the new head, then call done again.",
+                fetched.trim()
+            ));
+        }
+        ensure_delivery_base(root, n, &target_ref, &base, stop).map_err(|why| target_error(&why))?;
+        let range = format!("{base}...{head}");
+        let stat = git(&["diff", "--shortstat", "--no-ext-diff", &range, "--"]).map_err(|_| target_error("Git cannot compare the target and head commits"))?;
+        let mut stat = if stat.trim().is_empty() { "0 files changed".to_owned() } else { stat.trim().to_owned() };
+        for (mark, zero) in [("(+)", ", 0 insertions(+)"), ("(-)", ", 0 deletions(-)")] {
+            if !stat.contains(mark) {
+                stat.push_str(zero);
+            }
+        }
+        Ok(store::PrDelivery { base, head, branch, stat })
+    };
+    if stop() {
+        return Err(stopped.into());
+    }
+    target()
+}
+
+fn ensure_delivery_base(root: &Path, n: i64, target_ref: &str, base: &str, stop: &dyn Fn() -> bool) -> Result<(), String> {
+    let git = |args: &[&str]| git_pr(root, args, stop);
+    if git(&["cat-file", "-e", &format!("{base}^{{commit}}")]).is_err() {
+        match fetch_delivery_ref(root, base, stop) {
+            Ran::Ok => return Ok(()),
+            Ran::Failed => (),
+            ran => return Err(fetch_problem(ran)),
+        }
+        let fetched = format!("refs/collab/pr-target/{n}");
+        match fetch_delivery_ref(root, &format!("+{target_ref}:{fetched}"), stop) {
+            Ran::Ok => (),
+            Ran::Failed => return Err("Git could not fetch the target commit or branch".into()),
+            ran => return Err(fetch_problem(ran)),
+        }
+        git(&["merge-base", "--is-ancestor", base, &fetched]).map_err(|_| "the fetched branch does not contain the target commit".to_owned())?;
+    }
+    Ok(())
+}
+
+fn fetch_delivery_ref(root: &Path, spec: &str, stop: &dyn Fn() -> bool) -> Ran {
+    git_within(root, &["fetch", "--quiet", "--no-tags", "origin", spec], FETCH_TIME, stop)
+}
+
+fn fetch_problem(ran: Ran) -> String {
+    match ran {
+        Ran::Ok | Ran::Failed => "git fetch failed".into(),
+        Ran::Late => format!("git fetch timed out after {} s", FETCH_TIME.as_secs()),
+        Ran::Stopped => "git fetch was stopped by /stop".into(),
+        Ran::Left(pid) => format!("git fetch could not stop process group {pid}. Stop that group before you continue"),
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static DELIVERY_PR: std::cell::RefCell<Option<Pr>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(super) fn fake_delivery_pr(branch: &str, base: &str, head: &str) {
+    let (branch, base, head) = (branch.to_owned(), base.to_owned(), head.to_owned());
+    DELIVERY_PR.with(|fake| {
+        *fake.borrow_mut() = Some(Pr { state: "OPEN".into(), base_ref_name: branch, base_ref_oid: Some(base), head_ref_oid: head, merge_commit: None })
+    });
+}
+
 fn request_prs(cmd: &mut Command, owner: &str, repo: &str, numbers: &BTreeSet<i64>, stop: &dyn Fn() -> bool) -> Result<BTreeMap<String, Option<Pr>>, String> {
     let mut query = String::from("query($owner:String!,$repo:String!){repository(owner:$owner,name:$repo){");
     for &n in numbers.iter().filter(|&&n| n > 0) {
-        let _ = write!(query, "p{n}:pullRequest(number:{n}){{state baseRefName headRefOid mergeCommit{{oid}}}}");
+        let _ = write!(query, "p{n}:pullRequest(number:{n}){{state baseRefName baseRefOid headRefOid mergeCommit{{oid}}}}");
     }
     query.push_str("}}");
     cmd.args(["api", "graphql", "--hostname", "github.com"]);

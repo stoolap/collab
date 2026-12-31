@@ -175,31 +175,6 @@ impl Conn {
         Ok(format!("\nCommit your change first. Then run its tests as `collab verify -- COMMAND`. Collab keeps each result for `done`{end}"))
     }
 
-    fn delivery_branch(&self, pr: Option<i64>, stop: Option<&AtomicBool>, out: &mut String) -> Option<String> {
-        match pr {
-            Some(n) => {
-                let r = format!("refs/collab/pr/{n}");
-                let fetch = format!("PR #{n}: git fetch origin pull/{n}/head");
-                let ran = git_within(&self.root, &["fetch", "--quiet", "origin", &format!("+pull/{n}/head:{r}")], FETCH_TIME, stop);
-                if ran != Ran::Ok {
-                    let _ = match ran {
-                        Ran::Late => write!(out, "{fetch} took more than {} s and was stopped. Call done again.", FETCH_TIME.as_secs()),
-                        Ran::Stopped => write!(out, "{fetch} was stopped by /stop. Call done again."),
-                        Ran::Left(g) => write!(
-                            out,
-                            "{fetch} did not end, and collab could not stop all of it: process group {g} can still run. \
-                                     Stop that group before you call done again."
-                        ),
-                        Ran::Ok | Ran::Failed => write!(out, "{fetch} failed"),
-                    };
-                    return None;
-                }
-                Some(r)
-            }
-            None => Some(worktree::branch(&self.name).to_string()),
-        }
-    }
-
     pub(super) fn claim_or_done(&self, call: Call, stop: Option<&AtomicBool>, b: &mut Bufs) -> Result<Option<bool>, String> {
         let bad = |e: serde_json::Error| format!("bad arguments for {}: {e}", call.name);
         let db = |e: stoolap::Error| format!("database error: {e}");
@@ -263,7 +238,17 @@ impl Conn {
                 return Ok(Some(false));
             }
         }
-        let Some(branch) = self.delivery_branch(pr, stop, &mut b.text) else { return Ok(Some(false)) };
+        let stopped = || self.hub.is_stopping() || stop.is_some_and(|s| s.load(Ordering::Acquire));
+        let target = match pr.map(|n| super::super::pr_flow::delivery_target(&self.root, n, &stopped)).transpose() {
+            Ok(target) => target,
+            Err(why) => {
+                b.text.push_str(&why);
+                return Ok(Some(false));
+            }
+        };
+        let base_at = || target.as_ref().map_or_else(|| main_at(&self.root), |t| t.base.clone());
+        let branch = pr.map_or_else(|| worktree::branch(&self.name).to_string(), |n| format!("refs/collab/pr/{n}"));
+        let read_head = || target.as_ref().map(|t| t.head.clone()).or_else(|| git(&self.root, &["rev-parse", "--verify", "--quiet", &branch]));
         // done again on a done task: the branch changed after its
         // approval, and the reviewer sees only what changed since
         let mut since = None;
@@ -280,7 +265,7 @@ impl Conn {
                 let _ = write!(b.text, "task {} is done: with no commit, nothing of it is left to merge", a.id);
                 return Ok(Some(false));
             }
-            let commit = git(&self.root, &["rev-parse", "--verify", "--quiet", &branch]);
+            let commit = read_head();
             // a PR's approval is its task's, not the member's branch's
             let approved = match pr {
                 Some(_) => self.hub.done_at(a.id),
@@ -292,7 +277,7 @@ impl Conn {
                     let _ = write!(b.text, "task {} is done and {branch} has not changed since its approval: {next}", a.id);
                     return Ok(Some(false));
                 }
-                let base = main_at(&self.root);
+                let base = base_at();
                 // range-diff names a commit added on top, not its patch
                 let ahead = git(&self.root, &["merge-base", "--is-ancestor", &approved, &commit]).is_some();
                 since = Some(format!(
@@ -324,7 +309,7 @@ impl Conn {
                     (Some(p), true) => since = Some(format!("done before at {}; now with no commit", &p[..p.len().min(7)])),
                     (None, false) => since = Some("done before with no commit; it has a commit now".into()),
                     (Some(prev), false) => {
-                        let commit = git(&self.root, &["rev-parse", "--verify", "--quiet", &branch]).unwrap_or_default();
+                        let commit = read_head().unwrap_or_default();
                         let (p, c) = (&prev[..prev.len().min(7)], &commit[..commit.len().min(7)]);
                         if commit == *prev
                             && (self.hub.checking(a.id) || self.hub.write(|s| check_allows_review(s, &self.data, a.id, Some(prev), false)).map_err(db)?)
@@ -355,7 +340,7 @@ impl Conn {
             let by = if here { String::new() } else { format!(" by @{}: read #{} for the findings", back.by, back.msg) };
             // the commit it sent back, not a failed check's since
             let prev = back.sha.or(prev);
-            let commit = git(&self.root, &["rev-parse", "--verify", "--quiet", &branch]);
+            let commit = read_head();
             let read = match (&prev, commit) {
                 // with no commit before or now, there is no change since to read
                 _ if none => {
@@ -381,7 +366,7 @@ impl Conn {
                             vec!["diff".into(), format!("{prev}..{commit}")]
                         }
                         None => {
-                            let base = main_at(&self.root);
+                            let base = base_at();
                             let new = new_commits(&self.root, &base, prev, &commit, &|| self.hub.is_stopping());
                             since = Some(format!("sent back at {p}{by}; what changed since: git range-diff {base}..{p} {base}..{c}{new}"));
                             vec!["range-diff".into(), format!("{base}..{prev}"), format!("{base}..{commit}")]
@@ -404,13 +389,12 @@ impl Conn {
         let person = self.hub.person();
         // Fix the commit before accepting the done. A check on a
         // no-commit delivery runs on the main checkout's commit.
-        let head = if claim || none { None } else { git(&self.root, &["rev-parse", "--verify", "--quiet", &branch]) };
+        let head = if claim || none { None } else { read_head() };
         let is_quick = !claim && self.hub.read(|s| s.quick_kind(a.id)).map_err(db)? == Some(true);
         // what the person's rules ask for the changed paths, also before a
         // copy, a check or a review
-        let stopped = || self.hub.is_stopping() || stop.is_some_and(|s| s.load(Ordering::Acquire));
         if let Some(c) = &head {
-            let (needs, bad) = super::super::evidence::needs(&self.root, &self.data, &main_at(&self.root), c, is_quick, &stopped);
+            let (needs, bad) = super::super::evidence::needs(&self.root, &self.data, &base_at(), c, is_quick, &stopped);
             if stopped() {
                 b.text.push_str("Done was stopped before it was accepted. Call done again.");
                 return Ok(Some(false));
@@ -425,7 +409,7 @@ impl Conn {
         let (quick, ordinary) = if is_quick {
             let diff = match &head {
                 Some(c) => {
-                    let range = format!("{}...{c}", main_at(&self.root));
+                    let range = format!("{}...{c}", base_at());
                     super::super::review::quick_change(&self.root, &range, &stopped).map(|diff| (diff, format!("git diff {range}")))
                 }
                 None => Err("collab cannot give the reviewer the whole diff as text".into()),
@@ -558,6 +542,7 @@ impl Conn {
                     head.as_deref(),
                     Some((record.as_ref().map(|(sha, commands)| (*sha, commands.as_str())), &receipt)),
                     pr,
+                    target.as_ref(),
                     offer_check,
                     ordinary.is_some(),
                     title,
@@ -635,14 +620,16 @@ impl Conn {
                     if let Some(r) = &reviewer {
                         let (diff, cmd) = quick
                             .or_else(|| {
-                                let base = || Some(vec!["diff".into(), format!("{}...{}", main_at(&self.root), head.as_deref()?)]);
-                                let args = changed.filter(|_| head.is_some()).or_else(base)?;
+                                let base = || Some(vec!["diff".into(), format!("{}...{}", base_at(), head.as_deref()?)]);
+                                let args = changed.filter(|_| target.is_none() && head.is_some()).or_else(base)?;
                                 let args: Vec<&str> = args.iter().map(String::as_str).collect();
                                 Some((change(&self.root, &args)?, format!("git {}", args.join(" "))))
                             })
                             // no diff to show: its wake still carries the receipt
                             .unwrap_or_default();
-                        if let Some(sha) = &head {
+                        if let Some(sha) = &head
+                            && target.is_none()
+                        {
                             super::super::review::keep_review_delta(&self.hub, &self.root, a.id, r, sha, &cmd, &stopped);
                         }
                         self.hub.set_change(a.id, r, diff, cmd, !checked);
@@ -653,7 +640,9 @@ impl Conn {
                         } else {
                             let _ = write!(b.scratch, "; {}", reviews(&self.hub, r, a.id));
                         }
-                        if let Some(s) = &since {
+                        if let Some(s) = &since
+                            && target.is_none()
+                        {
                             let _ = write!(b.scratch, " (it was {s})");
                         }
                         if none {

@@ -27,6 +27,63 @@ fn repository(root: &Path) {
 }
 
 #[test]
+fn pr_delivery_uses_the_remote_target_even_after_local_history_was_squashed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let local = tmp.path().join("local");
+    let remote = tmp.path().join("remote");
+    repository(&local);
+    let commit = |root: &Path, file: &str| {
+        std::fs::write(root.join(file), format!("{file}\n")).unwrap();
+        git(root, &["add", file]);
+        git(root, &["commit", "-qm", file]);
+        git(root, &["rev-parse", "HEAD"])
+    };
+    git(tmp.path(), &["clone", local.to_str().unwrap(), remote.to_str().unwrap()]);
+    git(&remote, &["config", "user.name", "Squash Fixture"]);
+    git(&remote, &["config", "user.email", "fixture@example.invalid"]);
+    commit(&local, "earlier");
+    commit(&local, "local");
+    let base = commit(&remote, "earlier");
+    assert_ne!(base, git(&local, &["rev-parse", "HEAD^"]));
+    git(&remote, &["switch", "-qc", "proposal"]);
+    let head = commit(&remote, "delivered");
+    git(&remote, &["update-ref", "refs/pull/7/head", &head]);
+    git(&remote, &["switch", "-q", "main"]);
+    let base = commit(&remote, "target-only");
+    commit(&remote, "new-base-tip");
+    git(&local, &["remote", "add", "origin", remote.to_str().unwrap()]);
+    git(&local, &["config", "protocol.version", "0"]);
+    fake_delivery_pr("main", &base, &head);
+    let target = delivery_target(&local, 7, &|| false).unwrap();
+    assert_eq!(git(&local, &["rev-parse", "refs/collab/pr-target/7"]), git(&remote, &["rev-parse", "main"]));
+    let diff = git(&local, &["diff", "--name-only", &target.range()]);
+    assert_eq!(diff, "delivered");
+    assert_eq!(git(&local, &["diff", "--name-only", &format!("main...{head}")]), "delivered\nearlier");
+    assert_eq!(target.stat, "1 file changed, 1 insertion(+), 0 deletions(-)");
+    std::fs::write(tmp.path().join("evidence"), "earlier: shot\ndelivered: $ check-delivered\n").unwrap();
+    let (needs, bad) = super::super::evidence::needs(&local, tmp.path(), &target.base, &target.head, false, &|| false);
+    assert!(bad.is_empty());
+    assert_eq!(needs.iter().map(|n| n.rule()).collect::<Vec<_>>(), ["delivered: $ check-delivered"]);
+}
+
+#[test]
+fn pr_delivery_refuses_an_unavailable_target_and_a_changed_head() {
+    let tmp = tempfile::tempdir().unwrap();
+    let local = tmp.path().join("local");
+    repository(&local);
+    let head = git(&local, &["rev-parse", "HEAD"]);
+    let missing = "f".repeat(40);
+    git(&local, &["remote", "add", "origin", local.to_str().unwrap()]);
+    git(&local, &["update-ref", "refs/pull/7/head", &head]);
+    fake_delivery_pr("main", &missing, &head);
+    let why = delivery_target(&local, 7, &|| false).unwrap_err();
+    assert!(why.starts_with("Cannot verify the target of PR #7: the fetched branch does not contain the target commit."), "{why}");
+    fake_delivery_pr("main", &head, &missing);
+    let why = delivery_target(&local, 7, &|| false).unwrap_err();
+    assert!(why.starts_with("PR #7 head changed while collab read it"), "{why}");
+}
+
+#[test]
 fn pr_poll_schedule_has_no_idle_calls_and_checks_a_still_open_pr_hourly() {
     let now = Instant::now();
     let empty = BTreeSet::new();
@@ -118,7 +175,7 @@ fn delivery_to_merge_uses_one_initial_and_one_changed_tip_github_request() {
     hub.write(|s| {
         s.add_task(1, "PR delivery", "ann", None, None)?;
         s.claim(1, "ann", &mut String::new())?;
-        s.done_delivery(1, "ann", None, None, false, Some(&approved), None, Some(7), false, false, &mut String::new())?;
+        s.done_delivery(1, "ann", None, None, false, Some(&approved), None, Some(7), None, false, false, &mut String::new())?;
         s.add_task(2, "Dependent task", "bob", None, None)?;
         s.set_task_wait(2, wait)
     })
@@ -187,7 +244,7 @@ fn pr_wait_depends_on_the_approved_head_and_published_merge() {
     hub.write(|s| {
         s.add_task(1, "PR", "ann", None, None)?;
         s.claim(1, "ann", &mut String::new())?;
-        s.done_delivery(1, "ann", None, None, false, Some(&approved), None, Some(7), false, false, &mut String::new())?;
+        s.done_delivery(1, "ann", None, None, false, Some(&approved), None, Some(7), None, false, false, &mut String::new())?;
         s.add_task(2, "Later", "bob", None, None)?;
         s.set_task_wait(2, wait)
     })
@@ -196,7 +253,13 @@ fn pr_wait_depends_on_the_approved_head_and_published_merge() {
     let rejection = hub.change_task_wait(2, "ann", None, i64::MAX, None, || false).unwrap();
     assert!(rejection.unwrap_err().contains("only @bob or the user"));
     let check = |state: &str, branch: &str, sha: &str, tip: &str, stop: bool| {
-        let pr = Pr { state: state.into(), base_ref_name: branch.into(), head_ref_oid: sha.into(), merge_commit: Some(PrCommit { oid: merged.clone() }) };
+        let pr = Pr {
+            state: state.into(),
+            base_ref_name: branch.into(),
+            base_ref_oid: None,
+            head_ref_oid: sha.into(),
+            merge_commit: Some(PrCommit { oid: merged.clone() }),
+        };
         update_waits(&hub, &root, &targets, &[("p7".into(), Some(pr))].into_iter().collect(), &mut Some(tip.into()), &|| stop).unwrap();
         hub.read(|s| s.task_wait(2)).unwrap()
     };
@@ -230,7 +293,7 @@ fn a_saved_pr_observation_is_not_posted_again_after_restart_and_clears_with_the_
     hub.write(|s| {
         s.add_task(1, "PR", "ann", None, None)?;
         s.claim(1, "ann", &mut String::new())?;
-        s.done_delivery(1, "ann", None, None, false, Some(&approved), None, Some(7), false, false, &mut String::new())?;
+        s.done_delivery(1, "ann", None, None, false, Some(&approved), None, Some(7), None, false, false, &mut String::new())?;
         s.add_task(2, "Later", "bob", None, None)?;
         s.set_task_wait(2, wait)
     })
@@ -358,14 +421,16 @@ fn gh_reads_the_requested_repository_and_all_waited_prs_in_one_call() {
 set -eu
 [ "$GIT_TERMINAL_PROMPT" = 0 ] && [ "$GH_PROMPT_DISABLED" = 1 ]
 [ "$1 $2 $3 $4" = 'api graphql --hostname github.com' ]
-case "$6" in *'p7:pullRequest(number:7)'*'p9:pullRequest(number:9)'*) ;; *) exit 1 ;; esac
+case "$6" in *'p7:pullRequest(number:7)'*'baseRefName baseRefOid headRefOid'*'p9:pullRequest(number:9)'*) ;; *) exit 1 ;; esac
 [ "$8 ${10}" = 'owner=fixture repo=example' ]
-printf '%s\n' '{"data":{"repository":{"p7":{"state":"OPEN","baseRefName":"main","headRefOid":"abc","mergeCommit":null},"p9":null}}}'
+printf '%s\n' '{"data":{"repository":{"p7":{"state":"OPEN","baseRefName":"main","baseRefOid":"def","headRefOid":"abc","mergeCommit":null},"p9":null}}}'
 "#,
         "gh",
     ]);
     let result = request_prs(&mut command, "fixture", "example", &[7, 9].into_iter().collect(), &|| false).unwrap();
-    assert_eq!(result.get("p7").unwrap().as_ref().unwrap().state, "OPEN");
+    let pr = result.get("p7").unwrap().as_ref().unwrap();
+    assert_eq!(pr.state, "OPEN");
+    assert_eq!(pr.base_ref_oid.as_deref(), Some("def"));
     assert!(result.get("p9").unwrap().is_none());
     assert_eq!(github_repo("git@github.com:fixture/example.git"), Some(("fixture", "example")));
     assert_eq!(github_repo("https://github.com.evil/fixture/example.git"), None);

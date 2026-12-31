@@ -45,6 +45,20 @@ pub(crate) struct DeliveryCheck {
     pub passed: bool,
 }
 
+#[derive(Debug)]
+pub(crate) struct PrDelivery {
+    pub branch: String,
+    pub base: String,
+    pub head: String,
+    pub stat: String,
+}
+
+impl PrDelivery {
+    pub(crate) fn range(&self) -> String {
+        format!("{}...{}", self.base, self.head)
+    }
+}
+
 /// The number of the delivery that an UPDATE of tasks makes. A reopened task
 /// has none, but its receipts keep the earlier numbers.
 pub(in crate::store) const NEXT_DELIVERY: &str = "COALESCE(delivery, (SELECT MAX(r.delivery) FROM receipts r WHERE r.task = tasks.id), 0) + 1";
@@ -234,7 +248,7 @@ impl Session {
         at: Option<&str>,
         title: &mut String,
     ) -> Result<Option<Refusal>> {
-        self.done_delivery(id, owner, note, reviewer, no_commit, at, None, None, false, false, title)
+        self.done_delivery(id, owner, note, reviewer, no_commit, at, None, None, None, false, false, title)
     }
 
     /// `delivery` is absent for callers that do not submit product checks;
@@ -252,6 +266,7 @@ impl Session {
         at: Option<&str>,
         delivery: Option<(Option<(&str, &str)>, &ReceiptRows)>,
         pr: Option<i64>,
+        target: Option<&PrDelivery>,
         offer_check: bool,
         ordinary_review: bool,
         title: &mut String,
@@ -263,8 +278,27 @@ impl Session {
             if let Some(at) = at.filter(|_| offer_check) {
                 tx.execute("INSERT INTO project_check_offer (id, state, sha) VALUES (1, 'pending', $1) ON CONFLICT (id) DO NOTHING", (at,))?;
             }
+            if let Some(t) = target {
+                tx.execute(
+                    "INSERT INTO pr_deliveries (task, delivery, target, base, head, stat) \
+                     SELECT id, delivery, $2, $3, $4, $5 FROM tasks WHERE id = $1",
+                    (id, t.branch.as_str(), t.base.as_str(), t.head.as_str(), t.stat.as_str()),
+                )?;
+            }
             delivery.map_or(Ok(()), |(_, receipt)| receipts::open(tx, id, receipt))
         })
+    }
+
+    pub(crate) fn pr_delivery(&self, id: i64) -> Result<Option<PrDelivery>> {
+        self.db
+            .query(
+                "SELECT p.target, p.base, p.head, p.stat FROM pr_deliveries p JOIN tasks t ON t.id = p.task AND t.delivery = p.delivery WHERE t.id = $1",
+                (id,),
+            )?
+            .next()
+            .transpose()?
+            .map(|r| Ok(PrDelivery { branch: r.get(0)?, base: r.get(1)?, head: r.get(2)?, stat: r.get(3)? }))
+            .transpose()
     }
 
     /// The body of task `id`'s newest approval; empty without one.

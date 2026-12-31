@@ -713,7 +713,8 @@ mod tests {
                         s.claim(1, "ann", &mut title)?;
                         let receipt = crate::store::ReceiptRows { sha: None, tree: None, rows: &[] };
                         assert!(
-                            s.done_delivery(1, "ann", None, None, false, Some("fixture"), Some((None, &receipt)), None, true, false, &mut title)?.is_none()
+                            s.done_delivery(1, "ann", None, None, false, Some("fixture"), Some((None, &receipt)), None, None, true, false, &mut title)?
+                                .is_none()
                         );
                         Ok::<_, stoolap::Error>(())
                     })

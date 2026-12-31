@@ -19,6 +19,7 @@ use super::*;
 
 mod board;
 mod delivery;
+pub(crate) use delivery::PrDelivery;
 mod plans;
 mod waits;
 

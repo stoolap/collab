@@ -78,6 +78,7 @@ use spend::{HELD, sums};
 pub(crate) use task_effort::{TaskEffort, changed_effort, effort_change, effort_refused, effort_value, take_effort, task_criteria, task_effort, with_effort};
 pub use task_panel::{PanelTask, PanelTaskDetail, PanelTaskEvent, PanelTaskStage, PanelTasks};
 pub(crate) use tasks::DeliveryCommands;
+pub(crate) use tasks::PrDelivery;
 pub(crate) use tasks::{
     DROP_QUICK, IDLE_TASK_ADVISOR, IDLE_TASK_WAKE, NewQuick, PR_WAIT_CHANGE, PrObservation, QUICK_TAKEN, TaskWait, WAIT_RELEASE, WAIT_REPLY, WaitTarget,
 };
