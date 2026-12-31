@@ -116,6 +116,11 @@ It stops a mistake and a plain form. It does not stop a program that builds
 the path when it runs, such as a script or `python3 -c`. Members run as your
 own user, so this rule is not a security boundary.
 
+For a rules change, run `python3 tests/rules-replay.py compare BEFORE AFTER COMMANDS`.
+Use `extract TRANSCRIPT…` to make `COMMANDS` from Claude Code Bash calls.
+The tool checks command text unchanged in a fake worktree. It does not run the commands.
+Keep the command file and the private report in scratch.
+
 A pairing code lets a browser act as you, so Collab gives none to a member.
 On the group's local socket, Collab refuses a code to every process that
 it started, and it refuses `collab web remote` in a member's shell. Two
