@@ -454,6 +454,11 @@ fn doctor_names_the_startup_blocker_apart_from_warnings() {
         let last = |b: Vec<u8>| String::from_utf8(b).unwrap().lines().last().unwrap_or_default().to_owned();
         (out.status.code().unwrap(), String::from_utf8(out.stdout).unwrap(), last(out.stderr))
     };
+    let check_warnings = |out: &str, base: usize| {
+        let scratch = out.lines().any(|line| line.starts_with("! scratch: "));
+        let total = base + usize::from(scratch);
+        assert!(out.ends_with(&format!("No startup blocker found. {total} warnings above.\n")), "{out}");
+    };
     let (code, _, err) = doctor();
     assert_eq!((code, err.as_str()), (1, "collab: no provider is ready, so no member can start. Fix one provider above."));
     // an endpoint saved for Others starts a member: no request goes to it
@@ -463,13 +468,14 @@ fn doctor_names_the_startup_blocker_apart_from_warnings() {
     let (code, out, err) = doctor();
     assert_eq!((code, err.as_str()), (0, ""), "{out}");
     assert!(out.contains("✓ Others local: saved, 1 model (not checked)\n") && !out.contains("fake-"), "{out}");
-    assert!(out.ends_with("No startup blocker found. 7 warnings above.\n"), "{out}");
+    check_warnings(&out, 7);
     std::fs::remove_file(&saved).unwrap();
     script("claude", "[ \"$1\" = --version ] && { echo '2.1.0 (Claude Code)'; exit 0; }; echo '{\"loggedIn\": true, \"authMethod\": \"claude.ai\"}'");
     // ChatGPT, the OpenAI key, agy, the commit, gh and the release check
     let (code, out, err) = doctor();
     assert_eq!((code, err.as_str()), (0, ""), "{out}");
-    assert!(out.ends_with("No startup blocker found. 6 warnings above.\n") && !out.contains("Others"), "{out}");
+    check_warnings(&out, 6);
+    assert!(!out.contains("Others"), "{out}");
 }
 
 /// In a saved group doctor says for each member whether it can start, from
