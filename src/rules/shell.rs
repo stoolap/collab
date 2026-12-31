@@ -1,4 +1,7 @@
+use std::borrow::Cow;
+
 use super::command::{command_at, lock_command_at, program, texts};
+use super::paths::ANY;
 
 /// A shell command's words and operators, as far as a redirect's target
 /// needs: quotes keep a word whole, a heredoc's body is left out, a
@@ -96,6 +99,15 @@ fn scan(
     let expands = |next: Option<&(usize, char)>| next.is_some_and(|&(_, n)| in_name(n) || "{(@*#?-$!".contains(n));
     // whether a quote between `word` and `next` is all that ends a $NAME
     let cut = |word: &str, next: Option<&(usize, char)>| next.is_some_and(|&(_, n)| in_name(n)) && word.trim_end_matches(in_name).ends_with('$');
+    // where the word's last $ is, when the shell expands it
+    let mut live = None;
+    // "$a"b is ${a}b: without its quotes the word would name ab
+    let keep_name = |word: &mut String, live: Option<usize>| {
+        if let Some(at) = live.filter(|&at| at + 1 < word.len() && word.rfind('$') == Some(at)) {
+            word.insert(at + 1, '{');
+            word.push('}');
+        }
+    };
     let mut out = Vec::new();
     let mut word = String::new();
     let (mut in_word, mut quoted) = (false, false);
@@ -125,6 +137,7 @@ fn scan(
                 (in_word, quoted) = (true, true);
                 if cut(&word, chars.peek()) {
                     dollar(out.len(), Dollar::Text);
+                    keep_name(&mut word, live);
                 }
                 while let Some((qi, q)) = chars.next() {
                     if q == c {
@@ -146,27 +159,34 @@ fn scan(
                         let next = chars.next().map(|(_, n)| n);
                         if next == Some('$') {
                             dollar(out.len(), Dollar::Text);
+                            live = None;
                         }
                         word.extend(next);
                         continue;
                     }
-                    if q == '$' && (c == '\'' || !expands(chars.peek())) {
-                        dollar(out.len(), Dollar::Text);
+                    if q == '$' {
+                        live = (c == '"' && expands(chars.peek())).then_some(word.len());
+                        if live.is_none() {
+                            dollar(out.len(), Dollar::Text);
+                        }
                     }
                     word.push(q);
                 }
                 if cut(&word, chars.peek()) {
                     dollar(out.len(), Dollar::Text);
+                    keep_name(&mut word, live);
                 }
             }
             '\\' => {
                 in_word = true;
                 if cut(&word, chars.peek()) {
                     dollar(out.len(), Dollar::Text);
+                    keep_name(&mut word, live);
                 }
                 if let Some((_, n)) = chars.next() {
                     if n == '$' {
                         dollar(out.len(), Dollar::Text);
+                        live = None;
                     }
                     word.push(n);
                 }
@@ -261,7 +281,8 @@ fn scan(
             c => {
                 in_word = true;
                 if c == '$' {
-                    dollar(out.len(), if expands(chars.peek()) { Dollar::Bare } else { Dollar::Text });
+                    live = expands(chars.peek()).then_some(word.len());
+                    dollar(out.len(), if live.is_some() { Dollar::Bare } else { Dollar::Text });
                 } else if c == '{' {
                     dollar(out.len(), Dollar::Brace);
                 }
@@ -270,6 +291,63 @@ fn scan(
         }
     }
     end(&mut out, &mut word, &mut in_word, &mut quoted);
+    out
+}
+
+/// `t`, the end of word `at` of `words`, with the rest of the shell's word:
+/// `shell_words` ends a word at an unquoted `$(…)` or in an unquoted `` `…` ``.
+/// What such a one gives is `ANY`. The text after a `$(…)` can be a word of
+/// its own, so it is a choice: `en$(x)/bob` is `en` ANY `{,/bob}`.
+pub(super) fn joined<'a>(words: &[Word], mut at: usize, t: &'a str) -> Cow<'a, str> {
+    let mut out = Cow::Borrowed(t);
+    let mut open = 0;
+    // more in one word than a path has are not followed
+    for _ in 0..8 {
+        let next = &words[at + 1..];
+        let mut depth = 0;
+        let end = if out.ends_with('$') && matches!(next.first(), Some(Word::Op(op)) if op == "(") {
+            let word = out.to_mut();
+            word.pop();
+            word.push(ANY);
+            next.iter().position(|w| {
+                match w {
+                    Word::Op(op) if op == "(" => depth += 1,
+                    Word::Op(op) if op == ")" => depth -= 1,
+                    _ => {}
+                }
+                depth == 0
+            })
+        } else if out.bytes().filter(|&b| b == b'`').count() % 2 == 1 {
+            let from = out.rfind('`').unwrap_or(out.len());
+            let word = out.to_mut();
+            word.truncate(from);
+            word.push(ANY);
+            let end = next.iter().position(|w| matches!(w, Word::Text(t, _) if t.contains('`')));
+            if let Some(Word::Text(t, _)) = end.map(|end| &next[end]) {
+                word.push_str(t.split_once('`').map_or("", |(_, rest)| rest));
+            }
+            let Some(end) = end else { break };
+            at += 1 + end;
+            continue;
+        } else {
+            break;
+        };
+        let Some(end) = end else { break };
+        at += 1 + end;
+        // a text with a space is a program, not a path: awk -v f=$(x) '{…}'
+        let Some(Word::Text(t, _)) = words.get(at + 1) else { break };
+        if t.contains(char::is_whitespace) {
+            break;
+        }
+        at += 1;
+        let word = out.to_mut();
+        word.push_str("{,");
+        word.push_str(t);
+        open += 1;
+    }
+    if open > 0 {
+        out.to_mut().extend(std::iter::repeat_n('}', open));
+    }
     out
 }
 
@@ -451,7 +529,7 @@ fn past(b: &[u8], i: usize, close: u8) -> usize {
 /// backtick, `)` for a `$(`. A `"…"`, `$(…)`, `(…)` or `` `…` `` inside
 /// is passed over whole, with a stack and no recursion, however deep.
 /// The end when nothing closes it.
-fn closing(b: &[u8], mut i: usize, close: u8) -> usize {
+pub(super) fn closing(b: &[u8], mut i: usize, close: u8) -> usize {
     let mut open = vec![close];
     while let (Some(&c), Some(&top)) = (b.get(i), open.last()) {
         match (top, c) {

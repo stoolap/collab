@@ -1965,6 +1965,118 @@ fn a_later_variable_or_a_brace_reaches_credentials_as_the_written_path_does() {
 }
 
 #[test]
+fn an_expansion_this_cannot_tell_reaches_credentials_as_a_glob_does() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path();
+    let cwd = data.join("worktrees/bob");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let check = |cmd: &str| refusal(data, Some("bob"), "Bash", &json!({"command": cmd}), &cwd, false, false);
+    for cmd in [
+        "export D=env; cat ../../$D/bob",
+        "export P=../../env; cat $P/bob",
+        "D=x; export D=env; cat ../../$D/bob",
+        "export D=env; bash -c 'cat ../../$D/bob'",
+        "cat ../../$UNKNOWN_D/bob",
+        "cat ../../\"$UNKNOWN_D\"/bob",
+        "cat < ../../$UNKNOWN_D/bob",
+        "rg key ../../$UNKNOWN_D",
+        "cat ../../${D:-env}/bob",
+        "cat ${D:-../../env}/bob",
+        "cat < ${D:-../../env}/bob",
+        "cat ${D:-${E:-../../env}}/bob",
+        "cat \"${D:=../../env}\"/bob",
+        "D=${D:-../../env}; cat $D/bob",
+        "D=../../env/; cat ${D%/}/bob",
+        "D=../../env/bob; cat ${D%.txt}",
+        "D=envs; cat ../../${D%s}/bob",
+        "cat ../../en$(printf v)/bob",
+        "cat ../../en\"$(printf v)\"/bob",
+        "cat ../../en`printf v`/bob",
+        "cat ../../en`echo`v/bob",
+        "cat ../../$(echo env/bob) notes.txt",
+        "cat ../../$(echo en)$(echo v)/bob",
+        "cat < ../../$(printf env)/bob",
+        "D=../../$(printf env); cat $D/bob",
+        // a value that a later command changes
+        "D=x; read D; cat ../../$D/bob",
+        "D=x; printf -v D env; cat ../../$D/bob",
+        "D=(env x); cat ../../$D/bob",
+        "D=../../en; D+=v; cat $D/bob",
+        "set -- env; cat ../../$1/bob",
+        "D=(env x); cat ../../${D[0]}/bob",
+        // a name that a quote ends
+        "D=../../en; cat \"$D\"v/bob",
+        "D=../../en; cat $D\"v\"/bob",
+        // a cd there first
+        "D=env; cd ../../$D; cat bob",
+        "cd ../../$UNKNOWN_D; cat bob",
+        "cd ../../$(printf env) && cat bob",
+        "cd ../../en? && cat bob",
+        "cd ${D:-../../env} && cat bob",
+    ] {
+        let why = check(cmd).unwrap_or_else(|| panic!("{cmd} passed"));
+        assert!(why.contains("collab's credentials"), "{cmd}: {why}");
+        // no value of a variable
+        assert!(!why.contains("env") && !why.contains("../../en") && !why.contains('\u{1}'), "{cmd}: {why}");
+    }
+    // ordinary reads
+    for cmd in [
+        "cat \"$f\"",
+        "cat \"$1\"",
+        "cd ../..; cat \"$f\"",
+        "cat /tmp/$X/a.log",
+        "rg key src/$D",
+        "rg \"/$name\" src",
+        "rg '/$' src",
+        "rg \"$name\" src",
+        "cat ../../main/src/$F",
+        "cat ../../main/src/$(basename a.rs)",
+        "cat ../alice/${F:-a.rs}",
+        "cat ${TMPDIR:-/tmp}/a.log",
+        "ls ../../$UNKNOWN_D",
+        "D=(a b); cat src/${D[0]}",
+        "awk '/foo$/ {print $2}' notes.txt",
+        "awk -v f=$(basename a.log) '{ split($1, t, \":\"); if (NR > 1, /x/) print \"/a\", $NF }' notes.txt",
+        "sed -n '/a/,$p' ../../main/a.rs",
+        "cd ../../main/$UNKNOWN_D && cat a.rs",
+        "cd \"$UNKNOWN_D\" && cat a.rs",
+        "D=x; read D; cat src/$D",
+    ] {
+        assert_eq!(check(cmd), None, "{cmd}");
+    }
+}
+
+#[test]
+fn the_trust_record_is_refused_through_a_variable_a_brace_or_a_glob() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path();
+    let cwd = data.join("worktrees/bob");
+    std::fs::create_dir_all(&cwd).unwrap();
+    std::fs::write(data.join("trust"), "v1\n").unwrap();
+    let check = |cmd: &str| refusal(data, Some("bob"), "Bash", &json!({"command": cmd}), &cwd, false, false);
+    let want = check("cat ../../trust");
+    assert!(want.is_some());
+    for cmd in [
+        "D=trust; cat ../../$D",
+        "export D=trust; cat ../../$D",
+        "D=trust; cat < ../../$D",
+        "cat ../../{trust,x}",
+        "cat ../../trust{,.new}",
+        "cat ../../trus?",
+        "cat < ../../trus?",
+        "cp ../../trus* copy",
+        "cat ../../tru$(printf st)",
+        "D=../../trus; cat \"$D\"t",
+        "cd ../..; cat trus?",
+    ] {
+        assert_eq!(check(cmd), want, "{cmd}");
+    }
+    for cmd in ["cat trus?", "cat ../../main/{trust,x}", "cat ../../notes/trus?", "ls ../../t*", "D=notes; cat ../../$D/trust"] {
+        assert_eq!(check(cmd), None, "{cmd}");
+    }
+}
+
+#[test]
 fn a_brace_makes_64_words_at_most_and_a_wide_one_still_reaches_credentials() {
     let list = |n: usize| (0..n).map(|i| format!("a{i}")).collect::<Vec<_>>().join(",");
     let (fits, wide) = (list(64), list(65));

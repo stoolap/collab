@@ -184,6 +184,11 @@ pub(super) fn private_settings(data: &Path, at: &Path) -> Option<PrivateSettings
     read(&lexical(at)).or_else(|| real(at, 0).and_then(|path| read(&path)))
 }
 
+/// Whether glob `pattern` in directory `dir` names a trust record of `data`.
+pub(super) fn trust_glob(data: &Path, dir: &Path, pattern: &str) -> bool {
+    credential_glob(&[data.join(crate::trust::FILE), data.join(crate::trust::PENDING_FILE)], dir, pattern, false)
+}
+
 pub(super) const CREDENTIALS: &str = "Only the person can read collab's credentials. Ask the person for what you need from them.";
 
 /// `CREDENTIALS` for word `t` of `command`: names `t` when it is a path
@@ -270,14 +275,18 @@ pub(super) fn credential_glob(creds: &[PathBuf], dir: &Path, pattern: &str, recu
         || creds.iter().any(|c| protected_under(c, &dir) && reaches(&pattern, &c.components().skip(dir.components().count()).collect::<Vec<_>>(), recursive))
 }
 
+/// Stands in a pattern for what the shell puts in and collab cannot tell
+/// (an unknown variable, a `$(…)`): `*` that matches a leading dot too.
+pub(super) const ANY: char = '\u{1}';
+
 /// Whether shell glob `pattern` matches file name `name`: `*` and `?` as
 /// the shell has them, a `[class]` as any one character, and no leading
-/// dot matched by a wildcard.
+/// dot matched by a wildcard but `ANY`.
 fn glob(pattern: &str, name: &str) -> bool {
     fn from(p: &[char], n: &[char]) -> bool {
         match p.split_first() {
             None => n.is_empty(),
-            Some(('*', rest)) => (0..=n.len()).any(|i| from(rest, &n[i..])),
+            Some((&('*' | ANY), rest)) => (0..=n.len()).any(|i| from(rest, &n[i..])),
             Some(('?', rest)) => !n.is_empty() && from(rest, &n[1..]),
             Some(('[', rest)) if rest.contains(&']') => {
                 let end = rest.iter().position(|c| *c == ']').unwrap_or_default();
@@ -286,7 +295,7 @@ fn glob(pattern: &str, name: &str) -> bool {
             Some(('\\', [c, rest @ ..])) | Some((c, rest)) => n.first().is_some_and(|n| n.eq_ignore_ascii_case(c)) && from(rest, &n[1..]),
         }
     }
-    if name.starts_with('.') && !pattern.starts_with('.') {
+    if name.starts_with('.') && !pattern.starts_with(['.', ANY]) {
         return false;
     }
     from(&pattern.chars().collect::<Vec<_>>(), &name.chars().collect::<Vec<_>>())
