@@ -166,7 +166,7 @@ pub fn run(dir: &Path, clean: bool) -> io::Result<()> {
 
 fn space_report(root: &Path, free: Option<scratch::FreeSpace>) -> String {
     let free = scratch::free_text(free);
-    let projects = scratch::projects_text(root, Instant::now() + Duration::from_secs(10), || false);
+    let projects = scratch::projects_text(root, true, Instant::now() + Duration::from_secs(10), || false);
     format!("scratch: {} ({free})\n{projects}", root.display())
 }
 

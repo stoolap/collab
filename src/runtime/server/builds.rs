@@ -29,7 +29,7 @@ impl ScratchWatch {
         }
         let Ok(root) = scratch::root(data) else { return };
         self.sample(scratch::free_space(&root), |free| {
-            let projects = scratch::projects_text(&root, Instant::now() + Duration::from_secs(10), || hub.is_stopping());
+            let projects = scratch::projects_text(&root, false, Instant::now() + Duration::from_secs(10), || hub.is_stopping());
             if hub.is_stopping() {
                 return false;
             }

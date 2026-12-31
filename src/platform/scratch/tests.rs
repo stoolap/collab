@@ -257,8 +257,15 @@ fn scratch_reports_the_largest_project_first_and_labels_a_stopped_measurement() 
         fs::write(root.join("data"), vec![0; i + 1]).unwrap();
     }
     let until = Instant::now() + std::time::Duration::from_secs(5);
-    assert_eq!(project_sizes(projects.clone(), until, || false), "Scratch use by project:\n- \"two\": 2 B\n- \"one\": 1 B");
-    assert_eq!(project_sizes(projects, until, || true), "Scratch use by project:\n- \"one\": not measured\n- \"two\": not measured");
+    assert_eq!(project_sizes(projects.clone(), false, until, || true), "Scratch use by project:\n- \"one\": not measured\n- \"two\": not measured");
+    let empty = shared.path().join("empty");
+    fs::create_dir(&empty).unwrap();
+    let mut projects = projects;
+    projects.push(empty.clone());
+    let sizes = "Scratch use by project:\n- \"two\": 2 B\n- \"one\": 1 B";
+    assert_eq!(project_sizes(projects.clone(), true, until, || false), format!("{sizes}\n- \"empty\": 0 B"));
+    assert_eq!(project_sizes(projects, false, until, || false), sizes);
+    assert_eq!(project_sizes(vec![empty], false, until, || false), "No project uses scratch space.");
 }
 
 #[test]

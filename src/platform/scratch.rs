@@ -525,17 +525,26 @@ pub(crate) fn free_text(free: Option<FreeSpace>) -> String {
 }
 
 /// `root` is the validated group directory returned by `root(data)`.
-pub(crate) fn projects_text(root: &Path, until: Instant, stop: impl Fn() -> bool) -> String {
+pub(crate) fn projects_text(root: &Path, include_empty: bool, until: Instant, stop: impl Fn() -> bool) -> String {
     // Unit tests use a single isolated scratch directory, with no siblings.
     let projects = if cfg!(test) { Ok(vec![root.to_owned()]) } else { dirs(root.parent().unwrap_or(root)) };
     let Ok(projects) = projects else { return "Scratch use by project not measured.".to_owned() };
-    project_sizes(projects, until, stop)
+    project_sizes(projects, include_empty, until, stop)
 }
 
-fn project_sizes(projects: Vec<PathBuf>, until: Instant, stop: impl Fn() -> bool) -> String {
+fn project_sizes(projects: Vec<PathBuf>, include_empty: bool, until: Instant, stop: impl Fn() -> bool) -> String {
     use std::fmt::Write as _;
 
-    let mut rows: Vec<_> = projects.into_iter().filter_map(|dir| Some((size(&dir, false, until, &stop), dir.file_name()?.to_owned()))).collect();
+    let mut rows: Vec<_> = projects
+        .into_iter()
+        .filter_map(|dir| {
+            let size = size(&dir, false, until, &stop);
+            (include_empty || size != Some(0)).then_some((size, dir.file_name()?.to_owned()))
+        })
+        .collect();
+    if !include_empty && rows.is_empty() {
+        return "No project uses scratch space.".to_owned();
+    }
     rows.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
     let mut out = "Scratch use by project:".to_owned();
     for (size, name) in rows {
