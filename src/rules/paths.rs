@@ -255,8 +255,17 @@ pub(super) fn credential_glob(creds: &[PathBuf], dir: &Path, pattern: &str, recu
         }
         matched[path.len()] || recursive && matched.contains(&true)
     }
-    let dir = lexical(dir);
-    let pattern: Vec<_> = pattern.split('/').filter(|p| !p.is_empty() && *p != ".").collect();
+    let mut dir = lexical(dir);
+    let mut parts: Vec<_> = Vec::new();
+    for part in pattern.split('/').filter(|p| !p.is_empty() && *p != ".") {
+        // w*/../env is env
+        if part != ".." {
+            parts.push(part);
+        } else if parts.pop().is_none() {
+            dir.pop();
+        }
+    }
+    let pattern = parts;
     credential(creds, &dir, false)
         || creds.iter().any(|c| protected_under(c, &dir) && reaches(&pattern, &c.components().skip(dir.components().count()).collect::<Vec<_>>(), recursive))
 }

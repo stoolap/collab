@@ -215,31 +215,30 @@ fn writes(
     let named = |inside: bool, t: &str| {
         inside || t.starts_with('$') || t.starts_with('~') || t.contains('*') || t.contains('?') || t.contains('[') || t.split(['/', '\\']).any(credential_name)
     };
-    // where `t` from `here` is, when it is a file this can tell
-    let at = |here: &Option<PathBuf>, t: &str, vars: &[(String, Option<String>)]| {
-        let t = expand(t, vars, home, here.as_deref(), env)?;
+    // where `t` from `here` is, when it is a file this can tell, and its
+    // part from a glob on: a glob, also one a variable holds, reaches what
+    // is under the part before it (~/.collab/*/*/rules)
+    let split_at = |here: &Option<PathBuf>, t: &str, vars: &[(String, Option<String>)]| {
+        let mut t = expand(t, vars, home, here.as_deref(), env)?;
         if t.starts_with("/dev/") || t.starts_with(['~', '$', '`']) {
             return None;
         }
-        // a glob reaches what is under the part before it (~/.collab/*/*/rules)
-        let t = match t.find(['*', '?', '[']) {
-            Some(g) => t[..t[..g].rfind('/').map_or(0, |s| s + 1)].to_owned(),
-            None => t,
-        };
-        match here {
+        let pattern = t.find(['*', '?', '[']).map(|g| t.split_off(t[..g].rfind('/').map_or(0, |s| s + 1)));
+        let place = match here {
             // as given, ../ and all: `shut` reads it past a symlink
-            Some(h) => Some(h.join(&t)),
+            Some(h) => h.join(&t),
             // from where this cannot tell: only a whole path is known
-            None if Path::new(&t).is_absolute() => Some(PathBuf::from(t)),
-            None => None,
-        }
+            None if Path::new(&t).is_absolute() => PathBuf::from(t),
+            None => return None,
+        };
+        Some((place, pattern))
     };
-    let reaches = |here: &Option<PathBuf>, t: &str, vars: &[(String, Option<String>)], deep| match t.find(['*', '?', '[']) {
-        None => at(here, t, vars).is_some_and(|p| credential(creds(), &p, deep)),
-        Some(g) => {
-            let cut = t[..g].rfind('/').map_or(0, |s| s + 1);
-            at(here, &t[..cut], vars).is_some_and(|dir| credential_glob(creds(), &dir, &t[cut..], deep))
-        }
+    let at = |here: &Option<PathBuf>, t: &str, vars: &[(String, Option<String>)]| split_at(here, t, vars).map(|(place, _)| place);
+    let reaches = |here: &Option<PathBuf>, t: &str, vars: &[(String, Option<String>)], deep| {
+        split_at(here, t, vars).is_some_and(|(place, pattern)| match pattern {
+            None => credential(creds(), &place, deep),
+            Some(pattern) => credential_glob(creds(), &place, &pattern, deep),
+        })
     };
     // a write to where this cannot tell (a variable it cannot put in, a
     // $(…) or `…`, a relative path after a cd it cannot follow) is

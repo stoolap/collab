@@ -1872,6 +1872,35 @@ fn a_credential_refusal_names_only_a_pattern_that_is_safe_to_show() {
     }
 }
 
+#[test]
+fn a_glob_in_a_variable_reaches_credentials_as_the_written_one_does() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path();
+    let cwd = data.join("worktrees/bob");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let check = |cmd: &str| refusal(data, Some("bob"), "Bash", &json!({"command": cmd}), &cwd, false, false);
+    for cmd in [
+        "D='../../e*/bob'; cat $D",
+        "D='../../e*/bob'; cat \"$D\"",
+        "D='../../e*'; cat ${D}/bob",
+        "D='../../e*'; cat < $D/bob",
+        "D=../../en; cat $D*/bob",
+        "D='../../e*/bob'; E=$D; cat $E",
+        "D='../../e*'; rg key $D",
+        "cat ../../w*/../env/bob",
+        "D='../../w*/../env'; rg key $D",
+        "cat w*/../../../env/bob",
+    ] {
+        let why = check(cmd).unwrap_or_else(|| panic!("{cmd} passed"));
+        assert!(why.contains("collab's credentials"), "{cmd}: {why}");
+        // the refusal shows the variable, not its value
+        assert!(!cmd.starts_with("D=") || !why.contains("../"), "{cmd}: {why}");
+    }
+    for cmd in ["D='../../notes/*.md'; cat $D", "D='../../w*'; rg key $D", "D='src/*.rs'; cat $D", "cat ../../w*/../notes/a.md"] {
+        assert_eq!(check(cmd), None, "{cmd}");
+    }
+}
+
 /// The wrong refusals of the audit of 2026-12-22, in the form
 /// of the recorded calls, as Claude Code's hook and a native member's
 /// permit see them. Git's are in `a_standalone_scratch_clone_moves_its_own_main`.
