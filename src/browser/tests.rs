@@ -568,13 +568,27 @@ fn browser_refuses_to_start_if_chromium_does_not_use_its_proxy() {
     assert!(!profile.exists());
 }
 
+/// A TCP listener and a UDP socket on one port. A port that is free for TCP can
+/// be in use for UDP: Windows then gives error 10013 or 10048. So a port that
+/// UDP refuses is left for the next one.
+fn tcp_and_udp() -> (Http, UdpSocket) {
+    let mut refused = None;
+    for _ in 0..100 {
+        let tcp = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        match UdpSocket::bind(tcp.local_addr().unwrap()) {
+            Ok(udp) => return (Http::at_listener(tcp), udp),
+            Err(e) => refused = Some(e),
+        }
+    }
+    panic!("No port was free for both TCP and UDP in 100 attempts: {refused:?}");
+}
+
 #[test]
 fn browser_quic_control_sends_udp_but_local_mode_does_not() {
     use serde_json::json;
     let Some(exe) = Executable::installed() else { return };
     let root = tempfile::tempdir().unwrap();
-    let observer = Http::new();
-    let udp = UdpSocket::bind(observer.at).unwrap();
+    let (observer, udp) = tcp_and_udp();
     udp.set_nonblocking(true).unwrap();
     let mut packet = [0; 2048];
     let force = format!("--origin-to-force-quic-on={}", observer.at);
