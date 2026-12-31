@@ -1457,6 +1457,7 @@ fn a_build_place_outside_the_person_s_build_dir_is_refused() {
         "TMPDIR= cargo build",
         "d=X/c; export TMPDIR=$d",
         "export TMPDIR=$(mktemp -d X/c.YYYYYY)",
+        "export TMPDIR=$(mktemp -d X/NESTED~1/c.YYYYYY)",
         "export TMPDIR=\"$(mktemp -d X/c.YYYYYY)\"",
         "dir=$(mktemp -d X/c.YYYYYY); export TMPDIR=\"$dir\"",
         "CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-X/t} cargo build",

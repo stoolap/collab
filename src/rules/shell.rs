@@ -31,7 +31,7 @@ pub(super) fn mktemp_dir(text: &str) -> Option<&str> {
     (tail.starts_with('/')
         && tail.ends_with("XXXXXX")
         && !tail.split('/').any(|part| part == "..")
-        && tail.bytes().all(|c| c.is_ascii_alphanumeric() || b"/_.-".contains(&c)))
+        && tail.bytes().all(|c| c.is_ascii_alphanumeric() || b"/_.-~".contains(&c)))
     .then_some(path)
 }
 

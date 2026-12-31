@@ -286,7 +286,11 @@ fn writes(
                     None => credential(creds(), place, deep),
                     // an unknown name right under / is more often a search's
                     // pattern than a directory: rg "/$name" src
-                    Some(pattern) => credential_glob(creds(), place, pattern, deep && !(pattern.starts_with(ANY) && place == Path::new("/"))),
+                    Some(pattern) => {
+                        let root_pattern =
+                            pattern.starts_with(ANY) && (place == Path::new("/") || t.starts_with("/$") && place.has_root() && place.parent().is_none());
+                        credential_glob(creds(), place, pattern, deep && !root_pattern)
+                    }
                 }
         })
     };
