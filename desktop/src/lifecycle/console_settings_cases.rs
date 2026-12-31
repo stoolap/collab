@@ -247,7 +247,7 @@ fn a_terminal_shows_the_defaults_for_what_it_cannot_use_and_keeps_the_file() {
         fs::remove_dir_all(file()).unwrap();
         set(&page, "size", "20");
         until(|| look(&page)["size"] == "20px");
-        assert!(page_has(&page, "document.getElementById('console-settings-error').hidden"));
+        page_shows(&page, "save-error-cleared", "document.getElementById('console-settings-error').hidden");
         // Find takes the place of the panel, and the panel that of Find.
         press(app, (keys::F, 41), ctrl_shift());
         page_shows(&page, "find-over-settings", "document.getElementById('console-settings').hidden && document.activeElement?.id === 'console-query'");
