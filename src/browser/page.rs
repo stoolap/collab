@@ -314,17 +314,29 @@ impl Page {
             }})()"
         );
         let probe = Wait { stopped: &stopped, ..wait };
-        let mut result = self.evaluate(&js, probe);
+        // Chromium answers a navigation before it replaces the document, and
+        // never answers a script that waits in the replaced one. So the check
+        // loads its own page first.
+        let mut check = || {
+            let nav = self.navigate("about:blank", wait)?;
+            if !self.wait_loaded(&nav, wait)? {
+                return Err(Error::Rejected("The empty page did not load in time".into()));
+            }
+            self.evaluate(&js, probe)
+        };
+        let mut result = check();
         // On macOS the page can crash here: Chrome for Testing 149 did so in 3
         // of 163 starts. A navigation gives it a new process, and the whole
         // check runs again there, once.
-        if result.as_ref().is_err_and(Error::page_crashed) {
-            result = self.navigate("about:blank", wait).and_then(|_| self.evaluate(&js, probe));
+        let crashed = result.as_ref().is_err_and(Error::page_crashed);
+        if crashed {
+            result = check();
         }
         if attempted() {
             return Ok(false);
         }
-        let clean = result.map_err(|e| format!("Cannot verify Chromium's WebRTC policy: {e}. No page opened."))?;
+        let after = if crashed { " after a page crash" } else { "" };
+        let clean = result.map_err(|e| format!("Cannot verify Chromium's WebRTC policy{after}: {e}. No page opened."))?;
         Ok(clean == true)
     }
 
@@ -426,17 +438,26 @@ impl Page {
         Ok(nav)
     }
 
+    /// Waits until the document of `nav` is loaded and no request is open.
+    /// Returns false if that takes longer than `limit`.
+    fn wait_loaded(&mut self, nav: &Value, limit: Wait<'_>) -> Result<bool, Error> {
+        let loader = nav["loaderId"].as_str();
+        while loader.is_some_and(|id| !self.events.loaded.iter().any(|loaded| loaded == id)) || !self.events.pending.is_empty() {
+            match self.process.cdp.receive(limit) {
+                Ok(event) => self.handle_event(event, limit)?,
+                Err(e) if e.kind() == io::ErrorKind::TimedOut => return Ok(false),
+                Err(why) => return Err(Error::Transport { why, sent: true }),
+            }
+        }
+        Ok(true)
+    }
+
     /// Waits until `limit` for the page to load and stop changing. Returns the
     /// reason if it does not.
     pub(super) fn settle(&mut self, nav: &Value, limit: Wait<'_>) -> Result<Option<String>, Error> {
-        let loader = nav["loaderId"].as_str();
         loop {
-            while loader.is_some_and(|id| !self.events.loaded.iter().any(|loaded| loaded == id)) || !self.events.pending.is_empty() {
-                match self.process.cdp.receive(limit) {
-                    Ok(event) => self.handle_event(event, limit)?,
-                    Err(e) if e.kind() == io::ErrorKind::TimedOut => return Ok(Some(self.unsettled())),
-                    Err(why) => return Err(Error::Transport { why, sent: true }),
-                }
+            if !self.wait_loaded(nav, limit)? {
+                return Ok(Some(self.unsettled()));
             }
             let started = self.events.started;
             match self.interact("stable", None, None, limit) {
