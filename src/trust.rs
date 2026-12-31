@@ -248,6 +248,17 @@ pub fn scan<N: AsRef<Path>>(dir: &Path, names: &[N], external: bool) -> io::Resu
     Ok((!files.is_empty()).then(|| Snapshot { key: Key(digest.finalize().into()), location: base, external, files }))
 }
 
+/// Bind the approval to this checkout and the exact instruction bytes.
+pub(crate) fn instructions(dir: &Path, name: &Path) -> io::Result<Option<Snapshot>> {
+    let Some((path, bytes)) = read(dir, name, false, true).map_err(|e| at_path(&dir.join(name), e))? else { return Ok(None) };
+    let mut digest = Sha256::new();
+    hash(&mut digest, b"collab checkout instructions v1");
+    hash(&mut digest, path.as_os_str().as_encoded_bytes());
+    hash(&mut digest, &bytes);
+    let file = File { name: name.into(), path, bytes };
+    Ok(Some(Snapshot { key: Key(digest.finalize().into()), location: dir.into(), external: false, files: vec![file] }))
+}
+
 /// Where a provider keeps its definitions under a tree.
 #[derive(Clone, Copy)]
 pub enum Layout {
@@ -293,6 +304,27 @@ fn nested_within(dir: &Path, tree: &str, git: &Path, wait: Duration, stopped: &d
     if !dir.ancestors().any(|d| d.join(".git").symlink_metadata().is_ok()) {
         return Ok(Vec::new());
     }
+    let out = ls_files(dir, git, wait, stopped, &["--cached", "--others", "--exclude-standard", "--", &format!(":(glob)**/{tree}/**")])?;
+    let tree = Path::new(tree);
+    let mut found = BTreeSet::new();
+    for name in out.split(|&b| b == 0).filter(|name| !name.is_empty()) {
+        let name = std::str::from_utf8(name).map_err(|_| io::Error::other("git ls-files returned a path that is not UTF-8"))?;
+        let mut prefix = PathBuf::new();
+        for part in Path::new(name).components() {
+            prefix.push(part);
+            if prefix.ends_with(tree) && prefix != tree {
+                found.insert(prefix.clone());
+            }
+        }
+    }
+    Ok(found.into_iter().collect())
+}
+
+pub(crate) fn tracked(dir: &Path, name: &str, stopped: &dyn Fn() -> bool) -> io::Result<bool> {
+    ls_files(dir, Path::new("git"), GIT_WAIT, stopped, &["--cached", "--", name]).map(|out| !out.is_empty())
+}
+
+fn ls_files(dir: &Path, git: &Path, wait: Duration, stopped: &dyn Fn() -> bool, args: &[&str]) -> io::Result<Vec<u8>> {
     let failed_as = |kind, why: String| io::Error::new(kind, format!("git ls-files failed: {why}"));
     let failed = |why| failed_as(io::ErrorKind::Other, why);
     let end = Instant::now() + wait;
@@ -308,8 +340,8 @@ fn nested_within(dir: &Path, tree: &str, git: &Path, wait: Duration, stopped: &d
     for var in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE"] {
         cmd.env_remove(var);
     }
-    cmd.arg("-C").arg(dir).args(["-c", "core.fsmonitor=false", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--"]);
-    cmd.arg(format!(":(glob)**/{tree}/**")).env("GIT_TERMINAL_PROMPT", "0").stderr(stderr.try_clone()?);
+    cmd.arg("-C").arg(dir).args(["-c", "core.fsmonitor=false", "ls-files", "-z"]).args(args);
+    cmd.env("GIT_TERMINAL_PROMPT", "0").stderr(stderr.try_clone()?);
     let ran = crate::platform::proc::run_command_capped(&mut cmd, &cancelled, Duration::from_millis(2), GIT_OUTPUT)?;
     if stopped() {
         return Err(io::Error::new(io::ErrorKind::Interrupted, "Collab startup stopped."));
@@ -326,19 +358,7 @@ fn nested_within(dir: &Path, tree: &str, git: &Path, wait: Duration, stopped: &d
     if out.more > 0 || out.cut {
         return Err(failed_as(io::ErrorKind::FileTooLarge, "more than 1 MiB of paths".to_owned()));
     }
-    let tree = Path::new(tree);
-    let mut found = BTreeSet::new();
-    for name in out.kept.split(|&b| b == 0).filter(|name| !name.is_empty()) {
-        let name = std::str::from_utf8(name).map_err(|_| failed("a path that is no UTF-8".to_owned()))?;
-        let mut prefix = PathBuf::new();
-        for part in Path::new(name).components() {
-            prefix.push(part);
-            if prefix.ends_with(tree) && prefix != tree {
-                found.insert(prefix.clone());
-            }
-        }
-    }
-    Ok(found.into_iter().collect())
+    Ok(out.kept)
 }
 
 /// Text another program wrote, safe for one line: control and direction

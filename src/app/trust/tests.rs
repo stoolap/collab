@@ -102,6 +102,28 @@ fn a_clean_repository_has_no_screen_and_skipping_does_not_store_trust() {
 }
 
 #[test]
+fn claude_checkout_instructions_have_their_own_trust_key_and_row() {
+    let (_tmp, paths) = paths();
+    assert!(std::process::Command::new("git").arg("-C").arg(&paths.root).args(["init", "-q"]).status().unwrap().success());
+    put(&paths.root, ".mcp.json", r#"{"mcpServers":{"existing":{"command":"fixture"}}}"#);
+    assert_eq!(Review::needed(&paths).unwrap().choose(&paths, Action::Trust), Some(true));
+    assert!(Review::needed(&paths).is_none());
+
+    put(&paths.root, "AGENTS.md", "first instructions");
+    let mut review = Review::needed(&paths).unwrap();
+    assert_eq!(review.keys.len(), 1);
+    assert_eq!(review.rows[0].place(), "Claude Code · This repository:");
+    assert_eq!(review.rows[0].detail, "Project instructions: AGENTS.md");
+    assert_eq!(review.skip_label(), SKIP_INSTRUCTIONS);
+    put(&paths.root, "AGENTS.md", "different instructions");
+    assert_eq!(review.choose(&paths, Action::Trust), Some(true));
+    let changed = Review::needed(&paths).unwrap();
+    assert_ne!(changed.keys, review.keys);
+    assert!(std::process::Command::new("git").arg("-C").arg(&paths.root).args(["add", "AGENTS.md"]).status().unwrap().success());
+    assert!(Review::needed(&paths).is_none());
+}
+
+#[test]
 fn a_clean_repository_still_reports_an_unreadable_trust_record() {
     let (_tmp, paths) = paths();
     put(&paths.data, crate::trust::FILE, "v1\n");
@@ -232,12 +254,14 @@ fn a_long_summary_keeps_one_row_and_its_outside_count() {
     let mut rows = Vec::new();
     for (i, what) in What::ALL.into_iter().enumerate() {
         rows.push(row(CLAUDE, what, "This repository", i));
-        rows.push(row(ANTIGRAVITY, what, "@ann's worktree", i));
+        if what != What::Instruction {
+            rows.push(row(ANTIGRAVITY, what, "@ann's worktree", i));
+        }
     }
     rows.push(row(CLAUDE, What::Mcp, OUTSIDE, 10));
     rows.extend((0..12).map(|i| row(ANTIGRAVITY, What::Hook, OUTSIDE, 20 + i)));
     let review = Review { rows, ..Review::default() };
-    assert_eq!(review.summary(), ["Claude Code: 5 entries, 1 outside", "Antigravity: 16 entries, 12 outside"]);
+    assert_eq!(review.summary(), ["Claude Code: 6 entries, 1 outside", "Antigravity: 16 entries, 12 outside"]);
     // each kind's count while it fits
     let short = Review { rows: vec![row(CLAUDE, What::Hook, "This repository", 0), row(CLAUDE, What::Mcp, OUTSIDE, 1)], ..Review::default() };
     assert_eq!(short.summary(), ["Claude Code: 1 hook, 1 MCP server, 1 outside"]);

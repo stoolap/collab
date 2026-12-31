@@ -17,7 +17,7 @@ pub(crate) fn terminal_lines(review: &Review, area: Rect, page: &mut usize) -> (
         intro.extend(notice_lines(NOT_REVIEWED, plain(issue, 250), None));
         intro.push(Line::default());
     }
-    intro.push(if review.open { LIMIT } else { WHY }.into());
+    intro.push(review.introduction().into());
     let mut footer = Vec::new();
     if review.open {
         footer.push(review.detail_decline().into());
@@ -30,7 +30,7 @@ pub(crate) fn terminal_lines(review: &Review, area: Rect, page: &mut usize) -> (
     }
     footer.push(Line::default());
     if review.can_trust() {
-        footer.push(key_hints(&[("T", TRUST), ("S", SKIP)]));
+        footer.push(key_hints(&[("T", TRUST), ("S", review.skip_label())]));
     } else {
         footer.push(key_hints(&[("S", review.skip_label())]));
     }

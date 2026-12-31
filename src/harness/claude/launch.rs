@@ -355,6 +355,7 @@ fn start_inner(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>, first: O
         Some((first, ..)) => member_with_first(l, Some(first))?,
         None => member(l)?,
     };
+    let instructions = super::instructions::source(l.paths, l.dir, &|| l.hub.is_some_and(|hub| hub.is_stopping()));
     let gone = Arc::<AtomicBool>::default();
     // before it can connect
     if let Some(hub) = l.hub {
@@ -367,6 +368,18 @@ fn start_inner(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>, first: O
     let forward = l.hub.map(|hub| hub.personal_mcp.clone()).unwrap_or_default();
     let mut proc = Claude::with_state(child, stdin, l.name, moves.clone(), forward.clone())?;
     proc.gone = gone;
+    match instructions {
+        Ok(Some(source)) => {
+            let report = tx.clone();
+            let resume = l.session.filter(|_| l.rewind_at.is_none());
+            proc.instructions =
+                Some(Arc::new(std::sync::Mutex::new(super::instructions::State::new(source, l.paths, l.name, resume, proc.gone.clone(), move |notice| {
+                    let _ = report.send((ix, AgentEvent::Notice(notice.to_owned())));
+                }))));
+        }
+        Ok(None) => {}
+        Err(e) => crate::log!("collab: cannot find project instructions: {e}"),
+    }
     proc.quick_tasks = TOOL_SETS[6..].iter().any(|(suffix, _)| prompt.ends_with(suffix));
     let mut status = Command::new(executable());
     if blocked.is_some() {

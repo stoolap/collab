@@ -32,15 +32,17 @@ pub(crate) const TICK: Duration = Duration::from_millis(50);
 const TITLE: &str = "Trust this repository?";
 // Each fits one row of the 48-cell column: with a line for each platform the
 // default view is five rows.
-pub(crate) const WHY: &str = "Its files can run programs when members start.";
+const WHY: &str = "Its files can run programs when members start.";
 pub(crate) const WHEN: &str = "Trust it only if you know who wrote these files.";
 const SKIPS: &str = "Without trust, members start without project settings.";
 const NO_START: &str = "Antigravity members do not start.";
-pub(crate) const LIMIT: &str = "The list is for review. It does not show the scripts these commands call.";
+const LIMIT: &str = "The list is for review. It does not show the scripts these commands call.";
+const SKIP_INSTRUCTIONS: &str = "Start without these instructions";
+const DECLINE_INSTRUCTIONS: &str = "Without trust, Collab does not send these project instructions to Claude Code.";
 const DECLINE: &str = "Without trust, Claude Code skips project settings, CLAUDE.md, skills, commands and subagents. Antigravity members with untrusted launch files do not start.";
 const DECLINE_UNAVAILABLE: &str = "Collab saves no new trust. Members use project settings only if their own trust check passes.";
 pub(crate) const TRUST: &str = "Trust repository";
-pub(crate) const SKIP: &str = "Start without project settings";
+const SKIP: &str = "Start without project settings";
 const CLAUDE: &str = "Claude Code";
 const ANTIGRAVITY: &str = "Antigravity";
 const T: KeyEvent = KeyEvent::new(KeyCode::Char('t'), KeyModifiers::NONE);
@@ -131,18 +133,20 @@ pub enum What {
     Hook,
     Mcp,
     Setting,
+    Instruction,
     /// A file with no entry the preview knows.
     File,
 }
 
 impl What {
-    const ALL: [What; 4] = [What::Hook, What::Mcp, What::Setting, What::File];
+    const ALL: [What; 5] = [What::Hook, What::Mcp, What::Setting, What::Instruction, What::File];
 
     fn count(self, n: usize) -> String {
         let (one, many) = match self {
             What::Hook => ("hook", "hooks"),
             What::Mcp => ("MCP server", "MCP servers"),
             What::Setting => ("setting", "settings"),
+            What::Instruction => ("instruction file", "instruction files"),
             What::File => ("file", "files"),
         };
         format!("{n} {}", if n == 1 { one } else { many })
@@ -196,8 +200,11 @@ impl Review {
         for dir in std::iter::once(&paths.root).chain(trees.keys()) {
             check_stop()?;
             let claude = claude::trust_sources_stoppable(&paths.root, dir, None, &|| check_stop().is_err());
+            let instructions = claude::instructions::review(paths, dir, dir == &paths.root && trees.is_empty(), &|| check_stop().is_err());
             check_stop()?;
-            for (provider, scan) in [(CLAUDE, claude), (ANTIGRAVITY, antigravity::trust_sources(dir, &[]))] {
+            for (provider, scan) in
+                [(CLAUDE, claude), (CLAUDE, instructions.map(|item| item.into_iter().collect())), (ANTIGRAVITY, antigravity::trust_sources(dir, &[]))]
+            {
                 match scan {
                     Ok(items) => sources.extend(items.into_iter().map(|item| (provider, item))),
                     Err(e) if review.issue.is_none() => {
@@ -300,6 +307,9 @@ impl Review {
         if !self.can_trust() {
             return Some(DECLINE_UNAVAILABLE.to_owned());
         }
+        if self.instructions_only() {
+            return Some(DECLINE_INSTRUCTIONS.to_owned());
+        }
         let has = |provider| self.rows.iter().any(|row| row.provider == provider);
         match (has(CLAUDE), has(ANTIGRAVITY)) {
             (true, true) => Some(format!("{SKIPS} {NO_START}")),
@@ -310,11 +320,36 @@ impl Review {
     }
 
     pub(crate) fn skip_label(&self) -> &'static str {
-        if self.can_trust() { SKIP } else { "Start without saving trust" }
+        if !self.can_trust() {
+            "Start without saving trust"
+        } else if self.instructions_only() {
+            SKIP_INSTRUCTIONS
+        } else {
+            SKIP
+        }
     }
 
     pub(crate) fn detail_decline(&self) -> &'static str {
-        if self.can_trust() { DECLINE } else { DECLINE_UNAVAILABLE }
+        if !self.can_trust() {
+            DECLINE_UNAVAILABLE
+        } else if self.instructions_only() {
+            DECLINE_INSTRUCTIONS
+        } else {
+            DECLINE
+        }
+    }
+
+    fn instructions_only(&self) -> bool {
+        !self.rows.is_empty() && self.rows.iter().all(|row| row.what == What::Instruction)
+    }
+
+    pub(crate) fn introduction(&self) -> &'static str {
+        match (self.instructions_only(), self.open) {
+            (true, false) => "Claude Code can receive these project instructions.",
+            (true, true) => "Collab lists the files but does not show their text here.",
+            (false, false) => WHY,
+            (false, true) => LIMIT,
+        }
     }
 
     /// On a save error keep the choice open, but never offer to overwrite
@@ -376,6 +411,9 @@ pub(crate) fn plain(text: &str, limit: usize) -> String {
 
 /// The entries of a launch file, whole: the details view wraps them.
 fn entries(file: &File) -> Vec<(What, String)> {
+    if matches!(file.name.to_str(), Some("CLAUDE.md" | "AGENTS.md")) {
+        return vec![(What::Instruction, format!("Project instructions: {}", plain(&file.name.to_string_lossy(), 120)))];
+    }
     // a skill, subagent or command whose front matter may hold hooks: no
     // YAML is read, so the row claims no more than that
     if file.name.extension().is_some_and(|e| e == "md") {
@@ -446,7 +484,7 @@ pub(crate) fn title(review: &Review) -> &'static str {
 
 fn view(review: &Review, head: &Head) -> ui::View<Msg> {
     let issue = review.issue.as_deref().map(|issue| plain(issue, 250));
-    let mut content = vec![if review.open { ui::text(LIMIT).key("limit") } else { ui::text(WHY).key("why") }.into()];
+    let mut content = vec![ui::text(review.introduction()).key(if review.open { "limit" } else { "why" }).into()];
     if review.open {
         let mut files = ui::col().key("files");
         for (i, path) in review.outside.iter().enumerate() {

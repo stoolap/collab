@@ -35,6 +35,7 @@ pub(crate) mod address;
 mod auth;
 mod events;
 mod first_turn;
+pub(crate) mod instructions;
 mod launch;
 pub(crate) mod session_env;
 pub(crate) mod sessions;
@@ -204,6 +205,7 @@ pub struct Claude {
     name: String,
     quick_tasks: bool,
     first: Option<(String, BeforeFirstWrite)>,
+    instructions: Option<Arc<Mutex<instructions::State>>>,
     moves: Arc<move_lines::State>,
     forward: Arc<forward::State>,
     /// Set as the process is stopped, killed or dropped: its login check
@@ -265,7 +267,19 @@ fn force_stop(child: &Mutex<Child>, gone: &AtomicBool, stop: &Mutex<StopTurn>, g
 type After = Box<dyn FnOnce(bool) + Send>;
 /// Store the write attempt and prefix the ordinary wake with the task record.
 pub type BeforeFirstWrite = Box<dyn FnOnce(&str) -> io::Result<String> + Send>;
-type Line = (Vec<u8>, Option<After>, Option<crate::runtime::hub::QuestionWake>);
+type Line = (Payload, Option<After>, Option<crate::runtime::hub::QuestionWake>);
+
+enum Payload {
+    Bytes(Vec<u8>),
+    Instructions(Box<InstructionLine>),
+}
+
+/// Keep the extra wake state out of the queue's ordinary line slots.
+struct InstructionLine {
+    line: Value,
+    state: Arc<Mutex<instructions::State>>,
+    stop: Arc<Mutex<StopTurn>>,
+}
 
 /// Claude Code's stdin, written on a thread of its own and in order: a
 /// process that reads no more input holds no screen.
@@ -282,7 +296,7 @@ impl Writer {
         let failed = broken.clone();
         spawn_io("claude stdin".into(), move || {
             for (line, after, wake) in queued {
-                let wrote = !failed.load(Ordering::Relaxed) && {
+                let mut write = |line: Vec<u8>| {
                     let mut write = || stdin.write_all(&line).and_then(|()| stdin.flush());
                     match &wake {
                         Some(wake) => wake.write_local(write),
@@ -290,6 +304,24 @@ impl Writer {
                     }
                     .is_ok()
                 };
+                let wrote = !failed.load(Ordering::Relaxed)
+                    && match line {
+                        Payload::Bytes(line) => write(line),
+                        Payload::Instructions(instructions) => {
+                            let InstructionLine { mut line, state, stop } = *instructions;
+                            let interrupted = || stop.lock().unwrap_or_else(std::sync::PoisonError::into_inner).waiter.is_some();
+                            let pending =
+                                state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).prepare(&mut line, &interrupted).unwrap_or_else(|e| {
+                                    crate::log!("collab: cannot inspect project instructions: {e}");
+                                    None
+                                });
+                            let wrote = line_bytes(&line).is_ok_and(write);
+                            if wrote && let Some(pending) = pending {
+                                state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).written(pending);
+                            }
+                            wrote
+                        }
+                    };
                 if !wrote && wake.is_some() {
                     // The UI is waiting for a turn; EOF lets it end a wake
                     // that never reached the program.
@@ -306,13 +338,21 @@ impl Writer {
     }
 
     fn queue(&self, msg: &Value, after: Option<After>, wake: Option<crate::runtime::hub::QuestionWake>) -> io::Result<()> {
+        self.queue_payload(Payload::Bytes(line_bytes(msg)?), after, wake)
+    }
+
+    fn queue_payload(&self, payload: Payload, after: Option<After>, wake: Option<crate::runtime::hub::QuestionWake>) -> io::Result<()> {
         if self.broken.load(Ordering::Relaxed) {
             return Err(io::Error::new(io::ErrorKind::BrokenPipe, "Claude Code reads no more input"));
         }
-        let mut line = serde_json::to_vec(msg)?;
-        line.push(b'\n');
-        self.lines.send((line, after, wake)).map_err(|_| io::Error::other("not running"))
+        self.lines.send((payload, after, wake)).map_err(|_| io::Error::other("not running"))
     }
+}
+
+fn line_bytes(msg: &Value) -> io::Result<Vec<u8>> {
+    let mut line = serde_json::to_vec(msg)?;
+    line.push(b'\n');
+    Ok(line)
 }
 
 #[cfg(test)]
@@ -354,6 +394,7 @@ impl Claude {
             grace: STOP_GRACE,
             mcp: None,
             first: None,
+            instructions: None,
         })
     }
 
@@ -366,6 +407,7 @@ impl Claude {
     ) -> io::Result<()> {
         let (child, ended, gone, stop) = (self.child.clone(), self.ended.clone(), self.gone.clone(), self.stop.clone());
         let writer = self.stdin.as_ref().map(Arc::downgrade);
+        let instructions = self.instructions.clone();
         spawn_io(format!("read-{}", self.name), move || {
             // Cancel before the UI can send the next turn.
             let turn_ended = || {
@@ -419,6 +461,15 @@ impl Claude {
                         }
                     }
                     let parsed = parse(m);
+                    if let Some(state) = &instructions {
+                        for event in &parsed {
+                            match event {
+                                AgentEvent::Session(id) => state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).session(id),
+                                AgentEvent::Compacted { .. } => state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).compacted(),
+                                _ => {}
+                            }
+                        }
+                    }
                     if tools {
                         for event in &parsed {
                             match event {
@@ -471,7 +522,15 @@ impl Claude {
             if stop.forced.is_some() || this.gone.load(Ordering::Relaxed) {
                 return Err(io::Error::other("not running"));
             }
-            this.queue_line(&line, None, wake)?;
+            if text != COMPACT
+                && let Some(state) = &this.instructions
+            {
+                let Some(stdin) = &this.stdin else { return Err(io::Error::other("not running")) };
+                let instructions = InstructionLine { line, state: state.clone(), stop: this.stop.clone() };
+                stdin.queue_payload(Payload::Instructions(Box::new(instructions)), None, wake)?;
+            } else {
+                this.queue_line(&line, None, wake)?;
+            }
             stop.end();
             stop.generation += 1;
             stop.active = true;
@@ -789,7 +848,7 @@ impl Harness for Claude {
     fn written(&mut self, then: After) {
         match &self.stdin {
             Some(stdin) => {
-                if let Err(std::sync::mpsc::SendError((_, Some(then), _))) = stdin.lines.send((Vec::new(), Some(then), None)) {
+                if let Err(std::sync::mpsc::SendError((_, Some(then), _))) = stdin.lines.send((Payload::Bytes(Vec::new()), Some(then), None)) {
                     then(false)
                 }
             }
