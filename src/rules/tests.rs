@@ -1412,6 +1412,13 @@ fn a_build_place_outside_the_person_s_build_dir_is_refused() {
         ("D=/var/tmp; D=X env CARGO_TARGET_DIR=$D/t cargo build", "CARGO_TARGET_DIR", "$D/t"),
         ("D=/var/tmp; D=X cargo build --target-dir $D/t", "--target-dir", "$D/t"),
         ("D=/var/tmp; export D=X CARGO_TARGET_DIR=$D/t", "CARGO_TARGET_DIR", "$D/t"),
+        ("T=/var/tmp/x; TMPDIR=$T", "TMPDIR", "$T"),
+        ("TMPDIR=$PWD/target", "TMPDIR", "$PWD/target"),
+        ("TMPDIR=$HOME/.cache/x", "TMPDIR", "$HOME/.cache/x"),
+        ("TMPDIR=/dev/shm/x", "TMPDIR", "/dev/shm/x"),
+        ("TMPDIR=$(mktemp -d /var/tmp/c.YYYYYY)", "TMPDIR", "$(mktemp -d /var/tmp/c.YYYYYY)"),
+        ("TMPDIR=${TMPDIR:-/var/tmp/x}", "TMPDIR", "${TMPDIR:-/var/tmp/x}"),
+        ("d=X/c; d=/var/tmp/x; export TMPDIR=$d", "TMPDIR", "$d"),
     ];
     let unresolved = [
         ("CARGO_TARGET_DIR=$NOT_SET_ANYWHERE/t cargo build", "CARGO_TARGET_DIR", "$NOT_SET_ANYWHERE/t"),
@@ -1419,6 +1426,14 @@ fn a_build_place_outside_the_person_s_build_dir_is_refused() {
         ("TMPDIR=\"$(mktemp -d)\" cargo test", "TMPDIR", "$(mktemp -d)"),
         ("TMPDIR=$(mktemp -d) cargo test", "TMPDIR", "$(…)"),
         ("cd \"$NOT_SET_ANYWHERE\" && cargo build --target-dir t", "--target-dir", "t"),
+        ("TMPDIR=$1", "TMPDIR", "$1"),
+        ("TMPDIR='$(mktemp -d X/c.YYYYYY)'", "TMPDIR", "$(mktemp -d X/c.YYYYYY)"),
+        ("d='$(mktemp -d X/c.YYYYYY)'; export TMPDIR=$d", "TMPDIR", "$d"),
+        ("TMPDIR=\"$(mktemp -d X/c.YYYYYY; pwd)\"", "TMPDIR", "$(mktemp -d X/c.YYYYYY; pwd)"),
+        ("TMPDIR=\"$(mktemp -d -p X c.YYYYYY)\"", "TMPDIR", "$(mktemp -d -p X c.YYYYYY)"),
+        ("TMPDIR=\"$(mktemp -d X/../../var/tmp/c.YYYYYY)\"", "TMPDIR", "$(mktemp -d X/../../var/tmp/c.YYYYYY)"),
+        ("d=X/c; read d; export TMPDIR=$d", "TMPDIR", "$d"),
+        ("d=X/c; for d in /var/tmp/x; do export TMPDIR=$d; done", "TMPDIR", "$d"),
     ];
     let allowed = [
         "cargo build",
@@ -1440,6 +1455,12 @@ fn a_build_place_outside_the_person_s_build_dir_is_refused() {
         "export D=.; echo ok > \"$D/out\"",
         "cd X && cargo build --target-dir t",
         "TMPDIR= cargo build",
+        "d=X/c; export TMPDIR=$d",
+        "export TMPDIR=$(mktemp -d X/c.YYYYYY)",
+        "export TMPDIR=\"$(mktemp -d X/c.YYYYYY)\"",
+        "dir=$(mktemp -d X/c.YYYYYY); export TMPDIR=\"$dir\"",
+        "CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-X/t} cargo build",
+        "CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-}",
         "echo CARGO_TARGET_DIR=/var/tmp/x",
         "cargo test -- --target-dir /var/tmp/x",
         // another machine's disk is not this one's
@@ -1449,13 +1470,14 @@ fn a_build_place_outside_the_person_s_build_dir_is_refused() {
     let place = base.path().to_str().unwrap().replace('\\', "/");
     let home = Path::new("/home/bob");
     let said = |c: &str| {
-        let bash = redirected(&data, Some("bob"), &cwd, Some(home), c);
         let env = |key: &str| (key == "HOME").then(|| "/home/bob".to_owned());
+        let bash = super::writes::shell_write(&data, Some("bob"), &cwd, Some(home), c, Some(&env)).map(|(reason, _)| reason);
         let native = shell_denied(&data, "bob", &serde_json::json!({"command": c}), &cwd, Some(&env)).map(|d| d.reason);
         assert_eq!(bash, native, "{c}");
         bash
     };
-    let commands = || outside.iter().chain(&unresolved).map(|(c, ..)| *c).chain(allowed).map(|c| c.replace('X', &place));
+    let fill = |c: &str| c.replace('X', &place).replace("YYYYYY", "XXXXXX");
+    let commands = || outside.iter().chain(&unresolved).map(|(c, ..)| *c).chain(allowed).map(fill);
     for c in commands() {
         assert_eq!(said(&c), None, "no build-dir: {c}");
     }
@@ -1463,7 +1485,7 @@ fn a_build_place_outside_the_person_s_build_dir_is_refused() {
     let own = crate::platform::scratch::build_root(&data).unwrap().unwrap().join("bob");
     let keeps = format!("The person keeps builds under {}", base.path().display());
     for (c, key, value) in outside {
-        let (c, value) = (c.replace('X', &place), value.replace('X', &place));
+        let (c, value) = (fill(c), fill(value));
         let want = format!(
             "sets {key} to {value}. {keeps}. Remove it, or use a folder under {}. If that folder is short of space, post it in the group.",
             own.display()
@@ -1472,13 +1494,13 @@ fn a_build_place_outside_the_person_s_build_dir_is_refused() {
         assert!(why.starts_with("Command ") && why.ends_with(&want), "{c}: {why}");
     }
     for (c, key, value) in unresolved {
-        let (c, value) = (c.replace('X', &place), value.replace('X', &place));
+        let (c, value) = (fill(c), fill(value));
         let want = format!("sets {key} to {value}. {keeps}, and collab cannot resolve that path. Write the path without a variable.");
         let why = said(&c).unwrap_or_else(|| panic!("allowed: {c}"));
         assert!(why.ends_with(&want), "{c}: {why}");
     }
     for c in allowed {
-        let c = c.replace('X', &place);
+        let c = fill(c);
         assert_eq!(said(&c), None, "{c}");
     }
 }

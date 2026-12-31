@@ -21,6 +21,31 @@ pub(super) fn shell_words_with_patches(command: &str, patch: impl FnMut(&str)) -
     scan(command, patch, false, |_, _, _| {}, |_, _| {})
 }
 
+/// An explicit mktemp directory template with no shell expansion of its own.
+pub(super) fn mktemp_dir(text: &str) -> Option<&str> {
+    let path = text.strip_prefix("$(mktemp -d ")?.strip_suffix(')')?;
+    let tail = match path.as_bytes() {
+        [drive, b':', b'/', ..] if drive.is_ascii_alphabetic() => &path[2..],
+        _ => path,
+    };
+    (tail.starts_with('/')
+        && tail.ends_with("XXXXXX")
+        && !tail.split('/').any(|part| part == "..")
+        && tail.bytes().all(|c| c.is_ascii_alphanumeric() || b"/_.-".contains(&c)))
+    .then_some(path)
+}
+
+/// Keep this substitution in the assignment word. Other unquoted
+/// substitutions are still split into commands.
+fn mktemp_end(tail: &str) -> Option<usize> {
+    if !tail.starts_with("$(mktemp -d ") {
+        return None;
+    }
+    let (body, after) = tail.split_once(')')?;
+    let end = body.len();
+    (mktemp_dir(&tail[..=end]).is_some() && (after.is_empty() || after.starts_with(|c: char| c.is_whitespace() || ";&|<>()".contains(c)))).then_some(end)
+}
+
 /// A `$` that does not put one value into one word, as "$NAME" does, or a
 /// `{` that can make many words.
 #[derive(Clone, Copy, PartialEq)]
@@ -130,6 +155,14 @@ fn scan(
             }
             '$' if let Some(end) = arithmetic(command.as_bytes(), at) => {
                 in_word = true;
+                word.push_str(&command[at..=end]);
+                while chars.next_if(|(i, _)| *i <= end).is_some() {}
+            }
+            '$' if let Some(end) = mktemp_end(&command[at..])
+                && word.strip_suffix('=').is_some_and(|name| !name.is_empty() && name.chars().all(in_name)) =>
+            {
+                let end = at + end;
+                dollar(out.len(), Dollar::Bare);
                 word.push_str(&command[at..=end]);
                 while chars.next_if(|(i, _)| *i <= end).is_some() {}
             }

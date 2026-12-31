@@ -29,7 +29,7 @@ use super::refusals;
 use super::runs::{edited, in_place_refusal};
 use super::sed::{sed_in_place, sed_written};
 use super::shell::{
-    Dollar, Word, braces, closing, command_slice, command_tail, dollars, group_start, joined, read_group, shell_words, simple_group_source, starts,
+    Dollar, Word, braces, closing, command_slice, command_tail, dollars, group_start, joined, mktemp_dir, read_group, shell_words, simple_group_source, starts,
     substitutions,
 };
 use super::{main_build_text, main_target};
@@ -457,13 +457,34 @@ fn writes(
     };
     // why a build set to go to `value` (by variable or option `key`) is
     // refused: it is outside what the person's build-dir names
-    let misplaced = |step: usize, here: &Option<PathBuf>, key: &str, value: &str, vars: &[(String, Option<String>)]| {
-        if !BUILD_PLACES.contains(&key) || value.is_empty() {
+    let misplaced = |step: usize, here: &Option<PathBuf>, key: &str, text: &str, vars: &[(String, Option<String>)], live: bool| {
+        if !BUILD_PLACES.contains(&key) || text.is_empty() {
             return None;
         }
         let member = own?.file_name()?;
         let (base, root) = crate::platform::scratch::build_base(data)?.ok().zip(crate::platform::scratch::build_root(data)?.ok())?;
-        let to = expand(value, vars, home, here.as_deref(), env)
+        let mut expanded = expand(text, vars, home, here.as_deref(), env);
+        if live && let Some(path) = mktemp_dir(expanded.as_deref().unwrap_or(text)) {
+            expanded = Some(drive(path.to_owned()));
+        }
+        if live
+            && expanded.is_none()
+            && let Some((name, fallback)) = text.strip_prefix("${").and_then(|s| s.strip_suffix('}')).and_then(|s| s.split_once(":-"))
+            && key == name
+            && key != "--target-dir"
+            && (fallback.is_empty() || ((fallback.starts_with('/') || Path::new(fallback).is_absolute()) && literal_path(fallback)))
+        {
+            let prior = value(name, vars, home, here.as_deref(), env);
+            // A value set by an expression this rule cannot follow is not known to be unset.
+            if prior.is_some() || !vars.iter().any(|(key, _)| key == name) {
+                let set = prior.map(|(v, _)| v).filter(|v| !v.is_empty()).unwrap_or_else(|| fallback.to_owned());
+                if set.is_empty() {
+                    return None;
+                }
+                expanded = Some(drive(set));
+            }
+        }
+        let to = expanded
             .filter(|v| !v.contains(['$', '`']))
             .map(PathBuf::from)
             .and_then(|v| if v.is_absolute() { Some(v) } else { here.as_ref().map(|h| h.join(v)) });
@@ -471,7 +492,7 @@ fn writes(
             return None;
         }
         // an unquoted $(…) is split off: only its $ is left here
-        let value = if value.ends_with('$') { format!("{value}(…)") } else { value.to_owned() };
+        let value = if text.ends_with('$') { format!("{text}(…)") } else { text.to_owned() };
         let way = match to {
             Some(_) => {
                 format!(". Remove it, or use a folder under {}. If that folder is short of space, post it in the group.", root.join(member).display())
@@ -481,7 +502,7 @@ fn writes(
         Some(format!("Command {step} sets {key} to {value}. The person keeps builds under {}{way}", base.display()))
     };
     // the same for each place a command's words `args` set
-    let misplaced_in = |step: usize, here: &Option<PathBuf>, args: &[&str], vars: &[(String, Option<String>)], exported: &Option<Exported>| {
+    let misplaced_in = |step: usize, here: &Option<PathBuf>, args: &[&str], vars: &[(String, Option<String>)], exported: &Option<Exported>, live: bool| {
         if !args.iter().any(|a| BUILD_PLACES.iter().any(|place| a.starts_with(place))) {
             return None;
         }
@@ -494,9 +515,9 @@ fn writes(
         let own = args[..at].iter().take_while(|a| a.contains('=') && !a.starts_with('-')).count();
         let words = args[own..at].iter().chain(if sets_variables(name) { rest } else { &[] }).filter_map(|a| a.split_once('='));
         let target = if name == "cargo" { option_value(rest, "--target-dir") } else { None };
-        words.chain(target.map(|t| ("--target-dir", t))).find_map(|(key, value)| misplaced(step, here, key, value, &known)).or_else(|| {
+        words.chain(target.map(|t| ("--target-dir", t))).find_map(|(key, value)| misplaced(step, here, key, value, &known, live)).or_else(|| {
             args[..own].iter().filter_map(|a| a.split_once('=')).find_map(|(key, value)| {
-                let why = misplaced(step, here, key, value, &known);
+                let why = misplaced(step, here, key, value, &known, live);
                 let value = expand(value, &known, home, here.as_deref(), env);
                 known.push((key.to_owned(), value));
                 why
@@ -643,7 +664,7 @@ fn writes(
         // only assignments: what a later $NAME is
         if start == args.len() {
             // collab gives a member the target exported, so cargo sees this one
-            if let Some(why) = misplaced_in(step + 1, &here, &args, &vars, &exported) {
+            if let Some(why) = misplaced_in(step + 1, &here, &args, &vars, &exported, !kept && !keeps_dollar()) {
                 return deny(why);
             }
             kept |= keeps_dollar();
@@ -791,7 +812,7 @@ fn writes(
                 None
             }
         };
-        if let Some(why) = misplaced_in(step, &here, &args, &vars, &exported) {
+        if let Some(why) = misplaced_in(step, &here, &args, &vars, &exported, !kept && !keeps_dollar()) {
             return deny(why);
         }
         // what lets a write into /tmp through goes by the values of now
