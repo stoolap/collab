@@ -85,14 +85,35 @@ from its next start.
    conflict, runs the check again and merges. Otherwise the owner
    rebases and calls `ready`.
 
-For a project that advances `main` through GitHub pull requests, stop the
-group and run `collab main-flow pr` in the project. Run `collab main-flow`
-to see the setting, or `collab main-flow local` to restore the default.
+When a task finishes, its card shows what it cost. Collab compares a
+held task only with finished tasks paid the same way (plan or API). When
+at least five such tasks have a cost and the task costs more than three
+times their median, Collab tells its owner to start nothing new on it.
+
+## Main flows
+
+- **`local`** (default): Use it when your team pushes `main` directly.
+  Collab merges approved tasks into local `main`.
+- **`pr`**: Use it when work goes through GitHub pull requests and each
+  pull request merges quickly. Only GitHub merges the changes into `main`.
+- **`stack`**: Use it when you review each pull request and want members
+  to keep working on approved changes while those pull requests wait.
+  Collab merges approved tasks into local `main` and tracks which pull
+  request branches carry their commits.
+
+Run `collab main-flow` to see the current setting. Only you can change it:
+stop the group and run `collab main-flow local`, `collab main-flow pr`, or
+`collab main-flow stack` in your terminal in the project directory. Collab
+refuses `collab main-flow MODE` from a member because this setting controls
+how `main` advances. In stack mode, Collab can rewrite local `main`.
+The setting does not grant GitHub or tool permissions.
+
+### PR flow
+
 In PR mode the member pushes a task branch without force, opens a PR into
 `main`, and calls `done` with its PR number. Collab can review and check
 that delivery, but does not push, open, or merge the PR. `ready` and
-`/merge` do not merge a member's branch in this mode. The setting does
-not grant GitHub or tool permissions.
+`/merge` do not merge a member's branch in this mode.
 
 Collab fetches `origin/main` at startup and on a task claim. The claim
 does not wait for the fetch. With a PR wait, Collab also fetches every
@@ -119,10 +140,45 @@ replays only commits after `PR_HEAD`, so a regular merge, a squash merge,
 and a rebase merge do not replay the PR's changes. Push the next task to
 a new remote branch, not to the merged PR's branch.
 
-When a task finishes, its card shows what it cost. Collab compares a
-held task only with finished tasks paid the same way (plan or API). When
-at least five such tasks have a cost and the task costs more than three
-times their median, Collab tells its owner to start nothing new on it.
+### Stack flow
+
+The stack is the set of commits on local `main` that `origin/main` does
+not have. Run `collab stack` to list them by task, including commits that
+belong to no task and the pull request branches that carry them. The list
+does not fetch. The board shows the status of tracked pull requests.
+
+With the group running, use these commands to manage the stack:
+
+- `collab stack pr BRANCH TASK|SHA|SHA..SHA ...` creates a branch from
+  `origin/main` or extends an existing branch. It takes commits in stack
+  order and skips commits the branch already carries. `A..B` selects the
+  commits after `A` through `B`. After a fix merges locally, name the same
+  task again to add its new commits.
+- If a commit conflicts, resolve it in the worktree named in the reply
+  and run `git add` there. Run `collab stack pr --continue BRANCH` to
+  resume, or `collab stack pr --abort BRANCH` to discard the unfinished
+  build.
+- `collab stack adopt BRANCH [TASK|SHA|SHA..SHA ...]` records the current
+  branch head and the stack commits the branch carries. Omit the selectors
+  after another tool moves a tracked branch without changing which stack
+  commits it carries.
+- `collab stack sync` fetches `origin/main` and tries to move the remaining
+  stack onto it. If the files on local `main` would change, Collab shows
+  the difference and leaves `main` alone. After you check the difference,
+  run `collab stack sync` again as the user to accept that exact change.
+
+When a tracked pull request merges, Collab tries this move automatically
+if it leaves the files on local `main` unchanged. The old `main` stays
+available at `refs/collab/main-before/N` after a move. Collab never pushes,
+opens a pull request, or force-pushes. Push the pull request branch and open
+or update its pull request separately.
+
+To start with an existing stack, set `stack` while the group is stopped
+and start it again. Collab backfills task records from earlier merge
+notices. Run `collab stack` to check the result. For a pull request branch
+you made by hand, run `collab stack adopt` with the branch name and the
+task IDs or commit SHAs it carries. Use commit SHAs for work that belongs
+to no task.
 
 ## Delivery receipts
 
