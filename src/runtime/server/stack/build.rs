@@ -345,7 +345,7 @@ impl Caller<'_> {
             }
             (Some(_), Some(_)) if released => {
                 return Err(format!(
-                    "The pull request of {branch} closed without a merge, so its commits count as on no branch. To use the branch again, run `collab stack \
+                    "The pull request of {branch} closed without a merge, so its commits do not count as on this branch. To use the branch again, run `collab stack \
                      adopt {branch}`, then try again."
                 ));
             }

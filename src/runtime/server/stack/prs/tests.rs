@@ -176,7 +176,7 @@ fn a_pull_request_that_closes_without_a_merge_releases_its_set() {
     assert_eq!(notices.len(), 1);
     assert!(notices[0].starts_with("PR #7 closed without a merge. Its branch a does not carry its 1 commit of the stack now."), "{notices:?}");
     let list = f.list();
-    assert!(list.contains("\nPR #7 (closed without a merge) a at ") && list.contains(" · its commits count as on no branch\n"), "{list}");
+    assert!(list.contains("\nPR #7 (closed without a merge) a at ") && list.contains(" · its commits do not count as on this branch\n"), "{list}");
     assert!(list.contains("\ntask 1: 2 commits, 1 in c · Title 1\n"), "{list}");
 
     // opened again, it carries what it did, and a second close releases it
@@ -189,6 +189,18 @@ fn a_pull_request_that_closes_without_a_merge_releases_its_set() {
     f.round(1500, &[("a", vec![node(7, "CLOSED", &one, Some(OLD))])]);
     assert_eq!((f.carried().len(), f.notices().len()), (3, 2));
     assert!(f.list().contains("\nPR branch a: no pull request\n"), "{}", f.list());
+}
+
+#[test]
+fn a_closed_pull_request_that_merges_before_the_next_read_takes_its_set_back() {
+    let mut f = Fixture::new(MainFlow::Stack);
+    let one = f.made[0].clone();
+    f.round(0, &[("a", vec![node(7, "CLOSED", &one, Some(LATER))])]);
+    assert_eq!(f.carried(), ["b"]);
+    f.round(300, &[("a", vec![node(7, "MERGED", &one, Some(LATER))])]);
+    assert_eq!((f.carried(), f.notices().len()), (vec!["a".to_owned(), "b".to_owned()], 1));
+    let list = f.list();
+    assert!(list.contains("\nPR #7 (merged as ccccccc) a at ") && !list.contains("do not count"), "{list}");
 }
 
 #[test]

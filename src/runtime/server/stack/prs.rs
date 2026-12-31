@@ -107,7 +107,7 @@ impl StackPr {
             let _ = write!(line, " · collab knows head {}", short(&branch.head));
         }
         if branch.released {
-            line.push_str(" · its commits count as on no branch");
+            line.push_str(" · its commits do not count as on this branch");
         }
         line
     }
@@ -245,10 +245,11 @@ pub(in crate::runtime::server) fn update(
 }
 
 /// Stores what the state of `pr` changes for `branch`: a close without a
-/// merge releases its set, and an open pull request takes it back.
+/// merge releases its set, and an open or merged one takes it back. It can
+/// open again and merge between two reads.
 fn observe(hub: &Hub, branch: &StackBranch, pr: &StackPr, stop: &dyn Fn() -> bool) -> stoolap::Result<()> {
     match pr.state.as_str() {
-        "OPEN" if branch.released => hub.write_until(stop, |s| s.restore_stack_branch(branch)).transpose().map(drop),
+        "OPEN" | "MERGED" if branch.released => hub.write_until(stop, |s| s.restore_stack_branch(branch)).transpose().map(drop),
         "CLOSED" if !branch.released => {
             let name = &branch.branch;
             let Some(set) = hub.read_until(stop, |s| s.stack_set(name)).transpose()? else { return Ok(()) };
