@@ -2184,7 +2184,7 @@ fn an_own_read_whose_reply_is_not_written_stays_unread() {
 
 #[test]
 fn a_read_leaves_out_what_its_reader_did_and_a_review_s_title() {
-    let t = |author, kind, body| told("claude", author, kind, body).map(Cow::into_owned);
+    let t = |author, kind, body| told("claude", author, kind, body, None).map(Cow::into_owned);
     // its own posts and collab's notices of what it did
     assert_eq!(t("claude", "plan", "a plan"), None);
     for kind in ["task", "claim", "done", "ready", "join", "leave", "review"] {

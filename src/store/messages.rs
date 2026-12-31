@@ -363,7 +363,7 @@ impl Session {
         rows.error().map_or(Ok(open), Err)
     }
 
-    /// Gives `each` the messages after `since` (id, author, kind, body), at
+    /// Gives `each` the messages after `since` (id, author, kind, body, idle-task recipient), at
     /// most `limit`: `wake` names the member whose wake carries them, and a
     /// `SHELL` message for the advisors goes to an `advisor` alone. Returns
     /// the last id read and how many were read.
@@ -373,7 +373,7 @@ impl Session {
         limit: i64,
         wake: Option<&str>,
         advisor: bool,
-        mut each: impl FnMut(i64, &str, &str, &str),
+        mut each: impl FnMut(i64, &str, &str, &str, Option<&str>),
     ) -> Result<(i64, i64)> {
         let mut rows = self.news_msgs.query((since, limit))?;
         let (mut last, mut n) = (since, 0);
@@ -383,13 +383,15 @@ impl Session {
             n += 1;
             // A targeted answer goes in its own tracked wake, not in an
             // unrelated turn's automatic digest or a later automatic retry.
-            if wake.is_some_and(|name| text(r, 4) == questions::ANSWER && text(r, 5) == name) {
+            let step = text(r, 4);
+            if wake.is_some_and(|name| step == questions::ANSWER && text(r, 5) == name) {
                 continue;
             }
-            if !advisor && text(r, 4) == SHELL_ADVISOR {
+            if !advisor && step == SHELL_ADVISOR {
                 continue;
             }
-            each(last, text(r, 1), text(r, 2), text(r, 3));
+            let whom = matches!(step, IDLE_TASK_WAKE | IDLE_TASK_ADVISOR).then(|| text(r, 5)).filter(|name| !name.is_empty());
+            each(last, text(r, 1), text(r, 2), text(r, 3), whom);
         }
         if let Some(e) = rows.error() {
             return Err(e);
@@ -400,13 +402,6 @@ impl Session {
     /// Appends the first `limit` messages after `since`, oldest first, to `out`.
     pub fn messages_after(&self, since: i64, limit: i64, out: &mut Vec<Msg>) -> Result<()> {
         msgs(self.read_msgs.query((since, limit))?, out)
-    }
-
-    pub(crate) fn news_after(&self, since: i64, wake: Option<&str>, advisor: bool, out: &mut Vec<Msg>) -> Result<i64> {
-        let (last, _) = self.news_since(since, i64::MAX, wake, advisor, |id, author, kind, body| {
-            out.push(Msg { id, author: author.to_owned(), kind: kind.to_owned(), body: body.to_owned() });
-        })?;
-        Ok(last)
     }
 
     /// How many messages the group has, from Stoolap's row count.

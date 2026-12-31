@@ -55,11 +55,11 @@ fn news_inner(
         }
         is
     };
-    let (mut last, n) = session.news_since(since, READ_LIMIT, wake, advisor, |id, author, kind, body| {
+    let (mut last, n) = session.news_since(since, READ_LIMIT, wake, advisor, |id, author, kind, body, whom| {
         if auto(author, kind, body) {
             return;
         }
-        if let Some(body) = told(name, author, kind, body) {
+        if let Some(body) = told(name, author, kind, body, whom) {
             if aside(name, members, author, kind, &body) {
                 aside_line(out, id, author, kind, &body);
             } else {
@@ -70,16 +70,13 @@ fn news_inner(
     if n == READ_LIMIT || out.len() - start > READ_BYTES {
         out.truncate(start);
         let mut msgs = Vec::new();
-        last = session.news_after(since, wake, advisor, &mut msgs)?;
-        msgs.retain(|m| !auto(&m.author, &m.kind, &m.body));
-        msgs.retain_mut(|m| match told(name, &m.author, &m.kind, &m.body) {
-            None => false,
-            Some(Cow::Borrowed(_)) => true,
-            Some(Cow::Owned(body)) => {
-                m.body = body;
-                true
+        (last, _) = session.news_since(since, i64::MAX, wake, advisor, |id, author, kind, body, whom| {
+            if !auto(author, kind, body)
+                && let Some(body) = told(name, author, kind, body, whom)
+            {
+                msgs.push(Msg { id, author: author.to_owned(), kind: kind.to_owned(), body: body.into_owned() });
             }
-        });
+        })?;
         catch_up(session, name, members, &msgs, out)?;
     }
     if !autos.is_empty() {
@@ -378,8 +375,8 @@ impl Conn {
 /// own posts, and collab's notices of what it did itself (its task, claim,
 /// done, ready, its own review…). Another's review notice comes without the task's title, which its
 /// task and claim notices gave, and without its last line.
-pub(super) fn told<'a>(reader: &str, author: &str, kind: &str, body: &'a str) -> Option<Cow<'a, str>> {
-    if author == reader {
+pub(super) fn told<'a>(reader: &str, author: &str, kind: &str, body: &'a str, idle_recipient: Option<&str>) -> Option<Cow<'a, str>> {
+    if author == reader || idle_recipient.is_some_and(|whom| whom != reader) {
         return None;
     }
     if author != SYSTEM {

@@ -12,6 +12,39 @@ fn fill(s: &Session, from: i64, to: i64) {
     }
 }
 
+fn check_idle_task_notices(fill_count: i64) {
+    let s = session();
+    fill(&s, 1, fill_count);
+    let last = fill_count + 3;
+    for (id, whom, step, body) in [
+        (last - 2, Some("ann"), store::IDLE_TASK_WAKE, "For Ann only"),
+        (last - 1, Some("cara"), store::IDLE_TASK_ADVISOR, "For Cara only"),
+        (last, None, store::IDLE_TASK_WAKE, "Legacy unaddressed notice"),
+    ] {
+        s.post(id, SYSTEM, "task", body, &About { whom: whom.map(str::to_owned), ..About::of(SYSTEM, None, Some(step)) }).unwrap();
+    }
+    for (reader, theirs, other) in [("ann", "For Ann only", "For Cara only"), ("cara", "For Cara only", "For Ann only")] {
+        let mut out = String::new();
+        assert_eq!(news(&s, reader, None, &[], 0, &mut out).unwrap(), last);
+        assert_eq!(out.contains("The latest, from"), fill_count > 0);
+        assert!(out.contains(theirs) && !out.contains(other), "{out}");
+        assert!(out.contains("Legacy unaddressed notice"), "{out}");
+    }
+    let mut history = Vec::new();
+    s.messages_before(last + 1, 3, &mut history).unwrap();
+    assert_eq!(history.into_iter().map(|m| m.body).collect::<Vec<_>>(), ["For Ann only", "For Cara only", "Legacy unaddressed notice"]);
+}
+
+#[test]
+fn normal_read_filters_idle_task_notices_by_recipient() {
+    check_idle_task_notices(0);
+}
+
+#[test]
+fn catch_up_read_filters_idle_task_notices_by_recipient() {
+    check_idle_task_notices(READ_LIMIT);
+}
+
 #[test]
 fn catch_up_keeps_the_latest_result_for_each_older_task() {
     let s = session();
