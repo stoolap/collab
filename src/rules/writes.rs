@@ -20,8 +20,8 @@ use std::path::{Path, PathBuf};
 use super::command::{cargo_sub, command_at, inner, loads_code, lock_command_at, option_value, past_keywords, program, sets_variables, split_env, texts};
 use super::git::{git_one_dir, git_parts, git_reads, git_scratch_output, others_branch, standalone_repo};
 use super::paths::{
-    self, ASK_HINT, CREDENTIAL_NAMES, CREDENTIALS, HOLDS_CREDENTIALS, collab_name, credential, credential_glob, credentials, in_tree, lexical, own_tree,
-    person_file, private_settings, shut, under,
+    self, ASK_HINT, CREDENTIAL_NAMES, HOLDS_CREDENTIALS, collab_name, credential, credential_glob, credentials, credentials_refusal, in_tree, lexical,
+    own_tree, person_file, private_settings, shut, under,
 };
 use super::reads::{awk_code, awk_program, compound_read, names_only, paths, pipes_to_xargs_read, read_option, read_override, reads, recursive};
 use super::refusals;
@@ -364,7 +364,7 @@ fn writes(
                         denied = Some(if deep && !reaches(&here, arg, &vars, false) {
                             format!("Command {} ({name}) reads {HOLDS_CREDENTIALS}", step + 1)
                         } else {
-                            CREDENTIALS.into()
+                            credentials_refusal(command, arg)
                         });
                         return false;
                     }
@@ -420,7 +420,7 @@ fn writes(
                     return Some((settings.message(false), None));
                 }
                 if named(inside, t) && reaches(&here, t, &vars, false) {
-                    return Some((CREDENTIALS.into(), None));
+                    return Some((credentials_refusal(command, t), None));
                 }
                 if op != "<" && ours(&a) {
                     return deny(refused(t, &a));
@@ -524,7 +524,7 @@ fn writes(
             if deep && !reaches(&here, t, &vars, false) {
                 return Some((format!("Command {step} ({name}) reads {HOLDS_CREDENTIALS}"), None));
             }
-            return Some((format!("Command {step} ({name}): {CREDENTIALS}"), None));
+            return Some((format!("Command {step} ({name}): {}", credentials_refusal(command, t)), None));
         }
         let effect = read_option(name, prefix, rest)
             .or_else(|| vars.iter().find(|(key, _)| read_override(name, key)).map(|(key, _)| (key.as_str(), "can change how the program runs")));

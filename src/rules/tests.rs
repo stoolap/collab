@@ -1828,7 +1828,47 @@ fn compound_reads_do_not_read_protected_credentials() {
         "read_notes() { cat \"$1\"; }; read_notes ../../env/bob",
     ] {
         let why = refusal(data, Some("bob"), "Bash", &json!({"command": cmd}), &cwd, true, false);
-        assert_eq!(why.as_deref(), Some(CREDENTIALS), "{cmd}");
+        assert!(why.is_some_and(|why| why.starts_with(CREDENTIALS)), "{cmd}");
+    }
+}
+
+#[test]
+fn a_credential_refusal_names_only_a_pattern_that_is_safe_to_show() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path();
+    let cwd = data.join("worktrees/bob");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let check = |cmd: &str| refusal(data, Some("bob"), "Bash", &json!({"command": cmd}), &cwd, false, false);
+    let named =
+        |start: &str, pattern: &str| Some(format!("{start}{CREDENTIALS} The pattern `{pattern}` can match them. Name each file, do not use a pattern."));
+    for (cmd, start, pattern) in [
+        ("D=../../env; cat $D/hunter*", "Command 1 (cat): ", "$D/hunter*"),
+        ("cat ../../e*/bob", "Command 1 (cat): ", "../../e*/bob"),
+        ("cat < ../../e*/bob", "", "../../e*/bob"),
+        ("for p in ../../*/; do cat \"$p\"; done", "", "../../*/"),
+        ("API_TOKEN=hunter2 cat ../../e*/bob", "Command 1 (cat): ", "../../e*/bob"),
+    ] {
+        assert_eq!(check(cmd), named(start, pattern), "{cmd}");
+    }
+    // the reported loop, from a home whose ~/.collab holds the credentials
+    let reported = "for f in ~/.collab/*/*/rules; do cat \"$f\"; done";
+    let why = super::writes::shell_write(&data.join(".collab"), Some("bob"), &cwd, Some(data), reported, None).map(|(why, _)| why);
+    assert_eq!(why, named("Command 1 (for): ", "~/.collab/*/*/rules"));
+    // no pattern, a key, a variable's value put in, or other characters
+    for cmd in [
+        "cat ../../env/bob",
+        "cat ../../env/abcdefghij0123456789*",
+        "cat ../../env/sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789*",
+        "for p in ../../*/; do cat \"${p}bob\"; done",
+        "D='../../env/hunter2*'; cat $D",
+        "cat '../../env/my secret*'",
+    ] {
+        let why = check(cmd).unwrap_or_else(|| panic!("{cmd} passed"));
+        assert!(why.ends_with(CREDENTIALS), "{cmd}: {why}");
+    }
+    // a file named by itself, and a pattern that reaches none, still pass
+    for cmd in ["cat notes.txt", "cat ../../notes/*.md", "ls ../../e*/bob"] {
+        assert_eq!(check(cmd), None, "{cmd}");
     }
 }
 

@@ -186,6 +186,20 @@ pub(super) fn private_settings(data: &Path, at: &Path) -> Option<PrivateSettings
 
 pub(super) const CREDENTIALS: &str = "Only the person can read collab's credentials. Ask the person for what you need from them.";
 
+/// `CREDENTIALS` for word `t` of `command`: names `t` when it is a path
+/// pattern that is safe to show. It is not when it holds more than path and
+/// pattern characters or a run as long as a key, or when `command`, masked,
+/// does not show it as written (a secret, or a variable's value put in).
+pub(super) fn credentials_refusal(command: &str, t: &str) -> String {
+    let word = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-');
+    let safe = t.contains(['*', '?', '['])
+        && t.len() <= 120
+        && t.chars().all(|c| word(c) || "/.~*?[]{},$".contains(c))
+        && t.split(|c| !word(c)).all(|run| run.len() < 20)
+        && super::refusals::mask(command).contains(t);
+    if safe { format!("{CREDENTIALS} The pattern `{t}` can match them. Name each file, do not use a pattern.") } else { CREDENTIALS.into() }
+}
+
 /// The end of the refusal of a recursive read whose directory holds a
 /// credential: that member searches, so it names a smaller directory
 pub(super) const HOLDS_CREDENTIALS: &str = "a directory that holds collab's credentials. Only the person can read them. Name a directory below it.";
