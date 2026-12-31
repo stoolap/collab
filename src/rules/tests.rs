@@ -2047,6 +2047,96 @@ fn an_expansion_this_cannot_tell_reaches_credentials_as_a_glob_does() {
 }
 
 #[test]
+fn a_recursive_search_with_no_path_reads_the_directory_it_runs_in() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path();
+    let cwd = data.join("worktrees/bob");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let check = |cmd: &str| refusal(data, Some("bob"), "Bash", &json!({"command": cmd}), &cwd, false, false);
+    for (search, with_path) in [("rg key", "rg key ."), ("grep -r key", "grep -r key .")] {
+        let why = check(&format!("cd ../.. && {search}"));
+        assert!(why.as_ref().is_some_and(|why| why.contains("holds collab's credentials")), "{search}: {why:?}");
+        assert_eq!(why, check(&format!("cd ../.. && {with_path}")), "{search}");
+    }
+    for cmd in [
+        "rg -n -A 3 -g '*.rs' key",
+        "rg -nA3 --glob '*.rs' key 2>/dev/null",
+        "rg -e key",
+        "rg -ekey -e other",
+        "rg --regexp=key",
+        "rg -- -key",
+        "rg $(cat pattern)",
+        "rg `cat pattern`",
+        "rg key < /dev/null",
+        "rg --files",
+        "ag key",
+        "timeout 5 rg key",
+        "(rg key)",
+        "bash -c 'rg key'",
+        "echo \"$(rg key)\"",
+        "if test -d main; then rg key; fi",
+        "for f in a b; do rg $f; done",
+        "grep -rn --include '*.rs' key",
+        "grep -rn --incl '*.rs' key",
+        "grep -re key",
+        "grep -d recurse key",
+        "grep -d recurse key .",
+        "grep --rec key",
+        "egrep -R 'a|b'",
+        // grep -r reads the directory with input too, and so does rg when
+        // it lists names or its patterns are the input
+        "cat a | grep -r key",
+        "grep -r key < a",
+        "cat a | rg -f -",
+        "cat a | rg --files",
+        "cat a | xargs -I{} rg {}",
+        "true; rg key",
+        "cat a || rg key",
+        "cat a & rg key",
+    ] {
+        let why = check(&format!("cd ../..; {cmd}"));
+        assert!(why.as_ref().is_some_and(|why| why.contains("holds collab's credentials")), "{cmd}: {why:?}");
+    }
+    let why = check("cd ../../env && rg key");
+    assert!(why.is_some_and(|why| why.ends_with(CREDENTIALS)));
+    // where nothing is held
+    for cmd in ["rg key", "grep -r key", "cd ../../main && rg key", "cd ../../main && grep -r key", "cd src; rg -e key", "cd \"$UNKNOWN_D\"; rg key"] {
+        assert_eq!(check(cmd), None, "{cmd}");
+    }
+    // input, a smaller path, or no search
+    for cmd in [
+        "cat a | rg key",
+        "cat a | grep key",
+        "cat a |& rg key",
+        "cat a |\nrg key",
+        "cat a | timeout 5 rg key",
+        "for f in a b; do cat $f | rg key; done",
+        "rg key < a",
+        "rg key <<< text",
+        "rg key <(cat a)",
+        "rg key main/src",
+        "rg key main/src | rg other",
+        "rg -e key main/src",
+        "rg -g '*.rs' key main/src",
+        "rg \"$(cat pattern)\" main/src",
+        "rg `cat pattern` main/src",
+        "rg -- key main/src",
+        "rg --files main/src",
+        "rg --version",
+        "rg --type-list",
+        "grep -r key main/src",
+        "grep -re key main/src",
+        "grep -r --include '*.rs' key main/src",
+        "grep key a.txt",
+        "cat a | grep -eerror",
+        "cat a | xargs rg key",
+        "ls main/src | xargs grep -r key",
+    ] {
+        assert_eq!(check(&format!("cd ../..; {cmd}")), None, "{cmd}");
+    }
+}
+
+#[test]
 fn the_trust_record_is_refused_through_a_variable_a_brace_or_a_glob() {
     let temp = tempfile::tempdir().unwrap();
     let data = temp.path();

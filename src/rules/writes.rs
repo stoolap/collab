@@ -24,7 +24,7 @@ use super::paths::{
     self, ANY, ASK_HINT, CREDENTIAL_NAMES, HOLDS_CREDENTIALS, PrivateSettings, collab_name, credential, credential_glob, credentials, credentials_refusal,
     in_tree, lexical, own_tree, person_file, private_settings, shut, trust_glob, under,
 };
-use super::reads::{awk_code, awk_program, compound_read, names_only, paths, pipes_to_xargs_read, read_option, read_override, reads, recursive};
+use super::reads::{awk_code, awk_program, compound_read, names_only, paths, pipes_to_xargs_read, read_option, read_override, reads, recursive, searches_here};
 use super::refusals;
 use super::runs::{edited, in_place_refusal};
 use super::sed::{sed_in_place, sed_written};
@@ -350,6 +350,23 @@ fn writes(
     let dollars = std::cell::LazyCell::new(|| dollars(command));
     // the index in `words` of the word that `t` is a part of
     let word_of = |t: &str| words.iter().position(|w| matches!(w, Word::Text(w, _) if w.as_bytes().as_ptr_range().contains(&t.as_ptr())));
+    // whether search `name`, the word `first` past `prefix`, reads the
+    // directory it runs in. xargs gives its command no input, and the
+    // paths it reads, but for -I: that puts them where the command says
+    let here_searched = |name: &str, first: &str, prefix: &[&str]| {
+        if !matches!(name, "rg" | "grep" | "egrep" | "fgrep" | "ag" | "ack") {
+            return false;
+        }
+        let Some(at) = word_of(first) else { return false };
+        let xargs = prefix.iter().any(|w| program(w) == "xargs");
+        if xargs && !prefix.iter().any(|w| ["-I", "-i", "--replace"].iter().any(|option| w.starts_with(option))) {
+            return false;
+        }
+        let before = words[..at].iter().rposition(|w| matches!(w, Word::Op(op) if starts(op))).map_or(&[][..], |op| &words[..=op]);
+        // `|&` is two operators, and a line can end at a `|`
+        let from = before.iter().rev().find(|w| !matches!(w, Word::Op(op) if op == "&" || op == "\n"));
+        searches_here(name, &words[at + 1..], !xargs && matches!(from, Some(Word::Op(op)) if op == "|"))
+    };
     // `t`, a part of word `at`, with what the shell expands put in, and
     // whether a brace in it is a choice of `PutIn`
     let whole_text = |here: &Option<PathBuf>, at: Option<usize>, t: &str, vars: &[(String, Option<String>)]| {
@@ -526,8 +543,9 @@ fn writes(
                 {
                     return false;
                 }
-                let deep = recursive(name, rest);
-                let safe_path = |arg: &str| {
+                let search = here_searched(name, name, &[]);
+                let deep = search || recursive(name, rest);
+                let mut safe_path = |arg: &str| {
                     let (spot, known) = (if loose.is_some() { &loose } else { &here }, exported.as_ref().map_or(&vars, |e| &e.vars));
                     if (!names_only(name) || deep) && (deep || named(inside, arg)) && reaches(spot, arg, known, deep) {
                         denied = Some(if deep && !reaches(spot, arg, known, false) {
@@ -539,7 +557,7 @@ fn writes(
                     }
                     at(&here, arg, &vars).is_none_or(|path| private_settings(data, &path).is_none())
                 };
-                compound_read(args, var, safe_path)
+                (!search || safe_path(".")) && compound_read(args, var, safe_path)
             });
             if let Some(why) = denied {
                 return Some((why, None));
@@ -700,16 +718,18 @@ fn writes(
         }
         // a credential read, or a directory that holds one read whole; a
         // name printed or listed reads none
-        let deep = recursive(name, rest) || name == "find" && pipes_to_xargs_read(after);
-        let implicit_find_root =
-            (name == "find" && deep && rest.iter().find(|&&arg| !matches!(arg, "-H" | "-L" | "-P")).is_none_or(|arg| arg.starts_with('-') || *arg == "!"))
-                .then_some(".");
+        let search = here_searched(name, first, prefix);
+        let deep = search || recursive(name, rest) || name == "find" && pipes_to_xargs_read(after);
+        // the directory it runs in, when it names no other
+        let implicit_root = (search
+            || name == "find" && deep && rest.iter().find(|&&arg| !matches!(arg, "-H" | "-L" | "-P")).is_none_or(|arg| arg.starts_with('-') || *arg == "!"))
+        .then_some(".");
         if (!names_only(name) || deep)
             && let Some(t) = args
                 .iter()
                 .copied()
                 .flat_map(paths)
-                .chain(implicit_find_root)
+                .chain(implicit_root)
                 .filter(|t| !t.starts_with('-') && (deep || named(inside, t)))
                 .find(|t| reaches(spot, t, known, deep) || patch && reaches(&patch_here, t, known, deep))
         {

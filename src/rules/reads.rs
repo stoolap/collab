@@ -145,7 +145,10 @@ pub(super) fn names_only(name: &str) -> bool {
 pub(super) fn recursive(name: &str, rest: &[&str]) -> bool {
     let given = |long: &[&str], short: &[char]| rest.iter().any(|a| long.iter().any(|l| a.starts_with(l)) || short.iter().any(|&c| short_has(a, c)));
     match name {
-        "grep" | "egrep" | "fgrep" | "zgrep" => given(&["--recursive", "--dereference-recursive", "--directories=recurse"], &['r', 'R']),
+        "grep" | "egrep" | "fgrep" | "zgrep" => {
+            given(&["--recursive", "--dereference-recursive", "--directories=recurse"], &['r', 'R'])
+                || rest.windows(2).any(|w| matches!(w, ["-d" | "--directories", "recurse"]))
+        }
         "cp" | "scp" => given(&["--recursive", "--archive"], &['r', 'R', 'a']),
         "find" => rest.iter().any(|a| a.starts_with("-exec") || a.starts_with("-ok")),
         // tar and bsdtar read what they create an archive of (c, r, u)
@@ -156,6 +159,129 @@ pub(super) fn recursive(name: &str, rest: &[&str]) -> bool {
         "rg" | "ag" | "ack" | "zip" | "7z" | "rsync" => true,
         _ => false,
     }
+}
+
+/// The words of a command from `words` on, to its end, and whether a `<`
+/// gives it input: None with no `<`. An unquoted `$(…)` or `` `…` `` and a
+/// `<(…)` are one word each.
+fn whole_words(words: &[Word]) -> (Vec<&str>, Option<bool>) {
+    let (mut out, mut input) = (Vec::new(), None);
+    let mut at = 0;
+    while let Some(word) = words.get(at) {
+        at += 1;
+        match word {
+            Word::Text(t, quoted) => {
+                out.push(t.as_str());
+                if !quoted && t.matches('`').count() % 2 == 1 {
+                    at += words[at..].iter().position(|w| matches!(w, Word::Text(t, _) if t.contains('`'))).map_or(0, |end| end + 1);
+                }
+            }
+            // the `$` of a $(…) is a word already
+            Word::Op(op) if op == "(" => {
+                let mut depth = 1;
+                while depth > 0 && at < words.len() {
+                    depth += match &words[at] {
+                        Word::Op(op) if op == "(" => 1,
+                        Word::Op(op) if op == ")" => -1,
+                        _ => 0,
+                    };
+                    at += 1;
+                }
+            }
+            Word::Op(op) if starts(op) => break,
+            Word::Op(op) => match words.get(at) {
+                Some(Word::Text(to, _)) => {
+                    at += 1;
+                    if op.starts_with('<') {
+                        input = Some(to != "/dev/null");
+                    }
+                }
+                Some(Word::Op(next)) if op == "<" && next == "(" => out.push("<(…)"),
+                _ => {}
+            },
+        }
+    }
+    (out, input)
+}
+
+/// Whether search `name` reads the directory it runs in: it is recursive
+/// and names no path. `words` is what follows it, also past the command's
+/// end. All but grep read `piped` input or a `<` file instead.
+pub(super) fn searches_here(name: &str, words: &[Word], piped: bool) -> bool {
+    // the options whose value can be the next word, short and long
+    let (short, long) = match name {
+        "grep" | "egrep" | "fgrep" => (
+            "efmdDABC",
+            "regexp file directories max-count label binary-files devices include exclude exclude-from exclude-dir before-context after-context context \
+             group-separator",
+        ),
+        "rg" => (
+            "efEmjgdtTABCMr",
+            "regexp file pre pre-glob dfa-size-limit encoding engine max-count regex-size-limit threads glob iglob ignore-file max-depth max-filesize type \
+             type-not type-add type-clear after-context before-context color colors context context-separator field-context-separator field-match-separator \
+             hostname-bin hyperlink-format max-columns path-separator replace sort sortr",
+        ),
+        "ag" | "ack" => ("mABC", ""),
+        _ => return false,
+    };
+    let (rg, grep) = (name == "rg", name.ends_with("grep"));
+    let (words, input) = whole_words(words);
+    let mut input = !grep && input.unwrap_or(piped);
+    let mut recurse = !grep;
+    // whether an option gives the pattern, and how many words are no option
+    let (mut pattern, mut plain) = (false, 0);
+    let mut words = words.into_iter();
+    while let Some(word) = words.next() {
+        if word == "--" {
+            plain += words.by_ref().count();
+            break;
+        }
+        // the option that takes a value, by its short name when it has a
+        // meaning here, and the value when it is in the same word
+        let (option, value) = if let Some(flag) = word.strip_prefix("--") {
+            let (flag, value) = flag.split_once('=').map_or((flag, None), |(flag, value)| (flag, Some(value)));
+            // grep takes the start of a long option too
+            let is = |long: &str| long == flag || grep && flag != "binary" && long.starts_with(flag);
+            match flag {
+                "help" | "version" | "type-list" | "pcre2-version" | "generate" => return false,
+                // names each file of the directory, with input too
+                "files" if rg => (pattern, input) = (true, false),
+                _ => {}
+            }
+            recurse |= is("recursive") || is("dereference-recursive");
+            match long.split(' ').find(|long| is(long)) {
+                Some("regexp") => ('e', value),
+                Some("file") => ('f', value),
+                Some("directories") => ('d', value),
+                Some(_) => (' ', value),
+                None => continue,
+            }
+        } else if let Some(flags) = word.strip_prefix('-').filter(|flags| !flags.is_empty()) {
+            let (flags, rest) = flags.split_at(flags.find(|c| short.contains(c)).unwrap_or(flags.len()));
+            if flags.contains('V') || rg && flags.contains('h') {
+                return false;
+            }
+            recurse |= flags.contains(['r', 'R']);
+            let mut rest = rest.chars();
+            let Some(option) = rest.next() else { continue };
+            (option, Some(rest.as_str()).filter(|value| !value.is_empty()))
+        } else {
+            plain += 1;
+            continue;
+        };
+        let value = value.or_else(|| words.next());
+        match option {
+            'e' => pattern = true,
+            'f' => {
+                pattern = true;
+                // the patterns take the input, so the directory is searched
+                input &= value != Some("-");
+            }
+            'd' if grep => recurse = value == Some("recurse"),
+            _ => {}
+        }
+    }
+    recurse && !input && plain == usize::from(!pattern)
 }
 
 /// `find` lists names, but xargs can pass them to a program that reads
