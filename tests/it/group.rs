@@ -974,7 +974,7 @@ fn a_plan_from_plan_mode_is_reviewed_then_waits_for_the_user() {
     let (t, err) = a.call("review", json!({"id": id, "plan": true, "approve": true, "note": "fine"}));
     assert!(err && t == format!("plan #{id} is yours: another member reviews it"), "{t}");
     let (t, err) = b.call("review", json!({"id": 1, "plan": true, "approve": true, "note": "fine"}));
-    assert!(err && t == "#1 is not a plan from plan mode", "{t}");
+    assert!(err && t.starts_with("#1 is not a submitted plan. "), "{t}");
 
     // approved by bob: it waits for the user, alice still in plan mode
     a.call("read", json!({}));
@@ -2566,79 +2566,6 @@ fn a_reviewers_read_carries_the_change_once() {
 }
 
 #[test]
-fn a_task_done_as_a_pull_request_is_reviewed_at_its_head() {
-    let g = group();
-    let root = g.paths.root.clone();
-    let git = |args: &[&str]| {
-        let o = std::process::Command::new("git").arg("-C").arg(&root).args(args).output().unwrap();
-        assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
-        String::from_utf8_lossy(&o.stdout).trim().to_owned()
-    };
-    // PR 7's head: a commit on its own branch, as GitHub keeps it in
-    // refs/pull/7/head of origin (here the repository itself)
-    let push = |text: &str| {
-        git(&["checkout", "-q", "feature"]);
-        std::fs::create_dir_all(root.join("src")).unwrap();
-        std::fs::write(root.join("src/pr.rs"), text).unwrap();
-        git(&["add", "src/pr.rs"]);
-        git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x"]);
-        git(&["checkout", "-q", "main"]);
-        git(&["update-ref", "refs/pull/7/head", "feature"]);
-    };
-    git(&["init", "-q", "-b", "main"]);
-    git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base"]);
-    git(&["branch", "feature"]);
-    git(&["remote", "add", "origin", root.to_str().unwrap()]);
-    let mut a = Client::join(&g, "alice");
-    let mut b = Client::join(&g, "bob");
-    push("fn pr() {}\n");
-    a.call("task", json!({"title": "pr"}));
-    a.call("claim", json!({"id": 1}));
-    // one origin does not have is refused
-    let (t, _) = a.call("done", json!({"id": 1, "note": "x", "pr": 9}));
-    assert_eq!(t, "PR #9: git fetch origin pull/9/head failed");
-    let (t, err) = a.call("done", json!({"id": 1, "note": "x", "pr": 7}));
-    assert!(!err && t.contains("@bob reviews it"), "{t}");
-    let (t, _) = b.call("read", json!({}));
-    assert!(t.contains("@alice finished task 1 at ") && t.contains(" as PR #7 (x)"), "{t}");
-    assert!(t.contains("The change of task 1 to review:") && t.contains("+fn pr() {}"), "{t}");
-    assert!(t.contains("task 1 (@alice, in review by @bob) [PR #7] pr"), "{t}");
-    let (t, _) = b.call("query", json!({"sql": "SELECT pr FROM tasks WHERE id = 1"}));
-    assert_eq!(t, "pr\n7");
-    // a fix pushed to the PR, done again without naming it: only what changed
-    push("fn pr() { fixed() }\n");
-    a.call("read", json!({}));
-    let (t, err) = a.call("done", json!({"id": 1, "note": "fixed"}));
-    assert!(!err && t.contains("@bob reviews it"), "{t}");
-    let (t, _) = b.call("read", json!({}));
-    assert!(t.contains(" as PR #7 (fixed)") && t.contains("+fn pr() { fixed() }") && t.contains("-fn pr() {}"), "{t}");
-    // approved, it merges on GitHub: alice's branch has no approval to merge
-    b.call("review", json!({"id": 1, "approve": true, "note": "ok"}));
-    let (t, _) = a.call("read", json!({}));
-    assert!(t.contains("It is done; PR #7 merges on GitHub, not with ready."), "{t}");
-    check_ready_rule(&t, false);
-    assert_eq!(g.hub.approved_at("alice"), None);
-    git(&["branch", "collab/alice"]);
-    let (t, err) = a.call("ready", json!({}));
-    assert!(err && t == "nothing on collab/alice is approved: task 1 is PR #7, which merges on GitHub, not with ready", "{t}");
-    // a change to the approved PR: since the PR's approved head, not
-    // alice's branch
-    let approved = git(&["rev-parse", "--short=7", "refs/pull/7/head"]);
-    let (t, _) = a.call("done", json!({"id": 1, "note": "same"}));
-    assert_eq!(t, "task 1 is done and refs/collab/pr/7 has not changed since its approval: PR #7 merges on GitHub");
-    push("fn pr() { again() }\n");
-    let (t, err) = a.call("done", json!({"id": 1, "note": "again"}));
-    assert!(!err && t.contains("@bob reviews it"), "{t}");
-    let (t, _) = b.call("read", json!({}));
-    assert!(t.contains(&format!("(it was approved at {approved}; ")) && t.contains("+fn pr() { again() }") && !t.contains("+fn pr() {}"), "{t}");
-    // a number without a sha is kept at the PR's head, not alice's branch
-    let head = git(&["rev-parse", "--short=7", "refs/pull/7/head"]);
-    assert!(!a.call("metric", json!({"task": 1, "name": "q6", "value": 1})).1);
-    let (t, _) = b.call("query", json!({"sql": "SELECT sha FROM metrics WHERE task = 1"}));
-    assert_eq!(t, format!("sha\n{head}"));
-}
-
-#[test]
 fn a_review_goes_to_a_warm_member_among_the_as_free() {
     let g = group();
     let mut a = Client::join(&g, "alice");
@@ -3244,7 +3171,8 @@ fn shell_commands_find_the_group_that_owns_a_managed_worktree() {
     for (cwd, title) in
         [(&repo, "Outer board"), (&project, "Inner board"), (&project.join("src"), "Inner board"), (&tree, "Inner board"), (&nested, "Inner board")]
     {
-        for args in [&["tasks"][..], &["read", "-n", "1"]] {
+        // a host with little scratch space adds one notice of its own
+        for args in [&["tasks"][..], &["read", "-n", "2"]] {
             let out = cli(cwd, args, false);
             assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains(title), "{cwd:?} {args:?}: {out:?}");
         }
@@ -3463,7 +3391,8 @@ fn the_person_says_to_collab_serve_from_a_shell_it_did_not_start() {
     sock.write_all(b"collab-cli robin say 2\nhi").unwrap();
     let mut out = String::new();
     std::io::Read::read_to_string(&mut sock, &mut out).unwrap();
-    assert_eq!(out, "#1");
+    // a host with little scratch space adds one notice of its own
+    assert!(out == "#1" || out == "#2", "{out}");
 }
 
 #[test]

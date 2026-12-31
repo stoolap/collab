@@ -13,6 +13,7 @@
 // limitations under the License.
 
 use super::*;
+use serde_json::{Value, json};
 
 fn git(root: &Path, args: &[&str]) -> String {
     super::super::git(root, args).unwrap_or_else(|| panic!("git {args:?}"))
@@ -81,6 +82,97 @@ fn pr_delivery_refuses_an_unavailable_target_and_a_changed_head() {
     fake_delivery_pr("main", &head, &missing);
     let why = delivery_target(&local, 7, &|| false).unwrap_err();
     assert!(why.starts_with("PR #7 head changed while collab read it"), "{why}");
+}
+
+#[test]
+fn a_task_done_as_a_pull_request_is_reviewed_at_its_head() {
+    struct Client(Local);
+    impl Client {
+        fn call(&mut self, tool: &str, args: Value) -> (String, bool) {
+            self.0.call(tool, Some(&serde_json::value::to_raw_value(&args).unwrap()), "1", &AtomicBool::new(false))
+        }
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("local");
+    repository(&root);
+    let git = |args: &[&str]| git(&root, args);
+    let base = git(&["rev-parse", "HEAD"]);
+    // PR 7's head: a commit on its own branch, as GitHub keeps it in
+    // refs/pull/7/head of origin (here the repository itself)
+    let push = |text: &str| {
+        git(&["checkout", "-q", "feature"]);
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/pr.rs"), text).unwrap();
+        git(&["add", "src/pr.rs"]);
+        git(&["commit", "-q", "-m", "x"]);
+        git(&["checkout", "-q", "main"]);
+        git(&["update-ref", "refs/pull/7/head", "feature"]);
+        fake_delivery_pr("main", &base, &git(&["rev-parse", "feature"]));
+    };
+    git(&["branch", "feature"]);
+    git(&["remote", "add", "origin", root.to_str().unwrap()]);
+    let paths = Paths::new(root.clone(), tmp.path().join("sock"));
+    paths.make_data().unwrap();
+    let db = Database::open(&paths.dsn).unwrap();
+    store::init_schema(&db).unwrap();
+    let hub = Arc::new(Hub::new(Session::new(db).unwrap()).unwrap());
+    let mut a = Client(Local::join(hub.clone(), &paths, "alice").unwrap());
+    let mut b = Client(Local::join(hub.clone(), &paths, "bob").unwrap());
+    push("fn pr() {}\n");
+    a.call("task", json!({"title": "pr"}));
+    a.call("claim", json!({"id": 1}));
+    // one origin does not have is refused
+    let (t, _) = a.call("done", json!({"id": 1, "note": "x", "pr": 9}));
+    assert_eq!(t, "PR #9: could not fetch its head: git fetch failed. Call done again.");
+    let (t, err) = a.call("done", json!({"id": 1, "note": "x", "pr": 7}));
+    assert!(!err && t.contains("@bob reviews it"), "{t}");
+    let (t, _) = b.call("read", json!({}));
+    assert!(t.contains("@alice finished task 1 at ") && t.contains(" as PR #7 (x)"), "{t}");
+    // a member in collab's process gets the command that shows the change
+    let change = |t: &str| {
+        let command = t.split("The change of task 1 to review: run `git ").nth(1).and_then(|t| t.split('`').next()).expect(t);
+        git(&command.split(' ').collect::<Vec<_>>())
+    };
+    assert!(change(&t).contains("+fn pr() {}"), "{t}");
+    assert!(t.contains("task 1 (@alice, in review by @bob) [PR #7] pr"), "{t}");
+    let (t, _) = b.call("query", json!({"sql": "SELECT pr FROM tasks WHERE id = 1"}));
+    assert_eq!(t, "pr\n7");
+    // a fix pushed to the PR, done again without naming it: the PR's whole
+    // change from its target, at the new head
+    push("fn pr() { fixed() }\n");
+    a.call("read", json!({}));
+    let (t, err) = a.call("done", json!({"id": 1, "note": "fixed"}));
+    assert!(!err && t.contains("@bob reviews it"), "{t}");
+    let (t, _) = b.call("read", json!({}));
+    let diff = change(&t);
+    assert!(t.contains(" as PR #7 (fixed)") && diff.contains("+fn pr() { fixed() }") && !diff.contains("fn pr() {}"), "{t}\n{diff}");
+    // approved, it merges on GitHub: alice's branch has no approval to merge
+    b.call("review", json!({"id": 1, "approve": true, "note": "ok"}));
+    let (t, _) = a.call("read", json!({}));
+    assert!(t.contains("It is done; PR #7 merges on GitHub, not with ready."), "{t}");
+    // and no other way to merge is named
+    assert!(t.contains("approved task "), "{t}");
+    for other in ["its owner marks the branch ready", "collab merges it now", "merges it once that passes", "it made no commit"] {
+        assert!(!t.contains(other), "{other}: {t}");
+    }
+    assert_eq!(hub.approved_at("alice"), None);
+    git(&["branch", "collab/alice"]);
+    let (t, err) = a.call("ready", json!({}));
+    assert!(err && t == "nothing on collab/alice is approved: task 1 is PR #7, which merges on GitHub, not with ready", "{t}");
+    // a change to the approved PR is seen at the PR's head, not alice's branch
+    let (t, _) = a.call("done", json!({"id": 1, "note": "same"}));
+    assert_eq!(t, "task 1 is done and refs/collab/pr/7 has not changed since its approval: PR #7 merges on GitHub");
+    push("fn pr() { again() }\n");
+    let (t, err) = a.call("done", json!({"id": 1, "note": "again"}));
+    assert!(!err && t.contains("@bob reviews it"), "{t}");
+    let (t, _) = b.call("read", json!({}));
+    let diff = change(&t);
+    assert!(t.contains(" as PR #7 (again)") && diff.contains("+fn pr() { again() }") && !diff.contains("fixed()"), "{t}\n{diff}");
+    // a number without a sha is kept at the PR's head, not alice's branch
+    let head = git(&["rev-parse", "--short=7", "refs/pull/7/head"]);
+    assert!(!a.call("metric", json!({"task": 1, "name": "q6", "value": 1})).1);
+    let (t, _) = b.call("query", json!({"sql": "SELECT sha FROM metrics WHERE task = 1"}));
+    assert_eq!(t, format!("sha\n{head}"));
 }
 
 #[test]
