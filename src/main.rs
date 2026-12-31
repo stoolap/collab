@@ -16,7 +16,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use collab::agents::Options;
-use collab::cli::{locks, mcp_server, shim, verify};
+use collab::cli::{locks, mcp_server, shim, stack, verify};
 use collab::platform::paths::{MainFlow, Paths, person};
 use collab::runtime::hub::valid_name;
 use collab::runtime::mcp::Query;
@@ -226,10 +226,24 @@ nearest one above it: the open and claimed tasks, and the open polls.",
         "print the commits on main that origin/main does not have, by task",
         "\
 usage: collab stack
+       collab stack pr BRANCH TASK|SHA|SHA..SHA ...
+       collab stack pr --continue|--abort BRANCH
+       collab stack adopt BRANCH [TASK|SHA|SHA..SHA ...]
 
 For a project in the stack flow (collab main-flow stack). Prints each task
 with commits on the local main that origin/main does not have, and each
-such commit that belongs to no task. It fetches nothing.",
+such commit that belongs to no task, with the pull request branches that
+carry them. It fetches and pushes nothing.
+
+pr makes BRANCH from origin/main, or extends it, with the named commits in
+the stack's order. A..B names the commits after A, up to B. It leaves out those that BRANCH carries. After a fix
+merged, name the same task again. When a commit conflicts, resolve it in the
+worktree that the reply names, run `git add` there, then use --continue.
+--abort removes a build that did not end.
+
+adopt records the stack commits that a branch made in another way carries,
+and its head now. Without names it keeps the known commits: use it after
+another program moved BRANCH.",
     ),
     (
         "Tools",
@@ -550,6 +564,7 @@ fn main() -> ExitCode {
             println!("{}", serde_json::json!({ "error": "listen", "text": "Collab Desktop cannot connect over SSH to a group on Windows." }));
             Ok(())
         }
+        Some("stack") if args.len() > 1 => stack::run(&args[1..], person()).unwrap_or_else(|| Err(usage("stack"))),
         Some(c @ ("say" | "read" | "tasks" | "stack")) =>group(c, &args[1..]),
         Some("status") if args.len() <= 2 => status(&args[1..]),
         Some("mcp") => mcp(&args[1..]),

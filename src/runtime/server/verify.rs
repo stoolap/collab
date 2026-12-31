@@ -90,7 +90,8 @@ pub(crate) fn write_line(to: &mut impl Write, value: &impl Serialize) -> io::Res
     to.flush()
 }
 
-/// The runs that go on now, for `/stop`.
+/// The runs that go on now, for `/stop`: those here, and the builds of
+/// `collab stack` (`super::stack::build`), which run no command of a member.
 #[derive(Default)]
 pub(crate) struct Runs(Mutex<Vec<Arc<Live>>>);
 
@@ -108,6 +109,13 @@ struct To {
 impl Runs {
     fn live(&self) -> MutexGuard<'_, Vec<Arc<Live>>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A place for the call that `member` made on `stream`.
+    pub(super) fn open(&self, member: &str, stream: &Stream) -> io::Result<Open<'_>> {
+        let live = Arc::new(Live { member: member.to_owned(), to: Mutex::new(To { stream: ipc::clone(stream)?, running: false, stopped: false }) });
+        self.live().push(live.clone());
+        Ok(Open(self, live))
     }
 
     /// The person's /stop of the members `names`, or of all.
@@ -149,7 +157,14 @@ impl Live {
 }
 
 /// A place in `Runs` while its connection is served.
-struct Open<'a>(&'a Runs, Arc<Live>);
+pub(super) struct Open<'a>(&'a Runs, Arc<Live>);
+
+impl Open<'_> {
+    /// Whether a /stop of its member came.
+    pub(super) fn stopped(&self) -> bool {
+        self.1.stopped()
+    }
+}
 
 impl Drop for Open<'_> {
     fn drop(&mut self) {
@@ -161,9 +176,7 @@ impl Drop for Open<'_> {
 pub(super) fn serve(group: &door::Group, request: &[u8], mut reader: impl BufRead, stream: &Stream) -> io::Result<()> {
     let hub = &*group.hub;
     let Ok(request) = serde_json::from_slice::<Request>(request) else { return Err(io::Error::other("refused an invalid collab verify")) };
-    let live = Arc::new(Live { member: request.member.clone(), to: Mutex::new(To { stream: ipc::clone(stream)?, running: false, stopped: false }) });
-    hub.verifies.live().push(live.clone());
-    let open = Open(&hub.verifies, live);
+    let open = hub.verifies.open(&request.member, stream)?;
     let live = &open.1;
     let run = match Run::open(group, live, &request) {
         Ok(run) => run,
@@ -338,7 +351,7 @@ pub(super) fn left_out(s: &Session, task: i64, sha: &str, accept: &str) -> stool
 }
 
 /// The task that `member`'s run is for: `asked`, or the one it works on.
-fn task_of(s: &Session, member: &str, asked: Option<i64>) -> Result<i64, String> {
+pub(super) fn task_of(s: &Session, member: &str, asked: Option<i64>) -> Result<i64, String> {
     let error = |e: stoolap::Error| e.to_string();
     if let Some(id) = asked {
         let mine = s.task(id).map_err(error)?.is_some_and(|(status, owner, ..)| owner.as_deref() == Some(member) && status != "open" && status != "dropped");

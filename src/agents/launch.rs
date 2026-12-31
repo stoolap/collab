@@ -286,7 +286,8 @@ impl Agent {
                 let stack = if flow == MainFlow::Stack {
                     format!(
                         " This project uses the stack flow: approved work collects on local {b}. `collab stack` lists the commits \
-                         that origin/main does not have. Do not push {b}: the work goes to GitHub in pull request branches."
+                         that origin/main does not have. Do not push {b}: the work goes to GitHub in pull request branches. \
+                         Build one with `collab stack pr`: `collab help stack` shows how."
                     )
                 } else {
                     String::new()

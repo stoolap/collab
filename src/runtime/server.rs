@@ -48,7 +48,7 @@ mod outside;
 pub(crate) mod pr_flow;
 pub(crate) mod project_check;
 pub(crate) mod review;
-mod stack;
+pub(crate) mod stack;
 mod task_waits;
 mod tools;
 pub(crate) mod verify;
@@ -516,6 +516,9 @@ fn serve(shared: &door::Shared, mut stream: Stream) -> io::Result<()> {
     };
     if let Some(request) = line.strip_prefix(verify::HELLO.as_bytes()) {
         return verify::serve(&group, request, reader, &stream);
+    }
+    if let Some(request) = line.strip_prefix(stack::build::HELLO.as_bytes()) {
+        return stack::build::serve(&group, request, stream);
     }
     let door::Group { hub, db, root, data } = group;
     if let Some(request) = line.strip_prefix(super::askpass::HELLO) {

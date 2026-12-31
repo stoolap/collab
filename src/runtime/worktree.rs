@@ -72,6 +72,17 @@ pub(crate) fn remove() -> &'static [&'static str] {
     if container() { &["worktree", "remove", "--force", "--force"] } else { &["worktree", "remove", "--force"] }
 }
 
+/// Removes collab's own worktree at `dir`, its files and its record.
+pub(crate) fn discard(root: &Path, dir: &Path) {
+    let d = dir.to_string_lossy();
+    let record = || server::git(root, &[remove(), &[&d]].concat());
+    // git leaves a folder it cannot read as a worktree: without the folder
+    // it removes the record
+    if record().is_none() && std::fs::remove_dir_all(dir).is_ok() {
+        let _ = record();
+    }
+}
+
 /// `git worktree move`: a locked one stays locked.
 fn relocate() -> &'static [&'static str] {
     if container() { &["worktree", "move", "--force", "--force"] } else { &["worktree", "move"] }

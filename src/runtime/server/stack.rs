@@ -13,10 +13,13 @@
 // limitations under the License.
 
 //! The stack flow: approved work collects on the local main, and the stack
-//! is the commits there that origin/main does not have. Nothing here
-//! fetches, pushes or changes a branch.
+//! is the commits there that origin/main does not have. `build` makes pull
+//! request branches of them. Nothing here fetches, pushes or changes main.
 
 use super::*;
+use crate::store::Carried;
+
+pub(crate) mod build;
 
 const MAIN: &str = "refs/heads/main";
 const ORIGIN: &str = "refs/remotes/origin/main";
@@ -30,7 +33,7 @@ struct Stack {
     /// The commit of origin/main it is compared with, short.
     origin: String,
     /// How many commits of origin/main the local main does not have.
-    behind: u64,
+    behind: usize,
     /// Oldest first: the full id and the title.
     commits: Vec<(String, String)>,
 }
@@ -92,39 +95,72 @@ pub(super) fn record(hub: &Hub, root: &Path, stop: &dyn Fn() -> bool) -> stoolap
     Ok(())
 }
 
-/// `collab stack`: the stack by task, each at its first commit's place, and
-/// the commits that no merge of a task brought.
-pub(super) fn list(hub: &Hub, root: &Path, out: &mut String) -> Result<(), String> {
-    if hub.main_flow != MainFlow::Stack {
-        return Err("This project does not use the stack flow. The user can set it with `collab main-flow stack`.".into());
+/// Refuses in a project that does not use the stack flow.
+fn in_use(hub: &Hub) -> Result<(), String> {
+    match hub.main_flow {
+        MainFlow::Stack => Ok(()),
+        _ => Err("This project does not use the stack flow. The user can set it with `collab main-flow stack`.".into()),
     }
+}
+
+fn counted(commits: usize) -> String {
+    format!("{commits} commit{}", if commits == 1 { "" } else { "s" })
+}
+
+/// The branches in `sets` that carry one of `shas`: "in A, 2 in B", with a
+/// number where a branch does not carry them all. Empty for none.
+fn carriers(shas: &[&str], sets: &[Carried]) -> String {
+    let mut on: Vec<(&str, usize)> = Vec::new();
+    for carried in sets.iter().filter(|c| shas.contains(&c.sha.as_str())) {
+        match on.iter_mut().find(|(branch, _)| *branch == carried.branch) {
+            Some((_, n)) => *n += 1,
+            None => on.push((&carried.branch, 1)),
+        }
+    }
+    let on: Vec<String> = on.into_iter().map(|(branch, n)| if n == shas.len() { format!("in {branch}") } else { format!("{n} in {branch}") }).collect();
+    on.join(", ")
+}
+
+/// `collab stack`: the stack by task, each at its first commit's place, and
+/// the commits that no merge of a task brought, with the pull request
+/// branches that carry them; then the builds that have not ended.
+pub(super) fn list(hub: &Hub, root: &Path, out: &mut String) -> Result<(), String> {
+    in_use(hub)?;
     let end = Instant::now() + STACK_TIME;
     let stop = || hub.is_stopping();
     let git = |args: &[&str]| hub::git_text_within(root, args, STACK_BYTES, end.saturating_duration_since(Instant::now()), &stop);
     let stack =
         Stack::read(&git).map_err(|why| if Instant::now() >= end { format!("Git did not end in {} s.", STACK_TIME.as_secs()) } else { why.to_owned() })?;
-    let mut tasks = hub.read(|s| s.stack_tasks(&stack.shas())).map_err(|e| e.to_string())?;
-    let commits = |n: u64| format!("{n} commit{}", if n == 1 { "" } else { "s" });
-    let _ = match stack.commits.len() as u64 {
+    let read = |s: &Session| Ok((s.stack_tasks(&stack.shas())?, s.stack_sets()?, s.stack_builds()?));
+    let (tasks, sets, builds) = hub.read(read).map_err(|e: stoolap::Error| e.to_string())?;
+    let _ = match stack.commits.len() {
         0 => writeln!(out, "Stack: empty. origin/main ({}) has every commit on main.", stack.origin),
-        n => writeln!(out, "Stack: {} on main that origin/main ({}) does not have", commits(n), stack.origin),
+        n => writeln!(out, "Stack: {} on main that origin/main ({}) does not have", counted(n), stack.origin),
     };
     if stack.behind > 0 {
-        let _ = writeln!(out, "origin/main has {} that main does not have", commits(stack.behind));
+        let _ = writeln!(out, "origin/main has {} that main does not have", counted(stack.behind));
     }
     // a line for each task and for each commit of none, in the stack's order
-    let mut counts: std::collections::HashMap<i64, u64> = Default::default();
-    for (id, _) in tasks.values() {
-        *counts.entry(*id).or_default() += 1;
+    let mut commits: std::collections::HashMap<i64, Vec<&str>> = Default::default();
+    for (sha, _) in &stack.commits {
+        if let Some((id, _)) = tasks.get(sha) {
+            commits.entry(*id).or_default().push(sha);
+        }
     }
     for (sha, title) in &stack.commits {
-        let _ = match tasks.remove(sha) {
-            Some((id, title)) => match counts.remove(&id) {
-                Some(n) => writeln!(out, "task {id}: {}, no PR branch · {title}", commits(n)),
-                None => Ok(()),
-            },
-            None => writeln!(out, "no task: {} {title}", &sha[..7]),
-        };
+        if let Some((id, title)) = tasks.get(sha) {
+            if let Some(shas) = commits.remove(id) {
+                let on = Some(carriers(&shas, &sets)).filter(|on| !on.is_empty());
+                let _ = writeln!(out, "task {id}: {}, {} · {title}", counted(shas.len()), on.as_deref().unwrap_or("no PR branch"));
+            }
+        } else {
+            let on = Some(carriers(&[sha], &sets)).filter(|on| !on.is_empty()).map_or_else(String::new, |on| format!(" · {on}"));
+            let _ = writeln!(out, "no task: {} {title}{on}", &sha[..7]);
+        }
+    }
+    for build in builds {
+        let state = if build.conflict { format!("has a conflict to resolve in {}", build.dir) } else { "did not end".to_owned() };
+        let _ = writeln!(out, "PR branch {}: the build of @{} {state}", build.branch, build.member);
     }
     Ok(())
 }

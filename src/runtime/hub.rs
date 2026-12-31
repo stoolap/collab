@@ -81,7 +81,7 @@ pub(crate) use questions::Ask;
 #[cfg(all(test, unix))]
 pub(crate) use report::INSTRUCTION as REPORT_INSTRUCTION;
 pub(crate) use report::git_blob_within;
-pub(crate) use report::{ReportWake, busy, git_out_within, git_text_within, in_head, report_notice};
+pub(crate) use report::{ReportWake, busy, git_out_within, git_piped, git_text_within, in_head, report_notice};
 pub(crate) use review::Check;
 
 /// A member's state at a report or idle-task scheduling check.
@@ -153,6 +153,8 @@ pub struct Hub {
     pub runs: Arc<super::runs::Runs>,
     /// The members' `collab verify` runs.
     pub(crate) verifies: super::server::verify::Runs,
+    /// Held by the `collab stack` call that changes a pull request branch.
+    pub(crate) stack_build: Mutex<()>,
     auto_effort: auto_effort::State,
 }
 
@@ -395,6 +397,7 @@ impl Hub {
             askpass: Arc::default(),
             runs: Arc::default(),
             verifies: Default::default(),
+            stack_build: Mutex::new(()),
             auto_effort: Default::default(),
         })
     }

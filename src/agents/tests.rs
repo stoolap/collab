@@ -196,11 +196,12 @@ fn a_joined_member_runs_in_the_root_and_changes_its_worktree_unasked() {
     assert_eq!(add_dir(&Agent::new("bob", tmp.path().to_owned(), None, None)), None);
 
     let set = |flow| crate::runtime::server::main_flow(&paths, Some(flow)).unwrap();
-    // the stack flow: the local text, and three sentences after it
+    // the stack flow: the local text, and four sentences after it
     set(MainFlow::Stack);
     let stack = a.place(&paths, "robin");
     let added = " This project uses the stack flow: approved work collects on local main. `collab stack` lists the commits that origin/main \
-                 does not have. Do not push main: the work goes to GitHub in pull request branches.";
+                 does not have. Do not push main: the work goes to GitHub in pull request branches. Build one with `collab stack pr`: \
+                 `collab help stack` shows how.";
     assert_eq!(stack, place.replace("Otherwise rebase on main and call `ready`.", &format!("Otherwise rebase on main and call `ready`.{added}")));
     set(MainFlow::Pr);
     let pr = a.place(&paths, "robin");

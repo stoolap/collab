@@ -319,7 +319,7 @@ fn one_line(s: &str, limit: usize) -> String {
 /// None once `limit` passes or `stop` says so, its process group ended.
 /// For short output only: one past the pipe's buffer waits until `limit`.
 pub(crate) fn git_out_within(root: &Path, args: &[&str], limit: Duration, stopped: &dyn Fn() -> bool) -> Option<String> {
-    let output = git_within(root, args, Stdio::piped(), limit, stopped)?;
+    let output = git_within(root, args, Stdio::null(), Stdio::piped(), limit, stopped)?;
     Some(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
@@ -334,7 +334,7 @@ pub(crate) fn git_blob_within(root: &Path, oid: &str, size: u64, limit: Duration
 pub(crate) fn git_text_within(root: &Path, args: &[&str], bytes: u64, limit: Duration, stopped: &dyn Fn() -> bool) -> Option<String> {
     use std::io::{Read, Seek, SeekFrom};
     let mut out = tempfile::tempfile().ok()?;
-    git_within(root, args, out.try_clone().ok()?.into(), limit, stopped)?;
+    git_within(root, args, Stdio::null(), out.try_clone().ok()?.into(), limit, stopped)?;
     if out.metadata().ok()?.len() > bytes {
         return None;
     }
@@ -344,7 +344,18 @@ pub(crate) fn git_text_within(root: &Path, args: &[&str], bytes: u64, limit: Dur
     (text.len() as u64 <= bytes && !stopped()).then_some(text)
 }
 
-fn git_within(root: &Path, args: &[&str], stdout: Stdio, limit: Duration, stopped: &dyn Fn() -> bool) -> Option<std::process::Output> {
+/// Runs git on `input`, read from its start. Its output, of any bytes, to
+/// read or to give to the next git.
+pub(crate) fn git_piped(root: &Path, args: &[&str], mut input: std::fs::File, limit: Duration, stopped: &dyn Fn() -> bool) -> Option<std::fs::File> {
+    use std::io::Seek;
+    input.rewind().ok()?;
+    let mut out = tempfile::tempfile().ok()?;
+    git_within(root, args, input.into(), out.try_clone().ok()?.into(), limit, stopped)?;
+    out.rewind().ok()?;
+    Some(out)
+}
+
+fn git_within(root: &Path, args: &[&str], stdin: Stdio, stdout: Stdio, limit: Duration, stopped: &dyn Fn() -> bool) -> Option<std::process::Output> {
     if stopped() || limit.is_zero() {
         return None;
     }
@@ -353,7 +364,7 @@ fn git_within(root: &Path, args: &[&str], stdout: Stdio, limit: Duration, stoppe
         return None;
     }
     let mut cmd = Command::new("git");
-    cmd.arg("-C").arg(root).args(args).env("GIT_TERMINAL_PROMPT", "0").stdin(Stdio::null()).stdout(stdout).stderr(Stdio::null());
+    cmd.arg("-C").arg(root).args(args).env("GIT_TERMINAL_PROMPT", "0").stdin(stdin).stdout(stdout).stderr(Stdio::null());
     let mut child = crate::platform::proc::spawn_tied(&mut cmd).ok()?;
     let pid = child.id();
     loop {

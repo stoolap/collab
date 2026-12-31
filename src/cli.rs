@@ -22,6 +22,7 @@ pub mod mcp_server;
 pub mod remote;
 pub mod scratch;
 pub mod shim;
+pub mod stack;
 pub mod verify;
 #[cfg(unix)]
 pub mod watched;

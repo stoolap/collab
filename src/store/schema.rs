@@ -138,6 +138,20 @@ pub(super) const SCHEMA: &[&str] = &[
     // the stack flow: each commit that a local merge brought, its full id,
     // the merge's task and its notice (messages.id)
     "CREATE TABLE IF NOT EXISTS stack_commits (id INTEGER PRIMARY KEY AUTO_INCREMENT, sha TEXT NOT NULL UNIQUE, task INTEGER, notice INTEGER NOT NULL)",
+    // each pull request branch of the stack, with the head collab gave it or
+    // adopted
+    "CREATE TABLE IF NOT EXISTS stack_branches (id INTEGER PRIMARY KEY AUTO_INCREMENT, branch TEXT NOT NULL UNIQUE, head TEXT NOT NULL)",
+    // each stack commit on such a branch, and the commit there that has its
+    // change (NULL: none is known). state: 'carried', or 'todo' and 'picked'
+    // in a build that has not ended (store/stack.rs reads the set)
+    "CREATE TABLE IF NOT EXISTS stack_carried (id INTEGER PRIMARY KEY AUTO_INCREMENT, branch TEXT NOT NULL, sha TEXT NOT NULL, picked TEXT, \
+     state TEXT NOT NULL)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS stack_carried_key ON stack_carried (branch, sha)",
+    // a build that has not ended: whose it is, its worktree, the branch's
+    // head before it (NULL: there was no branch), the last commit made, and
+    // whether the first 'todo' commit waits there for a member to resolve it
+    "CREATE TABLE IF NOT EXISTS stack_builds (id INTEGER PRIMARY KEY AUTO_INCREMENT, branch TEXT NOT NULL UNIQUE, member TEXT NOT NULL, \
+     dir TEXT NOT NULL, old TEXT, at TEXT NOT NULL, conflict BOOLEAN NOT NULL)",
     // The first task start for an opted-in member. A pending first message
     // keeps its own identities and text until its delivery is settled.
     "CREATE TABLE IF NOT EXISTS task_context_starts (id INTEGER PRIMARY KEY AUTO_INCREMENT, task INTEGER NOT NULL, member TEXT NOT NULL, \

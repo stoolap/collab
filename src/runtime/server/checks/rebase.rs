@@ -51,15 +51,7 @@ pub(in crate::runtime::server) fn rebase_approved(hub: &Hub, root: &Path, data: 
     let dir = data.join("rebase").join(owner);
     let d = dir.to_string_lossy().into_owned();
     // one a restart left in the way
-    let clear = || {
-        let remove = || git(root, &[worktree::remove(), &[&d]].concat());
-        // git leaves a folder it cannot read as a worktree: without the
-        // folder it removes the record
-        if remove().is_none() && std::fs::remove_dir_all(&dir).is_ok() {
-            let _ = remove();
-        }
-    };
-    clear();
+    worktree::discard(root, &dir);
     // the two that run hooks (post-checkout, pre-rebase, post-rewrite) end
     // in REBASE_TIME or on a stop; a rebase cut or failed half way goes
     // with its worktree, so it needs no abort. The other git calls here run
@@ -70,7 +62,7 @@ pub(in crate::runtime::server) fn rebase_approved(hub: &Hub, root: &Path, data: 
     let rebased = timed(root, &[worktree::add(), &["--detach", "--force", &d, &approved]].concat())
         .and_then(|_| timed(&dir, &["rebase", "--quiet", &base]))
         .and_then(|_| git(&dir, &["rev-parse", "HEAD"]));
-    clear();
+    worktree::discard(root, &dir);
     let rebased = rebased.filter(|r| *r != base)?;
     // a line next to its own changed: reviewed again, as a member's rebase is
     let lines = own_lines(root, &approved);
