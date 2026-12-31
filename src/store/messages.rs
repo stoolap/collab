@@ -363,7 +363,7 @@ impl Session {
         rows.error().map_or(Ok(open), Err)
     }
 
-    /// Gives `each` the messages after `since` (id, author, kind, body, idle-task recipient), at
+    /// Gives `each` the messages after `since` (id, author, kind, body, idle-task recipient, replacement plan), at
     /// most `limit`: `wake` names the member whose wake carries them, and a
     /// `SHELL` message for the advisors goes to an `advisor` alone. Returns
     /// the last id read and how many were read.
@@ -373,7 +373,7 @@ impl Session {
         limit: i64,
         wake: Option<&str>,
         advisor: bool,
-        mut each: impl FnMut(i64, &str, &str, &str, Option<&str>),
+        mut each: impl FnMut(i64, &str, &str, &str, Option<&str>, Option<i64>),
     ) -> Result<(i64, i64)> {
         let mut rows = self.news_msgs.query((since, limit))?;
         let (mut last, mut n) = (since, 0);
@@ -391,7 +391,9 @@ impl Session {
                 continue;
             }
             let whom = matches!(step, IDLE_TASK_WAKE | IDLE_TASK_ADVISOR).then(|| text(r, 5)).filter(|name| !name.is_empty());
-            each(last, text(r, 1), text(r, 2), text(r, 3), whom);
+            let kind = text(r, 2);
+            let replacement = if kind == "plan" { step.strip_prefix("plan.replaced:").and_then(|id| id.parse().ok()) } else { None };
+            each(last, text(r, 1), kind, text(r, 3), whom, replacement);
         }
         if let Some(e) = rows.error() {
             return Err(e);

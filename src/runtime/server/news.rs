@@ -55,11 +55,11 @@ fn news_inner(
         }
         is
     };
-    let (mut last, n) = session.news_since(since, READ_LIMIT, wake, advisor, |id, author, kind, body, whom| {
+    let (mut last, n) = session.news_since(since, READ_LIMIT, wake, advisor, |id, author, kind, body, whom, replacement| {
         if auto(author, kind, body) {
             return;
         }
-        if let Some(body) = told(name, author, kind, body, whom) {
+        if let Some(body) = told(name, author, kind, body, whom, replacement) {
             if aside(name, members, author, kind, &body) {
                 aside_line(out, id, author, kind, &body);
             } else {
@@ -70,9 +70,9 @@ fn news_inner(
     if n == READ_LIMIT || out.len() - start > READ_BYTES {
         out.truncate(start);
         let mut msgs = Vec::new();
-        (last, _) = session.news_since(since, i64::MAX, wake, advisor, |id, author, kind, body, whom| {
+        (last, _) = session.news_since(since, i64::MAX, wake, advisor, |id, author, kind, body, whom, replacement| {
             if !auto(author, kind, body)
-                && let Some(body) = told(name, author, kind, body, whom)
+                && let Some(body) = told(name, author, kind, body, whom, replacement)
             {
                 msgs.push(Msg { id, author: author.to_owned(), kind: kind.to_owned(), body: body.into_owned() });
             }
@@ -183,7 +183,7 @@ fn catch_up(session: &Session, name: &str, members: &[String], msgs: &[Msg], out
     let _ = write!(
         out,
         "You missed {} messages, #{} to #{}. Of those, below are only the ones that mention you \
-             and the user's, whole, and plans and decisions, cut to one line; `read` with before=N shows the messages before #N whole.",
+             and the user's, whole, and older plans and decisions, shortened if needed; `read` with before=N shows the messages before #N whole.",
         older.len(),
         first.id,
         last,
@@ -205,6 +205,8 @@ fn catch_up(session: &Session, name: &str, members: &[String], msgs: &[Msg], out
         let mut l = String::new();
         if shell {
             let _ = writeln!(l, "#{} {} [{}] The person ran a command (`read` before={} shows it and its output)", m.id, m.author, m.kind, m.id + 1);
+        } else if m.kind == "plan" && used + m.body.len() + CUT_ROOM + more.len() <= CATCH_UP_BYTES {
+            line(&mut l, m, usize::MAX);
         } else if mine || m.kind == "say" {
             capped(&mut l, m);
         } else if matches!(&*m.kind, "plan" | "decision") {
@@ -289,7 +291,8 @@ fn write_task_results(out: &mut String, tasks: &[String; 2], more: &str, budget:
 /// line and how to read it whole, so one long message keeps the catch-up
 /// in its budget.
 fn capped(out: &mut String, m: &Msg) {
-    if m.body.len() <= CATCH_UP_WHOLE {
+    let max = if m.kind == "plan" { READ_BYTES } else { CATCH_UP_WHOLE };
+    if m.body.len() <= max {
         return line(out, m, usize::MAX);
     }
     line(out, m, CATCH_UP_LINE);
@@ -375,9 +378,12 @@ impl Conn {
 /// own posts, and collab's notices of what it did itself (its task, claim,
 /// done, ready, its own review…). Another's review notice comes without the task's title, which its
 /// task and claim notices gave, and without its last line.
-pub(super) fn told<'a>(reader: &str, author: &str, kind: &str, body: &'a str, idle_recipient: Option<&str>) -> Option<Cow<'a, str>> {
+pub(super) fn told<'a>(reader: &str, author: &str, kind: &str, body: &'a str, idle_recipient: Option<&str>, replacement: Option<i64>) -> Option<Cow<'a, str>> {
     if author == reader || idle_recipient.is_some_and(|whom| whom != reader) {
         return None;
+    }
+    if let Some(id) = replacement {
+        return Some(Cow::Owned(format!("Replaced by plan #{id}.")));
     }
     if author != SYSTEM {
         return Some(Cow::Borrowed(body));
@@ -467,7 +473,7 @@ fn closing(s: &str) -> Option<usize> {
 /// user's, also their commands' output, and collab's, and one that names no
 /// member (an `@derive` is none), come whole.
 fn aside(name: &str, members: &[String], author: &str, kind: &str, body: &str) -> bool {
-    if author == SYSTEM || matches!(kind, "say" | store::SHELL) || body.len() <= ASIDE_BYTES {
+    if author == SYSTEM || matches!(kind, "say" | "plan" | store::SHELL) || body.len() <= ASIDE_BYTES {
         return false;
     }
     let (mut mine, mut others) = (false, false);

@@ -45,6 +45,52 @@ fn catch_up_read_filters_idle_task_notices_by_recipient() {
     check_idle_task_notices(READ_LIMIT);
 }
 
+fn check_replaced_plan_read(fill_count: i64) {
+    let s = session();
+    fill(&s, 1, fill_count);
+    let old = fill_count + 1;
+    let next = old + 1;
+    let about = About::of("author", None, Some("plan.review"));
+    let original = "Original heading\nOriginal plan body";
+    let revised = format!("Revised heading\n{}\nRevised end", "details ".repeat(1500));
+    s.post_plan(old, "author", original, &about).unwrap();
+    s.post_plan(next, "author", &revised, &about).unwrap();
+    s.post_plan(next + 1, "another", "Separate heading\nSeparate details", &about).unwrap();
+    let mut out = String::new();
+    assert_eq!(news(&s, "ann", None, &[], 0, &mut out).unwrap(), next + 1);
+    assert_eq!(out.contains("The latest, from"), fill_count > 0);
+    assert!(out.contains(&format!("#{old} author [plan] Replaced by plan #{next}.\n")) && !out.contains(original), "{out}");
+    assert!(out.contains(&revised) && out.contains("Separate heading\nSeparate details"), "{out}");
+    let mut before = Vec::new();
+    s.messages_before(next, 1, &mut before).unwrap();
+    assert_eq!(before[0].body, original);
+}
+
+#[test]
+fn a_normal_read_gives_a_replaced_plan_as_one_line() {
+    check_replaced_plan_read(0);
+}
+
+#[test]
+fn a_catch_up_read_gives_a_replaced_plan_as_one_line() {
+    check_replaced_plan_read(READ_LIMIT);
+}
+
+#[test]
+fn a_read_can_see_the_replacement_step_before_the_replacement_body() {
+    let s = session();
+    let about = About::of("author", None, Some("plan.review"));
+    s.post_plan(1, "author", "Original body", &about).unwrap();
+    s.set_plan(1, "plan.replaced:2").unwrap();
+    let mut out = String::new();
+    assert_eq!(news(&s, "ann", None, &[], 0, &mut out).unwrap(), 1);
+    assert_eq!(out, "#1 author [plan] Replaced by plan #2.\n");
+    s.post_plan(2, "author", "New heading\nNew body", &about).unwrap();
+    out.clear();
+    assert_eq!(news(&s, "ann", None, &[], 1, &mut out).unwrap(), 2);
+    assert_eq!(out, "#2 author [plan] New heading\nNew body\n");
+}
+
 #[test]
 fn catch_up_keeps_the_latest_result_for_each_older_task() {
     let s = session();
@@ -88,7 +134,7 @@ fn catch_up_without_results_keeps_its_previous_bytes() {
     let mut out = String::new();
     assert_eq!(news(&s, "ann", None, &[], 0, &mut out).unwrap(), 201);
     let mut expected = "You missed 171 messages, #1 to #171. Of those, below are only the ones that mention you \
-        and the user's, whole, and plans and decisions, cut to one line; `read` with before=N shows the messages before #N whole.\n\
+        and the user's, whole, and older plans and decisions, shortened if needed; `read` with before=N shows the messages before #N whole.\n\
         #1 reader [say] Look here.\n\nThe latest, from #172:\n"
         .to_owned();
     for id in 172..=201 {
