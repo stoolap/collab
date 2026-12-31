@@ -30,7 +30,11 @@ fn set_up(root: &Path) {
 }
 
 fn hub_on(db: &Database) -> Arc<Hub> {
-    let hub = Hub::with_main_flow(Session::new(db.clone()).unwrap(), MainFlow::Stack).unwrap();
+    hub_in(db, MainFlow::Stack)
+}
+
+fn hub_in(db: &Database, flow: MainFlow) -> Arc<Hub> {
+    let hub = Hub::with_main_flow(Session::new(db.clone()).unwrap(), flow).unwrap();
     hub.set_roster(vec!["ann".into(), "bob".into()]);
     hub.set_person("sam");
     Arc::new(hub)
@@ -727,7 +731,37 @@ fn a_claim_and_a_done_after_moves_see_only_the_branch_s_own_commits() {
         assert!(said.contains(&format!("collab/bob has 1 commit(s) not merged: {}. Its owner", go(&bobs, &["rev-parse", "--short", "HEAD"]))), "{said}");
         // merging the new main brings no commit of the old stack back
         go(&bobs, &["merge", "-q", "-m", "merge main", "main"]);
-        assert_eq!(own_commits(&f.paths.root, "collab/bob").unwrap().lines().count(), 2);
+        assert_eq!(own_commits(&f.paths.root, "collab/bob", MainFlow::Stack).unwrap().lines().count(), 2);
+    }
+}
+
+#[test]
+fn a_group_that_leaves_the_stack_flow_after_moves_compares_with_main_as_it_is() {
+    for flow in [MainFlow::Local, MainFlow::Pr] {
+        for (moves, from) in [(1, 1), (2, 1), (2, 2)] {
+            let (mut f, dir, _) = left_on_an_old_main(moves, from);
+            // the refs of the moves are still there
+            f.hub = hub_in(&f.db, flow);
+            let tips = f.git(&["rev-parse", "collab/ann", "collab/bob"]);
+            let mut ann = Local::join(f.hub.clone(), &f.paths, "ann").unwrap();
+            let mut bob = Local::join(f.hub.clone(), &f.paths, "bob").unwrap();
+            // no fast-forward: the branch stays, with no warning
+            let said = call(&mut ann, "task", json!({"title": "Measure", "claim": true}));
+            assert_eq!(go(&dir, &["rev-parse", "HEAD"]), f.git(&["rev-parse", "collab/ann"]));
+            assert!(!said.contains("did not complete"), "{said}");
+            // the files of the old stack's commits, which both branches have
+            let shared = f.git(&["diff", "--name-only", "HEAD...collab/ann"]).lines().collect::<Vec<_>>().join(", ");
+            assert!(!shared.is_empty());
+            let line = said.lines().find(|l| l.starts_with("- @bob:"));
+            assert_eq!(line, Some(&*format!("- @bob: {shared}")), "{said}");
+            call(&mut bob, "task", json!({"title": "Measure too", "claim": true}));
+            call(&mut bob, "done", json!({"id": 5, "note": "3 ms", "no_commit": true}));
+            let said = call(&mut ann, "read", json!({}));
+            let count = f.git(&["rev-list", "--count", "HEAD..collab/bob"]);
+            assert_ne!(count, "1");
+            assert!(said.contains(&format!("collab/bob has {count} commit(s) not merged: ")), "{said}");
+            assert_eq!(f.git(&["rev-parse", "collab/ann", "collab/bob"]), tips);
+        }
     }
 }
 
@@ -760,7 +794,7 @@ fn a_branch_on_an_old_main_goes_to_main_only_when_nothing_is_in_the_way() {
                 f.git(&["worktree", "add", "-q", f.paths.data.join("foreign").to_str().unwrap(), "collab/ann"]);
             }
             let old = f.git(&["rev-parse", "collab/ann"]);
-            let ended = worktree::advance_member_branch(&f.paths.root, &dir, "ann", &|| case == "stopped");
+            let ended = worktree::advance_member_branch(&f.paths.root, &dir, "ann", MainFlow::Stack, &|| case == "stopped");
             let at = (f.git(&["rev-parse", "collab/ann"]), go(&dir, &["rev-parse", "HEAD"]));
             match case {
                 "clean" => {
@@ -1349,9 +1383,9 @@ fn own_work_cost(moves: i64, of: &str) {
     let (root, data) = (&*f.paths.root, &*f.paths.data);
     let members = ["ann".to_owned(), "bob".to_owned()];
     cost(|| match of {
-        "commits" => assert!(own_commits(root, "collab/bob").is_some()),
-        "overlap" => overlap(root, data, "ann", &members, &[], &|| false, &mut String::new()),
-        _ => assert_eq!(worktree::advance_member_branch(root, &dir, "bob", &|| false), Ok(None)),
+        "commits" => assert!(own_commits(root, "collab/bob", MainFlow::Stack).is_some()),
+        "overlap" => overlap(root, data, "ann", MainFlow::Stack, &members, &[], &|| false, &mut String::new()),
+        _ => assert_eq!(worktree::advance_member_branch(root, &dir, "bob", MainFlow::Stack, &|| false), Ok(None)),
     });
 }
 

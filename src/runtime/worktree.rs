@@ -4,7 +4,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 pub(crate) use crate::platform::git::{branch, branch_member};
-use crate::platform::{paths::Paths, run::container};
+use crate::platform::{
+    paths::{MainFlow, Paths},
+    run::container,
+};
 use crate::runtime::{hub::Hub, move_lines, server};
 
 /// One side per repository: a running group holds `collab.lock` in the git
@@ -324,7 +327,13 @@ pub(crate) fn main_tree_at(paths: &Paths, head: &str) -> (Command, PathBuf) {
 
 /// Advance an idle member branch, without changing another worktree's files.
 /// Return the old and new HEAD only when the checked-out branch moved.
-pub(crate) fn advance_member_branch(root: &Path, tree: &Path, name: &str, stopped: &dyn Fn() -> bool) -> Result<Option<(String, String)>, &'static str> {
+pub(crate) fn advance_member_branch(
+    root: &Path,
+    tree: &Path,
+    name: &str,
+    flow: MainFlow,
+    stopped: &dyn Fn() -> bool,
+) -> Result<Option<(String, String)>, &'static str> {
     use crate::runtime::hub::{git_ok_within, git_out_within, git_text_within};
     use std::time::Duration;
 
@@ -339,11 +348,17 @@ pub(crate) fn advance_member_branch(root: &Path, tree: &Path, name: &str, stoppe
     if old == main {
         return Ok(None);
     }
-    // its tip is a commit of main, now or before a move of the stack: it has
-    // no commit of its own
+    // its tip is a commit of main, now or, in the stack flow, before a move:
+    // it has no commit of its own. The refs of the moves stay when the flow
+    // changes
     let text = |dir: &Path, args: &[&str]| git_text_within(dir, args, 4 << 20, LIMIT, stopped);
-    let fork = server::fork_point(&|args: &[&str]| text(root, args), &old).ok_or("cannot find a common base")?;
-    if fork.at != old {
+    let fork = if flow == MainFlow::Stack {
+        server::fork_point(&|args: &[&str]| text(root, args), &old).map(|fork| (fork.at, fork.moved))
+    } else {
+        git(root, &["merge-base", &old, &main]).map(|at| (at, false))
+    };
+    let (base, moved) = fork.ok_or("cannot find a common base")?;
+    if base != old {
         return Ok(None);
     }
 
@@ -374,7 +389,7 @@ pub(crate) fn advance_member_branch(root: &Path, tree: &Path, name: &str, stoppe
         if git(&tree, &["symbolic-ref", "HEAD"]).as_deref() != Some(&branch) {
             return Err("the member worktree changed branches");
         }
-        if fork.moved {
+        if moved {
             // the tree is DATA/worktrees/NAME
             let data = tree.ancestors().nth(2).ok_or("cannot resolve the member worktree")?;
             server::leave_old_main(data, name, &tree, &branch, &old, &main, &|args: &[&str]| text(&tree, args))?;

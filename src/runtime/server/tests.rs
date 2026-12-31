@@ -2385,7 +2385,7 @@ impl Trees {
         let mut out = String::new();
         // not in the order of their names
         let members = ["claude".into(), "bob".into(), "alice".into()];
-        overlap(self.0.path(), &self.0.path().join("data"), name, &members, &held, stop, &mut out);
+        overlap(self.0.path(), &self.0.path().join("data"), name, MainFlow::Local, &members, &held, stop, &mut out);
         out
     }
 }

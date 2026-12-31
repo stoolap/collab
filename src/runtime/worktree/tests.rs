@@ -5,9 +5,10 @@ use crate::platform::run::in_container;
 
 #[test]
 fn advance_member_branch_preserves_local_work() {
-    for case in
-        ["clean", "ahead", "tracked overlap", "tracked separate", "staged", "untracked", "ignored", "other branch", "detached", "other worktree", "stopped"]
-    {
+    let cases =
+        ["clean", "ahead", "tracked overlap", "tracked separate", "staged", "untracked", "ignored", "other branch", "detached", "other worktree", "stopped"];
+    // no stack moved: each flow does the same
+    for (case, flow) in cases.into_iter().flat_map(|case| [(case, MainFlow::Local), (case, MainFlow::Stack)]) {
         let r = Repository::new();
         let root = &r.paths.root;
         for file in ["changed", "separate"] {
@@ -54,7 +55,7 @@ fn advance_member_branch_preserves_local_work() {
             }
         }
         let before = r.git(&["rev-parse", "refs/heads/collab/ann"]);
-        let outcome = advance_member_branch(root, &tree, "ann", &|| case == "stopped");
+        let outcome = advance_member_branch(root, &tree, "ann", flow, &|| case == "stopped");
         let after = r.git(&["rev-parse", "refs/heads/collab/ann"]);
         let head = r.at(&tree, &["rev-parse", "HEAD"]);
         match case {
@@ -86,7 +87,7 @@ fn advance_member_branch_handles_a_large_merge_summary() {
     r.git(&["add", "--all"]);
     let main = r.commit(root, "wide change");
     assert!(r.git(&["diff", "--stat", &old, &main]).len() > 65_536);
-    assert_eq!(advance_member_branch(root, &tree, "ann", &|| false), Ok(Some((old, main.clone()))));
+    assert_eq!(advance_member_branch(root, &tree, "ann", MainFlow::Local, &|| false), Ok(Some((old, main.clone()))));
     assert_eq!(r.at(&tree, &["rev-parse", "HEAD"]), main);
 }
 
@@ -105,7 +106,7 @@ fn advance_member_branch_stops_during_git_status() {
     r.git(&["config", "core.fsmonitor", hook.to_str().unwrap()]);
     let marker = tree.join("marker");
     let start = std::time::Instant::now();
-    let result = advance_member_branch(root, &tree, "ann", &|| marker.exists());
+    let result = advance_member_branch(root, &tree, "ann", MainFlow::Local, &|| marker.exists());
     assert_eq!(result, Err("cannot check the member worktree"));
     assert!(marker.exists());
     assert!(start.elapsed() < std::time::Duration::from_secs(5));

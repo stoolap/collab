@@ -618,7 +618,7 @@ impl Conn {
                 let mut branch_warning = None;
                 if claim {
                     let tree = self.data.join("worktrees").join(&self.name);
-                    match worktree::advance_member_branch(&self.root, &tree, &self.name, &stopped) {
+                    match worktree::advance_member_branch(&self.root, &tree, &self.name, self.hub.main_flow, &stopped) {
                         Ok(Some((old, new))) if staged => {
                             if let Err(e) = self.hub.write(|s| s.advance_task_context_head(a.id, &self.name, &old, &new)) {
                                 crate::log!("collab: could not update the starting HEAD of task {}: {e}", a.id);
@@ -663,7 +663,7 @@ impl Conn {
                         if none {
                             b.scratch.push_str("\nThis task made no commit: check its result, not a diff.");
                             // the branch's other work is its own tasks'
-                            let ahead = own_commits(&self.root, &branch).unwrap_or_default();
+                            let ahead = own_commits(&self.root, &branch, self.hub.main_flow).unwrap_or_default();
                             let ahead: Vec<&str> = ahead.split_whitespace().collect();
                             if !ahead.is_empty() {
                                 let _ = write!(b.scratch, "\n{branch} has {} commit(s) not merged: ", ahead.len());
@@ -746,7 +746,7 @@ impl Conn {
                 }
                 let mut held = Vec::new();
                 self.hub.write(|s| s.held(&mut held)).map_err(db)?;
-                overlap(&self.root, &self.data, &self.name, &self.hub.members(), &held, &stopped, &mut b.text);
+                overlap(&self.root, &self.data, &self.name, self.hub.main_flow, &self.hub.members(), &held, &stopped, &mut b.text);
                 if staged {
                     b.text.push_str(task_context::END_TURN);
                 }

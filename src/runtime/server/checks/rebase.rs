@@ -359,8 +359,8 @@ pub(in crate::runtime::server) fn own_lines(root: &Path, commit: &str) -> Option
 
 /// The files that the HEAD of member `name`'s worktree changes since it left
 /// the main branch, as that is now or was before a move (`tips`, the
-/// `old_tips`), whatever branch it is on; None with no worktree, or one `git`
-/// cannot read.
+/// `old_tips` in the stack flow, else empty), whatever branch it is on; None
+/// with no worktree, or one `git` cannot read.
 fn worktree_files(git: &dyn Fn(&[&str]) -> Option<String>, data: &Path, name: &str, tips: &str) -> Option<String> {
     // by its own .git: git would take a folder without one for a part of the
     // repository around it
@@ -378,10 +378,12 @@ fn worktree_files(git: &dyn Fn(&[&str]) -> Option<String>, data: &Path, name: &s
 /// `collab/` branch can be an old one that it does not work on. `stop`, the
 /// caller's /stop or collab's, or OVERLAP_TIME for all of them ends the
 /// reading; `out` then has the members read until then.
+#[allow(clippy::too_many_arguments)]
 pub(in crate::runtime::server) fn overlap(
     root: &Path,
     data: &Path,
     name: &str,
+    flow: MainFlow,
     members: &[String],
     held: &[store::Held],
     stop: &dyn Fn() -> bool,
@@ -389,7 +391,9 @@ pub(in crate::runtime::server) fn overlap(
 ) {
     let end = Instant::now() + OVERLAP_TIME;
     let git = |args: &[&str]| git_text_within(root, args, OVERLAP_BYTES, end.saturating_duration_since(Instant::now()), stop);
-    let Some(tips) = old_tips(&git) else { return };
+    // the refs of the moves stay when the flow changes
+    let tips = if flow == MainFlow::Stack { old_tips(&git) } else { Some(String::new()) };
+    let Some(tips) = tips else { return };
     let files = |member: &str| worktree_files(&git, data, member, &tips);
     let Some(mine) = files(name) else { return };
     let mine: Vec<&str> = mine.lines().collect();
