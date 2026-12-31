@@ -15,9 +15,9 @@ fn the_brief_names_the_edit_and_plan_tools() {
     use crate::runtime::mcp::tests::{check_managed_workflow, check_workflow};
     check_workflow(
         |name| brief(name, false).replace(crate::runtime::mcp::PERSONAL_COMMAND, ""),
-        "983d297ff70f485b6ee69872be0415696fba79113c95e261875b748866d9bf4f",
+        "fb22ff269375b3683a274fdf108a4d4ea21a93b4e4e9d630bb1e95e920a1f21a",
     );
-    let b = check_managed_workflow(|name| brief(name, false), "0b0ec5ad6110d104c6524b2f10293d4680d6512991deafac87f5946bf976633e");
+    let b = check_managed_workflow(|name| brief(name, false), "1de65fecac9c78ab0e17c5596b50c87cd416c7fdbf0ab2da2c6824f4d835fdee");
     assert!(b.contains("Change files with apply_patch,") && b.contains("call `plan_mode`"));
     const OLD: &str = "Start a CI watch or a long test run with run_in_background, as a plain command. Do not send its output \
 to /dev/null or a pipe: collab shows the user its progress from that output. Then end your turn: collab wakes you when it ends. ";

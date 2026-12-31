@@ -157,7 +157,8 @@ pub(crate) fn command(l: &Launch, server: &str) -> io::Result<(Command, String, 
     // a session that continues keeps its text, also when the watch is
     // turned off after it began
     let watched = if begins { runs_watched(&l.paths.data, l.name) } else { kept.contains(crate::runtime::mcp::WATCH_CI) };
-    let system = format!("{}\n\n{}", brief(l.name, personal_command, watched), l.place);
+    let brief = crate::runtime::mcp::keep_plan_post(brief(l.name, personal_command, watched), &kept);
+    let system = format!("{brief}\n\n{}", l.place);
     let asked = std::env::var("COLLAB_TOOLS").ok();
     let tools = tools(asked.as_deref());
     let fresh_tools;

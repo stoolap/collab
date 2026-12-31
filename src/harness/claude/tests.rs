@@ -666,6 +666,9 @@ fn a_new_conversation_is_told_how_its_runs_are_watched() {
     std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
     std::fs::write(&kept, prompt).unwrap();
     assert_eq!(system(Some("s")).0, watched);
+    let old = |text: &str| text.replace("\nAfter its approval", "\nPost a `plan`. After its approval");
+    std::fs::write(&kept, old(&off_prompt)).unwrap();
+    assert_eq!(system(Some("s")).0, old(&off));
     std::fs::write(&kept, off_prompt).unwrap();
     std::fs::remove_file(paths.data.join("env/ann")).unwrap();
     assert_eq!(system(Some("s")).0, off);
@@ -674,8 +677,8 @@ fn a_new_conversation_is_told_how_its_runs_are_watched() {
 #[test]
 fn the_brief_names_the_default_edit_and_plan_tools() {
     use crate::runtime::mcp::tests::{check_managed_workflow, check_workflow};
-    check_workflow(|name| brief(name, false, false), "97a70dae78858e1ad21ad72744be2e32791f2e4492013266b3bd9d0111bd4645");
-    let b = check_managed_workflow(|name| brief(name, true, false), "6548d791d3aab228777fb53e0edd7b1481696a49018100ef101939a0b02f4a72");
+    check_workflow(|name| brief(name, false, false), "2cfc04de025e846564001703364cd8516c8ddac4492ce9024a15faa70185e5ac");
+    let b = check_managed_workflow(|name| brief(name, true, false), "aa188d36b440a684aa2989ff2c72e8c4f1ebf96784a3d09d1a591af770af55f1");
     for tool in ["Edit", "Write", "EnterPlanMode", "ExitPlanMode"] {
         assert!(TOOLS.split(',').any(|t| t == tool) && b.contains(tool), "{tool}");
     }
@@ -684,7 +687,8 @@ fn the_brief_names_the_default_edit_and_plan_tools() {
     assert!(b.contains(UNWATCHED));
     assert_eq!(brief("ann", true, true), b.replace(UNWATCHED, WATCHED));
     // a plan's parts come after its approval, and need no plan of their own
-    assert!(b.contains("Post a `plan`. After its approval, add its parts with `task`, `parent` and `from` (the plan's message)."));
+    assert!(b.contains("After its approval, add its parts with `task`, `parent` and `from` (the plan's message)."));
+    assert!(!b.contains("Post a `plan`."));
     assert!(b.contains("A task from an approved plan needs no new plan unless its scope changes."));
 }
 

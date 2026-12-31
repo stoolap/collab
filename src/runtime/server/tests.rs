@@ -522,6 +522,11 @@ fn plan_review_can_delegate_escalate_or_send_back() {
     hub.set_roster(vec!["alice".into(), "bob".into()]);
     hub.set_person("robin");
     let mut bob = Local::join(hub.clone(), &paths, "bob").unwrap();
+    let posted = hub.post("alice", "plan", "An ordinary plan post.").unwrap();
+    let mut refusal = String::new();
+    assert!(!review_plan(&hub, "bob", posted, true, false, "Looks good.", &[], &[], None, &mut refusal).unwrap());
+    assert_eq!(refusal, format!("#{posted} is not a submitted plan. Ask its author to submit it in plan mode. Then review the new plan message."));
+    assert!(hub.read(|s| s.plan(posted)).unwrap().is_none());
     let submit = |body| {
         let id = hub.next_msg();
         let answer = plan(&hub, "alice", body).unwrap();

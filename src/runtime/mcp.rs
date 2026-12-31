@@ -184,6 +184,11 @@ pub fn joined_brief(name: &str) -> String {
     JOINED.render(name, false)
 }
 
+/// Preserve the previous brief line in a conversation that began with it.
+pub(crate) fn keep_plan_post(brief: String, kept: &str) -> String {
+    if kept.contains("\nPost a `plan`. After its approval") { brief.replacen("\nAfter its approval", "\nPost a `plan`. After its approval", 1) } else { brief }
+}
+
 impl Brief<'_> {
     pub(crate) fn render(self, name: &str, personal_command: bool) -> String {
         let Self { agents, plan, edits, moves, idle } = self;
@@ -215,7 +220,7 @@ says it carries your read is that read. Build on the others' findings; do not re
 one you say you will do later, now: a restart wakes only those holding one. Never work on a \
 task someone else holds; if you think it is wrong or can help, tell its owner.
 - Work wider than one commit or one area {plan}
-Post a `plan`. {parts}
+{parts}
 - File edits: commit on your branch when project checks (formatter, tests, linters) pass in your \
 worktree (title: 72 chars max, details in the body). Call `done` with one line: what changed and \
 where. No commit: call `done` with `no_commit: true` and name the result.
@@ -710,7 +715,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_member_that_joined_on_its_own_calls_wait() {
-        let brief = check_workflow(joined_brief, "b017381b013770d285549d355d2db0152e11111fc08307819f47532a3c84289f");
+        let brief = check_workflow(joined_brief, "9d16a510bb41f630ff0c2bb626478173306e99ce62c7eed5210acb5616fc3c39");
         for kept in ["Edit and Write", "EnterPlanMode", "ExitPlanMode", "call `wait`"] {
             assert!(brief.contains(kept), "{kept}");
         }
@@ -718,7 +723,7 @@ pub(crate) mod tests {
             assert!(!brief.contains(gone), "{gone}");
         }
         // collab does not see its plan: the short line, under Claude Code's cut
-        assert!(brief.contains("Post a `plan`. Add its parts with `task` and `parent`.") && !brief.contains("After its approval"));
+        assert!(brief.contains("Add its parts with `task` and `parent`.") && !brief.contains("After its approval") && !brief.contains("Post a `plan`."));
     }
 
     #[test]

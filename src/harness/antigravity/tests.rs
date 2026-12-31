@@ -34,8 +34,8 @@ fn rule_call(cwd: &Path, tool: &str, args: Value) -> Value {
 #[test]
 fn an_antigravity_member_s_brief_names_only_what_it_can_call() {
     use crate::runtime::mcp::tests::{check_managed_workflow, check_workflow};
-    check_workflow(|name| brief(name, false), "8ee44c01d13b76586682ca57ff7eecab4af9fca1a503f1d1ab2201fbe9ca7f5e");
-    let b = check_managed_workflow(|name| brief(name, true), "80cb0252b5701db825586edf265ef22a2e4423004f0ce3bd44133d7f0b4ddc3c");
+    check_workflow(|name| brief(name, false), "39682f61657b9008004c1895c1f94b94366781ee90ee2074b56e231d3a80585b");
+    let b = check_managed_workflow(|name| brief(name, true), "00e63e30ce7e6fc887235f1e45a1e121082e19d635728c7c2e6038b26a0a9563");
     for gone in ["EnterPlanMode", "ExitPlanMode", "Edit and Write", "Claude Code agents", "move_lines", "COLLAB_TOOLS", "call `wait`"] {
         assert!(!b.contains(gone), "{gone}");
     }

@@ -149,7 +149,8 @@ fn start_with(mut cmd: Command, l: &Launch, exe: &Path, old_dir: Option<PathBuf>
     let files = Arc::new(hooks::HookFiles::install(&data, l.name, &cwd, exe, fixed_plan)?);
     let kept = previous.and_then(|_| std::fs::read_to_string(prompt_file(l.paths, l.name)).ok()).unwrap_or_default();
     let personal_command = previous.is_none() || kept.contains(crate::runtime::mcp::PERSONAL_COMMAND);
-    let system = format!("{}\n\n{}", brief(l.name, personal_command), l.place);
+    let brief = crate::runtime::mcp::keep_plan_post(brief(l.name, personal_command), &kept);
+    let system = format!("{brief}\n\n{}", l.place);
     let set = tool_set(previous.map(|_| kept.as_str()));
     let mut args = vec![json!("mcp"), json!("--as"), json!(l.name), json!("--acp")];
     if let Some((_, set)) = set {
