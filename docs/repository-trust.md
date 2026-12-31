@@ -45,8 +45,6 @@ those scripts.
 
 ## Project instructions that Git does not track
 
-{% include release-note.html after="0.9.3" %}
-
 A member's worktree does not get a `CLAUDE.md` or `AGENTS.md` that exists
 only in your main checkout and is not in Git. If the worktree has neither
 file, Collab asks you to trust the one in the main checkout (`CLAUDE.md`

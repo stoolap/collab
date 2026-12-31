@@ -58,8 +58,6 @@ SmartScreen warnings.
 Before the first page opens, Collab checks that Chromium does not send
 WebRTC traffic past Collab's proxy. If it does, no page opens.
 
-{% include release-note.html after="0.9.3" %}
-
 If the page crashes during this check, Collab does the whole check once more
 in a new page process.
 

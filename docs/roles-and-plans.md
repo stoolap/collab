@@ -92,8 +92,6 @@ times their median, Collab tells its owner to start nothing new on it.
 
 ### Branches at claim and done
 
-{% include release-note.html after="0.9.3" %}
-
 When a member claims a task and its branch has no commits of its own, Collab
 moves the branch to the current `main`. It leaves a branch with its own
 commits, and a worktree with changes to tracked files, as they are.
@@ -127,8 +125,6 @@ In PR mode the member pushes a task branch without force, opens a PR into
 that delivery, but does not push, open, or merge the PR. `ready` and
 `/merge` do not merge a member's branch in this mode.
 
-{% include release-note.html after="0.9.3" %}
-
 At `done` with a PR number, Collab reads the pull request's target branch
 and head from GitHub. The reviewer sees the difference from that target,
 which can be a branch other than `main`. If Collab cannot verify the target,
@@ -160,8 +156,6 @@ and a rebase merge do not replay the PR's changes. Push the next task to
 a new remote branch, not to the merged PR's branch.
 
 ### Stack flow
-
-{% include release-note.html after="0.9.3" %}
 
 The stack is the set of commits on local `main` that `origin/main` does
 not have. Run `collab stack` to list them by task, including commits that

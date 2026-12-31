@@ -1,6 +1,6 @@
 title: Collab
 url: https://cllb.sh
-collab_version: '0.9.3'
+collab_version: '0.9.4'
 plugins:
   - jekyll-relative-links
 defaults:

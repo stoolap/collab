@@ -52,8 +52,6 @@ unread. A restart does not wake the member for them; it gets them with
 its next read. A stop after the write and before Collab saves the mark
 can show the same messages again.
 
-{% include release-note.html after="0.9.3" %}
-
 A `read` shows a plan that a newer plan replaced as one line with the new
 plan's number. It leaves out notices that wake another member for an idle
 task. `query` still finds both.
@@ -110,8 +108,6 @@ In `auto` or `acceptEdits`, an Antigravity member edits files in its own
 worktree without a card, as a Claude Code member does. In `default` it
 asks on a card. The group's rules still apply.
 
-{% include release-note.html after="0.9.3" %}
-
 - **An old default `rules` file is renewed.** At start, Collab replaces a
   `rules` file that is an unchanged older default with today's default and
   tells you once. A file that you changed stays as it is.
@@ -134,8 +130,6 @@ recursive search of a directory that holds one. The rule reads the command
 as it is written. It stops a mistake and a plain form. It does not stop a
 program that builds the path when it runs, such as a script or `python3 -c`.
 Members run as your own user, so this rule is not a security boundary.
-
-{% include release-note.html after="0.9.3" %}
 
 The rule follows `cd`, variables, braces, globs, `~user`, `git -C`, `env -C`,
 `@file` and `file://`, and a recursive search that names no path. It also
@@ -255,8 +249,6 @@ later, on the same machine and under the same user account.
   sends it. The card's row in `asks` has the source `post`.
 - **Some texts are refused.** The limit is 16 KiB. Collab also refuses a
   message in which it finds a secret, such as a token or a key.
-
-{% include release-note.html after="0.9.3" %}
 
 If you do not answer in 170 seconds, the member's call returns, but the card
 stays pending, even after a restart. It also shows when the member asked.
