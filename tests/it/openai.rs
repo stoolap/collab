@@ -615,7 +615,7 @@ fn an_openai_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     assert!(failed.is_none(), "after compact: {failed:?}");
     let after = input(&fake.body(n));
     let count = |s: &str| after.iter().filter(|i| i.contains(s)).count();
-    assert_eq!(count(r#"do not hunt for.\n\nStart fresh.""#), 1, "{after:?}");
+    assert_eq!(count(r#"that your wake or `read` does not give.\n\nStart fresh.""#), 1, "{after:?}");
     assert_eq!(count("Standing decisions"), 1, "{after:?}");
     let standing = after.iter().position(|i| i.contains("Standing decisions")).unwrap();
     assert!(after[standing].contains("no sed in the worktree") && after[standing].contains("commit with -F"), "{}", after[standing]);

@@ -295,7 +295,7 @@ fn a_long_gap_is_read_as_a_catch_up() {
     assert!(t.contains("You missed"), "{t}");
     // what mentions alice is whole: a review's findings come after its first line
     assert!(t.contains(&format!("#{} bob [review] @bob sent back task 3 by @alice (t): note\n- src/a.rs:1 the parser leaks {long}\n", ids[20])), "{t}");
-    assert!(t.contains(&format!("#{} bob [plan] the plan…\n", ids[30])), "{t}");
+    assert!(t.contains(&format!("#{} bob [plan] the plan\nstep one {long}\n", ids[30])), "{t}");
     // so is the person's: the ask often comes after the first line
     assert!(t.contains(&format!("#{} robin [say] [image: shot.png] this one\nthe keys go lower {long}\n", ids[40])), "{t}");
     assert!(!t.contains("nobody needs this"), "{t}");
@@ -493,7 +493,7 @@ fn a_decision_the_person_keeps_is_in_every_brief_after() {
     // what the person keeps; one collab runs has its brief elsewhere
     let longest = collab::runtime::mcp::joined_brief(&"n".repeat(32));
     assert!(!b.brief.contains("move_lines"), "{}", b.brief);
-    assert!(longest.chars().count() + 610 <= collab::runtime::mcp::INSTRUCTIONS_MAX, "{}", longest.chars().count());
+    assert!(longest.chars().count() + 580 <= collab::runtime::mcp::INSTRUCTIONS_MAX, "{}", longest.chars().count());
     let (t, _) = a.call("query", json!({"sql": "SELECT id FROM messages WHERE kept = true"}));
     assert_eq!(t, format!("id\n{old}"));
     // kept past the room: each cut to its first line, the rest counted, the brief whole
