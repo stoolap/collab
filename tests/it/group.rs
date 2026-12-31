@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use collab::cli::shim;
 use collab::platform::ipc::{self, Stream};
-use collab::platform::paths::Paths;
+use collab::platform::paths::{MainFlow, Paths};
 use collab::runtime::hub::Hub;
 use collab::runtime::server;
 use serde_json::{Value, json};
@@ -1945,7 +1945,7 @@ fn a_task_done_with_no_commit_is_approved_with_nothing_to_merge() {
     let (t, _) = b.call("read", json!({}));
     assert!(t.contains("@alice finished task 2 (measured: 3 ms, metric parse_ms); @bob reviews it"), "{t}");
     assert!(t.contains("This task made no commit: check its result, not a diff."), "{t}");
-    assert!(t.contains(&format!("collab/alice has 1 commit(s) not merged ({other}): its owner says they are not this task's")), "{t}");
+    assert!(t.contains(&format!("collab/alice has 1 commit(s) not merged: {other}. Its owner says they are not this task's.")), "{t}");
     assert!(!t.contains("The change of task 2") && !t.contains("check passes"), "{t}");
     let (t, err) = b.call("review", json!({"id": 2, "approve": true, "note": "the metric is there"}));
     assert!(!err, "{t}");
@@ -1961,6 +1961,42 @@ fn a_task_done_with_no_commit_is_approved_with_nothing_to_merge() {
     // the other task's commit waits on its own review: ready refuses it
     let (t, err) = a.call("ready", json!({}));
     assert!(err && t.contains("nothing on collab/alice is approved"), "{t}");
+}
+
+/// The count is of every commit, the names of the newest 5, in each main flow.
+#[test]
+fn a_done_with_no_commit_counts_the_branchs_commits_and_names_at_most_five() {
+    for flow in [MainFlow::Local, MainFlow::Pr, MainFlow::Stack] {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path().to_owned(), dir.path().join("s.sock"));
+        server::main_flow(&paths, Some(flow)).unwrap();
+        let (hub, server) = server::start(&paths).unwrap();
+        let g = Group { _server: Some(server), _dir: dir, paths, hub };
+        let (_git, commit) = no_commit_repo(&g);
+        let mut a = Client::join(&g, "alice");
+        let mut b = Client::join(&g, "bob");
+        let mut shas: Vec<String> = Vec::new();
+        for (id, count) in [(1, 0), (2, 2), (3, 35)] {
+            while shas.len() < count {
+                shas.insert(0, commit(&format!("f{}", shas.len())));
+            }
+            a.call("task", json!({"title": "measure", "claim": true}));
+            let (t, err) = a.call("done", json!({"id": id, "note": "3 ms", "no_commit": true}));
+            assert!(!err && t.contains("@bob reviews it"), "{t}");
+            let (t, _) = b.call("read", json!({}));
+            let said = t.split("This task made no commit: check its result, not a diff.").nth(1).unwrap_or_else(|| panic!("{t}"));
+            let line = said.lines().find(|l| l.contains("not merged"));
+            let end = "Its owner says they are not this task's. Send it back if one is.";
+            let want = match count {
+                0 => None,
+                2 => Some(format!("collab/alice has 2 commit(s) not merged: {}. {end}", shas.join(" "))),
+                _ => Some(format!("collab/alice has 35 commit(s) not merged: {} (and 30 more). {end}", shas[..5].join(" "))),
+            };
+            assert_eq!(line, want.as_deref(), "{flow:?}: {t}");
+            b.call("review", json!({"id": id, "approve": true, "note": "ok"}));
+            a.call("read", json!({}));
+        }
+    }
 }
 
 #[test]

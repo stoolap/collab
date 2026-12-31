@@ -904,7 +904,7 @@ pub(super) fn main_at(root: &Path) -> String {
 
 /// What `git range-diff base..before base..after` names but does not show,
 /// the commits new in `after`, as the hint's end that shows them; empty
-/// when there are none. It names at most `NEW_SHOWN`, then how many more.
+/// when there are none.
 pub(super) fn new_commits(root: &Path, base: &str, before: &str, after: &str, stop: &dyn Fn() -> bool) -> String {
     let out = git_out_within(root, &["range-diff", "--no-color", "--no-patch", &format!("{base}..{before}"), &format!("{base}..{after}")], HINT_GIT_TIME, stop)
         .unwrap_or_default();
@@ -918,16 +918,22 @@ pub(super) fn new_commits(root: &Path, base: &str, before: &str, after: &str, st
         .collect();
     let mut hint = String::new();
     if !new.is_empty() {
-        let _ = write!(hint, "; new commits: git show {}", new[..new.len().min(NEW_SHOWN)].join(" "));
-    }
-    if new.len() > NEW_SHOWN {
-        let _ = write!(hint, " (and {} more)", new.len() - NEW_SHOWN);
+        hint.push_str("; new commits: git show ");
+        push_commits(&mut hint, &new);
     }
     hint
 }
 
-/// The most new commits the range-diff hint names.
-const NEW_SHOWN: usize = 5;
+/// Adds the first `COMMITS_SHOWN` of `commits` to `out`, then how many more.
+pub(super) fn push_commits(out: &mut String, commits: &[&str]) {
+    out.push_str(&commits[..commits.len().min(COMMITS_SHOWN)].join(" "));
+    if commits.len() > COMMITS_SHOWN {
+        let _ = write!(out, " (and {} more)", commits.len() - COMMITS_SHOWN);
+    }
+}
+
+/// The most commits a list in a notice names.
+const COMMITS_SHOWN: usize = 5;
 
 /// The most a git read for a hint (merged parts, new commits) takes.
 const HINT_GIT_TIME: Duration = Duration::from_secs(5);

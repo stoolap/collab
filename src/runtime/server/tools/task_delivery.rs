@@ -648,15 +648,12 @@ impl Conn {
                         if none {
                             b.scratch.push_str("\nThis task made no commit: check its result, not a diff.");
                             // the branch's other work is its own tasks'
-                            let ahead = git(&self.root, &["log", "--format=%h", &format!("HEAD..{branch}")]).unwrap_or_default();
+                            let ahead = git(&self.root, &["rev-list", "--abbrev-commit", &format!("HEAD..{branch}")]).unwrap_or_default();
                             let ahead: Vec<&str> = ahead.split_whitespace().collect();
                             if !ahead.is_empty() {
-                                let _ = write!(
-                                    b.scratch,
-                                    "\n{branch} has {} commit(s) not merged ({}): its owner says they are not this task's. Send it back if one is.",
-                                    ahead.len(),
-                                    ahead.join(" ")
-                                );
+                                let _ = write!(b.scratch, "\n{branch} has {} commit(s) not merged: ", ahead.len());
+                                super::super::review::push_commits(&mut b.scratch, &ahead);
+                                b.scratch.push_str(". Its owner says they are not this task's. Send it back if one is.");
                             }
                         }
                         // what the reviewer checks it against
