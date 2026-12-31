@@ -569,8 +569,13 @@ fn browser_refuses_to_start_if_chromium_does_not_use_its_proxy() {
     let map = format!("--host-resolver-rules=MAP collab-browser-check.invalid {}, MAP * ^NOTFOUND", observer.at);
     let flags = FLAGS.iter().copied().filter(|flag| !flag.starts_with("--host-resolver-rules=")).chain([map.as_str()]);
     let mut control = exe.start_with(None, start_wait(), flags).unwrap();
-    control.cdp.call(None, "Target.createTarget", json!({"url":"http://collab-browser-check.invalid/"}), wait(), |_| {}).unwrap();
-    assert!(eventually(|| observer.connections() > 0), "Chromium did not resolve the mapped control name");
+    let step = wait();
+    let target = control.cdp.call(None, "Target.createTarget", json!({"url":"about:blank"}), step, |_| {}).unwrap();
+    let attached = control.cdp.call(None, "Target.attachToTarget", json!({"targetId":target["targetId"], "flatten":true}), step, |_| {}).unwrap();
+    let session = attached["sessionId"].as_str().expect("Chromium did not attach to the control page");
+    // Creating a target does not wait for its URL to load. Wait for the navigation reply instead.
+    let nav = control.cdp.call(Some(session), "Page.navigate", json!({"url":"http://collab-browser-check.invalid/"}), step, |_| {}).unwrap();
+    assert!(nav["errorText"].is_null() && observer.connections() > 0, "Chromium did not resolve the mapped control name: {nav}");
     drop(control);
 
     let proxy = Proxy::start(root.path(), root.path(), Box::new(|_| None)).unwrap();
