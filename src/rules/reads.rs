@@ -156,9 +156,26 @@ pub(super) fn recursive(name: &str, rest: &[&str]) -> bool {
             rest.iter().any(|a| matches!(*a, "--create" | "--append" | "--update") || ['c', 'r', 'u'].into_iter().any(|c| short_has(a, c)))
                 || rest.first().is_some_and(|a| !a.starts_with('-') && a.contains(['c', 'r', 'u']))
         }
-        "rg" | "ag" | "ack" | "zip" | "7z" | "rsync" => true,
+        "rg" | "ag" | "ack" | "zip" | "7z" | "rsync" | GIT_SEARCH => true,
         _ => false,
     }
+}
+
+/// The name here of `git grep` and `git diff` with `--no-index`: they read
+/// files as `grep -r` does, not what a repository holds.
+pub(super) const GIT_SEARCH: &str = "git --no-index";
+
+/// The paths a word of a program that reads may name: those of `paths`,
+/// and the file after `@`, `=<` (curl) or `file://`; with `tree`, a word of
+/// git's, also what follows a revision's `:` (HEAD:env/bob).
+pub(super) fn read_paths(word: &str, tree: bool) -> Vec<&str> {
+    let mut out = paths(word);
+    // curl reads `;type=…` after the file as its type
+    let file = word.split_once('@').or_else(|| word.split_once("=<")).map(|(_, file)| file.split(';').next().unwrap_or(file));
+    let url = word.split_once("file://").map(|(_, path)| path.strip_prefix("localhost").unwrap_or(path));
+    let object = if tree && !word.contains(char::is_whitespace) { word.rsplit_once(':').map(|(_, path)| path) } else { None };
+    out.extend([file, url, object].into_iter().flatten().filter(|path| !path.is_empty()));
+    out
 }
 
 /// The words of a command from `words` on, to its end, and whether a `<`
@@ -206,7 +223,7 @@ fn whole_words(words: &[Word]) -> (Vec<&str>, Option<bool>) {
 
 /// Whether search `name` reads the directory it runs in: it is recursive
 /// and names no path. `words` is what follows it, also past the command's
-/// end. All but grep read `piped` input or a `<` file instead.
+/// end. All but the greps read `piped` input or a `<` file instead.
 pub(super) fn searches_here(name: &str, words: &[Word], piped: bool) -> bool {
     // the options whose value can be the next word, short and long
     let (short, long) = match name {
@@ -222,11 +239,12 @@ pub(super) fn searches_here(name: &str, words: &[Word], piped: bool) -> bool {
              hostname-bin hyperlink-format max-columns path-separator replace sort sortr",
         ),
         "ag" | "ack" => ("mABC", ""),
+        GIT_SEARCH => ("efmABC", "max-depth max-count threads after-context before-context context"),
         _ => return false,
     };
     let (rg, grep) = (name == "rg", name.ends_with("grep"));
     let (words, input) = whole_words(words);
-    let mut input = !grep && input.unwrap_or(piped);
+    let mut input = !grep && name != GIT_SEARCH && input.unwrap_or(piped);
     let mut recurse = !grep;
     // whether an option gives the pattern, and how many words are no option
     let (mut pattern, mut plain) = (false, 0);

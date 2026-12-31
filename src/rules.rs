@@ -37,6 +37,7 @@ use std::path::{Path, PathBuf};
 
 pub(crate) mod class;
 mod command;
+mod expand;
 mod git;
 mod hook;
 mod loop_guard;

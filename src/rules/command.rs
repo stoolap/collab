@@ -193,6 +193,28 @@ pub(super) fn split_env(args: &[&str]) -> Option<String> {
     })
 }
 
+/// The directory that `env -C` before index `end` of `args` starts its
+/// command in, and where that command is.
+pub(super) fn env_start<'a>(args: &[&'a str], end: usize) -> Option<(&'a str, usize)> {
+    let mut at = args[..end].iter().position(|a| program(a) == "env")? + 1;
+    let mut dir = None;
+    while let Some(a) = args.get(at) {
+        match *a {
+            "-C" | "--chdir" => {
+                at += 1;
+                dir = args.get(at).copied();
+            }
+            "-u" | "--unset" => at += 1,
+            a if a.starts_with('-') => dir = a.strip_prefix("--chdir=").or_else(|| a.strip_prefix("-C")).or(dir),
+            a if a.contains('=') => {}
+            _ => break,
+        }
+        at += 1;
+    }
+    let at = at + command_at(args.get(at..)?);
+    dir.filter(|_| at < args.len()).map(|dir| (dir, at))
+}
+
 pub(super) fn cargo_sub<'a>(rest: &[&'a str]) -> Option<&'a str> {
     rest.iter().copied().find(|a| !a.starts_with(['-', '+']))
 }

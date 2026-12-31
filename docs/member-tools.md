@@ -97,7 +97,7 @@ If a group rule requires approval, the card offers only a one-time
 approval or denial, even when the tool normally supports Ctrl+A.
 On an Antigravity command card, Ctrl+A lets this group's Antigravity
 members run future commands that the group's rules pass without asking.
-Collab cannot check the paths a script writes to. This choice does not
+Collab cannot check the paths that a script reads or writes. This choice does not
 override rules that deny a call or ask for approval. To take it back,
 remove `collab:antigravity:run_command` from the group's `allowed` file.
 In `auto` or `acceptEdits`, an Antigravity member edits files in its own
@@ -105,6 +105,17 @@ worktree without a card, as a Claude Code member does. In `default` it
 asks on a card. The group's rules still apply.
 At start, Collab renews a `rules` file that is an unchanged older default.
 Like `cargo metadata` and `Cargo.lock`, an allowed `go list` in a project with `go.work` can update `go.work.sum`; plan mode does not allow `go list`.
+
+One rule protects Collab's credentials. These are the `env/<name>` files,
+your OpenAI key and sign-in, the MCP server settings, the settings of other
+endpoints, and the environment of another process (`/proc/<pid>/environ`).
+Collab refuses a command that reads one of them, and a recursive search of
+a directory that holds one. The rule reads the command as it is written. It
+follows `cd`, variables, globs, `git -C`, `env -C`, `@file` and `file://`.
+It stops a mistake and a plain form. It does not stop a program that builds
+the path when it runs, such as a script or `python3 -c`. Members run as your
+own user, so this rule is not a security boundary.
+
 A pairing code lets a browser act as you, so Collab gives none to a member.
 On the group's local socket, Collab refuses a code to every process that
 it started, and it refuses `collab web remote` in a member's shell. Two

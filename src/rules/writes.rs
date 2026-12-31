@@ -18,19 +18,25 @@
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
-use super::command::{cargo_sub, command_at, inner, loads_code, lock_command_at, option_value, past_keywords, program, sets_variables, split_env, texts};
-use super::git::{git_one_dir, git_parts, git_reads, git_scratch_output, others_branch, standalone_repo};
+use super::command::{
+    cargo_sub, command_at, env_start, inner, loads_code, lock_command_at, option_value, past_keywords, program, sets_variables, split_env, texts,
+};
+use super::expand::{OPEN, PutIn, drive, expand, value};
+use super::git::{git_flag, git_one_dir, git_parts, git_reads, git_scratch_output, git_start, others_branch, standalone_repo};
 use super::paths::{
     self, ANY, ASK_HINT, CREDENTIAL_NAMES, HOLDS_CREDENTIALS, PrivateSettings, collab_name, credential, credential_glob, credentials, credentials_refusal,
-    in_tree, lexical, own_tree, person_file, private_settings, shut, trust_glob, under,
+    environ, in_tree, lexical, own_tree, person_file, private_settings, shut, trust_glob, under,
 };
-use super::reads::{awk_code, awk_program, compound_read, names_only, paths, pipes_to_xargs_read, read_option, read_override, reads, recursive, searches_here};
+use super::reads::{
+    GIT_SEARCH, awk_code, awk_program, compound_read, names_only, paths, pipes_to_xargs_read, read_option, read_override, read_paths, reads, recursive,
+    searches_here,
+};
 use super::refusals;
 use super::runs::{edited, in_place_refusal};
 use super::sed::{sed_in_place, sed_written};
 use super::shell::{
-    Dollar, Word, braces, closing, command_slice, command_tail, dollars, group_start, joined, mktemp_dir, read_group, shell_words, simple_group_source, starts,
-    substitutions,
+    Dollar, Word, braces, command_slice, command_tail, dollars, glued, group_start, joined, mktemp_dir, read_group, shell_words, simple_group_source, starts,
+    substitution_end, substitutions,
 };
 use super::{main_build_text, main_target};
 
@@ -131,147 +137,6 @@ pub(super) fn redirected(data: &Path, name: Option<&str>, cwd: &Path, home: Opti
     shell_write(data, name, cwd, home, command, None).map(|(reason, _)| reason)
 }
 
-/// Word `t` with a leading `~`, `$HOME`, `${HOME}` or `$NAME` put in, as
-/// the shell would: a NAME set earlier in the command (`vars`, where
-/// `$PWD` and `$OLDPWD` follow its cd, none when this cannot tell where;
-/// before one, `$PWD` is `pwd`), else the one in this process's
-/// environment. None when it starts with a variable this cannot tell. On
-/// Windows `$USERPROFILE` is the home too, and Git Bash's /c/ is C:/.
-pub(super) fn expand(t: &str, vars: &[(String, Option<String>)], home: Option<&Path>, pwd: Option<&Path>, env: ShellVar<'_>) -> Option<String> {
-    let t = if t == "~" || t.starts_with("~/") {
-        format!("{}{}", home?.to_string_lossy(), &t[1..])
-    } else if let Some(v) = t.strip_prefix('$') {
-        let (var, rest) = variable(v)?;
-        value(var, vars, home, pwd, env)?.0 + rest
-    } else {
-        t.to_owned()
-    };
-    Some(drive(t))
-}
-
-/// The variable that `v`, what follows a `$`, names, and the text after it.
-fn variable(v: &str) -> Option<(&str, &str)> {
-    match v.strip_prefix('{') {
-        Some(b) => b.split_once('}'),
-        None => Some(v.split_at(v.find(|c: char| !c.is_ascii_alphanumeric() && c != '_').unwrap_or(v.len()))),
-    }
-}
-
-/// What `expand` puts in for variable `var`, and how many of `vars` were
-/// set before it.
-fn value(var: &str, vars: &[(String, Option<String>)], home: Option<&Path>, pwd: Option<&Path>, env: ShellVar<'_>) -> Option<(String, usize)> {
-    if let Some(i) = vars.iter().rposition(|(n, _)| n == var) {
-        return Some((vars[i].1.clone()?, i));
-    }
-    let shown = |p: Option<&Path>| p.map(|p| p.to_string_lossy().into_owned());
-    let value = match var {
-        "PWD" => shown(pwd),
-        "" => None,
-        _ if env.is_some() => env.and_then(|get| get(var)),
-        _ if var == "HOME" || cfg!(windows) && var == "USERPROFILE" => shown(home),
-        _ => std::env::var(var).ok(),
-    }?;
-    Some((value, 0))
-}
-
-/// What a path holds that can name more than one, once its values are put in.
-const OPEN: [char; 5] = [ANY, '*', '?', '[', '{'];
-
-/// Puts in what the shell expands in a word. Only the credential and trust
-/// checks read it: their refusals show no path, so no value.
-struct PutIn<'a> {
-    home: Option<&'a Path>,
-    pwd: Option<&'a Path>,
-    env: ShellVar<'a>,
-    /// How many more values it puts in: a value can hold a variable too.
-    left: u32,
-    /// Whether it wrote a choice, as a brace: `{value,default}`.
-    choices: bool,
-}
-
-impl PutIn<'_> {
-    /// Word `t` with each expansion put in. One this cannot tell is `ANY`.
-    /// `${D:-x}` is a choice of D and x, `${D%x}` of D and `ANY`.
-    fn word(&mut self, t: &str, vars: &[(String, Option<String>)]) -> String {
-        let in_name = |c: char| c.is_ascii_alphanumeric() || c == '_';
-        let mut out = String::with_capacity(t.len());
-        let mut rest = t;
-        while let Some(at) = rest.find(['$', '`']) {
-            out.push_str(&rest[..at]);
-            let from = &rest[at..];
-            let b = from.as_bytes();
-            // how long the expansion is, its variable, and what changes that
-            let (len, name, change) = match b {
-                [b'`', ..] => (closing(b, 1, b'`') + 1, "", ""),
-                [_, b'(', ..] => (closing(b, 2, b')') + 1, "", ""),
-                [_, b'{', ..] => {
-                    let mut depth = 0;
-                    let end = b.iter().position(|c| {
-                        match c {
-                            b'{' => depth += 1,
-                            b'}' => depth -= 1,
-                            _ => {}
-                        }
-                        *c == b'}' && depth == 0
-                    });
-                    let end = end.unwrap_or(b.len());
-                    let (name, change) = from[2..end].split_at(from[2..end].find(|c| !in_name(c)).unwrap_or(end - 2));
-                    (end + 1, name, change)
-                }
-                [_, c, ..] if in_name(*c as char) => {
-                    let end = from[1..].find(|c| !in_name(c)).map_or(b.len(), |n| n + 1);
-                    (end, &from[1..end], "")
-                }
-                // a value that ends so was a $(…): D=$(x)
-                [_] | [_, b'@' | b'*' | b'#' | b'?' | b'-' | b'$' | b'!', ..] => (2, "", ""),
-                _ => {
-                    out.push('$');
-                    rest = &from[1..];
-                    continue;
-                }
-            };
-            rest = from.get(len..).unwrap_or_default();
-            let known = if self.left == 0 || name.is_empty() { None } else { value(name, vars, self.home, self.pwd, self.env) };
-            let known = known.map(|(value, before)| {
-                self.left -= 1;
-                // P=../$D: D is what it was when P was set
-                self.word(&value, &vars[..before])
-            });
-            let operand = change.strip_prefix(':').unwrap_or(change);
-            let other = match operand.chars().next() {
-                None | Some('?') => None,
-                Some('-' | '=' | '+') if self.left > 0 => {
-                    self.left -= 1;
-                    Some(self.word(&operand[1..], vars))
-                }
-                Some(_) => known.is_some().then(|| ANY.to_string()),
-            };
-            let mut any = [0; 4];
-            let put = known.as_deref().unwrap_or(ANY.encode_utf8(&mut any));
-            match other {
-                None => out.push_str(put),
-                Some(other) => {
-                    self.choices = true;
-                    out.extend(["{", put, ",", &other, "}"]);
-                }
-            }
-        }
-        out.push_str(rest);
-        out
-    }
-}
-
-/// On Windows, a Git Bash path's drive (/c/Users) as Windows names it
-/// (C:/Users); else `t` as it is.
-fn drive(t: String) -> String {
-    match t.as_bytes() {
-        [b'/', d, rest @ ..] if cfg!(windows) && d.is_ascii_alphabetic() && rest.first().is_none_or(|&b| b == b'/') => {
-            format!("{}:/{}", d.to_ascii_uppercase() as char, t.get(3..).unwrap_or(""))
-        }
-        _ => t,
-    }
-}
-
 /// The variables and the directory of a command that exported one. Only
 /// the build rule reads them: to the other rules an export is unknown.
 #[derive(Clone)]
@@ -325,7 +190,12 @@ fn writes(
     // whether word `t` may name a credential, at no cost for most: its
     // name is one, a variable, ~, a brace or a glob is put in first, or
     // `here` is in one
-    let named = |inside: bool, t: &str| inside || t.starts_with('~') || t.contains(['$', '`', '{', '*', '?', '[']) || t.split(['/', '\\']).any(credential_name);
+    let named = |inside: bool, t: &str| {
+        inside
+            || t.starts_with('~')
+            || t.contains(['$', '`', '{', '*', '?', '['])
+            || t.split(['/', '\\']).any(|part| credential_name(part) || part == "environ")
+    };
     // where `t` from `here` is, when it is a file this can tell, and its
     // part from a glob on: a glob, also one a variable holds, reaches what
     // is under the part before it (~/.collab/*/*/rules)
@@ -348,13 +218,15 @@ fn writes(
     let words = shell_words(command);
     // read only for a $ or a { in a word that a decision needs whole
     let dollars = std::cell::LazyCell::new(|| dollars(command));
+    // read only for a word or a command that goes on after a $(…)
+    let glued = std::cell::LazyCell::new(|| glued(command));
     // the index in `words` of the word that `t` is a part of
     let word_of = |t: &str| words.iter().position(|w| matches!(w, Word::Text(w, _) if w.as_bytes().as_ptr_range().contains(&t.as_ptr())));
     // whether search `name`, the word `first` past `prefix`, reads the
     // directory it runs in. xargs gives its command no input, and the
     // paths it reads, but for -I: that puts them where the command says
     let here_searched = |name: &str, first: &str, prefix: &[&str]| {
-        if !matches!(name, "rg" | "grep" | "egrep" | "fgrep" | "ag" | "ack") {
+        if !matches!(name, "rg" | "grep" | "egrep" | "fgrep" | "ag" | "ack" | GIT_SEARCH) {
             return false;
         }
         let Some(at) = word_of(first) else { return false };
@@ -370,8 +242,10 @@ fn writes(
     // `t`, a part of word `at`, with what the shell expands put in, and
     // whether a brace in it is a choice of `PutIn`
     let whole_text = |here: &Option<PathBuf>, at: Option<usize>, t: &str, vars: &[(String, Option<String>)]| {
-        let whole = at.filter(|_| t.ends_with('$') || t.contains('`')).map_or(Cow::Borrowed(t), |at| joined(&words, at, t));
-        let mut put = PutIn { home, pwd: here.as_deref(), env, left: 64, choices: whole.contains("{,") && whole.contains(ANY) };
+        let whole = at.filter(|_| t.ends_with('$') || t.contains('`')).map_or(Cow::Borrowed(t), |at| joined(&words, &glued, at, t));
+        // a brace after a $(…) is in another of `words`: take it as one
+        let choices = t.ends_with('$') && matches!(whole, Cow::Owned(_));
+        let mut put = PutIn { home, pwd: here.as_deref(), env, left: 64, choices };
         // a $ that ends the word as written is text: rg 'x$' src
         let (text, end) = whole.strip_suffix('$').map_or((&*whole, ""), |text| (text, "$"));
         (put.word(text, vars) + end, put.choices)
@@ -406,13 +280,87 @@ fn writes(
         made.wide || made.words.iter().any(|t| one(t))
     };
     let reaches = |here: &Option<PathBuf>, t: &str, vars: &[(String, Option<String>)], deep| {
-        judge(here, t, vars, &mut |place, pattern| match pattern {
-            None => credential(creds(), place, deep),
-            // an unknown name right under / is more often a search's
-            // pattern than a directory: rg "/$name" src
-            Some(pattern) => credential_glob(creds(), place, pattern, deep && !(pattern.starts_with(ANY) && place == Path::new("/"))),
+        judge(here, t, vars, &mut |place, pattern| {
+            environ(place, pattern)
+                || match pattern {
+                    None => credential(creds(), place, deep),
+                    // an unknown name right under / is more often a search's
+                    // pattern than a directory: rg "/$name" src
+                    Some(pattern) => credential_glob(creds(), place, pattern, deep && !(pattern.starts_with(ANY) && place == Path::new("/"))),
+                }
         })
     };
+    // where a cd or an option's directory `t` goes from `from`, for the
+    // credential check: what this cannot tell in it is a glob
+    let follow = |from: &Option<PathBuf>, t: &str, vars: &[(String, Option<String>)]| {
+        let text = expand(&whole_text(from, word_of(t), t, vars).0, vars, home, from.as_deref(), env)?;
+        Some(from.as_ref()?.join(text))
+    };
+    // why the command `args`, its program at `at`, is refused as a read of a
+    // credential or of a directory that holds one; `after` is what follows it
+    let credential_read =
+        |step: usize, args: &[&str], mut at: usize, after: &[Word], spot: &Option<PathBuf>, vars: &[(String, Option<String>)], inside: bool| {
+            let prefix = &args[..at];
+            let mut from = Cow::Borrowed(spot);
+            // the words from this index on are read from `from`
+            let mut moved = 0;
+            if let Some((dir, inner)) = env_start(args, at) {
+                from = Cow::Owned(follow(&from, dir, vars));
+                (at, moved) = (inner, inner);
+            }
+            let program = program(args[at]);
+            let (mut name, mut tree) = (program, false);
+            if program == "git" {
+                let (dirs, sub) = git_start(&args[at + 1..]);
+                for dir in dirs {
+                    from = Cow::Owned(follow(&from, dir, vars));
+                }
+                at += 1 + sub;
+                moved = at;
+                let sub = args.get(at).copied().unwrap_or_default();
+                tree = matches!(sub, "show" | "cat-file" | "diff" | "grep");
+                let options = args.iter().skip(at + 1).take_while(|a| **a != "--");
+                if matches!(sub, "grep" | "diff") && options.into_iter().any(|a| git_flag(a, "--no-index")) {
+                    name = GIT_SEARCH;
+                }
+            }
+            let rest = args.get(at + 1..).unwrap_or_default();
+            // a name printed or listed reads none
+            let search = args.get(at).is_some_and(|first| here_searched(name, first, prefix));
+            let deep = search || recursive(name, rest) || name == "find" && pipes_to_xargs_read(after);
+            if names_only(name) && !deep {
+                return None;
+            }
+            // the directory it runs in, when it names no other
+            let implicit_root = (search
+                || name == "find"
+                    && deep
+                    && rest.iter().find(|&&arg| !matches!(arg, "-H" | "-L" | "-P")).is_none_or(|arg| arg.starts_with('-') || *arg == "!"))
+            .then_some((args.len(), "."));
+            let started = match &from {
+                Cow::Borrowed(_) => inside,
+                // git's words are more often revisions than paths
+                Cow::Owned(dir) => held(dir) || program != "git" && dir.as_ref().and_then(|d| d.to_str()).is_some_and(|d| d.contains(OPEN)),
+            };
+            let view = |i: usize| if i < moved { (spot, inside, false) } else { (&*from, started, deep) };
+            let (i, t) = args
+                .iter()
+                .enumerate()
+                // a search takes no file after a @: rg a@b src
+                .flat_map(|(i, a)| if deep && !tree { paths(a) } else { read_paths(a, tree && i > at) }.into_iter().map(move |t| (i, t)))
+                .chain(implicit_root)
+                .find(|&(i, t)| {
+                    let (from, inside, deep) = view(i);
+                    !t.starts_with('-') && (deep || named(inside, t)) && reaches(from, t, vars, deep)
+                })?;
+            // a search over a directory that holds one wants a smaller directory
+            let (from, _, deep) = view(i);
+            Some(if deep && !reaches(from, t, vars, false) {
+                format!("Command {step} ({program}) reads {HOLDS_CREDENTIALS}")
+            } else {
+                format!("Command {step} ({program}): {}", credentials_refusal(command, t))
+            })
+        };
     // the person's settings that `t` names only once its variables, braces
     // or globs are put in; `lists` for a program that only names files
     let hidden = |here: &Option<PathBuf>, t: &str, vars: &[(String, Option<String>)], lists: bool| {
@@ -541,6 +489,9 @@ fn writes(
     // where the credential check reads a relative path from, when the cd
     // there named a variable or a glob: `here` keeps those as written
     let mut loose: Option<PathBuf> = None;
+    // where the words after a $(…) start that were judged with the command
+    // before it: of these only the redirects are left to check
+    let mut tails: Vec<usize> = Vec::new();
     while !remaining.is_empty() {
         match paren.take() {
             Some("(") => outer.push((here.clone(), vars.len(), exported.clone(), inside, loose.clone())),
@@ -554,7 +505,7 @@ fn writes(
             None => {}
         }
         let base = words.len() - remaining.len();
-        if group_start(remaining) && !rebound && simple_group_source(command_tail(command, base)) {
+        if !tails.contains(&base) && group_start(remaining) && !rebound && simple_group_source(command_tail(command, base)) {
             let dollar = |i, kind| dollars.contains(&(base + i, kind));
             let mut denied = None;
             let group = read_group(remaining, dollar, |args, var| {
@@ -564,10 +515,17 @@ fn writes(
                 {
                     return false;
                 }
+                let (spot, known) = (if loose.is_some() { &loose } else { &here }, exported.as_ref().map_or(&vars, |e| &e.vars));
+                // git's words are not all paths from here
+                if name == "git"
+                    && let Some(why) = credential_read(step + 1, args, 0, &[], spot, known, inside)
+                {
+                    denied = Some(why);
+                    return false;
+                }
                 let search = here_searched(name, name, &[]);
                 let deep = search || recursive(name, rest);
                 let mut safe_path = |arg: &str| {
-                    let (spot, known) = (if loose.is_some() { &loose } else { &here }, exported.as_ref().map_or(&vars, |e| &e.vars));
                     if (!names_only(name) || deep) && (deep || named(inside, arg)) && reaches(spot, arg, known, deep) {
                         denied = Some(if deep && !reaches(spot, arg, known, false) {
                             format!("Command {} ({name}) reads {HOLDS_CREDENTIALS}", step + 1)
@@ -648,11 +606,25 @@ fn writes(
                 }
             }
         }
-        let args = texts(cmd);
-        // the index in `words` of this command's first word
-        let from = words.len() - after.len() - cmd.len();
-        let keeps_dollar =
-            || args.iter().any(|a| a.contains('$')) && dollars.iter().any(|&(at, dollar)| dollar == Dollar::Text && (from..from + cmd.len()).contains(&at));
+        if tails.contains(&base) {
+            continue;
+        }
+        let mut args = texts(cmd);
+        // the words after a $(…) are more of this command, unless the $(…)
+        // gives its program: then they are judged as a command of their own
+        let mut end = words.len() - after.len();
+        while let Some(close) = substitution_end(&words, end) {
+            let at = command_at(&args);
+            if args.get(at).is_some_and(|program| program.ends_with('$')) || at < args.len() && lock_command_at(&args, at).is_err() {
+                break;
+            }
+            let tail = close + 1;
+            end = words[tail..].iter().position(|w| matches!(w, Word::Op(op) if starts(op))).map_or(words.len(), |n| tail + n);
+            // text right after the `)` is of the word before it (`joined`)
+            args.extend(texts(&words[tail..end]).into_iter().skip(usize::from(glued.contains(&close))));
+            tails.push(tail);
+        }
+        let keeps_dollar = || args.iter().any(|a| a.contains('$')) && dollars.iter().any(|&(at, dollar)| dollar == Dollar::Text && (base..end).contains(&at));
         // what env -S runs is held as a shell's -c is
         if let Some(inner) = split_env(&args).filter(|_| depth < 3) {
             if let Some((reason, focus)) = writes(data, own, cwd, home, here.clone(), &inner, depth + 1, env, exported.as_ref().map(Exported::child)) {
@@ -737,28 +709,8 @@ fn writes(
         {
             return Some((settings.message(false), None));
         }
-        // a credential read, or a directory that holds one read whole; a
-        // name printed or listed reads none
-        let search = here_searched(name, first, prefix);
-        let deep = search || recursive(name, rest) || name == "find" && pipes_to_xargs_read(after);
-        // the directory it runs in, when it names no other
-        let implicit_root = (search
-            || name == "find" && deep && rest.iter().find(|&&arg| !matches!(arg, "-H" | "-L" | "-P")).is_none_or(|arg| arg.starts_with('-') || *arg == "!"))
-        .then_some(".");
-        if (!names_only(name) || deep)
-            && let Some(t) = args
-                .iter()
-                .copied()
-                .flat_map(paths)
-                .chain(implicit_root)
-                .filter(|t| !t.starts_with('-') && (deep || named(inside, t)))
-                .find(|t| reaches(spot, t, known, deep) || patch && reaches(&patch_here, t, known, deep))
-        {
-            // a search over a directory that holds one wants a smaller directory
-            if deep && !reaches(spot, t, known, false) {
-                return Some((format!("Command {step} ({name}) reads {HOLDS_CREDENTIALS}"), None));
-            }
-            return Some((format!("Command {step} ({name}): {}", credentials_refusal(command, t)), None));
+        if let Some(why) = credential_read(step, &args, executable, &words[end..], spot, known, inside) {
+            return Some((why, None));
         }
         if opens
             && let Some(settings) = rest
@@ -892,10 +844,7 @@ fn writes(
                     Some(t) => at(here, t, vars),
                     None => home.map(Path::to_path_buf),
                 };
-                let open = rest.first().filter(|t| !t.starts_with('-') && unclear(t)).and_then(|t| {
-                    let text = expand(&whole_text(spot, word_of(t), t, known).0, known, home, spot.as_deref(), env)?;
-                    Some(spot.as_ref()?.join(text))
-                });
+                let open = rest.first().filter(|t| !t.starts_with('-') && unclear(t)).and_then(|t| follow(spot, t, known));
                 if let Some(e) = &mut exported {
                     let to = went(&e.here, &e.vars);
                     e.vars.push(("OLDPWD".into(), shown(&e.here)));

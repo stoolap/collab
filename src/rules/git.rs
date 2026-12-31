@@ -90,6 +90,20 @@ pub(super) fn git_parts<'a>(mut args: &'a [&'a str]) -> Result<(&'a str, &'a [&'
     Ok(("", &[]))
 }
 
+/// The directories that git's `args` name with -C, each from the one before,
+/// and where its subcommand is: past options `git_parts` does not take too.
+pub(super) fn git_start<'a>(args: &[&'a str]) -> (Vec<&'a str>, usize) {
+    let (mut dirs, mut at) = (Vec::new(), 0);
+    while let Some(a) = args.get(at).filter(|a| a.starts_with('-')) {
+        at += 1;
+        if matches!(*a, "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace" | "--config-env") {
+            dirs.extend(args.get(at).filter(|_| *a == "-C"));
+            at += 1;
+        }
+    }
+    (dirs, at)
+}
+
 /// The one repository git's `args` name with -C or --git-dir, and git's
 /// subcommand; None for none, two, or another option not known.
 pub(super) fn git_one_dir<'a>(args: &[&'a str]) -> Option<(&'a str, &'a str)> {

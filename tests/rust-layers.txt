@@ -14,9 +14,10 @@ cfg src/harness/antigravity/hooks.rs 17 # Hook launch, paths and executable perm
 cfg src/harness/claude/session_env.rs 5 # Session file sizing and replacement.
 cfg src/main.rs 9 # Process restart and entry point handling.
 cfg src/mcp/stdio.rs 14 # Environment, shell and cancellable child pipes.
+cfg src/rules/expand.rs 2 # The Windows home variable and Git Bash drives.
 cfg src/rules/paths.rs 3 # Windows path case and containment.
 cfg src/rules/reads.rs 1 # Shell comparison.
-cfg src/rules/writes.rs 3 # Path normalization.
+cfg src/rules/writes.rs 1 # The Windows home variable.
 cfg src/runtime/askpass.rs 3 # The desktop is its own password helper on Windows, and only a job's process may ask.
 cfg src/runtime/move_lines.rs 5 # Roll back created directories by handle on Unix; other hosts require existing parents.
 cfg src/runtime/runs.rs 4 # Members' runs are watched on Unix only. A member finds the group's collab by a link there, by the program's folder on Windows.

@@ -329,58 +329,75 @@ fn scan(
 
 /// `t`, the end of word `at` of `words`, with the rest of the shell's word:
 /// `shell_words` ends a word at an unquoted `$(…)` or in an unquoted `` `…` ``.
-/// What such a one gives is `ANY`. The text after a `$(…)` can be a word of
-/// its own, so it is a choice: `en$(x)/bob` is `en` ANY `{,/bob}`.
-pub(super) fn joined<'a>(words: &[Word], mut at: usize, t: &'a str) -> Cow<'a, str> {
+/// What such a one gives is `ANY`. `glued` are the `)` that the word goes on
+/// after: `en$(x)/bob` is `en` ANY `/bob`, and `$(x) /bob` is two words.
+pub(super) fn joined<'a>(words: &[Word], glued: &[usize], mut at: usize, t: &'a str) -> Cow<'a, str> {
     let mut out = Cow::Borrowed(t);
-    let mut open = 0;
     // more in one word than a path has are not followed
     for _ in 0..8 {
-        let next = &words[at + 1..];
-        let mut depth = 0;
-        let end = if out.ends_with('$') && matches!(next.first(), Some(Word::Op(op)) if op == "(") {
+        if out.ends_with('$')
+            && let Some(close) = substitution_end(words, at + 1)
+        {
             let word = out.to_mut();
             word.pop();
             word.push(ANY);
-            next.iter().position(|w| {
-                match w {
-                    Word::Op(op) if op == "(" => depth += 1,
-                    Word::Op(op) if op == ")" => depth -= 1,
-                    _ => {}
-                }
-                depth == 0
-            })
+            let Some(Word::Text(t, _)) = words.get(close + 1).filter(|_| glued.contains(&close)) else { break };
+            word.push_str(t);
+            at = close + 1;
         } else if out.bytes().filter(|&b| b == b'`').count() % 2 == 1 {
             let from = out.rfind('`').unwrap_or(out.len());
             let word = out.to_mut();
             word.truncate(from);
             word.push(ANY);
-            let end = next.iter().position(|w| matches!(w, Word::Text(t, _) if t.contains('`')));
-            if let Some(Word::Text(t, _)) = end.map(|end| &next[end]) {
+            let next = &words[at + 1..];
+            let Some(end) = next.iter().position(|w| matches!(w, Word::Text(t, _) if t.contains('`'))) else { break };
+            if let Word::Text(t, _) = &next[end] {
                 word.push_str(t.split_once('`').map_or("", |(_, rest)| rest));
             }
-            let Some(end) = end else { break };
             at += 1 + end;
-            continue;
         } else {
             break;
-        };
-        let Some(end) = end else { break };
-        at += 1 + end;
-        // a text with a space is a program, not a path: awk -v f=$(x) '{…}'
-        let Some(Word::Text(t, _)) = words.get(at + 1) else { break };
-        if t.contains(char::is_whitespace) {
-            break;
         }
-        at += 1;
-        let word = out.to_mut();
-        word.push_str("{,");
-        word.push_str(t);
-        open += 1;
     }
-    if open > 0 {
-        out.to_mut().extend(std::iter::repeat_n('}', open));
+    out
+}
+
+/// The `)` of the unquoted `$(…)`, `<(…)` or `>(…)` whose `(` is word `at`:
+/// what follows it is more of the command that the substitution is in.
+pub(super) fn substitution_end(words: &[Word], at: usize) -> Option<usize> {
+    let opens = match words.get(at.checked_sub(1)?)? {
+        Word::Text(t, _) => t.ends_with('$'),
+        Word::Op(op) => op == "<" || op == ">",
+    };
+    if !opens || !matches!(&words.get(at)?, Word::Op(op) if op == "(") {
+        return None;
     }
+    let mut depth = 0;
+    let end = words[at..].iter().position(|w| {
+        match w {
+            Word::Op(op) if op == "(" => depth += 1,
+            Word::Op(op) if op == ")" => depth -= 1,
+            _ => {}
+        }
+        depth == 0
+    })?;
+    Some(at + end)
+}
+
+/// The index in `shell_words` of each `)` with text right after it.
+pub(super) fn glued(command: &str) -> Vec<usize> {
+    let mut out = Vec::new();
+    scan(
+        command,
+        |_| {},
+        false,
+        |word, _, to| {
+            if command[..to].ends_with(')') && command[to..].starts_with(|c: char| !c.is_whitespace() && !";|&<>()".contains(c)) {
+                out.push(word);
+            }
+        },
+        |_, _| {},
+    );
     out
 }
 

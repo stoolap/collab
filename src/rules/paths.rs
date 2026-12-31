@@ -25,6 +25,9 @@ pub(super) fn closed(data: &Path, name: Option<&str>, cwd: &Path, tool: &str, in
         if reaches(false) {
             return Some(CREDENTIALS.into());
         }
+        if environ(&at, None) {
+            return Some(ENVIRON.into());
+        }
         if tool == "Grep" && reaches(true) {
             return Some(format!("Grep reads {HOLDS_CREDENTIALS}"));
         }
@@ -191,11 +194,33 @@ pub(super) fn trust_glob(data: &Path, dir: &Path, pattern: &str) -> bool {
 
 pub(super) const CREDENTIALS: &str = "Only the person can read collab's credentials. Ask the person for what you need from them.";
 
+const ENVIRON: &str = "The environment of another process can hold collab's credentials. Only the person can read it. You can read /proc/self/environ.";
+
+/// Whether `at`, with glob `pattern` in it, is the environment of a process
+/// that is not the reader itself, as Linux shows it: /proc/1234/environ.
+pub(super) fn environ(at: &Path, pattern: Option<&str>) -> bool {
+    let at = lexical(&at.join(pattern.unwrap_or_default()));
+    let mut parts = at.iter().skip(1).map(|part| part.to_str().unwrap_or_default());
+    let mut is = |name: &str| parts.next().is_some_and(|part| glob(part, name));
+    if !is("proc") {
+        return false;
+    }
+    let rest: Vec<&str> = parts.collect();
+    match rest[..] {
+        [process, file] => !matches!(process, "self" | "thread-self") && glob(file, "environ"),
+        [process, task, _, file] => process != "self" && glob(task, "task") && glob(file, "environ"),
+        _ => false,
+    }
+}
+
 /// `CREDENTIALS` for word `t` of `command`: names `t` when it is a path
 /// pattern that is safe to show. It is not when it holds more than path and
 /// pattern characters or a run as long as a key, or when `command`, masked,
 /// does not show it as written (a secret, or a variable's value put in).
 pub(super) fn credentials_refusal(command: &str, t: &str) -> String {
+    if t.ends_with("environ") {
+        return ENVIRON.into();
+    }
     let word = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-');
     let safe = t.contains(['*', '?', '['])
         && t.len() <= 120
