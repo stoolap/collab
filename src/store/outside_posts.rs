@@ -28,7 +28,7 @@ impl Session {
                 return Err(error);
             }
             let reason = "Send this message to the group of another project.";
-            let id = self.ask_shown(member, "post", &crate::runtime::hub::cut(&crate::text::secrets::mask(project), 200), "post", reason)?;
+            let id = self.ask_shown(member, "post", &crate::text::cut(&crate::text::secrets::mask(project), 200), "post", reason)?;
             self.db.execute(
                 "INSERT INTO outside_posts (id, member, target, project, group_key, body) VALUES ($1, $2, $3, $4, $5, $6)",
                 (id, member, target, project, group_key, body),

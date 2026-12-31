@@ -46,12 +46,13 @@ mod questions;
 mod quick;
 mod read_marks;
 mod tasks;
+pub use crate::text::cut;
 pub use board::BOARD_UNCHANGED;
 use members::voters;
 pub use members::{Pays, Role, role_of};
 use mentions::{addressed, unquoted};
-pub use mentions::{cut, for_each_mention, reply};
 pub(crate) use mentions::{for_each_addressed, own_words};
+pub use mentions::{for_each_mention, reply};
 pub use posts::Posted;
 #[cfg(test)]
 use posts::SAID;

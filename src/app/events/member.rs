@@ -364,6 +364,51 @@ impl App {
         self.tool_ended(ix, is_error, if denied { "Denied" } else { &text });
     }
 
+    pub(super) fn forwarded_card(&mut self, name: &str, card: crate::runtime::forward::Card) {
+        use crate::runtime::forward::Card;
+        let i = agents::find(&self.agents, name);
+        if let Card::Outside { event, answer } = card {
+            return self.member_approval_request(i.filter(|&i| !self.agents[i].removed), name.into(), *event, None, Some(answer));
+        }
+        let Some(i) = i else { return };
+        // a dropped answer refuses the call: the turn that made it is not
+        // the member's working one
+        let closed = |stop: &std::sync::atomic::AtomicBool, in_plan: bool| {
+            stop.load(std::sync::atomic::Ordering::SeqCst)
+                || self.agents[i].stopped
+                || (!in_plan && self.agents[i].mode(&self.opts) == "plan")
+                || !matches!(self.agents[i].status, Status::Working | Status::Asking)
+        };
+        match card {
+            Card::Outside { .. } => unreachable!(),
+            Card::Saved { answer, stop } => {
+                if !closed(&stop, false) {
+                    let _ = answer.send(crate::mcp_tools::Approval::Once);
+                }
+            }
+            Card::Ask { mut event, answer, warning, stop } => {
+                // collab's own tools, which a member in plan mode has too
+                let own = matches!(*event, AgentEvent::BrowserAsk { .. } | AgentEvent::OutsideAsk { .. });
+                if closed(&stop, own) {
+                    return;
+                }
+                if let AgentEvent::McpAsk { warning: shown, .. } = &mut *event {
+                    *shown = warning;
+                } else if !own {
+                    return;
+                }
+                self.agent_event_with_reply(i, *event, Some(answer));
+            }
+            Card::Notice(note) => self.agent_event(i, AgentEvent::McpNotice(note)),
+            Card::Closed { request_id, expired } => {
+                self.agent_event(i, AgentEvent::AskWithdrawn { request_id });
+                if expired {
+                    self.info(format!("@{name}: {}", crate::runtime::forward::EXPIRED));
+                }
+            }
+        }
+    }
+
     pub(super) fn member_approval_request(
         &mut self,
         i: Option<usize>,

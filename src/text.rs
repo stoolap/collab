@@ -73,6 +73,20 @@ pub fn plain(text: &str, limit: usize) -> String {
     text.chars().filter(|&c| c == '\n' || !hidden(c)).take(limit).collect::<String>().trim().to_owned()
 }
 
+/// `s` cut to `n` cells, with "…" when cut: a wide character counts its
+/// two.
+pub fn cut(s: &str, n: usize) -> String {
+    use unicode_width::UnicodeWidthChar;
+    let mut w = 0;
+    match s.char_indices().find(|&(_, c)| {
+        w += c.width().unwrap_or(0);
+        w > n
+    }) {
+        Some((i, _)) => format!("{}…", &s[..i]),
+        None => s.to_owned(),
+    }
+}
+
 /// The most characters of a `/rename` name that a title or a list row shows.
 pub(crate) const NAME_CHARS: usize = 40;
 

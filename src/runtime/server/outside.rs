@@ -214,17 +214,9 @@ fn deliver(from: &Sender, post: &OutsidePost, stop: &dyn Fn() -> bool, note: &mu
 }
 
 fn group_key(paths: &Paths) -> Result<String, String> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let db = std::fs::metadata(paths.data.join("db")).map_err(|_| MOVED)?;
-        Ok(format!("{}:{}", db.dev(), db.ino()))
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = paths;
-        Err(UNSUPPORTED.into())
-    }
+    let db = std::fs::metadata(paths.data.join("db")).map_err(|_| MOVED)?;
+    let (dev, ino) = crate::platform::files::unix_id(&db).ok_or(UNSUPPORTED)?;
+    Ok(format!("{dev}:{ino}"))
 }
 
 /// The running group that has the folder `to`, if it is not that of `own`.

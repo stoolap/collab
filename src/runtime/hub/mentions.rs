@@ -125,17 +125,3 @@ pub(crate) fn own_words(line: &str) -> &str {
     }
     if s.trim().is_empty() { line } else { s.trim() }
 }
-
-/// `s` cut to `n` cells, with "…" when cut: a wide character counts its
-/// two.
-pub fn cut(s: &str, n: usize) -> String {
-    use unicode_width::UnicodeWidthChar;
-    let mut w = 0;
-    match s.char_indices().find(|&(_, c)| {
-        w += c.width().unwrap_or(0);
-        w > n
-    }) {
-        Some((i, _)) => format!("{}…", &s[..i]),
-        None => s.to_owned(),
-    }
-}
