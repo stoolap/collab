@@ -44,7 +44,7 @@ pub(crate) mod evidence;
 mod foreign;
 mod merge;
 mod news;
-mod outside;
+pub(crate) mod outside;
 pub(crate) mod pr_flow;
 pub(crate) mod project_check;
 pub(crate) mod review;

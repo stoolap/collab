@@ -123,6 +123,27 @@ impl Hub {
         Ok(self.insert(self.lock(), SYSTEM, kind, body, i64::MAX, None, wake, &about)?.expect("never behind"))
     }
 
+    pub(crate) fn deny_outside_post(&self, post: &crate::store::OutsidePost, body: Option<&str>, stop: impl Fn() -> bool) -> stoolap::Result<bool> {
+        let Some(st) = self.lock_until(&self.state, stop) else { return Ok(false) };
+        let about = About::of(&post.member, None, None);
+        let denied = st.session.deny_outside_post(post.id, body.map(|body| (st.next_msg, body, &about)))?;
+        if denied && let Some(body) = body {
+            self.publish_locked(st, SYSTEM, crate::store::SENT, body, None, Some(&post.member), &about, false);
+        }
+        Ok(denied)
+    }
+
+    pub(crate) fn finish_outside_post(&self, id: i64, member: &str, body: Option<&str>, late: bool) -> stoolap::Result<()> {
+        let st = self.lock();
+        let about = About::of(member, None, None);
+        if st.session.finish_outside_post(id, st.next_msg, body, &about)?
+            && let Some(body) = body
+        {
+            self.publish_locked(st, SYSTEM, crate::store::SENT, body, None, late.then_some(member), &about, false);
+        }
+        Ok(())
+    }
+
     /// Keeps the result of `person`'s `$` command, for the advisors or for
     /// every member: each reads it in its next read. It is no one's word, so
     /// it wakes no one, holds back no one's post and names no one.

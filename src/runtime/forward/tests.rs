@@ -727,7 +727,7 @@ fn a_saved_acp_call_is_not_sent_after_an_earlier_call_became_unknown() {
             match rx.recv_timeout(Duration::from_secs(2)).expect("the call's card").1 {
                 Card::Ask { answer, warning, .. } => break (answer, warning),
                 Card::Notice(_) | Card::Closed { .. } => {}
-                Card::Saved { .. } => panic!("a call that warns asks the person"),
+                Card::Saved { .. } | Card::Outside { .. } => panic!("a call that warns asks the person"),
             }
         };
         answer_saved(rx.recv_timeout(Duration::from_secs(2)).unwrap().1);

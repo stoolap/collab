@@ -2414,7 +2414,7 @@ fn a_restart_does_not_repeat_a_post_to_another_project() {
     let (tx, cards) = mpsc::channel();
     hub.set_forwarded(tx, false);
     let person = std::thread::spawn(move || {
-        let Ok((_, Card::Ask { answer, .. })) = cards.recv_timeout(Duration::from_secs(10)) else { panic!("no card") };
+        let Ok((_, Card::Outside { answer, .. })) = cards.recv_timeout(Duration::from_secs(10)) else { panic!("no card") };
         answer.send(Approval::Once).unwrap();
         cards
     });
@@ -2431,7 +2431,8 @@ fn a_restart_does_not_repeat_a_post_to_another_project() {
     };
     let post = json!({"kind": "finding", "body": "Hi.", "to": there.root.display().to_string()});
     let kept = go(&db, "Tell them.", vec![Some(calls("c1", "post", post)), Some(answer("ok"))]);
-    let (listener, cards) = (other.join().unwrap(), person.join().unwrap());
+    let cards = person.join().unwrap();
+    let listener = other.join().unwrap();
     listener.set_nonblocking(true).unwrap();
     while listener.accept().is_ok() {}
 
@@ -2440,7 +2441,7 @@ fn a_restart_does_not_repeat_a_post_to_another_project() {
     assert!(told.contains("its result is unknown") && told.ends_with("Do not repeat a post that had `to`: tell the person."), "{told}");
     let again = go(&db, "Go on.", vec![Some(answer("ok"))]);
     let told = output(&again, "c1");
-    assert!(told.starts_with("The message was sent, but the other group did not confirm it.") && told == output(&kept, "c1"), "{told}");
+    assert!(told.starts_with("Collab could not confirm that the message arrived.") && told == output(&kept, "c1"), "{told}");
     for request in [&lost, &again] {
         let outputs = request["input"].as_array().unwrap().iter().filter(|i| i["type"] == "function_call_output" && i["call_id"] == "c1");
         assert_eq!(outputs.count(), 1);

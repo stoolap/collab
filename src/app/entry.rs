@@ -250,6 +250,7 @@ pub(crate) struct AskReq {
     pub(super) mcp_warning: Option<(String, String)>,
     /// An Antigravity card belongs to the pending server request.
     pub(super) server_answer: Option<mpsc::Sender<crate::mcp_tools::Approval>>,
+    pub(super) outside_answer: Option<Box<crate::runtime::server::outside::Answer>>,
     /// Its key in the asks table's writer.
     pub(super) row: u64,
     /// The person allowed it always: the row's outcome is "always".

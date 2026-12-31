@@ -5,8 +5,10 @@
 
 use super::*;
 use crate::mcp_tools::Approval;
-use crate::runtime::approval_card::{self, Ended};
+use crate::runtime::approval_card;
 use crate::runtime::member::AgentEvent;
+use crate::store::OutsidePost;
+use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 pub(super) const UNSUPPORTED: &str =
@@ -20,12 +22,10 @@ pub(super) const RELATIVE: &str = "Give to as the absolute path of a folder on t
 pub(super) const SAME_GROUP: &str = "That folder belongs to your own group. Nothing was sent. Post again without to.";
 pub(super) const STOPPED: &str = "The person stopped the post. Nothing was sent.";
 pub(super) const DENIED: &str = "The person denied this message. Nothing was sent. Do not send it again unless the person asks for it.";
-pub(super) const EXPIRED: &str =
-    "The person did not answer the card in 170 seconds. Nothing was sent. Tell the person. Send it again only after the person answers.";
+pub(super) const PENDING: &str = "The card is waiting. Collab sends the message when the person approves it and tells you the result. Do not post it again.";
 pub(super) const NO_SCREEN: &str = "No screen can show the approval card. Nothing was sent. Ask the person to open Collab.";
-pub(super) const CARD_CLOSED: &str = "The approval card closed without an answer. Nothing was sent. Tell the person.";
 pub(super) const MOVED: &str = "The folder belongs to another project now than on the card. Nothing was sent. Post again.";
-pub(super) const UNCERTAIN: &str = "The message was sent, but the other group did not confirm it. It can be there. Do not send it again. Tell the person.";
+pub(super) const UNCERTAIN: &str = "Collab could not confirm that the message arrived. It can be there. Do not send it again. Tell the person.";
 
 /// The most bytes of text: the person reads all of it on the card.
 pub(super) const TEXT_MAX: usize = 16 << 10;
@@ -41,10 +41,103 @@ const ANSWER_MAX: usize = 64 << 10;
 
 /// The member that sends, and its group.
 pub(super) struct Sender<'a> {
-    pub hub: &'a Hub,
+    pub hub: &'a Arc<Hub>,
     pub root: &'a Path,
     pub data: &'a Path,
     pub name: &'a str,
+}
+
+type ResultText = Result<String, String>;
+
+struct Live {
+    stopped: AtomicBool,
+    reply: Mutex<Option<mpsc::Sender<ResultText>>>,
+}
+
+/// The screen holds this until the person answers. No worker waits on it.
+pub(crate) struct Answer {
+    hub: Arc<Hub>,
+    root: PathBuf,
+    data: PathBuf,
+    post: OutsidePost,
+    live: Option<Arc<Live>>,
+}
+
+impl Answer {
+    pub(crate) fn send(self, approval: Approval) -> io::Result<()> {
+        thread::Builder::new().name("outside-post".into()).spawn(crate::platform::log::inherit(move || self.run(approval))).map(drop)
+    }
+
+    pub(super) fn run(self, approval: Approval) {
+        let id = self.post.id;
+        let stopped = || self.hub.is_stopping() || self.live.as_ref().is_some_and(|live| live.stopped.load(Ordering::Acquire));
+        let take_reply = || self.live.as_ref().and_then(|live| live.reply.lock().unwrap_or_else(|e| e.into_inner()).take());
+        if matches!(approval, Approval::Deny) {
+            let reply = take_reply();
+            let note = reply.is_none().then(|| format!("Post to {}: {DENIED}", self.post.project));
+            let result = self.hub.deny_outside_post(&self.post, note.as_deref(), stopped);
+            let why = match &result {
+                Ok(true) => DENIED.into(),
+                Ok(false) => STOPPED.into(),
+                Err(error) => format!("Could not close the pending post: {error}"),
+            };
+            if let Some(reply) = reply {
+                let _ = reply.send(Err(why));
+            } else if result.is_err() {
+                crate::log!("collab: {why}");
+            }
+            return;
+        }
+        let taken = self.hub.write_until(stopped, |s| s.take_outside_post(id));
+        let sending = matches!(&taken, Some(Ok(true)));
+        let reply = take_reply();
+        let mut note = None;
+        let result = match taken {
+            Some(Ok(true)) => {
+                let from = Sender { hub: &self.hub, root: &self.root, data: &self.data, name: &self.post.member };
+                deliver(&from, &self.post, &stopped, &mut note)
+            }
+            None | Some(Ok(false)) => Err(STOPPED.into()),
+            Some(Err(error)) => Err(format!("Could not open the pending post: {error}")),
+        };
+        if sending {
+            let late = reply.is_none();
+            if note.is_none()
+                && let Err(why) = &result
+                && (late || why == UNCERTAIN)
+            {
+                note = Some(format!("Post to {}: {why}", self.post.project));
+            }
+            if let Err(error) = self.hub.finish_outside_post(id, &self.post.member, note.as_deref(), late) {
+                crate::log!("collab: could not finish a post to another project: {error}");
+            }
+        }
+        if let Some(reply) = reply {
+            let _ = reply.send(result);
+        }
+    }
+}
+
+/// Shows a saved request without delivering its message.
+fn show(hub: &Arc<Hub>, root: &Path, data: &Path, post: OutsidePost, live: Option<Arc<Live>>) -> bool {
+    use crate::runtime::forward::Card;
+    let member = post.member.clone();
+    let event =
+        AgentEvent::OutsideAsk { request_id: format!("outside:{}", post.id), project: post.project.clone(), text: post.body.clone(), at: post.at.clone() };
+    let answer = Answer { hub: hub.clone(), root: root.into(), data: data.into(), post, live };
+    hub.forwarded(&member, Card::Outside { event: Box::new(event), answer: Box::new(answer) })
+}
+
+pub(crate) fn restore(hub: &Arc<Hub>, paths: &Paths) -> stoolap::Result<()> {
+    for post in hub.read(|s| s.outside_posts())? {
+        if post.sending {
+            let note = format!("Post to {}: {UNCERTAIN}", post.project);
+            hub.finish_outside_post(post.id, &post.member, Some(&note), true)?;
+        } else {
+            show(hub, &paths.root, &paths.data, post, None);
+        }
+    }
+    Ok(())
 }
 
 /// Err: why nothing was sent, or that it is not known.
@@ -65,36 +158,73 @@ pub(super) fn post(from: &Sender, to: &str, body: &str, stop: &dyn Fn() -> bool)
         return Err(SECRET.into());
     }
     let target = find(from.data, to)?;
-    let project = shown(&target.root);
-    let current = || if stop() || from.hub.is_stopping() { Err(STOPPED) } else { Ok(()) };
-    let event = |request_id| AgentEvent::OutsideAsk { request_id, project: project.clone(), text: text.to_owned() };
-    match approval_card::ask(from.hub, from.name, "outside", event, CARD_TIME, &current) {
-        Ok(Approval::Deny) => return Err(DENIED.into()),
-        Ok(_) => {}
-        Err(ended) => {
-            let why = match ended {
-                Ended::NoScreen => NO_SCREEN,
-                Ended::Expired => EXPIRED,
-                Ended::Closed => CARD_CLOSED,
-                Ended::Over(why) => why,
-            };
-            return Err(why.into());
+    let key = group_key(&target)?;
+    let current = || stop() || from.hub.is_stopping();
+    let saved = from.hub.write_until(current, |s| s.keep_outside_post(from.name, to, &shown(&target.root), &key, text));
+    let Some(post) = saved.ok_or(STOPPED)?.map_err(|e| e.to_string())? else { return Ok(PENDING.into()) };
+    let id = post.id;
+    let (reply, rx) = mpsc::channel();
+    let live = Arc::new(Live { stopped: AtomicBool::new(false), reply: Mutex::new(Some(reply)) });
+    if !show(from.hub, from.root, from.data, post, Some(live.clone())) {
+        from.hub.write(|s| s.withdraw_outside_post(id)).map_err(|e| e.to_string())?;
+        return Err(NO_SCREEN.into());
+    }
+    let until = Instant::now() + CARD_TIME;
+    loop {
+        if from.hub.is_stopping() {
+            return Ok(PENDING.into());
+        }
+        if stop() {
+            live.stopped.store(true, Ordering::Release);
+            let request_id = format!("outside:{id}");
+            if from.hub.write(|s| s.withdraw_outside_post(id)).map_err(|e| e.to_string())? {
+                from.hub.forwarded(from.name, crate::runtime::forward::Card::Closed { request_id, expired: false });
+                return Err(STOPPED.into());
+            }
+            live.reply.lock().unwrap_or_else(|e| e.into_inner()).take();
+            return rx.try_recv().unwrap_or_else(|_| Err(UNCERTAIN.into()));
+        }
+        if Instant::now() >= until && live.reply.lock().unwrap_or_else(|e| e.into_inner()).take().is_some() {
+            return Ok(PENDING.into());
+        }
+        match rx.recv_timeout(SLICE) {
+            Ok(result) => return result,
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(PENDING.into()),
         }
     }
-    let now = find(from.data, to)?;
-    if now.root != target.root {
+}
+
+fn deliver(from: &Sender, post: &OutsidePost, stop: &dyn Fn() -> bool, note: &mut Option<String>) -> ResultText {
+    if stop() {
+        return Err(UNCERTAIN.into());
+    }
+    let now = find(from.data, &post.target)?;
+    if shown(&now.root) != post.project || group_key(&now)? != post.group_key {
         return Err(MOVED.into());
     }
-    let sent = send(&now, from, text, &|| current().is_err())?;
-    let note = match sent {
+    let sent = send(&now, from, &post.body, stop).map_err(|error| if error == STOPPED { UNCERTAIN.into() } else { error })?;
+    let (project, text) = (&post.project, &post.body);
+    *note = Some(match sent {
         Some(id) => format!("@{} posted #{id} to the group of {project}:\n\n{text}", from.name),
         None => format!("@{} sent this to the group of {project}, and it did not confirm it:\n\n{text}", from.name),
-    };
-    if let Err(e) = from.hub.notice_to(store::SENT, &note, None, About::of(from.name, None, None)) {
-        crate::log!("collab: could not keep the record of a message to another project: {e}");
-    }
+    });
     let id = sent.ok_or(UNCERTAIN)?;
-    Ok(format!("Posted #{id} in the group of {}. The number belongs to that group.", folder(&target.root)))
+    Ok(format!("Posted #{id} in the group of {}. The number belongs to that group.", folder(&now.root)))
+}
+
+fn group_key(paths: &Paths) -> Result<String, String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let db = std::fs::metadata(paths.data.join("db")).map_err(|_| MOVED)?;
+        Ok(format!("{}:{}", db.dev(), db.ino()))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = paths;
+        Err(UNSUPPORTED.into())
+    }
 }
 
 /// The running group that has the folder `to`, if it is not that of `own`.

@@ -366,10 +366,11 @@ impl App {
 
     pub(super) fn member_approval_request(
         &mut self,
-        i: usize,
+        i: Option<usize>,
         name: String,
         event: AgentEvent,
         server_answer: Option<mpsc::Sender<crate::mcp_tools::Approval>>,
+        outside_answer: Option<Box<crate::runtime::server::outside::Answer>>,
     ) {
         let mut mcp_warning = None;
         let mut warning_shown = false;
@@ -402,17 +403,22 @@ impl App {
                 let title = format!("Open site\n{origin}");
                 (request_id, "browser".into(), Value::String(origin), Value::Null, false, None, Some(title))
             }
-            AgentEvent::OutsideAsk { request_id, project, text } => {
-                if server_answer.is_none() {
+            AgentEvent::OutsideAsk { request_id, project, text, at } => {
+                if server_answer.is_none() && outside_answer.is_none() {
                     return;
                 }
                 source = "post";
                 why = "Send this message to the group of another project.".into();
-                let title = approval_line("Post to another project", &project);
+                let mut title = approval_line("Post to another project", &project);
+                if !at.is_empty() {
+                    let at = chrono::DateTime::parse_from_rfc3339(&at).map_or(at, |time| time.format("%Y-%m-%d %H:%M %:z").to_string());
+                    title.push_str(&format!("\nRequested: {at}"));
+                }
                 (request_id, "post".into(), Value::String(text), Value::Null, false, None, Some(title))
             }
             // where the call goes, as pinned for it: not read again from the settings
             AgentEvent::McpAsk { request_id, tool, input, server, target, name: mcp_name, warning } => {
+                let Some(i) = i else { return };
                 source = "mcp";
                 warning_shown = warning;
                 // the provider adapter's choice before a card
@@ -440,7 +446,7 @@ impl App {
             }
             _ => unreachable!(),
         };
-        let s = title.unwrap_or_else(|| approval_text(&tool, &input, &self.agents[i].dir));
+        let s = title.unwrap_or_else(|| approval_text(&tool, &input, i.map_or(self.paths.root.as_path(), |i| self.agents[i].dir.as_path())));
         // Keep the destination before the arguments so it stays
         // visible even when the terminal cuts a long card short.
         let (browser, outside) = (source == "browser", source == "post");
@@ -462,14 +468,22 @@ impl App {
         // what the person allowed always for another member, or before
         // this member's session, is allowed again unasked
         let rules = permissions::allow_rules(&suggestions);
-        if !rules.is_empty() && rules.iter().all(|r| permissions::allowed(&self.paths).contains(r)) {
+        if let Some(i) = i
+            && !rules.is_empty()
+            && rules.iter().all(|r| permissions::allowed(&self.paths).contains(r))
+        {
             if let Err(e) = self.agents[i].answer(&request_id, &input, &suggestions, true, true) {
                 self.error(format!("could not answer @{name}: {e}"));
             }
             return;
         }
-        let row = self.ask_log.shown(&self.hub, &name, &tool, if browser { input.as_str().unwrap_or_default() } else { &s }, source, &why);
-        let ix = self.entry(&name, Some(i), Kind::Ask(AskState::Pending), s, detail);
+        let persistent = outside_answer.is_some();
+        let row = if persistent {
+            0
+        } else {
+            self.ask_log.shown(&self.hub, &name, &tool, if browser { input.as_str().unwrap_or_default() } else { &s }, source, &why)
+        };
+        let ix = self.entry(&name, i, Kind::Ask(AskState::Pending), s, detail);
         self.entries[ix].tool_style = Some(if source == "files" {
             agents::ToolStyle::Edit
         } else if source == "mcp" {
@@ -488,12 +502,15 @@ impl App {
             outside,
             mcp_warning,
             server_answer,
+            outside_answer,
             row,
             always: false,
         });
         self.asks.push_back(ix);
         self.arrived(ix);
-        self.agents[i].status = Status::Asking;
+        if !persistent && let Some(i) = i {
+            self.agents[i].status = Status::Asking;
+        }
         self.bell();
     }
 

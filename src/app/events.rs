@@ -728,7 +728,7 @@ impl App {
             | AgentEvent::McpAsk { .. }
             | AgentEvent::BrowserAsk { .. }
             | AgentEvent::OutsideAsk { .. }) => {
-                self.member_approval_request(i, name, event, server_answer);
+                self.member_approval_request(Some(i), name, event, server_answer, None);
             }
             // an edit of a file of the person's: the card shows the rule and
             // the change itself, as the person decides on what it writes
@@ -748,6 +748,7 @@ impl App {
                     outside: false,
                     mcp_warning: None,
                     server_answer: None,
+                    outside_answer: None,
                     row,
                     always: false,
                 });
@@ -764,6 +765,7 @@ impl App {
                     let ix = self.asks.remove(pos).expect("found");
                     if let Some(req) = &mut self.entries[ix].ask {
                         req.server_answer.take();
+                        req.outside_answer.take();
                     }
                     self.settle(ix, AskState::Withdrawn);
                 }
@@ -1076,7 +1078,15 @@ impl App {
     }
 
     pub(super) fn withdraw_asks(&mut self, agent: usize) {
-        let mine: Vec<usize> = self.asks.iter().copied().filter(|&ix| self.entries[ix].agent == Some(agent)).collect();
+        let mine: Vec<usize> = self
+            .asks
+            .iter()
+            .copied()
+            .filter(|&ix| {
+                let entry = &self.entries[ix];
+                entry.agent == Some(agent) && entry.ask.as_ref().is_some_and(|req| req.outside_answer.is_none())
+            })
+            .collect();
         self.asks.retain(|ix| !mine.contains(ix));
         for ix in mine {
             if let Some(req) = &mut self.entries[ix].ask {
@@ -1088,7 +1098,11 @@ impl App {
 
     fn forwarded_card(&mut self, name: &str, card: crate::runtime::forward::Card) {
         use crate::runtime::forward::Card;
-        let Some(i) = agents::find(&self.agents, name) else { return };
+        let i = agents::find(&self.agents, name);
+        if let Card::Outside { event, answer } = card {
+            return self.member_approval_request(i.filter(|&i| !self.agents[i].removed), name.into(), *event, None, Some(answer));
+        }
+        let Some(i) = i else { return };
         // a dropped answer refuses the call: the turn that made it is not
         // the member's working one
         let closed = |stop: &std::sync::atomic::AtomicBool, in_plan: bool| {
@@ -1098,6 +1112,7 @@ impl App {
                 || !matches!(self.agents[i].status, Status::Working | Status::Asking)
         };
         match card {
+            Card::Outside { .. } => unreachable!(),
             Card::Saved { answer, stop } => {
                 if !closed(&stop, false) {
                     let _ = answer.send(crate::mcp_tools::Approval::Once);
@@ -1140,14 +1155,17 @@ impl App {
                 AskState::Denied => "denied",
                 AskState::Withdrawn | AskState::Pending => "withdrawn",
             };
-            self.ask_log.settled(&self.hub, req.row, outcome);
+            if req.row != 0 {
+                self.ask_log.settled(&self.hub, req.row, outcome);
+            }
         }
         self.entries[ix].kind = Kind::Ask(state);
         // how long the member waited on it, for the Tape
         let e = &mut self.entries[ix];
         e.took = e.took.or(Some(e.since.elapsed()));
         if let Some(a) = self.entries[ix].agent {
-            let still = self.asks.iter().any(|&j| self.entries[j].agent == Some(a));
+            let still =
+                self.asks.iter().any(|&j| self.entries[j].agent == Some(a) && self.entries[j].ask.as_ref().is_some_and(|req| req.outside_answer.is_none()));
             if !still && self.agents[a].status == Status::Asking {
                 self.agents[a].status = Status::Working;
             }
@@ -1164,8 +1182,21 @@ impl App {
             return;
         }
         let Some(ix) = self.asks.pop_front() else { return };
-        let (Some(a), Some(req)) = (self.entries[ix].agent, self.entries[ix].ask.as_mut()) else { return };
+        let a = self.entries[ix].agent;
+        let Some(req) = self.entries[ix].ask.as_mut() else { return };
         req.always = allow && always;
+        if let Some(answer) = req.outside_answer.take() {
+            let state = match (answer.send(crate::mcp_tools::Approval::chosen(allow, always)), allow) {
+                (Ok(()), true) => AskState::Allowed,
+                (Ok(()), false) => AskState::Denied,
+                (Err(error), _) => {
+                    self.error(format!("could not answer the post card: {error}"));
+                    AskState::Withdrawn
+                }
+            };
+            return self.settle(ix, state);
+        }
+        let Some(a) = a else { return };
         if let Some(answer) = req.server_answer.take() {
             let state = match (answer.send(crate::mcp_tools::Approval::chosen(allow, always)), allow) {
                 (Ok(()), true) => AskState::Allowed,

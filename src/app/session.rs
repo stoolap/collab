@@ -497,6 +497,9 @@ fn begin(
     if let Err(e) = server::recover_task_waits(&app.hub, &app.paths.root) {
         app.error(format!("could not recover task waits: {e}"));
     }
+    if let Err(e) = server::outside::restore(&app.hub, &app.paths) {
+        app.error(format!("could not recover posts to other projects: {e}"));
+    }
     // what members were told while a restart waited
     let wakes = app.paths.data.join(WAKES_FILE);
     let mut told: Vec<(String, i64, String)> =

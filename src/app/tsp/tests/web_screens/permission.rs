@@ -27,7 +27,71 @@ fn browser(app: &mut App, origin: String) -> std::sync::mpsc::Receiver<crate::mc
 
 /// A member's message to another project, on its card.
 fn outside(app: &mut App, project: &str, text: &str) -> std::sync::mpsc::Receiver<crate::mcp_tools::Approval> {
-    server_card(app, AgentEvent::OutsideAsk { request_id: "outside:fixture".into(), project: project.into(), text: text.into() })
+    server_card(app, AgentEvent::OutsideAsk { request_id: "outside:fixture".into(), project: project.into(), text: text.into(), at: String::new() })
+}
+
+fn pending_post(roster: &[&str]) -> TerminalApp {
+    let mut app = TerminalApp::offline(roster);
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.hub.set_forwarded(tx, false);
+    let project = "/projects/green-fern";
+    let text = "@moss The export is ready. The total is in the last column.";
+    app.hub.write(|s| s.keep_outside_post("kite", project, project, "fixture", text)).unwrap().unwrap();
+    crate::runtime::server::outside::restore(&app.hub, &app.paths).unwrap();
+    let (member, card) = rx.try_recv().unwrap();
+    app.handle(Ev::Forwarded(member, card));
+    app
+}
+
+#[test]
+fn a_restored_post_stays_pending_when_the_member_is_idle() {
+    let mut app = pending_post(&["kite"]);
+    let card = app.ask_serial().unwrap();
+    let detail = &app.entries[*app.asks.front().unwrap()].detail;
+    assert!(detail.contains("Requested: ") && detail.contains("The total is in the last column."), "{detail}");
+    app.withdraw_asks(0);
+    assert_eq!(app.ask_serial(), Some(card));
+}
+
+#[test]
+fn a_restored_post_can_be_denied_when_its_sender_is_not_in_the_roster() {
+    let mut app = pending_post(&["lark"]);
+    let ix = *app.asks.front().unwrap();
+    assert_eq!(app.entries[ix].who, "kite");
+    assert_eq!(app.entries[ix].agent, None);
+    assert_eq!(app.answers().len(), 2);
+    app.answer(false, false);
+    assert!(matches!(app.entries[ix].kind, Kind::Ask(AskState::Denied)));
+    let until = Instant::now() + Duration::from_secs(2);
+    while !app.hub.read(|s| s.outside_posts()).unwrap().is_empty() {
+        assert!(Instant::now() < until, "the post was not denied");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+#[ignore = "run in a Tern pane"]
+fn restored_outside_post_shot_fixture() {
+    use std::io::Write as _;
+    let mut app = pending_post(&["lark"]);
+    app.tern = std::env::var_os("APPROVAL_TERN").is_some();
+    let _surface = if app.tern {
+        let mut session = Session::connect(options()).unwrap().unwrap();
+        let sf = session.open(SurfaceOptions::inline().title("Pending post").role("omp.session")).unwrap();
+        session.stylesheet(sf, "collab", Some(SHEET)).unwrap();
+        session.render(sf, app.view()).unwrap();
+        Some(session)
+    } else {
+        let (cols, rows) = crossterm::terminal::size().unwrap();
+        let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(cols, rows)).unwrap();
+        terminal.draw(|f| app.draw(f)).unwrap();
+        let text = crate::app::buffer_text(terminal.backend().buffer(), true);
+        let mut stdout = std::io::stdout().lock();
+        write!(stdout, "\x1b[2J\x1b[H{}", text.trim_end_matches('\n')).unwrap();
+        stdout.flush().unwrap();
+        None
+    };
+    std::thread::sleep(Duration::from_secs(5));
 }
 
 fn long_origin() -> String {

@@ -28,7 +28,7 @@ mod sent {
     use crate::runtime::forward::Card;
     use crate::runtime::member::AgentEvent;
     use crate::store::{FOREIGN, SENT};
-    use std::sync::mpsc::{Receiver, Sender};
+    use std::sync::mpsc::Receiver;
 
     /// The project Paper Kite, whose member kite sends, and Green Fern.
     struct Trial {
@@ -74,16 +74,16 @@ mod sent {
         }
 
         /// What the post gives, with the person's `answer` to its card.
-        fn post(&mut self, body: &str, answer: impl FnOnce(&str, &str, Sender<Approval>) + Send) -> (String, bool) {
+        fn post(&mut self, body: &str, answer: impl FnOnce(&str, &str, Answer) + Send) -> (String, bool) {
             let to = self.to();
             let (kite, cards) = (self.kite.as_mut().unwrap(), &mut self.cards);
             std::thread::scope(|scope| {
                 let call = scope.spawn(move || call(kite, json!({"kind":"finding","body":body,"to":to}), &AtomicBool::new(false)));
                 let (member, card) = cards.recv_timeout(Duration::from_secs(5)).unwrap();
-                let Card::Ask { event, answer: tx, .. } = card else { panic!("no card") };
+                let Card::Outside { event, answer: tx } = card else { panic!("no card") };
                 let AgentEvent::OutsideAsk { project, text, .. } = *event else { panic!("another card") };
                 assert_eq!(member, "kite");
-                answer(&project, &text, tx);
+                answer(&project, &text, *tx);
                 call.join().unwrap()
             })
         }
@@ -105,6 +105,33 @@ mod sent {
         fn nothing_sent(&self) {
             assert!(Self::posts(&self.fern, FOREIGN).is_empty());
             assert!(Self::posts(&self.hub, SENT).is_empty());
+        }
+
+        fn restart_sender(&mut self) {
+            drop(self.kite.take());
+            self.servers.remove(0).close().unwrap();
+            let (hub, server) = start(&self.paths).unwrap();
+            let (tx, cards) = mpsc::channel();
+            hub.set_forwarded(tx, false);
+            self.kite = Some(Local::join(hub.clone(), &self.paths, "kite").unwrap());
+            self.hub = hub;
+            self.cards = cards;
+            self.servers.insert(0, server);
+            restore(&self.hub, &self.paths).unwrap();
+        }
+
+        fn late_result(&self) -> String {
+            let until = Instant::now() + Duration::from_secs(5);
+            loop {
+                let here = Self::posts(&self.hub, SENT);
+                if let Some(post) = here.first() {
+                    assert_eq!(here.len(), 1);
+                    assert!(self.hub.read(|s| s.outside_posts()).unwrap().is_empty());
+                    return post.body.clone();
+                }
+                assert!(Instant::now() < until, "the post got no result");
+                thread::sleep(Duration::from_millis(20));
+            }
         }
 
         /// Ends Green Fern's server; `serve` then answers on its socket, once.
@@ -166,14 +193,112 @@ mod sent {
     fn without_an_answer_that_allows_it_nothing_is_sent() {
         let mut trial = Trial::new();
         assert_eq!(trial.post("Hi.", |_, _, tx| tx.send(Approval::Deny).unwrap()), (DENIED.into(), true));
-        assert_eq!(trial.post("Hi.", |_, _, tx| drop(tx)), (CARD_CLOSED.into(), true));
-        assert!(matches!(trial.cards.try_recv(), Ok((_, Card::Closed { .. }))));
-        // The time ends: the card closes, and a late answer reaches no one.
-        let mut late = None;
-        assert_eq!(trial.post("Hi.", |_, _, tx| late = Some(tx)), (EXPIRED.into(), true));
-        assert!(matches!(trial.cards.try_recv(), Ok((_, Card::Closed { .. }))));
-        assert!(late.unwrap().send(Approval::Once).is_err());
+        assert_eq!(trial.post("Hi.", |_, _, tx| drop(tx)), (PENDING.into(), false));
+        assert!(trial.cards.try_recv().is_err());
         trial.nothing_sent();
+    }
+
+    #[test]
+    fn a_late_answer_sends_once_even_if_two_cards_are_answered() {
+        let mut trial = Trial::new();
+        let mut late = None;
+        assert_eq!(trial.post("Hi.", |_, _, tx| late = Some(tx)), (PENDING.into(), false));
+        let args = json!({"kind":"finding","body":"Hi.","to":trial.to()});
+        assert_eq!(call(trial.kite.as_mut().unwrap(), args, &AtomicBool::new(false)), (PENDING.into(), false));
+        assert!(trial.cards.try_recv().is_err());
+        trial.nothing_sent();
+        let asks = |trial: &Trial| {
+            let mut out = String::new();
+            trial.hub.read(|s| s.query("SELECT COALESCE(outcome, 'still pending') FROM asks WHERE source = 'post'", 1000, &mut out)).unwrap();
+            out
+        };
+        assert!(asks(&trial).lines().skip(1).any(|line| line.contains("still pending")));
+        restore(&trial.hub, &trial.paths).unwrap();
+        let (_, Card::Outside { answer, .. }) = trial.cards.try_recv().unwrap() else { panic!("no restored card") };
+        late.unwrap().send(Approval::Once).unwrap();
+        answer.send(Approval::Once).unwrap();
+        assert!(trial.late_result().contains("posted #"));
+        let asks = asks(&trial);
+        assert!(asks.contains("allowed") && !asks.lines().skip(1).any(|line| line.contains("still pending")));
+        assert_eq!(Trial::posts(&trial.fern, FOREIGN).len(), 1);
+    }
+
+    #[test]
+    fn a_late_denial_notifies_the_sender_once_even_if_two_cards_are_answered() {
+        let mut trial = Trial::new();
+        let mut late = None;
+        assert_eq!(trial.post("Hi.", |_, _, tx| late = Some(tx)), (PENDING.into(), false));
+        restore(&trial.hub, &trial.paths).unwrap();
+        let (_, Card::Outside { answer, .. }) = trial.cards.try_recv().unwrap() else { panic!("no restored card") };
+        late.unwrap().run(Approval::Deny);
+        answer.run(Approval::Deny);
+        assert!(trial.late_result().contains(DENIED));
+        assert!(Trial::posts(&trial.fern, FOREIGN).is_empty());
+        let mut out = String::new();
+        trial.hub.read(|s| s.query("SELECT outcome FROM asks WHERE source = 'post'", 1000, &mut out)).unwrap();
+        assert!(out.contains("denied"), "{out}");
+    }
+
+    #[test]
+    fn a_restart_keeps_the_card_and_only_the_later_approval_sends() {
+        let mut trial = Trial::new();
+        assert_eq!(trial.post("Hi.", |_, _, _| {}), (PENDING.into(), false));
+        trial.restart_sender();
+        trial.nothing_sent();
+        let (_, Card::Outside { event, answer }) = trial.cards.try_recv().unwrap() else { panic!("no restored card") };
+        assert!(matches!(*event, AgentEvent::OutsideAsk { text, at, .. } if text == "Hi." && !at.is_empty()));
+        answer.send(Approval::Once).unwrap();
+        assert!(trial.late_result().contains("posted #"));
+        assert_eq!(Trial::posts(&trial.fern, FOREIGN).len(), 1);
+    }
+
+    #[test]
+    fn a_restart_after_an_approval_does_not_repeat_the_send() {
+        let mut trial = Trial::new();
+        assert_eq!(trial.post("Hi.", |_, _, _| {}), (PENDING.into(), false));
+        let posts = trial.hub.read(|s| s.outside_posts()).unwrap();
+        assert!(trial.hub.write(|s| s.take_outside_post(posts[0].id)).unwrap());
+        trial.restart_sender();
+        assert!(trial.cards.try_recv().is_err());
+        assert!(trial.late_result().contains(UNCERTAIN));
+        assert!(Trial::posts(&trial.fern, FOREIGN).is_empty());
+    }
+
+    #[test]
+    fn a_late_approval_does_not_send_to_a_group_that_stopped() {
+        let mut trial = Trial::new();
+        let mut late = None;
+        assert_eq!(trial.post("Hi.", |_, _, tx| late = Some(tx)), (PENDING.into(), false));
+        trial.servers.pop().unwrap().close().unwrap();
+        late.unwrap().send(Approval::Once).unwrap();
+        assert!(trial.late_result().contains("does not run"));
+    }
+
+    #[test]
+    fn a_stop_after_approval_keeps_an_uncertain_result_and_sends_no_body() {
+        let mut trial = Trial::new();
+        let (header, seen) = mpsc::channel();
+        let cut = trial.replace(move |mut reader, _| {
+            header.send(()).unwrap();
+            let mut body = Vec::new();
+            reader.read_to_end(&mut body).unwrap();
+            assert!(body.is_empty());
+        });
+        let args = json!({"kind":"finding","body":"Hi.","to":trial.to()});
+        let stop = AtomicBool::new(false);
+        let (kite, cards) = (trial.kite.as_mut().unwrap(), &mut trial.cards);
+        std::thread::scope(|scope| {
+            let call = scope.spawn(|| call(kite, args, &stop));
+            let (_, Card::Outside { answer, .. }) = cards.recv_timeout(Duration::from_secs(5)).unwrap() else { panic!("no card") };
+            answer.send(Approval::Once).unwrap();
+            seen.recv_timeout(Duration::from_secs(5)).unwrap();
+            stop.store(true, Ordering::Release);
+            assert_eq!(call.join().unwrap(), (UNCERTAIN.into(), true));
+        });
+        let listener = cut.join().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        assert!(listener.accept().is_err());
+        assert!(trial.late_result().contains(UNCERTAIN));
     }
 
     #[test]
@@ -187,10 +312,11 @@ mod sent {
         let (kite, cards) = (trial.kite.as_mut().unwrap(), &mut trial.cards);
         std::thread::scope(|scope| {
             let call = scope.spawn(|| call(kite, args, &stop));
-            let (_, Card::Ask { answer, stop: closed, .. }) = cards.recv_timeout(Duration::from_secs(5)).unwrap() else { panic!("no card") };
+            let (_, Card::Outside { answer, .. }) = cards.recv_timeout(Duration::from_secs(5)).unwrap() else { panic!("no card") };
             stop.store(true, Ordering::SeqCst);
             assert_eq!(call.join().unwrap(), (STOPPED.into(), true));
-            assert!(closed.load(Ordering::SeqCst) && answer.send(Approval::Once).is_err());
+            assert!(matches!(cards.try_recv(), Ok((_, Card::Closed { .. }))));
+            answer.send(Approval::Once).unwrap();
         });
         trial.nothing_sent();
     }
@@ -242,7 +368,7 @@ mod sent {
         let (kite, cards) = (trial.kite.as_mut().unwrap(), &mut trial.cards);
         let _listener = std::thread::scope(|scope| {
             let call = scope.spawn(|| call(kite, args, &AtomicBool::new(false)));
-            let (_, Card::Ask { event, answer, .. }) = cards.recv_timeout(Duration::from_secs(5)).unwrap() else { panic!("no card") };
+            let (_, Card::Outside { event, answer }) = cards.recv_timeout(Duration::from_secs(5)).unwrap() else { panic!("no card") };
             assert!(matches!(*event, AgentEvent::OutsideAsk { project, .. } if project.ends_with("Green Fern")));
             let new = Paths::for_dir(&sub).unwrap();
             std::fs::create_dir_all(new.data.join("db")).unwrap();
@@ -309,7 +435,7 @@ mod sent {
         let post = list["result"]["tools"].as_array().unwrap().iter().find(|tool| tool["name"] == "post").unwrap().clone();
         assert_eq!(post["inputSchema"]["properties"]["to"]["type"], "string");
         send(2, "tools/call", json!({"name":"post","arguments":{"kind":"finding","body":"Hi.","to":trial.to()}}));
-        let (_, Card::Ask { answer, .. }) = trial.cards.recv_timeout(Duration::from_secs(5)).unwrap() else { panic!("no card") };
+        let (_, Card::Outside { answer, .. }) = trial.cards.recv_timeout(Duration::from_secs(5)).unwrap() else { panic!("no card") };
         send(3, "ping", json!({}));
         assert_eq!(reply()["id"], 3);
         answer.send(Approval::Once).unwrap();
@@ -318,10 +444,10 @@ mod sent {
         assert_eq!(Trial::posts(&trial.fern, FOREIGN).len(), 1);
         // A cancelled call closes its card and gets no answer.
         send(4, "tools/call", json!({"name":"post","arguments":{"kind":"finding","body":"Again.","to":trial.to()}}));
-        let (_, Card::Ask { answer, .. }) = trial.cards.recv_timeout(Duration::from_secs(5)).unwrap() else { panic!("no card") };
+        let (_, Card::Outside { answer, .. }) = trial.cards.recv_timeout(Duration::from_secs(5)).unwrap() else { panic!("no card") };
         send(5, "notifications/cancelled", json!({"requestId":4}));
         assert!(matches!(trial.cards.recv_timeout(Duration::from_secs(5)), Ok((_, Card::Closed { .. }))));
-        assert!(answer.send(Approval::Once).is_err());
+        answer.send(Approval::Once).unwrap();
         send(6, "ping", json!({}));
         assert_eq!(reply()["id"], 6);
         assert_eq!(Trial::posts(&trial.fern, FOREIGN).len(), 1);

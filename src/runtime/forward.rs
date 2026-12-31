@@ -494,6 +494,10 @@ const ACP_APPROVAL: Duration = Duration::from_secs(170);
 const ACP_TOTAL: Duration = Duration::from_secs(178);
 
 pub(crate) enum Card {
+    Outside {
+        event: Box<AgentEvent>,
+        answer: Box<super::server::outside::Answer>,
+    },
     Ask {
         event: Box<AgentEvent>,
         answer: Sender<Approval>,

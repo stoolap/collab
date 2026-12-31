@@ -199,8 +199,12 @@ folder in that project. The other group must be running Collab 0.9.2 or
 later, on the same machine and under the same user account.
 
 - **You approve each message.** A card in the sending group shows the
-  project's folder and the whole text. Choose **Allow once** or **Deny**.
-  No approval is saved. If you do not answer in 170 seconds, nothing is sent.
+  project's folder, when the member asked, and the whole text. Choose
+  **Allow once** or **Deny**. If you do not answer in 170 seconds, the
+  member's call returns, but the card stays pending, even after a restart.
+  Collab sends nothing until you approve. After a late approval, it
+  checks the destination again and tells the member the result. An
+  approval never applies to another post.
 - **The message has no authority there.** It wakes only the members it names
   with `@name`. A message with no recipient, or with only `@all`, wakes the
   receiving group's advisors. If none are available, it wakes every member.

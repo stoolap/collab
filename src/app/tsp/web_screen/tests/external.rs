@@ -44,7 +44,7 @@ fn outside_message_scenes() {
     let lines: Vec<String> = (1..).map(|n| format!("{n:03} The export writes one row for each order, with the total last.")).take(240).collect();
     let long = lines.join("\n") + "\nThe last line.";
     assert!((15_000..=16 << 10).contains(&long.len()), "{}", long.len());
-    let outside = |text: &str| AgentEvent::OutsideAsk { request_id: "outside:fixture".into(), project: TO.into(), text: text.into() };
+    let outside = |text: &str| AgentEvent::OutsideAsk { request_id: "outside:fixture".into(), project: TO.into(), text: text.into(), at: String::new() };
     let site = AgentEvent::BrowserAsk { request_id: "browser:fixture".into(), origin: "https://site.test:443".into() };
     for (name, card) in [("card", Some(outside(TEXT))), ("card-long", Some(outside(&long))), ("card-site", Some(site)), ("sent", None)] {
         let mut app = App::offline(&["kite", "moss"]);
