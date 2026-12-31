@@ -347,7 +347,7 @@ fn review_delivery(
         // Do not approve work whose criteria cannot be read.
         let none = s.no_commit(id)?;
         let pr = s.pr(id)?;
-        if approve && hub.pr_main_flow && !none && pr.is_none() {
+        if approve && hub.pr_main_flow() && !none && pr.is_none() {
             return Ok(Err(PR_MAIN_FLOW.into()));
         }
         if approve && !check_allows_review(s, data, id, delivered.as_deref(), none)? {

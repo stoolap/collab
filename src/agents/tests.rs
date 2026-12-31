@@ -6,6 +6,7 @@ use serde_json::json;
 use super::*;
 use crate::harness::claude::{self, NO_CONNECTORS, TOOLS, btw_result, events, resume_args, set_effort, set_model, stop_task, tools};
 use crate::harness::read;
+use crate::platform::paths::MainFlow;
 use crate::runtime::member::{AgentEvent, Limit, Preview, permissions::allow_rules};
 use crate::runtime::wake::*;
 use crate::runtime::worktree::*;
@@ -194,13 +195,20 @@ fn a_joined_member_runs_in_the_root_and_changes_its_worktree_unasked() {
     // a member of its own is not given one
     assert_eq!(add_dir(&Agent::new("bob", tmp.path().to_owned(), None, None)), None);
 
-    crate::runtime::server::main_flow(&paths, Some(true)).unwrap();
+    let set = |flow| crate::runtime::server::main_flow(&paths, Some(flow)).unwrap();
+    // the stack flow: the local text, and three sentences after it
+    set(MainFlow::Stack);
+    let stack = a.place(&paths, "robin");
+    let added = " This project uses the stack flow: approved work collects on local main. `collab stack` lists the commits that origin/main \
+                 does not have. Do not push main: the work goes to GitHub in pull request branches.";
+    assert_eq!(stack, place.replace("Otherwise rebase on main and call `ready`.", &format!("Otherwise rebase on main and call `ready`.{added}")));
+    set(MainFlow::Pr);
     let pr = a.place(&paths, "robin");
     assert!(pr.contains("Open a PR into main and call `done` with its number."), "{pr}");
     assert!(!pr.contains("`ready`"), "{pr}");
     let size = |s: &str| (s.len(), s.len() / 4);
-    println!("Local instructions: {:?}; PR instructions: {:?} (bytes, estimated tokens)", size(&place), size(&pr));
-    crate::runtime::server::main_flow(&paths, Some(false)).unwrap();
+    println!("Local instructions: {:?}; PR: {:?}; stack: {:?} (bytes, estimated tokens)", size(&place), size(&pr), size(&stack));
+    set(MainFlow::Local);
     assert_eq!(a.place(&paths, "robin"), place);
 }
 

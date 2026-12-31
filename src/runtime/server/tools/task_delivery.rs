@@ -184,7 +184,7 @@ impl Conn {
         if !claim && note.is_none() {
             return Err("note is empty".into());
         }
-        if self.hub.pr_main_flow && !claim && !a.no_commit && a.pr.is_none() && self.hub.read(|s| s.pr(a.id)).map_err(db)?.is_none() {
+        if self.hub.pr_main_flow() && !claim && !a.no_commit && a.pr.is_none() && self.hub.read(|s| s.pr(a.id)).map_err(db)?.is_none() {
             b.text.push_str(PR_MAIN_FLOW);
             return Ok(Some(false));
         }
@@ -703,7 +703,7 @@ impl Conn {
                     parts_finished(&self.hub, &self.root, a.id).map_err(db)?;
                 }
                 let _ = write!(b.text, "{verb} task {}", a.id);
-                if claim && self.hub.pr_main_flow {
+                if claim && self.hub.pr_main_flow() {
                     self.hub.pr_poll.wake(true);
                 }
                 // its directory for files it can make again, made now

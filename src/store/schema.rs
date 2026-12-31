@@ -135,6 +135,9 @@ pub(super) const SCHEMA: &[&str] = &[
      head TEXT NOT NULL, stat TEXT NOT NULL, PRIMARY KEY (task, delivery))",
     "CREATE TABLE IF NOT EXISTS review_bases (task INTEGER PRIMARY KEY, delivery INTEGER NOT NULL, reviewer TEXT NOT NULL, sha TEXT, criteria TEXT NOT NULL, \
      next_sha TEXT, next_command TEXT, next_paths TEXT)",
+    // the stack flow: each commit that a local merge brought, its full id,
+    // the merge's task and its notice (messages.id)
+    "CREATE TABLE IF NOT EXISTS stack_commits (id INTEGER PRIMARY KEY AUTO_INCREMENT, sha TEXT NOT NULL UNIQUE, task INTEGER, notice INTEGER NOT NULL)",
     // The first task start for an opted-in member. A pending first message
     // keeps its own identities and text until its delivery is settled.
     "CREATE TABLE IF NOT EXISTS task_context_starts (id INTEGER PRIMARY KEY AUTO_INCREMENT, task INTEGER NOT NULL, member TEXT NOT NULL, \

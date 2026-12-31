@@ -282,7 +282,7 @@ fn begin(
         })
         .transpose()?;
 
-    if !hub.pr_main_flow {
+    if !hub.pr_main_flow() {
         worktree::main_tree(&paths);
     }
     // a /rename collab stopped in, finished: the members read before it

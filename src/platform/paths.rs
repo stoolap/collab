@@ -22,7 +22,34 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+/// Holds the project's `MainFlow` by name; no file is `Local`.
 pub(crate) const MAIN_FLOW_FILE: &str = "main-flow";
+
+/// How a project's main advances.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MainFlow {
+    /// Collab merges approved work into the local main.
+    Local,
+    /// Only GitHub merges, each task as a pull request.
+    Pr,
+    /// As `Local`, and the local main goes to GitHub in pull requests.
+    Stack,
+}
+
+impl MainFlow {
+    pub fn named(name: &str) -> Option<MainFlow> {
+        [MainFlow::Local, MainFlow::Pr, MainFlow::Stack].into_iter().find(|flow| flow.name() == name)
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            MainFlow::Local => "local",
+            MainFlow::Pr => "pr",
+            MainFlow::Stack => "stack",
+        }
+    }
+}
+
 /// The person chose to work in the shared project directory.
 pub(crate) const SHARED: &str = "shared";
 
@@ -76,11 +103,14 @@ impl Paths {
         self.data.join(SHARED).exists()
     }
 
-    pub(crate) fn pr_main_flow(&self) -> io::Result<bool> {
+    pub(crate) fn main_flow(&self) -> io::Result<MainFlow> {
         match std::fs::read_to_string(self.data.join(MAIN_FLOW_FILE)) {
-            Ok(value) if value == "pr\n" => Ok(true),
-            Ok(_) => Err(io::Error::other("Invalid main-flow setting. Run `collab main-flow local` to clear it.")),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Ok(value) => value
+                .strip_suffix('\n')
+                .and_then(MainFlow::named)
+                .filter(|flow| *flow != MainFlow::Local)
+                .ok_or_else(|| io::Error::other("Invalid main-flow setting. Run `collab main-flow local` to clear it.")),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(MainFlow::Local),
             Err(e) => Err(e),
         }
     }

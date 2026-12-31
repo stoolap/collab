@@ -1306,7 +1306,7 @@ fn a_git_call_past_its_limit_is_stopped() {
 /// A repository on main with collab/ann one commit ahead and collab/bob
 /// one past ann; its post-merge hook sleeps the seconds in .git/wait.
 #[cfg(unix)]
-fn merge_repo() -> (tempfile::TempDir, Arc<Hub>, Paths) {
+pub(super) fn merge_repo() -> (tempfile::TempDir, Arc<Hub>, Paths) {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().to_path_buf();
     let git = |args: &[&str]| assert!(git(&root, &[&["-c", "user.name=t", "-c", "user.email=t@t"][..], args].concat()).is_some(), "git {args:?}");
@@ -1336,28 +1336,35 @@ fn main_flow_is_private_to_the_project_and_cannot_change_while_it_runs() {
     let b = tempfile::tempdir().unwrap();
     let a = Paths::new(a.path().into(), a.path().join("sock"));
     let b = Paths::new(b.path().into(), b.path().join("sock"));
-    assert!(!main_flow(&a, None).unwrap());
-    assert!(main_flow(&a, Some(true)).unwrap());
-    assert!(!main_flow(&b, None).unwrap());
-    let (hub, server) = start(&a).unwrap();
-    assert!(hub.pr_main_flow);
-    assert!(main_flow(&a, Some(false)).unwrap_err().to_string().contains("Stop the group first."));
-    assert!(main_flow(&a, None).unwrap());
-    server.close().unwrap();
-    drop(hub);
-    let (hub, server) = start(&a).unwrap();
-    assert!(hub.pr_main_flow);
-    server.close().unwrap();
-    drop(hub);
-    assert!(!main_flow(&a, Some(false)).unwrap());
-    assert!(!main_flow(&a, None).unwrap());
+    assert_eq!(main_flow(&a, None).unwrap(), MainFlow::Local);
+    for flow in [MainFlow::Pr, MainFlow::Stack] {
+        assert_eq!(main_flow(&a, Some(flow)).unwrap(), flow);
+        assert_eq!(main_flow(&b, None).unwrap(), MainFlow::Local);
+        let (hub, server) = start(&a).unwrap();
+        assert_eq!(hub.main_flow, flow);
+        assert!(main_flow(&a, Some(MainFlow::Local)).unwrap_err().to_string().contains("Stop the group first."));
+        assert_eq!(main_flow(&a, None).unwrap(), flow);
+        server.close().unwrap();
+        drop(hub);
+        let (hub, server) = start(&a).unwrap();
+        assert_eq!(hub.main_flow, flow);
+        server.close().unwrap();
+        drop(hub);
+    }
+    assert_eq!(main_flow(&a, Some(MainFlow::Local)).unwrap(), MainFlow::Local);
+    assert_eq!(main_flow(&a, None).unwrap(), MainFlow::Local);
+    // a value of a later collab, or a damaged one, is refused
+    for value in ["local\n", "pr", "queue\n", ""] {
+        std::fs::write(a.data.join(crate::platform::paths::MAIN_FLOW_FILE), value).unwrap();
+        assert!(main_flow(&a, None).unwrap_err().to_string().contains("Invalid main-flow setting"), "{value:?}");
+    }
 }
 
 #[cfg(unix)]
 #[test]
 fn pr_main_flow_keeps_the_local_base_for_each_delivery_path() {
     let (_temp, _, paths) = merge_repo();
-    assert!(main_flow(&paths, Some(true)).unwrap());
+    main_flow(&paths, Some(MainFlow::Pr)).unwrap();
     let (hub, _server) = start(&paths).unwrap();
     let root = &paths.root;
     let base = git(root, &["rev-parse", "HEAD"]).unwrap();
@@ -4510,7 +4517,7 @@ mod check_queue {
         assert!(err && out.contains("Test cut after the task write"), "{out}");
 
         let db = Database::open(&f.paths.dsn).unwrap();
-        let hub = Arc::new(Hub::with_main_flow(Session::new(db).unwrap(), true).unwrap());
+        let hub = Arc::new(Hub::with_main_flow(Session::new(db).unwrap(), MainFlow::Pr).unwrap());
         f.restarted.borrow_mut().push(hub.clone());
         let (tx, posts) = mpsc::channel();
         hub.set_listener(tx);

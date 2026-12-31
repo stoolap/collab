@@ -88,7 +88,7 @@ impl Hub {
         let id = st.next_task;
         let criteria = (!accept.is_empty()).then(|| accept.join("\n"));
         if let Some(wait) = wait
-            && let Err(why) = task_waits::validate(&st, id, parent, wait, seen, self.pr_main_flow)?
+            && let Err(why) = task_waits::validate(&st, id, parent, wait, seen, self.pr_main_flow())?
         {
             return Ok(Err(why));
         }

@@ -261,7 +261,7 @@ fn delivery_to_merge_uses_one_initial_and_one_changed_tip_github_request() {
 
     let db = Database::open_in_memory().unwrap();
     store::init_schema(&db).unwrap();
-    let hub = Hub::with_main_flow(Session::new(db).unwrap(), true).unwrap();
+    let hub = Hub::with_main_flow(Session::new(db).unwrap(), MainFlow::Pr).unwrap();
     let approved = "a".repeat(40);
     let wait = store::TaskWait::Task(1);
     hub.write(|s| {
@@ -328,7 +328,7 @@ fn pr_wait_depends_on_the_approved_head_and_published_merge() {
     git(&root, &["update-ref", ORIGIN_MAIN, &merged]);
     let db = Database::open_in_memory().unwrap();
     store::init_schema(&db).unwrap();
-    let hub = Hub::with_main_flow(Session::new(db).unwrap(), true).unwrap();
+    let hub = Hub::with_main_flow(Session::new(db).unwrap(), MainFlow::Pr).unwrap();
     let approved = "a".repeat(40);
     let different = "b".repeat(40);
     let wait = store::TaskWait::Task(1);
@@ -381,7 +381,7 @@ fn a_saved_pr_observation_is_not_posted_again_after_restart_and_clears_with_the_
     let wait = store::TaskWait::Task(1);
     let db = Database::open(&dsn).unwrap();
     store::init_schema(&db).unwrap();
-    let hub = Hub::with_main_flow(Session::new(db.clone()).unwrap(), true).unwrap();
+    let hub = Hub::with_main_flow(Session::new(db.clone()).unwrap(), MainFlow::Pr).unwrap();
     hub.write(|s| {
         s.add_task(1, "PR", "ann", None, None)?;
         s.claim(1, "ann", &mut String::new())?;
@@ -398,7 +398,7 @@ fn a_saved_pr_observation_is_not_posted_again_after_restart_and_clears_with_the_
     db.close().unwrap();
     drop(hub);
     let db = Database::open(&dsn).unwrap();
-    let hub = Hub::with_main_flow(Session::new(db.clone()).unwrap(), true).unwrap();
+    let hub = Hub::with_main_flow(Session::new(db.clone()).unwrap(), MainFlow::Pr).unwrap();
     hub.observe_pr_wait(&target, PrObservation::Error("Network unavailable."), &|| false).unwrap();
     hub.observe_pr_wait(&target, PrObservation::Closed, &|| false).unwrap();
     let after = hub.read(Session::question_deliveries).unwrap();
@@ -444,7 +444,7 @@ fn a_blocked_fetch_does_not_hold_the_claim_and_server_stop_kills_it() {
     git(&root, &["remote", "add", "origin", root.to_str().unwrap()]);
     git(&root, &["config", "remote.origin.uploadpack", &format!("sh -c 'touch {}; exec sleep 30'", marker.display())]);
     let paths = Paths::new(root.clone(), tmp.path().join("sock"));
-    main_flow(&paths, Some(true)).unwrap();
+    main_flow(&paths, Some(MainFlow::Pr)).unwrap();
     let (hub, server) = super::super::start(&paths).unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     while !marker.exists() {

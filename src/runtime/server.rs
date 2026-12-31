@@ -31,7 +31,7 @@ use serde_json::value::RawValue;
 use stoolap::Database;
 
 use crate::platform::ipc::{self, Listener, Stream};
-use crate::platform::paths::Paths;
+use crate::platform::paths::{MainFlow, Paths};
 use crate::runtime::hub::{self, About, Hub, Role, Woke};
 use crate::runtime::{mcp, worktree};
 use crate::store::{self, Msg, NO_COMMIT_END, Refusal, SYSTEM, Session};
@@ -48,6 +48,7 @@ mod outside;
 pub(crate) mod pr_flow;
 pub(crate) mod project_check;
 pub(crate) mod review;
+mod stack;
 mod task_waits;
 mod tools;
 pub(crate) mod verify;
@@ -248,7 +249,7 @@ pub(crate) fn start_behind(paths: &Paths, mut door: Door, stop: Option<&AtomicBo
     if let Err(e) = super::shell_recovery::sweep(&session) {
         crate::log!("collab: OpenAI members' commands left from before: {e}");
     }
-    let hub = Arc::new(Hub::with_main_flow(session, paths.pr_main_flow()?).map_err(other)?);
+    let hub = Arc::new(Hub::with_main_flow(session, paths.main_flow()?).map_err(other)?);
     let _ = hub.review_data.set(paths.data.clone());
     door.bind(paths, stopped)?;
     let root: Arc<Path> = paths.root.clone().into();
@@ -260,6 +261,9 @@ pub(crate) fn start_behind(paths: &Paths, mut door: Door, stop: Option<&AtomicBo
     // the Apple Git stub is present.
     if crate::platform::git::apple_tools_available(&stopped) {
         finish_rebases(&hub, &root, &data);
+        if let Err(e) = stack::record(&hub, &root, &stopped) {
+            crate::log!("collab: could not record the stack's merges: {e}");
+        }
         resume_checks(&hub, &root, &data);
     }
     // a scheduled task comes on the board at its time; one whose time
@@ -285,7 +289,7 @@ pub(crate) fn start_behind(paths: &Paths, mut door: Door, stop: Option<&AtomicBo
             }
         }
     })?;
-    let pr_poll = match hub.pr_main_flow.then(|| pr_flow::start(hub.clone(), paths.clone())).transpose() {
+    let pr_poll = match hub.pr_main_flow().then(|| pr_flow::start(hub.clone(), paths.clone())).transpose() {
         Ok(worker) => worker,
         Err(e) => {
             hub.stop_work();
@@ -323,8 +327,8 @@ const LOCK_WAIT: Duration = Duration::from_secs(2);
 const RETENTION_LOCK: &str = "request-retention.lock";
 
 /// Read the project mode, or set it while holding the group's database lock.
-pub fn main_flow(paths: &Paths, set: Option<bool>) -> io::Result<bool> {
-    let Some(pr) = set else { return paths.pr_main_flow() };
+pub fn main_flow(paths: &Paths, set: Option<MainFlow>) -> io::Result<MainFlow> {
+    let Some(flow) = set else { return paths.main_flow() };
     let running = || other("Cannot change the main flow while the group uses its database. Stop the group first.");
     // The engine can share an open database between connections in this
     // process. The socket also guards a call made in the server's process.
@@ -337,8 +341,8 @@ pub fn main_flow(paths: &Paths, set: Option<bool>) -> io::Result<bool> {
         r => r.map_err(other)?,
     };
     let file = paths.data.join(crate::platform::paths::MAIN_FLOW_FILE);
-    if pr {
-        crate::platform::paths::whole(&file, "pr\n")?;
+    if flow != MainFlow::Local {
+        crate::platform::paths::whole(&file, &format!("{}\n", flow.name()))?;
     } else {
         match std::fs::remove_file(&file) {
             Ok(()) => (),
@@ -346,7 +350,7 @@ pub fn main_flow(paths: &Paths, set: Option<bool>) -> io::Result<bool> {
             Err(e) => return Err(e),
         }
     }
-    Ok(pr)
+    Ok(flow)
 }
 
 fn retention_in_progress(paths: &Paths) -> io::Error {
@@ -993,6 +997,7 @@ fn cli(shared: &door::Shared, cmd: &str, mut reader: BufReader<Stream>, mut stre
             Ok(())
         }),
         "tasks" => hub.board(&mut out).map_err(|e| e.to_string()),
+        "stack" => stack::list(hub, root, &mut out),
         "status" => status(hub, db, root, &person, &mut out).map_err(|e| e.to_string()),
         // `collab doctor` while collab holds the database: "NAME ROWS" a
         // table, on this connection's handle, not the hub's lock

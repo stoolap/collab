@@ -58,7 +58,7 @@ pub(super) fn finish(hub: &Hub, target: &WaitTarget, reason: &str, live: bool, s
     let wait = TaskWait::Task(target.id);
     let Some(ids) = hub.read_until(stop, |s| s.waiting_on_task(target.id)).transpose()? else { return Ok(()) };
     // The PR worker must not acquire a blocking lock to pick a fallback writer.
-    let writer = if ids.is_empty() || (hub.pr_main_flow && target.pr.is_some()) { None } else { taker(hub, SYSTEM, true) };
+    let writer = if ids.is_empty() || (hub.pr_main_flow() && target.pr.is_some()) { None } else { taker(hub, SYSTEM, true) };
     for id in ids {
         hub.release_task_wait(id, wait, reason, writer.as_deref(), Some(target), live, stop)?;
     }
@@ -77,7 +77,7 @@ fn finish_closed(hub: &Hub, target: &WaitTarget, live: bool) -> stoolap::Result<
     let id = target.id;
     let why = match target.status.as_str() {
         "dropped" => format!("Task {id} was dropped."),
-        "done" if hub.pr_main_flow && !target.checking && target.pr.is_some() => {
+        "done" if hub.pr_main_flow() && !target.checking && target.pr.is_some() => {
             hub.pr_poll.wake(false);
             return Ok(());
         }

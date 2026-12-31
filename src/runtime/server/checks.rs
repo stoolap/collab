@@ -239,7 +239,7 @@ impl PendingCheck {
         let rows = CommandRows::of(hub, id, *delivery);
         let result = if one.is_some() && !stop() { check_work(hub, root, data, id, commit, commands, &rows, &stop) } else { Ok(Outcome::Pass) };
         let ms = i64::try_from(start.elapsed().as_millis()).unwrap_or(i64::MAX);
-        let ready = if !hub.pr_main_flow && matches!(result, Ok(Outcome::Pass)) && carry && !stop() {
+        let ready = if !hub.pr_main_flow() && matches!(result, Ok(Outcome::Pass)) && carry && !stop() {
             // The check still accepts /stop and can be superseded, but no
             // longer uses the workspace or blocks the next check.
             check.ready.store(false, Ordering::Release);
@@ -286,7 +286,7 @@ impl PendingCheck {
         if failed.is_none()
             && let Some(number) = delivery
         {
-            let approve = (!hub.pr_main_flow && solo && !none && pr.is_none()).then_some(owner.as_str());
+            let approve = (!hub.pr_main_flow() && solo && !none && pr.is_none()).then_some(owner.as_str());
             match hub.pass_delivery(id, *number, commit, approve) {
                 Ok(true) => {}
                 Ok(false) => return,
@@ -304,11 +304,11 @@ impl PendingCheck {
                 let text = format!("{passed}: approved, as no member reviews it; {}", store::NO_COMMIT_CHECK_END);
                 hub.notice_to("check", &text, Some(owner), about("check.alone"))
             }
-            None if solo && hub.pr_main_flow && pr.is_none() => {
+            None if solo && hub.pr_main_flow() && pr.is_none() => {
                 let text = format!("{passed}. {PR_MAIN_FLOW}");
                 hub.notice_to("check", &text, Some(owner), about("check.alone"))
             }
-            None if solo => (if !hub.pr_main_flow && delivery.is_none() && pr.is_none() { hub.set_approved(owner, commit) } else { Ok(()) }).and_then(|()| {
+            None if solo => (if !hub.pr_main_flow() && delivery.is_none() && pr.is_none() { hub.set_approved(owner, commit) } else { Ok(()) }).and_then(|()| {
                 let what = if carry { "its approval carries over the rebase" } else { "approved, as no member reviews it" };
                 let merged = if let Some((base, count, head)) = ready
                     && pr.is_none()

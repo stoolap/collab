@@ -28,6 +28,7 @@ use std::time::{Duration, Instant};
 
 pub use crate::names::{SYSTEM, is_name_byte, valid_name};
 use crate::openai_accounting::Selection;
+use crate::platform::paths::MainFlow;
 pub use crate::store::About;
 use crate::store::{Measured, OpenPoll, ReceiptLine, Session, TaskWait};
 pub use crate::text::local_time;
@@ -105,7 +106,7 @@ pub(crate) trait MemberState {
 
 pub struct Hub {
     state: Mutex<State>,
-    pub(crate) pr_main_flow: bool,
+    pub(crate) main_flow: MainFlow,
     pub(crate) pr_poll: super::server::pr_flow::Poll,
     pub(crate) api_spend: std::sync::Arc<crate::openai_accounting::pricing::Ledger>,
     pub(crate) openai_selection: Mutex<Selection>,
@@ -314,10 +315,15 @@ pub const NONE: &str = "None of these";
 
 impl Hub {
     pub fn new(session: Session) -> stoolap::Result<Hub> {
-        Self::with_main_flow(session, false)
+        Self::with_main_flow(session, MainFlow::Local)
     }
 
-    pub(crate) fn with_main_flow(session: Session, pr_main_flow: bool) -> stoolap::Result<Hub> {
+    /// Whether only GitHub merges: no branch merges into the local main.
+    pub(crate) fn pr_main_flow(&self) -> bool {
+        self.main_flow == MainFlow::Pr
+    }
+
+    pub(crate) fn with_main_flow(session: Session, main_flow: MainFlow) -> stoolap::Result<Hub> {
         session.init_question_deliveries()?;
         let (msg, task, poll) = session.last_ids()?;
         let open_polls = session.poll_cards()?;
@@ -327,7 +333,7 @@ impl Hub {
         let idle_tasks = idle_tasks::IdleTasks::recover(&session)?;
         let quick_due = session.has_queued_quick()?;
         Ok(Hub {
-            pr_main_flow,
+            main_flow,
             pr_poll: Default::default(),
             api_spend: Default::default(),
             openai_selection: Default::default(),

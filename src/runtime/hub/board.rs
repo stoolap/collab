@@ -27,7 +27,7 @@ impl Hub {
         if !st.board_ok {
             let voters = poll_voters(&st);
             let State { session, board, pr_waits, open_polls, person, roster, agents, .. } = &mut *st;
-            if self.pr_main_flow {
+            if self.pr_main_flow() {
                 *pr_waits = Arc::new(session.pr_waits()?);
             }
             board.clear();

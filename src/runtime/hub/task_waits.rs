@@ -63,7 +63,7 @@ impl Hub {
     }
 
     fn is_pr_wait(&self, session: &Session, wait: Option<TaskWait>) -> stoolap::Result<bool> {
-        if self.pr_main_flow
+        if self.pr_main_flow()
             && let Some(TaskWait::Task(target)) = wait
         {
             return Ok(session.wait_target(target)?.is_some_and(|t| t.pr.is_some()));
@@ -142,7 +142,7 @@ impl Hub {
             return Ok(Err("The edit was stopped before it was saved.".into()));
         }
         if let Some(wait) = wait {
-            if let Err(why) = validate(&st, id, None, wait, seen, self.pr_main_flow)? {
+            if let Err(why) = validate(&st, id, None, wait, seen, self.pr_main_flow())? {
                 return Ok(Err(why));
             }
             st.session.set_task_wait(id, wait)?;

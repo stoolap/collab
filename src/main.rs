@@ -17,7 +17,7 @@ use std::process::ExitCode;
 
 use collab::agents::Options;
 use collab::cli::{locks, mcp_server, shim, verify};
-use collab::platform::paths::{Paths, person};
+use collab::platform::paths::{MainFlow, Paths, person};
 use collab::runtime::hub::valid_name;
 use collab::runtime::mcp::Query;
 use collab::runtime::member::sign_in::Provider;
@@ -221,6 +221,17 @@ Prints the board of the group running for this directory, or for the
 nearest one above it: the open and claimed tasks, and the open polls.",
     ),
     (
+        "Work with the group",
+        "stack",
+        "print the commits on main that origin/main does not have, by task",
+        "\
+usage: collab stack
+
+For a project in the stack flow (collab main-flow stack). Prints each task
+with commits on the local main that origin/main does not have, and each
+such commit that belongs to no task. It fetches nothing.",
+    ),
+    (
         "Tools",
         "screen",
         "draw the screen with made-up data",
@@ -309,9 +320,11 @@ example:
         "Tools",
         "main-flow",
         "show or set how this project advances main",
-        "usage: collab main-flow [local|pr]\n\n\
+        "usage: collab main-flow [local|pr|stack]\n\n\
          Without a mode, show the current setting. Local is the default.\n\
          In PR mode, deliver commits with done and a PR number. Only GitHub merges them.\n\
+         In stack mode, collab merges approved work into the local main, as in local mode.\n\
+         It records the commits of each task, and collab stack lists them. It pushes nothing.\n\
          Stop the group before changing its mode.",
     ),
     (
@@ -537,7 +550,7 @@ fn main() -> ExitCode {
             println!("{}", serde_json::json!({ "error": "listen", "text": "Collab Desktop cannot connect over SSH to a group on Windows." }));
             Ok(())
         }
-        Some(c @ ("say" | "read" | "tasks")) => group(c, &args[1..]),
+        Some(c @ ("say" | "read" | "tasks" | "stack")) =>group(c, &args[1..]),
         Some("status") if args.len() <= 2 => status(&args[1..]),
         Some("mcp") => mcp(&args[1..]),
         Some("mcp-server") => mcp_server::configure(&args[1..], || usage("mcp-server"), hidden_input),
@@ -912,7 +925,7 @@ fn screen(args: &[String]) -> std::io::Result<()> {
     Ok(())
 }
 
-/// `collab say`, `read`, `tasks`: one command to the group running for this
+/// `collab say`, `read`, `tasks`, `stack`: one command to the group running for this
 /// directory, as the person; prints its answer.
 fn group(cmd: &str, args: &[String]) -> std::io::Result<()> {
     // before or after `-n N`
@@ -922,7 +935,7 @@ fn group(cmd: &str, args: &[String]) -> std::io::Result<()> {
     };
     let (arg, body) = match (cmd, args) {
         ("say", [_, ..]) => (String::new(), args.join(" ")),
-        ("read", []) | ("tasks", []) => (String::new(), String::new()),
+        ("read" | "tasks" | "stack", []) => (String::new(), String::new()),
         ("read", [n, count]) if n == "-n" => (count.clone(), String::new()),
         _ => return Err(usage(cmd)),
     };
@@ -966,16 +979,14 @@ fn scratch(args: &[String]) -> std::io::Result<()> {
 fn main_flow(args: &[String]) -> std::io::Result<()> {
     let mode = match args {
         [] => None,
-        [mode] if mode == "local" => Some(false),
-        [mode] if mode == "pr" => Some(true),
+        [mode] => Some(MainFlow::named(mode).ok_or_else(|| usage("main-flow"))?),
         _ => return Err(usage("main-flow")),
     };
     if mode.is_some() && std::env::var_os("COLLAB_MEMBER").is_some() {
         return Err(std::io::Error::other("Only the user can change the main flow. Ask them to run `collab main-flow` in their terminal."));
     }
     let paths = Paths::near(&std::env::current_dir()?)?;
-    let pr = server::main_flow(&paths, mode)?;
-    println!("Main flow: {}", if pr { "pr" } else { "local" });
+    println!("Main flow: {}", server::main_flow(&paths, mode)?.name());
     Ok(())
 }
 

@@ -255,7 +255,7 @@ impl App {
             .on_action("search-focus", Msg::WebTask(Action::SearchFocus))
             .on_action_with("change", |a| Msg::WebTask(a.value.as_ref().and_then(|v| Change::deserialize(v).ok()).map_or(Action::Ignore, Action::Change)));
         if let Some(id) = screen.task_detail {
-            let pr_mode = self.hub.pr_main_flow;
+            let pr_mode = self.hub.pr_main_flow();
             if cache.detail.as_ref().is_none_or(|(d, _)| d.task.id != id) || (pr_mode && cache.detail_board != board) {
                 cache.detail = self
                     .hub

@@ -173,13 +173,15 @@ fn held_task_wait_scene() -> (App, i64) {
 }
 
 fn pr_wait_scene(pr_mode: bool) -> App {
+    use crate::platform::paths::MainFlow;
     use crate::runtime::hub::Hub;
     use crate::store::{PrObservation, Session, TaskWait};
     use std::sync::Arc;
     let mut app = App::offline(&["alice", "bob"]);
     let db = stoolap::Database::open_in_memory().unwrap();
     crate::store::init_schema(&db).unwrap();
-    app.hub = Arc::new(Hub::with_main_flow(Session::new(db).unwrap(), pr_mode).unwrap());
+    let flow = if pr_mode { MainFlow::Pr } else { MainFlow::Local };
+    app.hub = Arc::new(Hub::with_main_flow(Session::new(db).unwrap(), flow).unwrap());
     app.hub.set_person("robin");
     app.panel = Some((Panel::Tasks, 0));
     let approved = "abc1234".to_owned() + &"a".repeat(33);

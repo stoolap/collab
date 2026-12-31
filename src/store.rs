@@ -55,6 +55,7 @@ pub(crate) mod refusals;
 mod report;
 mod schema;
 mod spend;
+mod stack;
 pub mod task_context;
 mod task_effort;
 mod task_panel;

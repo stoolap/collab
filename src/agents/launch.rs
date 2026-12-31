@@ -6,7 +6,7 @@ use std::sync::mpsc::Sender;
 use super::{Agent, Options, Status, base_mode};
 use crate::harness::claude::{BeforeFirstWrite, FirstDelivery, FirstTurn};
 use crate::harness::{self, Kind};
-use crate::platform::paths::Paths;
+use crate::platform::paths::{MainFlow, Paths};
 use crate::runtime::hub::Hub;
 use crate::runtime::member::AgentEvent;
 use crate::runtime::wake::NEWCOMER;
@@ -266,7 +266,8 @@ impl Agent {
                    another member may be editing."
                 + &scratch;
         }
-        let pr = paths.pr_main_flow().unwrap_or(false);
+        let flow = paths.main_flow().unwrap_or(MainFlow::Local);
+        let pr = flow == MainFlow::Pr;
         let base = Command::new("git")
             .arg("-C")
             .arg(&paths.root)
@@ -282,11 +283,19 @@ impl Agent {
                          Open a PR into main and call `done` with its number. Deliver work without a commit with `no_commit`."
                     );
                 }
+                let stack = if flow == MainFlow::Stack {
+                    format!(
+                        " This project uses the stack flow: approved work collects on local {b}. `collab stack` lists the commits \
+                         that origin/main does not have. Do not push {b}: the work goes to GitHub in pull request branches."
+                    )
+                } else {
+                    String::new()
+                };
                 format!(
                     " It was made from {b}, the main checkout's branch: compare with {b}. Before asking for \
                      review, rebase your branch on {b} and resolve any conflicts yourself. After approval, \
                      skip `ready` for a PR or a task with no commit. Skip it if collab announces a merge \
-                     now or after checks. Otherwise rebase on {b} and call `ready`."
+                     now or after checks. Otherwise rebase on {b} and call `ready`.{stack}"
                 )
             });
         let main_updates = if pr {

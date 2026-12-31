@@ -47,7 +47,7 @@ pub const MERGE_TIME: Duration = Duration::from_secs(120);
 /// `merge`, its `git merge` stopped after `limit` or once `stop` says so.
 /// A git stopped after HEAD moved merged: only its hook was cut.
 pub(super) fn merge_within(hub: &Hub, paths: &Paths, who: &str, notice: Option<&str>, limit: Duration, stop: &dyn Fn() -> bool) -> Merged {
-    if hub.pr_main_flow {
+    if hub.pr_main_flow() {
         return Merged::Not(PR_MAIN_FLOW.into());
     }
     // stopped before it starts: no git runs, and the mark stays for /merge
@@ -167,6 +167,9 @@ pub(super) fn merge_within(hub: &Hub, paths: &Paths, who: &str, notice: Option<&
     let task_label = task.filter(|_| quick).map_or_else(String::new, |id| format!("; quick task {id}"));
     let text = format!("merged {branch} into {base}{task_label} ({range}): {stat}{ahead}{cut}");
     let _ = hub.notice_to("merge", &text, None, about);
+    if let Err(e) = super::stack::record(hub, &paths.root, &|| stop() || start.elapsed() >= limit) {
+        crate::log!("collab: could not record the merge in the stack: {e}");
+    }
     if let Err(e) = super::task_waits::task_wait_merges(hub, &paths.root, &|| stop() || start.elapsed() >= limit, true) {
         crate::log!("collab: could not update waits after merge: {e}");
     }

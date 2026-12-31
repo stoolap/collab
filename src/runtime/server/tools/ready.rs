@@ -26,7 +26,7 @@ impl Conn {
     /// once it fast-forwards the main checkout's branch. Returns false, with
     /// the reason in `out`, when it does not.
     pub(in crate::runtime::server) fn ready_for(hub: &Hub, root: &Path, name: &str, out: &mut String, notice: &mut String) -> stoolap::Result<bool> {
-        if hub.pr_main_flow {
+        if hub.pr_main_flow() {
             out.push_str(PR_MAIN_FLOW);
             return Ok(false);
         }

@@ -207,10 +207,16 @@ fn main_flow_is_a_project_setting_members_cannot_change() {
     assert!(set.status.success(), "{set:?}");
     assert_eq!(run(&project, false, &[]).stdout, b"Main flow: pr\n");
     assert_eq!(run(&other, false, &[]).stdout, b"Main flow: local\n");
-    let denied = run(&project, true, &["local"]);
-    assert!(!denied.status.success());
-    assert!(String::from_utf8(denied.stderr).unwrap().contains("Only the user"));
+    for mode in ["local", "stack"] {
+        let denied = run(&project, true, &[mode]);
+        assert!(!denied.status.success());
+        assert!(String::from_utf8(denied.stderr).unwrap().contains("Only the user"));
+    }
     assert_eq!(run(&project, false, &[]).stdout, b"Main flow: pr\n");
+    assert_eq!(run(&project, false, &["stack"]).stdout, b"Main flow: stack\n");
+    assert_eq!(run(&project, true, &[]).stdout, b"Main flow: stack\n");
+    let unknown = run(&project, false, &["queue"]);
+    assert!(String::from_utf8(unknown.stderr).unwrap().contains("usage: collab main-flow [local|pr|stack]"));
 }
 
 #[test]
