@@ -36,6 +36,18 @@ impl std::fmt::Display for OversizeScreenshot {
 
 impl std::error::Error for OversizeScreenshot {}
 
+/// The page's process ended. Chromium then never answers a call to the page.
+#[derive(Debug)]
+struct PageCrashed;
+
+impl std::fmt::Display for PageCrashed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("The page crashed.")
+    }
+}
+
+impl std::error::Error for PageCrashed {}
+
 #[derive(Clone, Copy)]
 pub(super) struct Wait<'a> {
     pub(super) until: Instant,
@@ -58,6 +70,12 @@ impl Wait<'_> {
 pub(super) enum Error {
     Transport { why: io::Error, sent: bool },
     Rejected(String),
+}
+
+impl Error {
+    pub(super) fn page_crashed(&self) -> bool {
+        matches!(self, Self::Transport { why, .. } if why.get_ref().is_some_and(|e| e.is::<PageCrashed>()))
+    }
 }
 
 impl std::fmt::Display for Error {
@@ -109,14 +127,20 @@ impl Cdp {
         event: impl FnMut(Value) -> Option<EventCommand>,
     ) -> Result<Value, Error> {
         let id = self.send(session, method, params, wait)?;
-        self.dispatch(Some((id, method)), None, wait, event)
+        self.dispatch(session, Some((id, method)), None, wait, event)
     }
 
-    pub(super) fn handle_event(&mut self, message: Value, wait: Wait<'_>, event: impl FnMut(Value) -> Option<EventCommand>) -> Result<(), Error> {
-        self.dispatch(None, Some(message), wait, event).map(|_| ())
+    pub(super) fn handle_event(
+        &mut self,
+        session: &str,
+        message: Value,
+        wait: Wait<'_>,
+        event: impl FnMut(Value) -> Option<EventCommand>,
+    ) -> Result<(), Error> {
+        self.dispatch(Some(session), None, Some(message), wait, event).map(|_| ())
     }
 
-    fn send(&mut self, session: Option<&str>, method: &str, params: Value, wait: Wait<'_>) -> Result<u64, Error> {
+    pub(super) fn send(&mut self, session: Option<&str>, method: &str, params: Value, wait: Wait<'_>) -> Result<u64, Error> {
         let id = self.next;
         self.next += 1;
         let mut request = json!({"id": id, "method": method, "params": params});
@@ -131,6 +155,7 @@ impl Cdp {
 
     fn dispatch(
         &mut self,
+        session: Option<&str>,
         primary: Option<(u64, &str)>,
         mut first: Option<Value>,
         wait: Wait<'_>,
@@ -148,7 +173,15 @@ impl Cdp {
                     reply = Some(Err(Error::Rejected(why.to_string())));
                     continue;
                 }
-                Err(why) => return Err(Error::Transport { why, sent: true }),
+                Err(why) => {
+                    let why = match primary {
+                        Some((_, method)) if why.kind() == io::ErrorKind::TimedOut => {
+                            io::Error::new(why.kind(), format!("Chromium did not answer {method} in time."))
+                        }
+                        _ => why,
+                    };
+                    return Err(Error::Transport { why, sent: true });
+                }
             };
             let mut action = None;
             if let Some(id) = message["id"].as_u64() {
@@ -165,6 +198,9 @@ impl Cdp {
                     }
                 }
             } else if message["method"].is_string() {
+                if message["method"] == "Inspector.targetCrashed" && session.is_some_and(|session| message["sessionId"] == session) {
+                    return Err(Error::Transport { why: io::Error::other(PageCrashed), sent: true });
+                }
                 action = event(message);
             }
             if let Some(action) = action {
@@ -299,6 +335,22 @@ mod tests {
         });
         assert_eq!(result.unwrap()["value"], 42);
         fake.join().unwrap();
+    }
+
+    #[test]
+    fn browser_cdp_ends_a_call_when_its_own_page_crashes() {
+        let (_chrome_in, to_chrome) = io::pipe().unwrap();
+        let (from_chrome, mut chrome_out) = io::pipe().unwrap();
+        let mut cdp = Cdp::new(Pipe::new(from_chrome, to_chrome).unwrap());
+        let wait = Wait { until: Instant::now() + Duration::from_secs(2), stopped: &|| false };
+        let crash = |session| format!("{{\"method\":\"Inspector.targetCrashed\",\"params\":{{}},\"sessionId\":\"{session}\"}}\0");
+        // A popup's crash is only an event.
+        chrome_out.write_all(format!("{}{{\"id\":1,\"result\":{{\"value\":42}}}}\0{}", crash("POPUP"), crash("PAGE")).as_bytes()).unwrap();
+        let mut events = 0;
+        let answer = cdp.call(Some("PAGE"), "Runtime.evaluate", json!({}), wait, |_| events += 1);
+        assert_eq!((answer.unwrap()["value"].as_u64(), events), (Some(42), 1));
+        let crashed = cdp.call(Some("PAGE"), "Runtime.evaluate", json!({}), wait, |_| {}).unwrap_err();
+        assert!(crashed.page_crashed() && matches!(crashed, Error::Transport { sent: true, .. }), "{crashed}");
     }
 
     #[test]

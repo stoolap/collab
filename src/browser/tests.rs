@@ -494,6 +494,8 @@ fn browser_webrtc_sends_no_udp_with_the_policy_on() {
             page
         };
         assert_eq!(page.probe_webrtc(wait()).unwrap(), !control, "WebRTC startup probe on the empty page");
+        page.crash(wait());
+        assert_eq!(page.probe_webrtc(wait()).unwrap(), !control, "WebRTC startup probe on a page that crashes");
         page.step(Step::Open { url: Some(format!("http://{}/", http.at)), file: None }, wait()).unwrap();
         let js = format!(
             "(async () => {{

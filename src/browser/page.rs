@@ -224,6 +224,12 @@ impl Page {
         self.process.pid
     }
 
+    /// Does not wait: the next call to the page gets the crash.
+    #[cfg(test)]
+    pub(super) fn crash(&mut self, wait: Wait<'_>) {
+        self.process.cdp.send(Some(&self.session), "Page.crash", json!({}), wait).unwrap();
+    }
+
     #[cfg(test)]
     pub(super) fn profile(&self) -> &Path {
         self.process.profile()
@@ -274,7 +280,6 @@ impl Page {
     }
 
     pub(super) fn probe_webrtc(&mut self, wait: Wait<'_>) -> Result<bool, String> {
-        let timeout = wait.until.min(Instant::now() + Duration::from_secs(2));
         let socket = (|| {
             let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))?;
             socket.set_nonblocking(true)?;
@@ -308,7 +313,14 @@ impl Page {
                 return !udp;
             }})()"
         );
-        let result = self.evaluate(&js, Wait { until: timeout, stopped: &stopped });
+        let probe = Wait { stopped: &stopped, ..wait };
+        let mut result = self.evaluate(&js, probe);
+        // On macOS the page can crash here: Chrome for Testing 149 did so in 3
+        // of 163 starts. A navigation gives it a new process, and the whole
+        // check runs again there, once.
+        if result.as_ref().is_err_and(Error::page_crashed) {
+            result = self.navigate("about:blank", wait).and_then(|_| self.evaluate(&js, probe));
+        }
         if attempted() {
             return Ok(false);
         }
@@ -462,7 +474,7 @@ impl Page {
 
     fn handle_event(&mut self, event: Value, wait: Wait<'_>) -> Result<(), Error> {
         let handler = Self::handle(&self.session, &mut self.events, &mut self.guards);
-        self.process.cdp.handle_event(event, wait, handler)
+        self.process.cdp.handle_event(&self.session, event, wait, handler)
     }
 
     fn handle<'a>(session: &'a str, events: &'a mut Events, guards: &'a mut Guards) -> impl FnMut(Value) -> Option<EventCommand> + 'a {
