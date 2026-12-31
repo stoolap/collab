@@ -22,9 +22,11 @@
 //! anything, and each pick is stored as it is made. A build that a stop, a
 //! conflict or a restart cut goes on from the last stored pick.
 
+use super::history::patch_ids;
 use super::*;
+use crate::platform::proc::SayOrigin;
 use crate::platform::scratch;
-use crate::store::StackBuild;
+use crate::store::{Fate, StackBuild};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::process::Command;
@@ -32,7 +34,7 @@ use std::process::Command;
 pub(crate) const HELLO: &str = "collab-stack ";
 /// The most each git call may take. A commit is signed where the user's git
 /// says so, and a signing program can wait for a password.
-const GIT_TIME: Duration = Duration::from_secs(60);
+pub(super) const GIT_TIME: Duration = Duration::from_secs(60);
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Request {
@@ -50,16 +52,21 @@ pub(crate) enum Ask {
     Continue { branch: String },
     Abort { branch: String },
     Adopt { branch: String, names: Vec<String> },
+    Sync,
 }
 
 /// Serves one connection whose first line had `request` after `HELLO`: the
-/// answer, or "error: " and why.
-pub(in crate::runtime::server) fn serve(group: &door::Group, request: &[u8], mut stream: Stream) -> io::Result<()> {
+/// answer, or "error: " and why. `origin`: whose process sent it, if the
+/// system says so.
+pub(in crate::runtime::server) fn serve(group: &door::Group, request: &[u8], mut stream: Stream, origin: Option<SayOrigin>) -> io::Result<()> {
     let hub = &*group.hub;
     let Ok(Request { name, member, ask }) = serde_json::from_slice(request) else { return Err(io::Error::other("refused an invalid collab stack")) };
     let open = hub.verifies.open(&name, &stream)?;
     let stop = || open.stopped() || hub.is_stopping();
-    let caller = Caller { hub, root: &group.root, data: &group.data, name: &name, member, limit: GIT_TIME, stop: &stop };
+    // a sync of the user can accept other files on main: a member's shell
+    // that says it is the user cannot
+    let is_member = member || matches!(ask, Ask::Sync) && !matches!(origin, Some(SayOrigin::Person) | None);
+    let caller = Caller { hub, root: &group.root, data: &group.data, name: &name, member: is_member, limit: GIT_TIME, stop: &stop };
     let said = match hub.admit() {
         None => Err("Collab is closing.".to_owned()),
         Some(_) if !hub::valid_name(&name) || (member && !hub.may_join(&name)) => Err(format!("{name:?} is not a member of this group.")),
@@ -72,7 +79,7 @@ pub(in crate::runtime::server) fn serve(group: &door::Group, request: &[u8], mut
 }
 
 /// Why a git call did not go well.
-enum Fault {
+pub(super) enum Fault {
     Stopped,
     Late,
     /// What git said.
@@ -80,7 +87,7 @@ enum Fault {
 }
 
 /// How the pick of a commit ended.
-enum Pick {
+pub(super) enum Pick {
     /// In this new commit.
     Made(String),
     /// The branch had its change already.
@@ -89,23 +96,23 @@ enum Pick {
     Conflict(Vec<String>),
 }
 
-/// Who asks, and where.
-struct Caller<'a> {
-    hub: &'a Hub,
-    root: &'a Path,
-    data: &'a Path,
-    name: &'a str,
+/// Who asks, and where. For a move of the stack it can be the worker.
+pub(super) struct Caller<'a> {
+    pub hub: &'a Hub,
+    pub root: &'a Path,
+    pub data: &'a Path,
+    pub name: &'a str,
     /// A member, not the user.
-    member: bool,
-    limit: Duration,
-    stop: &'a dyn Fn() -> bool,
+    pub member: bool,
+    pub limit: Duration,
+    pub stop: &'a dyn Fn() -> bool,
 }
 
-fn stored<T>(result: stoolap::Result<T>) -> Result<T, String> {
+pub(super) fn stored<T>(result: stoolap::Result<T>) -> Result<T, String> {
     result.map_err(|e| format!("Collab could not read or store its record: {e}"))
 }
 
-fn short(sha: &str) -> &str {
+pub(super) fn short(sha: &str) -> &str {
     &sha[..sha.len().min(7)]
 }
 
@@ -123,7 +130,7 @@ fn listed<'s>(shas: impl Iterator<Item = &'s str>) -> String {
 }
 
 impl Caller<'_> {
-    fn answer(&self, ask: &Ask) -> Result<String, String> {
+    pub(super) fn answer(&self, ask: &Ask) -> Result<String, String> {
         in_use(self.hub)?;
         let _turn = self.turn()?;
         match ask {
@@ -131,11 +138,12 @@ impl Caller<'_> {
             Ask::Continue { branch } => self.go_on(branch),
             Ask::Abort { branch } => self.abort(branch),
             Ask::Adopt { branch, names } => self.adopt(branch, names),
+            Ask::Sync => self.sync(|branches| prs::read(self.root, branches, self.stop)),
         }
     }
 
-    /// Waits until no other call changes a branch.
-    fn turn(&self) -> Result<MutexGuard<'_, ()>, String> {
+    /// Waits until no other call changes a branch or the stack.
+    pub(super) fn turn(&self) -> Result<MutexGuard<'_, ()>, String> {
         let start = Instant::now();
         loop {
             if (self.stop)() {
@@ -153,12 +161,12 @@ impl Caller<'_> {
     }
 
     /// What git prints of the repository.
-    fn read(&self, args: &[&str]) -> Option<String> {
+    pub(super) fn read(&self, args: &[&str]) -> Option<String> {
         hub::git_text_within(self.root, args, STACK_BYTES, self.limit, self.stop)
     }
 
     /// Runs a git call that makes commits or files in `dir`.
-    fn run(&self, dir: &Path, args: &[&str]) -> Result<(), Fault> {
+    pub(super) fn run(&self, dir: &Path, args: &[&str]) -> Result<(), Fault> {
         let mut cmd = Command::new("git");
         cmd.arg("-C").arg(dir).args(args).env("GIT_TERMINAL_PROMPT", "0").env("GIT_EDITOR", "true");
         match run_limited(&mut cmd, self.limit, self.stop) {
@@ -175,7 +183,7 @@ impl Caller<'_> {
     }
 
     /// Commit `sha` as a line shows it.
-    fn shown(&self, sha: &str) -> String {
+    pub(super) fn shown(&self, sha: &str) -> String {
         let title = git(self.root, &["log", "-1", "--no-show-signature", "--format=%s", sha]).unwrap_or_default();
         format!("{} {title}", short(sha))
     }
@@ -470,7 +478,7 @@ impl Caller<'_> {
                     self.run(self.root, &[worktree::add(), &["--quiet", "--detach", "--force", dir, &at]].concat())?;
                     made = true;
                 }
-                self.pick(tree, sha)
+                self.pick(tree, sha, &[])
             };
             let picked = match pick() {
                 Ok(Pick::Made(new)) => {
@@ -503,9 +511,10 @@ impl Caller<'_> {
         self.finish(build, &at)
     }
 
-    fn pick(&self, tree: &Path, sha: &str) -> Result<Pick, Fault> {
+    /// Picks commit `sha` in `tree`, with `options` of `git cherry-pick`.
+    pub(super) fn pick(&self, tree: &Path, sha: &str, options: &[&str]) -> Result<Pick, Fault> {
         // a resolution that git remembers is still for the member to stage
-        let ran = self.run(tree, &["-c", "rerere.autoUpdate=false", "cherry-pick", sha]);
+        let ran = self.run(tree, &[&["-c", "rerere.autoUpdate=false", "cherry-pick"], options, &[sha]].concat());
         let Err(fault) = ran else {
             return git(tree, &["rev-parse", "HEAD"]).map(Pick::Made).ok_or_else(|| Fault::Failed("git did not name the new commit".into()));
         };
@@ -541,7 +550,7 @@ impl Caller<'_> {
                 .ok_or_else(|| again(format!("Git could not move {branch}.")))?;
         }
         let commits = stored(self.hub.read(|s| s.stack_build_commits(branch)))?;
-        stored(self.hub.write(|s| s.finish_stack_build(branch, at)))?;
+        let landed = stored(self.hub.write(|s| s.finish_stack_build(branch, at)))?;
         self.hub.pr_poll.wake(false);
         self.clear(Path::new(dir));
         let base = match old {
@@ -552,6 +561,10 @@ impl Caller<'_> {
         let mut out = format!("{branch} is at {}: {} picked on {base}. Nothing is pushed.\n", short(at), counted(made.len()));
         for commit in empty {
             let _ = writeln!(out, "No new commit for {}: the branch has its content already. It counts as carried.", self.shown(&commit.sha));
+        }
+        for (sha, pr) in landed {
+            let how = pr.map_or_else(|| "origin/main got its change".to_owned(), |pr| format!("PR #{pr} merged with it"));
+            let _ = writeln!(out, "{} left the stack during the build: {how}. {branch} does not count as its carrier.", self.shown(&sha));
         }
         Ok(out)
     }
@@ -567,7 +580,13 @@ impl Caller<'_> {
             files.join(", ")
         );
         let paths: Vec<String> = files.iter().map(|file| format!(":(top,literal){file}")).collect();
-        let range = format!("{ORIGIN}..{sha}^");
+        // the stack can have moved since the build began
+        let now = match self.hub.read(|s| s.stack_fate(sha)) {
+            Ok(Fate::Now(now)) => now,
+            Ok(Fate::Landed { .. }) => return out,
+            Err(_) => sha.to_owned(),
+        };
+        let range = format!("{ORIGIN}..{now}^");
         let args = ["log", "--no-show-signature", "--reverse", "--topo-order", "--format=%H %s", &range, "--"];
         let args: Vec<&str> = args.into_iter().chain(paths.iter().map(String::as_str)).collect();
         let before = self.read(&args).and_then(|log| titled(&log)).unwrap_or_default();
@@ -629,8 +648,9 @@ impl Caller<'_> {
         };
         let on = self.read(&["rev-list", "--no-merges", &head, &format!("^{ORIGIN}")]).ok_or("Git could not list the commits of the branch.")?;
         let on: Vec<&str> = on.lines().collect();
-        let by_patch: HashMap<String, String> = self.patches(&on)?.into_iter().map(|(sha, patch)| (patch, sha)).collect();
-        let patches = self.patches(&set.iter().map(String::as_str).collect::<Vec<_>>())?;
+        let patches = |shas: &[&str]| patch_ids(self.root, shas, self.limit, self.stop).ok_or("Git could not compare the patches.");
+        let by_patch: HashMap<String, String> = patches(&on)?.into_iter().map(|(sha, patch)| (patch, sha)).collect();
+        let patches = patches(&set.iter().map(String::as_str).collect::<Vec<_>>())?;
         // a pair that a member resolved by hand has another patch
         let kept = |sha: &String| before.get(sha).cloned().flatten().filter(|picked| on.contains(&picked.as_str()));
         let pair = |sha: String| {
@@ -645,20 +665,6 @@ impl Caller<'_> {
             let _ = writeln!(out, "No commit of the branch has the patch of {}. It counts as carried.", self.shown(sha));
         }
         Ok(out)
-    }
-
-    /// The patch id of each of `shas` that changes a file.
-    fn patches(&self, shas: &[&str]) -> Result<HashMap<String, String>, String> {
-        let ids = || {
-            let mut list = tempfile::tempfile().ok()?;
-            shas.iter().try_for_each(|sha| writeln!(list, "{sha}")).ok()?;
-            let piped = |args: &[&str], input| hub::git_piped(self.root, args, input, self.limit, self.stop);
-            let mut text = String::new();
-            piped(&["patch-id", "--stable"], piped(&["diff-tree", "--stdin", "--root", "-r", "-p"], list)?)?.read_to_string(&mut text).ok()?;
-            Some(text)
-        };
-        let ids = ids().ok_or("Git could not compare the patches.")?;
-        Ok(ids.lines().filter_map(|l| l.split_once(' ')).map(|(patch, sha)| (sha.to_owned(), patch.to_owned())).collect())
     }
 }
 

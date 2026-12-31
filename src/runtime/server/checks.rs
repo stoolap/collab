@@ -31,7 +31,7 @@ pub(super) use given::*;
 #[cfg(all(test, unix))]
 pub(super) use rebase::MOVING;
 pub use rebase::finish_rebases;
-pub(super) use rebase::{overlap, own_lines, rebase_approved};
+pub(super) use rebase::{BranchMove, finish_move, move_branch, overlap, own_lines, rebase_approved};
 pub use resume::resume_checks;
 pub(super) use run::*;
 

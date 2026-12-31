@@ -152,6 +152,24 @@ pub(super) const SCHEMA: &[&str] = &[
     // whether the first 'todo' commit waits there for a member to resolve it
     "CREATE TABLE IF NOT EXISTS stack_builds (id INTEGER PRIMARY KEY AUTO_INCREMENT, branch TEXT NOT NULL UNIQUE, member TEXT NOT NULL, \
      dir TEXT NOT NULL, old TEXT, at TEXT NOT NULL, conflict BOOLEAN NOT NULL)",
+    // each move of the stack to a new origin/main, its commit then in
+    // `origin`: main went from `old` to `new`. id is the number of the ref
+    // refs/collab/main-before/N that keeps `old`. state: 'written' before
+    // main moves, 'applied' once the records follow it, 'told' once the
+    // group has its notice
+    "CREATE TABLE IF NOT EXISTS stack_moves (id INTEGER PRIMARY KEY, old TEXT NOT NULL, new TEXT NOT NULL, origin TEXT NOT NULL, state TEXT NOT NULL)",
+    // each commit of the stack before a move, with its patch id (NULL: it
+    // changes no file) and what it became: a new commit, or NULL when
+    // origin/main has its change, in the pull request `pr` where one is known
+    "CREATE TABLE IF NOT EXISTS stack_moved (id INTEGER PRIMARY KEY AUTO_INCREMENT, move INTEGER NOT NULL, sha TEXT NOT NULL, patch TEXT, new TEXT, \
+     pr INTEGER)",
+    "CREATE INDEX IF NOT EXISTS stack_moved_sha ON stack_moved (sha)",
+    "CREATE INDEX IF NOT EXISTS stack_moved_patch ON stack_moved (patch)",
+    // why the stack waits for its next move, in the one row 1. `prs` are the
+    // merged pull requests that it waits with. origin, old and tree are the
+    // commits and the built tree that the user is asked to accept
+    "CREATE TABLE IF NOT EXISTS stack_wait (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, prs TEXT NOT NULL, why TEXT NOT NULL, origin TEXT, old TEXT, \
+     tree TEXT)",
     // The first task start for an opted-in member. A pending first message
     // keeps its own identities and text until its delivery is settled.
     "CREATE TABLE IF NOT EXISTS task_context_starts (id INTEGER PRIMARY KEY AUTO_INCREMENT, task INTEGER NOT NULL, member TEXT NOT NULL, \

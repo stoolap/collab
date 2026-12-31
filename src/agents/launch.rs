@@ -287,7 +287,8 @@ impl Agent {
                     format!(
                         " This project uses the stack flow: approved work collects on local {b}. `collab stack` lists the commits \
                          that origin/main does not have. Do not push {b}: the work goes to GitHub in pull request branches. \
-                         Build one with `collab stack pr`: `collab help stack` shows how."
+                         Build one with `collab stack pr`: `collab help stack` shows how. When a pull request merges, {b} moves. \
+                         If the notice of that move has a command for your branch, run it in place of `git rebase {b}`."
                     )
                 } else {
                     String::new()

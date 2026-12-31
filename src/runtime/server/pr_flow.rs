@@ -77,8 +77,10 @@ impl Schedule {
     }
 }
 
-fn poll(hub: &Hub, paths: &Paths, recv: &mpsc::Receiver<()>) {
+fn poll(hub: &Arc<Hub>, paths: &Paths, recv: &mpsc::Receiver<()>) {
     let mut schedule = Schedule::default();
+    // the stack's move waits for something that can end at any time
+    let mut waits = false;
     let mut tip = None;
     let mut why = None;
     let current_era = || hub.pr_poll.era.load(Ordering::Acquire);
@@ -112,9 +114,19 @@ fn poll(hub: &Hub, paths: &Paths, recv: &mpsc::Receiver<()>) {
             if let Err(e) = result {
                 crate::log!("collab: pull requests: {e}");
             }
+            if hub.main_flow == MainFlow::Stack && !stop() {
+                waits = stack::moves::round(hub, paths, &stop).unwrap_or_else(|e| {
+                    if !stop() {
+                        crate::log!("collab: the stack's move: {e}");
+                    }
+                    true
+                });
+            }
         }
-        if schedule.numbers.is_empty() {
+        if schedule.numbers.is_empty() && !waits {
             let _ = recv.recv();
+        } else if schedule.numbers.is_empty() {
+            let _ = recv.recv_timeout(FETCH_EVERY);
         } else {
             let timeout = schedule.fetch_at.map_or(FETCH_EVERY, |at| (at + FETCH_EVERY).saturating_duration_since(Instant::now()));
             let _ = recv.recv_timeout(timeout);

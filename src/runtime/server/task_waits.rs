@@ -38,7 +38,7 @@ pub(super) fn wait_arg(task: Option<i64>, question: Option<i64>, hold: bool) -> 
 pub(super) fn wait_is_merged(hub: &Hub, root: &Path, wait: Option<TaskWait>, stop: &dyn Fn() -> bool) -> stoolap::Result<Option<i64>> {
     let Some(TaskWait::Task(id)) = wait else { return Ok(None) };
     let item = hub.read_until(stop, |s| s.wait_target(id)).transpose()?.flatten();
-    let merged = item.filter(|t| merged(root, t, stop)).map(|t| t.id);
+    let merged = item.filter(|t| merged(hub, root, t, stop)).map(|t| t.id);
     #[cfg(test)]
     if let Some(hook) = BEFORE_WAIT_SAVE.with(|hook| hook.borrow_mut().take()) {
         hook();
@@ -46,12 +46,12 @@ pub(super) fn wait_is_merged(hub: &Hub, root: &Path, wait: Option<TaskWait>, sto
     Ok(merged)
 }
 
-fn merged(root: &Path, t: &WaitTarget, stop: &dyn Fn() -> bool) -> bool {
+fn merged(hub: &Hub, root: &Path, t: &WaitTarget, stop: &dyn Fn() -> bool) -> bool {
     t.pr.is_none()
         && t.status == "done"
         && !t.checking
         && !t.no_commit
-        && t.sha.as_deref().is_some_and(|sha| hub::in_head(root, sha, Duration::from_secs(3), stop) == Some(true))
+        && t.sha.as_deref().is_some_and(|sha| on_main(hub, root, sha, Asked::Change, Duration::from_secs(3), stop) == Some(true))
 }
 
 pub(super) fn finish(hub: &Hub, target: &WaitTarget, reason: &str, live: bool, stop: &dyn Fn() -> bool) -> stoolap::Result<()> {
@@ -132,7 +132,7 @@ pub(crate) fn person_task_wait(
 }
 
 fn reconcile(hub: &Hub, root: &Path, target: &WaitTarget, stop: &dyn Fn() -> bool, live: bool) -> stoolap::Result<()> {
-    let is_merged = merged(root, target, stop);
+    let is_merged = merged(hub, root, target, stop);
     if stop() {
         return Ok(());
     }

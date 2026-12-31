@@ -84,7 +84,7 @@ fn resume_deliveries(hub: &Arc<Hub>, root: &Arc<Path>, data: &Arc<Path>) -> stoo
             || git(root, &["rev-parse", "--verify", "--quiet", &worktree::branch(&owner).to_string()]).as_deref() != Some(commit)
             || hub.write(|s| s.passed(*id, commit))?
             // one merged already is past checking
-            || git(root, &["merge-base", "--is-ancestor", commit, "HEAD"]).is_some()
+            || on_main(hub, root, commit, Asked::Itself, WORKTREE_LIMIT, &|| hub.is_stopping()) == Some(true)
         {
             continue;
         }

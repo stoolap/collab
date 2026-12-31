@@ -61,6 +61,10 @@ pub(super) fn merge_within(hub: &Hub, paths: &Paths, who: &str, notice: Option<&
         return Merged::Failed(late());
     }
     let start = std::time::Instant::now();
+    // the stack does not move meanwhile
+    let Some(_main) = hub.lock_main(|| stop() || start.elapsed() >= limit) else {
+        return Merged::Failed(if start.elapsed() >= limit { late() } else { stopped(who) });
+    };
     let git = |args: &[&str]| std::process::Command::new("git").arg("-C").arg(&paths.root).args(args).output();
     let head =
         |git_out: io::Result<std::process::Output>| git_out.ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned());
@@ -75,7 +79,9 @@ pub(super) fn merge_within(hub: &Hub, paths: &Paths, who: &str, notice: Option<&
     let marked = match notice {
         None => mark,
         // the same notice again: its commit is in already
-        Some(sha) if head(git(&["merge-base", "--is-ancestor", sha, "HEAD"])).is_some() => return Merged::Not(String::new()),
+        Some(sha) if on_main(hub, &paths.root, sha, Asked::Itself, limit.saturating_sub(start.elapsed()), stop) == Some(true) => {
+            return Merged::Not(String::new());
+        }
         // a later mark, whose own notice comes after this one
         Some(sha) if mark.as_deref().is_some_and(|m| m != sha) => return Merged::Not(String::new()),
         // no mark, as after a restart: the approval kept in the store
@@ -107,9 +113,10 @@ pub(super) fn merge_within(hub: &Hub, paths: &Paths, who: &str, notice: Option<&
     }
     if head(git(&["merge-base", "--is-ancestor", "HEAD", &target])).is_none() {
         hub.clear_ready(who, marked.as_deref());
+        let how = rebase_how(&paths.root, &base, &branch);
         let _ = hub.notice_to(
             "merge",
-            &format!("@{who} {branch} does not fast-forward {base}: rebase it on {base}, resolve the conflicts, ask for review again, then call ready again"),
+            &format!("@{who} {branch} does not fast-forward {base}: {how}, resolve the conflicts, ask for review again, then call ready again"),
             Some(who),
             About { sha: marked, ..About::of(who, None, Some("merge.fail")) },
         );
@@ -295,6 +302,11 @@ impl Merges {
                     let (h, q, era) = (hub.clone(), q.clone(), job.era);
                     let stopped = move || h.is_stopping() || q.0.lock().unwrap_or_else(PoisonError::into_inner).era != era;
                     super::builds::after_merge(hub.clone(), &paths.data, &job.who, stopped);
+                }
+                // the stack's move waits until no branch is marked ready,
+                // and a merge that failed took its mark back
+                if hub.main_flow == MainFlow::Stack {
+                    hub.pr_poll.wake(false);
                 }
                 news(MergeNews::Ended { who: job.who, merged, requested: job.notice.is_none() });
             }

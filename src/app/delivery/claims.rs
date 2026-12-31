@@ -146,7 +146,10 @@ impl App {
                 .flatten()
                 .filter(|t| t.head == sha)
                 .map(|t| t.stat)
-                .or_else(|| crate::runtime::server::git(&self.paths.root, &["diff", "--shortstat", &format!("HEAD...{sha}")]))
+                .or_else(|| {
+                    let base = crate::runtime::server::stack::range_base(&self.paths.root, "HEAD", sha);
+                    crate::runtime::server::git(&self.paths.root, &["diff", "--shortstat", &format!("{base}...{sha}")])
+                })
                 .and_then(|s| shortstat(&s))
         {
             let _ = write!(line, " · {size}");

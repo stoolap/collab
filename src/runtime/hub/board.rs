@@ -72,6 +72,26 @@ impl Hub {
         Ok(())
     }
 
+    /// Keeps why the stack waits for its move, and tells the group `body` if
+    /// there is one.
+    pub(crate) fn keep_stack_wait(&self, wait: &crate::store::StackWait, body: Option<&str>) -> stoolap::Result<()> {
+        let st = self.lock();
+        st.session.keep_stack_wait(wait, body.map(|body| (st.next_msg, body)))?;
+        if let Some(body) = body {
+            self.publish_locked(st, SYSTEM, "task", body, None, None, &About::default(), false);
+        }
+        Ok(())
+    }
+
+    /// Tells the group `body`, the notice of the stack's move `id`, once.
+    pub(crate) fn tell_stack_move(&self, id: i64, body: &str) -> stoolap::Result<()> {
+        let st = self.lock();
+        if st.session.tell_stack_move(id, st.next_msg, body)? {
+            self.publish_locked(st, SYSTEM, "task", body, None, None, &About::default(), false);
+        }
+        Ok(())
+    }
+
     /// Appends the board to the read of the member in `slot`: whole, or one
     /// line when it is as that member's last read gave it.
     pub fn board_for(&self, slot: usize, out: &mut String) -> stoolap::Result<()> {

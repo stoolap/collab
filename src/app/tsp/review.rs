@@ -138,9 +138,13 @@ pub(super) fn in_review(hub: &crate::runtime::hub::Hub, root: &std::path::Path) 
         }
         let target = hub.read(|s| s.pr_delivery(id)).ok().flatten();
         let (base, commit) = match target {
-            Some(t) => (Some(t.base), t.head),
-            None => (None, hub.done_at(id).unwrap_or_else(|| worktree::branch(owner).to_string())),
+            Some(t) => (t.base, t.head),
+            None => {
+                let commit = hub.done_at(id).unwrap_or_else(|| worktree::branch(owner).to_string());
+                (crate::runtime::server::stack::range_base(root, "HEAD", &commit), commit)
+            }
         };
+        let base = Some(base).filter(|base| base != "HEAD");
         let mut review = TaskReview { id, owner: owner.into(), title, base, commit, reviewer, ..TaskReview::default() };
         (review.stat, review.summary) = crate::runtime::server::git(root, &["diff", "--numstat", &review.range()]).map(|o| numstat(&o)).unwrap_or_default();
         out.push(review);

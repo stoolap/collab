@@ -96,15 +96,18 @@ pub(in crate::runtime::server) fn wrong_delivery(
     let main = hub::git_out_within(root, &["rev-parse", "HEAD"], GUARD_GIT_TIME, stop)?;
     for o in others {
         // o's commits whose patch main has not ("+"): a merge may have
-        // rebased the rest
-        let Some(unmerged) = hub::git_out_within(root, &["cherry", &main, &o.sha], GUARD_GIT_TIME, stop) else { continue };
+        // rebased the rest. After a move of the stack, only those that o
+        // had past the old one
+        let fork = fork_point(&|args: &[&str]| hub::git_out_within(root, args, GUARD_GIT_TIME, stop), &o.sha).filter(|fork| fork.moved);
+        let from = fork.as_ref().map_or(main.as_str(), |fork| &fork.at);
+        let Some(unmerged) = hub::git_out_within(root, &["cherry", &main, &o.sha, from], GUARD_GIT_TIME, stop) else { continue };
         let unmerged: Vec<&str> = unmerged.lines().filter_map(|l| l.strip_prefix("+ ")).collect();
         if unmerged.is_empty() {
             continue;
         }
         // those of them branch has not, as they are (left out) or as a
         // patch ("-"): "+"
-        let Some(missing) = hub::git_out_within(root, &["cherry", branch, &o.sha, &main], GUARD_GIT_TIME, stop) else { continue };
+        let Some(missing) = hub::git_out_within(root, &["cherry", branch, &o.sha, from], GUARD_GIT_TIME, stop) else { continue };
         if missing.lines().filter_map(|l| l.strip_prefix("+ ")).any(|c| unmerged.contains(&c)) {
             continue;
         }
@@ -246,7 +249,8 @@ impl Conn {
                 return Ok(Some(false));
             }
         };
-        let base_at = || target.as_ref().map_or_else(|| main_at(&self.root), |t| t.base.clone());
+        // what a range to this commit starts at
+        let base_of = |commit: &str| target.as_ref().map_or_else(|| range_base(&self.root, &main_at(&self.root), commit), |t| t.base.clone());
         let branch = pr.map_or_else(|| worktree::branch(&self.name).to_string(), |n| format!("refs/collab/pr/{n}"));
         let read_head = || target.as_ref().map(|t| t.head.clone()).or_else(|| git(&self.root, &["rev-parse", "--verify", "--quiet", &branch]));
         // done again on a done task: the branch changed after its
@@ -277,19 +281,19 @@ impl Conn {
                     let _ = write!(b.text, "task {} is done and {branch} has not changed since its approval: {next}", a.id);
                     return Ok(Some(false));
                 }
-                let base = base_at();
+                let (before, now) = (base_of(&approved), base_of(&commit));
                 // range-diff names a commit added on top, not its patch
                 let ahead = git(&self.root, &["merge-base", "--is-ancestor", &approved, &commit]).is_some();
                 since = Some(format!(
-                    "approved at {}; only what changed since: git range-diff {base}..{} {base}..{}{}",
+                    "approved at {}; only what changed since: git range-diff {before}..{} {now}..{}{}",
                     &approved[..approved.len().min(7)],
                     &approved[..approved.len().min(7)],
                     &commit[..commit.len().min(7)],
-                    new_commits(&self.root, &base, &approved, &commit, &|| self.hub.is_stopping())
+                    new_commits(&self.root, &now, &approved, &commit, &|| self.hub.is_stopping())
                 ));
                 changed = Some(match ahead {
                     true => vec!["diff".into(), format!("{approved}..{commit}")],
-                    false => vec!["range-diff".into(), format!("{base}..{approved}"), format!("{base}..{commit}")],
+                    false => vec!["range-diff".into(), format!("{before}..{approved}"), format!("{now}..{commit}")],
                 });
                 same_lines = own_lines(&self.root, &approved).is_some_and(|l| Some(l) == own_lines(&self.root, &commit));
             }
@@ -366,10 +370,10 @@ impl Conn {
                             vec!["diff".into(), format!("{prev}..{commit}")]
                         }
                         None => {
-                            let base = base_at();
-                            let new = new_commits(&self.root, &base, prev, &commit, &|| self.hub.is_stopping());
-                            since = Some(format!("sent back at {p}{by}; what changed since: git range-diff {base}..{p} {base}..{c}{new}"));
-                            vec!["range-diff".into(), format!("{base}..{prev}"), format!("{base}..{commit}")]
+                            let (before, now) = (base_of(prev), base_of(&commit));
+                            let new = new_commits(&self.root, &now, prev, &commit, &|| self.hub.is_stopping());
+                            since = Some(format!("sent back at {p}{by}; what changed since: git range-diff {before}..{p} {now}..{c}{new}"));
+                            vec!["range-diff".into(), format!("{before}..{prev}"), format!("{now}..{commit}")]
                         }
                     })
                 }
@@ -394,7 +398,7 @@ impl Conn {
         // what the person's rules ask for the changed paths, also before a
         // copy, a check or a review
         if let Some(c) = &head {
-            let (needs, bad) = super::super::evidence::needs(&self.root, &self.data, &base_at(), c, is_quick, &stopped);
+            let (needs, bad) = super::super::evidence::needs(&self.root, &self.data, &base_of(c), c, is_quick, &stopped);
             if stopped() {
                 b.text.push_str("Done was stopped before it was accepted. Call done again.");
                 return Ok(Some(false));
@@ -409,7 +413,7 @@ impl Conn {
         let (quick, ordinary) = if is_quick {
             let diff = match &head {
                 Some(c) => {
-                    let range = format!("{}...{c}", base_at());
+                    let range = format!("{}...{c}", base_of(c));
                     super::super::review::quick_change(&self.root, &range, &stopped).map(|diff| (diff, format!("git diff {range}")))
                 }
                 None => Err("collab cannot give the reviewer the whole diff as text".into()),
@@ -631,7 +635,7 @@ impl Conn {
                     if let Some(r) = &reviewer {
                         let (diff, cmd) = quick
                             .or_else(|| {
-                                let base = || Some(vec!["diff".into(), format!("{}...{}", base_at(), head.as_deref()?)]);
+                                let base = || head.as_deref().map(|head| vec!["diff".into(), format!("{}...{head}", base_of(head))]);
                                 let args = changed.filter(|_| target.is_none() && head.is_some()).or_else(base)?;
                                 let args: Vec<&str> = args.iter().map(String::as_str).collect();
                                 Some((change(&self.root, &args)?, format!("git {}", args.join(" "))))

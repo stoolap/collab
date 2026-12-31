@@ -12,8 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! `collab stack pr` and `collab stack adopt`: asks the running collab for
-//! a pull request branch of the stack (`runtime::server::stack::build`).
+//! `collab stack pr`, `adopt` and `sync`: asks the running collab for a pull
+//! request branch of the stack (`runtime::server::stack::build`), or for the
+//! stack's move to the new origin/main (`moves` there).
 
 use std::io::{self, Write};
 
@@ -30,6 +31,7 @@ fn asked(args: &[String]) -> Option<Ask> {
         return None;
     }
     match words[..] {
+        ["sync"] => Some(Ask::Sync),
         ["pr", "--continue", branch] => Some(Ask::Continue { branch: branch.into() }),
         ["pr", "--abort", branch] => Some(Ask::Abort { branch: branch.into() }),
         ["pr", branch, first, ref rest @ ..] if !branch.starts_with('-') => Some(Ask::Pr { branch: branch.into(), names: names(&[&[first], rest].concat()) }),
@@ -71,10 +73,13 @@ fn the_words_after_stack_are_one_of_its_uses() {
         ("pr --abort b", r#"{"abort":{"branch":"b"}}"#),
         ("adopt b", r#"{"adopt":{"branch":"b","names":[]}}"#),
         ("adopt b 12", r#"{"adopt":{"branch":"b","names":["12"]}}"#),
+        ("sync", r#""sync""#),
     ] {
         assert_eq!(shown(line).as_deref(), Some(ask), "{line}");
     }
-    for line in ["pr", "pr b", "pr --continue", "pr --continue b 12", "pr b --abort", "pr --force b 12", "adopt", "adopt --all", "list"] {
+    for line in
+        ["pr", "pr b", "pr --continue", "pr --continue b 12", "pr b --abort", "pr --force b 12", "adopt", "adopt --all", "list", "sync b", "sync --force"]
+    {
         assert_eq!(shown(line), None, "{line}");
     }
 }

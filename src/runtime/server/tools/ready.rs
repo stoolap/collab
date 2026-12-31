@@ -41,7 +41,8 @@ impl Conn {
             return Ok(false);
         };
         if git(&["merge-base", "--is-ancestor", "HEAD", &commit]).is_none() {
-            let _ = write!(out, "{branch} does not fast-forward {base}: rebase it on {base}, resolve the conflicts, then call ready again");
+            let how = rebase_how(root, &base, &branch);
+            let _ = write!(out, "{branch} does not fast-forward {base}: {how}, resolve the conflicts, then call ready again");
             return Ok(false);
         }
         // a member alone, or a carried approval, is approved by its check's pass

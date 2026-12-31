@@ -15,6 +15,7 @@
 use super::*;
 #[cfg(test)]
 use crate::agents::{Agent, Status};
+use crate::runtime::server::stack::{Asked, on_main};
 use crate::store::ReportBatch;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -273,7 +274,8 @@ impl ReportJob {
             .filter(|b| b != "HEAD")
             .and_then(|b| self.git(hub, root, &["rev-list", "--count", &format!("refs/remotes/origin/{b}..HEAD")]))
             .filter(|n| n.parse::<u64>().is_ok());
-        self.format(ahead.as_deref().unwrap_or("unknown"), running, |sha| self.git(hub, root, &["merge-base", "--is-ancestor", sha, "HEAD"]).is_some())
+        let stop = || hub.is_stopping() || self.cancel.load(Ordering::Acquire);
+        self.format(ahead.as_deref().unwrap_or("unknown"), running, |sha| on_main(hub, root, sha, Asked::Itself, Duration::from_secs(2), &stop) == Some(true))
     }
 
     fn format(&self, ahead: &str, running: &str, merged: impl Fn(&str) -> bool) -> ReportWake {

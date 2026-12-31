@@ -19,7 +19,7 @@
 
 use super::pr_flow::{self, PrCommit, Schedule};
 use super::*;
-use crate::store::{StackBranch, StackTask};
+use crate::store::{StackBranch, StackTask, StackWait};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::process::Command;
 
@@ -51,6 +51,22 @@ struct Nodes {
     nodes: Vec<StackPr>,
 }
 
+/// The newest pull requests of each branch, or why they could not be read.
+pub(super) type Found = Result<BTreeMap<String, Vec<StackPr>>, String>;
+
+/// A pull request of the stack that merged.
+#[derive(Clone)]
+pub(super) struct MergedPr {
+    pub branch: String,
+    pub number: i64,
+    /// The head of the branch that collab knows.
+    pub known: String,
+    /// The head that merged.
+    pub head: String,
+    /// The commit that the merge made on main.
+    pub commit: String,
+}
+
 /// What collab knows of the pull requests.
 #[derive(Default)]
 pub(crate) struct StackPrs {
@@ -58,7 +74,8 @@ pub(crate) struct StackPrs {
     prs: Option<BTreeMap<String, StackPr>>,
     /// Why they are not current.
     error: Option<String>,
-    /// The board's lines: one for each open pull request.
+    /// The board's lines: why the stack waits for its move, and one for each
+    /// open pull request.
     pub(crate) board: String,
 }
 
@@ -118,14 +135,33 @@ impl StackPrs {
         self.prs.as_ref()?.get(branch)
     }
 
+    /// Those of `branches` that merged, in the order of their numbers. None:
+    /// the pull requests are not read since the start.
+    pub(super) fn merged(&self, branches: &[StackBranch]) -> Option<Vec<MergedPr>> {
+        if self.prs.is_none() && !branches.is_empty() {
+            return None;
+        }
+        let one = |branch: &StackBranch| {
+            let pr = self.of(&branch.branch).filter(|pr| pr.state == "MERGED")?;
+            let (known, head, commit) = (branch.head.clone(), pr.head_ref_oid.clone(), pr.merge_commit.as_ref()?.oid.clone());
+            Some(MergedPr { branch: branch.branch.clone(), number: pr.number, known, head, commit })
+        };
+        let mut merged: Vec<MergedPr> = branches.iter().filter_map(one).collect();
+        merged.sort_by_key(|pr| pr.number);
+        Some(merged)
+    }
+
     fn write_error(&self, out: &mut String) {
         if let Some(why) = &self.error {
             let _ = writeln!(out, "The PR lines are not current: {why}");
         }
     }
 
-    fn write_board(&mut self, branches: &[StackBranch], lack: &Lack<'_>) {
+    fn write_board(&mut self, branches: &[StackBranch], lack: &Lack<'_>, wait: Option<&StackWait>) {
         let mut board = String::new();
+        if let Some(wait) = wait {
+            moves::write_wait(wait, &mut board);
+        }
         for branch in branches {
             if let Some(pr) = self.of(&branch.branch).filter(|pr| pr.state == "OPEN") {
                 let _ = writeln!(board, "{}", pr.line(branch, lack));
@@ -201,13 +237,16 @@ pub(in crate::runtime::server) fn update(
     schedule: &mut Schedule,
     tip: &mut Option<String>,
     stop: &dyn Fn() -> bool,
-    read: impl FnOnce(&[StackBranch]) -> Result<BTreeMap<String, Vec<StackPr>>, String>,
+    read: impl FnOnce(&[StackBranch]) -> Found,
 ) -> stoolap::Result<()> {
-    let Some(branches) = hub.read_until(stop, Session::stack_branches).transpose()? else { return Ok(()) };
+    let Some((branches, wait)) = hub.read_until(stop, |s| Ok::<_, stoolap::Error>((s.stack_branches()?, s.stack_wait()?))).transpose()? else { return Ok(()) };
     let ids: BTreeSet<i64> = branches.iter().map(|b| b.id).collect();
     if ids.is_empty() {
         schedule.numbers.clear();
-        hub.change_stack_prs(stop, |prs| *prs = StackPrs::default());
+        hub.change_stack_prs(stop, |prs| {
+            *prs = StackPrs::default();
+            prs.write_board(&[], &Lack { stack: &[], tasks: &HashMap::new(), sets: &[] }, wait.as_ref());
+        });
         return Ok(());
     }
     let mut fetched = false;
@@ -227,21 +266,40 @@ pub(in crate::runtime::server) fn update(
         schedule.status_at = Some(now);
         schedule.numbers = ids;
         schedule.tip.clone_from(tip);
-        match read(&branches) {
-            _ if stop() => return Ok(()),
-            Ok(mut found) => {
-                let mut prs = BTreeMap::new();
-                for branch in &branches {
-                    let Some(pr) = found.remove(&branch.branch).and_then(|found| current(branch, found)) else { continue };
-                    observe(hub, branch, &pr, stop)?;
-                    prs.insert(branch.branch.clone(), pr);
-                }
-                hub.change_stack_prs(stop, |known| known.prs = Some(prs));
-            }
-            Err(why) => hub.change_stack_prs(stop, |prs| prs.error = Some(why)),
-        }
+        // the board has the reason of a read that failed
+        let _ = take(hub, &branches, read, stop)?;
     }
     show(hub, root, stop)
+}
+
+/// Reads the pull requests of `branches` with `read`, and keeps them and
+/// what their states change. The inner error is why they were not read. A
+/// stop keeps nothing.
+pub(super) fn take(
+    hub: &Hub,
+    branches: &[StackBranch],
+    read: impl FnOnce(&[StackBranch]) -> Found,
+    stop: &dyn Fn() -> bool,
+) -> stoolap::Result<Result<(), String>> {
+    let found = read(branches);
+    if stop() {
+        return Ok(Ok(()));
+    }
+    let mut found = match found {
+        Ok(found) => found,
+        Err(why) => {
+            hub.change_stack_prs(stop, |prs| prs.error = Some(why.clone()));
+            return Ok(Err(why));
+        }
+    };
+    let mut prs = BTreeMap::new();
+    for branch in branches {
+        let Some(pr) = found.remove(&branch.branch).and_then(|found| current(branch, found)) else { continue };
+        observe(hub, branch, &pr, stop)?;
+        prs.insert(branch.branch.clone(), pr);
+    }
+    hub.change_stack_prs(stop, |known| known.prs = Some(prs));
+    Ok(Ok(()))
 }
 
 /// Stores what the state of `pr` changes for `branch`: a close without a
@@ -266,19 +324,19 @@ fn observe(hub: &Hub, branch: &StackBranch, pr: &StackPr, stop: &dyn Fn() -> boo
 }
 
 /// Writes the board's lines again from what is stored and what git has.
-fn show(hub: &Hub, root: &Path, stop: &dyn Fn() -> bool) -> stoolap::Result<()> {
+pub(super) fn show(hub: &Hub, root: &Path, stop: &dyn Fn() -> bool) -> stoolap::Result<()> {
     let end = Instant::now() + STACK_TIME;
     let git = |args: &[&str]| hub::git_text_within(root, args, STACK_BYTES, end.saturating_duration_since(Instant::now()), stop);
     let stack = Stack::read(&git);
     let commits = stack.as_ref().map_or(&[][..], |stack| &stack.commits);
     let shas: Vec<&str> = commits.iter().map(|(sha, _)| sha.as_str()).collect();
-    let read = |s: &Session| Ok::<_, stoolap::Error>((s.stack_branches()?, s.stack_tasks(&shas)?, s.stack_sets()?));
-    let Some((branches, tasks, sets)) = hub.read_until(stop, read).transpose()? else { return Ok(()) };
+    let read = |s: &Session| Ok::<_, stoolap::Error>((s.stack_branches()?, s.stack_tasks(&shas)?, s.stack_sets()?, s.stack_wait()?));
+    let Some((branches, tasks, sets, wait)) = hub.read_until(stop, read).transpose()? else { return Ok(()) };
     hub.change_stack_prs(stop, |prs| {
         if let Err(why) = &stack {
             prs.error = Some((*why).to_owned());
         }
-        prs.write_board(&branches, &Lack { stack: commits, tasks: &tasks, sets: &sets });
+        prs.write_board(&branches, &Lack { stack: commits, tasks: &tasks, sets: &sets }, wait.as_ref());
     });
     Ok(())
 }

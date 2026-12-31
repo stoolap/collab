@@ -14,14 +14,19 @@
 
 //! The stack flow: approved work collects on the local main, and the stack
 //! is the commits there that origin/main does not have. `build` makes pull
-//! request branches of them, and `prs` follows their pull requests. Nothing
-//! here pushes or changes main.
+//! request branches of them, and `prs` follows their pull requests. When one
+//! merges, `moves` puts the rest of the stack on the new origin/main, and
+//! `history` knows what main was before. Nothing here pushes.
 
 use super::*;
 use crate::store::Carried;
 
 pub(crate) mod build;
+mod history;
+pub(crate) mod moves;
 pub(crate) mod prs;
+
+pub(crate) use history::{Asked, fork_point, on_main, range_base, rebase_how};
 
 const MAIN: &str = "refs/heads/main";
 const ORIGIN: &str = "refs/remotes/origin/main";
@@ -80,9 +85,14 @@ fn merge_base(body: &str) -> Option<&str> {
 /// record, and those from before the project used this flow. A merge whose
 /// base git does not know stays without one.
 pub(super) fn record(hub: &Hub, root: &Path, stop: &dyn Fn() -> bool) -> stoolap::Result<()> {
-    if hub.main_flow != MainFlow::Stack {
-        return Ok(());
+    if hub.main_flow == MainFlow::Stack {
+        record_merges(hub, root, stop)?;
+        hub.pr_poll.wake(false);
     }
+    Ok(())
+}
+
+fn record_merges(hub: &Hub, root: &Path, stop: &dyn Fn() -> bool) -> stoolap::Result<()> {
     let end = Instant::now() + STACK_TIME;
     let git = |args: &[&str]| hub::git_text_within(root, args, STACK_BYTES, end.saturating_duration_since(Instant::now()), stop);
     let Ok(stack) = Stack::read(&git) else { return Ok(()) };
@@ -94,7 +104,6 @@ pub(super) fn record(hub: &Hub, root: &Path, stop: &dyn Fn() -> bool) -> stoolap
             hub.write(|s| s.record_merge(&merge, &brought))?;
         }
     }
-    hub.pr_poll.wake(false);
     Ok(())
 }
 
@@ -135,14 +144,17 @@ pub(super) fn list(hub: &Hub, root: &Path, out: &mut String) -> Result<(), Strin
     let git = |args: &[&str]| hub::git_text_within(root, args, STACK_BYTES, end.saturating_duration_since(Instant::now()), &stop);
     let stack =
         Stack::read(&git).map_err(|why| if Instant::now() >= end { format!("Git did not end in {} s.", STACK_TIME.as_secs()) } else { why.to_owned() })?;
-    let read = |s: &Session| Ok((s.stack_tasks(&stack.shas())?, s.stack_sets()?, s.stack_builds()?, s.stack_branches()?));
-    let (tasks, sets, builds, branches) = hub.read(read).map_err(|e: stoolap::Error| e.to_string())?;
+    let read = |s: &Session| Ok((s.stack_tasks(&stack.shas())?, s.stack_sets()?, s.stack_builds()?, s.stack_branches()?, s.stack_wait()?));
+    let (tasks, sets, builds, branches, wait) = hub.read(read).map_err(|e: stoolap::Error| e.to_string())?;
     let _ = match stack.commits.len() {
         0 => writeln!(out, "Stack: empty. origin/main ({}) has every commit on main.", stack.origin),
         n => writeln!(out, "Stack: {} on main that origin/main ({}) does not have", counted(n), stack.origin),
     };
     if stack.behind > 0 {
         let _ = writeln!(out, "origin/main has {} that main does not have", counted(stack.behind));
+    }
+    if let Some(wait) = &wait {
+        moves::write_wait(wait, out);
     }
     hub.stack_prs(|prs| prs.list(&branches, &prs::Lack { stack: &stack.commits, tasks: &tasks, sets: &sets }, out));
     // a line for each task and for each commit of none, in the stack's order

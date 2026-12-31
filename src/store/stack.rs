@@ -14,9 +14,13 @@
 
 //! The stack flow's record: the commits each local merge brought, with the
 //! task that its notice names, and the stack commits that each pull request
-//! branch carries.
+//! branch carries. `moves` has what a move to a new origin/main made of them.
 
 use super::*;
+
+mod moves;
+pub(in crate::store) use moves::fate;
+pub(crate) use moves::{Fate, Moved, Shown, StackMove, StackWait, WaitKind};
 
 /// A stack commit in the set of a pull request branch.
 pub(crate) struct Carried {
@@ -264,16 +268,34 @@ impl Session {
     }
 
     /// Ends `branch`'s build: its commits join the set, and `head` is the
-    /// head that collab knows.
-    pub(crate) fn finish_stack_build(&self, branch: &str, head: &str) -> Result<()> {
+    /// head that collab knows. The stack can have moved since the build
+    /// began, more than once: each commit joins as what it is now. Returns
+    /// those that left the stack, each with its pull request if one is known.
+    pub(crate) fn finish_stack_build(&self, branch: &str, head: &str) -> Result<Vec<(String, Option<i64>)>> {
+        let mut landed = Vec::new();
+        let mut fates = Vec::new();
+        for BuildCommit { sha, .. } in self.stack_build_commits(branch)? {
+            fates.push((self.stack_fate(&sha)?, sha));
+        }
         let mut tx = self.db.begin()?;
+        for (fate, sha) in fates {
+            match fate {
+                Fate::Now(now) if now == sha => {}
+                Fate::Now(now) => _ = tx.execute("UPDATE stack_carried SET sha = $3 WHERE branch = $1 AND sha = $2", (branch, sha.as_str(), now.as_str()))?,
+                Fate::Landed { pr, .. } => {
+                    tx.execute("DELETE FROM stack_carried WHERE branch = $1 AND sha = $2", (branch, sha.as_str()))?;
+                    landed.push((sha, pr));
+                }
+            }
+        }
         tx.execute("UPDATE stack_carried SET state = 'carried' WHERE branch = $1", (branch,))?;
         tx.execute("DELETE FROM stack_builds WHERE branch = $1", (branch,))?;
         tx.execute(
             "INSERT INTO stack_branches (branch, head, released, since) VALUES ($1, $2, FALSE, $3) ON CONFLICT (branch) DO UPDATE SET head = EXCLUDED.head",
             (branch, head, now()),
         )?;
-        tx.commit()
+        tx.commit()?;
+        Ok(landed)
     }
 
     /// Ends `branch`'s build with nothing of it kept.

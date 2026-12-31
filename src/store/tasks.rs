@@ -85,6 +85,8 @@ pub struct TaskState {
     pub id: i64,
     pub status: String,
     pub no_commit: bool,
+    /// The commit it was done at, or the one that has its change after a
+    /// move of the stack.
     pub done_at: Option<String>,
 }
 
@@ -95,11 +97,20 @@ pub fn task_states(db: &Database, ids: &[i64]) -> Result<Vec<TaskState>> {
         return Ok(Vec::new());
     }
     let list = ids.iter().map(i64::to_string).collect::<Vec<_>>().join(", ");
+    // a store that only an older collab opened has no moves
+    let moves = db.table_exists("stack_moved")?;
     let sql = format!("SELECT id, status, no_commit, done_at FROM tasks WHERE id IN ({list})");
     db.query(&sql, ())?
         .map(|row| {
             let row = row?;
-            Ok(TaskState { id: row.get(0)?, status: row.get(1)?, no_commit: row.get::<Option<bool>>(2)?.unwrap_or(false), done_at: row.get(3)? })
+            // a move of the stack can have put the change in another commit
+            let done_at = match row.get::<Option<String>>(3)? {
+                Some(sha) if moves => match super::stack::fate(db, &sha)? {
+                    super::stack::Fate::Now(sha) | super::stack::Fate::Landed { origin: sha, .. } => Some(sha),
+                },
+                done_at => done_at,
+            };
+            Ok(TaskState { id: row.get(0)?, status: row.get(1)?, no_commit: row.get::<Option<bool>>(2)?.unwrap_or(false), done_at })
         })
         .collect()
 }

@@ -64,8 +64,15 @@ pub(in crate::runtime::server) fn rebase_approved(hub: &Hub, root: &Path, data: 
     // repository: they end on their own, and the move's two (read-tree,
     // update-ref) run whole, as one cut half way could not be finished
     let timed = |dir: &Path, args: &[&str]| git_out_within(dir, args, REBASE_TIME, stop);
+    // after a move of the stack, only the branch's own commits go on it: a
+    // plain rebase would take the old stack's with them
+    let moved = fork_point(&|args: &[&str]| git(root, args), &approved).filter(|fork| fork.moved);
+    let rebase = match &moved {
+        Some(fork) => vec!["rebase", "--quiet", "--onto", &base, &fork.at],
+        None => vec!["rebase", "--quiet", &base],
+    };
     let rebased = timed(root, &[worktree::add(), &["--detach", "--force", &d, &approved]].concat())
-        .and_then(|_| timed(&dir, &["rebase", "--quiet", &base]))
+        .and_then(|_| timed(&dir, &rebase))
         .and_then(|_| git(&dir, &["rev-parse", "HEAD"]));
     worktree::discard(root, &dir);
     let rebased = rebased.filter(|r| *r != base)?;
@@ -115,19 +122,10 @@ fn git_on(w: &Path, index: &Path, args: &[&str]) -> Option<()> {
     o.status.success().then_some(())
 }
 
-/// Moves branch ref `r`, checked out in worktree `w`, from `approved` to
-/// `rebased`, its files and index with it as a checkout's do, its staged
-/// and unstaged changes kept. Whether it moved.
-///
-/// collab holds the worktree's index.lock throughout, so no commit or add
-/// of the owner's runs in between: one would land on the rebased commit
-/// with the approved tree's index and take out what the rebase brought in.
-/// The files follow on a copy of the index; the branch moves only from the
-/// approved commit; then the copy becomes the index. A marker, written
-/// before the lock and kept until the move ends, lets the next start
-/// finish a move a stop cut (finish_rebases).
+/// Moves `owner`'s branch `r` as `move_branch` does. Whether it moved. A
+/// marker, written before the lock and kept until the move ends, lets the
+/// next start finish a move a stop cut (finish_rebases).
 fn move_checkout(data: &Path, owner: &str, w: &Path, r: &str, approved: &str, rebased: &str) -> bool {
-    let Some((lock, temp, index)) = index_files(w) else { return false };
     let marker = data.join("rebase").join(format!("{owner}.moving"));
     let part = marker.with_extension("part");
     let marked = std::fs::create_dir_all(data.join("rebase"))
@@ -136,6 +134,37 @@ fn move_checkout(data: &Path, owner: &str, w: &Path, r: &str, approved: &str, re
     if marked.is_err() {
         return false;
     }
+    let moved = move_branch(w, r, approved, rebased);
+    // the next start finishes a half one from its marker
+    if moved != BranchMove::Half {
+        let _ = std::fs::remove_file(&marker);
+    }
+    moved != BranchMove::Not
+}
+
+/// How the move of a branch that is checked out ended.
+#[derive(PartialEq)]
+pub(in crate::runtime::server) enum BranchMove {
+    Done,
+    /// The branch and the files are as they were.
+    Not,
+    /// The branch and the files moved, and the index could not follow: it
+    /// stays locked until `finish_move` ends it.
+    Half,
+}
+
+/// Moves branch ref `r`, checked out in worktree `w`, from `approved` to
+/// `rebased`, its files and index with it as a checkout's do, its staged
+/// and unstaged changes kept. The caller writes down first what
+/// `finish_move` needs after a stop.
+///
+/// collab holds the worktree's index.lock throughout, so no commit or add
+/// of the owner's runs in between: one would land on the rebased commit
+/// with the approved tree's index and take out what the rebase brought in.
+/// The files follow on a copy of the index; the branch moves only from the
+/// approved commit; then the copy becomes the index.
+pub(in crate::runtime::server) fn move_branch(w: &Path, r: &str, approved: &str, rebased: &str) -> BranchMove {
+    let Some((lock, temp, index)) = index_files(w) else { return BranchMove::Not };
     // a git of the owner's that holds it now: left to the owner
     let made = std::fs::OpenOptions::new().write(true).create_new(true).open(&lock);
     let locked = made.is_ok();
@@ -143,8 +172,7 @@ fn move_checkout(data: &Path, owner: &str, w: &Path, r: &str, approved: &str, re
         if locked {
             let _ = std::fs::remove_file(&lock);
         }
-        let _ = std::fs::remove_file(&marker);
-        return false;
+        return BranchMove::Not;
     }
     let files = std::fs::copy(&index, &temp).is_ok() && git_on(w, &temp, &["read-tree", "-m", "-u", approved, rebased]).is_some();
     #[cfg(test)]
@@ -155,15 +183,14 @@ fn move_checkout(data: &Path, owner: &str, w: &Path, r: &str, approved: &str, re
         let _ = git_on(w, &temp, &["read-tree", "-m", "-u", rebased, approved]);
     }
     if moved && let Err(e) = std::fs::rename(&temp, &index) {
-        // the lock, the moved index and the marker stay: the next start
-        // finishes the move, and no commit of the owner's runs till then
-        crate::log!("collab: @{owner}'s worktree index could not follow its rebase: {e}");
-        return true;
+        // the lock and the moved index stay: the next start finishes the
+        // move, and no commit of the owner's runs till then
+        crate::log!("collab: the index of {} could not follow the move of {r}: {e}", w.display());
+        return BranchMove::Half;
     }
     let _ = std::fs::remove_file(&temp);
     let _ = std::fs::remove_file(&lock);
-    let _ = std::fs::remove_file(&marker);
-    moved
+    if moved { BranchMove::Done } else { BranchMove::Not }
 }
 
 /// Finishes each move of a branch to its rebase that a stop cut between
@@ -188,43 +215,10 @@ pub fn finish_rebases(hub: &Hub, root: &Path, data: &Path) {
             }
         };
         let branch = worktree::branch(owner).to_string();
-        let at = git(root, &["rev-parse", "--verify", "--quiet", &branch]);
-        let w = Path::new(w);
-        // the worktree's index.lock with collab's token: collab held it
-        // when it stopped, so no commit of the owner's ran since
-        let files = index_files(w);
-        let ours = files.as_ref().is_some_and(|(lock, ..)| std::fs::read(lock).is_ok_and(|b| b == moving_token(rebased).as_bytes()));
-        // the two-tree read leaves files that already followed as they are
-        let done = match &files {
-            // cut while it held the index: the move goes on to its end, only
-            // from where collab left the branch; its files stay as they are
-            // when the branch went elsewhere
-            Some((lock, temp, index)) if ours && temp.exists() => {
-                let from = at.as_deref().filter(|&a| a == approved || a == rebased);
-                let files = from.is_some() && git_on(w, temp, &["read-tree", "-m", "-u", approved, rebased]).is_some();
-                let at_rebase = from == Some(rebased) || (files && git(root, &["update-ref", &format!("refs/heads/{branch}"), rebased, approved]).is_some());
-                let moved = files && at_rebase && std::fs::rename(temp, index).is_ok();
-                if !moved && at_rebase {
-                    // the branch is at its rebase and the index did not
-                    // follow: the lock, the moved index and the marker stay
-                    // for the next start, and no commit runs on the old index
-                    crate::log!("collab: @{owner}'s worktree index could not follow its rebase; collab tries again at its next start");
-                    continue;
-                }
-                // the branch did not move: its files back
-                let back = from == Some(approved) && (moved || git_on(w, temp, &["read-tree", "-m", "-u", rebased, approved]).is_some());
-                let _ = std::fs::remove_file(temp);
-                let _ = std::fs::remove_file(lock);
-                moved || back
-            }
-            _ => {
-                if let Some((lock, temp, _)) = files.as_ref().filter(|_| ours) {
-                    let _ = std::fs::remove_file(temp);
-                    let _ = std::fs::remove_file(lock);
-                }
-                // the branch never moved, or its files follow now
-                at.as_deref() == Some(approved) || (at.as_deref() == Some(rebased) && git(w, &["read-tree", "-m", "-u", approved, rebased]).is_some())
-            }
+        let Some(done) = finish_move(root, Path::new(w), &format!("refs/heads/{branch}"), approved, rebased) else {
+            // the marker stays too
+            crate::log!("collab: @{owner}'s worktree index could not follow its rebase; collab tries again at its next start");
+            continue;
         };
         if !done {
             let short = &rebased[..rebased.len().min(7)];
@@ -242,11 +236,52 @@ pub fn finish_rebases(hub: &Hub, root: &Path, data: &Path) {
     }
 }
 
+/// Ends a `move_branch` that a stop cut. Whether the files are at the branch,
+/// at either end of the move; false when the branch went elsewhere since, or
+/// they could not follow. None: the branch is at `rebased` and the index did
+/// not follow. Its lock stays for the next start, so no commit runs on the
+/// old index.
+pub(in crate::runtime::server) fn finish_move(root: &Path, w: &Path, r: &str, approved: &str, rebased: &str) -> Option<bool> {
+    let at = git(root, &["rev-parse", "--verify", "--quiet", r]);
+    // the worktree's index.lock with collab's token: collab held it
+    // when it stopped, so no commit of the owner's ran since
+    let files = index_files(w);
+    let ours = files.as_ref().is_some_and(|(lock, ..)| std::fs::read(lock).is_ok_and(|b| b == moving_token(rebased).as_bytes()));
+    // the two-tree read leaves files that already followed as they are
+    match &files {
+        // cut while it held the index: the move goes on to its end, only
+        // from where collab left the branch; its files stay as they are
+        // when the branch went elsewhere
+        Some((lock, temp, index)) if ours && temp.exists() => {
+            let from = at.as_deref().filter(|&a| a == approved || a == rebased);
+            let files = from.is_some() && git_on(w, temp, &["read-tree", "-m", "-u", approved, rebased]).is_some();
+            let at_rebase = from == Some(rebased) || (files && git(root, &["update-ref", r, rebased, approved]).is_some());
+            let moved = files && at_rebase && std::fs::rename(temp, index).is_ok();
+            if !moved && at_rebase {
+                return None;
+            }
+            // the branch did not move: its files back
+            let back = from == Some(approved) && (moved || git_on(w, temp, &["read-tree", "-m", "-u", rebased, approved]).is_some());
+            let _ = std::fs::remove_file(temp);
+            let _ = std::fs::remove_file(lock);
+            Some(moved || back)
+        }
+        _ => {
+            if let Some((lock, temp, _)) = files.as_ref().filter(|_| ours) {
+                let _ = std::fs::remove_file(temp);
+                let _ = std::fs::remove_file(lock);
+            }
+            // the branch never moved, or its files follow now
+            Some(at.as_deref() == Some(approved) || (at.as_deref() == Some(rebased) && git(w, &["read-tree", "-m", "-u", approved, rebased]).is_some()))
+        }
+    }
+}
+
 /// What `commit` changes since it left the main branch: file modes, paths,
 /// and edited lines with their context, but without blob IDs or line
 /// numbers. A rebase that only shifts lines keeps these the same.
 pub(in crate::runtime::server) fn own_lines(root: &Path, commit: &str) -> Option<Vec<String>> {
-    let base = git(root, &["merge-base", "HEAD", commit])?;
+    let base = fork_point(&|args: &[&str]| git(root, args), commit)?.at;
     // with the lines around each change, not its line numbers: a rebase moves
     // the numbers, but a commit that moves the lines themselves (to another
     // function, another branch) is a change to review

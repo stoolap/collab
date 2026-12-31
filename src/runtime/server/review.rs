@@ -16,7 +16,7 @@
 //! who left held.
 
 use super::*;
-use crate::runtime::hub::{MemberPlanVerdict, git_out_within, in_head, named_plan_task};
+use crate::runtime::hub::{MemberPlanVerdict, git_out_within, named_plan_task};
 use crate::store::Part;
 
 /// Reopens the tasks `gone` held, wakes one member to take them, and
@@ -227,7 +227,7 @@ pub fn hand_over_reviews(hub: &Hub, gone: &str) -> stoolap::Result<Vec<i64>> {
 /// after the approval would merge unreviewed). None when it changes nothing.
 pub(super) fn patch_id(dir: &Path, commit: &str) -> Option<String> {
     use std::process::{Command, Stdio};
-    let base = git(dir, &["merge-base", "HEAD", commit])?;
+    let base = fork_point(&|args: &[&str]| git(dir, args), commit)?.at;
     let mut diff = Command::new("git").arg("-C").arg(dir).args(["diff", &base, commit]).stdout(Stdio::piped()).spawn().ok()?;
     let ids = Command::new("git").arg("-C").arg(dir).args(["patch-id", "--verbatim"]).stdin(diff.stdout.take()?).output().ok()?;
     diff.wait().ok()?;
@@ -384,7 +384,13 @@ fn review_delivery(
         && merges
         && let Some(c) = done.clone()
     {
-        let later = hub.approved_at(&owner).filter(|p| *p != c && git(root, &["cherry", p, &c]).is_some_and(|out| !out.lines().any(|l| l.starts_with('+'))));
+        // after a move, the old stack below it is not its change
+        let moved = fork_point(&|args: &[&str]| git(root, args), &c).filter(|fork| fork.moved);
+        let has = |p: &str| {
+            let args = ["cherry", p, &c].into_iter().chain(moved.as_ref().map(|fork| fork.at.as_str()));
+            git(root, &args.collect::<Vec<_>>())
+        };
+        let later = hub.approved_at(&owner).filter(|p| *p != c && has(p).is_some_and(|out| !out.lines().any(|l| l.starts_with('+'))));
         if later.is_none() {
             hub.set_approved(&owner, &c)?;
         }
@@ -394,34 +400,13 @@ fn review_delivery(
     let mut merged = approve && merges && Conn::ready_for(hub, root, &owner, &mut String::new(), &mut String::new())?;
     // one main moved past: collab rebases it itself when that is clean, and
     // it merges as it is, or once its check passes on the rebase
-    let rebased = if approve && merges && !merged {
-        rebase_approved(hub, root, data, &owner, &|| hub.is_stopping() || stop.is_some_and(|s| s.load(Ordering::Acquire)))
+    let carried = if approve && merges && !merged {
+        carry_approved(hub, root, data, &owner, id, &|| hub.is_stopping() || stop.is_some_and(|s| s.load(Ordering::Acquire)))?
     } else {
         None
     };
-    let mut checks = false;
-    if let Some(c) = &rebased {
-        match task_checks(hub, data, id, true) {
-            Some(mut cmd) => {
-                let record = cmd
-                    .record(true)
-                    .or_else(|why| {
-                        cmd = Checks::Unreadable(why);
-                        cmd.record(true)
-                    })
-                    .map_err(stoolap::Error::internal)?;
-                let number = arm_check(hub, root, id, c, &cmd, &record, true)?;
-                hub.kept_done_at(id, c);
-                checks = true;
-                PendingCheck::new(hub.clone(), id, c.clone(), owner.clone(), Some(number)).start(Arc::from(root), Arc::from(data), cmd, None, true);
-            }
-            None => {
-                hub.set_done_at(id, c)?;
-                hub.set_approved(&owner, c)?;
-                merged = Conn::ready_for(hub, root, &owner, &mut String::new(), &mut String::new())?;
-            }
-        }
-    }
+    merged |= carried.as_ref().is_some_and(|c| c.ready);
+    let checks = carried.as_ref().is_some_and(|c| c.checks);
     // reviewed: a change its reviewer was not woken for is not read now
     hub.forget_change(id);
     let verb = if approve { "approved" } else { "sent back" };
@@ -444,7 +429,7 @@ fn review_delivery(
     for n in nits {
         let _ = write!(text, "\n- nit: {n}");
     }
-    if let Some(c) = &rebased {
+    if let Some(Carry { commit: c, .. }) = &carried {
         let branch = worktree::branch(&owner);
         let _ = write!(text, "\ncollab rebased {branch} on the main branch at {}, with no conflict and its own lines as approved.", &c[..c.len().min(7)]);
     }
@@ -469,6 +454,40 @@ fn review_delivery(
         parts_finished(hub, root, id)?;
     }
     Ok(true)
+}
+
+/// An approved branch that collab rebased.
+pub(super) struct Carry {
+    /// Its commit now.
+    pub commit: String,
+    /// The task's check runs on it, and its pass marks it ready.
+    pub checks: bool,
+    /// It is marked ready.
+    pub ready: bool,
+}
+
+/// Rebases `owner`'s approved branch, of task `id`, on the main checkout's
+/// branch (`rebase_approved`), and starts what its merge needs then. None:
+/// it is left to its owner.
+pub(super) fn carry_approved(hub: &Arc<Hub>, root: &Path, data: &Path, owner: &str, id: i64, stop: &dyn Fn() -> bool) -> stoolap::Result<Option<Carry>> {
+    let Some(commit) = rebase_approved(hub, root, data, owner, stop) else { return Ok(None) };
+    let Some(mut cmd) = task_checks(hub, data, id, true) else {
+        hub.set_done_at(id, &commit)?;
+        hub.set_approved(owner, &commit)?;
+        let ready = Conn::ready_for(hub, root, owner, &mut String::new(), &mut String::new())?;
+        return Ok(Some(Carry { commit, checks: false, ready }));
+    };
+    let record = cmd
+        .record(true)
+        .or_else(|why| {
+            cmd = Checks::Unreadable(why);
+            cmd.record(true)
+        })
+        .map_err(stoolap::Error::internal)?;
+    let number = arm_check(hub, root, id, &commit, &cmd, &record, true)?;
+    hub.kept_done_at(id, &commit);
+    PendingCheck::new(hub.clone(), id, commit.clone(), owner.to_owned(), Some(number)).start(Arc::from(root), Arc::from(data), cmd, None, true);
+    Ok(Some(Carry { commit, checks: true, ready: false }))
 }
 
 /// Task `part` left the board: when it was the last of its task's parts,
@@ -529,7 +548,7 @@ fn part_status<'a>(hub: &Hub, root: &Path, p: &'a Part, completion: bool) -> &'a
         "done" => {
             let Some(c) = hub.done_at(p.id) else { return "done" };
             let pending = completion && (hub.commit_is_ready(&c) || hub.checking(p.id));
-            match in_head(root, &c, HINT_GIT_TIME, &|| hub.is_stopping()) {
+            match on_main(hub, root, &c, Asked::Change, HINT_GIT_TIME, &|| hub.is_stopping()) {
                 Some(true) if completion => "done, merged into the main checkout",
                 Some(false) if pending => "done, merge pending",
                 Some(false) => "done, not merged yet",
@@ -904,10 +923,10 @@ pub(super) fn main_at(root: &Path) -> String {
 
 /// What `git range-diff base..before base..after` names but does not show,
 /// the commits new in `after`, as the hint's end that shows them; empty
-/// when there are none.
+/// when there are none. A move of the stack gives each its own base.
 pub(super) fn new_commits(root: &Path, base: &str, before: &str, after: &str, stop: &dyn Fn() -> bool) -> String {
-    let out = git_out_within(root, &["range-diff", "--no-color", "--no-patch", &format!("{base}..{before}"), &format!("{base}..{after}")], HINT_GIT_TIME, stop)
-        .unwrap_or_default();
+    let range = |commit: &str| format!("{}..{commit}", range_base(root, base, commit));
+    let out = git_out_within(root, &["range-diff", "--no-color", "--no-patch", &range(before), &range(after)], HINT_GIT_TIME, stop).unwrap_or_default();
     // "-:  ------- > 2:  29c439b subject": a commit only after has
     let new: Vec<&str> = out
         .lines()

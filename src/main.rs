@@ -229,11 +229,16 @@ usage: collab stack
        collab stack pr BRANCH TASK|SHA|SHA..SHA ...
        collab stack pr --continue|--abort BRANCH
        collab stack adopt BRANCH [TASK|SHA|SHA..SHA ...]
+       collab stack sync
 
 For a project in the stack flow (collab main-flow stack). Prints each task
 with commits on the local main that origin/main does not have, and each
 such commit that belongs to no task, with the pull request branches that
 carry them. It fetches and pushes nothing.
+
+When a pull request of the stack merges, collab moves the local main to the
+new origin/main with the rest of the stack. It does so by itself only when
+no file on main changes. Otherwise it posts the difference and waits.
 
 pr makes BRANCH from origin/main, or extends it, with the named commits in
 the stack's order. A..B names the commits after A, up to B. It leaves out those that BRANCH carries. After a fix
@@ -243,7 +248,11 @@ worktree that the reply names, run `git add` there, then use --continue.
 
 adopt records the stack commits that a branch made in another way carries,
 and its head now. Without names it keeps the known commits: use it after
-another program moved BRANCH.",
+another program moved BRANCH.
+
+sync fetches origin/main and tries that move now. If files on main would
+change, it shows them and moves nothing. The user accepts exactly that
+change with a second sync. The old main stays as refs/collab/main-before/N.",
     ),
     (
         "Tools",

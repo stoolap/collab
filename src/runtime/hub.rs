@@ -156,6 +156,8 @@ pub struct Hub {
     pub(crate) verifies: super::server::verify::Runs,
     /// Held by the `collab stack` call that changes a pull request branch.
     pub(crate) stack_build: Mutex<()>,
+    /// Held while a merge or a move of the stack changes the main checkout.
+    main_checkout: Mutex<()>,
     auto_effort: auto_effort::State,
 }
 
@@ -402,6 +404,7 @@ impl Hub {
             runs: Arc::default(),
             verifies: Default::default(),
             stack_build: Mutex::new(()),
+            main_checkout: Mutex::new(()),
             auto_effort: Default::default(),
         })
     }
@@ -627,6 +630,11 @@ impl Hub {
 
     pub(crate) fn lock_openai_selection(&self, stop: impl Fn() -> bool) -> Option<MutexGuard<'_, Selection>> {
         self.lock_until(&self.openai_selection, stop)
+    }
+
+    /// Waits until no merge or move of the stack changes the main checkout.
+    pub(crate) fn lock_main(&self, stop: impl Fn() -> bool) -> Option<MutexGuard<'_, ()>> {
+        self.lock_until(&self.main_checkout, stop)
     }
 
     fn lock_until<'a, T>(&self, lock: &'a Mutex<T>, stop: impl Fn() -> bool) -> Option<MutexGuard<'a, T>> {

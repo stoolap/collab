@@ -57,6 +57,7 @@ use checks::*;
 use merge::*;
 use news::*;
 use review::*;
+use stack::{Asked, fork_point, on_main, range_base, rebase_how};
 use tools::*;
 
 const PR_MAIN_FLOW: &str = "This project merges through pull requests. Push your task branch, open a PR into main, and call done with its PR number.";
@@ -261,6 +262,9 @@ pub(crate) fn start_behind(paths: &Paths, mut door: Door, stop: Option<&AtomicBo
     // the Apple Git stub is present.
     if crate::platform::git::apple_tools_available(&stopped) {
         finish_rebases(&hub, &root, &data);
+        if let Err(e) = stack::moves::finish_moves(&hub, &root) {
+            crate::log!("collab: could not end a move of the stack: {e}");
+        }
         if let Err(e) = stack::record(&hub, &root, &stopped) {
             crate::log!("collab: could not record the stack's merges: {e}");
         }
@@ -518,7 +522,8 @@ fn serve(shared: &door::Shared, mut stream: Stream) -> io::Result<()> {
         return verify::serve(&group, request, reader, &stream);
     }
     if let Some(request) = line.strip_prefix(stack::build::HELLO.as_bytes()) {
-        return stack::build::serve(&group, request, stream);
+        let origin = shared.say_origin(&stream);
+        return stack::build::serve(&group, request, stream, origin);
     }
     let door::Group { hub, db, root, data } = group;
     if let Some(request) = line.strip_prefix(super::askpass::HELLO) {
