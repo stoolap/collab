@@ -26,7 +26,7 @@ mod history;
 pub(crate) mod moves;
 pub(crate) mod prs;
 
-pub(crate) use history::{Asked, fork_point, on_main, range_base, rebase_how};
+pub(crate) use history::{Asked, fork_point, left_at, old_tips, on_main, own_commits, range_base, rebase_how};
 
 const MAIN: &str = "refs/heads/main";
 const ORIGIN: &str = "refs/remotes/origin/main";

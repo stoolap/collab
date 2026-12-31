@@ -339,8 +339,11 @@ pub(crate) fn advance_member_branch(root: &Path, tree: &Path, name: &str, stoppe
     if old == main {
         return Ok(None);
     }
-    let base = git(root, &["merge-base", &old, &main]).ok_or("cannot find a common base")?;
-    if base != old {
+    // its tip is a commit of main, now or before a move of the stack: it has
+    // no commit of its own
+    let text = |dir: &Path, args: &[&str]| git_text_within(dir, args, 4 << 20, LIMIT, stopped);
+    let fork = server::fork_point(&|args: &[&str]| text(root, args), &old).ok_or("cannot find a common base")?;
+    if fork.at != old {
         return Ok(None);
     }
 
@@ -371,7 +374,11 @@ pub(crate) fn advance_member_branch(root: &Path, tree: &Path, name: &str, stoppe
         if git(&tree, &["symbolic-ref", "HEAD"]).as_deref() != Some(&branch) {
             return Err("the member worktree changed branches");
         }
-        if !git_ok_within(&tree, &["merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", "--no-stat", &main], LIMIT, stopped) {
+        if fork.moved {
+            // the tree is DATA/worktrees/NAME
+            let data = tree.ancestors().nth(2).ok_or("cannot resolve the member worktree")?;
+            server::leave_old_main(data, name, &tree, &branch, &old, &main, &|args: &[&str]| text(&tree, args))?;
+        } else if !git_ok_within(&tree, &["merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", "--no-stat", &main], LIMIT, stopped) {
             return Err("Git refused the fast-forward, or it was interrupted; check for files in the way");
         }
         Ok(Some((old, main)))

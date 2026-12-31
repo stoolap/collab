@@ -151,34 +151,6 @@ impl Caller<'_> {
         Ok((!files.is_empty()).then(|| (WaitKind::Checkout, why())))
     }
 
-    /// The files that are not tracked in the main checkout, ignored ones too,
-    /// where a move from `old` to `new` adds a file or a folder. Git would
-    /// replace an ignored one.
-    fn in_the_way(&self, old: &str, new: &str) -> Result<Vec<String>, String> {
-        const FAILED: &str = "Git could not compare the files of main.";
-        let added = self.read(&["diff-tree", "-r", "-z", "--no-renames", "--name-only", "--diff-filter=A", old, new]).ok_or(FAILED)?;
-        let mut there: Vec<String> = Vec::new();
-        for path in added.split('\0').filter(|p| !p.is_empty()) {
-            // the first part of the path that is there and is no folder, or
-            // the path itself
-            let parts = path.match_indices('/').map(|(i, _)| &path[..i]);
-            let taken = parts
-                .filter(|part| std::fs::symlink_metadata(self.root.join(part)).is_ok_and(|m| !m.is_dir()))
-                .chain(Some(path).filter(|path| std::fs::symlink_metadata(self.root.join(path)).is_ok()))
-                .next();
-            if let Some(taken) = taken.filter(|taken| !there.iter().any(|t| t == taken)) {
-                there.push(taken.to_owned());
-            }
-        }
-        if there.is_empty() {
-            return Ok(there);
-        }
-        let paths: Vec<String> = there.iter().map(|path| format!(":(top,literal){path}")).collect();
-        let args: Vec<&str> = ["ls-files", "-z", "--others", "--"].into_iter().chain(paths.iter().map(String::as_str)).collect();
-        let others = self.read(&args).ok_or(FAILED)?;
-        Ok(others.split('\0').filter(|p| !p.is_empty()).map(str::to_owned).collect())
-    }
-
     /// Keeps why the stack waits, and tells the group a new cause once.
     fn waits(&self, wait: StackWait, merged: &[MergedPr]) -> Result<Ended, String> {
         let before = stored(self.hub.read(|s| s.stack_wait()))?;
@@ -377,7 +349,7 @@ impl Caller<'_> {
         if let Some((kind, why)) = self.holds()? {
             return wait(kind, why);
         }
-        let in_the_way = self.in_the_way(&old, &built.new)?;
+        let in_the_way = in_the_way(self.root, &|args: &[&str]| self.read(args), &old, &built.new).ok_or("Git could not compare the files of main.")?;
         if !in_the_way.is_empty() {
             let why = format!("The new main adds files where the main checkout has untracked ones: {}. Move them away.", named(&in_the_way));
             return wait(WaitKind::Checkout, why);

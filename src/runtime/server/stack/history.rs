@@ -86,14 +86,35 @@ pub(crate) struct Fork {
 /// The old tips are refs, so this needs no store.
 pub(crate) fn fork_point(git: &dyn Fn(&[&str]) -> Option<String>, commit: &str) -> Option<Fork> {
     let now = git(&["merge-base", "HEAD", commit])?.trim().to_owned();
-    let tips = git(&["for-each-ref", "--format=%(objectname)", BEFORE])?;
-    if tips.trim().is_empty() {
+    // main has all of it: no old tip gives a newer commit
+    if now == commit {
         return Some(Fork { at: now, moved: false });
     }
+    let tips = old_tips(git)?;
+    if tips.is_empty() {
+        return Some(Fork { at: now, moved: false });
+    }
+    let at = left_at(git, commit, &tips)?;
+    Some(Fork { moved: at != now, at })
+}
+
+/// The tips of main before each move, a line each; empty before the first.
+pub(crate) fn old_tips(git: &dyn Fn(&[&str]) -> Option<String>) -> Option<String> {
+    Some(git(&["for-each-ref", "--format=%(objectname)", BEFORE])?.trim().to_owned())
+}
+
+/// `fork_point`'s commit, for a caller that has the `old_tips`.
+pub(crate) fn left_at(git: &dyn Fn(&[&str]) -> Option<String>, commit: &str, tips: &str) -> Option<String> {
     // the merge base of `commit` and a merge of all the others
     let args: Vec<&str> = ["merge-base", commit, "HEAD"].into_iter().chain(tips.lines()).collect();
-    let at = git(&args)?.trim().to_owned();
-    Some(Fork { moved: at != now, at })
+    Some(git(&args)?.trim().to_owned())
+}
+
+/// The commits of `branch` that main does not have and had before no move,
+/// newest first, short. Also right for a branch that merged the new main into
+/// the old one, where no single commit is its base.
+pub(crate) fn own_commits(root: &Path, branch: &str) -> Option<String> {
+    git(root, &["rev-list", "--abbrev-commit", branch, "--not", "HEAD", &format!("--glob={BEFORE}*")])
 }
 
 /// The left end of a range that shows what `commit` has past main: `main`,

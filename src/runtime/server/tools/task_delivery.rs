@@ -663,7 +663,7 @@ impl Conn {
                         if none {
                             b.scratch.push_str("\nThis task made no commit: check its result, not a diff.");
                             // the branch's other work is its own tasks'
-                            let ahead = git(&self.root, &["rev-list", "--abbrev-commit", &format!("HEAD..{branch}")]).unwrap_or_default();
+                            let ahead = own_commits(&self.root, &branch).unwrap_or_default();
                             let ahead: Vec<&str> = ahead.split_whitespace().collect();
                             if !ahead.is_empty() {
                                 let _ = write!(b.scratch, "\n{branch} has {} commit(s) not merged: ", ahead.len());

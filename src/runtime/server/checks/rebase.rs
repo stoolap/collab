@@ -142,6 +142,52 @@ fn move_checkout(data: &Path, owner: &str, w: &Path, r: &str, approved: &str, re
     moved != BranchMove::Not
 }
 
+/// Moves `owner`'s branch `r`, which has no commit of its own and is checked
+/// out in the clean worktree `w`, from `old`, a commit of main before a move
+/// of the stack, to `main`, which does not have it: no fast-forward. `git`
+/// reads in `w`, within the caller's limit and stop. The move itself runs
+/// whole, as `rebase_approved`'s does.
+pub(crate) fn leave_old_main(
+    data: &Path,
+    owner: &str,
+    w: &Path,
+    r: &str,
+    old: &str,
+    main: &str,
+    git: &dyn Fn(&[&str]) -> Option<String>,
+) -> Result<(), &'static str> {
+    if !in_the_way(w, git, old, main).ok_or("cannot compare the files of the member worktree")?.is_empty() {
+        return Err("untracked or ignored files are in the way");
+    }
+    if move_checkout(data, owner, w, r, old, main) { Ok(()) } else { Err("another Git uses the member worktree, or its files could not follow") }
+}
+
+/// The files that are not tracked in worktree `w`, ignored ones too, where a
+/// move from `old` to `new` adds a file or a folder. Git would replace an
+/// ignored one. `git` reads in `w`; None when it gives no answer.
+pub(in crate::runtime::server) fn in_the_way(w: &Path, git: &dyn Fn(&[&str]) -> Option<String>, old: &str, new: &str) -> Option<Vec<String>> {
+    let added = git(&["diff-tree", "-r", "-z", "--no-renames", "--name-only", "--diff-filter=A", old, new])?;
+    let mut there: Vec<String> = Vec::new();
+    for path in added.split('\0').filter(|p| !p.is_empty()) {
+        // the first part of the path that is there and is no folder, or
+        // the path itself
+        let parts = path.match_indices('/').map(|(i, _)| &path[..i]);
+        let taken = parts
+            .filter(|part| std::fs::symlink_metadata(w.join(part)).is_ok_and(|m| !m.is_dir()))
+            .chain(Some(path).filter(|path| std::fs::symlink_metadata(w.join(path)).is_ok()))
+            .next();
+        if let Some(taken) = taken.filter(|taken| !there.iter().any(|t| t == taken)) {
+            there.push(taken.to_owned());
+        }
+    }
+    if there.is_empty() {
+        return Some(there);
+    }
+    let paths: Vec<String> = there.iter().map(|path| format!(":(top,literal){path}")).collect();
+    let args: Vec<&str> = ["ls-files", "-z", "--others", "--"].into_iter().chain(paths.iter().map(String::as_str)).collect();
+    Some(git(&args)?.split('\0').filter(|p| !p.is_empty()).map(str::to_owned).collect())
+}
+
 /// How the move of a branch that is checked out ended.
 #[derive(PartialEq)]
 pub(in crate::runtime::server) enum BranchMove {
@@ -312,15 +358,17 @@ pub(in crate::runtime::server) fn own_lines(root: &Path, commit: &str) -> Option
 }
 
 /// The files that the HEAD of member `name`'s worktree changes since it left
-/// the main branch, whatever branch it is on; None with no worktree, or one
-/// git cannot read before `end` or a stop.
-fn worktree_files(root: &Path, data: &Path, name: &str, end: Instant, stop: &dyn Fn() -> bool) -> Option<String> {
-    let git = |args: &[&str]| git_text_within(root, args, OVERLAP_BYTES, end.saturating_duration_since(Instant::now()), stop);
+/// the main branch, as that is now or was before a move (`tips`, the
+/// `old_tips`), whatever branch it is on; None with no worktree, or one `git`
+/// cannot read.
+fn worktree_files(git: &dyn Fn(&[&str]) -> Option<String>, data: &Path, name: &str, tips: &str) -> Option<String> {
     // by its own .git: git would take a folder without one for a part of the
     // repository around it
     let dir = data.join("worktrees").join(name).join(".git");
     let head = git(&["--git-dir", &dir.to_string_lossy(), "rev-parse", "--verify", "--quiet", "HEAD"])?;
-    git(&["diff", "--name-only", &format!("HEAD...{}", head.trim_end())])
+    let head = head.trim_end();
+    let base = if tips.is_empty() { "HEAD".to_owned() } else { left_at(git, head, tips)? };
+    git(&["diff", "--name-only", &format!("{base}...{head}")])
 }
 
 /// The files another member's unmerged work changes that `name`'s work
@@ -340,7 +388,9 @@ pub(in crate::runtime::server) fn overlap(
     out: &mut String,
 ) {
     let end = Instant::now() + OVERLAP_TIME;
-    let files = |member: &str| worktree_files(root, data, member, end, stop);
+    let git = |args: &[&str]| git_text_within(root, args, OVERLAP_BYTES, end.saturating_duration_since(Instant::now()), stop);
+    let Some(tips) = old_tips(&git) else { return };
+    let files = |member: &str| worktree_files(&git, data, member, &tips);
     let Some(mine) = files(name) else { return };
     let mine: Vec<&str> = mine.lines().collect();
     let mut others: Vec<&str> = members.iter().map(String::as_str).filter(|m| *m != name).collect();

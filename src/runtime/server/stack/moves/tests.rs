@@ -677,6 +677,109 @@ fn a_member_who_works_on_another_branch_gets_the_command_for_it() {
     assert!(notices[0].ends_with(&format!(" in its worktree:\n@bob: `git rebase --onto main {} fix-e`", &fork[..12])), "{notices:?}");
 }
 
+/// After `moves` moves, 1 or 2: the worktree of ann, whose branch has no
+/// commit of its own, and that of bob, with one of file e. Both began on main
+/// as it was before move `from`.
+fn left_on_an_old_main(moves: usize, from: usize) -> (Fixture, PathBuf, PathBuf) {
+    let mut f = Fixture::new();
+    f.four();
+    let mut dirs = None;
+    for (at, (branch, task)) in [("one", "1"), ("two", "2")].into_iter().take(moves).enumerate() {
+        if at + 1 == from {
+            let ann = f.paths.data.join("worktrees/ann");
+            f.git(&["worktree", "add", "-q", "-b", "collab/ann", ann.to_str().unwrap(), "main"]);
+            dirs = Some((ann, f.member("bob", "e", "base\nbob\n").0));
+        }
+        f.pr(branch, &[task]).unwrap();
+        f.squash(branch, 7 + at as i64);
+        f.round();
+    }
+    assert_eq!(f.git(&["for-each-ref", "--format=%(refname)", BEFORE]).lines().count(), moves);
+    // the group's next task is 4 then
+    f.restart();
+    let (ann, bob) = dirs.unwrap();
+    (f, ann, bob)
+}
+
+#[test]
+fn a_claim_and_a_done_after_moves_see_only_the_branch_s_own_commits() {
+    for (moves, from) in [(1, 1), (2, 1), (2, 2)] {
+        let (f, dir, bobs) = left_on_an_old_main(moves, from);
+        let own = go(&bobs, &["rev-parse", "HEAD"]);
+        assert_ne!(f.git(&["rev-list", "--count", "HEAD..collab/ann"]), "0");
+        let mut ann = Local::join(f.hub.clone(), &f.paths, "ann").unwrap();
+        let mut bob = Local::join(f.hub.clone(), &f.paths, "bob").unwrap();
+        // no own commit: the branch and its files go to main. Of bob's, only
+        // the file of his own commit
+        let said = call(&mut ann, "task", json!({"title": "Measure", "claim": true}));
+        assert_eq!(go(&dir, &["rev-parse", "HEAD", "collab/ann"]), format!("{0}\n{0}", f.main()), "{said}");
+        assert_eq!(go(&dir, &["status", "--porcelain"]), "");
+        assert!(!f.paths.data.join("rebase/ann.moving").exists());
+        assert!(!said.contains("did not complete"), "{said}");
+        let line = said.lines().find(|l| l.starts_with("- @bob:"));
+        assert_eq!(line, Some("- @bob: e"), "{said}");
+        // one own commit: the branch stays, and the notice counts that one
+        let said = call(&mut bob, "task", json!({"title": "Measure too", "claim": true}));
+        assert_eq!(go(&bobs, &["rev-parse", "HEAD", "collab/bob"]), format!("{own}\n{own}"));
+        assert!(!said.contains("did not complete") && !said.contains("- @ann"), "{said}");
+        call(&mut bob, "done", json!({"id": 5, "note": "3 ms", "no_commit": true}));
+        let said = call(&mut ann, "read", json!({}));
+        assert!(said.contains(&format!("collab/bob has 1 commit(s) not merged: {}. Its owner", go(&bobs, &["rev-parse", "--short", "HEAD"]))), "{said}");
+        // merging the new main brings no commit of the old stack back
+        go(&bobs, &["merge", "-q", "-m", "merge main", "main"]);
+        assert_eq!(own_commits(&f.paths.root, "collab/bob").unwrap().lines().count(), 2);
+    }
+}
+
+#[test]
+fn a_branch_on_an_old_main_goes_to_main_only_when_nothing_is_in_the_way() {
+    for moves in [1, 2] {
+        for case in ["clean", "tracked", "untracked", "ignored", "folder", "other branch", "other worktree", "stopped"] {
+            let (f, dir, _) = left_on_an_old_main(moves, 1);
+            std::fs::write(f.paths.root.join(".git/info/exclude"), ".collab/\nignored\n").unwrap();
+            for file in ["loose", "ignored", "dir/file"] {
+                std::fs::create_dir_all(f.paths.root.join("dir")).unwrap();
+                std::fs::write(f.paths.root.join(file), "main\n").unwrap();
+            }
+            f.git(&["add", "-f", "loose", "ignored", "dir/file"]);
+            f.git(&["commit", "-qm", "more files"]);
+            let mine = match case {
+                "tracked" => Some("c"),
+                "untracked" => Some("loose"),
+                "ignored" => Some("ignored"),
+                "folder" => Some("dir"),
+                _ => None,
+            };
+            if let Some(file) = mine {
+                std::fs::write(dir.join(file), "mine\n").unwrap();
+            }
+            if case.starts_with("other") {
+                go(&dir, &["switch", "-qc", "other"]);
+            }
+            if case == "other worktree" {
+                f.git(&["worktree", "add", "-q", f.paths.data.join("foreign").to_str().unwrap(), "collab/ann"]);
+            }
+            let old = f.git(&["rev-parse", "collab/ann"]);
+            let ended = worktree::advance_member_branch(&f.paths.root, &dir, "ann", &|| case == "stopped");
+            let at = (f.git(&["rev-parse", "collab/ann"]), go(&dir, &["rev-parse", "HEAD"]));
+            match case {
+                "clean" => {
+                    assert_eq!((ended, at), (Ok(Some((old, f.main()))), (f.main(), f.main())));
+                    assert_eq!(go(&dir, &["status", "--porcelain"]), "");
+                }
+                "other branch" => assert_eq!((ended, at), (Ok(None), (f.main(), old))),
+                _ => {
+                    assert!(ended.is_err(), "{case}");
+                    assert_eq!(at, (old.clone(), old), "{case}");
+                }
+            }
+            if let Some(file) = mine {
+                assert_eq!(std::fs::read_to_string(dir.join(file)).unwrap(), "mine\n", "{case}");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_branch_that_is_marked_ready_merges_before_the_move() {
     let mut f = Fixture::new();
@@ -1199,10 +1302,18 @@ fn a_member_s_shell_that_says_it_is_the_user_accepts_nothing() {
 /// on no main, or `Itself` of a commit of the stack that each move `carried`
 /// to a new id.
 fn on_main_cost(moves: i64, carried: bool) {
-    use std::sync::atomic::Ordering::Relaxed;
     let f = Fixture::new();
     let stays = f.commit(None, "a", "base\nstays\n", "stays");
     let (_, open) = f.member("bob", "e", "base\nbob\n");
+    move_by_hand(&f, moves);
+    let (sha, asked) = if carried { (&stays, Asked::Itself) } else { (&open, Asked::Change) };
+    cost(|| {
+        std::hint::black_box(f.on_main(sha, asked));
+    });
+}
+
+/// `moves` moves of a main with one commit past origin/main.
+fn move_by_hand(f: &Fixture, moves: i64) {
     let (origin, tree) = (f.git(&["rev-parse", ORIGIN]), f.tree("main"));
     for id in 1..=moves {
         let old = f.main();
@@ -1213,15 +1324,71 @@ fn on_main_cost(moves: i64, carried: bool) {
         let step = StackMove { id, old: old.clone(), new: new.clone(), origin: origin.clone() };
         f.hub.write(|s| s.write_stack_move(&step, &[Moved { sha: old, patch, new: Some(new), pr: None }]).and_then(|()| s.apply_stack_move(id))).unwrap();
     }
-    let (sha, asked) = if carried { (&stays, Asked::Itself) } else { (&open, Asked::Change) };
+}
+
+fn cost(mut call: impl FnMut()) {
+    use std::sync::atomic::Ordering::Relaxed;
     let n: usize = std::env::var("COLLAB_BENCH_LOOPS").unwrap().parse().unwrap();
     let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
     let at = Instant::now();
     for _ in 0..n {
-        std::hint::black_box(f.on_main(sha, asked));
+        call();
     }
     let took = at.elapsed().as_nanos();
     println!("COLLAB_BENCH {} {} {took}", crate::ALLOCS.load(Relaxed) - allocs, crate::ALLOC_BYTES.load(Relaxed) - bytes);
+}
+
+/// What the commits of a branch, the overlap of two members and the claim
+/// step of a branch with a commit of its own cost after `moves` moves.
+fn own_work_cost(moves: i64, of: &str) {
+    let f = Fixture::new();
+    f.commit(None, "a", "base\nstays\n", "stays");
+    f.member("ann", "c", "base\nann\n");
+    let (dir, _) = f.member("bob", "e", "base\nbob\n");
+    move_by_hand(&f, moves);
+    let (root, data) = (&*f.paths.root, &*f.paths.data);
+    let members = ["ann".to_owned(), "bob".to_owned()];
+    cost(|| match of {
+        "commits" => assert!(own_commits(root, "collab/bob").is_some()),
+        "overlap" => overlap(root, data, "ann", &members, &[], &|| false, &mut String::new()),
+        _ => assert_eq!(worktree::advance_member_branch(root, &dir, "bob", &|| false), Ok(None)),
+    });
+}
+
+#[test]
+#[ignore = "measure on a quiet core"]
+fn own_commits_cost_with_no_move() {
+    own_work_cost(0, "commits");
+}
+
+#[test]
+#[ignore = "measure on a quiet core"]
+fn own_commits_cost_after_20_moves() {
+    own_work_cost(20, "commits");
+}
+
+#[test]
+#[ignore = "measure on a quiet core"]
+fn overlap_cost_with_no_move() {
+    own_work_cost(0, "overlap");
+}
+
+#[test]
+#[ignore = "measure on a quiet core"]
+fn overlap_cost_after_20_moves() {
+    own_work_cost(20, "overlap");
+}
+
+#[test]
+#[ignore = "measure on a quiet core"]
+fn claim_step_cost_with_no_move() {
+    own_work_cost(0, "claim");
+}
+
+#[test]
+#[ignore = "measure on a quiet core"]
+fn claim_step_cost_after_20_moves() {
+    own_work_cost(20, "claim");
 }
 
 #[test]

@@ -57,12 +57,12 @@ use checks::*;
 use merge::*;
 use news::*;
 use review::*;
-use stack::{Asked, fork_point, on_main, range_base, rebase_how};
+use stack::{Asked, left_at, old_tips, on_main, own_commits, range_base, rebase_how};
 use tools::*;
 
 const PR_MAIN_FLOW: &str = "This project merges through pull requests. Push your task branch, open a PR into main, and call done with its PR number.";
 
-pub(crate) use checks::{TAIL_BYTES, last_lines};
+pub(crate) use checks::{TAIL_BYTES, last_lines, leave_old_main};
 pub use checks::{finish_rebases, resume_checks};
 pub(crate) use door::Door;
 pub(crate) use merge::git;
@@ -70,6 +70,7 @@ pub use merge::{MERGE_TIME, MergeNews, Merged, Merges, merge, merge_on_ready, sl
 pub use news::read_for;
 pub use review::{IN_PLAN_MODE, PLAN_WAITS, give_back, hand_over_reviews, plan, review, review_plan};
 pub(crate) use review::{done_note, parts_finished, review_user};
+pub(crate) use stack::fork_point;
 pub(crate) use task_waits::{person_task_wait, recover_task_waits, reply_release_wakes, task_wait_closed, wait_answered};
 
 /// About the most message text one read returns; more is a catch-up.
