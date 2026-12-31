@@ -4,6 +4,124 @@ fn reply(app: &App, expected: &str) {
     assert!(app.entries.last().is_some_and(|entry| entry.text.contains(expected)), "expected {expected}: {:?}", app.entries.last().map(|e| &e.text));
 }
 
+const LEXER_ANSWER: &str = "Start with the lexer.";
+
+fn wait_for_lexer(app: &App) -> i64 {
+    use crate::store::TaskWait;
+    let human = app.opts.human.clone();
+    app.hub.set_person(&human);
+    app.hub.set_roster(app.agents.iter().map(|a| a.name.clone()).collect());
+    let question = app.hub.post("ann", "question", &format!("@{human} Can we start?")).unwrap();
+    app.hub
+        .write(|s| {
+            s.add_task(1, "Follow-up", "ann", None, None)?;
+            assert!(s.claim(1, "ann", &mut String::new())?.is_none());
+            s.set_task_wait(1, TaskWait::Reply(question))
+        })
+        .unwrap();
+    app.hub.join("ann").unwrap();
+    question
+}
+
+fn record_wakes(app: &mut App, i: usize, status: Status) -> Arc<std::sync::Mutex<Vec<String>>> {
+    let turns = Arc::new(std::sync::Mutex::new(Vec::new()));
+    app.agents[i].run_on(Box::new(super::quick::Records(turns.clone(), false)));
+    app.agents[i].status = status;
+    turns
+}
+
+fn lexer_turn(turns: &std::sync::Mutex<Vec<String>>) {
+    let turns = turns.lock().unwrap();
+    assert_eq!(turns.len(), 1, "{turns:#?}");
+    assert!(turns[0].contains(LEXER_ANSWER) && turns[0].contains("Task 1 is no longer waiting."), "{turns:#?}");
+}
+
+#[test]
+fn a_user_reply_and_its_task_release_start_one_turn() {
+    for (status, socket_first) in [(Status::Idle, false), (Status::Idle, true), (Status::Working, false)] {
+        let mut app = App::offline(&["ann", "bob"]);
+        let question = wait_for_lexer(&app);
+        let pending = crate::store::TaskWait::Reply(question);
+        app.hub
+            .write(|s| {
+                s.add_task(2, "Check results with @bob", "ann", None, None)?;
+                s.set_task_wait(2, pending)
+            })
+            .unwrap();
+        let ann = record_wakes(&mut app, 0, status);
+        let bob = record_wakes(&mut app, 1, Status::Idle);
+        let (tx, rx) = mpsc::channel();
+        app.hub.set_listener(tx);
+
+        let body = format!("@ann re://{question} {LEXER_ANSWER}");
+        if socket_first {
+            // The socket's reply reaches the listener before the server settles waits.
+            let human = app.opts.human.clone();
+            let answer = app.hub.post(&human, "say", &body).unwrap();
+            assert_eq!(app.hub.read(|s| s.task_wait(1)).unwrap(), Some(pending));
+            app.handle(Ev::Post(rx.try_recv().unwrap()));
+            crate::runtime::server::wait_answered(&app.hub, &human, answer, &body).unwrap();
+        } else {
+            app.submit(&body);
+        }
+        for post in rx.try_iter() {
+            app.handle(Ev::Post(post));
+        }
+        app.handle(Ev::Agent(0, AgentEvent::TurnEnd { is_error: false, cost: None, window: 0, error: String::new(), retry: Never }));
+
+        assert_eq!(app.hub.read(|s| s.task_wait(1)).unwrap(), None);
+        assert_eq!(app.hub.read(|s| s.task_wait(2)).unwrap(), None);
+        lexer_turn(&ann);
+        let bob = bob.lock().unwrap();
+        assert_eq!(bob.len(), 1, "{bob:#?}");
+        assert!(bob[0].contains("Task 2 is no longer waiting.") && !bob[0].contains(LEXER_ANSWER), "{bob:#?}");
+        assert!(app.hub.read(crate::store::Session::question_deliveries).unwrap().is_empty());
+    }
+}
+
+#[test]
+fn an_unwritten_reply_release_reaches_the_next_wake_once() {
+    for restart in [false, true] {
+        let mut app = App::offline(&["ann"]);
+        let question = wait_for_lexer(&app);
+        // This harness rejects a saved wake before its transport write starts.
+        app.agents[0].run_on(Box::new(super::asks::Answers(Arc::default())));
+        app.agents[0].status = Status::Idle;
+        let (tx, rx) = mpsc::channel();
+        app.hub.set_listener(tx);
+        app.submit(&format!("@ann re://{question} {LEXER_ANSWER}"));
+        let answer = rx.try_recv().unwrap();
+        let id = answer.id;
+        app.handle(Ev::Post(answer));
+        assert!(app.hub.seen("ann") < id);
+        let pending = app.hub.read(crate::store::Session::question_deliveries).unwrap();
+        assert_eq!(pending.len(), 1);
+        assert!(!pending[0].writing);
+
+        let turns = if restart {
+            let db = app.hub.read(crate::store::Session::database);
+            drop(app);
+            app = App::offline(&["ann"]);
+            app.hub = Arc::new(crate::runtime::hub::Hub::new(crate::store::Session::new(db).unwrap()).unwrap());
+            app.hub.join("ann").unwrap();
+            let turns = record_wakes(&mut app, 0, Status::Idle);
+            let mut wakes = Vec::new();
+            app.recover_question_answers(&mut wakes);
+            app.held = wakes;
+            app.deliver_held();
+            turns
+        } else {
+            let turns = record_wakes(&mut app, 0, Status::Idle);
+            for post in rx.try_iter() {
+                app.handle(Ev::Post(post));
+            }
+            turns
+        };
+        lexer_turn(&turns);
+        assert!(app.hub.read(crate::store::Session::question_deliveries).unwrap().is_empty());
+    }
+}
+
 #[test]
 fn task_wait_command_holds_after_a_reply_and_can_replace_or_release_the_wait() {
     use crate::store::TaskWait;

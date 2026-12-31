@@ -154,6 +154,18 @@ impl App {
             self.phases.borrow_mut().0.clear();
         }
         let human = self.opts.human.clone();
+        let releases = if p.author == human && p.kind == "say" && hub::reply_target(&p.body).is_some_and(|question| question < p.id) {
+            // A socket post can reach the screen before its caller settles the waits.
+            match server::wait_answered(&self.hub, &human, p.id, &p.body).and_then(|()| server::reply_release_wakes(&self.hub, p.id)) {
+                Ok(releases) => releases,
+                Err(e) => {
+                    self.error(format!("could not combine task wait wakes: {e}"));
+                    Vec::new()
+                }
+            }
+        } else {
+            Vec::new()
+        };
         let kind = if p.author == human {
             Kind::Mine
         } else if p.author == SYSTEM {
@@ -457,7 +469,7 @@ impl App {
                 forget_suggestion(&mut self.ghosts, &self.agents[i].name);
                 self.agents[i].asked.push((p.id, human.clone()));
             }
-            self.tell(i, p.id, text);
+            self.tell_inner(i, p.id, text, false, &releases);
         }
         if let Some(names) = steer {
             self.steer_post(p.id, &names);

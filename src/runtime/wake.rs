@@ -120,6 +120,8 @@ pub(crate) fn saved_task_step(text: &str) -> Option<&'static str> {
         Some(crate::store::QUICK_TAKEN)
     } else if head.ends_with(QUICK_RETURN) {
         Some(crate::store::DROP_QUICK)
+    } else if head.ends_with(TASK_WAIT_ENDED) {
+        Some(crate::store::WAIT_RELEASE)
     } else {
         None
     }

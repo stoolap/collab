@@ -69,7 +69,7 @@ pub use merge::{MERGE_TIME, MergeNews, Merged, Merges, merge, merge_on_ready, sl
 pub use news::read_for;
 pub use review::{IN_PLAN_MODE, PLAN_WAITS, give_back, hand_over_reviews, plan, review, review_plan};
 pub(crate) use review::{done_note, parts_finished, review_user};
-pub(crate) use task_waits::{person_task_wait, recover_task_waits, task_wait_closed, wait_answered};
+pub(crate) use task_waits::{person_task_wait, recover_task_waits, reply_release_wakes, task_wait_closed, wait_answered};
 
 /// About the most message text one read returns; more is a catch-up.
 const READ_BYTES: usize = 16 * 1024;

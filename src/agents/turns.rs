@@ -129,6 +129,13 @@ impl Agent {
         let suggest = self.asker(|id| fresh.iter().any(|(q, _)| *q == id), seen);
         // 0: collab's own word, about no message, always goes
         fresh.retain(|(id, text)| *id == 0 || *id > seen || is_question_reply(*id, text));
+        if let Some(hub) = hub {
+            // A user's earlier wake can already have delivered a queued release.
+            fresh.retain(|(id, text)| {
+                crate::runtime::wake::saved_task_step(text) != Some(crate::store::WAIT_RELEASE)
+                    || hub.read(|s| s.pending_task_delivery(*id, &self.name, crate::store::WAIT_RELEASE)).unwrap_or(true)
+            });
+        }
         if fresh.is_empty() {
             return Ok(());
         }

@@ -82,7 +82,7 @@ impl App {
     }
 
     pub(in crate::app) fn tell(&mut self, i: usize, about: i64, text: String) {
-        self.tell_inner(i, about, text, false);
+        self.tell_inner(i, about, text, false, &[]);
     }
 
     pub(super) fn make_quick_wake(&mut self, id: i64, task: i64, member: &str) -> Option<String> {
@@ -96,7 +96,7 @@ impl App {
         }
     }
 
-    pub(super) fn tell_inner(&mut self, i: usize, about: i64, mut text: String, report: bool) {
+    pub(super) fn tell_inner(&mut self, i: usize, about: i64, mut text: String, report: bool, releases: &[(String, i64, String)]) {
         if self.agents[i].removed {
             return;
         }
@@ -183,13 +183,19 @@ impl App {
         if now && !quick && about > 0 {
             a.offer_advisor_quick(&mut text);
         }
-        let wake = (now && wake::is_question_reply(about, &text)).then(|| crate::runtime::hub::QuestionWake::new(&self.hub, &a.name, vec![about]));
-        let (text, mark) =
-            match (!quick && (about > 0 || a.read_due) && now).then(|| server::read_for(&self.hub, &a.name, a.harness.features().diff_by_command)).flatten() {
+        let read = || server::read_for(&self.hub, &a.name, a.harness.features().diff_by_command);
+        let (text, mark, wake) = if now && !releases.is_empty() && releases.iter().any(|(member, ..)| *member == a.name) {
+            let (text, mark, wake) = reply_with_releases(&self.hub, &a.name, about, text, releases, read());
+            (text, mark, Some(wake))
+        } else {
+            let wake = (now && wake::is_question_reply(about, &text)).then(|| hub::QuestionWake::new(&self.hub, &a.name, vec![about]));
+            let (text, mark) = match (!quick && (about > 0 || a.read_due) && now).then(read).flatten() {
                 Some((read, mark)) => (wake::woken(&[(about, text)], &read), Some(mark)),
                 None if !quick && now && std::mem::take(&mut a.read_due) => (text + wake::READ_FIRST, None),
                 None => (text, None),
             };
+            (text, mark, wake)
+        };
         if now && !quick {
             a.read_due = false;
         }
@@ -263,5 +269,35 @@ impl App {
         }
         self.agents[i].joining = None;
         self.flush_member(i);
+    }
+}
+
+/// A reply can carry this member's saved notices across the same write boundary.
+fn reply_with_releases(
+    hub: &Arc<hub::Hub>,
+    member: &str,
+    reply: i64,
+    text: String,
+    releases: &[(String, i64, String)],
+    read: Option<(String, hub::ReadMark)>,
+) -> (String, Option<hub::ReadMark>, hub::QuestionWake) {
+    let mut items = vec![(reply, text)];
+    let mut ids = Vec::new();
+    for (_, id, body) in releases.iter().filter(|(name, ..)| name == member) {
+        ids.push(*id);
+        items.push((*id, format!("[collab] #{id} @{SYSTEM}{}:\n{body}{}", wake::TASK_WAIT_ENDED, wake::READ_FIRST)));
+    }
+    let wake = hub::QuestionWake::new(hub, member, ids);
+    match read {
+        Some((read, mark)) => (wake::woken(&items, &read), Some(mark), wake),
+        None => {
+            let mut text = String::new();
+            for (_, item) in items {
+                text.push_str(item.strip_suffix(wake::READ_FIRST).unwrap_or(&item));
+                text.push_str("\n\n");
+            }
+            text.push_str(wake::READ_FIRST.trim_start());
+            (text, None, wake)
+        }
     }
 }

@@ -174,6 +174,20 @@ impl Session {
             .collect()
     }
 
+    pub(crate) fn reply_release_wakes(&self, reply: i64, reason: &str) -> stoolap::Result<Vec<(String, i64, String)>> {
+        self.db
+            .query(
+                "SELECT m.whom, m.id, m.body FROM ask_delivery a JOIN messages m ON m.id = a.answer_id \
+                 WHERE m.id > $1 AND m.step = $2 AND a.writing = FALSE AND m.body LIKE $3 ORDER BY m.id",
+                (reply, super::WAIT_RELEASE, format!("Task % is no longer waiting. {reason}")),
+            )?
+            .map(|row| {
+                let row = row?;
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })
+            .collect()
+    }
+
     pub(crate) fn pending_task_delivery(&self, id: i64, member: &str, step: &str) -> stoolap::Result<bool> {
         Ok(self
             .db

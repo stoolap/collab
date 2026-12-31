@@ -100,7 +100,7 @@ impl App {
     pub(in crate::app) fn send_report(&mut self, wake: hub::ReportWake) {
         match self.hub.dispatch_report(&wake, &self.agents, self.reports_enabled()) {
             Ok(Some(i)) => {
-                self.tell_inner(i, 0, wake.text, true);
+                self.tell_inner(i, 0, wake.text, true, &[]);
                 if !matches!(self.agents[i].status, Status::Working | Status::Asking) {
                     self.report_turn_ended(&self.agents[i].name.clone(), false);
                 }

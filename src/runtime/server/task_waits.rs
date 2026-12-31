@@ -148,6 +148,15 @@ pub(crate) fn wait_answered(hub: &Hub, author: &str, reply: i64, body: &str) -> 
     Ok(())
 }
 
+fn reply_release_reason(reply: i64) -> String {
+    format!("Read reply #{reply} before starting.")
+}
+
+/// The already saved automatic releases this reply can carry with its wake.
+pub(crate) fn reply_release_wakes(hub: &Hub, reply: i64) -> stoolap::Result<Vec<(String, i64, String)>> {
+    hub.read(|s| s.reply_release_wakes(reply, &reply_release_reason(reply)))
+}
+
 fn finish_reply(hub: &Hub, person: &str, question: i64, reply: i64, live: bool) -> stoolap::Result<()> {
     let wait = TaskWait::Reply(question);
     let ids = hub.read(|s| s.waiting_on_reply(question))?;
@@ -164,7 +173,7 @@ fn finish_reply(hub: &Hub, person: &str, question: i64, reply: i64, live: bool) 
                 hub.note_task_wait_reply(id, question, first, live)?;
             }
         } else {
-            let (reason, writer) = prepare.get_or_init(|| (format!("Read reply #{reply} before starting."), taker(hub, SYSTEM, true)));
+            let (reason, writer) = prepare.get_or_init(|| (reply_release_reason(reply), taker(hub, SYSTEM, true)));
             hub.release_task_wait(id, wait, reason, writer.as_deref(), None, live, &|| false)?;
         }
     }

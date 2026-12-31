@@ -405,6 +405,7 @@ impl App {
         if let Some(skill) = skill {
             self.delivery.skill_wakes.insert(id, skill.to_owned());
         }
+        // Settle the wait now, even when no screen is processing posts.
         if let Err(e) = server::wait_answered(&self.hub, human, id, sent) {
             self.error(format!("could not update task waits: {e}"));
         }

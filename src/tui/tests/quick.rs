@@ -78,7 +78,7 @@ fn git(root: &Path, args: &[&str]) {
 
 type Local = crate::runtime::server::Local;
 
-struct Records(Arc<Mutex<Vec<String>>>, bool);
+pub(super) struct Records(pub(super) Arc<Mutex<Vec<String>>>, pub(super) bool);
 
 impl crate::harness::Harness for Records {
     fn quick_tasks(&self) -> bool {
