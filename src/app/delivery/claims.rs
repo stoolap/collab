@@ -147,7 +147,7 @@ impl App {
                 .filter(|t| t.head == sha)
                 .map(|t| t.stat)
                 .or_else(|| {
-                    let base = crate::runtime::server::stack::range_base(&self.paths.root, "HEAD", sha);
+                    let base = crate::runtime::server::stack::range_base(&self.paths.root, "HEAD", sha, self.hub.main_flow);
                     crate::runtime::server::git(&self.paths.root, &["diff", "--shortstat", &format!("{base}...{sha}")])
                 })
                 .and_then(|s| shortstat(&s))

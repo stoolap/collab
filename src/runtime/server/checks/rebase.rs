@@ -66,7 +66,7 @@ pub(in crate::runtime::server) fn rebase_approved(hub: &Hub, root: &Path, data: 
     let timed = |dir: &Path, args: &[&str]| git_out_within(dir, args, REBASE_TIME, stop);
     // after a move of the stack, only the branch's own commits go on it: a
     // plain rebase would take the old stack's with them
-    let moved = fork_point(&|args: &[&str]| git(root, args), &approved).filter(|fork| fork.moved);
+    let moved = fork_point(&|args: &[&str]| git(root, args), &approved, hub.main_flow).filter(|fork| fork.moved);
     let rebase = match &moved {
         Some(fork) => vec!["rebase", "--quiet", "--onto", &base, &fork.at],
         None => vec!["rebase", "--quiet", &base],
@@ -77,8 +77,8 @@ pub(in crate::runtime::server) fn rebase_approved(hub: &Hub, root: &Path, data: 
     worktree::discard(root, &dir);
     let rebased = rebased.filter(|r| *r != base)?;
     // a line next to its own changed: reviewed again, as a member's rebase is
-    let lines = own_lines(root, &approved);
-    if lines.is_none() || lines != own_lines(root, &rebased) {
+    let lines = own_lines(root, &approved, hub.main_flow);
+    if lines.is_none() || lines != own_lines(root, &rebased, hub.main_flow) {
         return None;
     }
     // where the branch is checked out, its files follow; a commit made
@@ -326,8 +326,8 @@ pub(in crate::runtime::server) fn finish_move(root: &Path, w: &Path, r: &str, ap
 /// What `commit` changes since it left the main branch: file modes, paths,
 /// and edited lines with their context, but without blob IDs or line
 /// numbers. A rebase that only shifts lines keeps these the same.
-pub(in crate::runtime::server) fn own_lines(root: &Path, commit: &str) -> Option<Vec<String>> {
-    let base = fork_point(&|args: &[&str]| git(root, args), commit)?.at;
+pub(in crate::runtime::server) fn own_lines(root: &Path, commit: &str, flow: MainFlow) -> Option<Vec<String>> {
+    let base = fork_point(&|args: &[&str]| git(root, args), commit, flow)?.at;
     // with the lines around each change, not its line numbers: a rebase moves
     // the numbers, but a commit that moves the lines themselves (to another
     // function, another branch) is a change to review
@@ -359,8 +359,8 @@ pub(in crate::runtime::server) fn own_lines(root: &Path, commit: &str) -> Option
 
 /// The files that the HEAD of member `name`'s worktree changes since it left
 /// the main branch, as that is now or was before a move (`tips`, the
-/// `old_tips` in the stack flow, else empty), whatever branch it is on; None
-/// with no worktree, or one `git` cannot read.
+/// `old_tips`), whatever branch it is on; None with no worktree, or one
+/// `git` cannot read.
 fn worktree_files(git: &dyn Fn(&[&str]) -> Option<String>, data: &Path, name: &str, tips: &str) -> Option<String> {
     // by its own .git: git would take a folder without one for a part of the
     // repository around it
@@ -391,9 +391,7 @@ pub(in crate::runtime::server) fn overlap(
 ) {
     let end = Instant::now() + OVERLAP_TIME;
     let git = |args: &[&str]| git_text_within(root, args, OVERLAP_BYTES, end.saturating_duration_since(Instant::now()), stop);
-    // the refs of the moves stay when the flow changes
-    let tips = if flow == MainFlow::Stack { old_tips(&git) } else { Some(String::new()) };
-    let Some(tips) = tips else { return };
+    let Some(tips) = old_tips(&git, flow) else { return };
     let files = |member: &str| worktree_files(&git, data, member, &tips);
     let Some(mine) = files(name) else { return };
     let mine: Vec<&str> = mine.lines().collect();

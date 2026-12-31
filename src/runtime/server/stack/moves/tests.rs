@@ -609,14 +609,15 @@ fn an_approved_branch_goes_on_the_new_main_and_others_get_their_command() {
     f.hub.set_approved("bob", &reviewed).unwrap();
     assert!(!Conn::ready_for(&f.hub, &f.paths.root, "bob", &mut out, &mut String::new()).unwrap());
     assert!(out.contains(&format!("the stack moved, so run `{command}`, resolve")), "{out}");
-    let (lines, patch) = (own_lines(&f.paths.root, &reviewed), patch_id(&f.paths.root, &reviewed));
+    let own = |sha: &str| (own_lines(&f.paths.root, sha, MainFlow::Stack), patch_id(&f.paths.root, sha, MainFlow::Stack));
+    let before = own(&reviewed);
     let words: Vec<&str> = command.split(' ').skip(1).collect();
     go(&bob, &words);
     let now = go(&bob, &["rev-parse", "HEAD"]);
     assert_eq!(go(&bob, &["log", "--format=%s", "main..HEAD"]), "bob's b\nbob's e");
     // the approval holds: the same lines and the same patch
-    assert_eq!((own_lines(&f.paths.root, &now), patch_id(&f.paths.root, &now)), (lines, patch));
-    assert_eq!(range_base(&f.paths.root, "HEAD", &now), "HEAD");
+    assert_eq!(own(&now), before);
+    assert_eq!(range_base(&f.paths.root, "HEAD", &now, MainFlow::Stack), "HEAD");
     assert!(matches!(f.merge("ann"), Merged::Done { task: Some(11), .. }));
     assert_eq!(f.main(), rebased);
 }
@@ -762,6 +763,96 @@ fn a_group_that_leaves_the_stack_flow_after_moves_compares_with_main_as_it_is() 
             assert!(said.contains(&format!("collab/bob has {count} commit(s) not merged: ")), "{said}");
             assert_eq!(f.git(&["rev-parse", "collab/ann", "collab/bob"]), tips);
         }
+    }
+}
+
+/// Deletes the refs that keep each main before a move.
+fn forget_old_mains(f: &Fixture) {
+    for name in f.git(&["for-each-ref", "--format=%(refname)", BEFORE]).lines() {
+        f.git(&["update-ref", "-d", name]);
+    }
+}
+
+#[test]
+fn a_review_after_the_stack_flow_shows_all_that_main_does_not_have() {
+    for (moves, from) in [(1, 1), (2, 1), (2, 2)] {
+        let (mut f, _, dir) = left_on_an_old_main(moves, from);
+        let root = f.paths.root.clone();
+        let of = |sha: &str, flow| {
+            (range_base(&root, "HEAD", sha, flow), own_lines(&root, sha, flow), patch_id(&root, sha, flow), rebase_how(&root, "main", "collab/bob", flow))
+        };
+        let head = go(&dir, &["rev-parse", "HEAD"]);
+        let stack = of(&head, MainFlow::Stack);
+        f.hub = hub_in(&f.db, MainFlow::Local);
+        let mut ann = Local::join(f.hub.clone(), &f.paths, "ann").unwrap();
+        let mut bob = Local::join(f.hub.clone(), &f.paths, "bob").unwrap();
+        call(&mut bob, "task", json!({"title": "Change e", "claim": true}));
+        call(&mut bob, "done", json!({"id": 4, "note": "Changed e."}));
+        let args = told_to_run(&call(&mut ann, "read", json!({})), "git diff ");
+        let shown = f.git(&args.iter().map(String::as_str).collect::<Vec<_>>());
+        assert_eq!(shown, f.git(&["diff", "main...collab/bob"]), "{args:?}");
+        assert_ne!(shown, go(&dir, &["show", "--format=", "HEAD"]));
+        // the same answers as with no ref of a move
+        let kept = [MainFlow::Local, MainFlow::Pr].map(|flow| of(&head, flow));
+        forget_old_mains(&f);
+        assert_eq!(kept, [MainFlow::Local, MainFlow::Pr].map(|flow| of(&head, flow)));
+        assert_eq!((&*kept[0].0, &*kept[0].3), ("HEAD", "rebase it on main"));
+        assert!(stack.0 != kept[0].0 && stack.1 != kept[0].1 && stack.2 != kept[0].2 && stack.3 != kept[0].3);
+    }
+}
+
+#[test]
+fn an_approved_rebase_after_the_stack_flow_keeps_each_commit_that_main_does_not_have() {
+    let rebased = |refs: bool| {
+        let (mut f, _, dir) = left_on_an_old_main(1, 1);
+        // the user takes the stack out of main and goes on without it
+        let base = f.git(&["merge-base", ORIGIN, "collab/bob"]);
+        f.git(&["reset", "-q", "--hard", &base]);
+        f.commit(None, "c", "base\nmain\n", "main's");
+        let approved = f.git(&["rev-parse", "collab/bob"]);
+        f.hub = hub_in(&f.db, MainFlow::Local);
+        f.approved(4, "bob", &approved);
+        if !refs {
+            forget_old_mains(&f);
+        }
+        let now = rebase_approved(&f.hub, &f.paths.root, &f.paths.data, "bob", &|| false).unwrap();
+        assert_eq!((go(&dir, &["rev-parse", "HEAD"]), go(&dir, &["status", "--porcelain"])), (now, String::new()));
+        assert_eq!(f.git(&["for-each-ref", BEFORE]).is_empty(), !refs);
+        (f.git(&["log", "--reverse", "--format=%s", "main..collab/bob"]), f.tree("collab/bob"))
+    };
+    let kept = rebased(true);
+    assert_eq!(kept.0, "one\ntwo\nthree\nfour\nbob's e");
+    assert_eq!(kept, rebased(false));
+}
+
+#[test]
+fn a_pull_request_s_review_starts_at_its_own_base_after_a_move_in_each_flow() {
+    use crate::runtime::server::pr_flow::fake_delivery_pr;
+    for flow in [MainFlow::Local, MainFlow::Pr, MainFlow::Stack] {
+        let (mut f, _, dir) = left_on_an_old_main(1, 1);
+        f.hub = hub_in(&f.db, flow);
+        let base = f.git(&["rev-parse", ORIGIN]);
+        let push = || {
+            f.git(&["push", "-q", "-f", "origin", "collab/bob:refs/pull/9/head"]);
+            fake_delivery_pr("main", &base, &f.git(&["rev-parse", "collab/bob"]));
+        };
+        let mut ann = Local::join(f.hub.clone(), &f.paths, "ann").unwrap();
+        let mut bob = Local::join(f.hub.clone(), &f.paths, "bob").unwrap();
+        call(&mut bob, "task", json!({"title": "Change e", "claim": true}));
+        push();
+        let first = f.git(&["rev-parse", "collab/bob"]);
+        call(&mut bob, "done", json!({"id": 4, "note": "Changed e.", "pr": 9}));
+        let args = told_to_run(&call(&mut ann, "read", json!({})), "git diff ");
+        assert_eq!(args[1..], [format!("{base}...{first}")]);
+        ann.kept(true);
+        call(&mut ann, "review", json!({"id": 4, "approve": false, "note": "Say more.", "findings": ["e:2: say more"]}));
+        // put on that base and changed: the whole change again
+        go(&dir, &["rebase", "-q", &base]);
+        let (_, more) = f.member("bob", "c", "base\nmore\n");
+        push();
+        call(&mut bob, "done", json!({"id": 4, "note": "Said more."}));
+        let args = told_to_run(&call(&mut ann, "read", json!({})), "git diff ");
+        assert_eq!(args[1..], [format!("{base}...{more}")]);
     }
 }
 

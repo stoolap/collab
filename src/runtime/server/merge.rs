@@ -113,7 +113,7 @@ pub(super) fn merge_within(hub: &Hub, paths: &Paths, who: &str, notice: Option<&
     }
     if head(git(&["merge-base", "--is-ancestor", "HEAD", &target])).is_none() {
         hub.clear_ready(who, marked.as_deref());
-        let how = rebase_how(&paths.root, &base, &branch);
+        let how = rebase_how(&paths.root, &base, &branch, hub.main_flow);
         let _ = hub.notice_to(
             "merge",
             &format!("@{who} {branch} does not fast-forward {base}: {how}, resolve the conflicts, ask for review again, then call ready again"),

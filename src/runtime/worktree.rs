@@ -349,16 +349,10 @@ pub(crate) fn advance_member_branch(
         return Ok(None);
     }
     // its tip is a commit of main, now or, in the stack flow, before a move:
-    // it has no commit of its own. The refs of the moves stay when the flow
-    // changes
+    // it has no commit of its own
     let text = |dir: &Path, args: &[&str]| git_text_within(dir, args, 4 << 20, LIMIT, stopped);
-    let fork = if flow == MainFlow::Stack {
-        server::fork_point(&|args: &[&str]| text(root, args), &old).map(|fork| (fork.at, fork.moved))
-    } else {
-        git(root, &["merge-base", &old, &main]).map(|at| (at, false))
-    };
-    let (base, moved) = fork.ok_or("cannot find a common base")?;
-    if base != old {
+    let fork = server::fork_point(&|args: &[&str]| text(root, args), &old, flow).ok_or("cannot find a common base")?;
+    if fork.at != old {
         return Ok(None);
     }
 
@@ -389,7 +383,7 @@ pub(crate) fn advance_member_branch(
         if git(&tree, &["symbolic-ref", "HEAD"]).as_deref() != Some(&branch) {
             return Err("the member worktree changed branches");
         }
-        if moved {
+        if fork.moved {
             // the tree is DATA/worktrees/NAME
             let data = tree.ancestors().nth(2).ok_or("cannot resolve the member worktree")?;
             server::leave_old_main(data, name, &tree, &branch, &old, &main, &|args: &[&str]| text(&tree, args))?;

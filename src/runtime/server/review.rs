@@ -225,9 +225,9 @@ pub fn hand_over_reviews(hub: &Hub, gone: &str) -> stoolap::Result<Vec<i64>> {
 /// branch: the same for a branch and its rebase without conflicts, not for
 /// one that changes only whitespace (--stable strips it, so an indent added
 /// after the approval would merge unreviewed). None when it changes nothing.
-pub(super) fn patch_id(dir: &Path, commit: &str) -> Option<String> {
+pub(super) fn patch_id(dir: &Path, commit: &str, flow: MainFlow) -> Option<String> {
     use std::process::{Command, Stdio};
-    let base = fork_point(&|args: &[&str]| git(dir, args), commit)?.at;
+    let base = fork_point(&|args: &[&str]| git(dir, args), commit, flow)?.at;
     let mut diff = Command::new("git").arg("-C").arg(dir).args(["diff", &base, commit]).stdout(Stdio::piped()).spawn().ok()?;
     let ids = Command::new("git").arg("-C").arg(dir).args(["patch-id", "--verbatim"]).stdin(diff.stdout.take()?).output().ok()?;
     diff.wait().ok()?;
@@ -385,7 +385,7 @@ fn review_delivery(
         && let Some(c) = done.clone()
     {
         // after a move, the old stack below it is not its change
-        let moved = fork_point(&|args: &[&str]| git(root, args), &c).filter(|fork| fork.moved);
+        let moved = fork_point(&|args: &[&str]| git(root, args), &c, hub.main_flow).filter(|fork| fork.moved);
         let has = |p: &str| {
             let args = ["cherry", p, &c].into_iter().chain(moved.as_ref().map(|fork| fork.at.as_str()));
             git(root, &args.collect::<Vec<_>>())
@@ -921,12 +921,11 @@ pub(super) fn main_at(root: &Path) -> String {
     git(root, &["rev-parse", "--short", "HEAD"]).unwrap_or_else(|| "HEAD".into())
 }
 
-/// What `git range-diff base..before base..after` names but does not show,
+/// What `git range-diff before after`, two ranges, names but does not show,
 /// the commits new in `after`, as the hint's end that shows them; empty
-/// when there are none. A move of the stack gives each its own base.
-pub(super) fn new_commits(root: &Path, base: &str, before: &str, after: &str, stop: &dyn Fn() -> bool) -> String {
-    let range = |commit: &str| format!("{}..{commit}", range_base(root, base, commit));
-    let out = git_out_within(root, &["range-diff", "--no-color", "--no-patch", &range(before), &range(after)], HINT_GIT_TIME, stop).unwrap_or_default();
+/// when there are none.
+pub(super) fn new_commits(root: &Path, before: &str, after: &str, stop: &dyn Fn() -> bool) -> String {
+    let out = git_out_within(root, &["range-diff", "--no-color", "--no-patch", before, after], HINT_GIT_TIME, stop).unwrap_or_default();
     // "-:  ------- > 2:  29c439b subject": a commit only after has
     let new: Vec<&str> = out
         .lines()

@@ -571,7 +571,7 @@ fn tell(hub: &Arc<Hub>, paths: &Paths, step: &StackMove, stop: &dyn Fn() -> bool
         // branch can be an old one
         let at = git(&paths.data.join("worktrees").join(who), &["symbolic-ref", "--quiet", "--short", "HEAD"]);
         let branch = at.unwrap_or_else(|| worktree::branch(who).to_string());
-        if let Some(command) = rebase_command(root, "main", &branch) {
+        if let Some(command) = rebase_command(root, "main", &branch, hub.main_flow) {
             let _ = write!(commands, "\n@{who}: `{command}`");
         }
     }

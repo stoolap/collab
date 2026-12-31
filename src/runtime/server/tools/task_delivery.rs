@@ -65,6 +65,7 @@ pub(in crate::runtime::server) fn wrong_delivery(
     branch: &str,
     id: i64,
     others: &[SentBack],
+    flow: MainFlow,
     stop: &dyn Fn() -> bool,
 ) -> Option<String> {
     // the index against HEAD, then the work tree against HEAD: a staged
@@ -98,7 +99,7 @@ pub(in crate::runtime::server) fn wrong_delivery(
         // o's commits whose patch main has not ("+"): a merge may have
         // rebased the rest. After a move of the stack, only those that o
         // had past the old one
-        let fork = fork_point(&|args: &[&str]| hub::git_out_within(root, args, GUARD_GIT_TIME, stop), &o.sha).filter(|fork| fork.moved);
+        let fork = fork_point(&|args: &[&str]| hub::git_out_within(root, args, GUARD_GIT_TIME, stop), &o.sha, flow).filter(|fork| fork.moved);
         let from = fork.as_ref().map_or(main.as_str(), |fork| &fork.at);
         let Some(unmerged) = hub::git_out_within(root, &["cherry", &main, &o.sha, from], GUARD_GIT_TIME, stop) else { continue };
         let unmerged: Vec<&str> = unmerged.lines().filter_map(|l| l.strip_prefix("+ ")).collect();
@@ -236,7 +237,7 @@ impl Conn {
             let others = self.sent_back(a.id).map_err(db)?;
             let tree = self.data.join("worktrees").join(&self.name);
             let stopped = || stop.is_some_and(|s| s.load(Ordering::Relaxed)) || self.hub.is_stopping();
-            if let Some(why) = wrong_delivery(&self.root, &tree, &worktree::branch(&self.name).to_string(), a.id, &others, &stopped) {
+            if let Some(why) = wrong_delivery(&self.root, &tree, &worktree::branch(&self.name).to_string(), a.id, &others, self.hub.main_flow, &stopped) {
                 b.text.push_str(&why);
                 return Ok(Some(false));
             }
@@ -249,8 +250,9 @@ impl Conn {
                 return Ok(Some(false));
             }
         };
+        let flow = self.hub.main_flow;
         // what a range to this commit starts at
-        let base_of = |commit: &str| target.as_ref().map_or_else(|| range_base(&self.root, &main_at(&self.root), commit), |t| t.base.clone());
+        let base_of = |commit: &str| target.as_ref().map_or_else(|| range_base(&self.root, &main_at(&self.root), commit, flow), |t| t.base.clone());
         let branch = pr.map_or_else(|| worktree::branch(&self.name).to_string(), |n| format!("refs/collab/pr/{n}"));
         let read_head = || target.as_ref().map(|t| t.head.clone()).or_else(|| git(&self.root, &["rev-parse", "--verify", "--quiet", &branch]));
         // done again on a done task: the branch changed after its
@@ -276,7 +278,7 @@ impl Conn {
                 None => self.hub.approved_at(&self.name),
             };
             if let (Some(approved), Some(commit)) = (approved, commit) {
-                if approved == commit || patch_id(&self.root, &approved).is_some_and(|p| Some(p) == patch_id(&self.root, &commit)) {
+                if approved == commit || patch_id(&self.root, &approved, flow).is_some_and(|p| Some(p) == patch_id(&self.root, &commit, flow)) {
                     let next = pr.map_or("call ready".into(), |n| format!("PR #{n} merges on GitHub"));
                     let _ = write!(b.text, "task {} is done and {branch} has not changed since its approval: {next}", a.id);
                     return Ok(Some(false));
@@ -289,13 +291,13 @@ impl Conn {
                     &approved[..approved.len().min(7)],
                     &approved[..approved.len().min(7)],
                     &commit[..commit.len().min(7)],
-                    new_commits(&self.root, &now, &approved, &commit, &|| self.hub.is_stopping())
+                    new_commits(&self.root, &format!("{before}..{approved}"), &format!("{now}..{commit}"), &|| self.hub.is_stopping())
                 ));
                 changed = Some(match ahead {
                     true => vec!["diff".into(), format!("{approved}..{commit}")],
                     false => vec!["range-diff".into(), format!("{before}..{approved}"), format!("{now}..{commit}")],
                 });
-                same_lines = own_lines(&self.root, &approved).is_some_and(|l| Some(l) == own_lines(&self.root, &commit));
+                same_lines = own_lines(&self.root, &approved, flow).is_some_and(|l| Some(l) == own_lines(&self.root, &commit, flow));
             }
         }
         // done again in review: a fix, for the same reviewer, who
@@ -371,9 +373,10 @@ impl Conn {
                         }
                         None => {
                             let (before, now) = (base_of(prev), base_of(&commit));
-                            let new = new_commits(&self.root, &now, prev, &commit, &|| self.hub.is_stopping());
+                            let ranges = [format!("{before}..{prev}"), format!("{now}..{commit}")];
+                            let new = new_commits(&self.root, &ranges[0], &ranges[1], &|| self.hub.is_stopping());
                             since = Some(format!("sent back at {p}{by}; what changed since: git range-diff {before}..{p} {now}..{c}{new}"));
-                            vec!["range-diff".into(), format!("{before}..{prev}"), format!("{now}..{commit}")]
+                            ["range-diff".into()].into_iter().chain(ranges).collect()
                         }
                     })
                 }

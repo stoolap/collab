@@ -1618,17 +1618,18 @@ fn a_range_diff_hint_shows_the_commits_new_since() {
     git(&["cherry-pick", &old]);
     let rebased = git(&["rev-parse", "HEAD"]);
     let go = || false;
-    assert_eq!(new_commits(root, &base, &old, &rebased, &go), "");
+    let new_commits = |after: &str, stop: &dyn Fn() -> bool| new_commits(root, &format!("{base}..{old}"), &format!("{base}..{after}"), stop);
+    assert_eq!(new_commits(&rebased, &go), "");
     // as long as core.abbrev makes it, as range-diff does
     let short = |sha: &str| git(&["rev-parse", "--short", sha]);
     let fix = commit("fix");
-    assert_eq!(new_commits(root, &base, &old, &fix, &go), format!("; new commits: git show {}", short(&fix)));
+    assert_eq!(new_commits(&fix, &go), format!("; new commits: git show {}", short(&fix)));
     // stopped: no git runs, and the hint is as before
-    assert_eq!(new_commits(root, &base, &old, &fix, &|| true), "");
+    assert_eq!(new_commits(&fix, &|| true), "");
     // past five, how many more
     let more: Vec<String> = (1..=6).map(|i| commit(&format!("more{i}"))).collect();
     let shown: Vec<String> = [&fix][..].iter().map(|s| s.as_str()).chain(more[..4].iter().map(String::as_str)).map(short).collect();
-    assert_eq!(new_commits(root, &base, &old, &more[5], &go), format!("; new commits: git show {} (and 2 more)", shown.join(" ")));
+    assert_eq!(new_commits(&more[5], &go), format!("; new commits: git show {} (and 2 more)", shown.join(" ")));
 }
 
 /// The main tree moves after a merge, and its post-checkout hook can hang
@@ -2295,7 +2296,8 @@ fn own_lines_leave_out_where_and_give_none_for_a_binary_file() {
     git(&["commit", "-q", "-am", "x"]);
     git(&["checkout", "-q", "main"]);
     // a taken-out line that starts with "--" is a line of its own
-    let lines = own_lines(root, "x").unwrap();
+    let own_lines = |commit: &str| own_lines(root, commit, MainFlow::Local);
+    let lines = own_lines("x").unwrap();
     assert_eq!(lines, ["diff --git a/f b/f", " a", "-b", "--- c", "+B"]);
     // the same line added in another place is another change
     git(&["checkout", "-q", "-b", "y"]);
@@ -2305,13 +2307,13 @@ fn own_lines_leave_out_where_and_give_none_for_a_binary_file() {
     std::fs::write(root.join("f"), "X\na\nb\n-- c\n").unwrap();
     git(&["commit", "-q", "-am", "z"]);
     git(&["checkout", "-q", "main"]);
-    assert_ne!(own_lines(root, "y"), own_lines(root, "z"));
+    assert_ne!(own_lines("y"), own_lines("z"));
     git(&["checkout", "-q", "x"]);
     std::fs::write(root.join("p.png"), [0u8, 159, 146, 150]).unwrap();
     git(&["add", "p.png"]);
     git(&["commit", "-q", "-m", "png"]);
     git(&["checkout", "-q", "main"]);
-    assert!(own_lines(root, "x").is_none());
+    assert!(own_lines("x").is_none());
 }
 
 #[test]
@@ -2339,9 +2341,7 @@ fn own_lines_do_not_carry_an_executable_bit_or_symlink_mode() {
     run(&["commit", "-qm", "add a symlink instead of a regular file"]);
     run(&["switch", "-qf", "main"]);
 
-    let edit = own_lines(root, "edit").unwrap();
-    let exec = own_lines(root, "exec").unwrap();
-    let symlink = own_lines(root, "symlink").unwrap();
+    let [edit, exec, symlink] = ["edit", "exec", "symlink"].map(|branch| own_lines(root, branch, MainFlow::Local).unwrap());
     assert!(edit != exec && edit != symlink, "edit: {edit:?}, exec: {exec:?}, symlink: {symlink:?}");
 }
 
@@ -2769,10 +2769,10 @@ fn a_done_with_uncommitted_files_or_another_task_s_commit_is_refused() {
     std::fs::set_permissions(root.join("hold.sh"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     git_in(root, &["config", "core.fsmonitor", root.join("hold.sh").to_str().unwrap()]);
     let others = [SentBack { id: 1, sha: other.clone() }];
-    assert_eq!(wrong_delivery(root, &tree, "collab/ann", 2, &others, &|| true), None);
+    assert_eq!(wrong_delivery(root, &tree, "collab/ann", 2, &others, MainFlow::Local, &|| true), None);
     assert!(!ran.exists(), "git ran after the stop");
     let started = std::time::Instant::now();
-    assert_eq!(wrong_delivery(root, &tree, "collab/ann", 2, &others, &|| ran.exists()), None);
+    assert_eq!(wrong_delivery(root, &tree, "collab/ann", 2, &others, MainFlow::Local, &|| ran.exists()), None);
     assert!(started.elapsed() < Duration::from_secs(4), "{:?}", started.elapsed());
     git_in(root, &["config", "--unset", "core.fsmonitor"]);
     git_in(&tree, &["checkout", "-q", "f"]);

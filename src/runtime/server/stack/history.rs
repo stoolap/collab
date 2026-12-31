@@ -62,8 +62,9 @@ pub(crate) fn on_main(hub: &Hub, root: &Path, sha: &str, asked: Asked, limit: Du
         return said;
     }
     // no move had the commit, as its owner rebased the branch after the
-    // approval: each of its patches is on main now, or was before a move
-    let fork = fork_point(&git, sha)?;
+    // approval: each of its patches is on main now, or was before a move.
+    // What the moves recorded holds in each flow, and so does where it began
+    let fork = fork_point(&git, sha, MainFlow::Stack)?;
     let own = git(&["cherry", "HEAD", sha, &fork.at])?;
     let own: Vec<&str> = own.lines().filter_map(|l| l.strip_prefix("+ ")).collect();
     let patches = patch_ids(root, &own, left(), stop)?;
@@ -81,16 +82,16 @@ pub(crate) struct Fork {
     pub moved: bool,
 }
 
-/// Where `commit` left the main checkout's branch, as that is now or was
-/// before a move: the newest such commit. `git` runs in the repository.
-/// The old tips are refs, so this needs no store.
-pub(crate) fn fork_point(git: &dyn Fn(&[&str]) -> Option<String>, commit: &str) -> Option<Fork> {
+/// Where `commit` left the main checkout's branch, as that is now or, in the
+/// stack flow, was before a move: the newest such commit. `git` runs in the
+/// repository. The old tips are refs, so this needs no store.
+pub(crate) fn fork_point(git: &dyn Fn(&[&str]) -> Option<String>, commit: &str, flow: MainFlow) -> Option<Fork> {
     let now = git(&["merge-base", "HEAD", commit])?.trim().to_owned();
     // main has all of it: no old tip gives a newer commit
     if now == commit {
         return Some(Fork { at: now, moved: false });
     }
-    let tips = old_tips(git)?;
+    let tips = old_tips(git, flow)?;
     if tips.is_empty() {
         return Some(Fork { at: now, moved: false });
     }
@@ -99,7 +100,12 @@ pub(crate) fn fork_point(git: &dyn Fn(&[&str]) -> Option<String>, commit: &str) 
 }
 
 /// The tips of main before each move, a line each; empty before the first.
-pub(crate) fn old_tips(git: &dyn Fn(&[&str]) -> Option<String>) -> Option<String> {
+/// Empty too outside the stack flow: the refs of the moves stay when the
+/// flow changes, only to recover an old main from.
+pub(crate) fn old_tips(git: &dyn Fn(&[&str]) -> Option<String>, flow: MainFlow) -> Option<String> {
+    if flow != MainFlow::Stack {
+        return Some(String::new());
+    }
     Some(git(&["for-each-ref", "--format=%(objectname)", BEFORE])?.trim().to_owned())
 }
 
@@ -122,8 +128,8 @@ pub(crate) fn own_commits(root: &Path, branch: &str, flow: MainFlow) -> Option<S
 
 /// The left end of a range that shows what `commit` has past main: `main`,
 /// or the commit where the branch left it if a move took that away.
-pub(crate) fn range_base(root: &Path, main: &str, commit: &str) -> String {
-    match fork_point(&|args: &[&str]| git(root, args), commit) {
+pub(crate) fn range_base(root: &Path, main: &str, commit: &str, flow: MainFlow) -> String {
+    match fork_point(&|args: &[&str]| git(root, args), commit, flow) {
         Some(fork) if fork.moved => fork.at[..fork.at.len().min(12)].to_owned(),
         _ => main.to_owned(),
     }
@@ -132,14 +138,14 @@ pub(crate) fn range_base(root: &Path, main: &str, commit: &str) -> String {
 /// The command that puts `branch` on `main` after a move. None: `git rebase
 /// MAIN` is right. After a move, that would also take the commits of the old
 /// stack with it.
-pub(crate) fn rebase_command(root: &Path, main: &str, branch: &str) -> Option<String> {
-    let fork = fork_point(&|args: &[&str]| git(root, args), branch).filter(|fork| fork.moved)?;
+pub(crate) fn rebase_command(root: &Path, main: &str, branch: &str, flow: MainFlow) -> Option<String> {
+    let fork = fork_point(&|args: &[&str]| git(root, args), branch, flow).filter(|fork| fork.moved)?;
     Some(format!("git rebase --onto {main} {} {branch}", &fork.at[..fork.at.len().min(12)]))
 }
 
 /// How a refusal tells the owner of `branch` to put it on `main`.
-pub(crate) fn rebase_how(root: &Path, main: &str, branch: &str) -> String {
-    match rebase_command(root, main, branch) {
+pub(crate) fn rebase_how(root: &Path, main: &str, branch: &str, flow: MainFlow) -> String {
+    match rebase_command(root, main, branch, flow) {
         Some(command) => format!("the stack moved, so run `{command}`"),
         None => format!("rebase it on {main}"),
     }

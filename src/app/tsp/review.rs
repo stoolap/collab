@@ -141,7 +141,7 @@ pub(super) fn in_review(hub: &crate::runtime::hub::Hub, root: &std::path::Path) 
             Some(t) => (t.base, t.head),
             None => {
                 let commit = hub.done_at(id).unwrap_or_else(|| worktree::branch(owner).to_string());
-                (crate::runtime::server::stack::range_base(root, "HEAD", &commit), commit)
+                (crate::runtime::server::stack::range_base(root, "HEAD", &commit, hub.main_flow), commit)
             }
         };
         let base = Some(base).filter(|base| base != "HEAD");

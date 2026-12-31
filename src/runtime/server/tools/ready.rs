@@ -41,7 +41,7 @@ impl Conn {
             return Ok(false);
         };
         if git(&["merge-base", "--is-ancestor", "HEAD", &commit]).is_none() {
-            let how = rebase_how(root, &base, &branch);
+            let how = rebase_how(root, &base, &branch, hub.main_flow);
             let _ = write!(out, "{branch} does not fast-forward {base}: {how}, resolve the conflicts, then call ready again");
             return Ok(false);
         }
@@ -95,7 +95,7 @@ impl Conn {
             }
         }
         if approved != commit {
-            let change = |c: &str| patch_id(root, c);
+            let change = |c: &str| patch_id(root, c, hub.main_flow);
             if change(&approved).is_none() || change(&approved) != change(&commit) {
                 let _ = write!(
                     out,
