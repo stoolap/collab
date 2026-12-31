@@ -2706,6 +2706,94 @@ fn oldpwd_is_the_hook_s_own_until_a_cd_makes_it_the_command_s() {
 }
 
 #[test]
+fn only_named_go_query_forms_pass_as_reads() {
+    let data = Path::new("/homes/u/.collab/p/1");
+    let cwd = data.join("worktrees/alice");
+    let check = |command: &str| redirected(data, Some("alice"), &cwd, Some(Path::new("/homes/u")), command);
+    for dir in ["../../main", "../bob"] {
+        for command in [
+            "go version",
+            "go env GOPATH",
+            "go env GOPATH GOROOT",
+            "go env -json",
+            "go env -json GOPATH",
+            "go doc fmt.Println",
+            "go doc fmt Println",
+            "go list",
+            "go list ./...",
+            "go list -m all",
+            "go list -json ./...",
+            "go list -m -json all",
+        ] {
+            assert_eq!(check(&format!("cd {dir} && {command}")), None, "{command}");
+            assert_eq!(read_exception(command, "default"), None, "{command}");
+            let plan = read_exception(command, "plan");
+            if command.starts_with("go list") || command.starts_with("go doc") {
+                assert_eq!(plan.as_deref(), Some("Go can write go.sum or go.work.sum. Run it after the plan is approved"), "{command}");
+            } else {
+                assert_eq!(plan, None, "{command}");
+            }
+        }
+        for command in ["go env GOTOOLCHAIN", "go env GOMOD", "go env GOWORK"] {
+            assert_eq!(check(&format!("cd {dir} && {command}")), None, "{command}");
+            assert_eq!(read_exception(command, "plan"), None, "{command}");
+        }
+        for command in [
+            "go version -m",
+            "go env",
+            "go env -UNKNOWN GOMOD",
+            "./go env GOMOD",
+            "go env -w GOPATH=/tmp/go",
+            "go env -u GOPATH",
+            "go doc -http",
+            "go list -export",
+            "go list -compiled",
+            "go list -mod=readonly",
+            "go list -mod=mod",
+            "go list -modfile other.mod",
+            "go list -overlay files.json",
+            "go list -toolexec helper",
+            "go list -C ../bob",
+            "go -C ../bob list",
+            "go list -m -u",
+            "go list ./... -u",
+            "go list -json=SomeField ./...",
+            "xargs go list",
+            "go build",
+            "go test",
+        ] {
+            assert!(check(&format!("cd {dir} && {command}")).is_some_and(|why| why.contains("as a read")), "{command}");
+            assert!(read_exception(command, "default").is_some(), "{command}");
+            assert!(read_exception(command, "plan").is_some(), "{command}");
+        }
+    }
+}
+
+#[test]
+fn go_settings_refuse_even_a_read_only_go_env_query() {
+    let data = Path::new("/homes/u/.collab/p/1");
+    let cwd = data.join("worktrees/alice");
+    let check = |command: &str| redirected(data, Some("alice"), &cwd, Some(Path::new("/homes/u")), command);
+    for (set, key) in [("GOFLAGS=-mod=mod", "GOFLAGS"), ("GOENV=/tmp/go.env", "GOENV"), ("GOTOOLCHAIN=auto", "GOTOOLCHAIN"), ("GONOSUMDB=*", "GONOSUMDB")] {
+        for command in [
+            format!("cd ../../main && {set} go env GOMOD"),
+            format!("export {set}; cd ../../main && go env GOMOD"),
+            format!("export {key}; cd ../../main && go env GOMOD"),
+        ] {
+            assert!(check(&command).is_some_and(|why| why.contains(key)), "{command}");
+            assert!(read_exception(&command, "plan").is_some(), "{command}");
+        }
+    }
+    for (command, key) in [
+        ("cd ../../main && GOFLAGS=-mod=mod go list", "GOFLAGS"),
+        ("cd ../../main && GOTOOLCHAIN=go1.99 go version", "GOTOOLCHAIN"),
+        ("export GOFLAGS=-mod=mod; cd ../../main && go list", "GOFLAGS"),
+    ] {
+        assert!(check(command).is_some_and(|why| why.contains(key)), "{command}");
+    }
+}
+
+#[test]
 fn a_setting_that_loads_code_or_a_sed_that_runs_one_is_no_read() {
     for c in [
         "PATH=tools cat x",

@@ -486,7 +486,8 @@ fn writes(
         // a check of a script's syntax runs none of it
         let parses = matches!((first, rest), ("sh" | "bash", ["-n", file]) | ("node", ["--check", file]) if !file.starts_with('-'))
             && !set(|key| loads_code(key) || key.starts_with("NODE_"));
-        let read_only = parses || reads(name, rest) && (!patch || patch_here.is_some() || here.is_none());
+        let read_only =
+            parses || reads(name, rest) && (name != "go" || (first == "go" && prefix.is_empty())) && (!patch || patch_here.is_some() || here.is_none());
         let written: Vec<&str> = match name {
             "tee" => rest.iter().copied().filter(|t| !t.starts_with('-')).collect(),
             "cp" => copied_to(rest).into_iter().collect(),
@@ -527,7 +528,13 @@ fn writes(
             return Some((format!("Command {step} ({name}): {}", credentials_refusal(command, t)), None));
         }
         let effect = read_option(name, prefix, rest)
-            .or_else(|| vars.iter().find(|(key, _)| read_override(name, key)).map(|(key, _)| (key.as_str(), "can change how the program runs")));
+            .or_else(|| vars.iter().find(|(key, _)| read_override(name, key)).map(|(key, _)| (key.as_str(), "can change how the program runs")))
+            .or_else(|| {
+                if name != "go" {
+                    return None;
+                }
+                exported.as_ref()?.names.iter().find(|key| read_override(name, key)).map(|key| (key.as_str(), "can change how the program runs"))
+            });
         // a build of collab's main copy (from there, or its manifest): with
         // build-dir set, only in the member's main-target, as cargo can take
         // the newer output of the member's own target for main's

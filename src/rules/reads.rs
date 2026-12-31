@@ -47,7 +47,7 @@ pub(crate) fn read_exception(command: &str, mode: &str) -> Option<String> {
         return Some(not_read());
     }
     let words = shell_words(command);
-    let (mut git_setting, mut cargo_setting) = (None, None);
+    let (mut git_setting, mut cargo_setting, mut go_setting) = (None, None, None);
     let mut lock_setting = false;
     let lock_override = |key| matches!(key, "COLLAB_HOME" | "HOME") || loads_code(key);
     let mut remaining = words.as_slice();
@@ -86,6 +86,7 @@ pub(crate) fn read_exception(command: &str, mode: &str) -> Option<String> {
             let keys = || args.iter().filter_map(|a| a.split_once('=')).map(|(key, _)| key);
             git_setting = git_setting.or_else(|| keys().find(|key| read_override("git", key)));
             cargo_setting = cargo_setting.or_else(|| keys().find(|key| read_override("cargo", key)));
+            go_setting = go_setting.or_else(|| keys().find(|key| read_override("go", key)));
             lock_setting |= keys().any(lock_override);
             ifs_setting |= keys().any(|key| key == "IFS");
             continue;
@@ -104,6 +105,7 @@ pub(crate) fn read_exception(command: &str, mode: &str) -> Option<String> {
         let setting = match name {
             "git" => git_setting,
             "cargo" => cargo_setting,
+            "go" => go_setting,
             _ => None,
         };
         if let Some((option, reason)) = read_option(name, &args[..at], rest).or_else(|| setting.map(|key| (key, "can change how the program runs"))) {
@@ -112,7 +114,11 @@ pub(crate) fn read_exception(command: &str, mode: &str) -> Option<String> {
         // The project's test runner needs no prompt after planning. Do not
         // grant it the worktree rule's separate comparison-build exception.
         let nextest = name == "cargo" && matches!(rest, ["nextest", "run" | "list", ..]);
-        if name != "cd" && !(nextest && matches!(mode, "default" | "acceptEdits" | "plan")) && !reads(name, rest) {
+        let read = reads(name, rest) && (name != "go" || (at == 0 && args[at] == "go"));
+        if read && name == "go" && mode == "plan" && matches!(rest, ["list" | "doc", ..]) {
+            return Some("Go can write go.sum or go.work.sum. Run it after the plan is approved".into());
+        }
+        if name != "cd" && !(nextest && matches!(mode, "default" | "acceptEdits" | "plan")) && !read {
             return Some(if mode == "plan" { format!("this `{name}` command is not a read") } else { not_read() });
         }
         // A build or run may write target/. Keep comparison builds in the
@@ -209,7 +215,7 @@ pub(super) fn compound_read(args: &[&str], var: Option<(&str, &[Word])>, mut saf
 /// The checked `git -C` directory is the only glob this accepts.
 fn written_read(args: &[&str], glob_dir: bool, safe_path: &mut dyn FnMut(&str) -> bool) -> bool {
     let Some((&name, rest)) = args.split_first() else { return false };
-    if name != program(name) || matches!(name, "cargo" | "python" | "python3") || !reads(name, rest) || read_option(name, &[], rest).is_some() {
+    if name != program(name) || matches!(name, "cargo" | "go" | "python" | "python3") || !reads(name, rest) || read_option(name, &[], rest).is_some() {
         return false;
     }
     rest.iter()
@@ -388,10 +394,31 @@ pub(super) fn reads(name: &str, rest: &[&str]) -> bool {
             _ => false,
         },
         "git" => git_reads(rest),
+        "go" => go_reads(rest),
         // PowerShell's own readers, in any letter case
         _ => ["get-content", "get-childitem", "get-item", "select-string", "test-path", "resolve-path", "select-object", "measure-object"]
             .iter()
             .any(|r| name.eq_ignore_ascii_case(r)),
+    }
+}
+
+fn go_reads(rest: &[&str]) -> bool {
+    let package = |word: &&str| !word.is_empty() && !word.starts_with('-') && word.bytes().all(|b| b.is_ascii_alphanumeric() || b"./_-".contains(&b));
+    let variable = |word: &&str| {
+        word.as_bytes().first().is_some_and(|b| b.is_ascii_uppercase()) && word.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+    };
+    match rest {
+        ["version"] => true,
+        ["env", "-json", names @ ..] => names.iter().all(variable),
+        ["env", names @ ..] => !names.is_empty() && names.iter().all(variable),
+        ["doc", words @ ..] => (1..=2).contains(&words.len()) && words.iter().all(package),
+        // Like cargo metadata, this can fill caches. In a Go workspace it
+        // can also update go.work.sum. Plan mode uses the stricter rule.
+        ["list", words @ ..] => {
+            let first_package = words.iter().take_while(|&&word| matches!(word, "-m" | "-json")).count();
+            words[first_package..].iter().all(package)
+        }
+        _ => false,
     }
 }
 
@@ -416,6 +443,7 @@ pub(super) fn read_override(name: &str, key: &str) -> bool {
                 )
         }
         "cargo" => key == "CARGO_TARGET_DIR",
+        "go" => key.starts_with("GO"),
         _ => false,
     }
 }
