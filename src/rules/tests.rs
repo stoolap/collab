@@ -1230,6 +1230,70 @@ fn a_rules_file_collab_cannot_read_refuses_the_call() {
 }
 
 #[test]
+fn only_an_unchanged_older_default_rules_file_is_renewed() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    let file = data.join(FILE);
+    let kept = || std::fs::read_to_string(&file).unwrap();
+    // no file: a new group's
+    assert!(!write_default(data).unwrap());
+    assert_eq!(kept(), DEFAULT);
+    for old in OLD_DEFAULTS {
+        std::fs::write(&file, old).unwrap();
+        assert!(write_default(data).unwrap());
+        assert_eq!(kept(), DEFAULT);
+        // said once, and no temporary file left
+        assert!(!write_default(data).unwrap());
+        assert_eq!(std::fs::read_dir(data).unwrap().count(), 1);
+
+        // the person's: a line added, a byte less, the rules in another order
+        let (first, last) = old.trim_end().rsplit_once('\n').unwrap();
+        let (comments, rules) = first.split_once("\nBash").unwrap();
+        for own in [format!("{old}Bash | npm publish | Ask first.\n"), old.trim_end().into(), format!("{comments}\n{last}\nBash{rules}\n")] {
+            std::fs::write(&file, &own).unwrap();
+            assert!(!write_default(data).unwrap());
+            assert_eq!(kept(), own);
+        }
+    }
+    // one that cannot be read stays, and `read` says why
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    assert!(!write_default(data).unwrap());
+    assert!(file.is_dir() && read(data).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_renewed_rules_file_leaves_sed_in_place_to_the_built_in_rule() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let data = dir.path().join("data");
+    let tree = data.join("worktrees/alice");
+    std::fs::create_dir_all(&tree).unwrap();
+    let scratch = dir.path().join("input");
+    for path in [&scratch, &tree.join("input")] {
+        std::fs::write(path, "a").unwrap();
+    }
+    let check = |path: &Path| {
+        let input = json!({ "command": format!("sed -i 's/a/b/' '{}'", path.display()) });
+        denied(&data, Some("alice"), "Bash", &input, &tree, true, false).map(|d| d.rule)
+    };
+    // the file itself lies elsewhere: the link and the file's mode stay
+    let real = dir.path().join("my-rules");
+    std::fs::write(&real, OLD_DEFAULTS[0]).unwrap();
+    std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o640)).unwrap();
+    std::os::unix::fs::symlink(&real, data.join(FILE)).unwrap();
+    assert_eq!(check(&scratch), Some(GROUP_RULE));
+    assert!(write_default(&data).unwrap());
+    assert_eq!(check(&scratch), None);
+    assert_eq!(check(&tree.join("input")), Some("in-place"));
+    assert!(data.join(FILE).is_symlink());
+    assert_eq!(std::fs::read_to_string(&real).unwrap(), DEFAULT);
+    assert_eq!(real.metadata().unwrap().permissions().mode() & 0o777, 0o640);
+}
+
+#[test]
 fn the_lines_a_rule_needs_two_bars_for_are_named() {
     assert_eq!(ignored("# a comment\n\nBash | sed -i | Use Edit.\nBash | sed -i Use Edit.\n  \nEdit\n"), vec![4, 6]);
     // collab's own first rules are all read

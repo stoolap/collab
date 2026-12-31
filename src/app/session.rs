@@ -439,12 +439,9 @@ fn begin(
         project_control,
         status_feed: Default::default(),
     };
-    // a new group's rules, the corrections said most often; the person's
-    // own edits stay
-    let rules = app.paths.data.join(crate::rules::FILE);
-    if !rules.exists() {
-        let _ = std::fs::write(&rules, crate::rules::DEFAULT);
-    }
+    // a new group's rules, or an older default renewed; the person's own
+    // edits stay
+    let renewed = crate::rules::write_default(&app.paths.data);
     // what was being written when collab restarted
     let draft = app.paths.data.join(DRAFT_FILE);
     if let Ok(text) = std::fs::read_to_string(&draft) {
@@ -462,6 +459,15 @@ fn begin(
     }
     for note in moved {
         app.info(note);
+    }
+    let rules = app.paths.data.join(crate::rules::FILE);
+    match renewed {
+        Ok(true) => app.info(format!(
+            "collab replaced its old default rules file {} with today's: collab now refuses sed -i, sed --in-place, perl -pi and git stash pop itself.",
+            rules.display()
+        )),
+        Ok(false) => {}
+        Err(e) => app.error(format!("could not write the default rules file {}: {e}", rules.display())),
     }
     // the first start on a newer release: its notes, once
     let version = app.paths.data.join(VERSION_FILE);

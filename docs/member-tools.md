@@ -103,6 +103,7 @@ remove `collab:antigravity:run_command` from the group's `allowed` file.
 In `auto` or `acceptEdits`, an Antigravity member edits files in its own
 worktree without a card, as a Claude Code member does. In `default` it
 asks on a card. The group's rules still apply.
+At start, Collab renews a `rules` file that is an unchanged older default.
 A pairing code lets a browser act as you, so Collab gives none to a member.
 On the group's local socket, Collab refuses a code to every process that
 it started, and it refuses `collab web remote` in a member's shell. Two

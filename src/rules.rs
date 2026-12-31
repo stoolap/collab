@@ -79,6 +79,45 @@ pub const DEFAULT: &str = "\
 # their next call on. sed -i, perl -i and git stash pop collab refuses itself.
 ";
 
+/// The defaults of older releases, byte for byte. When `DEFAULT` changes,
+/// its old text goes here.
+const OLD_DEFAULTS: [&str; 1] = [
+    // 338ad1c2c (0.1.0), until 730ed382c
+    "\
+# A rule a line: TOOL | TEXT | MESSAGE. A member's call of TOOL whose input
+# holds TEXT is refused with MESSAGE before it runs; an empty TEXT refuses
+# every call of TOOL. For Bash the input is its command, for another tool its
+# arguments as JSON. Members see a change from their next call on.
+Bash | sed -i | Change files with your Edit or Write tool, not sed: each change then stays one exact, reviewable edit.
+Bash | sed --in-place | Change files with your Edit or Write tool, not sed: each change then stays one exact, reviewable edit.
+Bash | perl -pi | Change files with your Edit or Write tool, not perl: each change then stays one exact, reviewable edit.
+Bash | git stash pop | Never pop the shared stash: another session's entry may be on top. Set work aside with a WIP commit.
+",
+];
+
+/// Writes a new group's rules file, and renews one that is still an older
+/// release's default: true then. Any other file is the person's own and
+/// stays; one that cannot be read `read` reports.
+pub(crate) fn write_default(data: &Path) -> std::io::Result<bool> {
+    let path = data.join(FILE);
+    let now = match std::fs::read(&path) {
+        Ok(now) => now,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return std::fs::write(&path, DEFAULT).map(|()| false),
+        Err(_) => return Ok(false),
+    };
+    if !OLD_DEFAULTS.iter().any(|old| old.as_bytes() == now) {
+        return Ok(false);
+    }
+    // a link stays one: the file it names is replaced
+    let path = path.canonicalize()?;
+    let mut new = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(data))?;
+    std::io::Write::write_all(&mut new, DEFAULT.as_bytes())?;
+    new.as_file().set_permissions(path.metadata()?.permissions())?;
+    new.as_file().sync_all()?;
+    new.persist(&path)?;
+    Ok(true)
+}
+
 /// Why a member gets no pairing code, from the hook, the shell or the socket.
 pub(crate) const PAIRING: &str = "Only the person can get a pairing code: it lets a browser act as them. Ask them to open the page.";
 
