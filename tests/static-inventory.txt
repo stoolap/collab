@@ -74,6 +74,7 @@ test src/agents/launch.rs:FAKE_OPENAI
 test src/agents/launch.rs:STARTS
 test src/platform/run.rs:IN_CONTAINER
 test src/runtime/server/checks/rebase.rs:MOVING
+test src/runtime/server/pr_flow.rs:DELIVERY_PR
 test src/runtime/server/project_check.rs:BEFORE_ANSWER_WRITE
 test src/runtime/server/review.rs:AFTER_WRITE
 test src/runtime/server/task_waits.rs:BEFORE_WAIT_SAVE
