@@ -2345,13 +2345,51 @@ impl Trees {
 
     /// What a claim of `name`'s says of the others; @bob holds task 7.
     fn overlap(&self, name: &str) -> String {
+        self.overlap_until(name, &|| false)
+    }
+
+    fn overlap_until(&self, name: &str, stop: &dyn Fn() -> bool) -> String {
         let held = [store::Held { id: 7, review: false, owner: "bob".into(), reviewer: None, title: "x".into(), no_commit: false }];
         let mut out = String::new();
         // not in the order of their names
         let members = ["claude".into(), "bob".into(), "alice".into()];
-        overlap(self.0.path(), &self.0.path().join("data"), name, &members, &held, &mut out);
+        overlap(self.0.path(), &self.0.path().join("data"), name, &members, &held, stop, &mut out);
         out
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_stop_ends_the_overlap_before_it_starts_and_in_each_git_it_waits_for() {
+    use std::os::unix::fs::OpenOptionsExt;
+    let t = Trees::new(&["alice", "bob"]);
+    t.commit("bob", "tui.rs");
+    assert!(t.overlap("alice").contains("tui.rs"));
+    assert_eq!(t.overlap_until("alice", &|| true), "");
+    // a HEAD that is a pipe holds the git that reads it: rev-parse reads the
+    // worktree's, diff the main checkout's
+    for head in [".git/worktrees/alice/HEAD", ".git/HEAD"] {
+        let head = t.0.path().join(head);
+        let text = std::fs::read(&head).unwrap();
+        std::fs::remove_file(&head).unwrap();
+        assert!(std::process::Command::new("mkfifo").arg(&head).status().unwrap().success());
+        // it opens to write only while a git reads it: the stop comes then
+        let held = std::cell::RefCell::new(None);
+        let stop = || {
+            let mut held = held.borrow_mut();
+            if held.is_none() {
+                *held = std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(&head).ok();
+            }
+            held.is_some()
+        };
+        let start = Instant::now();
+        assert_eq!(t.overlap_until("alice", &stop), "");
+        assert!(held.borrow().is_some(), "no git read {}", head.display());
+        assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
+        std::fs::remove_file(&head).unwrap();
+        std::fs::write(&head, text).unwrap();
+    }
+    assert!(t.overlap("alice").contains("tui.rs"));
 }
 
 #[test]

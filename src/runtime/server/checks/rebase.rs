@@ -16,11 +16,16 @@
 //! which members' unmerged work may conflict.
 
 use super::*;
-use crate::runtime::hub::git_out_within;
+use crate::runtime::hub::{git_out_within, git_text_within};
 use std::io::Write;
 
 /// The most each git of collab's rebase of an approved branch may take.
 const REBASE_TIME: Duration = Duration::from_secs(60);
+
+/// The most a claim or a done waits for what the others' work changes, and
+/// the most file names it reads of one member.
+const OVERLAP_TIME: Duration = Duration::from_secs(10);
+const OVERLAP_BYTES: u64 = 16 << 20;
 
 #[cfg(test)]
 thread_local! {
@@ -273,28 +278,41 @@ pub(in crate::runtime::server) fn own_lines(root: &Path, commit: &str) -> Option
 
 /// The files that the HEAD of member `name`'s worktree changes since it left
 /// the main branch, whatever branch it is on; None with no worktree, or one
-/// git cannot read.
-fn worktree_files(root: &Path, data: &Path, name: &str) -> Option<String> {
+/// git cannot read before `end` or a stop.
+fn worktree_files(root: &Path, data: &Path, name: &str, end: Instant, stop: &dyn Fn() -> bool) -> Option<String> {
+    let git = |args: &[&str]| git_text_within(root, args, OVERLAP_BYTES, end.saturating_duration_since(Instant::now()), stop);
     // by its own .git: git would take a folder without one for a part of the
     // repository around it
     let dir = data.join("worktrees").join(name).join(".git");
-    let head = git(root, &["--git-dir", &dir.to_string_lossy(), "rev-parse", "--verify", "--quiet", "HEAD"])?;
-    git(root, &["diff", "--name-only", &format!("HEAD...{head}")])
+    let head = git(&["--git-dir", &dir.to_string_lossy(), "rev-parse", "--verify", "--quiet", "HEAD"])?;
+    git(&["diff", "--name-only", &format!("HEAD...{}", head.trim_end())])
 }
 
 /// The files another member's unmerged work changes that `name`'s work
 /// changes too, or all of them while `name`'s changes none (just claimed):
 /// a rebase there may conflict. Each such member is a line in `out`, with
 /// the tasks it holds (`held`). A member's work is its worktree's HEAD: its
-/// `collab/` branch can be an old one that it does not work on.
-pub(in crate::runtime::server) fn overlap(root: &Path, data: &Path, name: &str, members: &[String], held: &[store::Held], out: &mut String) {
-    let Some(mine) = worktree_files(root, data, name) else { return };
+/// `collab/` branch can be an old one that it does not work on. `stop`, the
+/// caller's /stop or collab's, or OVERLAP_TIME for all of them ends the
+/// reading; `out` then has the members read until then.
+pub(in crate::runtime::server) fn overlap(
+    root: &Path,
+    data: &Path,
+    name: &str,
+    members: &[String],
+    held: &[store::Held],
+    stop: &dyn Fn() -> bool,
+    out: &mut String,
+) {
+    let end = Instant::now() + OVERLAP_TIME;
+    let files = |member: &str| worktree_files(root, data, member, end, stop);
+    let Some(mine) = files(name) else { return };
     let mine: Vec<&str> = mine.lines().collect();
     let mut others: Vec<&str> = members.iter().map(String::as_str).filter(|m| *m != name).collect();
     others.sort_unstable();
     let mut head = false;
     for other in others {
-        let Some(theirs) = worktree_files(root, data, other) else { continue };
+        let Some(theirs) = files(other) else { continue };
         let shared: Vec<&str> = theirs.lines().filter(|f| mine.is_empty() || mine.contains(f)).collect();
         if shared.is_empty() {
             continue;
