@@ -110,8 +110,11 @@ pub(super) fn start_wait() -> Wait<'static> {
     Wait { until: Instant::now() + START_LIMIT, ..wait() }
 }
 
-fn eventually(mut got: impl FnMut() -> bool) -> bool {
-    let until = Instant::now() + Duration::from_secs(2);
+fn eventually(got: impl FnMut() -> bool) -> bool {
+    eventually_by(Instant::now() + Duration::from_secs(2), got)
+}
+
+fn eventually_by(until: Instant, mut got: impl FnMut() -> bool) -> bool {
     while !got() {
         if Instant::now() >= until {
             return false;
@@ -739,8 +742,8 @@ fn browser_proxy_is_the_network_door_for_page_requests() {
     // control request cannot count as a connection to the blocked target.
     let paths = [
         ("sub-resource", "new Image().src = '$U/image'"),
-        ("redirect", "fetch('/redirect?to=$U/after-redirect', {mode:'no-cors'}).catch(()=>null)"),
-        ("fetch", "fetch('$U/fetch', {mode:'no-cors'}).catch(()=>null)"),
+        ("redirect", "fetch('/redirect?to=$U/after-redirect', {mode:'no-cors'}).then(r=>r.type, e=>String(e))"),
+        ("fetch", "fetch('$U/fetch', {mode:'no-cors'}).then(r=>r.type, e=>String(e))"),
         (
             "form",
             "{ const i=document.createElement('iframe'); i.name='target'; document.body.append(i); const f=document.createElement('form'); f.method='POST'; f.action='$U/form'; f.target='target'; document.body.append(f); f.submit(); }",
@@ -760,8 +763,11 @@ fn browser_proxy_is_the_network_door_for_page_requests() {
         let allowed = format!("{protocol}://{}", control.at);
         let target = format!("[::ffff:7f00:1]:{}", observer.at.port());
         let blocked = format!("{protocol}://{target}");
-        eval(&mut page, &script.replace("$U", &allowed));
-        let connected = eventually(|| control.connections() > 0);
+        // Returning from evaluation need not mean that Chromium has made a connection.
+        // Give the evaluation and the listener one shared browser step deadline.
+        let step = wait();
+        let (answer, _) = page.step(Step::Eval { js: script.replace("$U", &allowed) }, step).unwrap_or_else(|err| panic!("{name}: the control: {err}"));
+        let connected = eventually_by(step.until, || control.connections() > 0);
         if !connected && name == "preconnect" && command_line(&page).contains("chrome-headless-shell") {
             // Unlike full Chromium, this embedder did not act on the hint.
             // Report the missing positive control, not a proxy denial.
@@ -771,7 +777,7 @@ fn browser_proxy_is_the_network_door_for_page_requests() {
             assert!(!eventually(|| observer.connections() > 0 || !page.proxy.take_blocked().is_empty()));
             continue;
         }
-        assert!(connected, "{name}: the control made no connection");
+        assert!(connected, "{name}: the control made no connection; evaluation returned {answer:?}");
         page.proxy.take_blocked();
         eval(&mut page, &script.replace("$U", &blocked));
         assert!(eventually(|| page.proxy.take_blocked().iter().any(|(to, _)| *to == target)), "{name}: the proxy did not see {target}");
