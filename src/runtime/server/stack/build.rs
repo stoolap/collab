@@ -267,16 +267,55 @@ impl Caller<'_> {
         Ok(shas.into_iter().filter(|sha| wanted.contains(*sha)).map(str::to_owned).collect())
     }
 
-    /// Where the build of `branch` works: in the scratch of the caller's
-    /// task, or in the caller's own.
-    fn place(&self, branch: &str) -> Result<PathBuf, String> {
+    /// A new, empty folder for a build to work in: in the scratch of the
+    /// caller's task, or in the caller's own. It is no folder that was there,
+    /// nor one of `builds`, whose folder can be gone for a while.
+    fn place(&self, builds: &[StackBuild]) -> Result<String, String> {
         let root = scratch::root(self.data)?;
         let task = if self.member { self.hub.read(|s| verify::task_of(s, self.name, None)).ok() } else { None };
         let dir = match task {
             Some(id) => scratch::task_dir(&root, self.name, id),
             None => scratch::member_dir(&root, self.name),
         };
-        Ok(dir.map_err(|e| e.to_string())?.join("stack").join(branch))
+        let all = dir.map_err(|e| e.to_string())?.join("stack");
+        let failed = |e: io::Error| format!("Collab could not make a folder in {}: {e}", all.display());
+        std::fs::create_dir_all(&all).map_err(failed)?;
+        let mut n = 1;
+        loop {
+            let dir = all.join(n.to_string());
+            let text = dir.to_string_lossy().into_owned();
+            if !builds.iter().any(|build| build.dir == text) {
+                match std::fs::create_dir(&dir) {
+                    Ok(()) => return Ok(text),
+                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                    Err(e) => return Err(failed(e)),
+                }
+            }
+            n += 1;
+        }
+    }
+
+    /// Removes a build's worktree at `dir`. Files there that are of no
+    /// worktree are someone's own, and stay.
+    fn clear(&self, dir: &Path) {
+        if dir.join(".git").is_file() {
+            worktree::discard(self.root, dir);
+        } else {
+            let _ = std::fs::remove_dir(dir);
+            // the record of a folder that is gone
+            let _ = git(self.root, &[worktree::remove(), &[&dir.to_string_lossy()]].concat());
+        }
+    }
+
+    /// Refuses a new branch that git cannot have beside another: `fix` and
+    /// `fix/a`. It would refuse only the last step of the build.
+    fn no_clash(&self, branch: &str, builds: &[StackBuild]) -> Result<(), String> {
+        let there = self.read(&["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads/"]).ok_or("Git could not list the branches.")?;
+        let under = |a: &str, b: &str| a.strip_prefix(b).is_some_and(|rest| rest.starts_with('/'));
+        match there.lines().chain(builds.iter().map(|build| build.branch.as_str())).find(|other| under(branch, other) || under(other, branch)) {
+            Some(other) => Err(format!("Git cannot have {branch} beside the branch {other}. Use another name.")),
+            None => Ok(()),
+        }
     }
 
     fn pr(&self, branch: &str, names: &[String]) -> Result<String, String> {
@@ -287,7 +326,7 @@ impl Caller<'_> {
         self.no_build(branch)?;
         let named = self.named(names)?;
         let old = self.head(branch);
-        let (known, sets) = stored(self.hub.read(|s| Ok((s.stack_head(branch)?, s.stack_sets()?))))?;
+        let (known, sets, builds) = stored(self.hub.read(|s| Ok((s.stack_head(branch)?, s.stack_sets()?, s.stack_builds()?))))?;
         match (&old, &known) {
             (Some(head), Some(known)) if head != known => {
                 return Err(format!(
@@ -304,10 +343,18 @@ impl Caller<'_> {
                 ));
             }
             (Some(_), Some(_)) => self.not_checked_out(branch)?,
-            (None, _) => {}
+            // its pull request can still be open
+            (None, Some(known)) => {
+                return Err(format!(
+                    "There is no local branch {branch}, and collab knows what it carries at {}. Its pull request can still be open. Restore it: \
+                     `git branch {branch} {known}`. If GitHub has a newer head: `git fetch origin {branch}:{branch}`. Then try again. For a new pull \
+                     request, use another name.",
+                    short(known)
+                ));
+            }
+            (None, None) => self.no_clash(branch, &builds)?,
         }
-        // a branch that is gone carries nothing
-        let carried = |sha: &str| old.is_some() && sets.iter().any(|c| c.branch == branch && c.sha == sha);
+        let carried = |sha: &str| sets.iter().any(|c| c.branch == branch && c.sha == sha);
         let (had, todo): (Vec<&str>, Vec<&str>) = named.iter().map(String::as_str).partition(|sha| carried(sha));
         let had = if had.is_empty() { String::new() } else { format!("It carried these before: {}\n", listed(had.into_iter())) };
         if todo.is_empty() {
@@ -317,9 +364,12 @@ impl Caller<'_> {
             Some(head) => head.clone(),
             None => git(self.root, &["rev-parse", "--verify", "--quiet", ORIGIN]).ok_or("There is no origin/main.")?,
         };
-        let dir = self.place(branch)?.to_string_lossy().into_owned();
+        let dir = self.place(&builds)?;
         let build = StackBuild { branch: branch.to_owned(), member: self.name.to_owned(), dir, old, at: at.clone(), conflict: false };
-        stored(self.hub.write(|s| s.start_stack_build(&build, &todo)))?;
+        if let Err(why) = stored(self.hub.write(|s| s.start_stack_build(&build, &todo))) {
+            self.clear(Path::new(&build.dir));
+            return Err(why);
+        }
         self.pick_all(&build, at, false, true).map(|text| text + &had)
     }
 
@@ -406,7 +456,10 @@ impl Caller<'_> {
         for sha in commits.iter().filter(|c| c.left).map(|c| &c.sha) {
             let mut pick = || {
                 if !made {
-                    worktree::discard(self.root, tree);
+                    // what a cut call left; `add` takes an empty folder
+                    if !first {
+                        self.clear(tree);
+                    }
                     self.run(self.root, &[worktree::add(), &["--quiet", "--detach", "--force", dir, &at]].concat())?;
                     made = true;
                 }
@@ -423,7 +476,7 @@ impl Caller<'_> {
                     return Err(self.conflict(build, sha, &files));
                 }
                 Err(fault) => {
-                    worktree::discard(self.root, tree);
+                    self.clear(tree);
                     let why = self.why(&fault, sha);
                     if first && matches!(fault, Fault::Stopped) {
                         stored(self.hub.write(|s| s.drop_stack_build(branch)))?;
@@ -482,7 +535,7 @@ impl Caller<'_> {
         }
         let commits = stored(self.hub.read(|s| s.stack_build_commits(branch)))?;
         stored(self.hub.write(|s| s.finish_stack_build(branch, at)))?;
-        worktree::discard(self.root, Path::new(dir));
+        self.clear(Path::new(dir));
         let base = match old {
             Some(old) => short(old).to_owned(),
             None => format!("origin/main ({})", git(self.root, &["merge-base", at, ORIGIN]).as_deref().map_or("not known", short)),
@@ -547,7 +600,7 @@ impl Caller<'_> {
         if !left && build.old.as_ref() != Some(&build.at) && self.head(branch).as_ref() == Some(&build.at) {
             return Err(format!("The branch {branch} is complete. Run `collab stack pr --continue {branch}` to store what it carries."));
         }
-        worktree::discard(self.root, Path::new(&build.dir));
+        self.clear(Path::new(&build.dir));
         stored(self.hub.write(|s| s.drop_stack_build(branch)))?;
         let state = if build.old.is_some() { "is not changed" } else { "was not made" };
         Ok(format!("The build is removed. The branch {branch} {state}.\n"))

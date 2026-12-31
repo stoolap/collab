@@ -153,9 +153,14 @@ impl Fixture {
         out
     }
 
-    /// Where ann's build of `branch` works.
+    /// Where the build of `branch` that did not end works.
     fn tree(&self, branch: &str) -> PathBuf {
-        self.scratch().join("stack").join(branch)
+        self.hub().read(|s| s.stack_builds()).unwrap().into_iter().find(|build| build.branch == branch).unwrap().dir.into()
+    }
+
+    /// The folders of builds in ann's scratch.
+    fn folders(&self) -> usize {
+        std::fs::read_dir(self.scratch().join("stack")).map_or(0, Iterator::count)
     }
 
     fn scratch(&self) -> PathBuf {
@@ -248,10 +253,70 @@ fn a_branch_is_made_from_origin_main_and_extended_at_its_head() {
     assert_eq!(f.git(&["status", "--porcelain", "--untracked-files=no"]), "");
     assert_eq!(f.git(&["worktree", "list"]).lines().count(), 1);
     assert_eq!((f.git(&["remote"]), f.git(&["rev-parse", ORIGIN])), (String::new(), base));
-    // a branch that is gone from git carries nothing
-    f.git(&["branch", "-qD", "fix/a"]);
-    f.pr("fix/a", &["2"]).unwrap();
-    assert_eq!(f.set("fix/a"), pairs(&["two"]));
+}
+
+#[test]
+fn a_known_branch_that_is_gone_from_git_keeps_its_record() {
+    let f = Fixture::new();
+    f.pr("b", &["1", "2"]).unwrap();
+    let (before, head) = (f.state(), f.git(&["rev-parse", "b"]));
+    f.git(&["branch", "-qD", "b"]);
+    let gone = f.state();
+    assert_eq!(gone.2, before.2);
+    // 3 would conflict on a new branch, 4 would not
+    for name in ["3", &f.made[3]] {
+        let why = f.pr("b", &[name]).unwrap_err();
+        assert!(why.starts_with("There is no local branch b,") && why.contains(&format!("`git branch b {head}`")), "{why}");
+        assert_eq!(f.state(), gone);
+    }
+    assert_eq!((f.known("b"), f.set("b")), (Some(head.clone()), pairs(&["one", "two"])));
+    // restored as the refusal says, it goes on
+    f.git(&["branch", "b", &head]);
+    assert_eq!(f.state(), before);
+    f.pr("b", &["3"]).unwrap();
+    assert_eq!(f.set("b"), pairs(&["one", "two", "three"]));
+}
+
+#[test]
+fn a_build_takes_no_folder_that_was_there() {
+    let f = Fixture::new();
+    let own = f.scratch().join("stack").join("1");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::write(own.join("notes"), "mine").unwrap();
+    f.pr("fix/a", &["3"]).unwrap_err();
+    std::fs::write(f.tree("fix/a").join("a"), "resolved\n").unwrap();
+    git(&f.tree("fix/a"), &["add", "a"]).unwrap();
+    // git cannot have both, so the second is refused before it picks
+    let waits = f.state();
+    for (branch, why) in [("fix", "Git cannot have fix beside the branch fix/a."), ("fix/a/b", "Git cannot have fix/a/b beside the branch fix/a.")] {
+        let said = f.pr(branch, &["1"]).unwrap_err();
+        assert!(said.starts_with(why), "{said}");
+    }
+    assert_eq!(f.state(), waits);
+    // other builds, one that ends and one that waits too
+    f.pr("fix-a", &["1"]).unwrap();
+    f.pr("fix-b", &["3"]).unwrap_err();
+    assert_ne!(f.tree("fix-b"), f.tree("fix/a"));
+    f.ask(&abort("fix-b")).unwrap();
+    f.ask(&go_on("fix/a")).unwrap();
+    assert_eq!(f.git(&["show", "fix/a:a"]), "resolved");
+    assert!(f.pr("fix", &["1"]).unwrap_err().starts_with("Git cannot have fix beside the branch fix/a."));
+
+    // the folder of a build stays its own while it is gone, and files that
+    // someone put there stay
+    f.pr("c", &["3"]).unwrap_err();
+    let tree = f.tree("c");
+    std::fs::remove_dir_all(&tree).unwrap();
+    f.pr("d", &["3"]).unwrap_err();
+    assert_ne!(f.tree("d"), tree);
+    std::fs::create_dir(&tree).unwrap();
+    std::fs::write(tree.join("notes"), "mine too").unwrap();
+    f.ask(&abort("c")).unwrap();
+    f.ask(&abort("d")).unwrap();
+    for (dir, text) in [(own, "mine"), (tree, "mine too")] {
+        assert_eq!(std::fs::read_to_string(dir.join("notes")).unwrap(), text);
+    }
+    assert_eq!(f.folders(), 2);
 }
 
 #[test]
@@ -296,8 +361,8 @@ fn a_conflict_names_what_it_can_depend_on_and_goes_on_after_a_restart() {
 #[test]
 fn a_member_can_end_the_pick_with_git_or_resolve_it_to_nothing() {
     let f = Fixture::new();
-    let tree = f.tree("b");
     f.pr("b", &["3"]).unwrap_err();
+    let tree = f.tree("b");
     std::fs::write(tree.join("a"), "by hand\n").unwrap();
     git(&tree, &["add", "a"]).unwrap();
     git(&tree, &["-c", "core.editor=true", "cherry-pick", "--continue"]).unwrap();
@@ -326,8 +391,7 @@ fn an_abort_leaves_nothing() {
     f.pr("b", &["3"]).unwrap_err();
     assert_ne!(f.state(), clean);
     assert_eq!(f.ask(&abort("b")).unwrap(), "The build is removed. The branch b was not made.\n");
-    assert_eq!(f.state(), clean);
-    assert!(!f.tree("b").exists());
+    assert_eq!((f.state(), f.folders()), (clean, 0));
     assert_eq!(f.ask(&abort("b")).unwrap_err(), "b has no build that did not end.");
     // of a branch that was there: its commits and its set stay
     f.pr("b", &["2"]).unwrap();
@@ -427,8 +491,7 @@ fn a_stop_before_the_work_or_while_it_runs_leaves_nothing() {
     f.hub().stop_checks(&["ann".into()]);
     let said = asked.join().unwrap();
     assert!(said.contains(" one. Nothing is left of the build, and b is not changed."), "{said}");
-    assert_eq!(f.state(), clean);
-    assert!(!f.tree("b").exists());
+    assert_eq!((f.state(), f.folders()), (clean, 0));
 
     // a stop of --continue keeps the resolution, then the picks that ended
     f.pr("b", &["3", &f.made[3]]).unwrap_err();
@@ -483,7 +546,7 @@ fn a_build_cut_after_the_branch_moved_is_stored_by_continue() {
     let f = Fixture::new();
     f.pr("model", &["1"]).unwrap();
     let head = f.git(&["rev-parse", "model"]);
-    let dir = f.tree("b").to_string_lossy().into_owned();
+    let dir = f.scratch().join("stack").join("1").to_string_lossy().into_owned();
     let build = StackBuild { branch: "b".into(), member: "ann".into(), dir, old: None, at: f.git(&["rev-parse", ORIGIN]), conflict: false };
     f.hub().write(|s| s.start_stack_build(&build, &[&f.made[0]]).and_then(|()| s.stack_picked("b", &f.made[0], Some(&head), &head))).unwrap();
     f.git(&["branch", "b", &head]);

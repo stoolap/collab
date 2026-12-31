@@ -168,16 +168,12 @@ impl Session {
         rows.error().map_or(Ok(found), Err)
     }
 
-    /// Begins `build`, which is to pick `todo` in that order. What a branch
-    /// that is gone from git carried is forgotten.
+    /// Begins `build`, which is to pick `todo` in that order. The set and the
+    /// head that collab knows stay as they are until it ends.
     pub(crate) fn start_stack_build(&self, build: &StackBuild, todo: &[&str]) -> Result<()> {
         let StackBuild { branch, member, dir, old, at, conflict } = build;
         let branch = branch.as_str();
         let mut tx = self.db.begin()?;
-        if old.is_none() {
-            tx.execute("DELETE FROM stack_carried WHERE branch = $1", (branch,))?;
-            tx.execute("DELETE FROM stack_branches WHERE branch = $1", (branch,))?;
-        }
         tx.execute(
             "INSERT INTO stack_builds (branch, member, dir, old, at, conflict) VALUES ($1, $2, $3, $4, $5, $6)",
             (branch, member.as_str(), dir.as_str(), old.as_deref(), at.as_str(), *conflict),
