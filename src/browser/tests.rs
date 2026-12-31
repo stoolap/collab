@@ -133,25 +133,38 @@ fn eval(page: &mut Page, js: &str) -> String {
 fn browser_shot_keeps_scroll_and_reports_possible_resize() {
     let Some(exe) = Executable::installed() else { return };
     let root = tempfile::tempdir().unwrap();
-    let http = Http::new();
+    let http = Http::with_reply(|socket| {
+        request_target(socket);
+        html(
+            socket,
+            "<!doctype html><title>Screenshot targets</title>
+            <style>
+                body { margin: 0; height: 2400px; }
+                [role=button] { position: absolute; left: 21px; width: 120px; height: 59px; background: red; }
+                #near { top: 200px; }
+                #far { top: 1800px; }
+            </style>
+            <div id=near role=button aria-label=Visible></div>
+            <div id=far role=button aria-label=Offscreen></div>",
+        );
+    });
     let mut page = page(exe, root.path());
     page.step(Step::Open { url: Some(format!("http://{}/", http.at)), file: None }, wait()).unwrap();
     eval(
         &mut page,
-        "(async () => { document.body.style='margin:0;height:2400px'; document.body.innerHTML = '<button id=near style=\"position:absolute;top:200px;left:21px;width:120px;height:59px;background:red;border:0\">Visible</button><button id=far style=\"position:absolute;top:1800px;left:21px;width:120px;height:59px;background:red;border:0\">Offscreen</button>'; scrollTo(0,123); await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))); globalThis.notices=[0,0]; addEventListener('scroll',()=>notices[0]++); addEventListener('resize',()=>notices[1]++); })()",
+        "(async () => { scrollTo(0,123); await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))); globalThis.notices=[0,0]; addEventListener('scroll',()=>notices[0]++); addEventListener('resize',()=>notices[1]++); })()",
     );
-    let near = super::page::Target::Selector("#near".into());
-    let far = super::page::Target::Selector("#far".into());
     let cases = [
         (None, false, "Viewport 1280 × 800 px.", false),
-        (Some(&near), false, "Target 120 × 59 px.", false),
-        (Some(&far), false, "Target 120 × 59 px.", true),
+        (Some("#near"), false, "Target 120 × 59 px.", false),
+        (Some("#far"), false, "Target 120 × 59 px.", true),
         (None, true, "Full ", true),
     ];
-    for (target, full, text, beyond) in cases {
+    for (selector, full, text, beyond) in cases {
+        let target = selector.map(|selector| super::page::Target::Selector(selector.into()));
         eval(&mut page, "notices=[0,0]");
         page.interact("before", None, None, wait()).unwrap();
-        let shot = page.capture(target, full, wait()).unwrap();
+        let shot = page.capture(target.as_ref(), full, wait()).unwrap();
         let (mime, data) = shot.image.mime_and_data();
         assert_eq!(mime, "image/jpeg", "A compatible Chromium should not need a second capture");
         assert!(shot.text.starts_with(text), "{}", shot.text);
@@ -169,12 +182,15 @@ fn browser_shot_keeps_scroll_and_reports_possible_resize() {
             shot.text
         );
         assert_eq!(page.interact("after", None, None, wait()).unwrap(), "", "{text}");
-        if target.is_some() || full {
-            let (x, y) = if full { ("Math.floor(35*image.height/2400)", "Math.floor(1810*image.height/2400)") } else { ("10", "10") };
+        if selector.is_some() || full {
+            // Sample the center to avoid JPEG artifacts near the edges.
+            let (x, y) = if full { ("Math.floor(81*image.width/1280)", "Math.floor(1829*image.height/2400)") } else { ("60", "29") };
             let sample = format!(
-                "(async () => {{ const image = await createImageBitmap(await (await fetch('data:{mime};base64,{data}')).blob()); const ctx = new OffscreenCanvas(image.width,image.height).getContext('2d'); ctx.drawImage(image,0,0); const [r,g,b] = ctx.getImageData({x},{y},1,1).data; return r > 240 && g < 15 && b < 15; }})()"
+                "(async () => {{ const image = await createImageBitmap(await (await fetch('data:{mime};base64,{data}')).blob()); const ctx = new OffscreenCanvas(image.width,image.height).getContext('2d'); ctx.drawImage(image,0,0); const [r,g,b] = ctx.getImageData({x},{y},1,1).data; return [r,g,b]; }})()"
             );
-            assert_eq!(eval(&mut page, &sample), "true", "The clip did not contain the red target: {}", shot.text);
+            let [r, g, b]: [u8; 3] = serde_json::from_str(&eval(&mut page, &sample)).unwrap();
+            let sampled = selector.unwrap_or("#far (full page)");
+            assert!(r > 240 && g < 15 && b < 15, "Expected red at {sampled}, got RGB({r}, {g}, {b}): {}", shot.text);
         }
     }
 }
