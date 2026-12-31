@@ -728,7 +728,7 @@ impl Conn {
                 }
                 let mut held = Vec::new();
                 self.hub.write(|s| s.held(&mut held)).map_err(db)?;
-                overlap(&self.root, &self.name, &self.hub.members(), &held, &mut b.text);
+                overlap(&self.root, &self.data, &self.name, &self.hub.members(), &held, &mut b.text);
                 if staged {
                     b.text.push_str(task_context::END_TURN);
                 }

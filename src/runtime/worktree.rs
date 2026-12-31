@@ -3,7 +3,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-pub(crate) use crate::platform::git::{branch, branch_member, branches};
+pub(crate) use crate::platform::git::{branch, branch_member};
 use crate::platform::{paths::Paths, run::container};
 use crate::runtime::{hub::Hub, move_lines, server};
 

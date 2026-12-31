@@ -2313,43 +2313,103 @@ fn own_lines_do_not_carry_an_executable_bit_or_symlink_mode() {
     assert!(edit != exec && edit != symlink, "edit: {edit:?}, exec: {exec:?}, symlink: {symlink:?}");
 }
 
+/// A repository with a worktree in its `data` for each member of a group, on
+/// the member's `collab/` branch.
+struct Trees(tempfile::TempDir);
+
+impl Trees {
+    fn new(members: &[&str]) -> Trees {
+        let t = Trees(tempfile::tempdir().unwrap());
+        t.git(t.0.path(), &["init", "-q", "-b", "main"]);
+        t.git(t.0.path(), &["commit", "-q", "--allow-empty", "-m", "base"]);
+        for m in members {
+            t.git(t.0.path(), &["worktree", "add", "-q", "-b", &format!("collab/{m}"), &t.tree(m).to_string_lossy()]);
+        }
+        t
+    }
+
+    fn tree(&self, member: &str) -> PathBuf {
+        self.0.path().join("data/worktrees").join(member)
+    }
+
+    fn git(&self, dir: &Path, args: &[&str]) {
+        assert!(git(dir, &[&["-c", "user.name=t", "-c", "user.email=t@t"][..], args].concat()).is_some(), "git {args:?}");
+    }
+
+    fn commit(&self, member: &str, file: &str) {
+        let dir = self.tree(member);
+        std::fs::write(dir.join(file), member).unwrap();
+        self.git(&dir, &["add", file]);
+        self.git(&dir, &["commit", "-q", "-m", file]);
+    }
+
+    /// What a claim of `name`'s says of the others; @bob holds task 7.
+    fn overlap(&self, name: &str) -> String {
+        let held = [store::Held { id: 7, review: false, owner: "bob".into(), reviewer: None, title: "x".into(), no_commit: false }];
+        let mut out = String::new();
+        // not in the order of their names
+        let members = ["claude".into(), "bob".into(), "alice".into()];
+        overlap(self.0.path(), &self.0.path().join("data"), name, &members, &held, &mut out);
+        out
+    }
+}
+
 #[test]
 fn a_claim_and_a_done_name_the_files_others_unmerged_branches_change() {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path();
-    let git = |args: &[&str]| assert!(git(root, &[&["-c", "user.name=t", "-c", "user.email=t@t"][..], args].concat()).is_some(), "git {args:?}");
-    let commit = |branch: &str, file: &str| {
-        git(&["checkout", "-q", branch]);
-        std::fs::write(root.join(file), branch).unwrap();
-        git(&["add", file]);
-        git(&["commit", "-q", "-m", branch]);
-    };
-    git(&["init", "-q", "-b", "main"]);
-    git(&["commit", "-q", "--allow-empty", "-m", "base"]);
-    for b in ["collab/alice", "collab/bob", "collab/claude", "collab/carol"] {
-        git(&["branch", b, "main"]);
-    }
-    let held = [store::Held { id: 7, review: false, owner: "bob".into(), reviewer: None, title: "x".into(), no_commit: false }];
-    let said = |name: &str| {
-        git(&["checkout", "-q", "main"]);
-        let mut out = String::new();
-        overlap(root, name, &["alice".into(), "bob".into(), "claude".into()], &held, &mut out);
-        out
-    };
+    let t = Trees::new(&["alice", "bob", "claude", "carol"]);
     // nothing unmerged anywhere: nothing to say
-    assert_eq!(said("alice"), "");
-    commit("collab/bob", "tui.rs");
-    commit("collab/bob", "b");
+    assert_eq!(t.overlap("alice"), "");
+    t.commit("bob", "tui.rs");
+    t.commit("bob", "b");
     // just claimed, with nothing of its own: all that others change
-    assert_eq!(said("alice"), "\nOthers' unmerged branches change these files; work there may conflict:\n- @bob: task 7, b, tui.rs");
+    assert_eq!(t.overlap("alice"), "\nOthers' unmerged branches change these files; work there may conflict:\n- @bob: task 7, b, tui.rs");
+    t.commit("claude", "c");
+    assert_eq!(t.overlap("alice"), "\nOthers' unmerged branches change these files; work there may conflict:\n- @bob: task 7, b, tui.rs\n- @claude: c");
     // its own changes: only the files both change
-    commit("collab/alice", "tui.rs");
-    commit("collab/claude", "c");
+    t.commit("alice", "tui.rs");
     // one gone from the group: its branch is no one's work
-    commit("collab/carol", "tui.rs");
-    assert_eq!(said("alice"), "\nYour branch changes files others' unmerged branches change too; a rebase may conflict:\n- @bob: task 7, tui.rs");
+    t.commit("carol", "tui.rs");
+    assert_eq!(t.overlap("alice"), "\nYour branch changes files others' unmerged branches change too; a rebase may conflict:\n- @bob: task 7, tui.rs");
     // none shared: nothing
-    assert_eq!(said("claude"), "");
+    assert_eq!(t.overlap("claude"), "");
+}
+
+#[test]
+fn an_overlap_is_of_the_work_in_each_worktree_not_of_the_members_branch() {
+    let t = Trees::new(&["alice", "bob"]);
+    // @bob's old work stays on its collab/ branch, 56 files of it
+    for i in 0..56 {
+        std::fs::write(t.tree("bob").join(format!("old{i}")), "").unwrap();
+    }
+    t.git(&t.tree("bob"), &["add", "."]);
+    t.git(&t.tree("bob"), &["commit", "-q", "-m", "old"]);
+    t.git(&t.tree("bob"), &["switch", "-q", "-c", "fix-b", "main"]);
+    t.git(&t.tree("alice"), &["switch", "-q", "-c", "fix-a", "main"]);
+    assert_eq!(t.overlap("alice"), "");
+    t.commit("alice", "tui.rs");
+    assert_eq!(t.overlap("alice"), "");
+    // the same file on both separate branches, and on a detached HEAD
+    let shared = "\nYour branch changes files others' unmerged branches change too; a rebase may conflict:\n- @bob: task 7, tui.rs";
+    t.commit("bob", "tui.rs");
+    assert_eq!(t.overlap("alice"), shared);
+    t.git(&t.tree("bob"), &["switch", "-q", "--detach"]);
+    assert_eq!(t.overlap("alice"), shared);
+}
+
+#[test]
+fn an_overlap_leaves_out_a_member_with_no_worktree_git_can_read() {
+    // @claude has none
+    let t = Trees::new(&["alice", "bob"]);
+    t.commit("alice", "tui.rs");
+    t.commit("bob", "tui.rs");
+    assert!(t.overlap("alice").ends_with("\n- @bob: task 7, tui.rs"));
+    assert_eq!(t.overlap("claude"), "");
+    let link = t.tree("bob").join(".git");
+    std::fs::write(&link, "gitdir: /nowhere\n").unwrap();
+    assert_eq!((t.overlap("alice"), t.overlap("bob")), Default::default());
+    // no .git: not the HEAD of the repository its folder is in
+    std::fs::remove_file(&link).unwrap();
+    assert_eq!((t.overlap("alice"), t.overlap("bob")), Default::default());
 }
 
 #[test]
