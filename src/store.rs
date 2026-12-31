@@ -78,7 +78,7 @@ pub use schema::{MESSAGES_WARN, create, init_schema, table_rows};
 use spend::HELD_EVENTS;
 pub use spend::{CLAUDE_OTHER, COST_PART, CostParts, HeldClaim, HeldKind, Measured, Paid, TurnEnd, measured_of, paid_of};
 use spend::{HELD, sums};
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) use stack::MergeNotice;
 pub(crate) use stack::{Carried, Fate, Moved, Shown, StackBranch, StackBuild, StackMove, StackTask, StackWait, WaitKind};
 pub(crate) use task_effort::{TaskEffort, changed_effort, effort_change, effort_refused, effort_value, take_effort, task_criteria, task_effort, with_effort};
