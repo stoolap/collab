@@ -78,7 +78,7 @@ pub use spend::{CLAUDE_OTHER, COST_PART, CostParts, HeldClaim, HeldKind, Measure
 use spend::{HELD, sums};
 #[cfg(test)]
 pub(crate) use stack::MergeNotice;
-pub(crate) use stack::{Carried, StackBuild};
+pub(crate) use stack::{Carried, StackBranch, StackBuild, StackTask};
 pub(crate) use task_effort::{TaskEffort, changed_effort, effort_change, effort_refused, effort_value, take_effort, task_criteria, task_effort, with_effort};
 pub use task_panel::{PanelTask, PanelTaskDetail, PanelTaskEvent, PanelTaskStage, PanelTasks};
 pub(crate) use tasks::DeliveryCommands;

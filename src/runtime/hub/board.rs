@@ -26,15 +26,17 @@ impl Hub {
         let mut st = self.lock();
         if !st.board_ok {
             let voters = poll_voters(&st);
-            let State { session, board, pr_waits, open_polls, person, roster, agents, .. } = &mut *st;
+            let State { session, board, pr_waits, stack_prs, open_polls, person, roster, agents, .. } = &mut *st;
             if self.pr_main_flow() {
                 *pr_waits = Arc::new(session.pr_waits()?);
             }
             board.clear();
             let is_member = |name: &str| roster.as_ref().map_or_else(|| agents.iter().any(|s| s.name == name), |r| r.iter().any(|m| m == name));
-            if session.board_for_person(board, person.as_deref().unwrap_or("the user"), is_member, pr_waits)? == 0 && open_polls.is_empty() {
+            let tasks = session.board_for_person(board, person.as_deref().unwrap_or("the user"), is_member, pr_waits)?;
+            if tasks == 0 && open_polls.is_empty() && stack_prs.board.is_empty() {
                 board.push_str("(none)\n");
             }
+            board.push_str(&stack_prs.board);
             for poll in open_polls {
                 let voted = poll.voters.iter().filter(|&v| voters.contains(v)).count();
                 let _ = writeln!(board, "poll {} (open, {voted} of {} voted) {}", poll.id, voters.len(), poll.question);
@@ -42,6 +44,31 @@ impl Hub {
             st.board_ok = true;
         }
         out.push_str(&st.board);
+        Ok(())
+    }
+
+    pub(crate) fn stack_prs<T>(&self, f: impl FnOnce(&StackPrs) -> T) -> T {
+        f(&self.lock().stack_prs)
+    }
+
+    /// Changes what collab knows of the stack's pull requests. A stop leaves
+    /// it as it was.
+    pub(crate) fn change_stack_prs(&self, stop: &dyn Fn() -> bool, change: impl FnOnce(&mut StackPrs)) {
+        if let Some(mut st) = self.lock_until(&self.state, stop) {
+            let before = st.stack_prs.board.clone();
+            change(&mut st.stack_prs);
+            st.board_ok &= st.stack_prs.board == before;
+        }
+    }
+
+    /// Releases `branch`, whose pull request closed without a merge, and
+    /// tells the group `body`.
+    pub(crate) fn release_stack_branch(&self, branch: &crate::store::StackBranch, body: &str, stop: &dyn Fn() -> bool) -> stoolap::Result<()> {
+        if let Some(st) = self.lock_until(&self.state, stop)
+            && st.session.release_stack_branch(branch, st.next_msg, body)?
+        {
+            self.publish_locked(st, SYSTEM, "task", body, None, None, &About::default(), false);
+        }
         Ok(())
     }
 

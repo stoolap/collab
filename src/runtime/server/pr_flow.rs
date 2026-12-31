@@ -55,20 +55,21 @@ pub(super) fn start(hub: Arc<Hub>, paths: Paths) -> io::Result<thread::JoinHandl
     crate::platform::log::spawn(thread::Builder::new().name("pr-poll".into()), move || poll(&hub, &paths, &recv))
 }
 
+/// `numbers`: the pull requests read last, or the ids of the stack's branches.
 #[derive(Default)]
-struct Schedule {
-    fetch_at: Option<Instant>,
-    status_at: Option<Instant>,
-    tip: Option<String>,
-    numbers: BTreeSet<i64>,
+pub(super) struct Schedule {
+    pub(super) fetch_at: Option<Instant>,
+    pub(super) status_at: Option<Instant>,
+    pub(super) tip: Option<String>,
+    pub(super) numbers: BTreeSet<i64>,
 }
 
 impl Schedule {
-    fn fetch(&self, now: Instant, refresh: bool, has_waits: bool) -> bool {
+    pub(super) fn fetch(&self, now: Instant, refresh: bool, has_waits: bool) -> bool {
         refresh || has_waits && self.fetch_at.is_none_or(|at| now.duration_since(at) >= FETCH_EVERY)
     }
 
-    fn status(&self, now: Instant, numbers: &BTreeSet<i64>, tip: Option<&str>) -> bool {
+    pub(super) fn status(&self, now: Instant, numbers: &BTreeSet<i64>, tip: Option<&str>) -> bool {
         !numbers.is_empty()
             && (!numbers.is_subset(&self.numbers)
                 || tip.is_some_and(|tip| Some(tip) != self.tip.as_deref())
@@ -102,9 +103,14 @@ fn poll(hub: &Hub, paths: &Paths, recv: &mpsc::Receiver<()>) {
         let stop = || hub.is_stopping() || current_era() != era;
         {
             let Some(_work) = hub.admit() else { break };
-            let result = update(hub, paths, now, refresh, &mut schedule, &mut tip, &mut why, &stop, |numbers| read_prs(&paths.root, numbers, &stop));
+            let root = &paths.root;
+            let result = if hub.main_flow == MainFlow::Stack {
+                stack::prs::update(hub, root, now, refresh, &mut schedule, &mut tip, &stop, |branches| stack::prs::read(root, branches, &stop))
+            } else {
+                update(hub, paths, now, refresh, &mut schedule, &mut tip, &mut why, &stop, |numbers| read_prs(root, numbers, &stop))
+            };
             if let Err(e) = result {
-                crate::log!("collab: PR waits: {e}");
+                crate::log!("collab: pull requests: {e}");
             }
         }
         if schedule.numbers.is_empty() {
@@ -184,12 +190,17 @@ fn git_pr(root: &Path, args: &[&str], stop: &dyn Fn() -> bool) -> Result<String,
     output(&mut cmd, &format!("git {}", args[0]), LIMIT, stop)
 }
 
-/// Fetch only the tracked base. Do not move the checkout or its kept copy
-/// when it has any local commits (including a force-pushed upstream).
+/// Fetches only the tracked base, and gives its commit.
+pub(super) fn fetch_main(root: &Path, stop: &dyn Fn() -> bool) -> Result<String, String> {
+    git_pr(root, &["fetch", "--quiet", "--no-tags", "origin", "+refs/heads/main:refs/remotes/origin/main"], stop)?;
+    Ok(git_pr(root, &["rev-parse", "--verify", ORIGIN_MAIN], stop)?.trim().to_owned())
+}
+
+/// Do not move the checkout or its kept copy when it has any local commits
+/// (including a force-pushed upstream).
 fn follow_main(paths: &Paths, stop: &dyn Fn() -> bool) -> Result<String, String> {
     let git = |args: &[&str]| git_pr(&paths.root, args, stop);
-    git(&["fetch", "--quiet", "--no-tags", "origin", "+refs/heads/main:refs/remotes/origin/main"])?;
-    let tip = git(&["rev-parse", "--verify", ORIGIN_MAIN])?.trim().to_owned();
+    let tip = fetch_main(&paths.root, stop)?;
     if git(&["symbolic-ref", "--quiet", "HEAD"])?.trim() != "refs/heads/main" {
         return Err("The main checkout is not on main. Check out main to resume following origin/main.".into());
     }
@@ -227,20 +238,19 @@ struct Pr {
     merge_commit: Option<PrCommit>,
 }
 
-#[derive(Deserialize)]
-#[cfg_attr(test, derive(Clone))]
-struct PrCommit {
-    oid: String,
+#[derive(Clone, Deserialize)]
+pub(super) struct PrCommit {
+    pub(super) oid: String,
 }
 
 #[derive(Deserialize)]
-struct PrResponse {
-    data: PrData,
+struct PrResponse<T> {
+    data: PrData<T>,
 }
 
 #[derive(Deserialize)]
-struct PrData {
-    repository: BTreeMap<String, Option<Pr>>,
+struct PrData<T> {
+    repository: BTreeMap<String, T>,
 }
 
 fn github_repo(remote: &str) -> Option<(&str, &str)> {
@@ -253,11 +263,17 @@ fn github_repo(remote: &str) -> Option<(&str, &str)> {
     (valid(owner) && valid(repo)).then_some((owner, repo))
 }
 
-fn read_prs(root: &Path, numbers: &BTreeSet<i64>, stop: &dyn Fn() -> bool) -> Result<BTreeMap<String, Option<Pr>>, String> {
+/// The owner and the name of origin's repository on GitHub.
+pub(super) fn github_origin(root: &Path, stop: &dyn Fn() -> bool) -> Result<(String, String), String> {
     let unsupported = "Pull requests need a GitHub origin.";
     let remote = git_pr(root, &["remote", "get-url", "origin"], stop).map_err(|_| unsupported)?;
     let (owner, repo) = github_repo(remote.trim()).ok_or(unsupported)?;
-    request_prs(Command::new("gh").current_dir(root), owner, repo, numbers, stop)
+    Ok((owner.to_owned(), repo.to_owned()))
+}
+
+fn read_prs(root: &Path, numbers: &BTreeSet<i64>, stop: &dyn Fn() -> bool) -> Result<BTreeMap<String, Option<Pr>>, String> {
+    let (owner, repo) = github_origin(root, stop)?;
+    request_prs(Command::new("gh").current_dir(root), &owner, &repo, numbers, stop)
 }
 
 pub(super) fn delivery_target(root: &Path, n: i64, stop: &dyn Fn() -> bool) -> Result<store::PrDelivery, String> {
@@ -361,11 +377,27 @@ fn request_prs(cmd: &mut Command, owner: &str, repo: &str, numbers: &BTreeSet<i6
         let _ = write!(query, "p{n}:pullRequest(number:{n}){{state baseRefName baseRefOid headRefOid mergeCommit{{oid}}}}");
     }
     query.push_str("}}");
+    graphql(cmd, &query, owner, repo, &[], stop)
+}
+
+/// Runs `query`, whose variables are owner, repo and `more`, with gh in
+/// `cmd`: the fields of its repository by their names.
+pub(super) fn graphql<T: serde::de::DeserializeOwned>(
+    cmd: &mut Command,
+    query: &str,
+    owner: &str,
+    repo: &str,
+    more: &[(String, &str)],
+    stop: &dyn Fn() -> bool,
+) -> Result<BTreeMap<String, T>, String> {
     cmd.args(["api", "graphql", "--hostname", "github.com"]);
     cmd.args(["-f", &format!("query={query}"), "-f", &format!("owner={owner}"), "-f", &format!("repo={repo}")]);
+    for (name, value) in more {
+        cmd.args(["-f", &format!("{name}={value}")]);
+    }
     let json = output(cmd, "Reading GitHub pull requests", LIMIT, stop)
         .map_err(|why| format!("{why} Check `gh auth status` and the network. Run `gh auth login` if GitHub is signed out."))?;
-    let got: PrResponse = serde_json::from_str(&json).map_err(|e| format!("Could not read GitHub pull request status: {e}"))?;
+    let got: PrResponse<T> = serde_json::from_str(&json).map_err(|e| format!("Could not read GitHub pull request status: {e}"))?;
     Ok(got.data.repository)
 }
 

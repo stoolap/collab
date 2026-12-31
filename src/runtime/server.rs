@@ -289,7 +289,7 @@ pub(crate) fn start_behind(paths: &Paths, mut door: Door, stop: Option<&AtomicBo
             }
         }
     })?;
-    let pr_poll = match hub.pr_main_flow().then(|| pr_flow::start(hub.clone(), paths.clone())).transpose() {
+    let pr_poll = match (hub.main_flow != MainFlow::Local).then(|| pr_flow::start(hub.clone(), paths.clone())).transpose() {
         Ok(worker) => worker,
         Err(e) => {
             hub.stop_work();

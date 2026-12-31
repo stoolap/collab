@@ -14,12 +14,14 @@
 
 //! The stack flow: approved work collects on the local main, and the stack
 //! is the commits there that origin/main does not have. `build` makes pull
-//! request branches of them. Nothing here fetches, pushes or changes main.
+//! request branches of them, and `prs` follows their pull requests. Nothing
+//! here pushes or changes main.
 
 use super::*;
 use crate::store::Carried;
 
 pub(crate) mod build;
+pub(crate) mod prs;
 
 const MAIN: &str = "refs/heads/main";
 const ORIGIN: &str = "refs/remotes/origin/main";
@@ -92,6 +94,7 @@ pub(super) fn record(hub: &Hub, root: &Path, stop: &dyn Fn() -> bool) -> stoolap
             hub.write(|s| s.record_merge(&merge, &brought))?;
         }
     }
+    hub.pr_poll.wake(false);
     Ok(())
 }
 
@@ -123,7 +126,8 @@ fn carriers(shas: &[&str], sets: &[Carried]) -> String {
 
 /// `collab stack`: the stack by task, each at its first commit's place, and
 /// the commits that no merge of a task brought, with the pull request
-/// branches that carry them; then the builds that have not ended.
+/// branches that carry them; then the builds that have not ended. Before
+/// them, each branch with its pull request.
 pub(super) fn list(hub: &Hub, root: &Path, out: &mut String) -> Result<(), String> {
     in_use(hub)?;
     let end = Instant::now() + STACK_TIME;
@@ -131,8 +135,8 @@ pub(super) fn list(hub: &Hub, root: &Path, out: &mut String) -> Result<(), Strin
     let git = |args: &[&str]| hub::git_text_within(root, args, STACK_BYTES, end.saturating_duration_since(Instant::now()), &stop);
     let stack =
         Stack::read(&git).map_err(|why| if Instant::now() >= end { format!("Git did not end in {} s.", STACK_TIME.as_secs()) } else { why.to_owned() })?;
-    let read = |s: &Session| Ok((s.stack_tasks(&stack.shas())?, s.stack_sets()?, s.stack_builds()?));
-    let (tasks, sets, builds) = hub.read(read).map_err(|e: stoolap::Error| e.to_string())?;
+    let read = |s: &Session| Ok((s.stack_tasks(&stack.shas())?, s.stack_sets()?, s.stack_builds()?, s.stack_branches()?));
+    let (tasks, sets, builds, branches) = hub.read(read).map_err(|e: stoolap::Error| e.to_string())?;
     let _ = match stack.commits.len() {
         0 => writeln!(out, "Stack: empty. origin/main ({}) has every commit on main.", stack.origin),
         n => writeln!(out, "Stack: {} on main that origin/main ({}) does not have", counted(n), stack.origin),
@@ -140,6 +144,7 @@ pub(super) fn list(hub: &Hub, root: &Path, out: &mut String) -> Result<(), Strin
     if stack.behind > 0 {
         let _ = writeln!(out, "origin/main has {} that main does not have", counted(stack.behind));
     }
+    hub.stack_prs(|prs| prs.list(&branches, &prs::Lack { stack: &stack.commits, tasks: &tasks, sets: &sets }, out));
     // a line for each task and for each commit of none, in the stack's order
     let mut commits: std::collections::HashMap<i64, Vec<&str>> = Default::default();
     for (sha, _) in &stack.commits {

@@ -26,6 +26,18 @@ pub(crate) struct Carried {
     pub picked: Option<String>,
 }
 
+/// A pull request branch of the stack.
+pub(crate) struct StackBranch {
+    pub id: i64,
+    pub branch: String,
+    /// Its head that collab knows.
+    pub head: String,
+    /// Its pull request closed without a merge: it carries nothing.
+    pub released: bool,
+    /// When collab made or adopted it, as GitHub writes a time.
+    pub since: String,
+}
+
 /// A build of a pull request branch that has not ended.
 pub(crate) struct StackBuild {
     pub branch: String,
@@ -59,7 +71,10 @@ pub(crate) struct MergeNotice {
 /// A commit's recorded task, and the task's title.
 pub(crate) type StackTask = (i64, String);
 
-const KNOW_HEAD: &str = "INSERT INTO stack_branches (branch, head) VALUES ($1, $2) ON CONFLICT (branch) DO UPDATE SET head = EXCLUDED.head";
+/// The time now, as GitHub writes one: the two compare as text.
+fn now() -> String {
+    chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string()
+}
 
 fn optional(r: &Row, i: usize) -> Option<String> {
     r.get(i).and_then(Value::as_str).map(str::to_owned)
@@ -121,10 +136,23 @@ impl Session {
 
     /// The set of each pull request branch, in the order it was stored. All
     /// that asks what a branch carries reads it here: a commit of a build
-    /// that has not ended is not in a set.
+    /// that has not ended is not in a set, and a released branch has none.
     pub(crate) fn stack_sets(&self) -> Result<Vec<Carried>> {
+        self.carried(
+            "SELECT c.branch, c.sha, c.picked FROM stack_carried c LEFT JOIN stack_branches b ON b.branch = c.branch \
+             WHERE c.state = 'carried' AND COALESCE(b.released, FALSE) = FALSE ORDER BY c.id",
+            (),
+        )
+    }
+
+    /// The set of `branch`, also when it is released.
+    pub(crate) fn stack_set(&self, branch: &str) -> Result<Vec<Carried>> {
+        self.carried("SELECT branch, sha, picked FROM stack_carried WHERE branch = $1 AND state = 'carried' ORDER BY id", (branch,))
+    }
+
+    fn carried(&self, sql: &str, params: impl stoolap::Params) -> Result<Vec<Carried>> {
         let mut found = Vec::new();
-        let mut rows = self.db.query("SELECT branch, sha, picked FROM stack_carried WHERE state = 'carried' ORDER BY id", ())?;
+        let mut rows = self.db.query(sql, params)?;
         while rows.advance() {
             let r = rows.current_row();
             found.push(Carried { branch: text(r, 0).to_owned(), sha: text(r, 1).to_owned(), picked: optional(r, 2) });
@@ -132,11 +160,48 @@ impl Session {
         rows.error().map_or(Ok(found), Err)
     }
 
-    /// The head of pull request branch `branch` that collab knows.
-    pub(crate) fn stack_head(&self, branch: &str) -> Result<Option<String>> {
-        let mut rows = self.db.query("SELECT head FROM stack_branches WHERE branch = $1", (branch,))?;
-        let head = rows.advance().then(|| text(rows.current_row(), 0).to_owned());
-        rows.error().map_or(Ok(head), Err)
+    /// The pull request branches that collab knows, oldest first.
+    pub(crate) fn stack_branches(&self) -> Result<Vec<StackBranch>> {
+        let mut found = Vec::new();
+        let mut rows = self.db.query("SELECT id, branch, head, released, since FROM stack_branches ORDER BY id", ())?;
+        while rows.advance() {
+            let r = rows.current_row();
+            found.push(StackBranch {
+                id: int(r, 0),
+                branch: text(r, 1).to_owned(),
+                head: text(r, 2).to_owned(),
+                released: r.get(3).and_then(Value::as_boolean).unwrap_or(false),
+                since: optional(r, 4).unwrap_or_default(),
+            });
+        }
+        rows.error().map_or(Ok(found), Err)
+    }
+
+    /// What collab knows of pull request branch `branch`.
+    pub(crate) fn stack_branch(&self, branch: &str) -> Result<Option<StackBranch>> {
+        Ok(self.stack_branches()?.into_iter().find(|b| b.branch == branch))
+    }
+
+    /// Releases `branch`, whose pull request closed without a merge, and
+    /// posts `body` as message `msg` of it. False: it was released before,
+    /// or a member adopted it after it was read.
+    pub(crate) fn release_stack_branch(&self, branch: &StackBranch, msg: i64, body: &str) -> Result<bool> {
+        let mut tx = self.db.begin()?;
+        let changed = tx.execute(
+            "UPDATE stack_branches SET released = TRUE WHERE id = $1 AND COALESCE(released, FALSE) = FALSE AND COALESCE(since, '') = $2",
+            (branch.id, branch.since.as_str()),
+        )?;
+        if changed == 0 {
+            return Ok(false);
+        }
+        tx.execute(INSERT_MESSAGE, (msg, SYSTEM, "task", body, None::<&str>, None::<i64>, None::<&str>, None::<&str>, None::<&str>))?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// `branch` has an open pull request again, and carries what it did.
+    pub(crate) fn restore_stack_branch(&self, branch: &StackBranch) -> Result<()> {
+        self.db.execute("UPDATE stack_branches SET released = FALSE WHERE id = $1", (branch.id,)).map(drop)
     }
 
     /// The builds that have not ended, oldest first.
@@ -204,7 +269,10 @@ impl Session {
         let mut tx = self.db.begin()?;
         tx.execute("UPDATE stack_carried SET state = 'carried' WHERE branch = $1", (branch,))?;
         tx.execute("DELETE FROM stack_builds WHERE branch = $1", (branch,))?;
-        tx.execute(KNOW_HEAD, (branch, head))?;
+        tx.execute(
+            "INSERT INTO stack_branches (branch, head, released, since) VALUES ($1, $2, FALSE, $3) ON CONFLICT (branch) DO UPDATE SET head = EXCLUDED.head",
+            (branch, head, now()),
+        )?;
         tx.commit()
     }
 
@@ -217,14 +285,19 @@ impl Session {
     }
 
     /// `set`, each stack commit with the branch's commit for it, is what
-    /// `branch` carries at `head`, in place of what was known.
+    /// `branch` carries at `head`, in place of what was known. A released
+    /// branch is in use again.
     pub(crate) fn adopt_stack_branch(&self, branch: &str, head: &str, set: &[(String, Option<String>)]) -> Result<()> {
         let mut tx = self.db.begin()?;
         tx.execute("DELETE FROM stack_carried WHERE branch = $1", (branch,))?;
         for (sha, picked) in set {
             tx.execute("INSERT INTO stack_carried (branch, sha, picked, state) VALUES ($1, $2, $3, 'carried')", (branch, sha.as_str(), picked.as_deref()))?;
         }
-        tx.execute(KNOW_HEAD, (branch, head))?;
+        tx.execute(
+            "INSERT INTO stack_branches (branch, head, released, since) VALUES ($1, $2, FALSE, $3) \
+             ON CONFLICT (branch) DO UPDATE SET head = EXCLUDED.head, released = FALSE, since = EXCLUDED.since",
+            (branch, head, now()),
+        )?;
         tx.commit()
     }
 }

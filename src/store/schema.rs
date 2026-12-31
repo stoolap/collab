@@ -248,6 +248,12 @@ const LATER: &[&str] = &[
     "ALTER TABLE tasks ADD COLUMN task_context_member TEXT",
     // the earlier task that this one continues, open or closed
     "ALTER TABLE tasks ADD COLUMN follows INTEGER",
+    // whether the branch's pull request closed without a merge, so that the
+    // branch carries nothing; and when collab made or adopted the branch
+    // (UTC, as GitHub writes a time): an older pull request is of another
+    // branch with this name
+    "ALTER TABLE stack_branches ADD COLUMN released BOOLEAN",
+    "ALTER TABLE stack_branches ADD COLUMN since TEXT",
 ];
 
 /// Makes a new project's database, `db` in `data`. A synced log write for

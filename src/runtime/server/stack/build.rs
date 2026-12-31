@@ -326,8 +326,9 @@ impl Caller<'_> {
         self.no_build(branch)?;
         let named = self.named(names)?;
         let old = self.head(branch);
-        let (known, sets, builds) = stored(self.hub.read(|s| Ok((s.stack_head(branch)?, s.stack_sets()?, s.stack_builds()?))))?;
-        match (&old, &known) {
+        let (known, set, builds) = stored(self.hub.read(|s| Ok((s.stack_branch(branch)?, s.stack_set(branch)?, s.stack_builds()?))))?;
+        let released = known.as_ref().is_some_and(|b| b.released);
+        match (&old, known.as_ref().map(|b| &b.head)) {
             (Some(head), Some(known)) if head != known => {
                 return Err(format!(
                     "{branch} is at {}, and collab knows it at {}: another program moved it. Run `collab stack adopt {branch}` if it carries the same stack \
@@ -342,6 +343,12 @@ impl Caller<'_> {
                      then try again."
                 ));
             }
+            (Some(_), Some(_)) if released => {
+                return Err(format!(
+                    "The pull request of {branch} closed without a merge, so its commits count as on no branch. To use the branch again, run `collab stack \
+                     adopt {branch}`, then try again."
+                ));
+            }
             (Some(_), Some(_)) => self.not_checked_out(branch)?,
             // its pull request can still be open
             (None, Some(known)) => {
@@ -354,7 +361,7 @@ impl Caller<'_> {
             }
             (None, None) => self.no_clash(branch, &builds)?,
         }
-        let carried = |sha: &str| sets.iter().any(|c| c.branch == branch && c.sha == sha);
+        let carried = |sha: &str| set.iter().any(|c| c.sha == sha);
         let (had, todo): (Vec<&str>, Vec<&str>) = named.iter().map(String::as_str).partition(|sha| carried(sha));
         let had = if had.is_empty() { String::new() } else { format!("It carried these before: {}\n", listed(had.into_iter())) };
         if todo.is_empty() {
@@ -535,6 +542,7 @@ impl Caller<'_> {
         }
         let commits = stored(self.hub.read(|s| s.stack_build_commits(branch)))?;
         stored(self.hub.write(|s| s.finish_stack_build(branch, at)))?;
+        self.hub.pr_poll.wake(false);
         self.clear(Path::new(dir));
         let base = match old {
             Some(old) => short(old).to_owned(),
@@ -610,12 +618,12 @@ impl Caller<'_> {
         self.valid_branch(branch)?;
         self.no_build(branch)?;
         let head = self.head(branch).ok_or_else(|| format!("There is no local branch {branch}."))?;
-        let (known, sets) = stored(self.hub.read(|s| Ok((s.stack_head(branch)?, s.stack_sets()?))))?;
-        let before: HashMap<String, Option<String>> = sets.iter().filter(|c| c.branch == branch).map(|c| (c.sha.clone(), c.picked.clone())).collect();
+        let (known, carried) = stored(self.hub.read(|s| Ok((s.stack_branch(branch)?, s.stack_set(branch)?))))?;
+        let before: HashMap<String, Option<String>> = carried.iter().map(|c| (c.sha.clone(), c.picked.clone())).collect();
         let set = if !names.is_empty() {
             self.named(names)?
         } else if known.is_some() {
-            sets.iter().filter(|c| c.branch == branch).map(|c| c.sha.clone()).collect()
+            carried.into_iter().map(|c| c.sha).collect()
         } else {
             return Err(format!("Collab does not know {branch}. Name the stack commits that it carries: `collab stack adopt {branch} TASK|SHA...`."));
         };
@@ -631,6 +639,7 @@ impl Caller<'_> {
         };
         let set: Vec<(String, Option<String>)> = set.into_iter().map(pair).collect();
         stored(self.hub.write(|s| s.adopt_stack_branch(branch, &head, &set)))?;
+        self.hub.pr_poll.wake(false);
         let mut out = format!("{branch} is known at {}. It carries {} of the stack.\n", short(&head), counted(set.len()));
         for (sha, _) in set.iter().filter(|(_, picked)| picked.is_none()) {
             let _ = writeln!(out, "No commit of the branch has the patch of {}. It counts as carried.", self.shown(sha));

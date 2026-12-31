@@ -26,6 +26,7 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use super::server::stack::prs::StackPrs;
 pub use crate::names::{SYSTEM, is_name_byte, valid_name};
 use crate::openai_accounting::Selection;
 use crate::platform::paths::MainFlow;
@@ -184,6 +185,8 @@ struct State {
     board: String,
     board_ok: bool,
     pr_waits: Arc<crate::store::PrWaits>,
+    /// The pull requests of the stack flow. Empty in the other flows.
+    stack_prs: StackPrs,
     open_polls: Vec<OpenPoll>,
     next_msg: i64,
     next_task: i64,
@@ -345,6 +348,7 @@ impl Hub {
                 board: String::new(),
                 board_ok: false,
                 pr_waits: Default::default(),
+                stack_prs: Default::default(),
                 open_polls,
                 next_msg: msg + 1,
                 next_task: task + 1,

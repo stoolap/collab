@@ -139,7 +139,7 @@ impl Fixture {
     }
 
     fn known(&self, branch: &str) -> Option<String> {
-        self.hub().read(|s| s.stack_head(branch)).unwrap()
+        self.hub().read(|s| s.stack_branch(branch)).unwrap().map(|b| b.head)
     }
 
     /// The titles on `branch` past origin/main, oldest first.
@@ -275,6 +275,23 @@ fn a_known_branch_that_is_gone_from_git_keeps_its_record() {
     assert_eq!(f.state(), before);
     f.pr("b", &["3"]).unwrap();
     assert_eq!(f.set("b"), pairs(&["one", "two", "three"]));
+}
+
+#[test]
+fn a_released_branch_is_extended_only_after_it_is_adopted_again() {
+    let f = Fixture::new();
+    f.pr("b", &["1"]).unwrap();
+    let known = f.hub().read(|s| s.stack_branch("b")).unwrap().unwrap();
+    f.hub().release_stack_branch(&known, "PR #7 closed", &|| false).unwrap();
+    assert_eq!(f.set("b"), []);
+    let before = f.state();
+    let why = f.pr("b", &["2"]).unwrap_err();
+    assert!(why.starts_with("The pull request of b closed without a merge") && why.contains("`collab stack adopt b`"), "{why}");
+    assert_eq!(f.state(), before);
+    f.adopt("b", &[]).unwrap();
+    assert_eq!(f.set("b"), pairs(&["one"]));
+    f.pr("b", &["2"]).unwrap();
+    assert_eq!(f.set("b"), pairs(&["one", "two"]));
 }
 
 #[test]
