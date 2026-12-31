@@ -19,7 +19,7 @@ use super::command::{cargo_sub, command_at, loads_code, lock_command_at, program
 use super::git::{git_flag, git_parts, git_reads};
 use super::runs::runs;
 use super::sed::{sed_in_place, sed_runs, sed_written};
-use super::shell::{Word, shell_words, starts};
+use super::shell::{Word, command_tail, directory_glob, dollars, group_start, read_group, shell_words, simple_group_source, starts};
 use super::shell_compare;
 
 /// Whether a shell command may run without a prompt in default mode.
@@ -50,7 +50,19 @@ pub(crate) fn read_exception(command: &str, mode: &str) -> Option<String> {
     let (mut git_setting, mut cargo_setting) = (None, None);
     let mut lock_setting = false;
     let lock_override = |key| matches!(key, "COLLAB_HOME" | "HOME") || loads_code(key);
-    for cmd in words.split(|w| matches!(w, Word::Op(op) if starts(op))) {
+    let mut remaining = words.as_slice();
+    let mut ifs_setting = false;
+    while !remaining.is_empty() {
+        let base = words.len() - remaining.len();
+        if git_setting.is_none() && !ifs_setting && group_start(remaining) && simple_group_source(command_tail(command, base)) {
+            let dollars = dollars(command);
+            if read_group(remaining, |i, kind| dollars.contains(&(base + i, kind)), |args, var| compound_read(args, var, |_| true)).is_some() {
+                return None;
+            }
+        }
+        let n = remaining.iter().position(|w| matches!(w, Word::Op(op) if starts(op))).unwrap_or(remaining.len());
+        let cmd = &remaining[..n];
+        remaining = &remaining[(n + 1).min(remaining.len())..];
         let to_file = cmd.iter().enumerate().any(|(i, w)| {
             matches!(w, Word::Op(op) if matches!(op.as_str(), ">" | ">>" | ">|" | "&>" | "&>>" | ">&"))
                 && !matches!(cmd.get(i + 1), Some(Word::Text(t, _)) if t == "/dev/null")
@@ -75,6 +87,7 @@ pub(crate) fn read_exception(command: &str, mode: &str) -> Option<String> {
             git_setting = git_setting.or_else(|| keys().find(|key| read_override("git", key)));
             cargo_setting = cargo_setting.or_else(|| keys().find(|key| read_override("cargo", key)));
             lock_setting |= keys().any(lock_override);
+            ifs_setting |= keys().any(|key| key == "IFS");
             continue;
         };
         let at = match lock_command_at(&args, start) {
@@ -177,24 +190,31 @@ pub(super) fn compound_read(args: &[&str], var: Option<(&str, &[Word])>, mut saf
             return false;
         }
         return items.iter().all(|w| {
-            matches!(w, Word::Text(item, _) if !item.starts_with('-') && {
-                let words: Vec<String> = rest.iter().map(|arg| put_item(arg, var, item)).collect();
-                let line: Vec<&str> = std::iter::once(name).chain(words.iter().map(String::as_str)).collect();
-                written_read(&line, &mut safe_path)
-            })
+            let Word::Text(item, _) = w else { return false };
+            let words: Vec<String> = rest.iter().map(|arg| put_item(arg, var, item)).collect();
+            let line: Vec<&str> = std::iter::once(name).chain(words.iter().map(String::as_str)).collect();
+            // A pathname from `../*/` can contain shell metacharacters as
+            // text. Accept it only as the value of Git's -C, not as code,
+            // a command, or an option. The caller checks the glob's path.
+            let glob_dir = directory_glob(w)
+                && matches!(line.as_slice(), ["git", "-C", dir, "status", flags @ ..] if *dir == item
+                    && flags.iter().all(|f| matches!(*f, "--porcelain" | "--short" | "--branch" | "-uno")));
+            written_read(&line, glob_dir, &mut safe_path)
         });
     }
-    written_read(args, &mut safe_path)
+    written_read(args, false, &mut safe_path)
 }
 
-/// Whether `args`, as written, only read: a known reader whose words hold
-/// no variable, substitution or glob and whose paths pass `safe_path`.
-fn written_read(args: &[&str], safe_path: &mut dyn FnMut(&str) -> bool) -> bool {
+/// Accept only a known reader with paths that pass `safe_path`.
+/// The checked `git -C` directory is the only glob this accepts.
+fn written_read(args: &[&str], glob_dir: bool, safe_path: &mut dyn FnMut(&str) -> bool) -> bool {
     let Some((&name, rest)) = args.split_first() else { return false };
     if name != program(name) || matches!(name, "cargo" | "python" | "python3") || !reads(name, rest) || read_option(name, &[], rest).is_some() {
         return false;
     }
-    rest.iter().all(|arg| !arg.contains(['$', '*', '?', '[', ']', '{', '}', '~']) && paths(arg).into_iter().all(&mut *safe_path))
+    rest.iter()
+        .enumerate()
+        .all(|(i, arg)| paths(arg).into_iter().all(&mut *safe_path) && (glob_dir && i == 1 || !arg.contains(['$', '*', '?', '[', ']', '{', '}', '~'])))
 }
 
 /// `arg` with each `$var` and `${var}` in it replaced by `item`; a longer
@@ -335,7 +355,7 @@ pub(super) fn reads(name: &str, rest: &[&str]) -> bool {
         "collab" => matches!(rest, ["status"] | ["tasks"] | ["locks"]) || matches!(rest, ["status", dir] if !dir.starts_with('-')),
         "cat" | "ls" | "grep" | "rg" | "egrep" | "fgrep" | "head" | "tail" | "wc" | "diff" | "cmp" | "file" | "stat" | "du" | "tree" | "realpath"
         | "readlink" | "basename" | "dirname" | "pwd" | "echo" | "printf" | "test" | "[" | "true" | "cut" | "jq" | "less" | "nl" | "sha256sum" | "md5sum"
-        | "xxd" | "od" | "strings" | "tac" | "column" | "bat" | "batcat" | "tr" => true,
+        | "xxd" | "od" | "strings" | "tac" | "column" | "bat" | "batcat" | "tr" | "paste" => true,
         // fd lists, unless it runs a command on what it found
         // (-x or -X, alone or in a cluster such as -Hx)
         "fd" | "fdfind" => !rest.iter().any(|a| a.starts_with("--exec") || (!a.starts_with("--") && a.starts_with('-') && a.contains(['x', 'X']))),

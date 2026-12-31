@@ -2,7 +2,7 @@
 // and there each look at a path under it takes about 25 ms.
 
 use super::hook::MCP_ASK;
-use super::paths::{credential, lexical, under};
+use super::paths::{CREDENTIALS, credential, lexical, under};
 use super::reads::{awk_pipes, reads_only};
 use super::runs::runs;
 use super::sed::sed_written;
@@ -1638,6 +1638,56 @@ fn the_reads_the_refusals_audit_found_refused_run() {
     ] {
         assert!(hooked(c).is_some(), "{c}");
         assert!(native(c).is_some(), "{c}");
+    }
+}
+
+#[test]
+fn known_compound_reads_can_reach_protected_worktrees() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path();
+    let cwd = data.join("worktrees/bob");
+    for member in ["bob", "luna", "sol"] {
+        std::fs::create_dir_all(data.join("worktrees").join(member)).unwrap();
+    }
+    let check = |cmd| refusal(data, Some("bob"), "Bash", &json!({"command": cmd}), &cwd, true, false);
+    for cmd in [
+        "for m in luna sol; do git -C ../$m rev-parse --short HEAD; git -C ../$m status --short -uno; done",
+        "ls -ld ../*/ 2>/dev/null; for w in ../*/; do git -C \"$w\" status --porcelain; done; grep -n node_modules ../sol/.gitignore",
+        "cd ../luna; git rev-parse --short HEAD; if test -x target/debug/collab; then head -n 3 Cargo.toml; else git status --porcelain; fi; rg 'const HELLO' src/runtime/server.rs",
+        "cd ../luna; if test -f A; then cat A; elif test -f B; then cat B; else cat C; fi",
+        "cd ../luna; read_notes() { cat \"$1\"; }; read_notes notes.txt",
+        "paste ../luna/notes.txt ../sol/notes.txt",
+    ] {
+        assert_eq!(check(cmd), None, "{cmd}");
+        assert!(reads_only(cmd), "{cmd}");
+    }
+    for (cmd, part) in [
+        ("for m in luna sol; do git -C ../$m reset --hard; done", "(do)"),
+        ("cd ../luna; if test -x target/debug/collab; then touch Cargo.toml; fi", "(if)"),
+        ("cd ../luna; read_notes() { touch \"$1\"; }; read_notes notes.txt", "(read_notes)"),
+        ("cd ../luna; if test -x target/debug/collab; then target/debug/collab code x; fi", "(if)"),
+        ("cd ../luna; for w in ../*/; do git -C $w status --porcelain; done", "(for)"),
+    ] {
+        let why = check(cmd).unwrap_or_else(|| panic!("{cmd} passed"));
+        assert!(why.contains(part) && why.contains("Run "), "{cmd}: {why}");
+        assert!(!reads_only(cmd), "{cmd}");
+    }
+}
+
+#[test]
+fn compound_reads_do_not_read_protected_credentials() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path();
+    let cwd = data.join("worktrees/bob");
+    std::fs::create_dir_all(&cwd).unwrap();
+    for cmd in [
+        "for p in ../../env/bob; do cat \"$p\"; done",
+        "for p in ../../*/; do cat \"${p}bob\"; done",
+        "if test -d ../../env; then paste ../../env/* notes.txt; fi",
+        "read_notes() { cat \"$1\"; }; read_notes ../../env/bob",
+    ] {
+        let why = refusal(data, Some("bob"), "Bash", &json!({"command": cmd}), &cwd, true, false);
+        assert_eq!(why.as_deref(), Some(CREDENTIALS), "{cmd}");
     }
 }
 

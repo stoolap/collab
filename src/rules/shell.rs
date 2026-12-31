@@ -61,6 +61,26 @@ pub(super) fn command_slice(command: &str, end_word: usize) -> &str {
     command[start..end].trim()
 }
 
+/// The source from `word` to the end, starting after its separator.
+pub(super) fn command_tail(command: &str, word: usize) -> &str {
+    if word == 0 {
+        return command;
+    }
+    let mut start = 0;
+    scan(
+        command,
+        |_| {},
+        false,
+        |i, _, to| {
+            if i + 1 == word {
+                start = to;
+            }
+        },
+        |_, _| {},
+    );
+    &command[start..]
+}
+
 fn scan(
     command: &str,
     mut patch: impl FnMut(&str),
@@ -267,7 +287,7 @@ pub(super) fn simple_group_source(command: &str) -> bool {
                 return false;
             }
             chars.next();
-        } else if c == '`' || (c == '$' && chars.peek() == Some(&'(')) {
+        } else if c == '`' || (c == '$' && chars.peek() == Some(&'(')) || (quote.is_none() && matches!(c, '<' | '>')) {
             return false;
         } else if quote == Some(c) {
             quote = None;
@@ -358,23 +378,25 @@ fn closing(b: &[u8], mut i: usize, close: u8) -> usize {
     b.len()
 }
 
-/// Take a simple loop or an immediately called function, only if each
-/// body command is a read. Leave other shell grammar to the normal checks.
-pub(super) fn read_group(words: &[Word], mut read: impl FnMut(&[&str], Option<(&str, &[Word])>) -> bool) -> Option<usize> {
+pub(super) fn group_start(words: &[Word]) -> bool {
+    matches!(words.first(), Some(Word::Text(t, false)) if matches!(t.as_str(), "for" | "if"))
+        || matches!(words, [Word::Text(_, false), Word::Op(l), Word::Op(r), Word::Text(t, false), ..] if l == "(" && r == ")" && t == "{")
+}
+
+/// Check a simple loop, conditional, or function called once at the end.
+/// Leave other shell grammar to the normal checks.
+pub(super) fn read_group(words: &[Word], dollar: impl Fn(usize, Dollar) -> bool, mut read: impl FnMut(&[&str], Option<(&str, &[Word])>) -> bool) -> Option<()> {
     let identifier = |s: &str| s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_');
     let separator = |w: &Word| matches!(w, Word::Op(op) if matches!(op.as_str(), ";" | "\n"));
     let join = |w: &Word| matches!(w, Word::Op(op) if matches!(op.as_str(), "&&" | "||" | "|"));
-    let (mut at, var, end, function) = match words {
+    let literal = |t: &str| !t.starts_with('-') && !t.contains(char::is_whitespace) && !t.contains(['$', '`', '*', '?', '[', ']', '{', '}', '~']);
+    let (mut at, mut var, mut end, function) = match words {
         [Word::Text(f, false), Word::Text(var, false), Word::Text(input, false), ..]
             if f == "for" && identifier(var) && !var.bytes().any(|b| b.is_ascii_uppercase()) && input == "in" =>
         {
             let split = words.iter().position(separator)?;
             let items = &words[3..split];
-            if items.is_empty()
-                || !items.iter().all(|w| {
-                    matches!(w, Word::Text(t, _) if !t.starts_with('-') && !t.contains(char::is_whitespace) && !t.contains(['$', '`', '*', '?', '[', ']', '{', '}', '~']))
-                })
-            {
+            if items.is_empty() || !items.iter().all(|w| matches!(w, Word::Text(t, _) if literal(t)) || directory_glob(w)) {
                 return None;
             }
             let next = (split + 1..words.len()).find(|&i| !separator(&words[i]))?;
@@ -383,31 +405,55 @@ pub(super) fn read_group(words: &[Word], mut read: impl FnMut(&[&str], Option<(&
             }
             (next + 1, Some((var.as_str(), items)), "done", None)
         }
+        [Word::Text(f, false), ..] if f == "if" => (1, None, "then", None),
         [Word::Text(name, false), Word::Op(l), Word::Op(r), Word::Text(open, false), ..] if identifier(name) && l == "(" && r == ")" && open == "{" => {
-            (4, None, "}", Some(name))
+            let close = words[4..].iter().position(|w| matches!(w, Word::Text(t, false) if t == "}"))? + 4;
+            let call = (close + 1..words.len()).find(|&i| !separator(&words[i]))?;
+            if call == close + 1 || !matches!(&words[call], Word::Text(t, false) if t == name) {
+                return None;
+            }
+            let n = words[call..].iter().position(separator).map_or(words.len(), |n| call + n);
+            let item = match &words[call + 1..n] {
+                [] => None,
+                [Word::Text(t, _)] if literal(t) => Some(("1", &words[call + 1..n])),
+                _ => return None,
+            };
+            if !words[n..].iter().all(separator) {
+                return None;
+            }
+            (4, item, "}", Some(name.as_str()))
         }
         _ => return None,
     };
+    let glob = var.is_some_and(|(_, items)| items.iter().any(directory_glob));
     let mut body_read = false;
     let mut closed = false;
+    let mut else_seen = false;
     while at < words.len() {
         if separator(&words[at]) {
             at += 1;
             continue;
         }
-        if !closed && matches!(&words[at], Word::Text(t, false) if t == end) {
+        let keyword = match &words[at] {
+            Word::Text(t, false) => t.as_str(),
+            _ => "",
+        };
+        if !closed && (keyword == end || end == "fi" && !else_seen && matches!(keyword, "elif" | "else")) {
             if !body_read {
                 return None;
             }
-            if let Some(name) = function {
-                let tail = &words[at + 1..];
-                let call = tail.iter().position(|w| !separator(w))?;
-                if call == 0 || !matches!(&tail[call], Word::Text(t, false) if t == name) || !tail[call + 1..].iter().all(separator) {
-                    return None;
-                }
-                return Some(words.len());
+            if matches!(keyword, "then" | "elif" | "else") {
+                end = if keyword == "elif" { "then" } else { "fi" };
+                else_seen = keyword == "else";
+                body_read = false;
+                at += 1;
+                continue;
+            }
+            if function.is_some() {
+                return Some(());
             }
             closed = true;
+            var = None;
             at += 1;
             if words.get(at).is_some_and(|w| !separator(w) && !join(w)) {
                 return None;
@@ -423,13 +469,20 @@ pub(super) fn read_group(words: &[Word], mut read: impl FnMut(&[&str], Option<(&
                 Word::Op(_) => None,
             })
             .collect::<Option<Vec<_>>>()?;
-        if !read(&args, var) {
+        if args.first().copied() == function || (at..at + n).any(|i| dollar(i, Dollar::Text) || glob && !closed && dollar(i, Dollar::Bare)) || !read(&args, var)
+        {
             return None;
         }
         at += n + 1;
         body_read = true;
     }
-    closed.then_some(words.len())
+    closed.then_some(())
+}
+
+/// The one glob shape a checked loop accepts: directories under a fixed path.
+pub(super) fn directory_glob(word: &Word) -> bool {
+    matches!(word, Word::Text(t, false) if t.strip_suffix("*/").is_some_and(|p| p.ends_with('/') && !p.starts_with(['-', '~'])
+        && !p.contains(char::is_whitespace) && !p.contains(['$', '`', '*', '?', '[', ']', '{', '}'])))
 }
 
 /// The argv of a single command with literal words only: a caller may run

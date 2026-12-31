@@ -27,7 +27,7 @@ use super::reads::{awk_code, awk_program, compound_read, names_only, paths, pipe
 use super::refusals;
 use super::runs::{edited, in_place_refusal};
 use super::sed::{sed_in_place, sed_written};
-use super::shell::{Dollar, Word, command_slice, dollars, read_group, shell_words, simple_group_source, starts, substitutions};
+use super::shell::{Dollar, Word, command_slice, command_tail, dollars, group_start, read_group, shell_words, simple_group_source, starts, substitutions};
 use super::{main_build_text, main_target};
 
 fn literal_path(path: &str) -> bool {
@@ -330,12 +330,17 @@ fn writes(
             }
             None => {}
         }
-        if (matches!(remaining.first(), Some(Word::Text(t, false)) if t == "for") || matches!(remaining.get(1), Some(Word::Op(op)) if op == "("))
-            && simple_group_source(command)
-        {
+        let base = words.len() - remaining.len();
+        if group_start(remaining) && !rebound && simple_group_source(command_tail(command, base)) {
+            let dollar = |i, kind| dollars.contains(&(base + i, kind));
             let mut denied = None;
-            let group = read_group(remaining, |args, var| {
+            let group = read_group(remaining, dollar, |args, var| {
                 let Some((&name, rest)) = args.split_first() else { return false };
+                if vars.iter().chain(exported.iter().flat_map(|e| &e.vars)).any(|(key, _)| loads_code(key) || read_override(name, key) || key == "IFS")
+                    || exported.iter().flat_map(|e| &e.names).any(|key| loads_code(key) || read_override(name, key) || key == "IFS")
+                {
+                    return false;
+                }
                 let deep = recursive(name, rest);
                 let safe_path = |arg: &str| {
                     if (!names_only(name) || deep) && (deep || named(inside, arg)) && reaches(&here, arg, &vars, deep) {
