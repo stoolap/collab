@@ -321,9 +321,9 @@ fn a_default_launch_is_byte_for_byte_the_captured_one() {
     let argv = format!("{:x}", Sha256::digest(serde_json::to_vec(&args).unwrap()));
     let prompt = normalize(prompt).strip_suffix(name).unwrap().to_owned() + captured.0;
     let prompt = format!("{:x}", Sha256::digest(prompt.as_bytes()));
-    // Captured with this fixture on c01499755, before the search trial.
-    assert_eq!(argv, "ffda905b7476901cc707e434eb23c49be446afb9f9cec4497d5e554738ed5456", "{args:#?}");
-    assert_eq!(prompt, "5df137f96ba6905f372a4fdf0e3ec69ea7d0648e04274c3e7eafc7a1d0313e6a");
+    // Captured on c01499755, minus the obsolete plan instruction in both hashes.
+    assert_eq!(argv, "80ad1e39f6ad57c5244bddb7429a50efde3f1d6dc9b7d4ced3e7f7ba75455003", "{args:#?}");
+    assert_eq!(prompt, "6454b6e304ba05748f4be82d0ebed51c78e68102173499af214c73106309e7ea");
 }
 
 #[test]
