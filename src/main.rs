@@ -325,7 +325,8 @@ example:
         "run a member's test and keep its result",
         "usage: collab verify [--task ID] -- COMMAND [ARGS ...]\n\
          For members. Run COMMAND in the root of your worktree and keep its result on the receipt of your task.\n\
-         Commit first: it runs only when each file is in a commit or ignored.\n\
+         Commit and rebase first. The result counts at this commit. A later commit or a rebase needs a new run.\n\
+         It runs only when each file is in a commit or ignored.\n\
          It prints the last 15 lines, the file with the output (4 MiB at most) and the result. Its exit code is COMMAND's.\n\
          done does not run a $ line of the task again when each run of it at that commit passed.\n\
          Example: collab verify -- cargo nextest run lexer",

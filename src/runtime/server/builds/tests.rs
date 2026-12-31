@@ -27,6 +27,13 @@ use crate::store::{self, Session};
 const LOCK: &str = "[[package]]\nname = \"dep\"\nsource = \"registry+x\"\n\n[[package]]\nname = \"app\"\n";
 
 #[test]
+fn a_scratch_warning_explains_the_quota_error() {
+    let body = scratch_warning(scratch::FreeSpace { bytes: 0, quota_limited: true }, "project list");
+    assert!(body.contains("A write can fail with `Disk quota exceeded` while `df` shows free space. Free space before you start the same build again."));
+    assert!(body.ends_with("Run `collab scratch` to see what uses space.\n\nproject list"));
+}
+
+#[test]
 fn a_scratch_warning_repeats_only_after_a_recovery() {
     let mut watch = ScratchWatch::default();
     let free = |bytes| Some(scratch::FreeSpace { bytes, quota_limited: true });

@@ -160,6 +160,9 @@ fn help_lists_the_commands_and_shows_each() {
         assert!(out.contains(want), "{want} missing: {out}");
     }
     assert_eq!(collab(&["--help"]).1, out);
+    let (code, verify, _) = collab(&["help", "verify"]);
+    assert_eq!(code, 0);
+    assert!(verify.contains("Commit and rebase first. The result counts at this commit. A later commit or a rebase needs a new run."));
     // a command's own: from help and from --help alike
     let (code, up, _) = collab(&["help", "up"]);
     assert!(code == 0 && up.starts_with("usage: collab [up] [DIR]") && up.contains("examples:"), "{up}");

@@ -111,7 +111,10 @@ fn verify(mut stream: Stream, request: &Request, out: &mut impl Write) -> io::Re
 /// What collab says of the result that it got; none when it closed.
 fn saved(end: Option<Result<Answer, String>>) -> String {
     match end {
-        Some(Ok(Answer::Saved { text }) | Err(text)) => text,
+        Some(Ok(Answer::Saved { text })) => {
+            format!("{text}\nCommit and rebase first. The result counts at this commit. A later commit or a rebase needs a new run.")
+        }
+        Some(Err(text)) => text,
         _ => "Collab closed before it stored this result. Run the command again.".into(),
     }
 }

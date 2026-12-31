@@ -203,7 +203,8 @@ fn a_run_gives_the_end_of_its_output_its_log_and_its_exit_code() {
     let log = std::fs::read_to_string(log).unwrap().replace("\r\n", "\n");
     assert!(log.contains(&from), "{from}{log}");
     assert!(lines[16].starts_with("Saved for task 1 at ") && lines[16].contains(": fail ") && lines[16].ends_with(" (exit status: 3)."), "{out}");
-    assert_eq!(lines.len(), 17);
+    assert_eq!(lines[17], "Commit and rebase first. The result counts at this commit. A later commit or a rebase needs a new run.");
+    assert_eq!(lines.len(), 18);
     assert_eq!(group.rows(), "fail | exit status: 3");
 }
 

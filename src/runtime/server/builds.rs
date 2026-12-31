@@ -33,8 +33,7 @@ impl ScratchWatch {
             if hub.is_stopping() {
                 return false;
             }
-            let space = scratch::free_text(Some(free));
-            let body = format!("Low scratch space — {space}\nRun `collab scratch` to see what uses space.\n\n{projects}");
+            let body = scratch_warning(free, &projects);
             let about = About { step: Some(scratch::SPACE_WARNING.into()), ..About::default() };
             match hub.notice_to("scratch", &body, None, about) {
                 Ok(_) => true,
@@ -51,6 +50,15 @@ impl ScratchWatch {
             self.warned = scratch::low_space(free.bytes) && (self.warned || post(free));
         }
     }
+}
+
+fn scratch_warning(free: scratch::FreeSpace, projects: &str) -> String {
+    let space = scratch::free_text(Some(free));
+    format!(
+        "Low scratch space — {space}\n\
+         A write can fail with `Disk quota exceeded` while `df` shows free space. Free space before you start the same build again.\n\
+         Run `collab scratch` to see what uses space.\n\n{projects}"
+    )
 }
 
 /// A build written to this recently is taken as in use, whatever the
