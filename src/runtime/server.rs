@@ -24,7 +24,7 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use serde_json::value::RawValue;
@@ -265,12 +265,19 @@ pub(crate) fn start_behind(paths: &Paths, mut door: Door, stop: Option<&AtomicBo
     // a scheduled task comes on the board at its time; one whose time
     // passed while collab was not running, at once
     let due = hub.clone();
+    let scratch_data = data.clone();
     let due = log::spawn(thread::Builder::new().name("due".into()), move || {
+        let mut scratch = builds::ScratchWatch::default();
+        let mut scratch_at = Instant::now();
         loop {
             {
                 let Some(_work) = due.admit() else { break };
                 if let Err(e) = due.fire_due(chrono::Local::now().timestamp()) {
                     crate::log!("collab: scheduled tasks: {e}");
+                }
+                if Instant::now() >= scratch_at {
+                    scratch_at = Instant::now() + Duration::from_secs(60);
+                    scratch.check(&due, &scratch_data);
                 }
             }
             if !due.work_delay(Duration::from_secs(15)) {

@@ -26,6 +26,20 @@ use crate::store::{self, Session};
 
 const LOCK: &str = "[[package]]\nname = \"dep\"\nsource = \"registry+x\"\n\n[[package]]\nname = \"app\"\n";
 
+#[test]
+fn a_scratch_warning_repeats_only_after_a_recovery() {
+    let mut watch = ScratchWatch::default();
+    let free = |bytes| Some(scratch::FreeSpace { bytes, quota_limited: true });
+    let mut seen = Vec::new();
+    for space in [free(scratch::WARN_FREE - 1), free(0), None, free(0), free(scratch::WARN_FREE), free(0)] {
+        watch.sample(space, |free| {
+            seen.push(free.bytes);
+            true
+        });
+    }
+    assert_eq!(seen, [scratch::WARN_FREE - 1, 0]);
+}
+
 struct Bed {
     paths: Paths,
     hub: Arc<Hub>,

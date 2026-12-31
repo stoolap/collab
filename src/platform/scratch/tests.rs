@@ -211,7 +211,7 @@ fn builds_go_under_the_base_the_person_set_and_stay_in_the_data_without_a_usable
     assert_eq!(check_build(data), fallback);
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[test]
 fn free_bytes_reads_the_filesystem_of_the_nearest_directory_there() {
     let dir = tempfile::tempdir().unwrap();
@@ -235,13 +235,30 @@ fn the_quota_of_a_fifo_with_no_writer_is_none_at_once() {
 
 #[test]
 fn a_full_quota_leaves_nothing_free_and_an_unread_one_leaves_the_disks_free_bytes() {
-    // the disk shows 6 GB free, the quota is used up
-    assert_eq!(free_of(Some(6 << 30), Some(0)), Some(0));
-    assert_eq!(free_of(Some(1 << 30), Some(6 << 30)), Some(1 << 30));
+    let space = |bytes, quota_limited| Some(FreeSpace { bytes, quota_limited });
+    // The disk has space for three clean builds, but the quota is used up.
+    let limited = free_of(Some(8 << 30), Some(0));
+    assert_eq!(limited, space(0, true));
+    assert!(!low_space(8 << 30));
+    assert!(low_space(limited.unwrap().bytes));
+    assert_eq!(free_of(Some(1 << 30), Some(6 << 30)), space(1 << 30, false));
     // no quota read: the disk's free bytes
-    assert_eq!(free_of(Some(6 << 30), None), Some(6 << 30));
-    assert_eq!(free_of(None, Some(2 << 30)), Some(2 << 30));
+    assert_eq!(free_of(Some(6 << 30), None), space(6 << 30, false));
+    assert_eq!(free_of(None, Some(2 << 30)), space(2 << 30, true));
     assert_eq!(free_of(None, None), None);
+}
+
+#[test]
+fn scratch_reports_the_largest_project_first_and_labels_a_stopped_measurement() {
+    let shared = tempfile::tempdir().unwrap();
+    let projects: Vec<_> = ["one", "two"].iter().map(|name| shared.path().join(name)).collect();
+    for (i, root) in projects.iter().enumerate() {
+        fs::create_dir(root).unwrap();
+        fs::write(root.join("data"), vec![0; i + 1]).unwrap();
+    }
+    let until = Instant::now() + std::time::Duration::from_secs(5);
+    assert_eq!(project_sizes(projects.clone(), until, || false), "Scratch use by project:\n- \"two\": 2 B\n- \"one\": 1 B");
+    assert_eq!(project_sizes(projects, until, || true), "Scratch use by project:\n- \"one\": not measured\n- \"two\": not measured");
 }
 
 #[test]

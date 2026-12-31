@@ -169,6 +169,7 @@ pub(crate) fn loud(e: &Entry) -> Option<ui::Token> {
         "review" if e.text.contains(" sent back task ") => Some(ui::Token::Warning),
         "merge" if e.text.starts_with("merged ") => Some(ui::Token::Success),
         "merge" => Some(ui::Token::Warning),
+        "scratch" if e.about.step.as_deref() == Some(crate::platform::scratch::SPACE_WARNING) => Some(ui::Token::Warning),
         "review" | "done" | "ready" | "restart" | "poll" => Some(ui::Token::Info),
         _ => None,
     }

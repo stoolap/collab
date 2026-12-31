@@ -270,15 +270,39 @@ fn member_dirs(root: &Path, names: [&str; 2]) -> Vec<(String, PathBuf)> {
 /// or what is left of the user's quota there when that is less. None
 /// where neither can be read.
 pub fn free_bytes(path: &Path) -> Option<u64> {
+    free_space(path).map(|space| space.bytes)
+}
+
+/// What a build takes from nothing: a member's directory measured 2.1 GB
+/// on 15 December 2026. Measure again when the build's size changes.
+pub(crate) const CLEAN_BUILD: u64 = 2100 << 20;
+/// Leave room for three members to start builds at the same time.
+pub(crate) const WARN_FREE: u64 = 3 * CLEAN_BUILD;
+pub(crate) const SPACE_WARNING: &str = "scratch.low";
+
+pub(crate) fn low_space(free: u64) -> bool {
+    free < WARN_FREE
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FreeSpace {
+    pub bytes: u64,
+    pub quota_limited: bool,
+}
+
+#[cfg(not(windows))]
+pub(crate) fn free_space(path: &Path) -> Option<FreeSpace> {
     free_of(disk_free(path), quota_left(path))
 }
 
-/// What is free from the disk's free bytes and what is left of the
-/// quota: the lesser, or the one that was read.
-fn free_of(disk: Option<u64>, quota: Option<u64>) -> Option<u64> {
-    match (disk, quota) {
-        (Some(disk), Some(quota)) => Some(disk.min(quota)),
-        (disk, quota) => disk.or(quota),
+/// The lesser of the disk's free space and the quota, or the one that
+/// was read. Keep the source so a warning can explain a gap with `df`.
+#[cfg(any(not(windows), test))]
+fn free_of(disk: Option<u64>, quota: Option<u64>) -> Option<FreeSpace> {
+    if let Some(quota) = quota.filter(|q| disk.is_none_or(|d| *q < d)) {
+        Some(FreeSpace { bytes: quota, quota_limited: true })
+    } else {
+        disk.map(|bytes| FreeSpace { bytes, quota_limited: false })
     }
 }
 
@@ -287,7 +311,7 @@ fn free_of(disk: Option<u64>, quota: Option<u64>) -> Option<u64> {
 /// mounted with usrquota (systemd gives a user about 80% of /tmp) has
 /// no device, so it is asked through a descriptor (quotactl_fd, Linux 5.14).
 #[cfg(target_os = "linux")]
-pub fn quota_left(path: &Path) -> Option<u64> {
+fn quota_left(path: &Path) -> Option<u64> {
     use std::os::fd::AsRawFd;
     use std::os::unix::fs::OpenOptionsExt;
     let at = path.ancestors().find(|p| p.exists())?;
@@ -308,8 +332,8 @@ pub fn quota_left(path: &Path) -> Option<u64> {
     Some(limit.saturating_sub(q.dqb_curspace))
 }
 
-#[cfg(not(target_os = "linux"))]
-pub fn quota_left(_: &Path) -> Option<u64> {
+#[cfg(not(any(target_os = "linux", windows)))]
+fn quota_left(_: &Path) -> Option<u64> {
     None
 }
 
@@ -332,7 +356,23 @@ fn disk_free(path: &Path) -> Option<u64> {
     Some(st.f_bavail as u64 * st.f_frsize as u64)
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+pub(crate) fn free_space(path: &Path) -> Option<FreeSpace> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::ptr::null_mut;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+
+    let at = path.ancestors().find(|p| p.is_dir())?;
+    let name: Vec<u16> = at.as_os_str().encode_wide().chain([0]).collect();
+    let mut available = 0;
+    let mut total_free = 0;
+    // SAFETY: name ends in NUL, both outputs are writable, and the omitted
+    // output is optional. The first output accounts for the caller's quota.
+    let ok = unsafe { GetDiskFreeSpaceExW(name.as_ptr(), &mut available, null_mut(), &mut total_free) };
+    (ok != 0).then_some(FreeSpace { bytes: available, quota_limited: available < total_free })
+}
+
+#[cfg(not(any(unix, windows)))]
 fn disk_free(_: &Path) -> Option<u64> {
     None
 }
@@ -445,6 +485,35 @@ pub fn bytes(n: u64) -> String {
         unit += 1;
     }
     if v < 10.0 { format!("{v:.1} {}", UNITS[unit]) } else { format!("{v:.0} {}", UNITS[unit]) }
+}
+
+pub(crate) fn free_text(free: Option<FreeSpace>) -> String {
+    match free {
+        Some(space) if space.quota_limited => format!("{} free under your quota", bytes(space.bytes)),
+        Some(space) => format!("{} free to you", bytes(space.bytes)),
+        None => "free space not measured".to_owned(),
+    }
+}
+
+/// `root` is the validated group directory returned by `root(data)`.
+pub(crate) fn projects_text(root: &Path, until: Instant, stop: impl Fn() -> bool) -> String {
+    // Unit tests use a single isolated scratch directory, with no siblings.
+    let projects = if cfg!(test) { Ok(vec![root.to_owned()]) } else { dirs(root.parent().unwrap_or(root)) };
+    let Ok(projects) = projects else { return "Scratch use by project not measured.".to_owned() };
+    project_sizes(projects, until, stop)
+}
+
+fn project_sizes(projects: Vec<PathBuf>, until: Instant, stop: impl Fn() -> bool) -> String {
+    use std::fmt::Write as _;
+
+    let mut rows: Vec<_> = projects.into_iter().filter_map(|dir| Some((size(&dir, false, until, &stop), dir.file_name()?.to_owned()))).collect();
+    rows.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let mut out = "Scratch use by project:".to_owned();
+    for (size, name) in rows {
+        let size = size.map_or_else(|| "not measured".to_owned(), bytes);
+        let _ = write!(out, "\n- {name:?}: {size}");
+    }
+    out
 }
 
 #[cfg(test)]

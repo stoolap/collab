@@ -32,6 +32,7 @@ use crate::harness::claude::probe;
 use crate::harness::claude::{ClaudeStatus, claude_auth, signed};
 use crate::harness::{antigravity, claude, others, provider};
 use crate::platform::paths::Paths;
+use crate::platform::scratch::{FreeSpace, free_space};
 use crate::runtime::member::sign_in::Provider;
 use crate::{mcp, mcp_config, settings_paths, trust, update};
 
@@ -195,15 +196,14 @@ pub fn run(dir: &Path) -> std::io::Result<Result<String, String>> {
         version(update::latest(), update::automatic())
     });
     lines.push(data(&paths.data));
-    lines.push(scratch(super::scratch::report(&paths, std::time::Instant::now() + Duration::from_secs(10))));
+    let report = super::scratch::report(&paths, std::time::Instant::now() + Duration::from_secs(10));
+    let free = report.as_ref().ok().and_then(|r| free_space(&r.root));
+    lines.push(scratch(report, free));
     if let Some(setting) = crate::platform::scratch::build_root(&paths.data) {
         let until = std::time::Instant::now() + Duration::from_secs(10);
         let size = |d: &Path| crate::platform::scratch::size(d, false, until, || false);
         let old = disk_builds(&paths.data).into_iter().filter_map(|d| Some((size(&d)?, d))).filter(|(n, _)| *n > 0);
-        let room = setting.as_ref().ok().map(|root| {
-            let quota = crate::platform::scratch::quota_left(root).is_some();
-            (build_bytes(root, until), crate::platform::scratch::free_bytes(root), quota)
-        });
+        let room = setting.as_ref().ok().map(|root| (build_bytes(root, until), free_space(root)));
         lines.extend(builds(setting, room.unwrap_or_default(), &paths.data, old.collect()));
     }
     let runs = crate::platform::ipc::connect(&paths.sock).is_ok();
@@ -599,14 +599,19 @@ fn rows(tables: Result<Vec<(String, i64)>, String>) -> Line {
 
 /// "scratch: 12 GB, 9.1 GB can be deleted"; a scratch collab cannot use
 /// says why, as no member is told of one then.
-fn scratch(report: Result<super::scratch::Report, String>) -> Line {
-    use crate::platform::scratch::bytes;
+fn scratch(report: Result<super::scratch::Report, String>, free: Option<FreeSpace>) -> Line {
+    use crate::platform::scratch::{bytes, free_text, low_space};
     match report {
         Ok(r) if r.tasks_unavailable => line(Mark::Warn, "scratch: cannot read the task states; no scratch directories can be deleted", ""),
         Ok(r) => {
             let some = if r.rows.iter().any(|row| row.size.is_none()) { "over " } else { "" };
+            let mut what = format!("scratch: {some}{}, {} can be deleted", bytes(r.total()), bytes(r.deletable()));
+            if free.is_some_and(|space| low_space(space.bytes)) {
+                what.push_str(&format!("; {}", free_text(free)));
+                return line(Mark::Warn, what, "collab scratch");
+            }
             let fix = if r.deletable() > 0 { "collab scratch --clean" } else { "" };
-            line(Mark::Ok, format!("scratch: {some}{}, {} can be deleted", bytes(r.total()), bytes(r.deletable())), fix)
+            line(Mark::Ok, what, fix)
         }
         Err(why) => line(Mark::Warn, format!("scratch: none for members ({why})"), "remove or fix that path, then restart collab"),
     }
@@ -624,11 +629,11 @@ fn disk_builds(data: &Path) -> Vec<PathBuf> {
 }
 
 /// Where builds go with a build-dir file: there, or the reason they stay
-/// in the data. There, `room` is the bytes its builds hold, its free
-/// bytes and whether a user quota was read into them. Then the old builds (bytes, path) left in the data, which
+/// in the data. There, `room` is the bytes its builds hold and its free
+/// space. Then the old builds (bytes, path) left in the data, which
 /// collab does not delete on its own.
-fn builds(setting: Result<PathBuf, String>, room: (u64, Option<u64>, bool), data: &Path, old: Vec<(u64, PathBuf)>) -> Vec<Line> {
-    use crate::platform::scratch::bytes;
+fn builds(setting: Result<PathBuf, String>, room: (u64, Option<FreeSpace>), data: &Path, old: Vec<(u64, PathBuf)>) -> Vec<Line> {
+    use crate::platform::scratch::{bytes, free_text, low_space};
     let root = match setting {
         Ok(root) => root,
         Err(why) => {
@@ -640,10 +645,9 @@ fn builds(setting: Result<PathBuf, String>, room: (u64, Option<u64>, bool), data
             )];
         }
     };
-    let quota = if room.2 { "" } else { " (no user quota read)" };
-    let free = room.1.map_or_else(String::new, |n| format!(", {} free{quota}", bytes(n)));
+    let free = room.1.map_or_else(String::new, |space| format!(", {}", free_text(Some(space))));
     let what = format!("builds: in {}, {} there{free}; a member uses build-dir from its next start", root.display(), bytes(room.0));
-    let mut lines = vec![line(Mark::Ok, what, "")];
+    let mut lines = vec![if room.1.is_some_and(|space| low_space(space.bytes)) { line(Mark::Warn, what, "collab scratch") } else { line(Mark::Ok, what, "") }];
     if !old.is_empty() {
         let total = old.iter().map(|(n, _)| n).sum();
         let list = old.iter().map(|(_, d)| shell_word(&d.display().to_string())).collect::<Vec<_>>().join(" ");

@@ -5,17 +5,53 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::deps_archive::{self, DEBUG, RELEASE, Root};
+use crate::platform::scratch;
 use crate::platform::scratch::{archive_dir, build_parts, build_root, free_bytes, member_builds};
-use crate::runtime::hub::Hub;
+use crate::runtime::hub::{About, Hub};
 use crate::runtime::worktree::{TARGET_VAR, build_size, built_at, idle_for, member_target, remove_build, vars_in};
 use crate::store::Held;
 
-/// What a build takes from nothing: a member's directory measured 2.1 GB
-/// on 15 December 2026. Measure again when the build's size changes.
-pub(super) const CLEAN_BUILD: u64 = 2100 << 20;
+pub(super) use crate::platform::scratch::CLEAN_BUILD;
+
+#[derive(Default)]
+pub(super) struct ScratchWatch {
+    warned: bool,
+}
+
+impl ScratchWatch {
+    pub(super) fn check(&mut self, hub: &Hub, data: &Path) {
+        // Server tests must not depend on free space on the host.
+        if cfg!(test) || hub.is_stopping() {
+            return;
+        }
+        let Ok(root) = scratch::root(data) else { return };
+        self.sample(scratch::free_space(&root), |free| {
+            let projects = scratch::projects_text(&root, Instant::now() + Duration::from_secs(10), || hub.is_stopping());
+            if hub.is_stopping() {
+                return false;
+            }
+            let space = scratch::free_text(Some(free));
+            let body = format!("Low scratch space — {space}\nRun `collab scratch` to see what uses space.\n\n{projects}");
+            let about = About { step: Some(scratch::SPACE_WARNING.into()), ..About::default() };
+            match hub.notice_to("scratch", &body, None, about) {
+                Ok(_) => true,
+                Err(e) => {
+                    crate::log!("collab: scratch space notice: {e}");
+                    false
+                }
+            }
+        });
+    }
+
+    fn sample(&mut self, free: Option<scratch::FreeSpace>, post: impl FnOnce(scratch::FreeSpace) -> bool) {
+        if let Some(free) = free {
+            self.warned = scratch::low_space(free.bytes) && (self.warned || post(free));
+        }
+    }
+}
 
 /// A build written to this recently is taken as in use, whatever the
 /// screen saw: `collab serve` has no screen to tell a running turn.

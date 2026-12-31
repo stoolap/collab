@@ -40,6 +40,39 @@ fn toasts(view: &View<Msg>) -> Vec<Value> {
 }
 
 #[test]
+fn scratch_space_warns_on_both_screens_without_brightening_task_scratch() {
+    let mut app = App::offline(&["finch", "pebble"]);
+    app.tern = true;
+    task(&mut app, "scratch", "finch", None, 2650, "", "Scratch recorded for task 2650.");
+    let quiet = app.entries.len() - 1;
+    let head = "Low scratch space — 2.6 GB free under your quota";
+    let body = format!("{head}\nRun `collab scratch` to see what uses space.\n\nScratch use by project:\n- \"export\": 23 GB\n- \"preview\": 4.0 GB");
+    let i = app.entry("collab", None, Kind::Notice, body, String::new());
+    app.entries[i].topic = "scratch".into();
+    app.entries[i].about.step = Some(crate::platform::scratch::SPACE_WARNING.into());
+
+    let now = Instant::now();
+    for web in [false, true] {
+        app.surface.browser = web;
+        assert!(!app.boxed(&app.entries[quiet]));
+        assert!(app.boxed(&app.entries[i]));
+        let card = app.transcript_node(i, false, true, false).to_json().to_string();
+        assert!(card.contains("warning") && card.contains("collab scratch") && card.contains("23 GB"), "{card}");
+        let view = if web { app.view_for_web(None, now, &[]) } else { app.view_at(now) };
+        let toasts = toasts(&view);
+        assert_eq!(toasts.len(), 1);
+        assert_eq!(toasts[0]["p"]["text"], head);
+        if let Some(dir) = std::env::var_os("COLLAB_SCRATCH_FRAMES") {
+            let dir = Path::new(&dir).canonicalize().unwrap();
+            let temp = std::env::temp_dir().canonicalize().unwrap();
+            assert!(dir.starts_with(&temp) && dir != temp);
+            let (file, options) = if web { ("scratch-web.jsonl", SurfaceOptions::inline()) } else { ("scratch-tern.jsonl", SurfaceOptions::screen()) };
+            record_view(&dir.join(file), options, view);
+        }
+    }
+}
+
+#[test]
 fn web_notices_keep_separate_keys_and_do_not_replay_before_connect() {
     let mut app = App::offline(&["finch", "pebble"]);
     app.tern = true;

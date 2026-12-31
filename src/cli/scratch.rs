@@ -131,7 +131,7 @@ pub fn run(dir: &Path, clean: bool) -> io::Result<()> {
     let report = report(&paths, Instant::now() + Duration::from_secs(120)).map_err(io::Error::other)?;
     let size = |s: Option<u64>| s.map_or_else(|| "not measured".to_owned(), scratch::bytes);
     if !clean || report.tasks_unavailable {
-        println!("scratch: {}", report.root.display());
+        println!("{}", space_report(&report.root, scratch::free_space(&report.root)));
         for r in &report.rows {
             let task = r.entry.task.map_or_else(|| "-".to_owned(), |id| id.to_string());
             let mark = if r.deletable { "  can delete" } else { "" };
@@ -162,6 +162,12 @@ pub fn run(dir: &Path, clean: bool) -> io::Result<()> {
         0 => Ok(()),
         n => Err(io::Error::other(format!("{n} directories were not deleted"))),
     }
+}
+
+fn space_report(root: &Path, free: Option<scratch::FreeSpace>) -> String {
+    let free = scratch::free_text(free);
+    let projects = scratch::projects_text(root, Instant::now() + Duration::from_secs(10), || false);
+    format!("scratch: {} ({free})\n{projects}", root.display())
 }
 
 /// Deletes `gone`, each only if its task can still go by the states read

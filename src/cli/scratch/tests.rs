@@ -1,6 +1,16 @@
 use super::*;
 use std::process::Command;
 
+#[test]
+fn scratch_prints_free_space_and_project_use() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("sample-project");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(root.join("file"), "abc").unwrap();
+    let report = space_report(&root, Some(scratch::FreeSpace { bytes: 3_000_000_000, quota_limited: true }));
+    assert_eq!(report, format!("scratch: {} (3.0 GB free under your quota)\nScratch use by project:\n- \"sample-project\": 3 B", root.display()));
+}
+
 fn task(status: &str, no_commit: bool, done_at: Option<&str>) -> TaskState {
     TaskState { id: 1, status: status.into(), no_commit, done_at: done_at.map(str::to_owned) }
 }

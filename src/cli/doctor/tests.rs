@@ -17,25 +17,29 @@ fn doctor_counts_the_benchmark_target_once() {
 #[test]
 fn doctor_says_where_builds_go_and_what_old_ones_hold() {
     let data = Path::new("/d");
-    let l = builds(Err("build-dir names tmp, not an absolute path".into()), (0, None, false), data, Vec::new());
+    let space = |bytes, quota_limited| Some(FreeSpace { bytes, quota_limited });
+    let l = builds(Err("build-dir names tmp, not an absolute path".into()), (0, None), data, Vec::new());
     assert_eq!(l.len(), 1);
     assert!(matches!(l[0].mark, Mark::Warn));
     assert_eq!(l[0].what, "builds: in /d, as build-dir cannot be used (build-dir names tmp, not an absolute path)");
     assert_eq!(l[0].fix, format!("fix or remove {}", data.join("build-dir").display()));
-    let l = builds(Ok("/tmp/collab-1/g-1".into()), (4_200_000_000, Some(11_000_000_000), true), data, Vec::new());
+    let l = builds(Ok("/tmp/collab-1/g-1".into()), (4_200_000_000, space(11_000_000_000, true)), data, Vec::new());
     assert_eq!(l.len(), 1);
-    assert_eq!(l[0].what, "builds: in /tmp/collab-1/g-1, 4.2 GB there, 11 GB free; a member uses build-dir from its next start");
-    // with no quota read, the free bytes are the disk's
-    let l = builds(Ok("/tmp/collab-1/g-1".into()), (0, Some(11_000_000_000), false), data, Vec::new());
-    assert_eq!(l[0].what, "builds: in /tmp/collab-1/g-1, 0 B there, 11 GB free (no user quota read); a member uses build-dir from its next start");
-    let l = builds(Ok("/tmp/collab-1/g-1".into()), (0, None, false), data, Vec::new());
+    assert_eq!(l[0].what, "builds: in /tmp/collab-1/g-1, 4.2 GB there, 11 GB free under your quota; a member uses build-dir from its next start");
+    let l = builds(Ok("/tmp/collab-1/g-1".into()), (0, space(11_000_000_000, false)), data, Vec::new());
+    assert_eq!(l[0].what, "builds: in /tmp/collab-1/g-1, 0 B there, 11 GB free to you; a member uses build-dir from its next start");
+    let l = builds(Ok("/tmp/collab-1/g-1".into()), (0, None), data, Vec::new());
     assert_eq!(l[0].what, "builds: in /tmp/collab-1/g-1, 0 B there; a member uses build-dir from its next start");
+    for (free, warn) in [(crate::platform::scratch::WARN_FREE - 1, true), (crate::platform::scratch::WARN_FREE, false)] {
+        let l = builds(Ok("/tmp/collab-1/g-1".into()), (0, space(free, true)), data, Vec::new());
+        assert_eq!(matches!(l[0].mark, Mark::Warn), warn);
+    }
     let old = vec![(2_000_000_000, "/d/check-target".into()), (1_500_000_000, "/d/worktrees/ann/target".into())];
-    let l = builds(Ok("/tmp/collab-1/g-1".into()), (0, None, false), data, old);
+    let l = builds(Ok("/tmp/collab-1/g-1".into()), (0, None), data, old);
     assert_eq!((l[1].what.as_str(), l[1].fix.as_str()), ("old builds in the data: 3.5 GB", "rm -rf /d/check-target /d/worktrees/ann/target"));
     // a path with a space or a quote stays one word
     let old = vec![(1, "/my data/check-target".into()), (1, "/d/it's/target".into())];
-    let l = builds(Ok("/tmp/collab-1/g-1".into()), (0, None, false), data, old);
+    let l = builds(Ok("/tmp/collab-1/g-1".into()), (0, None), data, old);
     assert_eq!(l[1].fix, r"rm -rf '/my data/check-target' '/d/it'\''s/target'");
 }
 
@@ -46,12 +50,14 @@ fn doctor_sums_the_scratch_or_says_why_members_have_none() {
 
     let row = |task, size, deletable| Row { entry: Entry { member: "ann".into(), task, path: "/x".into() }, state: String::new(), size, deletable };
     let report = |rows| Ok(Report { root: "/x".into(), rows, tasks_unavailable: false });
-    let s = scratch(report(vec![row(None, Some(2_000), false), row(Some(1), Some(3_000_000), true)]));
+    let s = scratch(report(vec![row(None, Some(2_000), false), row(Some(1), Some(3_000_000), true)]), None);
     assert_eq!((s.what.as_str(), s.fix.as_str()), ("scratch: 3.0 MB, 3.0 MB can be deleted", "collab scratch --clean"));
-    let s = scratch(report(vec![row(Some(1), None, false)]));
+    let s = scratch(report(vec![row(Some(1), None, false)]), None);
     assert_eq!((s.what.as_str(), s.fix.as_str()), ("scratch: over 0 B, 0 B can be deleted", ""));
-    let s = scratch(Err("/tmp/collab-1000 belongs to another user".into()));
+    let s = scratch(Err("/tmp/collab-1000 belongs to another user".into()), None);
     assert!(matches!(s.mark, Mark::Warn) && s.what == "scratch: none for members (/tmp/collab-1000 belongs to another user)", "{}", s.what);
+    let s = scratch(report(vec![]), Some(crate::platform::scratch::FreeSpace { bytes: 0, quota_limited: true }));
+    assert_eq!(shown(&s), "! scratch: 0 B, 0 B can be deleted; 0 B free under your quota → collab scratch");
 }
 
 #[test]
