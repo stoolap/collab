@@ -3,6 +3,115 @@ use std::fs;
 use super::*;
 use crate::platform::run::in_container;
 
+#[test]
+fn advance_member_branch_preserves_local_work() {
+    for case in
+        ["clean", "ahead", "tracked overlap", "tracked separate", "staged", "untracked", "ignored", "other branch", "detached", "other worktree", "stopped"]
+    {
+        let r = Repository::new();
+        let root = &r.paths.root;
+        for file in ["changed", "separate"] {
+            fs::write(root.join(file), "base\n").unwrap();
+            r.git(&["add", file]);
+        }
+        fs::write(root.join(".gitignore"), "ignored\n").unwrap();
+        r.git(&["add", ".gitignore"]);
+        let base = r.commit(root, "initial files");
+        let tree = workdir(&r.paths, "ann");
+        assert_eq!(r.at(&tree, &["branch", "--show-current"]), "collab/ann");
+        fs::write(root.join("changed"), "main\n").unwrap();
+        for file in ["added", "ignored"] {
+            fs::write(root.join(file), "main\n").unwrap();
+        }
+        r.git(&["add", "-f", "changed", "added", "ignored"]);
+        let main = r.commit(root, "advance main");
+        let file = match case {
+            "ahead" => {
+                r.commit(&tree, "member commit");
+                None
+            }
+            "tracked overlap" => Some("changed"),
+            "tracked separate" | "staged" => Some("separate"),
+            "untracked" => Some("added"),
+            "ignored" => Some("ignored"),
+            "other branch" | "other worktree" => {
+                r.at(&tree, &["switch", "-qc", "other"]);
+                if case == "other worktree" {
+                    r.git(&["worktree", "add", r.temp.path().join("foreign").to_str().unwrap(), "collab/ann"]);
+                }
+                None
+            }
+            "detached" => {
+                r.at(&tree, &["switch", "-q", "--detach"]);
+                None
+            }
+            _ => None,
+        };
+        if let Some(file) = file {
+            fs::write(tree.join(file), "member\n").unwrap();
+            if case == "staged" {
+                r.at(&tree, &["add", file]);
+            }
+        }
+        let before = r.git(&["rev-parse", "refs/heads/collab/ann"]);
+        let outcome = advance_member_branch(root, &tree, "ann", &|| case == "stopped");
+        let after = r.git(&["rev-parse", "refs/heads/collab/ann"]);
+        let head = r.at(&tree, &["rev-parse", "HEAD"]);
+        match case {
+            "clean" => assert_eq!((outcome, after, head), (Ok(Some((base, main.clone()))), main.clone(), main)),
+            "other branch" | "detached" => assert_eq!((outcome, after, head), (Ok(None), main, base)),
+            "ahead" => assert_eq!((outcome, after, head), (Ok(None), before.clone(), before)),
+            _ => {
+                assert!(outcome.is_err(), "{case}");
+                assert_eq!(after, before, "{case}");
+                assert_eq!(head, base, "{case}");
+            }
+        }
+        if let Some(file) = file {
+            assert_eq!(fs::read_to_string(tree.join(file)).unwrap(), "member\n", "{case}");
+        }
+    }
+}
+
+#[test]
+fn advance_member_branch_handles_a_large_merge_summary() {
+    let r = Repository::new();
+    let root = &r.paths.root;
+    let tree = workdir(&r.paths, "ann");
+    let old = r.git(&["rev-parse", "HEAD"]);
+    r.git(&["config", "merge.stat", "true"]);
+    for i in 0..1_500 {
+        fs::write(root.join(format!("file-{i:04}-with-a-long-name-for-the-merge-summary.txt")), "new\n").unwrap();
+    }
+    r.git(&["add", "--all"]);
+    let main = r.commit(root, "wide change");
+    assert!(r.git(&["diff", "--stat", &old, &main]).len() > 65_536);
+    assert_eq!(advance_member_branch(root, &tree, "ann", &|| false), Ok(Some((old, main.clone()))));
+    assert_eq!(r.at(&tree, &["rev-parse", "HEAD"]), main);
+}
+
+#[cfg(unix)]
+#[test]
+fn advance_member_branch_stops_during_git_status() {
+    use std::os::unix::fs::PermissionsExt;
+    let r = Repository::new();
+    let root = &r.paths.root;
+    let tree = workdir(&r.paths, "ann");
+    let old = r.git(&["rev-parse", "HEAD"]);
+    r.commit(root, "advance main");
+    let hook = r.temp.path().join("monitor");
+    fs::write(&hook, "#!/bin/sh\ntouch marker\nsleep 30\n").unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o700)).unwrap();
+    r.git(&["config", "core.fsmonitor", hook.to_str().unwrap()]);
+    let marker = tree.join("marker");
+    let start = std::time::Instant::now();
+    let result = advance_member_branch(root, &tree, "ann", &|| marker.exists());
+    assert_eq!(result, Err("cannot check the member worktree"));
+    assert!(marker.exists());
+    assert!(start.elapsed() < std::time::Duration::from_secs(5));
+    assert_eq!(r.git(&["rev-parse", "refs/heads/collab/ann"]), old);
+}
+
 /// A repository with a commit, whose group's data is in `data`.
 struct Repository {
     paths: Paths,

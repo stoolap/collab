@@ -82,6 +82,13 @@ impl Session {
         Ok((self.describe(task, title, changed)?, staged))
     }
 
+    /// A fast-forward made by claim advances its own baseline, not the member's work.
+    pub(crate) fn advance_task_context_head(&self, task: i64, member: &str, old: &str, new: &str) -> Result<()> {
+        self.db
+            .execute("UPDATE task_context_starts SET head = $4 WHERE task = $1 AND member = $2 AND head = $3 AND mode = 'pending'", (task, member, old, new))?;
+        Ok(())
+    }
+
     /// Stages the record before an idle, single-task wake, with no claim yet.
     pub fn offer_task_context(&self, task: i64, member: &str, ids: StartIds<'_>) -> Result<bool> {
         let mut tx = self.db.begin()?;

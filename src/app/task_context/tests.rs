@@ -325,12 +325,15 @@ fn claim_in_turn(trial: Trial, tool: &str) -> InTurn {
         // a file where the gates' folder goes
         std::fs::write(app.paths.data.join("task-starts"), "").unwrap();
     }
+    git(&app.paths.root, &["init", "-q", "-b", "main"]);
+    git(&app.paths.root, &["commit", "--allow-empty", "-qm", "Base"]);
     let (hub, server) = server::start(&app.paths).unwrap();
     app.hub = hub;
-    let dir = app.paths.data.join("worktrees/ann");
-    std::fs::create_dir_all(&dir).unwrap();
-    git(&dir, &["init", "-q"]);
-    git(&dir, &["commit", "--allow-empty", "-qm", "Base"]);
+    let dir = crate::runtime::worktree::workdir(&app.paths, "ann");
+    let before = trial::clean_head(&dir, || false).unwrap();
+    if tool == "claim" {
+        git(&app.paths.root, &["commit", "--allow-empty", "-qm", "Main advances"]);
+    }
     app.agents[0].dir = dir.clone();
     let [input, release, old_path] = fake_claude(&mut app, trial != Trial::Off);
     let old = app.agents[0].session.clone();
@@ -374,6 +377,7 @@ fn claim_in_turn(trial: Trial, tool: &str) -> InTurn {
     };
     // a claim that takes no task leaves the turn its tools
     assert_eq!(call("claim", serde_json::json!({"id":7}))["result"]["isError"], true);
+    assert_eq!(trial::clean_head(&dir, || false).as_deref(), Some(before.as_str()));
     assert!(!hook_refuses(&app, "Bash"));
     let reply = call(tool, arguments);
     let text = reply["result"]["content"][0]["text"].as_str().unwrap();
@@ -384,6 +388,13 @@ fn claim_in_turn(trial: Trial, tool: &str) -> InTurn {
     assert_eq!(notice.about.step.as_deref(), enabled.then_some(trial::CLAIM_START));
     app.posted(notice);
     let start = app.hub.read(|s| s.pending_task_context("ann")).unwrap();
+    if tool == "claim" {
+        let head = trial::clean_head(&dir, || false).unwrap();
+        assert_ne!(head, before);
+        if let Some(start) = &start {
+            assert_eq!(start.head.as_deref(), Some(head.as_str()));
+        }
+    }
     assert_eq!(start.is_some() && app.hold_for_task_context(0), enabled);
     assert!(app.agents[0].status == Status::Working);
     assert_eq!(app.agents[0].session, old);

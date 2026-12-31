@@ -323,6 +323,11 @@ pub(crate) fn git_out_within(root: &Path, args: &[&str], limit: Duration, stoppe
     Some(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
+/// For operations that only need the exit status. Do not give Git a pipe to fill.
+pub(crate) fn git_ok_within(root: &Path, args: &[&str], limit: Duration, stopped: &dyn Fn() -> bool) -> bool {
+    git_within(root, args, Stdio::null(), Stdio::null(), limit, stopped).is_some()
+}
+
 /// Read an immutable blob whose size the caller checked. Spool the output
 /// while Git runs, so it does not stop at the capacity of a pipe.
 pub(crate) fn git_blob_within(root: &Path, oid: &str, size: u64, limit: Duration, stopped: &dyn Fn() -> bool) -> Option<String> {

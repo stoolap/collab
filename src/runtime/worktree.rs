@@ -322,6 +322,65 @@ pub(crate) fn main_tree_at(paths: &Paths, head: &str) -> (Command, PathBuf) {
     (cmd, dir)
 }
 
+/// Advance an idle member branch, without changing another worktree's files.
+/// Return the old and new HEAD only when the checked-out branch moved.
+pub(crate) fn advance_member_branch(root: &Path, tree: &Path, name: &str, stopped: &dyn Fn() -> bool) -> Result<Option<(String, String)>, &'static str> {
+    use crate::runtime::hub::{git_ok_within, git_out_within, git_text_within};
+    use std::time::Duration;
+
+    if !tree.is_dir() {
+        return Ok(None);
+    }
+    const LIMIT: Duration = Duration::from_secs(5);
+    let git = |dir: &Path, args: &[&str]| git_out_within(dir, args, LIMIT, stopped);
+    let branch = format!("refs/heads/{}", branch(name));
+    let old = git(root, &["rev-parse", "--verify", &branch]).ok_or("cannot read the member branch")?;
+    let main = git(root, &["rev-parse", "--verify", "HEAD"]).ok_or("cannot read the main checkout")?;
+    if old == main {
+        return Ok(None);
+    }
+    let base = git(root, &["merge-base", &old, &main]).ok_or("cannot find a common base")?;
+    if base != old {
+        return Ok(None);
+    }
+
+    let tree = crate::platform::paths::canonical(tree).map_err(|_| "cannot resolve the member worktree")?;
+    let entries = git_text_within(root, &["worktree", "list", "--porcelain", "-z"], 1 << 20, LIMIT, stopped).ok_or("cannot list the repository worktrees")?;
+    let mut member_found = false;
+    let mut member_has_branch = false;
+    for entry in entries.split("\0\0") {
+        let mut fields = entry.split('\0');
+        let Some(path) = fields.next().and_then(|field| field.strip_prefix("worktree ")) else { continue };
+        let own = Path::new(path) == tree;
+        member_found |= own;
+        if fields.any(|field| field.strip_prefix("branch ") == Some(&branch)) {
+            if !own {
+                return Err("the member branch is checked out in another worktree");
+            }
+            member_has_branch = true;
+        }
+    }
+    if !member_found {
+        return Err("the member worktree is not registered in this repository");
+    }
+    if member_has_branch {
+        let status = git(&tree, &["status", "--porcelain", "--untracked-files=no", "--ignore-submodules=none"]).ok_or("cannot check the member worktree")?;
+        if !status.is_empty() {
+            return Err("the member worktree has changed tracked files");
+        }
+        if git(&tree, &["symbolic-ref", "HEAD"]).as_deref() != Some(&branch) {
+            return Err("the member worktree changed branches");
+        }
+        if !git_ok_within(&tree, &["merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", "--no-stat", &main], LIMIT, stopped) {
+            return Err("Git refused the fast-forward, or it was interrupted; check for files in the way");
+        }
+        Ok(Some((old, main)))
+    } else {
+        git(root, &["update-ref", &branch, &main, &old]).ok_or("cannot advance the member branch ref")?;
+        Ok(None)
+    }
+}
+
 /// How big a build may grow before a restart removes it.
 pub const BUILD_LIMIT: u64 = 10 << 30;
 

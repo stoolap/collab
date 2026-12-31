@@ -1330,6 +1330,38 @@ pub(super) fn merge_repo() -> (tempfile::TempDir, Arc<Hub>, Paths) {
     (tmp, hub, paths)
 }
 
+#[cfg(unix)]
+#[test]
+fn a_successful_claim_advances_a_clean_member_branch_but_keeps_dirty_work() {
+    let (_tmp, _, paths) = merge_repo();
+    paths.make_data().unwrap();
+    let db = Database::open(&paths.dsn).unwrap();
+    store::init_schema(&db).unwrap();
+    let hub = Arc::new(Hub::new(Session::new(db).unwrap()).unwrap());
+    let tree = worktree::workdir(&paths, "ann");
+    let old = git(&tree, &["rev-parse", "HEAD"]).unwrap();
+    git(&paths.root, &["merge", "--ff-only", "collab/bob"]).unwrap();
+    let main = git(&paths.root, &["rev-parse", "HEAD"]).unwrap();
+    let mut ann = Local::join(hub, &paths, "ann").unwrap();
+    let go = AtomicBool::new(false);
+    let mut call = |name, args, id| ann.call(name, Some(&RawValue::from_string(String::from(args)).unwrap()), id, &go);
+    assert!(call("claim", r#"{"id":99}"#, "c0").1);
+    assert_eq!(git(&tree, &["rev-parse", "HEAD"]).unwrap(), old);
+
+    std::fs::write(tree.join("f"), "dirty").unwrap();
+    assert!(!call("task", r#"{"title":"First"}"#, "c1").1);
+    let (text, error) = call("claim", r#"{"id":1}"#, "c2");
+    assert!(!error && text.contains("the member worktree has changed tracked files"), "{text}");
+    assert_eq!(git(&tree, &["rev-parse", "HEAD"]).unwrap(), old);
+    assert_eq!(std::fs::read_to_string(tree.join("f")).unwrap(), "dirty");
+
+    git(&tree, &["restore", "f"]).unwrap();
+    assert!(!call("task", r#"{"title":"Second"}"#, "c3").1);
+    let (text, error) = call("claim", r#"{"id":2}"#, "c4");
+    assert!(!error && text.starts_with("claimed task 2"), "{text}");
+    assert_eq!(git(&tree, &["rev-parse", "HEAD"]).unwrap(), main);
+}
+
 #[test]
 fn main_flow_is_private_to_the_project_and_cannot_change_while_it_runs() {
     let a = tempfile::tempdir().unwrap();

@@ -611,7 +611,18 @@ impl Conn {
                     (false, false, None) => Some("done.alone"),
                 };
                 let about = About { sha: head.clone(), whom: reviewer.clone(), ..About::of(&self.name, Some(a.id), step) };
+                let mut branch_warning = None;
                 if claim {
+                    let tree = self.data.join("worktrees").join(&self.name);
+                    match worktree::advance_member_branch(&self.root, &tree, &self.name, &stopped) {
+                        Ok(Some((old, new))) if staged => {
+                            if let Err(e) = self.hub.write(|s| s.advance_task_context_head(a.id, &self.name, &old, &new)) {
+                                crate::log!("collab: could not update the starting HEAD of task {}: {e}", a.id);
+                            }
+                        }
+                        Ok(_) => {}
+                        Err(why) => branch_warning = Some(if stopped() { "stopped" } else { why }),
+                    }
                     self.hub.notice_to(call.name, &b.scratch, None, about).map_err(db)?;
                     self.hub.await_effort(&self.name, a.id, self.program.as_ref(), stop);
                 } else {
@@ -711,6 +722,9 @@ impl Conn {
                     let _ = write!(b.text, "\nscratch: {}", dir.display());
                 }
                 if claim {
+                    if let Some(why) = branch_warning {
+                        let _ = write!(b.text, "\nMember branch fast-forward did not complete: {why}.");
+                    }
                     super::super::builds::after_claim(&self.hub, &self.data, &self.name);
                     b.text.push_str(&self.verify_hint(a.id).map_err(db)?);
                     let follows = self.hub.read(|s| s.follows_line(a.id)).map_err(db)?;
