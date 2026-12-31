@@ -793,7 +793,7 @@ fn a_new_member_is_told_to_understand_the_group_before_it_acts() {
     let tmp = tempfile::tempdir().unwrap();
     let new = Agent::new("carol", tmp.path().to_owned(), None, None);
     assert_eq!(new.first_note(None).as_deref(), Some(NEWCOMER));
-    assert!(NEWCOMER.contains("`query` the group's history") && NEWCOMER.contains("decide only then"));
+    assert!(NEWCOMER.contains(crate::runtime::mcp::QUERY_RULE.trim_start_matches("- ")));
     // one that resumes its conversation knows the group already
     let back = Agent::new("carol", tmp.path().to_owned(), None, Some("s1".into()));
     assert_eq!(back.first_note(None), None);

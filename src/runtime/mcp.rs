@@ -144,11 +144,18 @@ pub(crate) const WATCH_CI: &str = "Watch a CI run with `gh run watch ID --exit-s
 Watch a pull request's checks with `gh pr checks N --watch -i 30`. ";
 
 pub(crate) const QUICK_RULE: &str = "\n- For a quick task, follow its wake instead of calling `read` or `query` or replying after merge.";
-const QUERY_RULE: &str = "- Before you decide, `query` the group's history for what was said, tried or found before.";
+pub(crate) const QUERY_RULE: &str =
+    "- Before you decide, `query` the group's history for a decision, a criterion or an earlier attempt that your wake or `read` does not give.";
+pub(crate) const LEGACY_QUERY_RULE: &str = "- Before you decide, `query` the group's history for what was said, tried or found before.";
+
+/// Keep the query rule a continuing conversation began with.
+pub(crate) fn keep_query_rule(brief: String, kept: &str) -> String {
+    if kept.contains(LEGACY_QUERY_RULE) { brief.replacen(QUERY_RULE, LEGACY_QUERY_RULE, 1) } else { brief }
+}
 
 /// A native session can change its prefix at compaction. Leave unrelated briefs alone.
 pub(crate) fn renew_quick_rule(prompt: &str) -> Option<String> {
-    let end = prompt.find(QUERY_RULE)? + QUERY_RULE.len();
+    let end = [QUERY_RULE, LEGACY_QUERY_RULE].into_iter().find_map(|rule| prompt.find(rule).map(|start| start + rule.len()))?;
     (!prompt[end..].starts_with(QUICK_RULE)).then(|| format!("{}{QUICK_RULE}{}", &prompt[..end], &prompt[end..]))
 }
 
@@ -692,8 +699,12 @@ pub(crate) mod tests {
         }
         assert!(!brief.contains("Finished: commit") && !brief.contains("Commit finished work"));
         assert!(!brief.contains("work the user must approve"));
+        assert!(brief.contains(QUERY_RULE));
+        let legacy = brief.replacen(QUERY_RULE, LEGACY_QUERY_RULE, 1);
+        assert_eq!(keep_query_rule(brief.clone(), &legacy), legacy);
+        assert_eq!(keep_query_rule(brief.clone(), &brief), brief);
         // Keep the whole brief stable unless the instructions change.
-        assert_eq!(format!("{:x}", sha2::Sha256::digest(&brief)), sha256);
+        assert_eq!(format!("{:x}", sha2::Sha256::digest(&legacy)), sha256);
         brief
     }
 
@@ -973,10 +984,12 @@ pub(crate) mod tests {
 
     #[test]
     fn a_compacted_managed_brief_can_gain_the_quick_rule_once() {
-        let old = format!("Earlier.\n{QUERY_RULE}\nLater.");
-        let new = renew_quick_rule(&old).unwrap();
-        assert_eq!(new, format!("Earlier.\n{QUERY_RULE}{QUICK_RULE}\nLater."));
-        assert_eq!(renew_quick_rule(&new), None);
+        for rule in [LEGACY_QUERY_RULE, QUERY_RULE] {
+            let old = format!("Earlier.\n{rule}\nLater.");
+            let new = renew_quick_rule(&old).unwrap();
+            assert_eq!(new, format!("Earlier.\n{rule}{QUICK_RULE}\nLater."));
+            assert_eq!(renew_quick_rule(&new), None);
+        }
         assert_eq!(renew_quick_rule("Other instructions.\n"), None);
     }
 }

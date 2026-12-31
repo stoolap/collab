@@ -158,6 +158,7 @@ pub(crate) fn command(l: &Launch, server: &str) -> io::Result<(Command, String, 
     // turned off after it began
     let watched = if begins { runs_watched(&l.paths.data, l.name) } else { kept.contains(crate::runtime::mcp::WATCH_CI) };
     let brief = crate::runtime::mcp::keep_plan_post(brief(l.name, personal_command, watched), &kept);
+    let brief = crate::runtime::mcp::keep_query_rule(brief, &kept);
     let system = format!("{brief}\n\n{}", l.place);
     let asked = std::env::var("COLLAB_TOOLS").ok();
     let tools = tools(asked.as_deref());

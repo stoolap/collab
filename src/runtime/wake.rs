@@ -27,10 +27,8 @@ pub const RESENDING: &str = "no reply · sent again";
 /// What a new member is told with its first message: the group was here
 /// before it, so it learns what the group knows before it decides (carol
 /// hunted the whole disk for a file the group's history named).
-pub const NEWCOMER: &str = "[collab] Your conversation starts here; the group's may be older. Understand before \
-     you act: after `read`, `query` the group's history for what touches your work (what was decided, tried and \
-     found, and where things are: a file, a path, a command), and decide only then. What the group already knows, \
-     do not hunt for.";
+pub const NEWCOMER: &str = "[collab] Your conversation starts here; the group's may be older. Before you decide, \
+     `query` the group's history for a decision, a criterion or an earlier attempt that your wake or `read` does not give.";
 
 /// The turn a Codex member's `plan_mode` call starts, in plan mode.
 pub const PLAN_TURN: &str = "You are in plan mode now: read what the work touches, then write the plan. \

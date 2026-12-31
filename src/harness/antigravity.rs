@@ -150,6 +150,7 @@ fn start_with(mut cmd: Command, l: &Launch, exe: &Path, old_dir: Option<PathBuf>
     let kept = previous.and_then(|_| std::fs::read_to_string(prompt_file(l.paths, l.name)).ok()).unwrap_or_default();
     let personal_command = previous.is_none() || kept.contains(crate::runtime::mcp::PERSONAL_COMMAND);
     let brief = crate::runtime::mcp::keep_plan_post(brief(l.name, personal_command), &kept);
+    let brief = crate::runtime::mcp::keep_query_rule(brief, &kept);
     let system = format!("{brief}\n\n{}", l.place);
     let set = tool_set(previous.map(|_| kept.as_str()));
     let mut args = vec![json!("mcp"), json!("--as"), json!(l.name), json!("--acp")];

@@ -382,7 +382,9 @@ impl Member<'_> {
             .into_iter()
             .chain(offer.iter().flat_map(|offer| offer.tools.iter()).map(|(full, tool)| mcp_spec(full, tool)))
             .collect();
-        let fresh = Some((self.fresh)(web, &mcp)).filter(|(i, t)| i != self.instructions || t.get() != self.specs.get());
+        let (instructions, tools) = (self.fresh)(web, &mcp);
+        let instructions = crate::runtime::mcp::keep_query_rule(instructions, self.instructions);
+        let fresh = Some((instructions, tools)).filter(|(i, t)| i != self.instructions || t.get() != self.specs.get());
         if let Some(user) = next {
             new.push(user.to_owned());
         }

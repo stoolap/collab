@@ -304,6 +304,8 @@ fn a_default_launch_is_byte_for_byte_the_captured_one() {
         hub: None,
     };
     let (cmd, prompt, ..) = member(&l).unwrap();
+    use crate::runtime::mcp::{LEGACY_QUERY_RULE, QUERY_RULE};
+    assert!(prompt.contains(QUERY_RULE));
     let exe = crate::platform::run::get().cli().unwrap();
     let normalize = |mut text: String| {
         for (path, token) in [(exe, "<exe>"), (&paths.data, "<data>"), (&paths.root, "<root>")] {
@@ -311,7 +313,7 @@ fn a_default_launch_is_byte_for_byte_the_captured_one() {
             let escaped = json!(path).to_string();
             text = text.replace(&escaped[1..escaped.len() - 1], token).replace(path.as_ref(), token);
         }
-        text
+        text.replacen(QUERY_RULE, LEGACY_QUERY_RULE, 1)
     };
     // The set depends on the system and its browser; the capture has this one.
     let (name, flag) = newest_set().unwrap();
@@ -321,7 +323,8 @@ fn a_default_launch_is_byte_for_byte_the_captured_one() {
     let argv = format!("{:x}", Sha256::digest(serde_json::to_vec(&args).unwrap()));
     let prompt = normalize(prompt).strip_suffix(name).unwrap().to_owned() + captured.0;
     let prompt = format!("{:x}", Sha256::digest(prompt.as_bytes()));
-    // Captured on c01499755, minus the obsolete plan instruction in both hashes.
+    // Captured on c01499755, minus the obsolete plan instruction. Normalize the
+    // new query rule above so the capture still checks all other bytes.
     assert_eq!(argv, "80ad1e39f6ad57c5244bddb7429a50efde3f1d6dc9b7d4ced3e7f7ba75455003", "{args:#?}");
     assert_eq!(prompt, "6454b6e304ba05748f4be82d0ebed51c78e68102173499af214c73106309e7ea");
 }
@@ -439,6 +442,13 @@ fn new_and_resumed_claude_sessions_keep_their_question_tools() {
     crate::runtime::worktree::finish_tree(&paths, "newname", "alice").unwrap();
     l.name = "alice";
     assert_eq!(mcp_args(&member(&l).unwrap().0)[4], flag);
+
+    use crate::runtime::mcp::{LEGACY_QUERY_RULE, QUERY_RULE};
+    let before = prompt.replacen(QUERY_RULE, LEGACY_QUERY_RULE, 1);
+    std::fs::write(prompt_file(&paths, "alice"), &before).unwrap();
+    let (resumed, same, ..) = member(&l).unwrap();
+    assert_eq!(same, before);
+    assert_eq!(system(&resumed), system(&fresh).replacen(QUERY_RULE, LEGACY_QUERY_RULE, 1));
 
     // a conversation that began before the asks table, or before the
     // refusals table, keeps its list and its kept prompt, byte for byte

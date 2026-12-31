@@ -46,12 +46,12 @@ fn the_instructions_follow_the_watch_of_the_member_s_runs() {
 }
 
 #[test]
-fn a_session_saved_before_personal_commands_keeps_its_request_prefix() {
+fn a_session_saved_before_brief_changes_keeps_its_request_prefix() {
     use super::super::turn::tests::{answer, server_on};
     const SESSION: &str = "before-personal-commands";
     const PRIOR: &str = r#"{"type":"message","role":"user","content":[{"type":"input_text","text":"Check the tests."}]}"#;
     let fresh = brief("ann", false);
-    let legacy = fresh.replace(crate::runtime::mcp::PERSONAL_COMMAND, "");
+    let legacy = fresh.replace(crate::runtime::mcp::PERSONAL_COMMAND, "").replace(crate::runtime::mcp::QUERY_RULE, crate::runtime::mcp::LEGACY_QUERY_RULE);
     let specs = tools(true, false);
     let request = |available: &str| {
         let db = stoolap::Database::open_in_memory().unwrap();
