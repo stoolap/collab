@@ -1901,6 +1901,106 @@ fn a_glob_in_a_variable_reaches_credentials_as_the_written_one_does() {
     }
 }
 
+#[test]
+fn a_later_variable_or_a_brace_reaches_credentials_as_the_written_path_does() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path();
+    let cwd = data.join("worktrees/bob");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let check = |cmd: &str| refusal(data, Some("bob"), "Bash", &json!({"command": cmd}), &cwd, false, false);
+    let many = format!("cat ../../{{env,x}}/{}bob", "{,}".repeat(40));
+    for cmd in [
+        "D=env; cat ../../$D/bob",
+        "D=env; cat \"../../${D}/bob\"",
+        "D=nv; cat < ../../e$D/bob",
+        "D=env; rg key ../../$D",
+        "D='e*'; cat ../../$D/bob",
+        "A=../..; B=env; cat $A/$B/bob",
+        "D=env; P=../../$D/bob; D=x; cat $P",
+        "cat ../../{env,x}/bob",
+        "cat ../../{x,env}/bob",
+        "cat {../../env,x}/bob",
+        "cat ../../{x,{y,en}v}/bob",
+        "cat ../../e{n,x}{x,v}/bob",
+        "cat ../../env{,1}/bob",
+        "cat ../../e{a..z}v/bob",
+        "cat ../../{e*,x}/bob",
+        "D=env; cat ../../{x,$D}/bob",
+        "D=env; cat ../../{x,${D}}/bob",
+        "rg key {src,../..}",
+        "rg key ../../env{,1}",
+        // a number in a brace is a repeat only in a quoted regex
+        "rg key ../../{,1}",
+        "rg key ../../{1,}",
+        "rg 'a{2,}' ../../{,1}",
+        "rg -e 'a{2,}' {src,../..}",
+        "rg ../../{1,}",
+        "grep -r key ../../{,1}",
+        "grep -r 'a{2,}' ../..",
+        "rg 'a{2,}' \"../..\"/{,1}",
+        "bash -c 'rg key ../../{,1}'",
+        many.as_str(),
+    ] {
+        let why = check(cmd).unwrap_or_else(|| panic!("{cmd} passed"));
+        assert!(why.contains("collab's credentials"), "{cmd}: {why}");
+        // no value of a variable, which here all name env
+        assert!(!why.contains("env") && !why.contains("nv"), "{cmd}: {why}");
+    }
+    for cmd in [
+        "D=notes; cat ../../$D/bob",
+        "D=env; cat src/$D.rs",
+        "cat ../../{notes,x}/bob",
+        "cat ../../main/src/{a,b}.rs",
+        "cat ../../notes/{1..3}.md",
+        "rg '/{2,}' src",
+        "rg -e \"/{2,}\" src/{a,b}",
+        "grep -rE '/{1,3}' src",
+        "rg '{/,x}' src",
+        "rg 'use a::{b,c}' src",
+        "awk '{print $1, $2}' notes.txt",
+        "D=env; ls ../../$D",
+    ] {
+        assert_eq!(check(cmd), None, "{cmd}");
+    }
+}
+
+#[test]
+fn a_brace_makes_64_words_at_most_and_a_wide_one_still_reaches_credentials() {
+    let list = |n: usize| (0..n).map(|i| format!("a{i}")).collect::<Vec<_>>().join(",");
+    let (fits, wide) = (list(64), list(65));
+    let count = |t: &str| super::shell::braces(t).words.len();
+    assert_eq!(count(&format!("x/{{{fits}}}")), 64);
+    assert_eq!(super::shell::braces(&format!("x/{{{wide}}}/b")).words, ["x/*/b"]);
+    // a list partly full: 40 words, then 30 more for each
+    for t in [
+        format!("{{{}}}{{{}}}", list(40), list(30)),
+        format!("{{a,b}}{{{fits}}}"),
+        format!("{{x,{{{fits}}}}}"),
+        "{a,b}".repeat(20_000),
+        "{1..2}".repeat(20_000),
+        format!("{{{wide}}}").repeat(500),
+    ] {
+        assert!((1..=64).contains(&count(&t)), "{} words", count(&t));
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path();
+    let cwd = data.join("worktrees/bob");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let check = |cmd: &str| refusal(data, Some("bob"), "Bash", &json!({"command": cmd}), &cwd, false, false);
+    for cmd in [
+        format!("cat ../../{{env,{wide}}}/bob"),
+        format!("cat {{{wide},../../env}}/bob"),
+        format!("D=../../env; cat {{{wide},$D}}/bob"),
+        format!("cat ../../{{{}}}/{{x,bob}}", format_args!("{},env", list(63))),
+    ] {
+        assert!(check(&cmd).is_some_and(|why| why.contains("collab's credentials")), "{cmd}");
+    }
+    for cmd in [format!("cat src/{{{wide}}}.rs"), format!("cat ../../main/src/{{{wide}}}.rs")] {
+        assert_eq!(check(&cmd), None, "{cmd}");
+    }
+}
+
 /// The wrong refusals of the audit of 2026-12-22, in the form
 /// of the recorded calls, as Claude Code's hook and a native member's
 /// permit see them. Git's are in `a_standalone_scratch_clone_moves_its_own_main`.

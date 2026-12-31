@@ -18,7 +18,8 @@ pub(super) fn shell_words_with_patches(command: &str, patch: impl FnMut(&str)) -
     scan(command, patch, false, |_, _, _| {}, |_, _| {})
 }
 
-/// A `$` that does not put one value into one word, as "$NAME" does.
+/// A `$` that does not put one value into one word, as "$NAME" does, or a
+/// `{` that can make many words.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Dollar {
     /// The shell keeps it as text ('$x', \$x, "a$"), or a quote ends its
@@ -26,9 +27,11 @@ pub(super) enum Dollar {
     Text,
     /// Not in quotes: its value can become many words, or match files.
     Bare,
+    /// A `{` not in quotes: the shell keeps a quoted one as text.
+    Brace,
 }
 
-/// Each such `$` of `command`, with the index of its word in `shell_words`.
+/// Each such `$` and `{` of `command`, with the index of its word in `shell_words`.
 pub(super) fn dollars(command: &str) -> Vec<(usize, Dollar)> {
     let mut out = Vec::new();
     scan(command, |_| {}, false, |_, _, _| {}, |word, dollar| out.push((word, dollar)));
@@ -259,6 +262,8 @@ fn scan(
                 in_word = true;
                 if c == '$' {
                     dollar(out.len(), if expands(chars.peek()) { Dollar::Bare } else { Dollar::Text });
+                } else if c == '{' {
+                    dollar(out.len(), Dollar::Brace);
                 }
                 word.push(c);
             }
@@ -266,6 +271,101 @@ fn scan(
     }
     end(&mut out, &mut word, &mut in_word, &mut quoted);
     out
+}
+
+/// The words the shell makes of the braces in `t`: `x/{a,b}` is x/a and
+/// x/b, 64 at most. A sequence ({1..3}) is `*`; so is a brace whose parts
+/// do not fit in the 64, and each brace after it.
+pub(super) fn braces(t: &str) -> Braces {
+    let mut words = vec![(t.to_owned(), 0)];
+    let (mut i, mut wide) = (0, false);
+    while i < words.len() {
+        let (word, from) = std::mem::take(&mut words[i]);
+        let Some((mut start, mut end, mut parts)) = brace(&word, from) else {
+            words[i] = (word, from);
+            i += 1;
+            continue;
+        };
+        let full = words.len() - 1 + parts.len() > 64;
+        if parts.is_empty() || full {
+            // in one pass: a copy of the rest for each brace is slow
+            let mut out = String::with_capacity(word.len());
+            let mut at = 0;
+            loop {
+                wide |= parts.iter().any(|p| p.starts_with('.') || p.contains(['/', '~', '$']));
+                out.push_str(&word[at..start]);
+                out.push('*');
+                at = end + 1;
+                match brace(&word, at) {
+                    Some(next) if full || next.2.is_empty() => (start, end, parts) = next,
+                    _ => break,
+                }
+            }
+            let from = out.len();
+            out.push_str(&word[at..]);
+            words[i] = (out, from);
+            continue;
+        }
+        // a part can hold a brace of its own: read on from where it starts
+        for (n, part) in parts.iter().enumerate() {
+            let made = (format!("{}{part}{}", &word[..start], &word[end + 1..]), start);
+            if n == 0 {
+                words[i] = made;
+            } else {
+                words.push(made);
+            }
+        }
+    }
+    // the shell drops an empty word
+    let words = words.into_iter().map(|(word, _)| word).filter(|w| !w.is_empty()).collect();
+    Braces { words, wide }
+}
+
+/// What `braces` makes of a word.
+pub(super) struct Braces {
+    pub(super) words: Vec<String>,
+    /// A part that did not fit can name what `*` does not match: it holds
+    /// a `/`, a `~` or a variable, or starts with a dot.
+    pub(super) wide: bool,
+}
+
+/// The first brace the shell expands in `t` from byte `from` on: where its
+/// `{` and `}` are, and its parts, none for a sequence. `${x}` and `{x}`
+/// are none.
+fn brace(t: &str, from: usize) -> Option<(usize, usize, Vec<&str>)> {
+    let b = t.as_bytes();
+    let mut at = from;
+    while let Some(start) = t[at..].find('{').map(|i| at + i) {
+        at = start + 1;
+        if start > 0 && b[start - 1] == b'$' {
+            at = past(b, at, b'}');
+            continue;
+        }
+        let (mut depth, mut part, mut parts) = (0, at, Vec::new());
+        for (i, &c) in b.iter().enumerate().skip(at) {
+            match c {
+                b'{' => depth += 1,
+                b'}' if depth > 0 => depth -= 1,
+                b',' if depth == 0 => {
+                    parts.push(&t[part..i]);
+                    part = i + 1;
+                }
+                b'}' => {
+                    if !parts.is_empty() {
+                        parts.push(&t[part..i]);
+                        return Some((start, i, parts));
+                    }
+                    let ends = t[at..i].split("..");
+                    if ends.clone().count() > 1 && ends.into_iter().all(|e| !e.is_empty() && e.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')) {
+                        return Some((start, i, parts));
+                    }
+                    break;
+                }
+                _ => {}
+            }
+        }
+    }
+    None
 }
 
 /// Whether a shell operator starts a new command.

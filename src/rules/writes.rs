@@ -27,7 +27,9 @@ use super::reads::{awk_code, awk_program, compound_read, names_only, paths, pipe
 use super::refusals;
 use super::runs::{edited, in_place_refusal};
 use super::sed::{sed_in_place, sed_written};
-use super::shell::{Dollar, Word, command_slice, command_tail, dollars, group_start, read_group, shell_words, simple_group_source, starts, substitutions};
+use super::shell::{
+    Dollar, Word, braces, command_slice, command_tail, dollars, group_start, read_group, shell_words, simple_group_source, starts, substitutions,
+};
 use super::{main_build_text, main_target};
 
 fn literal_path(path: &str) -> bool {
@@ -134,28 +136,63 @@ pub(super) fn redirected(data: &Path, name: Option<&str>, cwd: &Path, home: Opti
 /// environment. None when it starts with a variable this cannot tell. On
 /// Windows `$USERPROFILE` is the home too, and Git Bash's /c/ is C:/.
 pub(super) fn expand(t: &str, vars: &[(String, Option<String>)], home: Option<&Path>, pwd: Option<&Path>, env: ShellVar<'_>) -> Option<String> {
-    let home = || home.map(|h| h.to_string_lossy().into_owned());
     let t = if t == "~" || t.starts_with("~/") {
-        format!("{}{}", home()?, &t[1..])
+        format!("{}{}", home?.to_string_lossy(), &t[1..])
     } else if let Some(v) = t.strip_prefix('$') {
-        let (var, rest) = match v.strip_prefix('{') {
-            Some(b) => b.split_once('}')?,
-            None => v.split_at(v.find(|c: char| !c.is_ascii_alphanumeric() && c != '_').unwrap_or(v.len())),
-        };
-        let homes = |var: &str| var == "HOME" || cfg!(windows) && var == "USERPROFILE";
-        let value = match vars.iter().rev().find(|(n, _)| n == var) {
-            Some((_, v)) => v.clone(),
-            None if var == "PWD" => pwd.map(|p| p.to_string_lossy().into_owned()),
-            None if var.is_empty() => None,
-            None if env.is_some() => env.and_then(|get| get(var)),
-            None if homes(var) => home(),
-            None => std::env::var(var).ok(),
-        }?;
-        value + rest
+        let (var, rest) = variable(v)?;
+        value(var, vars, home, pwd, env)?.0 + rest
     } else {
         t.to_owned()
     };
     Some(drive(t))
+}
+
+/// The variable that `v`, what follows a `$`, names, and the text after it.
+fn variable(v: &str) -> Option<(&str, &str)> {
+    match v.strip_prefix('{') {
+        Some(b) => b.split_once('}'),
+        None => Some(v.split_at(v.find(|c: char| !c.is_ascii_alphanumeric() && c != '_').unwrap_or(v.len()))),
+    }
+}
+
+/// What `expand` puts in for variable `var`, and how many of `vars` were
+/// set before it.
+fn value(var: &str, vars: &[(String, Option<String>)], home: Option<&Path>, pwd: Option<&Path>, env: ShellVar<'_>) -> Option<(String, usize)> {
+    if let Some(i) = vars.iter().rposition(|(n, _)| n == var) {
+        return Some((vars[i].1.clone()?, i));
+    }
+    let shown = |p: Option<&Path>| p.map(|p| p.to_string_lossy().into_owned());
+    let value = match var {
+        "PWD" => shown(pwd),
+        "" => None,
+        _ if env.is_some() => env.and_then(|get| get(var)),
+        _ if var == "HOME" || cfg!(windows) && var == "USERPROFILE" => shown(home),
+        _ => std::env::var(var).ok(),
+    }?;
+    Some((value, 0))
+}
+
+/// Word `t` with each variable in it put in, also one that a value holds,
+/// `left` at most; one this cannot tell stays as written. Only the
+/// credential check reads it: its refusal shows no path, so no value.
+fn put_in(t: &str, vars: &[(String, Option<String>)], home: Option<&Path>, pwd: Option<&Path>, env: ShellVar<'_>, left: &mut u32) -> String {
+    let mut out = String::with_capacity(t.len());
+    let mut rest = t;
+    while let Some((text, after)) = rest.split_once('$') {
+        out.push_str(text);
+        let known = if *left == 0 { None } else { variable(after).and_then(|(var, tail)| Some((value(var, vars, home, pwd, env)?, tail))) };
+        rest = if let Some(((value, before), tail)) = known {
+            *left -= 1;
+            // P=../$D: D is what it was when P was set
+            out.push_str(&put_in(&value, &vars[..before], home, pwd, env, left));
+            tail
+        } else {
+            out.push('$');
+            after
+        };
+    }
+    out.push_str(rest);
+    out
 }
 
 /// On Windows, a Git Bash path's drive (/c/Users) as Windows names it
@@ -211,10 +248,9 @@ fn writes(
     let held = |here: &Option<PathBuf>| here.as_ref().is_some_and(|h| h.iter().any(|part| part.to_str().is_some_and(credential_name)));
     let mut inside = held(&here);
     // whether word `t` may name a credential, at no cost for most: its
-    // name is one, a variable, ~ or a glob is put in first, or `here` is in one
-    let named = |inside: bool, t: &str| {
-        inside || t.starts_with('$') || t.starts_with('~') || t.contains('*') || t.contains('?') || t.contains('[') || t.split(['/', '\\']).any(credential_name)
-    };
+    // name is one, a variable, ~, a brace or a glob is put in first, or
+    // `here` is in one
+    let named = |inside: bool, t: &str| inside || t.starts_with('~') || t.contains(['$', '{', '*', '?', '[']) || t.split(['/', '\\']).any(credential_name);
     // where `t` from `here` is, when it is a file this can tell, and its
     // part from a glob on: a glob, also one a variable holds, reaches what
     // is under the part before it (~/.collab/*/*/rules)
@@ -234,11 +270,30 @@ fn writes(
         Some((place, pattern))
     };
     let at = |here: &Option<PathBuf>, t: &str, vars: &[(String, Option<String>)]| split_at(here, t, vars).map(|(place, _)| place);
+    let words = shell_words(command);
+    // read only for a $ or a { in a word that a decision needs whole
+    let dollars = std::cell::LazyCell::new(|| dollars(command));
+    // the index in `words` of the word that `t` is a part of
+    let word_of = |t: &str| words.iter().position(|w| matches!(w, Word::Text(w, _) if w.as_bytes().as_ptr_range().contains(&t.as_ptr())));
     let reaches = |here: &Option<PathBuf>, t: &str, vars: &[(String, Option<String>)], deep| {
-        split_at(here, t, vars).is_some_and(|(place, pattern)| match pattern {
-            None => credential(creds(), &place, deep),
-            Some(pattern) => credential_glob(creds(), &place, &pattern, deep),
-        })
+        let one = |t: &str, deep| {
+            split_at(here, t, vars).is_some_and(|(place, pattern)| match pattern {
+                None => credential(creds(), &place, deep),
+                Some(pattern) => credential_glob(creds(), &place, &pattern, deep),
+            })
+        };
+        if !t.contains(['$', '{']) {
+            return one(t, deep);
+        }
+        let known = |t: &str| one(&put_in(t, vars, home, here.as_deref(), env, &mut 64), deep);
+        // the shell keeps a brace in quotes as text: rg '/{2,}' src
+        if !t.contains('{') || word_of(t).is_some_and(|at| !dollars.contains(&(at, Dollar::Brace))) {
+            return known(t);
+        }
+        // the shell makes the words of a brace first, then puts variables
+        // in; too many to judge each one is refused as one that reaches
+        let made = braces(t);
+        made.wide || made.words.iter().any(|t| known(t))
     };
     // a write to where this cannot tell (a variable it cannot put in, a
     // $(…) or `…`, a relative path after a cd it cannot follow) is
@@ -317,7 +372,6 @@ fn writes(
             })
         })
     };
-    let words = shell_words(command);
     let mut remaining = words.as_slice();
     let mut step = 0;
     // a subshell's cd and assignments end at its `)`: where it was, how
@@ -332,8 +386,6 @@ fn writes(
     // whether a variable was set to a value whose $ the shell keeps as text
     // (S='$T'), or in a way this does not follow (read S)
     let (mut kept, mut rebound) = (false, false);
-    // read only for a $ in a word that a decision needs whole
-    let dollars = std::cell::LazyCell::new(|| dollars(command));
     while !remaining.is_empty() {
         match paren.take() {
             Some("(") => outer.push((here.clone(), vars.len(), exported.clone(), inside)),
@@ -578,7 +630,7 @@ fn writes(
         // quotes around it that value stays one word
         let whole = |t: &str| {
             if t.contains('$') {
-                let at = from + cmd.iter().position(|w| matches!(w, Word::Text(w, _) if w.as_bytes().as_ptr_range().contains(&t.as_ptr())))?;
+                let at = word_of(t)?;
                 let is = |kind| dollars.contains(&(at, kind));
                 if kept || rebound || is(Dollar::Text) || is(Dollar::Bare) && set(|key| key == "IFS") {
                     return None;
