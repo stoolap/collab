@@ -78,6 +78,23 @@ pub(super) fn scratch_path(path: &str) -> bool {
     target != root && under(&target, &root) && !in_worktree(&target, &root) && !in_worktree(&lexical(path), Path::new("/tmp"))
 }
 
+/// A named file in a standalone clone inside this member's account scratch.
+/// No links into or out of the clone, Git metadata, or the real project.
+fn scratch_clone_file(data: &Path, own: Option<&Path>, file: &Path) -> Option<()> {
+    let (root, real_root) = crate::platform::scratch::checked_tmp_member(data, own?.file_name()?)?;
+    let written = lexical(file);
+    let relative = written.strip_prefix(&root).ok()?;
+    let target = paths::real(file, 0)?;
+    if relative.iter().any(|part| part.eq_ignore_ascii_case(".git")) || target != real_root.join(relative) {
+        return None;
+    }
+    let repo = written.parent()?.ancestors().take_while(|path| *path != root).find(|path| std::fs::symlink_metadata(path.join(".git")).is_ok())?;
+    let project = std::fs::read_to_string(data.join("root")).ok()?;
+    let project = Path::new(project.strip_suffix('\n')?);
+    let project = project.is_absolute().then(|| std::fs::canonicalize(project).ok()).flatten()?;
+    (!under(&target, &project) && standalone_repo(repo.to_str()?)).then_some(())
+}
+
 pub(super) type ShellVar<'a> = Option<&'a dyn Fn(&str) -> Option<String>>;
 
 /// Why member `name`'s Bash `command` at `cwd` is refused: it writes a file
@@ -572,7 +589,8 @@ fn writes(
         let value = if editor.starts_with('$') { expand(editor, now, home, now_here.as_deref(), env) } else { None };
         let editor = program(value.as_deref().unwrap_or(editor));
         if let Some(files) = edited(editor, edits) {
-            let scratch = |file: &&str| {
+            let plain_sed = editor == "sed" && matches!(edits, ["-i", _, tail @ ..] if tail == files.as_slice());
+            let scratch = |file: &str| {
                 let Some(file) = whole(file).map(PathBuf::from) else { return false };
                 let file = if file.is_absolute() {
                     file
@@ -582,10 +600,14 @@ fn writes(
                         _ => return false,
                     }
                 };
-                file.to_str().is_some_and(scratch_path) && !ours(&file) && !shut(&file)
+                let Some(path) = file.to_str().filter(|path| literal_scratch_path(path)) else { return false };
+                !ours(&file) && !shut(&file) && (scratch_path(path) || plain_sed && scratch_clone_file(data, own, &file).is_some())
             };
-            if files.is_empty() || !files.iter().all(scratch) {
+            if files.is_empty() {
                 return deny(in_place_refusal(editor));
+            }
+            if let Some(file) = files.into_iter().find(|file| !scratch(file)) {
+                return deny(format!("Cannot verify {file} as scratch. {}", in_place_refusal(editor)));
             }
         }
         if name == "git" {

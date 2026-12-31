@@ -55,8 +55,12 @@ pub fn root(data: &Path) -> Result<PathBuf, String> {
 
 fn root_in(base: &Path, data: &Path) -> Result<PathBuf, String> {
     let top = own(base)?;
+    make_in(&top, &[&group_name(data)]).map_err(|e| e.to_string())
+}
+
+fn group_name(data: &Path) -> String {
     let name = |p: Option<&Path>| p.and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    make_in(&top, &[&format!("{}-{}", name(data.parent()), name(Some(data)))]).map_err(|e| e.to_string())
+    format!("{}-{}", name(data.parent()), name(Some(data)))
 }
 
 /// The user's own directory in `base`: on a shared /tmp another user can
@@ -64,15 +68,41 @@ fn root_in(base: &Path, data: &Path) -> Result<PathBuf, String> {
 /// directory of this user's that no one else can open.
 #[cfg(unix)]
 fn own(base: &Path) -> Result<PathBuf, String> {
-    // SAFETY: getuid has no preconditions and cannot fail.
-    let uid = unsafe { libc::getuid() };
-    let top = base.join(format!("collab-{uid}"));
+    let top = unix_owner_path(base);
     match super::paths::make_private_dir(&top, false) {
         Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(format!("cannot make {}: {e}", top.display())),
         _ => {}
     }
     private(&top)?;
     Ok(top)
+}
+
+#[cfg(unix)]
+fn unix_owner_path(base: &Path) -> PathBuf {
+    // SAFETY: getuid has no preconditions and cannot fail.
+    base.join(format!("collab-{}", unsafe { libc::getuid() }))
+}
+
+/// The written and resolved paths of an existing member directory under
+/// the account's /tmp scratch. Do not create directories during a check.
+#[cfg(unix)]
+pub(crate) fn checked_tmp_member(data: &Path, member: &std::ffi::OsStr) -> Option<(PathBuf, PathBuf)> {
+    let tmp = Path::new("/tmp");
+    let top = unix_owner_path(tmp);
+    private(&top).ok()?;
+    let written = top.join(group_name(data)).join(member);
+    let resolved = fs::canonicalize(tmp).ok()?.join(written.strip_prefix(tmp).ok()?);
+    (fs::canonicalize(&written).ok()? == resolved).then_some((written, resolved))
+}
+
+#[cfg(not(unix))]
+pub(crate) fn checked_tmp_member(_: &Path, _: &std::ffi::OsStr) -> Option<(PathBuf, PathBuf)> {
+    None
+}
+
+#[cfg(all(test, unix))]
+pub(crate) fn tmp_test_account_dir() -> PathBuf {
+    own(Path::new("/tmp")).unwrap()
 }
 
 /// Refuses `dir` unless it is a real directory of this user's that no one
@@ -112,8 +142,7 @@ pub fn archive_dir(_: &Path, _: &[&str]) -> Option<Result<PathBuf, String>> {
 
 #[cfg(unix)]
 fn make_archive_dir(data: &Path, folder: &[&str]) -> Result<PathBuf, String> {
-    let name = |p: Option<&Path>| p.and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let group = format!("{}-{}", name(data.parent()), name(Some(data)));
+    let group = group_name(data);
     // a unit test's group keeps it in its own temporary directory
     let base = if cfg!(test) {
         data.to_owned()

@@ -380,6 +380,83 @@ fn in_place_sed_only_accepts_simple_scripts_on_real_scratch_paths() {
     assert!(!reads_only(&format!("sed -i s/a/b/ '{}'", temp.display())));
 }
 
+#[cfg(unix)]
+#[test]
+fn in_place_sed_accepts_only_the_members_own_scratch_clone() {
+    let account = crate::platform::scratch::tmp_test_account_dir();
+    let group = tempfile::Builder::new().prefix("rules-").tempdir_in(account).unwrap();
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let data = dir.path().join("rules").join(group.path().file_name().unwrap().to_str().unwrap().strip_prefix("rules-").unwrap());
+    let cwd = data.join("worktrees/alice");
+    let alice = group.path().join("alice");
+    let bob = group.path().join("bob");
+    let clone = alice.join("4008/probe");
+    let other_clone = bob.join("probe");
+    let project = alice.join("real-project");
+    let linked = alice.join("linked-worktree");
+    for repo in [&clone, &other_clone, &project] {
+        std::fs::create_dir_all(repo.join(".git/objects")).unwrap();
+        std::fs::create_dir_all(repo.join(".git/refs")).unwrap();
+        std::fs::write(repo.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        std::fs::create_dir_all(repo.join("src/browser/tests")).unwrap();
+        std::fs::write(repo.join("src/browser/tests/probe.rs"), "from_secs(80)\n").unwrap();
+    }
+    std::fs::create_dir_all(&cwd).unwrap();
+    std::fs::write(data.join("root"), format!("{}\n", project.display())).unwrap();
+    std::fs::create_dir_all(&linked).unwrap();
+    std::fs::write(linked.join(".git"), format!("gitdir: {}/.git/worktrees/linked\n", project.display())).unwrap();
+    std::fs::write(linked.join("input"), "a").unwrap();
+    std::fs::write(bob.join("plain.txt"), "a").unwrap();
+    let escape = clone.join("escape.txt");
+    std::os::unix::fs::symlink(bob.join("plain.txt"), &escape).unwrap();
+    let check = |command: &str| denied(&data, Some("alice"), "Bash", &json!({"command":command}), &cwd, true, false);
+    let command = format!("cd '{}' && sed -i 's/from_secs(80)/from_secs(45)/' src/browser/tests/probe.rs", clone.display());
+    assert!(check(&command).is_none(), "{command}");
+    for path in [other_clone.join("src/browser/tests/probe.rs"), project.join("src/browser/tests/probe.rs"), linked.join("input"), escape] {
+        let refusal = check(&format!("sed -i s/a/b/ '{}'", path.display())).unwrap();
+        assert_eq!(refusal.rule, "in-place");
+        assert!(refusal.reason.contains(path.to_str().unwrap()), "{}", refusal.reason);
+    }
+    assert!(check(&format!("sed -i s/a/b/ '{}'", bob.join("plain.txt").display())).is_none());
+    for command in [
+        format!("cd '{}' && sed -i.bak s/a/b/ src/browser/tests/probe.rs", clone.display()),
+        format!("cd '{}' && perl -pi -e 's/a/b/' src/browser/tests/probe.rs", clone.display()),
+        format!("cd '{}' && sed -i 's/a/b/e' src/browser/tests/probe.rs", clone.display()),
+        format!("cd '{}' && sed -i 's/a/b/' .git/HEAD", clone.display()),
+    ] {
+        assert_eq!(check(&command).unwrap().rule, "in-place", "{command}");
+    }
+    std::fs::write(data.join(FILE), "Bash | sed -i | group setting\n").unwrap();
+    assert_eq!(check(&command).unwrap().rule, GROUP_RULE);
+}
+
+#[cfg(unix)]
+#[test]
+fn group_edit_rules_are_not_equivalent_to_the_built_ins() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let data = dir.path().join("data");
+    let cwd = data.join("worktrees/alice");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let scratch = dir.path().join("input");
+    let rules = data.join(FILE);
+    let edit = |command: &str, path: &Path| format!("{command} '{}'", path.display());
+    for (needle, group_only, both, built_in_only, family) in [
+        ("sed -i", edit("sed -i 's/a/b/'", &scratch), "sed -i s/a/b/ input", "sed -Ei s/a/b/ input", "in-place"),
+        ("sed --in-place", edit("sed --in-place 's/a/b/'", &scratch), "sed --in-place s/a/b/ input", "gsed -i s/a/b/ input", "in-place"),
+        ("perl -pi", edit("perl -pi -e 's/a/b/'", &scratch), "perl -pi -e 's/a/b/' input", "perl -i -pe 's/a/b/' input", "in-place"),
+        ("git stash pop", "echo git stash pop".into(), "git stash pop", "git -C . stash pop", "stash"),
+    ] {
+        let check = |command: &str| denied(&data, Some("alice"), "Bash", &json!({"command":command}), &cwd, true, false).map(|d| d.rule);
+        for setting in ["", &format!("Bash | {needle} | group setting\n")] {
+            std::fs::write(&rules, setting).unwrap();
+            assert_eq!(check(&group_only), (!setting.is_empty()).then_some(GROUP_RULE), "{group_only}");
+            assert_eq!(check(both), Some(family), "{both}");
+            assert_eq!(check(built_in_only), Some(family), "{built_in_only}");
+            assert_eq!(broken(setting, "Bash", &json!({"command":built_in_only})), None, "{built_in_only}");
+        }
+    }
+}
+
 #[test]
 fn sed_writes_a_file_named_with_or_without_a_blank() {
     for (script, file) in [("wout", "out"), ("1wout", "out"), ("Wout", "out"), ("s/a/b/wout", "out"), ("1p;w  out", "out"), ("/x/w out\np", "out")] {
