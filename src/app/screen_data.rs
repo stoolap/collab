@@ -15,6 +15,7 @@
 //! Data and labels used by more than one screen.
 
 use super::*;
+use crate::platform::paths::MainFlow;
 
 /// What a list with no row says, the same in the terminal, in Tern and on
 /// the Web. The Web's own scripts have the texts of Rewind, Tasks and Tape.
@@ -256,20 +257,30 @@ pub(super) fn logo_shown(ms: u128) -> usize {
 }
 
 /// Each member's branch against the main checkout's HEAD: commits ahead
-/// and behind. A member without a branch is left out.
-pub(super) fn branches(root: &Path, names: &[String], stopped: &dyn Fn() -> bool) -> HashMap<String, (u32, u32)> {
+/// and behind. In the stack flow, "ahead" leaves out what main had before a
+/// move. A member without a branch is left out.
+pub(super) fn branches(root: &Path, names: &[String], flow: MainFlow, stopped: &dyn Fn() -> bool) -> HashMap<String, (u32, u32)> {
     let mut out = HashMap::new();
-    if names.is_empty() || stopped() || !crate::platform::git::apple_tools_available(stopped) {
+    if names.is_empty() {
         return out;
     }
+    // a stop ends the git that runs and starts no other
+    let git = |args: &[&str]| tsp::branch_preview::git(root, args, false, stopped).ok();
+    // before the first move, one count per branch gives both numbers
+    let Some(moved) = server::stack::old_tips(&git, flow).map(|tips| !tips.is_empty()) else { return out };
     for name in names {
-        let range = format!("HEAD...{}", crate::runtime::worktree::branch(name));
-        let Ok(o) = std::process::Command::new("git").arg("-C").arg(root).args(["rev-list", "--left-right", "--count", &range]).output() else { continue };
-        let text = String::from_utf8_lossy(&o.stdout);
-        if let (true, Some((behind, ahead))) = (o.status.success(), text.trim().split_once('\t'))
-            && let (Ok(behind), Ok(ahead)) = (behind.parse(), ahead.parse())
-        {
-            out.insert(name.clone(), (ahead, behind));
+        let branch = worktree::branch(name).to_string();
+        let counts = || {
+            let text = git(&["rev-list", "--left-right", "--count", &format!("HEAD...{branch}")])?;
+            let (behind, ahead) = text.trim().split_once('\t')?;
+            let (behind, mut ahead) = (behind.parse().ok()?, ahead.parse().ok()?);
+            if moved && ahead > 0 {
+                ahead = server::stack::own_commits(&git, &branch, flow)?.lines().count() as u32;
+            }
+            Some((ahead, behind))
+        };
+        if let Some(counts) = counts() {
+            out.insert(name.clone(), counts);
         }
     }
     out

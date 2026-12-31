@@ -732,7 +732,7 @@ fn a_claim_and_a_done_after_moves_see_only_the_branch_s_own_commits() {
         assert!(said.contains(&format!("collab/bob has 1 commit(s) not merged: {}. Its owner", go(&bobs, &["rev-parse", "--short", "HEAD"]))), "{said}");
         // merging the new main brings no commit of the old stack back
         go(&bobs, &["merge", "-q", "-m", "merge main", "main"]);
-        assert_eq!(own_commits(&f.paths.root, "collab/bob", MainFlow::Stack).unwrap().lines().count(), 2);
+        assert_eq!(own_commits(&|args: &[&str]| git(&f.paths.root, args), "collab/bob", MainFlow::Stack).unwrap().lines().count(), 2);
     }
 }
 
@@ -1474,7 +1474,7 @@ fn own_work_cost(moves: i64, of: &str) {
     let (root, data) = (&*f.paths.root, &*f.paths.data);
     let members = ["ann".to_owned(), "bob".to_owned()];
     cost(|| match of {
-        "commits" => assert!(own_commits(root, "collab/bob", MainFlow::Stack).is_some()),
+        "commits" => assert!(own_commits(&|args: &[&str]| git(root, args), "collab/bob", MainFlow::Stack).is_some()),
         "overlap" => overlap(root, data, "ann", MainFlow::Stack, &members, &[], &|| false, &mut String::new()),
         _ => assert_eq!(worktree::advance_member_branch(root, &dir, "bob", MainFlow::Stack, &|| false), Ok(None)),
     });

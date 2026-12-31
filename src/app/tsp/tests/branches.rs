@@ -335,3 +335,155 @@ fn branch_refresh_drops_a_result_from_the_previous_panel() {
     assert_eq!(app.log.as_ref().unwrap().0[0].subject, "new commit");
     assert!(!app.branch_reading() && rx.try_recv().is_err());
 }
+
+fn git_said(dir: &std::path::Path, args: &[&str]) -> String {
+    let who = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgSign=false"];
+    let o = std::process::Command::new("git").arg("-C").arg(dir).args(who).args(args).output().unwrap();
+    assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+    String::from_utf8(o.stdout).unwrap().trim().to_owned()
+}
+
+fn commit_file(dir: &std::path::Path, file: &str) {
+    std::fs::write(dir.join(file), format!("{file}\n")).unwrap();
+    git_said(dir, &["add", file]);
+    git_said(dir, &["commit", "-qm", file]);
+}
+
+/// A main with a stack of one commit more than `moves`, after that many
+/// moves; each took the oldest commit out, as its pull request merged, and
+/// brought a commit of someone else. The branches of alice, with one commit,
+/// and bob, with none, began on main as it was before move `from`.
+fn after_moves(moves: usize, from: usize) -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+    let tmp = tempfile::tempdir().unwrap();
+    let (root, alice) = (tmp.path().join("repo"), tmp.path().join("alice"));
+    std::fs::create_dir(&root).unwrap();
+    git_said(&root, &["init", "-q", "-b", "main"]);
+    commit_file(&root, "base");
+    git_said(&root, &["branch", "merged"]);
+    for n in 1..=moves + 1 {
+        commit_file(&root, &format!("stack{n}"));
+    }
+    let leave = || {
+        git_said(&root, &["branch", "collab/bob"]);
+        git_said(&root, &["worktree", "add", "-q", "-b", "collab/alice", alice.to_str().unwrap()]);
+        commit_file(&alice, "own");
+    };
+    for n in 1..=moves {
+        if n == from {
+            leave();
+        }
+        let old = git_said(&root, &["rev-parse", "HEAD"]);
+        let rest = git_said(&root, &["rev-list", "--reverse", "merged..main"]);
+        git_said(&root, &["update-ref", &format!("refs/collab/main-before/{n}"), &old]);
+        git_said(&root, &["reset", "-q", "--hard", "merged"]);
+        commit_file(&root, &format!("stack{n}"));
+        commit_file(&root, &format!("theirs{n}"));
+        git_said(&root, &["branch", "-f", "merged"]);
+        let rest: Vec<&str> = ["cherry-pick"].into_iter().chain(rest.lines().skip(1)).collect();
+        git_said(&root, &rest);
+    }
+    if moves == 0 {
+        leave();
+        commit_file(&root, "later");
+    }
+    (tmp, root, alice)
+}
+
+#[test]
+fn after_moves_a_branch_shows_its_own_commits_and_changes_only_in_the_stack_flow() {
+    use crate::platform::paths::MainFlow;
+    use crate::runtime::hub::Hub;
+    for (moves, from) in [(0, 0), (1, 1), (2, 1), (2, 2)] {
+        let (_tmp, root, alice) = after_moves(moves, from);
+        // not committed: a change and a new file
+        std::fs::write(alice.join("base"), "changed\n").unwrap();
+        std::fs::write(alice.join("new"), "new\n").unwrap();
+        let count = |range: &str| git_said(&root, &["rev-list", "--count", range]).parse::<u32>().unwrap();
+        for flow in [MainFlow::Stack, MainFlow::Local, MainFlow::Pr] {
+            let mut app = App::offline(&["alice", "bob"]);
+            let db = stoolap::Database::open_in_memory().unwrap();
+            crate::store::init_schema(&db).unwrap();
+            app.hub = std::sync::Arc::new(Hub::with_main_flow(crate::store::Session::new(db).unwrap(), flow).unwrap());
+            app.paths.root = root.clone();
+            app.agents[0].dir = alice.clone();
+            app.refresh_git();
+            app.panel = Some((Panel::Branch, 0));
+            app.pick_branch_row("m:alice");
+            let shown: Vec<&str> = app.diff.as_ref().unwrap().2.iter().map(|file| file.0.as_str()).collect();
+            let case = format!("{moves} moves, from {from}, {}", flow.name());
+
+            // "behind" is all that main has and the branch does not
+            assert_eq!(app.branches["alice"].1, count("collab/alice..main"), "{case}");
+            assert_eq!(app.branches["bob"].1, count("collab/bob..main"), "{case}");
+            let ahead = (app.branches["alice"].0, app.branches["bob"].0);
+            let of_main = (count("main..collab/alice"), count("main..collab/bob"));
+            if flow == MainFlow::Stack || moves == 0 {
+                assert_eq!((ahead, &*shown), ((1, 0), &["base", "own", "new"][..]), "{case}");
+                assert_eq!(ahead == of_main, moves == 0, "{case}");
+            } else {
+                assert_eq!(ahead, of_main, "{case}");
+                let base = git_said(&root, &["merge-base", "main", "collab/alice"]);
+                let files = git_said(&alice, &["diff", "--name-only", &base]);
+                assert_eq!(shown, files.lines().chain(["new"]).collect::<Vec<_>>(), "{case}");
+                assert!(shown.iter().any(|file| file.starts_with("stack")), "{case}: {shown:?}");
+            }
+        }
+    }
+}
+
+/// A git that opens the FIFO waits on it without end.
+#[cfg(unix)]
+#[test]
+fn a_stop_ends_each_git_of_a_read_of_the_branches() {
+    let names = ["alice".to_owned(), "bob".to_owned()];
+    // the first git reads packed-refs. Only the last, which counts alice's
+    // own commits, reads the commit that main had before the second move
+    for last in [false, true] {
+        let (_tmp, root, _) = after_moves(2, 1);
+        let read = |stopped: &dyn Fn() -> bool| crate::app::branches(&root, &names, crate::platform::paths::MainFlow::Stack, stopped);
+        assert_eq!(read(&|| false).len(), 2);
+        let old = git_said(&root, &["rev-parse", "refs/collab/main-before/2"]);
+        let fifo = root.join(".git").join(if last { format!("objects/{}/{}", &old[..2], &old[2..]) } else { "packed-refs".into() });
+        assert_eq!(fifo.exists(), last);
+        let _ = std::fs::remove_file(&fifo);
+        assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+
+        let start = Instant::now();
+        assert!(read(&|| true).is_empty());
+        assert!(start.elapsed() < Duration::from_millis(500), "a git started after the stop");
+        let start = Instant::now();
+        let got = read(&|| start.elapsed() >= Duration::from_secs(1));
+        let took = start.elapsed();
+        assert!(got.is_empty(), "{got:?}");
+        assert!(took >= Duration::from_secs(1) && took < Duration::from_secs(5), "{took:?}");
+    }
+}
+
+/// What one read of the branches of alice and bob costs after `moves` moves.
+fn branches_cost(moves: usize) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let (_tmp, root, _) = after_moves(moves, 1);
+    let names = ["alice".to_owned(), "bob".to_owned()];
+    let read = || crate::app::branches(&root, &names, crate::platform::paths::MainFlow::Stack, &|| false);
+    let n: usize = std::env::var("COLLAB_BENCH_LOOPS").unwrap().parse().unwrap();
+    assert_eq!(read().len(), 2);
+    let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
+    let start = Instant::now();
+    for _ in 0..n {
+        std::hint::black_box(read());
+    }
+    let took = start.elapsed().as_nanos();
+    println!("COLLAB_BENCH {} {} {took}", crate::ALLOCS.load(Relaxed) - allocs, crate::ALLOC_BYTES.load(Relaxed) - bytes);
+}
+
+#[test]
+#[ignore = "run with tests/bench-compare.sh"]
+fn branches_cost_with_no_move() {
+    branches_cost(0);
+}
+
+#[test]
+#[ignore = "run with tests/bench-compare.sh"]
+fn branches_cost_after_20_moves() {
+    branches_cost(20);
+}

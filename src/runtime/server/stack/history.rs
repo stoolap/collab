@@ -120,10 +120,10 @@ pub(crate) fn left_at(git: &dyn Fn(&[&str]) -> Option<String>, commit: &str, tip
 /// the stack flow, also without those that main had before a move: right too
 /// for a branch that merged the new main into the old one, where no single
 /// commit is its base. The refs of the moves stay when the flow changes.
-pub(crate) fn own_commits(root: &Path, branch: &str, flow: MainFlow) -> Option<String> {
+pub(crate) fn own_commits(git: &dyn Fn(&[&str]) -> Option<String>, branch: &str, flow: MainFlow) -> Option<String> {
     let before = format!("--glob={BEFORE}*");
     let args = ["rev-list", "--abbrev-commit", branch, "--not", "HEAD", &before];
-    git(root, if flow == MainFlow::Stack { &args } else { &args[..5] })
+    git(if flow == MainFlow::Stack { &args } else { &args[..5] })
 }
 
 /// The left end of a range that shows what `commit` has past main: `main`,

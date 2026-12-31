@@ -39,7 +39,7 @@ macro_rules! screen_role {
 pub(super) use screen_role;
 
 mod board;
-mod branch_preview;
+pub(super) mod branch_preview;
 mod cards;
 mod close;
 mod composer;

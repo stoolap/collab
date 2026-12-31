@@ -17,6 +17,8 @@
 
 use super::*;
 use crate::app::DiffFile;
+use crate::platform::paths::MainFlow;
+use crate::runtime::server::stack::fork_point;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{
@@ -43,6 +45,7 @@ struct Request {
     id: String,
     root: PathBuf,
     dir: Option<PathBuf>,
+    flow: MainFlow,
 }
 
 impl App {
@@ -75,7 +78,7 @@ impl App {
         } else {
             return;
         };
-        self.review.preview.next = Some(Request { id: id.to_owned(), root: self.paths.root.clone(), dir });
+        self.review.preview.next = Some(Request { id: id.to_owned(), root: self.paths.root.clone(), dir, flow: self.hub.main_flow });
         self.start_branch_preview();
     }
 
@@ -143,9 +146,12 @@ impl Request {
         let deadline = std::time::Instant::now() + Duration::from_secs(30);
         let git = |dir: &Path, args: &[&str], diff| git(dir, args, diff, &|| stop.load(Ordering::Relaxed) || std::time::Instant::now() >= deadline);
         let out = if let Some(dir) = &self.dir {
-            let main = git(&self.root, &["rev-parse", "HEAD"], false)?;
-            let main = main.trim();
-            let base = git(dir, &["merge-base", main, "HEAD"], false).unwrap_or_else(|_| main.to_owned());
+            let in_root = |args: &[&str]| git(&self.root, args, false).ok();
+            let head = git(dir, &["rev-parse", "HEAD"], false).ok();
+            let base = match head.and_then(|head| fork_point(&in_root, head.trim(), self.flow)) {
+                Some(fork) => fork.at,
+                None => git(&self.root, &["rev-parse", "HEAD"], false)?,
+            };
             let mut out = git(dir, &["diff", base.trim()], false)?;
             // New files are not in `git diff`. --no-index exits 1 when
             // it finds a difference; -z leaves names unquoted.
@@ -163,7 +169,7 @@ impl Request {
     }
 }
 
-pub(super) fn git(dir: &Path, args: &[&str], diff: bool, stopped: &dyn Fn() -> bool) -> io::Result<String> {
+pub(in crate::app) fn git(dir: &Path, args: &[&str], diff: bool, stopped: &dyn Fn() -> bool) -> io::Result<String> {
     let interrupted = || io::Error::new(io::ErrorKind::Interrupted, "Git did not finish.");
     if stopped() {
         return Err(interrupted());
