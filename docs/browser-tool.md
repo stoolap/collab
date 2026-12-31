@@ -55,6 +55,14 @@ turns off text prediction, shopping, and SmartScreen. Spelling marks do
 not appear in screenshots. Do not rely on the tool for Safe Browsing or
 SmartScreen warnings.
 
+Before the first page opens, Collab checks that Chromium does not send
+WebRTC traffic past Collab's proxy. If it does, no page opens.
+
+{% include release-note.html after="0.9.3" %}
+
+If the page crashes during this check, Collab does the whole check once more
+in a new page process.
+
 Edge still tries to get a list of sites with intrusive ads. Collab blocks
 this request. It can appear as a `Blocked:` line for
 `edge.microsoft.com:443`, but the page did not make it.

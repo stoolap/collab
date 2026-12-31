@@ -21,7 +21,9 @@ establish the threshold for `agy`'s own automatic compaction.
 
 Antigravity 1.5.30 ended a tool call after 180 seconds in the recorded
 setup. Collab closes an unanswered approval card after 170 seconds
-and sends nothing.
+and sends nothing. The card for a
+[message to another project](member-tools.md#messages-to-another-project)
+is an exception.
 
 ## Repository trust
 

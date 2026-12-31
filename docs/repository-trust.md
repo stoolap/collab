@@ -43,6 +43,23 @@ those scripts.
   trust. `collab doctor` reports the trust status without printing the paths
   or commands from those files.
 
+## Project instructions that Git does not track
+
+{% include release-note.html after="0.9.3" %}
+
+A member's worktree does not get a `CLAUDE.md` or `AGENTS.md` that exists
+only in your main checkout and is not in Git. If the worktree has neither
+file, Collab asks you to trust the one in the main checkout (`CLAUDE.md`
+first). After you trust it, Collab adds its text to the next message of each
+Claude Code member, and again after a compaction. It sends at most the first
+32 KiB. The trust screen names the file but does not show its text.
+
+If the file changes, Collab does not send the new text. It tells you to
+restart Collab and review the file again. Without trust, Claude Code members
+start without these instructions.
+
+## Limits
+
 This check is not a sandbox. It does not pin scripts called by launch files
 or prevent changes between Collab's check and the provider's read. A new
 prompt after a change is a warning, not a guarantee about what will run.

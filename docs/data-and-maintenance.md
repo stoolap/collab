@@ -44,6 +44,15 @@ directories, the directories of members no longer in the group, and
 unfinished tasks'. Collab never deletes scratch on its own, and it does
 not touch older `/tmp/<member>-…` directories.
 
+{% include release-note.html after="0.9.3" %}
+
+Collab checks the free space for scratch once a minute. Below about 6.6 GB,
+a notice in the stream gives the free space and what each project uses in
+scratch. It comes again only after the space was above that limit. On Linux
+and Windows, the free space includes your disk quota when Collab can read
+it. With a quota, a write can fail with `Disk quota exceeded` while `df`
+still shows free space. `collab scratch` shows the same numbers at any time.
+
 Builds write gigabytes each time, so on a machine where `/tmp` is a
 memory disk you can keep them off the drive: put `/tmp` in `build-dir`.
 Collab then gives each member `CARGO_TARGET_DIR` in
@@ -71,6 +80,13 @@ so. A restart removes a build there that has not changed for a day,
 or one over 10 GB. If `build-dir` cannot be used, builds stay in the
 data directory and `collab doctor` says why; it also lists the old
 builds in the data directory, which Collab does not delete for you.
+
+{% include release-note.html after="0.9.3" %}
+
+In these build variables, a member can also use a temporary directory such
+as `TMPDIR=$(mktemp -d /tmp/build.XXXXXX)`, or keep a value with a default,
+such as `TMPDIR=${TMPDIR:-/tmp}`. Collab checks that the result is in the
+`build-dir` path.
 
 ## Evidence rules
 

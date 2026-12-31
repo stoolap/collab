@@ -52,6 +52,12 @@ unread. A restart does not wake the member for them; it gets them with
 its next read. A stop after the write and before Collab saves the mark
 can show the same messages again.
 
+{% include release-note.html after="0.9.3" %}
+
+A `read` shows a plan that a newer plan replaced as one line with the new
+plan's number. It leaves out notices that wake another member for an idle
+task. `query` still finds both.
+
 `query` can read these tables: `messages`, `tasks`, `polls`, `metrics`,
 `turns`, `openai_requests`, `openai_spend_summary`,
 `openai_session_summary`, `renames`, `asks` and `refusals`.
@@ -103,18 +109,39 @@ remove `collab:antigravity:run_command` from the group's `allowed` file.
 In `auto` or `acceptEdits`, an Antigravity member edits files in its own
 worktree without a card, as a Claude Code member does. In `default` it
 asks on a card. The group's rules still apply.
-At start, Collab renews a `rules` file that is an unchanged older default.
-Like `cargo metadata` and `Cargo.lock`, an allowed `go list` in a project with `go.work` can update `go.work.sum`; plan mode does not allow `go list`.
+
+{% include release-note.html after="0.9.3" %}
+
+- **An old default `rules` file is renewed.** At start, Collab replaces a
+  `rules` file that is an unchanged older default with today's default and
+  tells you once. A file that you changed stays as it is.
+- **More reads pass in the main checkout and other members' worktrees.**
+  Collab checks each command in a simple `for` loop, an `if`, or a function
+  that is called once at the end. If each one only reads, the whole command
+  passes. `go version`, `go env NAME`, `go doc` and `go list` with plain
+  arguments also count as reads. Plan mode does not allow `go doc` and
+  `go list`, because Go can write `go.sum` or `go.work.sum`. Outside plan
+  mode, `go list` in a project with `go.work` can update `go.work.sum`.
+- **`sed -i` works in a scratch clone.** On Linux and macOS, a member can run
+  a plain `sed -i SCRIPT FILE` on named files in a separate clone inside its
+  own [scratch directory](data-and-maintenance.md) in `/tmp`. A linked
+  worktree, a file under `.git` and the project itself stay closed to it.
 
 One rule protects Collab's credentials. These are the `env/<name>` files,
-your OpenAI key and sign-in, the MCP server settings, the settings of other
-endpoints, and the environment of another process (`/proc/<pid>/environ`).
-Collab refuses a command that reads one of them, and a recursive search of
-a directory that holds one. The rule reads the command as it is written. It
-follows `cd`, variables, globs, `git -C`, `env -C`, `@file` and `file://`.
-It stops a mistake and a plain form. It does not stop a program that builds
-the path when it runs, such as a script or `python3 -c`. Members run as your
-own user, so this rule is not a security boundary.
+your OpenAI key and sign-in, the MCP server settings and the settings of
+other endpoints. Collab refuses a command that reads one of them, and a
+recursive search of a directory that holds one. The rule reads the command
+as it is written. It stops a mistake and a plain form. It does not stop a
+program that builds the path when it runs, such as a script or `python3 -c`.
+Members run as your own user, so this rule is not a security boundary.
+
+{% include release-note.html after="0.9.3" %}
+
+The rule follows `cd`, variables, braces, globs, `~user`, `git -C`, `env -C`,
+`@file` and `file://`, and a recursive search that names no path. It also
+refuses the environment of another process (`/proc/<pid>/environ`). When a
+path pattern is the cause, the refusal names the pattern if it is safe to
+show.
 
 For a rules change, run `python3 tests/rules-replay.py compare BEFORE AFTER COMMANDS`.
 Use `extract TRANSCRIPT…` to make `COMMANDS` from Claude Code Bash calls.
@@ -215,12 +242,9 @@ folder in that project. The other group must be running Collab 0.9.2 or
 later, on the same machine and under the same user account.
 
 - **You approve each message.** A card in the sending group shows the
-  project's folder, when the member asked, and the whole text. Choose
-  **Allow once** or **Deny**. If you do not answer in 170 seconds, the
-  member's call returns, but the card stays pending, even after a restart.
-  Collab sends nothing until you approve. After a late approval, it
-  checks the destination again and tells the member the result. An
-  approval never applies to another post.
+  project's folder and the whole text. Choose **Allow once** or **Deny**.
+  Collab sends nothing until you approve. An approval never applies to
+  another post.
 - **The message has no authority there.** It wakes only the members it names
   with `@name`. A message with no recipient, or with only `@all`, wakes the
   receiving group's advisors. If none are available, it wakes every member.
@@ -231,6 +255,13 @@ later, on the same machine and under the same user account.
   sends it. The card's row in `asks` has the source `post`.
 - **Some texts are refused.** The limit is 16 KiB. Collab also refuses a
   message in which it finds a secret, such as a token or a key.
+
+{% include release-note.html after="0.9.3" %}
+
+If you do not answer in 170 seconds, the member's call returns, but the card
+stays pending, even after a restart. It also shows when the member asked.
+After a late approval, Collab checks the destination again and tells the
+member the result.
 
 If the other group does not confirm the message, Collab tells the member
 that the result is uncertain and does not send it again. Message numbers

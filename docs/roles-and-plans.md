@@ -90,6 +90,18 @@ held task only with finished tasks paid the same way (plan or API). When
 at least five such tasks have a cost and the task costs more than three
 times their median, Collab tells its owner to start nothing new on it.
 
+### Branches at claim and done
+
+{% include release-note.html after="0.9.3" %}
+
+When a member claims a task and its branch has no commits of its own, Collab
+moves the branch to the current `main`. It leaves a branch with its own
+commits, and a worktree with changes to tracked files, as they are.
+
+At `claim` and `done`, Collab warns the member about files that the unmerged
+work of other members also changes. It compares the commit that each
+member's worktree has checked out, on any branch.
+
 ## Main flows
 
 - **`local`** (default): Use it when your team pushes `main` directly.
@@ -99,7 +111,7 @@ times their median, Collab tells its owner to start nothing new on it.
 - **`stack`**: Use it when you review each pull request and want members
   to keep working on approved changes while those pull requests wait.
   Collab merges approved tasks into local `main` and tracks which pull
-  request branches carry their commits.
+  request branches carry their commits. See [Stack flow](#stack-flow).
 
 Run `collab main-flow` to see the current setting. Only you can change it:
 stop the group and run `collab main-flow local`, `collab main-flow pr`, or
@@ -114,6 +126,13 @@ In PR mode the member pushes a task branch without force, opens a PR into
 `main`, and calls `done` with its PR number. Collab can review and check
 that delivery, but does not push, open, or merge the PR. `ready` and
 `/merge` do not merge a member's branch in this mode.
+
+{% include release-note.html after="0.9.3" %}
+
+At `done` with a PR number, Collab reads the pull request's target branch
+and head from GitHub. The reviewer sees the difference from that target,
+which can be a branch other than `main`. If Collab cannot verify the target,
+or the head changes while it reads, it refuses the `done` and says why.
 
 Collab fetches `origin/main` at startup and on a task claim. The claim
 does not wait for the fetch. With a PR wait, Collab also fetches every
@@ -141,6 +160,8 @@ and a rebase merge do not replay the PR's changes. Push the next task to
 a new remote branch, not to the merged PR's branch.
 
 ### Stack flow
+
+{% include release-note.html after="0.9.3" %}
 
 The stack is the set of commits on local `main` that `origin/main` does
 not have. Run `collab stack` to list them by task, including commits that
@@ -172,6 +193,14 @@ if it leaves the files on local `main` unchanged. The old `main` stays
 available at `refs/collab/main-before/N` after a move. Collab never pushes,
 opens a pull request, or force-pushes. Push the pull request branch and open
 or update its pull request separately.
+
+The move needs a main checkout that is on `main` and has no uncommitted
+changes. If the stack cannot move, the board says why. After a move, Collab
+rebases approved branches that have no conflict, and its notice gives the
+rebase command for each other member's branch. If a pull request closes without a
+merge, its commits no longer count as on that branch until you run
+`collab stack adopt`, or until the pull request opens again. Collab reads the
+pull requests from GitHub with `gh`.
 
 To start with an existing stack, set `stack` while the group is stopped
 and start it again. Collab backfills task records from earlier merge
