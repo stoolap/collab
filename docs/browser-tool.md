@@ -61,6 +61,8 @@ WebRTC traffic past Collab's proxy. If it does, no page opens.
 If the page crashes during this check, Collab does the whole check once more
 in a new page process.
 
+{% include release-note.html after="0.9.4" %}
+
 On Linux, Collab starts Chromium with a core limit of 1, so a page crash
 writes no core file and no report of the system's crash reporter. If Collab
 itself has a hard core limit of 0, it cannot set 1, and a system that sends
