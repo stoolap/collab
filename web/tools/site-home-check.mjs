@@ -141,6 +141,17 @@ const descriptions = {
   "verification": "See which provider versions and environments were tested, and what the tests showed.",
 };
 const previewImage = "/assets/og-image.png";
+const installers = [
+  ["install.sh", "curl -fsSL https://cllb.sh/install.sh | sh"],
+  ["install.ps1", "irm https://cllb.sh/install.ps1 | iex"],
+];
+for (const [file] of installers) {
+  const source = await readFile(join(repo, file));
+  assert(source.every(byte => byte < 128), `${file}: use ASCII without a BOM.`);
+  for (const build of ["root", "sub", "static"]) {
+    assert.deepEqual(await readFile(join(trial, build, file)), source, `${build}/${file}: serve the source unchanged.`);
+  }
+}
 for (const [name, prefix, address] of [["root", "", "https://cllb.sh"], ["sub", "/collab", "https://cllb.sh/collab"], ["static", "/static", "https://cllb.sh"]]) {
   const tags = path => documents.get(`${prefix}/${path}`).flatMap(node => {
     if (node.tagName === "link" && attr(node, "rel") === "canonical") return [["canonical", attr(node, "href")]];
@@ -162,6 +173,9 @@ for (const [name, prefix, address] of [["root", "", "https://cllb.sh"], ["sub", 
     ["twitter:card", "summary_large_image"],
   ];
   assert.equal(text(documents.get(`${prefix}/index.html`).find(node => attr(node, "class") === "intro")), intro);
+  const cli = documents.get(`${prefix}/index.html`).find(node => attr(node, "id") === "standalone-cli");
+  assert.deepEqual([...nodes(cli)].filter(node => node.tagName === "code").map(text).slice(0, installers.length),
+    installers.map(([, command]) => command), `${name}: use the canonical install URLs.`);
   assert.deepEqual(tags("index.html"), indexed(`${address}/`, "Your own development team", `${intro} You approve the plan and decide what merges.`));
   for (const page of docOrder) {
     assert(descriptions[page].length <= 160, `Shorten the description of ${page}.`);
@@ -333,8 +347,9 @@ async function checkCommand(page) {
   assert(await code.evaluate(node => {
     const style = getComputedStyle(node);
     node.scrollLeft = node.scrollWidth;
-    return style.overflowX === "auto" && style.whiteSpace === "nowrap" && style.textOverflow === "clip" && node.scrollLeft > 0;
-  }), "The whole install command must be available on one scrollable line.");
+    return style.overflowX === "auto" && style.whiteSpace === "nowrap" && style.textOverflow === "clip" &&
+      (node.scrollWidth <= node.clientWidth || node.scrollLeft > 0);
+  }), "The install command must fit on one line or scroll without truncation.");
   await code.evaluate(node => { node.scrollLeft = 0; });
 }
 await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
@@ -356,7 +371,7 @@ try {
   }
   await noScript.getByText("Windows", { exact: true }).click();
   assert(await noScript.getByRole("link", { name: "Download for Windows" }).isVisible());
-  assert(await noScript.getByText("install.ps1", { exact: false }).isVisible());
+  assert(await noScript.getByText(installers[1][1], { exact: true }).isVisible());
   await noScript.close();
 
   const plain = await browser.newPage();

@@ -84,13 +84,13 @@ See [Terminal command](docs/desktop.md#terminal-command) for what happens if you
 On Linux or macOS, install into `~/.local/bin`:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/stoolap/collab/main/install.sh | sh
+curl -fsSL https://cllb.sh/install.sh | sh
 ```
 
 On Windows, install into `%LOCALAPPDATA%\Programs\collab` from PowerShell:
 
 ```powershell
-irm https://raw.githubusercontent.com/stoolap/collab/main/install.ps1 | iex
+irm https://cllb.sh/install.ps1 | iex
 ```
 
 Each script compares the download's SHA-256 with the digest from GitHub

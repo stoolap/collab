@@ -21,6 +21,7 @@ export BUNDLE_PATH="${BUNDLE_PATH:-$trial/gems}"
 bundle check >/dev/null || bundle install --jobs 6
 cargo nextest run --locked -E 'test(sdk_site_replay_fixture) or test(site_help_topics)'
 cp -R docs "$trial/source"
+cp install.sh install.ps1 "$trial/source/"
 (
     cd web
     . ./deps.sh

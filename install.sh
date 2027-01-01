@@ -1,6 +1,7 @@
 #!/bin/sh
 # install.sh: installs collab's latest release into ~/.local/bin.
-#   curl -fsSL https://raw.githubusercontent.com/stoolap/collab/main/install.sh | sh
+#   curl -fsSL https://cllb.sh/install.sh | sh
+# The script on main must work with the latest published release.
 set -eu
 case $(uname -s) in
   Linux) os=unknown-linux-gnu ;;

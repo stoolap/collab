@@ -1,6 +1,7 @@
 # install.ps1: installs collab's latest release for Windows into
 # %LOCALAPPDATA%\Programs\collab.
-#   irm https://raw.githubusercontent.com/stoolap/collab/main/install.ps1 | iex
+#   irm https://cllb.sh/install.ps1 | iex
+# The script on main must work with the latest published release.
 $ErrorActionPreference = 'Stop'
 $target = switch ($env:PROCESSOR_ARCHITECTURE) {
     'AMD64' { 'x86_64-pc-windows-msvc' }

@@ -32,7 +32,6 @@ systems:
 ---
 {% assign player = site.data.session.frame %}
 {% assign source = 'https://github.com/stoolap/collab' %}
-{% capture cli %}https://raw.githubusercontent.com/stoolap/collab/v{{ site.collab_version }}/{% endcapture %}
 {% capture packages %}{{ source }}/releases/download/v{{ site.collab_version }}{% endcapture %}
 <section class="hero{% if player %} with-player{% endif %}" aria-labelledby="intro">
   <div class="hero-copy">
@@ -63,8 +62,8 @@ systems:
     </div>
     <div id="standalone-cli" class="cli">
       <h3 class="eyebrow">Command line</h3>
-      <div class="command unix"><code tabindex="0">curl -fsSL {{ cli }}install.sh | sh</code><button type="button" data-copy hidden>Copy</button></div>
-      <div class="command windows"><code tabindex="0">irm {{ cli }}install.ps1 | iex</code><button type="button" data-copy hidden>Copy</button></div>
+      <div class="command unix"><code tabindex="0">curl -fsSL {{ site.url }}/install.sh | sh</code><button type="button" data-copy hidden>Copy</button></div>
+      <div class="command windows"><code tabindex="0">irm {{ site.url }}/install.ps1 | iex</code><button type="button" data-copy hidden>Copy</button></div>
       <div class="command unix"><code>cd your-project &amp;&amp; collab</code><button type="button" data-copy hidden>Copy</button></div>
       <div class="command windows"><code>cd your-project; collab</code><button type="button" data-copy hidden>Copy</button></div>
     </div>
