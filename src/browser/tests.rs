@@ -493,26 +493,12 @@ fn udp_control() -> bool {
     run
 }
 
-/// The processes that this test starts from now on write no core. A page that
-/// crashes lives until its core is written, and only then Chromium reports the
-/// crash. A hosted runner can read the core through a pipe for many seconds.
+/// The soft and the hard core limit of a process.
 #[cfg(target_os = "linux")]
-fn no_core_dump() {
-    let mut limit = core_limit();
-    // The kernel ignores a limit of 0 when `core_pattern` is a pipe. A limit
-    // of 1 stops the dump to a pipe and to a file. A process cannot go above
-    // its hard limit: with a hard limit of 0, only the dump to a file stops.
-    limit.rlim_cur = limit.rlim_max.min(1);
-    // SAFETY: `limit` is a valid rlimit for the call.
-    assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_CORE, &limit) }, 0, "{}", std::io::Error::last_os_error());
-}
-
-#[cfg(target_os = "linux")]
-fn core_limit() -> libc::rlimit {
-    let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
-    // SAFETY: `limit` is a valid place for the result.
-    assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_CORE, &mut limit) }, 0, "{}", std::io::Error::last_os_error());
-    limit
+fn core_limits(pid: u32) -> (String, String) {
+    let limits = std::fs::read_to_string(format!("/proc/{pid}/limits")).unwrap();
+    let mut values = limits.lines().find_map(|line| line.strip_prefix("Max core file size")).unwrap().split_ascii_whitespace().map(str::to_owned);
+    (values.next().unwrap(), values.next().unwrap())
 }
 
 /// For a failure text: whether a core dump can delay the end of a page.
@@ -520,8 +506,9 @@ fn core_dump_state() -> String {
     #[cfg(target_os = "linux")]
     {
         let piped = std::fs::read_to_string("/proc/sys/kernel/core_pattern").map(|pattern| pattern.starts_with('|'));
-        let limit = core_limit();
-        format!("core_pattern is a pipe: {piped:?}; core limit: {} soft, {} hard", limit.rlim_cur, limit.rlim_max)
+        // Chromium starts with a soft limit of 1, if the hard limit allows it.
+        let (soft, hard) = core_limits(std::process::id());
+        format!("core_pattern is a pipe: {piped:?}; core limit of the test: {soft} soft, {hard} hard")
     }
     #[cfg(not(target_os = "linux"))]
     String::new()
@@ -580,8 +567,6 @@ fn browser_webrtc_check_runs_once_more_after_a_crash_at_each_step() {
 #[test]
 fn browser_webrtc_sends_no_udp_with_the_policy_on() {
     let Some(exe) = Executable::installed() else { return };
-    #[cfg(target_os = "linux")]
-    no_core_dump();
     let probe = |page: &mut Page| page.probe_webrtc(wait()).unwrap_or_else(|why| panic!("{why} {}", core_dump_state()));
     let root = tempfile::tempdir().unwrap();
     let http = Http::new();

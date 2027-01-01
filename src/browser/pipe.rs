@@ -40,13 +40,15 @@ mod unix {
             // Sources above 4 prevent a dup2 from overwriting the other source,
             // even when the process had an unused descriptor 3 or 4.
             let (input, output) = (above_target(chrome_in.as_raw_fd())?, above_target(chrome_out.as_raw_fd())?);
-            // SAFETY: this only duplicates the inherited pipe ends and reads errno.
-            // The sources close on exec. dup2 clears that flag on the targets.
+            // SAFETY: this only duplicates the inherited pipe ends, sets the
+            // child's core limit and reads errno. The sources close on exec. dup2 clears that flag on the targets.
             unsafe {
                 cmd.pre_exec(move || {
                     if libc::dup2(input.as_raw_fd(), 3) < 0 || libc::dup2(output.as_raw_fd(), 4) < 0 {
                         return Err(io::Error::last_os_error());
                     }
+                    #[cfg(target_os = "linux")]
+                    no_core_dump()?;
                     Ok(())
                 });
             }
@@ -90,6 +92,27 @@ mod unix {
         pub(in crate::browser) fn consume(&mut self, n: usize) {
             self.from_chrome.consume(n);
         }
+    }
+
+    /// Chromium and its page processes write no core. A core can hold the
+    /// memory of a page, and Chromium reports a crash only when the core is
+    /// written: with Ubuntu's crash reporter, that took 15 s in a slow VM.
+    #[cfg(target_os = "linux")]
+    fn no_core_dump() -> io::Result<()> {
+        let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        // SAFETY: `limit` is a valid place for the result.
+        if unsafe { libc::getrlimit(libc::RLIMIT_CORE, &mut limit) } < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // The kernel ignores a limit of 0 when `core_pattern` is a pipe. A limit
+        // of 1 stops the dump to a pipe and to a file. A process cannot go above
+        // its hard limit: with a hard limit of 0, only the dump to a file stops.
+        limit.rlim_cur = limit.rlim_max.min(1);
+        // SAFETY: `limit` is a valid rlimit for the call.
+        if unsafe { libc::setrlimit(libc::RLIMIT_CORE, &limit) } < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
     }
 
     fn ready(wait: Wait<'_>, fd: RawFd, events: libc::c_short) -> io::Result<()> {

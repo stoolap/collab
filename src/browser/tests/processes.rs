@@ -153,6 +153,29 @@ fn browser_keeps_a_crash_report_in_its_profile_and_sends_nothing() {
     assert!(!profile.exists());
 }
 
+/// The kernel reads the limit of the page's process when it crashes. Only
+/// Chromium's own limit changes, not that of Collab.
+#[cfg(target_os = "linux")]
+#[test]
+fn browser_page_that_crashes_has_a_core_limit_that_stops_the_dump() {
+    let Some(exe) = Executable::installed() else { return };
+    let (soft, hard) = core_limits(std::process::id());
+    let expected = (if hard == "0" { "0" } else { "1" }.to_owned(), hard.clone());
+    let root = tempfile::tempdir().unwrap();
+    let mut page = page(exe, root.path());
+    assert_eq!(core_limits(page.pid()), expected);
+    let renderers = using(page.profile().to_str().unwrap()).into_iter().filter(|(_, command)| command.contains("--type=renderer")).collect::<Vec<_>>();
+    assert!(!renderers.is_empty());
+    for (pid, command) in &renderers {
+        assert_eq!(core_limits(*pid), expected, "{command}");
+    }
+    assert_eq!(core_limits(std::process::id()), (soft, hard));
+    page.crash(wait());
+    let error = page.call("Runtime.evaluate", json!({"expression": "1"}), wait()).unwrap_err();
+    assert_eq!(error.to_string(), "The page crashed.");
+    assert!(renderers.iter().any(|(pid, _)| !running(*pid)), "{renderers:?}");
+}
+
 /// Windows locks an account after some failed sign-ins, and then the
 /// person's own password does not open it.
 #[cfg(windows)]

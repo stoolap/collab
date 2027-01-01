@@ -61,6 +61,12 @@ WebRTC traffic past Collab's proxy. If it does, no page opens.
 If the page crashes during this check, Collab does the whole check once more
 in a new page process.
 
+On Linux, Collab starts Chromium with a core limit of 1, so a page crash
+writes no core file and no report of the system's crash reporter. If Collab
+itself has a hard core limit of 0, it cannot set 1, and a system that sends
+core dumps to a program still does so. Chromium's own small crash report
+stays in the temporary profile, which Collab deletes.
+
 Edge still tries to get a list of sites with intrusive ads. Collab blocks
 this request. It can appear as a `Blocked:` line for
 `edge.microsoft.com:443`, but the page did not make it.
