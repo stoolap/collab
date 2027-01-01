@@ -47,9 +47,7 @@ mod unix {
                     if libc::dup2(input.as_raw_fd(), 3) < 0 || libc::dup2(output.as_raw_fd(), 4) < 0 {
                         return Err(io::Error::last_os_error());
                     }
-                    #[cfg(target_os = "linux")]
-                    no_core_dump()?;
-                    Ok(())
+                    crate::platform::proc::no_core_dump()
                 });
             }
             let child = crate::platform::proc::spawn_group(&mut cmd)?;
@@ -92,27 +90,6 @@ mod unix {
         pub(in crate::browser) fn consume(&mut self, n: usize) {
             self.from_chrome.consume(n);
         }
-    }
-
-    /// Chromium and its page processes write no core. A core can hold the
-    /// memory of a page, and Chromium reports a crash only when the core is
-    /// written: with Ubuntu's crash reporter, that took 15 s in a slow VM.
-    #[cfg(target_os = "linux")]
-    fn no_core_dump() -> io::Result<()> {
-        let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
-        // SAFETY: `limit` is a valid place for the result.
-        if unsafe { libc::getrlimit(libc::RLIMIT_CORE, &mut limit) } < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        // The kernel ignores a limit of 0 when `core_pattern` is a pipe. A limit
-        // of 1 stops the dump to a pipe and to a file. A process cannot go above
-        // its hard limit: with a hard limit of 0, only the dump to a file stops.
-        limit.rlim_cur = limit.rlim_max.min(1);
-        // SAFETY: `limit` is a valid rlimit for the call.
-        if unsafe { libc::setrlimit(libc::RLIMIT_CORE, &limit) } < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(())
     }
 
     fn ready(wait: Wait<'_>, fd: RawFd, events: libc::c_short) -> io::Result<()> {

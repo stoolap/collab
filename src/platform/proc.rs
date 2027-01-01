@@ -379,6 +379,31 @@ pub fn raise_file_limit() {
     }
 }
 
+/// On Linux, this process and those it starts write no core. For a browser's
+/// `pre_exec`: a core can hold the memory of a page, and Chromium reports a
+/// crash only when the core is written. With Ubuntu's crash reporter, that
+/// took 15 s in a slow VM. It allocates nothing.
+#[cfg(unix)]
+pub(crate) fn no_core_dump() -> std::io::Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        // SAFETY: `limit` is a valid place for the result.
+        if unsafe { libc::getrlimit(libc::RLIMIT_CORE, &mut limit) } < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        // The kernel ignores a limit of 0 when `core_pattern` is a pipe. A limit
+        // of 1 stops the dump to a pipe and to a file. A process cannot go above
+        // its hard limit: with a hard limit of 0, only the dump to a file stops.
+        limit.rlim_cur = limit.rlim_max.min(1);
+        // SAFETY: `limit` is a valid rlimit for the call.
+        if unsafe { libc::setrlimit(libc::RLIMIT_CORE, &limit) } < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+    }
+    Ok(())
+}
+
 /// The signal that ended a process. Windows has none.
 pub(crate) fn signal_of(status: std::process::ExitStatus) -> Option<i32> {
     #[cfg(unix)]
